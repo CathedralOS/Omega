@@ -1,0 +1,1027 @@
+// 1:1 Omega port of core call-type matching judgments from `invocations/calls.rs`:
+// - `folded_nominal_types_match` (reachability over validated folded nominal tail-call edges)
+// - `element_view_access_admits` (ElementView access widening under formal_access)
+// - `dependent_argument_matches` (coinductive structural-type pair worklist with
+//   FixedArray parameter/literal extent matching, Reference/ElementView widening,
+//   and Record/Sum/Mixed field-and-case lockstep matching)
+
+public const MAX_TYPES: u64 = 16u64;
+public const MAX_STACK: u64 = 64u64;
+
+public const ACCESS_NONE: u32 = 0u32;
+public const ACCESS_OWNED: u32 = 1u32;
+public const ACCESS_SHARED: u32 = 2u32;
+public const ACCESS_MUTABLE: u32 = 3u32;
+
+public const SHAPE_PRIMITIVE: u32 = 0u32;
+public const SHAPE_REFERENCE: u32 = 1u32;
+public const SHAPE_ELEMENT_VIEW: u32 = 2u32;
+public const SHAPE_FIXED_ARRAY: u32 = 3u32;
+public const SHAPE_RECORD: u32 = 4u32;
+public const SHAPE_SUM: u32 = 5u32;
+public const SHAPE_MIXED: u32 = 6u32;
+
+public const EXTENT_LITERAL: u32 = 0u32;
+public const EXTENT_PARAMETER: u32 = 1u32;
+public const EXTENT_APPLICATION: u32 = 2u32;
+
+public data FoldedNominalEdge [copy] {
+    caller: u64;
+    actual: u64;
+    expected: u64;
+    validated: bool;
+}
+
+public data CallFieldDesc [copy] {
+    identity: u32;
+    decl_identity: u32;
+    relevance: u32;
+    storage: u32;
+    is_structural: bool;
+    structural_target: u64;
+    leaf_tag: u32;
+    has_inline_carrier: bool;
+    inline_carrier: u64;
+}
+
+public data CallCaseDesc [copy] {
+    identity: u32;
+    decl_identity: u32;
+    fields_len: u64;
+}
+
+public data CallTypeDesc [copy] {
+    id: u64;
+    shape: u32;
+    decl_identity: u32;
+    owns_linear_claim: bool;
+    multiplicity: u32;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_nominal_cleanup: bool;
+    has_quotient: bool;
+    quotient_carrier: u64;
+    has_restriction: bool;
+    restriction_carrier: u64;
+    requires_len: u64;
+    requires_hash: u64;
+    access: u32;
+    child_type: u64;
+    extent_kind: u32;
+    extent_owner: u64;
+    extent_value_or_len: u64;
+    record_storage: u32;
+    fields_start: u64;
+    fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+    abstract_opaque: bool;
+}
+
+public data ParamBinding [copy] {
+    callee_param_id: u64;
+    actual_value_id: u64;
+    has_literal_const: bool;
+    literal_const: u64;
+    folded_match_owner: u64;
+    folded_match_param_id: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `calls::folded_nominal_types_match` over validated folded edges.
+public machine folded_nominal_types_match(
+    machine_id: u64,
+    edges: @[FoldedNominalEdge],
+    from: u64,
+    to: u64
+) -> bool {
+    match from == to {
+        true -> true,
+        _ ->
+            match edges.length == 0u64 || from >= 64u64 || to >= 64u64 {
+                true -> false,
+                _ -> {
+                    mutable stack: [u64; 64] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    stack[0] = from;
+                    dfs(machine_id, edges, to, bit_u64(from), @mutable stack[..], 1u64, 256u64)
+                }
+            }
+    }
+
+    machine scan_edges(
+        machine_id: u64,
+        edges: @[FoldedNominalEdge],
+        current: u64,
+        to: u64,
+        visited: u64,
+        stack: @mutable [u64],
+        sp: u64,
+        idx: u64
+    ) -> u64
+        requires stack.length == MAX_STACK && sp <= MAX_STACK && idx <= edges.length
+        ensures result <= MAX_STACK + 1u64
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> sp,
+            true -> {
+                let e: FoldedNominalEdge = edges[idx];
+                match e.caller == machine_id && e.actual == current && e.validated {
+                    false -> scan_edges(machine_id, edges, current, to, visited, stack, sp, idx + 1u64),
+                    _ ->
+                        match e.expected == to {
+                            true -> MAX_STACK + 1u64,
+                            _ ->
+                                match e.expected < 64u64 && (visited & bit_u64(e.expected)) == 0u64 && sp < MAX_STACK {
+                                    true -> {
+                                        stack[sp] = e.expected;
+                                        scan_edges(machine_id, edges, current, to, visited | bit_u64(e.expected), stack, sp + 1u64, idx + 1u64)
+                                    },
+                                    _ -> scan_edges(machine_id, edges, current, to, visited, stack, sp, idx + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine mark_pushed(
+        stack: @[u64],
+        lo: u64,
+        hi: u64,
+        visited: u64
+    ) -> u64
+        requires lo <= hi && hi <= stack.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            false -> visited,
+            true -> mark_pushed(stack, lo + 1u64, hi, visited | bit_u64(stack[lo]))
+        }
+    }
+
+    machine dfs(
+        machine_id: u64,
+        edges: @[FoldedNominalEdge],
+        to: u64,
+        visited: u64,
+        stack: @mutable [u64],
+        sp: u64,
+        fuel: u64
+    ) -> bool
+        requires stack.length == MAX_STACK && sp <= MAX_STACK
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            false -> false,
+            true -> {
+                let top: u64 = sp - 1u64;
+                let current: u64 = stack[top];
+                let next_sp: u64 = scan_edges(machine_id, edges, current, to, visited, stack, top, 0u64);
+                match next_sp > MAX_STACK {
+                    true -> true,
+                    _ -> {
+                        let next_vis: u64 = match next_sp > top {
+                            true -> mark_pushed(@stack[..], top, next_sp, visited),
+                            _ -> visited
+                        };
+                        dfs(machine_id, edges, to, next_vis, stack, next_sp, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of the `ElementView` access-widening rule in `calls::dependent_argument_matches`.
+public machine element_view_access_admits(
+    actual_access: u32,
+    expected_access: u32,
+    formal_access: u32
+) -> bool {
+    match actual_access == expected_access {
+        true -> true,
+        _ ->
+            match formal_access == ACCESS_MUTABLE {
+                true -> actual_access == ACCESS_MUTABLE && expected_access == ACCESS_NONE,
+                _ ->
+                    match formal_access == ACCESS_SHARED {
+                        true ->
+                            ((actual_access == ACCESS_NONE || actual_access == ACCESS_MUTABLE) && expected_access == ACCESS_SHARED) || (actual_access == ACCESS_NONE
+                                && expected_access == ACCESS_MUTABLE),
+                        _ -> false
+                    }
+            }
+    }
+}
+
+machine find_type(
+    types: @[CallTypeDesc],
+    id: u64
+) -> u64
+    ensures result <= types.length
+{
+    scan(types, id, 0u64)
+
+    machine scan(
+        types: @[CallTypeDesc],
+        id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= types.length
+        ensures result <= types.length
+        terminates by types.length - idx
+    {
+        transition idx < types.length {
+            true ->
+                match types[idx].id == id {
+                    true -> idx,
+                    _ -> scan(types, id, idx + 1u64)
+                },
+            _ -> types.length
+        }
+    }
+}
+
+machine find_binding(
+    bindings: @[ParamBinding],
+    callee_param_id: u64
+) -> u64
+    ensures result <= bindings.length
+{
+    scan(bindings, callee_param_id, 0u64)
+
+    machine scan(
+        bindings: @[ParamBinding],
+        callee_param_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= bindings.length
+        ensures result <= bindings.length
+        terminates by bindings.length - idx
+    {
+        transition idx < bindings.length {
+            true ->
+                match bindings[idx].callee_param_id == callee_param_id {
+                    true -> idx,
+                    _ -> scan(bindings, callee_param_id, idx + 1u64)
+                },
+            _ -> bindings.length
+        }
+    }
+}
+
+/// 1:1 port of `calls::dependent_argument_matches` over up to `MAX_TYPES` structural types.
+public machine dependent_argument_matches(
+    types: @[CallTypeDesc],
+    fields: @[CallFieldDesc],
+    cases: @[CallCaseDesc],
+    caller_id: u64,
+    callee_id: u64,
+    bindings: @[ParamBinding],
+    actual_root: u64,
+    expected_root: u64,
+    has_const_args: bool,
+    formal_access: u32,
+    same_family_transport: bool
+) -> bool {
+    match types.length > MAX_TYPES {
+        true -> false,
+        _ -> {
+            // 16 x 16 pair-visited matrix stored as 16 u64 row bitmasks.
+            mutable vis_rows: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack_a: [u64; 64] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack_e: [u64; 64] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            stack_a[0] = actual_root;
+            stack_e[0] = expected_root;
+            worklist(
+                types,
+                fields,
+                cases,
+                caller_id,
+                callee_id,
+                bindings,
+                has_const_args,
+                formal_access,
+                same_family_transport,
+                @mutable vis_rows[..],
+                @mutable stack_a[..],
+                @mutable stack_e[..],
+                1u64,
+                256u64
+            )
+        }
+    }
+
+    machine push_pair(
+        stack_a: @mutable [u64],
+        stack_e: @mutable [u64],
+        sp: u64,
+        a: u64,
+        e: u64
+    ) -> u64
+        requires stack_a.length == MAX_STACK && stack_e.length == MAX_STACK && sp <= MAX_STACK
+        ensures result <= MAX_STACK + 1u64
+    {
+        match sp < MAX_STACK {
+            false -> MAX_STACK + 1u64,
+            _ -> {
+                stack_a[sp] = a;
+                stack_e[sp] = e;
+                sp + 1u64
+            }
+        }
+    }
+
+    machine push_identical_fields(
+        fields: @[CallFieldDesc],
+        start: u64,
+        len: u64,
+        stack_a: @mutable [u64],
+        stack_e: @mutable [u64],
+        sp: u64,
+        offset: u64
+    ) -> u64
+        requires stack_a.length == MAX_STACK && stack_e.length == MAX_STACK && sp <= MAX_STACK && offset <= len
+        ensures result <= MAX_STACK + 1u64
+        terminates by len - offset
+    {
+        transition offset < len {
+            false -> sp,
+            true ->
+                match start <= fields.length && offset < fields.length - start {
+                    false -> MAX_STACK + 1u64,
+                    _ -> {
+                        let f: CallFieldDesc = fields[start + offset];
+                        let sp1: u64 = match f.has_inline_carrier {
+                            true -> push_pair(stack_a, stack_e, sp, f.inline_carrier, f.inline_carrier),
+                            _ -> sp
+                        };
+                        match sp1 > MAX_STACK {
+                            true -> MAX_STACK + 1u64,
+                            _ -> {
+                                let sp2: u64 = match f.is_structural {
+                                    true -> push_pair(stack_a, stack_e, sp1, f.structural_target, f.structural_target),
+                                    _ -> sp1
+                                };
+                                match sp2 > MAX_STACK {
+                                    true -> MAX_STACK + 1u64,
+                                    _ -> push_identical_fields(fields, start, len, stack_a, stack_e, sp2, offset + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine cases_match(
+        cases: @[CallCaseDesc],
+        a_start: u64,
+        e_start: u64,
+        len: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= len
+        terminates by len - offset
+    {
+        transition offset < len {
+            false -> true,
+            true ->
+                match a_start <= cases.length && offset < cases.length - a_start && e_start <= cases.length && offset < cases.length - e_start {
+                    false -> false,
+                    _ -> {
+                        let lc: CallCaseDesc = cases[a_start + offset];
+                        let rc: CallCaseDesc = cases[e_start + offset];
+                        match lc.identity == rc.identity && lc.decl_identity == rc.decl_identity && lc.fields_len == rc.fields_len {
+                            true -> cases_match(cases, a_start, e_start, len, offset + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+        }
+    }
+
+    machine push_paired_fields(
+        fields: @[CallFieldDesc],
+        a_start: u64,
+        e_start: u64,
+        len: u64,
+        stack_a: @mutable [u64],
+        stack_e: @mutable [u64],
+        sp: u64,
+        offset: u64
+    ) -> u64
+        requires stack_a.length == MAX_STACK && stack_e.length == MAX_STACK && sp <= MAX_STACK && offset <= len
+        ensures result <= MAX_STACK + 1u64
+        terminates by len - offset
+    {
+        transition offset < len {
+            false -> sp,
+            true ->
+                match a_start <= fields.length && offset < fields.length - a_start && e_start <= fields.length && offset < fields.length - e_start {
+                    false -> MAX_STACK + 1u64,
+                    _ -> {
+                        let lf: CallFieldDesc = fields[a_start + offset];
+                        let rf: CallFieldDesc = fields[e_start + offset];
+                        match lf.identity != rf.identity || lf.decl_identity != rf.decl_identity || lf.relevance != rf.relevance || lf.storage != rf.storage {
+                            true -> MAX_STACK + 1u64,
+                            _ ->
+                                match lf.is_structural != rf.is_structural {
+                                    true -> MAX_STACK + 1u64,
+                                    _ -> {
+                                        let sp1: u64 = match lf.is_structural {
+                                            true -> push_pair(stack_a, stack_e, sp, lf.structural_target, rf.structural_target),
+                                            _ ->
+                                                match lf.leaf_tag == rf.leaf_tag {
+                                                    true -> sp,
+                                                    _ -> MAX_STACK + 1u64
+                                                }
+                                        };
+                                        match sp1 > MAX_STACK {
+                                            true -> MAX_STACK + 1u64,
+                                            _ ->
+                                                match lf.has_inline_carrier != rf.has_inline_carrier {
+                                                    true -> MAX_STACK + 1u64,
+                                                    _ -> {
+                                                        let sp2: u64 = match lf.has_inline_carrier {
+                                                            true -> push_pair(stack_a, stack_e, sp1, lf.inline_carrier, rf.inline_carrier),
+                                                            _ -> sp1
+                                                        };
+                                                        match sp2 > MAX_STACK {
+                                                            true -> MAX_STACK + 1u64,
+                                                            _ -> push_paired_fields(fields, a_start, e_start, len, stack_a, stack_e, sp2, offset + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine worklist(
+        types: @[CallTypeDesc],
+        fields: @[CallFieldDesc],
+        cases: @[CallCaseDesc],
+        caller_id: u64,
+        callee_id: u64,
+        bindings: @[ParamBinding],
+        has_const_args: bool,
+        formal_access: u32,
+        same_family_transport: bool,
+        vis_rows: @mutable [u64],
+        stack_a: @mutable [u64],
+        stack_e: @mutable [u64],
+        sp: u64,
+        fuel: u64
+    ) -> bool
+        requires types.length <= MAX_TYPES && vis_rows.length == MAX_TYPES && stack_a.length == MAX_STACK && stack_e.length == MAX_STACK && sp <= MAX_STACK
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            false -> {
+                sp == 0u64
+            },
+            true -> {
+                let top: u64 = sp - 1u64;
+                let aid: u64 = stack_a[top];
+                let eid: u64 = stack_e[top];
+                let apos: u64 = find_type(types, aid);
+                let epos: u64 = find_type(types, eid);
+                match apos < types.length && epos < types.length {
+                    false -> false,
+                    _ -> {
+                        let ebit: u64 = bit_u64(epos);
+                        match (vis_rows[apos] & ebit) != 0u64 {
+                            true ->
+                                worklist(
+                                    types,
+                                    fields,
+                                    cases,
+                                    caller_id,
+                                    callee_id,
+                                    bindings,
+                                    has_const_args,
+                                    formal_access,
+                                    same_family_transport,
+                                    vis_rows,
+                                    stack_a,
+                                    stack_e,
+                                    top,
+                                    fuel - 1u64
+                                ),
+                            _ -> {
+                                vis_rows[apos] = vis_rows[apos] | ebit;
+                                let aty: CallTypeDesc = types[apos];
+                                let ety: CallTypeDesc = types[epos];
+                                let identical: bool = aid == eid;
+                                match identical && ety.abstract_opaque {
+                                    true ->
+                                        worklist(
+                                            types,
+                                            fields,
+                                            cases,
+                                            caller_id,
+                                            callee_id,
+                                            bindings,
+                                            has_const_args,
+                                            formal_access,
+                                            same_family_transport,
+                                            vis_rows,
+                                            stack_a,
+                                            stack_e,
+                                            top,
+                                            fuel - 1u64
+                                        ),
+                                    _ -> {
+                                        let sp_q: u64 = match identical && ety.has_quotient {
+                                            true -> push_pair(stack_a, stack_e, top, ety.quotient_carrier, ety.quotient_carrier),
+                                            _ -> top
+                                        };
+                                        match sp_q > MAX_STACK {
+                                            true -> false,
+                                            _ -> {
+                                                let sp_r: u64 = match identical && ety.has_restriction {
+                                                    true -> push_pair(stack_a, stack_e, sp_q, ety.restriction_carrier, ety.restriction_carrier),
+                                                    _ -> sp_q
+                                                };
+                                                match sp_r > MAX_STACK {
+                                                    true -> false,
+                                                    _ ->
+                                                        match identical && ety.shape != SHAPE_FIXED_ARRAY {
+                                                            true -> {
+                                                                let sp_c: u64 = match ety.shape == SHAPE_REFERENCE || ety.shape == SHAPE_ELEMENT_VIEW {
+                                                                    true -> push_pair(stack_a, stack_e, sp_r, ety.child_type, ety.child_type),
+                                                                    _ ->
+                                                                        push_identical_fields(
+                                                                            fields,
+                                                                            ety.fields_start,
+                                                                            ety.fields_len,
+                                                                            stack_a,
+                                                                            stack_e,
+                                                                            sp_r,
+                                                                            0u64
+                                                                        )
+                                                                };
+                                                                match sp_c > MAX_STACK {
+                                                                    true -> false,
+                                                                    _ ->
+                                                                        worklist(
+                                                                            types,
+                                                                            fields,
+                                                                            cases,
+                                                                            caller_id,
+                                                                            callee_id,
+                                                                            bindings,
+                                                                            has_const_args,
+                                                                            formal_access,
+                                                                            same_family_transport,
+                                                                            vis_rows,
+                                                                            stack_a,
+                                                                            stack_e,
+                                                                            sp_c,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                            },
+                                                            _ -> {
+                                                                let meta_bad: bool = !identical && (aty.decl_identity != ety.decl_identity || aty.owns_linear_claim != ety.owns_linear_claim
+                                                                    || aty.multiplicity != ety.multiplicity || aty.no_code_affine_cleanup != ety.no_code_affine_cleanup
+                                                                    || aty.descriptor_cleanup != ety.descriptor_cleanup || aty.has_nominal_cleanup
+                                                                    || ety.has_nominal_cleanup || aty.has_quotient || ety.has_quotient || aty.has_restriction
+                                                                    || ety.has_restriction || aty.requires_len != ety.requires_len || (!same_family_transport
+                                                                    && aty.requires_hash != ety.requires_hash));
+                                                                match meta_bad {
+                                                                    true -> false,
+                                                                    _ ->
+                                                                        match has_const_args && aty.shape == SHAPE_REFERENCE && ety.shape == SHAPE_REFERENCE
+                                                                                && aty.access == ety.access {
+                                                                            true -> {
+                                                                                let sp_n: u64 = push_pair(
+                                                                                    stack_a,
+                                                                                    stack_e,
+                                                                                    sp_r,
+                                                                                    aty.child_type,
+                                                                                    ety.child_type
+                                                                                );
+                                                                                match sp_n > MAX_STACK {
+                                                                                    true -> false,
+                                                                                    _ ->
+                                                                                        worklist(
+                                                                                            types,
+                                                                                            fields,
+                                                                                            cases,
+                                                                                            caller_id,
+                                                                                            callee_id,
+                                                                                            bindings,
+                                                                                            has_const_args,
+                                                                                            formal_access,
+                                                                                            same_family_transport,
+                                                                                            vis_rows,
+                                                                                            stack_a,
+                                                                                            stack_e,
+                                                                                            sp_n,
+                                                                                            fuel - 1u64
+                                                                                        )
+                                                                                }
+                                                                            },
+                                                                            _ ->
+                                                                                match has_const_args && aty.shape == SHAPE_ELEMENT_VIEW && ety.shape == SHAPE_ELEMENT_VIEW
+                                                                                        && element_view_access_admits(aty.access, ety.access, formal_access) {
+                                                                                    true -> {
+                                                                                        let sp_n: u64 = push_pair(
+                                                                                            stack_a,
+                                                                                            stack_e,
+                                                                                            sp_r,
+                                                                                            aty.child_type,
+                                                                                            ety.child_type
+                                                                                        );
+                                                                                        match sp_n > MAX_STACK {
+                                                                                            true -> false,
+                                                                                            _ ->
+                                                                                                worklist(
+                                                                                                    types,
+                                                                                                    fields,
+                                                                                                    cases,
+                                                                                                    caller_id,
+                                                                                                    callee_id,
+                                                                                                    bindings,
+                                                                                                    has_const_args,
+                                                                                                    formal_access,
+                                                                                                    same_family_transport,
+                                                                                                    vis_rows,
+                                                                                                    stack_a,
+                                                                                                    stack_e,
+                                                                                                    sp_n,
+                                                                                                    fuel - 1u64
+                                                                                                )
+                                                                                        }
+                                                                                    },
+                                                                                    _ -> {
+                                                                                        let same_agg: bool = has_const_args && ((aty.shape == SHAPE_RECORD
+                                                                                            && ety.shape == SHAPE_RECORD && aty.record_storage == ety.record_storage)
+                                                                                            || (aty.shape == SHAPE_SUM && ety.shape == SHAPE_SUM)
+                                                                                            || (aty.shape == SHAPE_MIXED && ety.shape == SHAPE_MIXED));
+                                                                                        match same_agg {
+                                                                                            true ->
+                                                                                                match aty.decl_identity == 0u32 || aty.cases_len != ety.cases_len
+                                                                                                        || aty.fields_len != ety.fields_len || !cases_match(
+                                                                                                        cases,
+                                                                                                        aty.cases_start,
+                                                                                                        ety.cases_start,
+                                                                                                        aty.cases_len,
+                                                                                                        0u64
+                                                                                                    ) {
+                                                                                                    true -> false,
+                                                                                                    _ -> {
+                                                                                                        let sp_f: u64 = push_paired_fields(
+                                                                                                            fields,
+                                                                                                            aty.fields_start,
+                                                                                                            ety.fields_start,
+                                                                                                            aty.fields_len,
+                                                                                                            stack_a,
+                                                                                                            stack_e,
+                                                                                                            sp_r,
+                                                                                                            0u64
+                                                                                                        );
+                                                                                                        match sp_f > MAX_STACK {
+                                                                                                            true -> false,
+                                                                                                            _ ->
+                                                                                                                worklist(
+                                                                                                                    types,
+                                                                                                                    fields,
+                                                                                                                    cases,
+                                                                                                                    caller_id,
+                                                                                                                    callee_id,
+                                                                                                                    bindings,
+                                                                                                                    has_const_args,
+                                                                                                                    formal_access,
+                                                                                                                    same_family_transport,
+                                                                                                                    vis_rows,
+                                                                                                                    stack_a,
+                                                                                                                    stack_e,
+                                                                                                                    sp_f,
+                                                                                                                    fuel - 1u64
+                                                                                                                )
+                                                                                                        }
+                                                                                                    }
+                                                                                                },
+                                                                                            _ ->
+                                                                                                match aty.shape == SHAPE_FIXED_ARRAY && ety.shape == SHAPE_FIXED_ARRAY {
+                                                                                                    false -> false,
+                                                                                                    _ -> {
+                                                                                                        let len_ok: bool = match ety.extent_kind == EXTENT_PARAMETER {
+                                                                                                            true ->
+                                                                                                                match ety.extent_owner == callee_id {
+                                                                                                                    false -> false,
+                                                                                                                    _ -> {
+                                                                                                                        let bidx: u64 = find_binding(
+                                                                                                                            bindings,
+                                                                                                                            ety.extent_value_or_len
+                                                                                                                        );
+                                                                                                                        match bidx < bindings.length {
+                                                                                                                            false -> false,
+                                                                                                                            _ -> {
+                                                                                                                                let b: ParamBinding = bindings[bidx];
+                                                                                                                                match aty.extent_kind == EXTENT_PARAMETER {
+                                                                                                                                    true ->
+                                                                                                                                        (aty.extent_owner == caller_id
+                                                                                                                                            && aty.extent_value_or_len == b.actual_value_id)
+                                                                                                                                            || (has_const_args
+                                                                                                                                            && aty.extent_owner == b.folded_match_owner
+                                                                                                                                            && aty.extent_value_or_len == b.folded_match_param_id),
+                                                                                                                                    _ ->
+                                                                                                                                        match aty.extent_kind == EXTENT_LITERAL {
+                                                                                                                                            true ->
+                                                                                                                                                b.has_literal_const
+                                                                                                                                                    && b.literal_const == aty.extent_value_or_len,
+                                                                                                                                            _ -> false
+                                                                                                                                        }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                },
+                                                                                                            _ ->
+                                                                                                                aty.extent_kind == ety.extent_kind
+                                                                                                                    && aty.extent_owner == ety.extent_owner
+                                                                                                                    && aty.extent_value_or_len == ety.extent_value_or_len
+                                                                                                        };
+                                                                                                        match len_ok {
+                                                                                                            false -> false,
+                                                                                                            _ -> {
+                                                                                                                let sp_n: u64 = push_pair(
+                                                                                                                    stack_a,
+                                                                                                                    stack_e,
+                                                                                                                    sp_r,
+                                                                                                                    aty.child_type,
+                                                                                                                    ety.child_type
+                                                                                                                );
+                                                                                                                match sp_n > MAX_STACK {
+                                                                                                                    true -> false,
+                                                                                                                    _ ->
+                                                                                                                        worklist(
+                                                                                                                            types,
+                                                                                                                            fields,
+                                                                                                                            cases,
+                                                                                                                            caller_id,
+                                                                                                                            callee_id,
+                                                                                                                            bindings,
+                                                                                                                            has_const_args,
+                                                                                                                            formal_access,
+                                                                                                                            same_family_transport,
+                                                                                                                            vis_rows,
+                                                                                                                            stack_a,
+                                                                                                                            stack_e,
+                                                                                                                            sp_n,
+                                                                                                                            fuel - 1u64
+                                                                                                                        )
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

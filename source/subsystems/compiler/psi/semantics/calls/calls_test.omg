@@ -1,0 +1,254 @@
+use calls.omg as c;
+
+public trait CallsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_folded_nominal_types_match()
+    satisfies CallsTests::run
+    crashes? Trap
+{
+    let edges: [|c|::FoldedNominalEdge; 5] = [
+        |c|::FoldedNominalEdge { caller: 1u64, actual: 1u64, expected: 2u64, validated: true },
+        |c|::FoldedNominalEdge { caller: 1u64, actual: 2u64, expected: 1u64, validated: true },
+        |c|::FoldedNominalEdge { caller: 1u64, actual: 2u64, expected: 3u64, validated: true },
+        |c|::FoldedNominalEdge { caller: 1u64, actual: 3u64, expected: 4u64, validated: false },
+        |c|::FoldedNominalEdge { caller: 2u64, actual: 3u64, expected: 5u64, validated: true }
+    ];
+
+    // Reflexive identity always matches.
+    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], 9u64, 9u64));
+    // Multi-hop validated chain 1 -> 2 -> 3 with cycle 2 -> 1 succeeds.
+    require_true(|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 3u64));
+    // Unvalidated edge 3 -> 4 is refused.
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 4u64));
+    // Edge belonging to another caller (2) is ignored for caller 1.
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 1u64, 5u64));
+    // Reversed unreachable target is refused cleanly even in presence of cycle.
+    require_true(!|c|::folded_nominal_types_match(1u64, @edges[..], 3u64, 1u64));
+}
+
+public machine test_dependent_argument_and_view_access()
+    satisfies CallsTests::run
+    crashes? Trap
+{
+    // ElementView access widening rules.
+    require_true(|c|::element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
+    require_true(!|c|::element_view_access_admits(|c|::ACCESS_SHARED, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
+    require_true(|c|::element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_SHARED, |c|::ACCESS_SHARED));
+    require_true(|c|::element_view_access_admits(|c|::ACCESS_NONE, |c|::ACCESS_MUTABLE, |c|::ACCESS_SHARED));
+    require_true(!|c|::element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_SHARED, |c|::ACCESS_OWNED));
+
+    // Types:
+    //   1: Primitive (u32)
+    //   2: FixedArray { element: 1, literal length 8 }
+    //   3: FixedArray { element: 1, param (owner=20, value=100) }
+    //   4: ElementView { element: 2, access: Mutable }
+    //   5: ElementView { element: 3, access: Shared }
+    let types: [|c|::CallTypeDesc; 5] = [
+        |c|::CallTypeDesc {
+            id: 1u64,
+            shape: |c|::SHAPE_PRIMITIVE,
+            decl_identity: 1u32,
+            owns_linear_claim: false,
+            multiplicity: 0u32,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient: false,
+            quotient_carrier: 0u64,
+            has_restriction: false,
+            restriction_carrier: 0u64,
+            requires_len: 0u64,
+            requires_hash: 0u64,
+            access: |c|::ACCESS_NONE,
+            child_type: 0u64,
+            extent_kind: |c|::EXTENT_LITERAL,
+            extent_owner: 0u64,
+            extent_value_or_len: 0u64,
+            record_storage: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            abstract_opaque: false
+        },
+        |c|::CallTypeDesc {
+            id: 2u64,
+            shape: |c|::SHAPE_FIXED_ARRAY,
+            decl_identity: 2u32,
+            owns_linear_claim: false,
+            multiplicity: 0u32,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient: false,
+            quotient_carrier: 0u64,
+            has_restriction: false,
+            restriction_carrier: 0u64,
+            requires_len: 0u64,
+            requires_hash: 0u64,
+            access: |c|::ACCESS_NONE,
+            child_type: 1u64,
+            extent_kind: |c|::EXTENT_LITERAL,
+            extent_owner: 0u64,
+            extent_value_or_len: 8u64,
+            record_storage: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            abstract_opaque: false
+        },
+        |c|::CallTypeDesc {
+            id: 3u64,
+            shape: |c|::SHAPE_FIXED_ARRAY,
+            decl_identity: 2u32,
+            owns_linear_claim: false,
+            multiplicity: 0u32,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient: false,
+            quotient_carrier: 0u64,
+            has_restriction: false,
+            restriction_carrier: 0u64,
+            requires_len: 0u64,
+            requires_hash: 0u64,
+            access: |c|::ACCESS_NONE,
+            child_type: 1u64,
+            extent_kind: |c|::EXTENT_PARAMETER,
+            extent_owner: 20u64,
+            extent_value_or_len: 100u64,
+            record_storage: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            abstract_opaque: false
+        },
+        |c|::CallTypeDesc {
+            id: 4u64,
+            shape: |c|::SHAPE_ELEMENT_VIEW,
+            decl_identity: 3u32,
+            owns_linear_claim: false,
+            multiplicity: 0u32,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient: false,
+            quotient_carrier: 0u64,
+            has_restriction: false,
+            restriction_carrier: 0u64,
+            requires_len: 0u64,
+            requires_hash: 0u64,
+            access: |c|::ACCESS_MUTABLE,
+            child_type: 2u64,
+            extent_kind: |c|::EXTENT_LITERAL,
+            extent_owner: 0u64,
+            extent_value_or_len: 0u64,
+            record_storage: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            abstract_opaque: false
+        },
+        |c|::CallTypeDesc {
+            id: 5u64,
+            shape: |c|::SHAPE_ELEMENT_VIEW,
+            decl_identity: 3u32,
+            owns_linear_claim: false,
+            multiplicity: 0u32,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient: false,
+            quotient_carrier: 0u64,
+            has_restriction: false,
+            restriction_carrier: 0u64,
+            requires_len: 0u64,
+            requires_hash: 0u64,
+            access: |c|::ACCESS_SHARED,
+            child_type: 3u64,
+            extent_kind: |c|::EXTENT_LITERAL,
+            extent_owner: 0u64,
+            extent_value_or_len: 0u64,
+            record_storage: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            abstract_opaque: false
+        }
+    ];
+    let fields: [|c|::CallFieldDesc; 0] = [];
+    let cases: [|c|::CallCaseDesc; 0] = [];
+    let bindings_ok: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 8u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
+    let bindings_wrong: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 4u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
+
+    // Mutable view of [u32; 8] matches shared view of [u32; N] under SharedBorrow formal when N == 8.
+    require_true(|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_ok[..],
+        4u64,
+        5u64,
+        true,
+        |c|::ACCESS_SHARED,
+        false
+    ));
+    // Wrong literal constant (4 != 8) is refused.
+    require_true(!|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_wrong[..],
+        4u64,
+        5u64,
+        true,
+        |c|::ACCESS_SHARED,
+        false
+    ));
+    // Owned formal access refuses Mutable -> Shared view widening.
+    require_true(!|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_ok[..],
+        4u64,
+        5u64,
+        true,
+        |c|::ACCESS_OWNED,
+        false
+    ));
+}
