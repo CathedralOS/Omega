@@ -1,0 +1,248 @@
+use services.omg as svc;
+use non_observation.omg as nonobs;
+use service_schemas.omg as sch;
+use reach_applications.omg as reach;
+
+public trait PsiInterfacesServiceContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine schema_join_and_services_test()
+    satisfies PsiInterfacesServiceContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable existing: [|sch|::ServiceSchemaRow; 2];
+    existing[0u64] = |sch|::ServiceSchemaRow {
+        declaration: 10u32,
+        application: 20u32,
+        surface_digest: 111u64,
+        is_existing: true
+    };
+    existing[1u64] = |sch|::ServiceSchemaRow {
+        declaration: 10u32,
+        application: 20u32,
+        surface_digest: 111u64,
+        is_existing: true
+    };
+
+    mutable incoming: [|sch|::ServiceSchemaRow; 2];
+    incoming[0u64] = |sch|::ServiceSchemaRow {
+        declaration: 10u32,
+        application: 20u32,
+        surface_digest: 111u64,
+        is_existing: false
+    };
+    incoming[1u64] = |sch|::ServiceSchemaRow {
+        declaration: 30u32,
+        application: 40u32,
+        surface_digest: 222u64,
+        is_existing: false
+    };
+
+    let ok_coalesce: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 1u64, @incoming[..], 2u64);
+    let bad_dup_existing: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 2u64, @incoming[..], 0u64);
+
+    incoming[0u64].surface_digest = 999u64;
+    let bad_conflict: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 1u64, @incoming[..], 1u64);
+
+    incoming[0u64].declaration = 0u32;
+    let bad_absent: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 0u64, @incoming[..], 1u64);
+
+    mutable svcs: [|svc|::ServiceDeclaration; 3];
+    svcs[0u64] = |svc|::ServiceDeclaration {
+        id: 1u64,
+        identity: 10u32,
+        parents_start: 0u64,
+        parents_len: 0u64
+    };
+    svcs[1u64] = |svc|::ServiceDeclaration {
+        id: 2u64,
+        identity: 20u32,
+        parents_start: 0u64,
+        parents_len: 1u64
+    };
+    svcs[2u64] = |svc|::ServiceDeclaration {
+        id: 2u64,
+        identity: 21u32,
+        parents_start: 0u64,
+        parents_len: 0u64
+    };
+
+    require_true(ok_coalesce.ok && ok_coalesce.len == 2u64 && ok_coalesce.rows[0u64].declaration == 10u32 && ok_coalesce.rows[1u64].declaration == 30u32
+        && !bad_dup_existing.ok && !bad_conflict.ok && !bad_absent.ok && |svc|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|svc|::service_has_unique_declaration(
+        @svcs[..],
+        3u64,
+        2u64
+    ) && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 99u64));
+}
+
+machine non_observation_walk_test()
+    satisfies PsiInterfacesServiceContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Types: 1 = Primitive, 2 = Record with live write-only byte view, 3 = Record with erased write-only byte view,
+    // 4 = Empty fixed array of 2 (must NOT require non-observation), 5 = Non-empty fixed array of 2 (MUST require).
+    mutable fields: [|nonobs|::FieldSummary; 2];
+    fields[0u64] = |nonobs|::FieldSummary {
+        erased: false,
+        is_structural: false,
+        child_type: 0u64,
+        byte_carrier_kind: |nonobs|::CARRIER_BORROWED_VIEW,
+        byte_carrier_access: |nonobs|::ACCESS_WRITE_ONLY,
+        byte_carrier_has_access: true
+    };
+    fields[1u64] = fields[0u64];
+    fields[1u64].erased = true;
+
+    mutable cases: [|nonobs|::CaseSummary; 1];
+    mutable types: [|nonobs|::TypeSummary; 5];
+    types[0u64] = |nonobs|::TypeSummary {
+        id: 1u64,
+        shape: |nonobs|::SHAPE_PRIMITIVE,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    types[1u64] = |nonobs|::TypeSummary {
+        id: 2u64,
+        shape: |nonobs|::SHAPE_RECORD,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 1u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    types[2u64] = |nonobs|::TypeSummary {
+        id: 3u64,
+        shape: |nonobs|::SHAPE_RECORD,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 1u64,
+        fields_len: 1u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    types[3u64] = |nonobs|::TypeSummary {
+        id: 4u64,
+        shape: |nonobs|::SHAPE_FIXED_ARRAY,
+        child_type: 2u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: true,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    types[4u64] = |nonobs|::TypeSummary {
+        id: 5u64,
+        shape: |nonobs|::SHAPE_FIXED_ARRAY,
+        child_type: 2u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+
+    mutable p_direct_wo: [|nonobs|::BoundaryParam; 1];
+    p_direct_wo[0u64] = |nonobs|::BoundaryParam { structural_type: 1u64, access: |nonobs|::ACCESS_WRITE_ONLY };
+
+    mutable p_erased: [|nonobs|::BoundaryParam; 1];
+    p_erased[0u64] = |nonobs|::BoundaryParam { structural_type: 3u64, access: |nonobs|::ACCESS_SHARED };
+
+    mutable p_empty_arr: [|nonobs|::BoundaryParam; 1];
+    p_empty_arr[0u64] = |nonobs|::BoundaryParam { structural_type: 4u64, access: |nonobs|::ACCESS_SHARED };
+
+    mutable p_live_arr: [|nonobs|::BoundaryParam; 1];
+    p_live_arr[0u64] = |nonobs|::BoundaryParam { structural_type: 5u64, access: |nonobs|::ACCESS_SHARED };
+
+    require_true(!|nonobs|::requires_checked_non_observation(@p_direct_wo[..], 0u64, @types[..], 5u64, @cases[..], @fields[..]) && |nonobs|::requires_checked_non_observation(
+        @p_direct_wo[..],
+        1u64,
+        @types[..],
+        5u64,
+        @cases[..],
+        @fields[..]
+    ) && !|nonobs|::requires_checked_non_observation(@p_erased[..], 1u64, @types[..], 5u64, @cases[..], @fields[..]) && !|nonobs|::requires_checked_non_observation(
+        @p_empty_arr[..],
+        1u64,
+        @types[..],
+        5u64,
+        @cases[..],
+        @fields[..]
+    ) && |nonobs|::requires_checked_non_observation(@p_live_arr[..], 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+}
+
+machine reach_parameter_slot_and_arg_identity_test()
+    satisfies PsiInterfacesServiceContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 1u64);
+    let s1: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 4u64);
+    let s_oob: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 5u64);
+
+    let m1: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
+        kind: |reach|::ARG_MACHINE,
+        identity: 7u32,
+        value_identity: 0u32,
+        contract_lo: 11u64,
+        contract_hi: 22u64
+    };
+    let m2: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
+        kind: |reach|::ARG_MACHINE,
+        identity: 7u32,
+        value_identity: 0u32,
+        contract_lo: 11u64,
+        contract_hi: 23u64
+    };
+    let c1: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
+        kind: |reach|::ARG_CONFORMANCE,
+        identity: 8u32,
+        value_identity: 9u32,
+        contract_lo: 0u64,
+        contract_hi: 0u64
+    };
+
+    require_true(s0.valid && s0.in_capture && s0.local_index == 1u64 && s1.valid && !s1.in_capture && s1.local_index == 2u64 && !s_oob.valid && |reach|::reach_arg_same_identity(
+        m1,
+        m1
+    ) && !|reach|::reach_arg_same_identity(m1, m2) && |reach|::reach_arg_same_identity(c1, c1) && !|reach|::reach_arg_same_identity(m1, c1));
+}

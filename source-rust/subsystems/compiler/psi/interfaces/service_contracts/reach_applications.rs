@@ -176,7 +176,14 @@ impl ClosedReachApplication {
     }
 
     pub fn parameter(&self, position: u32) -> Option<&ClosedReachParameter> {
-        self.parameters().nth(position as usize)
+        let index = position as usize;
+        if let Some(capture) = &self.capture {
+            if let Some(parameter) = capture.telescope.get(index) {
+                return Some(parameter);
+            }
+            return self.telescope.get(index - capture.telescope.len());
+        }
+        self.telescope.get(index)
     }
 }
 

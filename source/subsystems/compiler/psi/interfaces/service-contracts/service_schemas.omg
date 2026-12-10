@@ -1,0 +1,220 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/service_contracts/service_schemas.rs`.
+
+public const ABSENT_ID: u32 = 0u32;
+
+public data ServiceSchemaRow [copy] {
+    declaration: u32;
+    application: u32;
+    surface_digest: u64;
+    is_existing: bool;
+}
+
+public data JoinSchemasResult [copy] {
+    ok: bool;
+    len: u64;
+    rows: [ServiceSchemaRow; 32];
+}
+
+machine row_key_lt(
+    a: ServiceSchemaRow,
+    b: ServiceSchemaRow
+) -> bool {
+    a.declaration < b.declaration || (a.declaration == b.declaration && a.application < b.application)
+}
+
+machine row_key_eq(
+    a: ServiceSchemaRow,
+    b: ServiceSchemaRow
+) -> bool {
+    a.declaration == b.declaration && a.application == b.application
+}
+
+machine insert_schema_sorted(
+    rows: @mutable [ServiceSchemaRow],
+    pos: u64
+) -> bool
+    requires pos < rows.length
+    terminates?
+{
+    transition pos == 0u64 {
+        true -> true,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            let a: ServiceSchemaRow = rows[prev];
+            let b: ServiceSchemaRow = rows[pos];
+            transition row_key_lt(b, a) {
+                false -> true,
+                true -> {
+                    rows[prev] = b;
+                    rows[pos] = a;
+                    insert_schema_sorted(rows, prev)
+                }
+            }
+        }
+    }
+}
+
+machine copy_and_sort_step(
+    src: @[ServiceSchemaRow],
+    idx: u64,
+    len: u64,
+    dst: @mutable [ServiceSchemaRow],
+    dst_offset: u64,
+    mark_existing: bool
+) -> bool
+    requires idx <= len
+    requires len <= src.length
+    requires dst_offset <= dst.length
+    requires len <= dst.length - dst_offset
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let pos: u64 = dst_offset + idx;
+            mutable r: ServiceSchemaRow = src[idx];
+            r.is_existing = mark_existing;
+            dst[pos] = r;
+            _ = insert_schema_sorted(dst, pos);
+            copy_and_sort_step(src, idx + 1u64, len, dst, dst_offset, mark_existing)
+        }
+    }
+}
+
+machine scan_group_end(
+    rows: @[ServiceSchemaRow],
+    start: u64,
+    idx: u64,
+    total: u64
+) -> u64
+    requires start < total
+    requires idx <= total
+    requires total <= rows.length
+    terminates?
+{
+    transition idx == total {
+        true -> total,
+        false -> {
+            transition row_key_eq(rows[start], rows[idx]) {
+                false -> idx,
+                true -> scan_group_end(rows, start, idx + 1u64, total)
+            }
+        }
+    }
+}
+
+machine validate_group_step(
+    rows: @[ServiceSchemaRow],
+    start: u64,
+    idx: u64,
+    end: u64,
+    existing_count: u64
+) -> bool
+    requires start < end
+    requires idx <= end
+    requires end <= rows.length
+    requires existing_count <= 2u64
+    terminates?
+{
+    transition existing_count > 1u64 {
+        true -> false,
+        false -> {
+            transition idx == end {
+                true -> true,
+                false -> {
+                    let head: ServiceSchemaRow = rows[start];
+                    let cur: ServiceSchemaRow = rows[idx];
+                    transition cur.surface_digest != head.surface_digest {
+                        true -> false,
+                        false -> {
+                            let next_existing: u64 = match cur.is_existing {
+                                true -> existing_count + 1u64,
+                                false -> existing_count
+                            };
+                            validate_group_step(rows, start, idx + 1u64, end, next_existing)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine coalesce_groups_step(
+    sorted: @[ServiceSchemaRow],
+    start: u64,
+    total: u64,
+    out: @mutable [ServiceSchemaRow],
+    out_len: u64
+) -> u64
+    requires start <= total
+    requires total <= sorted.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition start == total {
+        true -> out_len,
+        false -> {
+            let head: ServiceSchemaRow = sorted[start];
+            transition head.declaration == ABSENT_ID || head.application == ABSENT_ID {
+                true -> 18446744073709551615u64,
+                false -> {
+                    let end: u64 = scan_group_end(sorted, start, start + 1u64, total);
+                    transition end <= total {
+                        false -> 18446744073709551615u64,
+                        true -> {
+                            transition start < end {
+                                false -> 18446744073709551615u64,
+                                true -> {
+                                    transition validate_group_step(sorted, start, start, end, 0u64) {
+                                        false -> 18446744073709551615u64,
+                                        true -> {
+                                            transition out_len < out.length {
+                                                false -> 18446744073709551615u64,
+                                                true -> {
+                                                    out[out_len] = head;
+                                                    coalesce_groups_step(sorted, end, total, out, out_len + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalServiceSchema::join`: coalesces equal surfaces per `(declaration, application)`,
+// rejecting absent identities, duplicate existing rows, or surface conflicts.
+public machine join_service_schemas(
+    existing: @[ServiceSchemaRow],
+    existing_len: u64,
+    incoming: @[ServiceSchemaRow],
+    incoming_len: u64
+) -> JoinSchemasResult
+    requires existing_len <= existing.length
+    requires incoming_len <= incoming.length
+    requires existing_len <= 16u64
+    requires incoming_len <= 16u64
+    terminates?
+{
+    mutable sorted: [ServiceSchemaRow; 32];
+    mutable out: [ServiceSchemaRow; 32];
+    let total: u64 = existing_len + incoming_len;
+    transition total == 0u64 {
+        true -> JoinSchemasResult { ok: true, len: 0u64, rows: out },
+        false -> {
+            _ = copy_and_sort_step(existing, 0u64, existing_len, @mutable sorted[..], 0u64, true);
+            _ = copy_and_sort_step(incoming, 0u64, incoming_len, @mutable sorted[..], existing_len, false);
+            let res: u64 = coalesce_groups_step(@sorted[..], 0u64, total, @mutable out[..], 0u64);
+            transition res <= 32u64 {
+                true -> JoinSchemasResult { ok: true, len: res, rows: out },
+                false -> JoinSchemasResult { ok: false, len: 0u64, rows: out }
+            }
+        }
+    }
+}

@@ -24,11 +24,12 @@ impl TerminalServiceSchema {
     /// equal complete surfaces; an existing duplicate or a changed contract is
     /// an inconsistent namespace, not another available implementation.
     pub fn join(existing: &[Self], incoming: &[Self]) -> Result<Vec<Self>, String> {
-        let mut rows = existing
-            .iter()
-            .map(|row| (true, row))
-            .chain(incoming.iter().map(|row| (false, row)))
-            .collect::<Vec<_>>();
+        if existing.is_empty() && incoming.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::with_capacity(existing.len() + incoming.len());
+        rows.extend(existing.iter().map(|row| (true, row)));
+        rows.extend(incoming.iter().map(|row| (false, row)));
         rows.sort_unstable_by_key(|(_, row)| (row.declaration, row.application));
         let mut joined = Vec::with_capacity(rows.len());
         let mut start = 0;
@@ -41,10 +42,16 @@ impl TerminalServiceSchema {
             let group = &rows[start..end];
             if key.0.is_absent()
                 || key.1.is_absent()
-                || group.iter().filter(|(existing, _)| *existing).count() > 1
                 || group
                     .iter()
-                    .any(|(_, row)| row.surface != group[0].1.surface)
+                    .filter(|(existing, _)| *existing)
+                    .take(2)
+                    .count()
+                    > 1
+                || group[1..].iter().any(|(_, row)| {
+                    !Arc::ptr_eq(&row.surface, &group[0].1.surface)
+                        && row.surface != group[0].1.surface
+                })
             {
                 return Err(
                     "service schema publication conflicts with its exact declaration application"

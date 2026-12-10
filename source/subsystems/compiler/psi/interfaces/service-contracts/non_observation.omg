@@ -1,0 +1,410 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/service_contracts/non_observation.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const SHAPE_PRIMITIVE: u8 = 0u8;
+public const SHAPE_REFERENCE: u8 = 1u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 2u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 3u8;
+public const SHAPE_RECORD: u8 = 4u8;
+public const SHAPE_SUM: u8 = 5u8;
+public const SHAPE_MIXED: u8 = 6u8;
+public const SHAPE_FIXED_ARRAY: u8 = 7u8;
+
+public const CARRIER_NONE: u8 = 0u8;
+public const CARRIER_BORROWED_VIEW: u8 = 1u8;
+public const CARRIER_BOUNDED_VIEW: u8 = 2u8;
+public const CARRIER_BOUNDED_OWNED: u8 = 3u8;
+
+public data BoundaryParam [copy] {
+    structural_type: u64;
+    access: u8;
+}
+
+public data FieldSummary [copy] {
+    erased: bool;
+    is_structural: bool;
+    child_type: u64;
+    byte_carrier_kind: u8;
+    byte_carrier_access: u8;
+    byte_carrier_has_access: bool;
+}
+
+public data CaseSummary [copy] {
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data TypeSummary [copy] {
+    id: u64;
+    shape: u8;
+    child_type: u64;
+    access: u8;
+    has_access: bool;
+    byte_carrier_kind: u8;
+    fixed_array_is_zero: bool;
+    fields_start: u64;
+    fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+}
+
+public machine write_only_bytes(
+    carrier_kind: u8,
+    has_access: bool,
+    access: u8
+) -> bool {
+    (carrier_kind == CARRIER_BORROWED_VIEW || carrier_kind == CARRIER_BOUNDED_VIEW) && has_access && access == ACCESS_WRITE_ONLY
+}
+
+data NonObsScratch [copy] {
+    pending: [u64; 64];
+    pending_len: u64;
+    visited: [u64; 64];
+    visited_len: u64;
+}
+
+machine scratch_push(
+    st: @mutable NonObsScratch,
+    id: u64
+) {
+    let n: u64 = st.pending_len;
+    transition n < 64u64 {
+        true -> {
+            st.pending[n] = id;
+            st.pending_len = n + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+machine contains_u64(
+    items: @[u64],
+    idx: u64,
+    len: u64,
+    needle: u64
+) -> bool
+    requires idx <= len
+    requires len <= items.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, idx + 1u64, len, needle)
+            }
+        }
+    }
+}
+
+machine mark_visited(
+    st: @mutable NonObsScratch,
+    id: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = st.visited_len;
+    transition n <= 64u64 {
+        false -> false,
+        true -> {
+            transition contains_u64(@st.visited[..], 0u64, n, id) {
+                true -> false,
+                false -> {
+                    transition n < 64u64 {
+                        true -> {
+                            st.visited[n] = id;
+                            st.visited_len = n + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_type_step(
+    types: @[TypeSummary],
+    idx: u64,
+    len: u64,
+    id: u64
+) -> u64
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition types[idx].id == id {
+                true -> idx,
+                false -> find_type_step(types, idx + 1u64, len, id)
+            }
+        }
+    }
+}
+
+machine fields_require_step(
+    fields: @[FieldSummary],
+    idx: u64,
+    end: u64,
+    st: @mutable NonObsScratch
+) -> bool
+    requires idx <= end
+    requires end <= fields.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let f: FieldSummary = fields[idx];
+            transition f.erased {
+                true -> fields_require_step(fields, idx + 1u64, end, st),
+                false -> {
+                    transition write_only_bytes(f.byte_carrier_kind, f.byte_carrier_has_access, f.byte_carrier_access) {
+                        true -> true,
+                        false -> {
+                            transition f.is_structural {
+                                true -> {
+                                    scratch_push(st, f.child_type);
+                                    fields_require_step(fields, idx + 1u64, end, st)
+                                },
+                                false -> fields_require_step(fields, idx + 1u64, end, st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fields_require_range(
+    fields: @[FieldSummary],
+    start: u64,
+    len: u64,
+    st: @mutable NonObsScratch
+) -> bool
+    terminates?
+{
+    transition start <= fields.length {
+        false -> false,
+        true -> {
+            transition len <= fields.length - start {
+                false -> false,
+                true -> fields_require_step(fields, start, start + len, st)
+            }
+        }
+    }
+}
+
+machine cases_require_step(
+    cases: @[CaseSummary],
+    fields: @[FieldSummary],
+    idx: u64,
+    end: u64,
+    st: @mutable NonObsScratch
+) -> bool
+    requires idx <= end
+    requires end <= cases.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let c: CaseSummary = cases[idx];
+            transition fields_require_range(fields, c.fields_start, c.fields_len, st) {
+                true -> true,
+                false -> cases_require_step(cases, fields, idx + 1u64, end, st)
+            }
+        }
+    }
+}
+
+machine cases_require_range(
+    cases: @[CaseSummary],
+    fields: @[FieldSummary],
+    start: u64,
+    len: u64,
+    st: @mutable NonObsScratch
+) -> bool
+    terminates?
+{
+    transition start <= cases.length {
+        false -> false,
+        true -> {
+            transition len <= cases.length - start {
+                false -> false,
+                true -> cases_require_step(cases, fields, start, start + len, st)
+            }
+        }
+    }
+}
+
+machine step_type(
+    d: TypeSummary,
+    cases: @[CaseSummary],
+    fields: @[FieldSummary],
+    st: @mutable NonObsScratch
+) -> bool
+    terminates?
+{
+    let sh: u8 = d.shape;
+    transition sh == SHAPE_REFERENCE {
+        true -> {
+            transition d.access == ACCESS_WRITE_ONLY {
+                true -> true,
+                false -> {
+                    scratch_push(st, d.child_type);
+                    false
+                }
+            }
+        },
+        false -> {
+            transition sh == SHAPE_ELEMENT_VIEW {
+                true -> {
+                    transition d.has_access && d.access == ACCESS_WRITE_ONLY {
+                        true -> true,
+                        false -> {
+                            scratch_push(st, d.child_type);
+                            false
+                        }
+                    }
+                },
+                false -> {
+                    transition sh == SHAPE_BYTE_SEQUENCE {
+                        true -> write_only_bytes(d.byte_carrier_kind, d.has_access, d.access),
+                        false -> {
+                            transition sh == SHAPE_RECORD {
+                                true -> fields_require_range(fields, d.fields_start, d.fields_len, st),
+                                false -> {
+                                    transition sh == SHAPE_SUM {
+                                        true -> cases_require_range(cases, fields, d.cases_start, d.cases_len, st),
+                                        false -> {
+                                            transition sh == SHAPE_MIXED {
+                                                true -> {
+                                                    transition fields_require_range(fields, d.fields_start, d.fields_len, st) {
+                                                        true -> true,
+                                                        false -> cases_require_range(cases, fields, d.cases_start, d.cases_len, st)
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition sh == SHAPE_FIXED_ARRAY && !d.fixed_array_is_zero {
+                                                        true -> {
+                                                            scratch_push(st, d.child_type);
+                                                            false
+                                                        },
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_params_step(
+    params: @[BoundaryParam],
+    idx: u64,
+    len: u64,
+    st: @mutable NonObsScratch
+) -> bool
+    requires idx <= len
+    requires len <= params.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            let p: BoundaryParam = params[idx];
+            transition p.access == ACCESS_WRITE_ONLY {
+                true -> true,
+                false -> {
+                    scratch_push(st, p.structural_type);
+                    seed_params_step(params, idx + 1u64, len, st)
+                }
+            }
+        }
+    }
+}
+
+machine walk_non_obs(
+    types: @[TypeSummary],
+    types_len: u64,
+    cases: @[CaseSummary],
+    fields: @[FieldSummary],
+    st: @mutable NonObsScratch,
+    fuel: u64
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    let plen: u64 = st.pending_len;
+    transition fuel == 0u64 || plen == 0u64 {
+        true -> false,
+        false -> {
+            transition plen <= 64u64 {
+                false -> false,
+                true -> {
+                    let top: u64 = plen - 1u64;
+                    let cur: u64 = st.pending[top];
+                    st.pending_len = top;
+                    transition !mark_visited(st, cur) {
+                        true -> walk_non_obs(types, types_len, cases, fields, st, fuel - 1u64),
+                        false -> {
+                            let idx: u64 = find_type_step(types, 0u64, types_len, cur);
+                            transition idx < types_len {
+                                false -> walk_non_obs(types, types_len, cases, fields, st, fuel - 1u64),
+                                true -> {
+                                    transition step_type(types[idx], cases, fields, st) {
+                                        true -> true,
+                                        false -> walk_non_obs(types, types_len, cases, fields, st, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `BoundaryMachineDeclaration::requires_checked_non_observation`.
+public machine requires_checked_non_observation(
+    params: @[BoundaryParam],
+    params_len: u64,
+    types: @[TypeSummary],
+    types_len: u64,
+    cases: @[CaseSummary],
+    fields: @[FieldSummary]
+) -> bool
+    requires params_len <= params.length
+    requires types_len <= types.length
+    terminates?
+{
+    transition params_len == 0u64 {
+        true -> false,
+        false -> {
+            mutable st: NonObsScratch;
+            transition seed_params_step(params, 0u64, params_len, @mutable st) {
+                true -> true,
+                false -> walk_non_obs(types, types_len, cases, fields, @mutable st, 256u64)
+            }
+        }
+    }
+}
