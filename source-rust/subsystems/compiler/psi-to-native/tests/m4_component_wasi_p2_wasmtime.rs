@@ -1,6 +1,5 @@
-﻿//! End-to-end live Wasmtime 51.0.0 verification for WASI Preview 2 / Component Model (`\0asm\x0d\x00\x01\x00`).
+//! End-to-end live Wasmtime 51.0.0 verification for WASI Preview 2 / Component Model (`\0asm\x0d\x00\x01\x00`).
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -210,11 +209,12 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
         emit_component_and_wit(&core_bytes, &imports, &types, "hello-p2", true, &[], true)
             .expect("emit component");
 
-    let mut allowed = BTreeSet::new();
-    allowed.insert("wasi:io/error@0.2.0".to_owned());
-    allowed.insert("wasi:io/poll@0.2.0".to_owned());
-    allowed.insert("wasi:io/streams@0.2.0".to_owned());
-    allowed.insert("wasi:cli/stdout@0.2.0".to_owned());
+    let allowed = vec![
+        "wasi:io/error@0.2.0".to_owned(),
+        "wasi:io/poll@0.2.0".to_owned(),
+        "wasi:io/streams@0.2.0".to_owned(),
+        "wasi:cli/stdout@0.2.0".to_owned(),
+    ];
     validate_wasm_component_binary(
         &emitted.component_bytes,
         &ComponentValidationContract {
@@ -445,7 +445,7 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
         &ComponentValidationContract {
             expect_memory64: false,
             expected_core_imports: expected_core,
-            allowed_component_imports: BTreeSet::new(),
+            allowed_component_imports: Vec::new(),
             require_exact_component_imports: false,
         },
     )
@@ -653,7 +653,7 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
         &ComponentValidationContract {
             expect_memory64: false,
             expected_core_imports: Vec::new(),
-            allowed_component_imports: BTreeSet::new(),
+            allowed_component_imports: Vec::new(),
             require_exact_component_imports: true,
         },
     )
@@ -836,7 +836,7 @@ fn component_validator_rejects_corrupt_header_truncated_and_ambient_imports() {
         &ComponentValidationContract {
             expect_memory64: false,
             expected_core_imports: Vec::new(),
-            allowed_component_imports: BTreeSet::new(),
+            allowed_component_imports: Vec::new(),
             require_exact_component_imports: true,
         },
     )

@@ -2,8 +2,6 @@
 //! CFG structuring, operation lowering, binary serialization, and mandatory
 //! in-process structural validation.
 
-use std::collections::BTreeSet;
-
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use diagnostics::Diagnostic;
 use provider_admission::AdmittedNativeProviders;
@@ -375,7 +373,7 @@ pub fn emit_wasm_module(
             ))]
         })?;
 
-        let mut allowed_component_imports: BTreeSet<String> =
+        let mut allowed_component_imports: Vec<String> =
             crate::wasm::component::wasi_p2::collect_required_interfaces(&wasm_module.imports)
                 .into_iter()
                 .map(|iface| iface.interface_name().to_owned())
@@ -385,12 +383,14 @@ pub fn emit_wasm_module(
                 && crate::wasm::component::wasi_p2::WasiP2Interface::from_module_name(&imp.module)
                     .is_none()
             {
-                allowed_component_imports.insert(crate::wasm::component::wit::to_kebab_ident(
+                allowed_component_imports.push(crate::wasm::component::wit::to_kebab_ident(
                     &imp.module,
                     "custom",
                 ));
             }
         }
+        allowed_component_imports.sort_unstable();
+        allowed_component_imports.dedup();
         let comp_contract = crate::wasm::validate::ComponentValidationContract {
             expect_memory64: is_memory64,
             expected_core_imports: import_plan.expected_imports.clone(),

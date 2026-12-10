@@ -5,8 +5,6 @@
 //! [`validate_wasm_binary`], and zero-ambient-import correspondence against
 //! admitted component imports.
 
-use std::collections::BTreeSet;
-
 use crate::wasm::validate::validator::{
     ExpectedWasmImport, ValidationContract, ValidationError, validate_wasm_binary,
 };
@@ -15,7 +13,7 @@ use crate::wasm::validate::validator::{
 pub struct ComponentValidationContract {
     pub expect_memory64: bool,
     pub expected_core_imports: Vec<ExpectedWasmImport>,
-    pub allowed_component_imports: BTreeSet<String>,
+    pub allowed_component_imports: Vec<String>,
     pub require_exact_component_imports: bool,
 }
 

@@ -101,25 +101,19 @@ fn hosted_foreign_frames_update_commitment_and_preserve_canonical_set() {
         candidate.requirement_identity,
     )
     .unwrap();
-    let unchanged = base
-        .clone()
-        .with_hosted_foreign_frames(std::collections::BTreeSet::new());
+    let unchanged = base.clone().with_hosted_foreign_frames([]);
     assert_eq!(unchanged.commitment(), base.commitment());
     assert!(unchanged.hosted_foreign_frames().is_empty());
 
-    let receipts_a = std::collections::BTreeSet::from([[2u8; 32], [1u8; 32]]);
-    let receipts_b = std::collections::BTreeSet::from([[3u8; 32]]);
+    let receipts_a = [[2u8; 32], [1u8; 32]];
+    let receipts_b = [[3u8; 32]];
     let updated = base
         .clone()
         .with_hosted_foreign_frames(receipts_a)
         .with_hosted_foreign_frames(receipts_b);
     assert_ne!(updated.commitment(), base.commitment());
     assert_eq!(
-        updated
-            .hosted_foreign_frames()
-            .iter()
-            .copied()
-            .collect::<Vec<_>>(),
-        vec![[1u8; 32], [2u8; 32], [3u8; 32]]
+        updated.hosted_foreign_frames(),
+        &[[1u8; 32], [2u8; 32], [3u8; 32]][..]
     );
 }

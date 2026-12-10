@@ -1,0 +1,250 @@
+// Data-oriented hosted foreign-frame receipt set merging, canonical slice equality,
+// and power-of-two open-addressed 256-bit digest interning without SipHash.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/same-stack/src/admit_same_stack_contribution.rs`,
+// `verification/runtime-publication/publication.rs`, and `representations/machine-code/src/encoding/encoding.rs`.
+
+public const CMP_LESS: i8 = -1i8;
+public const CMP_EQUAL: i8 = 0i8;
+public const CMP_GREATER: i8 = 1i8;
+
+// 256-bit digest represented as four 64-bit words for canonical ordering and direct slot indexing.
+public data DigestWords [copy] {
+    w0: u64;
+    w1: u64;
+    w2: u64;
+    w3: u64;
+}
+
+public data InternSlot [copy] {
+    occupied: bool;
+    digest: DigestWords;
+    row_index: u32;
+}
+
+public data InternOutcome [copy] {
+    found_existing: bool;
+    row_index: u32;
+    slot_index: u64;
+}
+
+public machine digest_words_eq(
+    a: DigestWords,
+    b: DigestWords
+) -> bool {
+    a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3
+}
+
+public machine digest_words_cmp(
+    a: DigestWords,
+    b: DigestWords
+) -> i8 {
+    match a.w0 < b.w0 {
+        true -> CMP_LESS,
+        false ->
+            match a.w0 > b.w0 {
+                true -> CMP_GREATER,
+                false ->
+                    match a.w1 < b.w1 {
+                        true -> CMP_LESS,
+                        false ->
+                            match a.w1 > b.w1 {
+                                true -> CMP_GREATER,
+                                false ->
+                                    match a.w2 < b.w2 {
+                                        true -> CMP_LESS,
+                                        false ->
+                                            match a.w2 > b.w2 {
+                                                true -> CMP_GREATER,
+                                                false ->
+                                                    match a.w3 < b.w3 {
+                                                        true -> CMP_LESS,
+                                                        false ->
+                                                            match a.w3 > b.w3 {
+                                                                true -> CMP_GREATER,
+                                                                false -> CMP_EQUAL
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// O(N + M) proved-terminating two-pointer union of two sorted deduplicated hosted-frame
+// receipt slices into `out`, returning the merged count.
+// Mirrors `admit_same_stack_contribution.rs::with_hosted_foreign_frames`.
+public machine merge_sorted_hosted_receipts(
+    a: @[DigestWords],
+    b: @[DigestWords],
+    out: @mutable [DigestWords]
+) -> u64
+    requires a.length <= 1000000u64
+    requires b.length <= 1000000u64
+    requires a.length + b.length <= out.length
+{
+    merge_sorted_loop(a, b, out, 0u64, 0u64, 0u64, a.length + b.length)
+}
+
+machine merge_sorted_loop(
+    a: @[DigestWords],
+    b: @[DigestWords],
+    out: @mutable [DigestWords],
+    i: u64,
+    j: u64,
+    k: u64,
+    rem: u64
+) -> u64
+    requires a.length <= 1000000u64
+    requires b.length <= 1000000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires k <= out.length
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+{
+    match i < a.length && j < b.length {
+        true ->
+            match k < out.length && rem >= 2u64 {
+                false -> k,
+                true -> {
+                    let da: DigestWords = a[i];
+                    let db: DigestWords = b[j];
+                    let ord: i8 = digest_words_cmp(da, db);
+                    match ord == CMP_LESS {
+                        true -> {
+                            out[k] = da;
+                            merge_sorted_loop(a, b, out, i + 1u64, j, k + 1u64, rem - 1u64)
+                        },
+                        false ->
+                            match ord == CMP_GREATER {
+                                true -> {
+                                    out[k] = db;
+                                    merge_sorted_loop(a, b, out, i, j + 1u64, k + 1u64, rem - 1u64)
+                                },
+                                false -> {
+                                    out[k] = da;
+                                    merge_sorted_loop(a, b, out, i + 1u64, j + 1u64, k + 1u64, rem - 2u64)
+                                }
+                            }
+                    }
+                }
+            },
+        false ->
+            match i < a.length {
+                true ->
+                    match k < out.length && rem >= 1u64 {
+                        false -> k,
+                        true -> {
+                            out[k] = a[i];
+                            merge_sorted_loop(a, b, out, i + 1u64, j, k + 1u64, rem - 1u64)
+                        }
+                    },
+                false ->
+                    match j < b.length {
+                        true ->
+                            match k < out.length && rem >= 1u64 {
+                                false -> k,
+                                true -> {
+                                    out[k] = b[j];
+                                    merge_sorted_loop(a, b, out, i, j + 1u64, k + 1u64, rem - 1u64)
+                                }
+                            },
+                        false -> k
+                    }
+            }
+    }
+}
+
+// Canonical sorted slice equality check mirroring `publication.rs::validate_same_stack`.
+public machine hosted_receipts_eq(
+    a: @[DigestWords],
+    b: @[DigestWords]
+) -> bool {
+    match a.length == b.length {
+        false -> false,
+        true -> hosted_receipts_eq_loop(a, b, 0u64)
+    }
+}
+
+machine hosted_receipts_eq_loop(
+    a: @[DigestWords],
+    b: @[DigestWords],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    match idx < a.length {
+        false -> true,
+        true ->
+            match digest_words_eq(a[idx], b[idx]) {
+                false -> false,
+                true -> hosted_receipts_eq_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+// Direct-indexed power-of-two open-addressed probe over 256-bit digests without SipHash.
+// Mirrors `representations/machine-code/src/encoding/encoding.rs::SharedFootprints`.
+public machine intern_digest_open_addressed(
+    table: @mutable [InternSlot],
+    digest: DigestWords,
+    next_row_index: u32
+) -> InternOutcome
+    requires table.length > 0u64
+{
+    let start: u64 = digest.w0 % table.length;
+    probe_and_insert(table, digest, next_row_index, start, 0u64)
+}
+
+machine probe_and_insert(
+    table: @mutable [InternSlot],
+    digest: DigestWords,
+    next_row_index: u32,
+    slot_idx: u64,
+    step: u64
+) -> InternOutcome
+    requires table.length > 0u64
+    requires slot_idx < table.length
+    requires step <= table.length
+    terminates by table.length - step
+{
+    match step < table.length {
+        false -> InternOutcome {
+                found_existing: false,
+                row_index: 0u32,
+                slot_index: table.length
+            },
+        true -> {
+            let entry: InternSlot = table[slot_idx];
+            match !entry.occupied {
+                true -> {
+                    table[slot_idx] = InternSlot { occupied: true, digest: digest, row_index: next_row_index };
+                    InternOutcome {
+                        found_existing: false,
+                        row_index: next_row_index,
+                        slot_index: slot_idx
+                    }
+                },
+                false ->
+                    match digest_words_eq(entry.digest, digest) {
+                        true -> InternOutcome {
+                                found_existing: true,
+                                row_index: entry.row_index,
+                                slot_index: slot_idx
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_idx + 1u64 < table.length {
+                                true -> slot_idx + 1u64,
+                                false -> 0u64
+                            };
+                            probe_and_insert(table, digest, next_row_index, next_slot, step + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
