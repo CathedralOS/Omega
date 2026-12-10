@@ -1,0 +1,8 @@
+use activation_progress_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "activation_progress" };
+    _ = builder.tests.group::<|test|::ActivationProgressTests::run>();
+}

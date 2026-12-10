@@ -1,0 +1,419 @@
+use activation_progress.omg as ap;
+
+public trait ActivationProgressTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_fixed_point_and_cfg_cycle_progress()
+    satisfies ActivationProgressTests::run
+    crashes? Trap
+{
+    let empty_dyn: [u64; 0] = [];
+    let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
+
+    // Case 1: Unranked machine with a loop that crosses a park boundary -> STATUS_OK.
+    // Block 0 (entry) -> Block 1 (parks) -> Block 0; Block 0 also -> Block 2 (returns).
+    let m_park_loop: [|ap|::MachineRow; 1] = [|ap|::MachineRow { terminates: false, entry_block: 0u64, block_start: 0u64, block_len: 3u64 }];
+    let b_park_loop: [|ap|::BlockRow; 3] = [
+        |ap|::BlockRow {
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |ap|::TERM_OTHER,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |ap|::BlockRow {
+            op_start: 0u64,
+            op_len: 1u64,
+            term_kind: |ap|::TERM_OTHER,
+            invoke_callee: 0u64,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |ap|::BlockRow {
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |ap|::TERM_RETURN,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        }
+    ];
+    let ops_park: [|ap|::OpRow; 1] = [|ap|::OpRow { kind: |ap|::OP_PARK_BOUNDARY, target_or_start: 0u64, target_len: 0u64 }];
+    let succs_park: [u64; 3] = [1u64, 2u64, 0u64];
+
+    mutable may_ret: [bool; 4] = [false, false, false, false];
+    mutable stops: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable vis: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
+    mutable mat: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+
+    require_true(|ap|::verify_per_step_progress(
+        @m_park_loop[..],
+        @b_park_loop[..],
+        @ops_park[..],
+        @empty_dyn[..],
+        @succs_park[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_OK);
+    require_true(may_ret[0u64]);
+
+    // Case 2: Same loop WITHOUT park -> STATUS_ERR_CFG_CYCLE.
+    let ops_noop: [|ap|::OpRow; 1] = [|ap|::OpRow { kind: |ap|::OP_OTHER, target_or_start: 0u64, target_len: 0u64 }];
+    require_true(|ap|::verify_per_step_progress(
+        @m_park_loop[..],
+        @b_park_loop[..],
+        @ops_noop[..],
+        @empty_dyn[..],
+        @succs_park[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_ERR_CFG_CYCLE);
+
+    // Case 3: Unranked machine M0 loops calling helper M1 that ALWAYS parks -> STATUS_OK.
+    let m_helper_parks: [|ap|::MachineRow; 2] = [
+        |ap|::MachineRow {
+            terminates: false,
+            entry_block: 0u64,
+            block_start: 0u64,
+            block_len: 1u64
+        },
+        |ap|::MachineRow {
+            terminates: false,
+            entry_block: 0u64,
+            block_start: 1u64,
+            block_len: 1u64
+        }
+    ];
+    let b_helper_parks: [|ap|::BlockRow; 2] = [
+        |ap|::BlockRow {
+            op_start: 0u64,
+            op_len: 1u64,
+            term_kind: |ap|::TERM_OTHER,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 1u64
+        },
+        |ap|::BlockRow {
+            op_start: 1u64,
+            op_len: 1u64,
+            term_kind: |ap|::TERM_RETURN,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        }
+    ];
+    let ops_helper: [|ap|::OpRow; 2] = [
+        |ap|::OpRow {
+            kind: |ap|::OP_CALL_MACHINE,
+            target_or_start: 1u64,
+            target_len: 0u64
+        },
+        |ap|::OpRow {
+            kind: |ap|::OP_PARK_BOUNDARY,
+            target_or_start: 0u64,
+            target_len: 0u64
+        }
+    ];
+    let succs_self: [u64; 1] = [0u64];
+    require_true(|ap|::verify_per_step_progress(
+        @m_helper_parks[..],
+        @b_helper_parks[..],
+        @ops_helper[..],
+        @empty_dyn[..],
+        @succs_self[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_OK);
+    require_true(!may_ret[0u64]);
+    require_true(!may_ret[1u64]);
+
+    // Case 4: Non-terminating non-park boundary call -> STATUS_ERR_NON_TERM_BOUNDARY.
+    let ops_nonterm: [|ap|::OpRow; 1] = [|ap|::OpRow { kind: |ap|::OP_NON_TERM_BOUNDARY, target_or_start: 0u64, target_len: 0u64 }];
+    require_true(|ap|::verify_per_step_progress(
+        @m_park_loop[..],
+        @b_park_loop[..],
+        @ops_nonterm[..],
+        @empty_dyn[..],
+        @succs_park[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_ERR_NON_TERM_BOUNDARY);
+}
+
+public machine test_inter_machine_unranked_call_cycle()
+    satisfies ActivationProgressTests::run
+    crashes? Trap
+{
+    let empty_dyn: [u64; 0] = [];
+    let empty_succs: [u64; 0] = [];
+    let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
+
+    mutable may_ret: [bool; 4] = [false, false, false, false];
+    mutable stops: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable vis: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
+    mutable mat: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+
+    // Mutual recursion M0 <-> M1 (unranked) without parking -> STATUS_ERR_CALL_CYCLE.
+    let m_rec: [|ap|::MachineRow; 2] = [
+        |ap|::MachineRow {
+            terminates: false,
+            entry_block: 0u64,
+            block_start: 0u64,
+            block_len: 1u64
+        },
+        |ap|::MachineRow {
+            terminates: false,
+            entry_block: 0u64,
+            block_start: 1u64,
+            block_len: 1u64
+        }
+    ];
+    let b_rec: [|ap|::BlockRow; 2] = [
+        |ap|::BlockRow {
+            op_start: 0u64,
+            op_len: 1u64,
+            term_kind: |ap|::TERM_RETURN,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        },
+        |ap|::BlockRow {
+            op_start: 1u64,
+            op_len: 1u64,
+            term_kind: |ap|::TERM_RETURN,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        }
+    ];
+    let ops_rec: [|ap|::OpRow; 2] = [
+        |ap|::OpRow {
+            kind: |ap|::OP_CALL_MACHINE,
+            target_or_start: 1u64,
+            target_len: 0u64
+        },
+        |ap|::OpRow {
+            kind: |ap|::OP_CALL_MACHINE,
+            target_or_start: 0u64,
+            target_len: 0u64
+        }
+    ];
+    require_true(|ap|::verify_per_step_progress(
+        @m_rec[..],
+        @b_rec[..],
+        @ops_rec[..],
+        @empty_dyn[..],
+        @empty_succs[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_ERR_CALL_CYCLE);
+
+    // M0 parks BEFORE calling M1 -> edge M0 -> M1 is cut -> STATUS_OK.
+    let b_cut: [|ap|::BlockRow; 2] = [
+        |ap|::BlockRow {
+            op_start: 0u64,
+            op_len: 2u64,
+            term_kind: |ap|::TERM_RETURN,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        },
+        |ap|::BlockRow {
+            op_start: 2u64,
+            op_len: 1u64,
+            term_kind: |ap|::TERM_RETURN,
+            invoke_callee: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        }
+    ];
+    let ops_cut: [|ap|::OpRow; 3] = [
+        |ap|::OpRow {
+            kind: |ap|::OP_PARK_BOUNDARY,
+            target_or_start: 0u64,
+            target_len: 0u64
+        },
+        |ap|::OpRow {
+            kind: |ap|::OP_CALL_MACHINE,
+            target_or_start: 1u64,
+            target_len: 0u64
+        },
+        |ap|::OpRow {
+            kind: |ap|::OP_CALL_MACHINE,
+            target_or_start: 0u64,
+            target_len: 0u64
+        }
+    ];
+    require_true(|ap|::verify_per_step_progress(
+        @m_rec[..],
+        @b_cut[..],
+        @ops_cut[..],
+        @empty_dyn[..],
+        @empty_succs[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_OK);
+
+    // Both M0 and M1 proved whole-machine termination -> fast path STATUS_OK.
+    let m_term: [|ap|::MachineRow; 2] = [
+        |ap|::MachineRow {
+            terminates: true,
+            entry_block: 0u64,
+            block_start: 0u64,
+            block_len: 1u64
+        },
+        |ap|::MachineRow {
+            terminates: true,
+            entry_block: 0u64,
+            block_start: 1u64,
+            block_len: 1u64
+        }
+    ];
+    require_true(|ap|::verify_per_step_progress(
+        @m_term[..],
+        @b_rec[..],
+        @ops_rec[..],
+        @empty_dyn[..],
+        @empty_succs[..],
+        @mutable may_ret[..],
+        @mutable stops[..],
+        @mutable vis[..],
+        @mutable color[..],
+        @mutable stack[..],
+        @mutable cstack[..],
+        @mutable mat[..],
+        64u64
+    ) == |ap|::STATUS_OK);
+}

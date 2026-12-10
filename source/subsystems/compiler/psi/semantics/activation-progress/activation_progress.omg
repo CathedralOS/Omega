@@ -1,0 +1,1270 @@
+// 1:1 port of `invocations/calls/owned_activation/progress.rs`:
+// Per-step progress verification for owned activations (monotone may-return
+// fixed point, step-cut intra-machine CFG cycle detection, and step-cut
+// inter-machine unranked call-cycle detection).
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_PARK_BOUNDARY: u64 = 1u64;
+public const OP_NON_TERM_BOUNDARY: u64 = 2u64;
+public const OP_CALL_MACHINE: u64 = 3u64;
+public const OP_CALL_DYNAMIC: u64 = 4u64;
+
+public const TERM_OTHER: u64 = 0u64;
+public const TERM_RETURN: u64 = 1u64;
+public const TERM_INVOKE_NO_NORMAL: u64 = 2u64;
+public const TERM_NON_TERM_EXTERNAL: u64 = 3u64;
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_ERR_NON_TERM_BOUNDARY: u64 = 1u64;
+public const STATUS_ERR_NON_TERM_EXTERNAL: u64 = 2u64;
+public const STATUS_ERR_CFG_CYCLE: u64 = 3u64;
+public const STATUS_ERR_CALL_CYCLE: u64 = 4u64;
+public const STATUS_ERR_CAPACITY: u64 = 5u64;
+
+public data MachineRow [copy] {
+    terminates: bool;
+    entry_block: u64;
+    block_start: u64;
+    block_len: u64;
+}
+
+public data BlockRow [copy] {
+    op_start: u64;
+    op_len: u64;
+    term_kind: u64;
+    invoke_callee: u64;
+    succ_start: u64;
+    succ_len: u64;
+}
+
+public data OpRow [copy] {
+    kind: u64;
+    target_or_start: u64;
+    target_len: u64;
+}
+
+public data DfsCursor [copy] {
+    node: u64;
+    edge_off: u64;
+}
+
+// Check if any dynamic call target may return without parking.
+machine any_dynamic_target_returns_loop(
+    dyn_targets: @[u64],
+    may_return: @[bool],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> false,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < dyn_targets.length {
+                false -> false,
+                true -> {
+                    let callee: u64 = dyn_targets[idx];
+                    match callee < may_return.length && may_return[callee] {
+                        true -> true,
+                        false -> any_dynamic_target_returns_loop(dyn_targets, may_return, start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `block_stops_before_terminator`.
+machine block_stops_ops_loop(
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    may_return: @[bool],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> false,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < ops.length {
+                false -> false,
+                true -> {
+                    let op: OpRow = ops[idx];
+                    match op.kind == OP_PARK_BOUNDARY {
+                        true -> true,
+                        false ->
+                            match op.kind == OP_CALL_MACHINE {
+                                true ->
+                                    match op.target_or_start < may_return.length && may_return[op.target_or_start] {
+                                        false -> true,
+                                        true -> block_stops_ops_loop(ops, dyn_targets, may_return, start, len, off + 1u64)
+                                    },
+                                false ->
+                                    match op.kind == OP_CALL_DYNAMIC {
+                                        true ->
+                                            match any_dynamic_target_returns_loop(dyn_targets, may_return, op.target_or_start, op.target_len, 0u64) {
+                                                false -> true,
+                                                true -> block_stops_ops_loop(ops, dyn_targets, may_return, start, len, off + 1u64)
+                                            },
+                                        false -> block_stops_ops_loop(ops, dyn_targets, may_return, start, len, off + 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine block_stops_before_terminator(
+    block: BlockRow,
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    may_return: @[bool]
+) -> bool {
+    block_stops_ops_loop(ops, dyn_targets, may_return, block.op_start, block.op_len, 0u64)
+}
+
+// Validate non-terminating boundary calls & external completions.
+machine check_ops_boundary_term_loop(
+    ops: @[OpRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> STATUS_OK,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < ops.length {
+                false -> STATUS_OK,
+                true ->
+                    match ops[idx].kind == OP_NON_TERM_BOUNDARY {
+                        true -> STATUS_ERR_NON_TERM_BOUNDARY,
+                        false -> check_ops_boundary_term_loop(ops, start, len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine check_blocks_boundary_term_loop(
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> STATUS_OK,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < blocks.length {
+                false -> STATUS_OK,
+                true -> {
+                    let blk: BlockRow = blocks[idx];
+                    let st: u64 = check_ops_boundary_term_loop(ops, blk.op_start, blk.op_len, 0u64);
+                    match st == STATUS_OK {
+                        false -> st,
+                        true ->
+                            match blk.term_kind == TERM_NON_TERM_EXTERNAL {
+                                true -> STATUS_ERR_NON_TERM_EXTERNAL,
+                                false -> check_blocks_boundary_term_loop(blocks, ops, start, len, off + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_machines_boundary_term_loop(
+    machines: @[MachineRow],
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    idx: u64,
+    all_terminate: @mutable [bool]
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx < machines.length {
+        false -> STATUS_OK,
+        true -> {
+            let m: MachineRow = machines[idx];
+            match !m.terminates && all_terminate.length > 0u64 {
+                true -> {
+                    all_terminate[0u64] = false;
+                },
+                false -> {
+                }
+            };
+            let st: u64 = check_blocks_boundary_term_loop(blocks, ops, m.block_start, m.block_len, 0u64);
+            match st == STATUS_OK {
+                false -> st,
+                true -> check_machines_boundary_term_loop(machines, blocks, ops, idx + 1u64, all_terminate)
+            }
+        }
+    }
+}
+
+// Clear a boolean scratch slice [0..len).
+machine clear_bools_loop(
+    buf: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true ->
+            match idx < buf.length {
+                false -> {
+                },
+                true -> {
+                    buf[idx] = false;
+                    clear_bools_loop(buf, len, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine clear_u64s_loop(
+    buf: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true ->
+            match idx < buf.length {
+                false -> {
+                },
+                true -> {
+                    buf[idx] = 0u64;
+                    clear_u64s_loop(buf, len, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine push_succs_loop(
+    succs: @[u64],
+    start: u64,
+    len: u64,
+    off: u64,
+    stack: @mutable [u64],
+    stack_len: @mutable [u64]
+)
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> {
+        },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < succs.length && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+                false -> {
+                },
+                true -> {
+                    let sp: u64 = stack_len[0u64];
+                    stack[sp] = succs[idx];
+                    stack_len[0u64] = sp +% 1u64;
+                    push_succs_loop(succs, start, len, off + 1u64, stack, stack_len)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `machine_may_return_without_parking`.
+machine may_return_dfs_loop(
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @[bool],
+    block_start: u64,
+    block_len: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    stack_len: @mutable [u64],
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match stack_len.length == 0u64 || stack_len[0u64] == 0u64 {
+        true -> false,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = stack_len[0u64] - 1u64;
+                    stack_len[0u64] = top;
+                    match top < stack.length {
+                        false -> false,
+                        true -> {
+                            let local_blk: u64 = stack[top];
+                            match local_blk < block_len && local_blk < visited.length {
+                                false ->
+                                    may_return_dfs_loop(
+                                        blocks,
+                                        ops,
+                                        dyn_targets,
+                                        succs,
+                                        may_return,
+                                        block_start,
+                                        block_len,
+                                        visited,
+                                        stack,
+                                        stack_len,
+                                        fuel - 1u64
+                                    ),
+                                true ->
+                                    match visited[local_blk] {
+                                        true ->
+                                            may_return_dfs_loop(
+                                                blocks,
+                                                ops,
+                                                dyn_targets,
+                                                succs,
+                                                may_return,
+                                                block_start,
+                                                block_len,
+                                                visited,
+                                                stack,
+                                                stack_len,
+                                                fuel - 1u64
+                                            ),
+                                        false -> {
+                                            visited[local_blk] = true;
+                                            let bi: u64 = block_start +% local_blk;
+                                            match bi < blocks.length {
+                                                false ->
+                                                    may_return_dfs_loop(
+                                                        blocks,
+                                                        ops,
+                                                        dyn_targets,
+                                                        succs,
+                                                        may_return,
+                                                        block_start,
+                                                        block_len,
+                                                        visited,
+                                                        stack,
+                                                        stack_len,
+                                                        fuel - 1u64
+                                                    ),
+                                                true -> {
+                                                    let blk: BlockRow = blocks[bi];
+                                                    match block_stops_before_terminator(blk, ops, dyn_targets, may_return) {
+                                                        true ->
+                                                            may_return_dfs_loop(
+                                                                blocks,
+                                                                ops,
+                                                                dyn_targets,
+                                                                succs,
+                                                                may_return,
+                                                                block_start,
+                                                                block_len,
+                                                                visited,
+                                                                stack,
+                                                                stack_len,
+                                                                fuel - 1u64
+                                                            ),
+                                                        false ->
+                                                            match blk.term_kind == TERM_RETURN {
+                                                                true -> true,
+                                                                false -> {
+                                                                    push_succs_loop(succs, blk.succ_start, blk.succ_len, 0u64, stack, stack_len);
+                                                                    may_return_dfs_loop(
+                                                                        blocks,
+                                                                        ops,
+                                                                        dyn_targets,
+                                                                        succs,
+                                                                        may_return,
+                                                                        block_start,
+                                                                        block_len,
+                                                                        visited,
+                                                                        stack,
+                                                                        stack_len,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine machine_may_return_without_parking(
+    m: MachineRow,
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @[bool],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    fuel: u64
+) -> bool {
+    match m.entry_block < m.block_len && stack.length > 0u64 {
+        false -> false,
+        true -> {
+            clear_bools_loop(visited, m.block_len, 0u64);
+            stack[0u64] = m.entry_block;
+            mutable slen: [u64; 1] = [1u64];
+            may_return_dfs_loop(blocks, ops, dyn_targets, succs, may_return, m.block_start, m.block_len, visited, stack, @mutable slen[..], fuel)
+        }
+    }
+}
+
+machine fixed_point_pass_loop(
+    machines: @[MachineRow],
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @mutable [bool],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    fuel: u64,
+    idx: u64,
+    changed: @mutable [bool]
+)
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx < machines.length {
+        false -> {
+        },
+        true ->
+            match idx < may_return.length && may_return[idx] {
+                true -> fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, fuel, idx + 1u64, changed),
+                false -> {
+                    let returns_now: bool = machine_may_return_without_parking(
+                        machines[idx],
+                        blocks,
+                        ops,
+                        dyn_targets,
+                        succs,
+                        @may_return[..],
+                        visited,
+                        stack,
+                        fuel
+                    );
+                    match returns_now && idx < may_return.length {
+                        true -> {
+                            may_return[idx] = true;
+                            match changed.length > 0u64 {
+                                true -> {
+                                    changed[0u64] = true;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, fuel, idx + 1u64, changed)
+                }
+            }
+    }
+}
+
+machine fixed_point_loop(
+    machines: @[MachineRow],
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @mutable [bool],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    dfs_fuel: u64,
+    rounds_left: u64
+)
+    terminates by rounds_left
+{
+    match rounds_left == 0u64 {
+        true -> {
+        },
+        false -> {
+            mutable changed: [bool; 1] = [false];
+            fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, dfs_fuel, 0u64, @mutable changed[..]);
+            match changed[0u64] {
+                false -> {
+                },
+                true -> fixed_point_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, dfs_fuel, rounds_left - 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `has_step_cut_cfg_cycle` using the isomorphic n-node block graph
+// (edges out of block i are traversed iff !stops[i]).
+machine precompute_block_stops_loop(
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    may_return: @[bool],
+    block_start: u64,
+    block_len: u64,
+    off: u64,
+    stops: @mutable [bool]
+)
+    requires off <= block_len
+    terminates by block_len - off
+{
+    match off < block_len {
+        false -> {
+        },
+        true -> {
+            let bi: u64 = block_start +% off;
+            match bi < blocks.length && off < stops.length {
+                false -> {
+                },
+                true -> {
+                    stops[off] = block_stops_before_terminator(blocks[bi], ops, dyn_targets, may_return);
+                    precompute_block_stops_loop(blocks, ops, dyn_targets, may_return, block_start, block_len, off + 1u64, stops)
+                }
+            }
+        }
+    }
+}
+
+machine cfg_cycle_dfs_loop(
+    blocks: @[BlockRow],
+    succs: @[u64],
+    stops: @[bool],
+    block_start: u64,
+    block_len: u64,
+    color: @mutable [u64],
+    cursor_stack: @mutable [DfsCursor],
+    stack_len: @mutable [u64],
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match stack_len.length == 0u64 || stack_len[0u64] == 0u64 {
+        true -> false,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = stack_len[0u64] - 1u64;
+                    match top_idx < cursor_stack.length {
+                        false -> false,
+                        true -> {
+                            let cur: DfsCursor = cursor_stack[top_idx];
+                            let bi: u64 = block_start +% cur.node;
+                            match cur.node < block_len && cur.node < stops.length && bi < blocks.length {
+                                false -> {
+                                    stack_len[0u64] = top_idx;
+                                    cfg_cycle_dfs_loop(blocks, succs, stops, block_start, block_len, color, cursor_stack, stack_len, fuel - 1u64)
+                                },
+                                true -> {
+                                    let blk: BlockRow = blocks[bi];
+                                    let has_more_edges: bool = !stops[cur.node] && cur.edge_off < blk.succ_len;
+                                    match has_more_edges {
+                                        false -> {
+                                            match cur.node < color.length {
+                                                true -> {
+                                                    color[cur.node] = 2u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            stack_len[0u64] = top_idx;
+                                            cfg_cycle_dfs_loop(blocks, succs, stops, block_start, block_len, color, cursor_stack, stack_len, fuel - 1u64)
+                                        },
+                                        true -> {
+                                            cursor_stack[top_idx] = DfsCursor { node: cur.node, edge_off: cur.edge_off +% 1u64 };
+                                            let si: u64 = blk.succ_start +% cur.edge_off;
+                                            match si < succs.length {
+                                                false ->
+                                                    cfg_cycle_dfs_loop(
+                                                        blocks,
+                                                        succs,
+                                                        stops,
+                                                        block_start,
+                                                        block_len,
+                                                        color,
+                                                        cursor_stack,
+                                                        stack_len,
+                                                        fuel - 1u64
+                                                    ),
+                                                true -> {
+                                                    let nxt: u64 = succs[si];
+                                                    match nxt < color.length {
+                                                        false ->
+                                                            cfg_cycle_dfs_loop(
+                                                                blocks,
+                                                                succs,
+                                                                stops,
+                                                                block_start,
+                                                                block_len,
+                                                                color,
+                                                                cursor_stack,
+                                                                stack_len,
+                                                                fuel - 1u64
+                                                            ),
+                                                        true -> {
+                                                            let c: u64 = color[nxt];
+                                                            match c == 1u64 {
+                                                                true -> true,
+                                                                false ->
+                                                                    match c == 0u64 && stack_len[0u64] < cursor_stack.length {
+                                                                        false ->
+                                                                            cfg_cycle_dfs_loop(
+                                                                                blocks,
+                                                                                succs,
+                                                                                stops,
+                                                                                block_start,
+                                                                                block_len,
+                                                                                color,
+                                                                                cursor_stack,
+                                                                                stack_len,
+                                                                                fuel - 1u64
+                                                                            ),
+                                                                        true -> {
+                                                                            color[nxt] = 1u64;
+                                                                            let sp: u64 = stack_len[0u64];
+                                                                            cursor_stack[sp] = DfsCursor { node: nxt, edge_off: 0u64 };
+                                                                            stack_len[0u64] = sp +% 1u64;
+                                                                            cfg_cycle_dfs_loop(
+                                                                                blocks,
+                                                                                succs,
+                                                                                stops,
+                                                                                block_start,
+                                                                                block_len,
+                                                                                color,
+                                                                                cursor_stack,
+                                                                                stack_len,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine cfg_cycle_starts_loop(
+    blocks: @[BlockRow],
+    succs: @[u64],
+    stops: @[bool],
+    block_start: u64,
+    block_len: u64,
+    color: @mutable [u64],
+    cursor_stack: @mutable [DfsCursor],
+    fuel: u64,
+    start: u64
+) -> bool
+    requires start <= block_len
+    terminates by block_len - start
+{
+    match start < block_len {
+        false -> false,
+        true ->
+            match start < color.length && color[start] == 0u64 && cursor_stack.length > 0u64 {
+                false -> cfg_cycle_starts_loop(blocks, succs, stops, block_start, block_len, color, cursor_stack, fuel, start + 1u64),
+                true -> {
+                    color[start] = 1u64;
+                    cursor_stack[0u64] = DfsCursor { node: start, edge_off: 0u64 };
+                    mutable slen: [u64; 1] = [1u64];
+                    match cfg_cycle_dfs_loop(blocks, succs, stops, block_start, block_len, color, cursor_stack, @mutable slen[..], fuel) {
+                        true -> true,
+                        false -> cfg_cycle_starts_loop(blocks, succs, stops, block_start, block_len, color, cursor_stack, fuel, start + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine check_unranked_cfg_cycles_loop(
+    machines: @[MachineRow],
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @[bool],
+    stops: @mutable [bool],
+    color: @mutable [u64],
+    cursor_stack: @mutable [DfsCursor],
+    fuel: u64,
+    idx: u64
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx < machines.length {
+        false -> STATUS_OK,
+        true -> {
+            let m: MachineRow = machines[idx];
+            match m.terminates {
+                true -> check_unranked_cfg_cycles_loop(machines, blocks, ops, dyn_targets, succs, may_return, stops, color, cursor_stack, fuel, idx + 1u64),
+                false -> {
+                    precompute_block_stops_loop(blocks, ops, dyn_targets, may_return, m.block_start, m.block_len, 0u64, stops);
+                    clear_u64s_loop(color, m.block_len, 0u64);
+                    match cfg_cycle_starts_loop(blocks, succs, @stops[..], m.block_start, m.block_len, color, cursor_stack, fuel, 0u64) {
+                        true -> STATUS_ERR_CFG_CYCLE,
+                        false ->
+                            check_unranked_cfg_cycles_loop(machines, blocks, ops, dyn_targets, succs, may_return, stops, color, cursor_stack, fuel, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `step_cut_entry_callees` + `has_unranked_call_cycle` using flat
+// dense adjacency matrix `call_matrix[caller * num_machines + callee]`.
+machine mark_dyn_callees_loop(
+    dyn_targets: @[u64],
+    may_return: @[bool],
+    start: u64,
+    len: u64,
+    off: u64,
+    row_base: u64,
+    num_machines: u64,
+    call_matrix: @mutable [bool],
+    any_returns: @mutable [bool]
+)
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> {
+        },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < dyn_targets.length {
+                false -> {
+                },
+                true -> {
+                    let callee: u64 = dyn_targets[idx];
+                    match callee < num_machines {
+                        true -> {
+                            let mi: u64 = row_base +% callee;
+                            match mi < call_matrix.length {
+                                true -> {
+                                    call_matrix[mi] = true;
+                                },
+                                false -> {
+                                }
+                            };
+                            match callee < may_return.length && may_return[callee] && any_returns.length > 0u64 {
+                                true -> {
+                                    any_returns[0u64] = true;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    mark_dyn_callees_loop(dyn_targets, may_return, start, len, off + 1u64, row_base, num_machines, call_matrix, any_returns)
+                }
+            }
+        }
+    }
+}
+
+machine scan_block_callees_loop(
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    may_return: @[bool],
+    start: u64,
+    len: u64,
+    off: u64,
+    row_base: u64,
+    num_machines: u64,
+    call_matrix: @mutable [bool]
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> false,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < ops.length {
+                false -> false,
+                true -> {
+                    let op: OpRow = ops[idx];
+                    match op.kind == OP_PARK_BOUNDARY {
+                        true -> true,
+                        false ->
+                            match op.kind == OP_CALL_MACHINE {
+                                true -> {
+                                    let callee: u64 = op.target_or_start;
+                                    match callee < num_machines {
+                                        true -> {
+                                            let mi: u64 = row_base +% callee;
+                                            match mi < call_matrix.length {
+                                                true -> {
+                                                    call_matrix[mi] = true;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match callee < may_return.length && may_return[callee] {
+                                        false -> true,
+                                        true ->
+                                            scan_block_callees_loop(ops, dyn_targets, may_return, start, len, off + 1u64, row_base, num_machines, call_matrix)
+                                    }
+                                },
+                                false ->
+                                    match op.kind == OP_CALL_DYNAMIC {
+                                        true -> {
+                                            mutable any_ret: [bool; 1] = [false];
+                                            mark_dyn_callees_loop(
+                                                dyn_targets,
+                                                may_return,
+                                                op.target_or_start,
+                                                op.target_len,
+                                                0u64,
+                                                row_base,
+                                                num_machines,
+                                                call_matrix,
+                                                @mutable any_ret[..]
+                                            );
+                                            match any_ret[0u64] {
+                                                false -> true,
+                                                true ->
+                                                    scan_block_callees_loop(
+                                                        ops,
+                                                        dyn_targets,
+                                                        may_return,
+                                                        start,
+                                                        len,
+                                                        off + 1u64,
+                                                        row_base,
+                                                        num_machines,
+                                                        call_matrix
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            scan_block_callees_loop(ops, dyn_targets, may_return, start, len, off + 1u64, row_base, num_machines, call_matrix)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_entry_callees_dfs_loop(
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @[bool],
+    block_start: u64,
+    block_len: u64,
+    row_base: u64,
+    num_machines: u64,
+    call_matrix: @mutable [bool],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    stack_len: @mutable [u64],
+    fuel: u64
+)
+    terminates by fuel
+{
+    match stack_len.length == 0u64 || stack_len[0u64] == 0u64 || fuel == 0u64 {
+        true -> {
+        },
+        false -> {
+            let top: u64 = stack_len[0u64] - 1u64;
+            stack_len[0u64] = top;
+            match top < stack.length {
+                false -> {
+                },
+                true -> {
+                    let local_blk: u64 = stack[top];
+                    match local_blk < block_len && local_blk < visited.length {
+                        false ->
+                            collect_entry_callees_dfs_loop(
+                                blocks,
+                                ops,
+                                dyn_targets,
+                                succs,
+                                may_return,
+                                block_start,
+                                block_len,
+                                row_base,
+                                num_machines,
+                                call_matrix,
+                                visited,
+                                stack,
+                                stack_len,
+                                fuel - 1u64
+                            ),
+                        true ->
+                            match visited[local_blk] {
+                                true ->
+                                    collect_entry_callees_dfs_loop(
+                                        blocks,
+                                        ops,
+                                        dyn_targets,
+                                        succs,
+                                        may_return,
+                                        block_start,
+                                        block_len,
+                                        row_base,
+                                        num_machines,
+                                        call_matrix,
+                                        visited,
+                                        stack,
+                                        stack_len,
+                                        fuel - 1u64
+                                    ),
+                                false -> {
+                                    visited[local_blk] = true;
+                                    let bi: u64 = block_start +% local_blk;
+                                    match bi < blocks.length {
+                                        false ->
+                                            collect_entry_callees_dfs_loop(
+                                                blocks,
+                                                ops,
+                                                dyn_targets,
+                                                succs,
+                                                may_return,
+                                                block_start,
+                                                block_len,
+                                                row_base,
+                                                num_machines,
+                                                call_matrix,
+                                                visited,
+                                                stack,
+                                                stack_len,
+                                                fuel - 1u64
+                                            ),
+                                        true -> {
+                                            let blk: BlockRow = blocks[bi];
+                                            let stopped: bool = scan_block_callees_loop(
+                                                ops,
+                                                dyn_targets,
+                                                may_return,
+                                                blk.op_start,
+                                                blk.op_len,
+                                                0u64,
+                                                row_base,
+                                                num_machines,
+                                                call_matrix
+                                            );
+                                            match stopped {
+                                                true ->
+                                                    collect_entry_callees_dfs_loop(
+                                                        blocks,
+                                                        ops,
+                                                        dyn_targets,
+                                                        succs,
+                                                        may_return,
+                                                        block_start,
+                                                        block_len,
+                                                        row_base,
+                                                        num_machines,
+                                                        call_matrix,
+                                                        visited,
+                                                        stack,
+                                                        stack_len,
+                                                        fuel - 1u64
+                                                    ),
+                                                false -> {
+                                                    match blk.term_kind == TERM_INVOKE_NO_NORMAL && blk.invoke_callee < num_machines {
+                                                        true -> {
+                                                            let mi: u64 = row_base +% blk.invoke_callee;
+                                                            match mi < call_matrix.length {
+                                                                true -> {
+                                                                    call_matrix[mi] = true;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    push_succs_loop(succs, blk.succ_start, blk.succ_len, 0u64, stack, stack_len);
+                                                    collect_entry_callees_dfs_loop(
+                                                        blocks,
+                                                        ops,
+                                                        dyn_targets,
+                                                        succs,
+                                                        may_return,
+                                                        block_start,
+                                                        block_len,
+                                                        row_base,
+                                                        num_machines,
+                                                        call_matrix,
+                                                        visited,
+                                                        stack,
+                                                        stack_len,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_call_matrix_loop(
+    machines: @[MachineRow],
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @[bool],
+    call_matrix: @mutable [bool],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    fuel: u64,
+    idx: u64
+)
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx < machines.length {
+        false -> {
+        },
+        true -> {
+            let m: MachineRow = machines[idx];
+            match m.entry_block < m.block_len && stack.length > 0u64 {
+                true -> {
+                    clear_bools_loop(visited, m.block_len, 0u64);
+                    stack[0u64] = m.entry_block;
+                    mutable slen: [u64; 1] = [1u64];
+                    let row_base: u64 = idx *% machines.length;
+                    collect_entry_callees_dfs_loop(
+                        blocks,
+                        ops,
+                        dyn_targets,
+                        succs,
+                        may_return,
+                        m.block_start,
+                        m.block_len,
+                        row_base,
+                        machines.length,
+                        call_matrix,
+                        visited,
+                        stack,
+                        @mutable slen[..],
+                        fuel
+                    );
+                },
+                false -> {
+                }
+            };
+            build_call_matrix_loop(machines, blocks, ops, dyn_targets, succs, may_return, call_matrix, visited, stack, fuel, idx + 1u64)
+        }
+    }
+}
+
+machine push_call_row_loop(
+    call_matrix: @[bool],
+    row_base: u64,
+    num_machines: u64,
+    col: u64,
+    stack: @mutable [u64],
+    stack_len: @mutable [u64]
+)
+    requires col <= num_machines
+    terminates by num_machines - col
+{
+    match col < num_machines {
+        false -> {
+        },
+        true -> {
+            let mi: u64 = row_base +% col;
+            match mi < call_matrix.length && call_matrix[mi] && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+                true -> {
+                    let sp: u64 = stack_len[0u64];
+                    stack[sp] = col;
+                    stack_len[0u64] = sp +% 1u64;
+                },
+                false -> {
+                }
+            };
+            push_call_row_loop(call_matrix, row_base, num_machines, col + 1u64, stack, stack_len)
+        }
+    }
+}
+
+machine unranked_call_reach_dfs_loop(
+    call_matrix: @[bool],
+    num_machines: u64,
+    start: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    stack_len: @mutable [u64],
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match stack_len.length == 0u64 || stack_len[0u64] == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = stack_len[0u64] - 1u64;
+            stack_len[0u64] = top;
+            match top < stack.length {
+                false -> false,
+                true -> {
+                    let node: u64 = stack[top];
+                    match node == start {
+                        true -> true,
+                        false ->
+                            match node < num_machines && node < visited.length && !visited[node] {
+                                false -> unranked_call_reach_dfs_loop(call_matrix, num_machines, start, visited, stack, stack_len, fuel - 1u64),
+                                true -> {
+                                    visited[node] = true;
+                                    push_call_row_loop(call_matrix, node *% num_machines, num_machines, 0u64, stack, stack_len);
+                                    unranked_call_reach_dfs_loop(call_matrix, num_machines, start, visited, stack, stack_len, fuel - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_unranked_call_cycles_loop(
+    machines: @[MachineRow],
+    call_matrix: @[bool],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    fuel: u64,
+    start: u64
+) -> bool
+    requires start <= machines.length
+    terminates by machines.length - start
+{
+    match start < machines.length {
+        false -> false,
+        true ->
+            match machines[start].terminates {
+                true -> check_unranked_call_cycles_loop(machines, call_matrix, visited, stack, fuel, start + 1u64),
+                false -> {
+                    clear_bools_loop(visited, machines.length, 0u64);
+                    mutable slen: [u64; 1] = [0u64];
+                    push_call_row_loop(call_matrix, start *% machines.length, machines.length, 0u64, stack, @mutable slen[..]);
+                    match unranked_call_reach_dfs_loop(call_matrix, machines.length, start, visited, stack, @mutable slen[..], fuel) {
+                        true -> true,
+                        false -> check_unranked_call_cycles_loop(machines, call_matrix, visited, stack, fuel, start + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+// Full 1:1 port of `verify_per_step_progress`.
+public machine verify_per_step_progress(
+    machines: @[MachineRow],
+    blocks: @[BlockRow],
+    ops: @[OpRow],
+    dyn_targets: @[u64],
+    succs: @[u64],
+    may_return: @mutable [bool],
+    stops: @mutable [bool],
+    visited: @mutable [bool],
+    color: @mutable [u64],
+    stack: @mutable [u64],
+    cursor_stack: @mutable [DfsCursor],
+    call_matrix: @mutable [bool],
+    dfs_fuel: u64
+) -> u64 {
+    mutable all_terminate: [bool; 1] = [true];
+    let term_status: u64 = check_machines_boundary_term_loop(machines, blocks, ops, 0u64, @mutable all_terminate[..]);
+    match term_status == STATUS_OK {
+        false -> term_status,
+        true ->
+            match all_terminate[0u64] {
+                true -> STATUS_OK,
+                false -> {
+                    clear_bools_loop(may_return, machines.length, 0u64);
+                    fixed_point_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, dfs_fuel, machines.length +% 1u64);
+                    let cfg_status: u64 = check_unranked_cfg_cycles_loop(
+                        machines,
+                        blocks,
+                        ops,
+                        dyn_targets,
+                        succs,
+                        @may_return[..],
+                        stops,
+                        color,
+                        cursor_stack,
+                        dfs_fuel,
+                        0u64
+                    );
+                    match cfg_status == STATUS_OK {
+                        false -> cfg_status,
+                        true -> {
+                            clear_bools_loop(call_matrix, machines.length *% machines.length, 0u64);
+                            build_call_matrix_loop(machines, blocks, ops, dyn_targets, succs, @may_return[..], call_matrix, visited, stack, dfs_fuel, 0u64);
+                            match check_unranked_call_cycles_loop(machines, @call_matrix[..], visited, stack, dfs_fuel, 0u64) {
+                                true -> STATUS_ERR_CALL_CYCLE,
+                                false -> STATUS_OK
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
