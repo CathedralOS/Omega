@@ -31,13 +31,14 @@ impl Psi {
     /// Conservative reachability check for `can_end_the_process()` rooted at
     /// one entry machine so sibling entries in a shared cohort do not widen it.
     pub fn can_end_the_process_from(&self, entry: MachineId) -> bool {
-        let mut visited = std::collections::BTreeSet::new();
+        let mut visited = Vec::new();
         let mut pending = vec![entry];
         let has_providers = !self.interfaces.provider_candidates.is_empty();
         let has_structural_types = !self.types.structural_types.is_empty();
         while let Some(id) = pending.pop() {
-            if !visited.insert(id) {
-                continue;
+            match visited.binary_search(&id) {
+                Ok(_) => continue,
+                Err(slot) => visited.insert(slot, id),
             }
             let Some(machine) = self.machine(id) else {
                 continue;
@@ -57,7 +58,7 @@ impl Psi {
                 return self.can_end_the_process();
             }
             for call in machine.module_invocations() {
-                if !visited.contains(&call.inputs.callee) {
+                if visited.binary_search(&call.inputs.callee).is_err() {
                     pending.push(call.inputs.callee);
                 }
             }
@@ -65,7 +66,7 @@ impl Psi {
                 for call in machine.boundary_invocations() {
                     for candidate in &self.interfaces.provider_candidates {
                         if candidate.boundary == call.boundary
-                            && !visited.contains(&candidate.candidate)
+                            && visited.binary_search(&candidate.candidate).is_err()
                         {
                             pending.push(candidate.candidate);
                         }
@@ -80,7 +81,7 @@ impl Psi {
                                 decl.id
                             })
                         && let Some(cleanup) = &structural.nominal_cleanup
-                        && !visited.contains(&cleanup.cleanup_machine)
+                        && visited.binary_search(&cleanup.cleanup_machine).is_err()
                     {
                         pending.push(cleanup.cleanup_machine);
                     }
