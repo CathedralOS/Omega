@@ -110,11 +110,24 @@ fn validate_function(
     {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
-    let block_offsets = candidate
+    let mut block_offsets: Vec<_> = candidate
         .blocks
         .iter()
         .map(|block| (block.block, block.offset))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
+    if block_offsets.len() > 1 {
+        block_offsets.sort_by_key(|&(block, _)| block);
+        let mut write = 0usize;
+        let len = block_offsets.len();
+        for read in 0..len {
+            if read + 1 < len && block_offsets[read].0 == block_offsets[read + 1].0 {
+                continue;
+            }
+            block_offsets[write] = block_offsets[read];
+            write += 1;
+        }
+        block_offsets.truncate(write);
+    }
     let mut expected_epilogues = Vec::new();
     let mut cursor = prologue.len() as u64;
     for (source_block, candidate_block) in source.blocks.iter().zip(&candidate.blocks) {
@@ -186,7 +199,12 @@ fn validate_function(
                     &candidate_row.bytes,
                     architecture,
                     controls,
-                    |block| block_offsets.get(&block).copied(),
+                    |block| {
+                        block_offsets
+                            .binary_search_by_key(&block, |&(id, _)| id)
+                            .ok()
+                            .map(|pos| block_offsets[pos].1)
+                    },
                 )?;
             } else if candidate_row.branch.is_some() || candidate_row.bytes != source_row.bytes {
                 return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
@@ -304,15 +322,18 @@ fn validate_widths(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
+    let mut blocks = Vec::with_capacity(source.blocks.len());
+    let mut offsets: Vec<Vec<u64>> = source
+        .blocks
+        .iter()
+        .map(|block| Vec::with_capacity(block.instructions.len()))
+        .collect();
     loop {
         let mut cursor = prologue as u64;
-        let mut blocks = BTreeMap::new();
-        let mut offsets = Vec::new();
-        for (block, row_widths) in source.blocks.iter().zip(&widths) {
-            if blocks.insert(block.block, cursor).is_some() {
-                return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
-            }
-            let mut rows = Vec::new();
+        blocks.clear();
+        for ((block, row_widths), rows) in source.blocks.iter().zip(&widths).zip(&mut offsets) {
+            blocks.push((block.block, cursor));
+            rows.clear();
             for (row, (_, width)) in block.instructions.iter().zip(row_widths) {
                 if matches!(
                     row.control,
@@ -328,7 +349,10 @@ fn validate_widths(
                     .checked_add(*width as u64)
                     .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
             }
-            offsets.push(rows);
+        }
+        blocks.sort_unstable_by_key(|&(id, _)| id);
+        if blocks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
         }
         let mut changed = false;
         for (block_index, block) in source.blocks.iter().enumerate() {
@@ -338,11 +362,14 @@ fn validate_widths(
                 else {
                     continue;
                 };
-                let target = blocks.get(&branch.when_taken_block).ok_or(
-                    FunctionFragmentFrameApplicationError::MissingTargetBlock(
-                        branch.when_taken_block,
-                    ),
-                )?;
+                let target_pos = blocks
+                    .binary_search_by_key(&branch.when_taken_block, |&(id, _)| id)
+                    .map_err(|_| {
+                        FunctionFragmentFrameApplicationError::MissingTargetBlock(
+                            branch.when_taken_block,
+                        )
+                    })?;
+                let target = blocks[target_pos].1;
                 let (key, width) = widths[block_index][row_index];
                 if let Some(form) = required_widening(
                     controls,
@@ -350,7 +377,7 @@ fn validate_widths(
                     key,
                     width,
                     offsets[block_index][row_index],
-                    *target,
+                    target,
                 )? {
                     widths[block_index][row_index] = (form.alternative, form.bytes.len());
                     changed = true;

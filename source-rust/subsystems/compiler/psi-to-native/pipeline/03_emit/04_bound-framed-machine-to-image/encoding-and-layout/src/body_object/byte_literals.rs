@@ -5,7 +5,7 @@ use crate::{
 };
 use machine_code::PlacedImageAddress;
 pub use published_object::BYTE_LITERAL_POOL_SYMBOL_NAME as POOL_SYMBOL_NAME;
-use std::{borrow::Cow, collections::BTreeMap};
+use std::borrow::Cow;
 const POOL_ALIGNMENT: usize = 16;
 
 pub(super) fn place(
@@ -114,23 +114,26 @@ fn pack_octets(
     text_offset: usize,
 ) -> Result<(Vec<u8>, Vec<usize>), Error> {
     let mut pool = Vec::new();
-    let mut entries = BTreeMap::<&[u8], usize>::new();
+    let mut entries = Vec::<(&[u8], usize)>::with_capacity(literals.len());
     let mut offsets = Vec::with_capacity(literals.len());
-    for (octets, alignment) in literals {
-        if !alignment.is_power_of_two() || *alignment > POOL_ALIGNMENT {
+    for &(octets, alignment) in literals {
+        if !alignment.is_power_of_two() || alignment > POOL_ALIGNMENT {
             return Err(Error::Mismatch("literal alignment exceeds the pool's"));
         }
-        let aligned = |offset: usize| (text_offset + offset).is_multiple_of(*alignment);
-        let offset = match entries.get(octets) {
-            Some(offset) if aligned(*offset) => *offset,
-            _ => {
+        let aligned = |offset: usize| (text_offset + offset).is_multiple_of(alignment);
+        let offset = match entries.binary_search_by_key(&octets, |&(key, _)| key) {
+            Ok(pos) if aligned(entries[pos].1) => entries[pos].1,
+            search => {
                 let offset = (text_offset + pool.len())
-                    .checked_next_multiple_of(*alignment)
+                    .checked_next_multiple_of(alignment)
                     .ok_or(Error::Overflow)?
                     - text_offset;
                 pool.resize(offset, 0);
                 pool.extend_from_slice(octets);
-                entries.insert(octets, offset);
+                match search {
+                    Ok(pos) => entries[pos].1 = offset,
+                    Err(pos) => entries.insert(pos, (octets, offset)),
+                }
                 offset
             }
         };
