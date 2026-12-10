@@ -1,0 +1,489 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/execution/evaluation_scope.rs`
+// and `source-rust/subsystems/compiler/psi/semantics/src/execution/evaluation_scope/requirements.rs`.
+
+public const HEADER_OK: u8 = 0u8;
+public const HEADER_ERR_MISSING: u8 = 1u8;
+public const HEADER_ERR_COMPETING: u8 = 2u8;
+public const HEADER_ERR_REFUSED: u8 = 3u8;
+
+public const FLOOR_VIOL_SERVICES: u32 = 1u32;
+public const FLOOR_VIOL_SUSPEND: u32 = 2u32;
+public const FLOOR_VIOL_BLOCK: u32 = 4u32;
+public const FLOOR_VIOL_LINEAR_CARRIER: u32 = 8u32;
+public const FLOOR_VIOL_NON_TERMINATING: u32 = 16u32;
+public const FLOOR_VIOL_UNCOVERED_CYCLE: u32 = 32u32;
+public const FLOOR_VIOL_SELECTION: u32 = 64u32;
+public const FLOOR_VIOL_HEADER_ERR: u32 = 128u32;
+
+public data CompilerEvaluationFactRow [copy] {
+    declaration_id: u32;
+    has_refusal: bool;
+    services_mask: u64;
+    may_suspend: bool;
+    may_block: bool;
+    has_linear_carrier: bool;
+    local_terminates: bool;
+}
+
+public data InvocationEdgeRow [copy] {
+    source_app: u64;
+    source_machine: u32;
+    target_app: u64;
+    target_machine: u32;
+    provider: bool;
+    has_call_ordinal: bool;
+    call_ordinal: u32;
+}
+
+public data RecursiveComponentRow [copy] {
+    members_start: u64;
+    members_len: u64;
+    calls_start: u64;
+    calls_len: u64;
+}
+
+public data RecursiveCallRow [copy] {
+    caller: u32;
+    callee: u32;
+    call_ordinal: u32;
+}
+
+public data HeaderLookupResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+data HeaderScanAcc [copy] {
+    count: u64;
+    index: u64;
+}
+
+machine bump_header_count(
+    c: u64
+) -> u64 {
+    transition c == 0u64 {
+        true -> 1u64,
+        false -> 2u64
+    }
+}
+
+machine scan_headers_step(
+    headers: @[CompilerEvaluationFactRow],
+    idx: u64,
+    len: u64,
+    decl_id: u32,
+    acc: HeaderScanAcc
+) -> HeaderScanAcc
+    requires idx <= len
+    requires len <= headers.length
+    terminates?
+{
+    transition idx == len || acc.count > 1u64 {
+        true -> acc,
+        false -> {
+            transition headers[idx].declaration_id == decl_id {
+                false -> scan_headers_step(headers, idx + 1u64, len, decl_id, acc),
+                true -> scan_headers_step(headers, idx + 1u64, len, decl_id, HeaderScanAcc { count: bump_header_count(acc.count), index: idx })
+            }
+        }
+    }
+}
+
+// Mirrors `requirements::declaration` / `evaluation_declaration`.
+public machine lookup_evaluation_header(
+    headers: @[CompilerEvaluationFactRow],
+    headers_len: u64,
+    decl_id: u32,
+    require_no_refusal: bool
+) -> HeaderLookupResult
+    requires headers_len <= headers.length
+    terminates?
+{
+    let acc: HeaderScanAcc = scan_headers_step(headers, 0u64, headers_len, decl_id, HeaderScanAcc { count: 0u64, index: 0u64 });
+    transition acc.count == 0u64 {
+        true -> HeaderLookupResult { status: HEADER_ERR_MISSING, index: 0u64 },
+        false -> {
+            transition acc.count > 1u64 {
+                true -> HeaderLookupResult { status: HEADER_ERR_COMPETING, index: 0u64 },
+                false -> {
+                    transition acc.index < headers_len {
+                        false -> HeaderLookupResult { status: HEADER_ERR_MISSING, index: 0u64 },
+                        true -> {
+                            let row: CompilerEvaluationFactRow = headers[acc.index];
+                            transition require_no_refusal && row.has_refusal {
+                                true -> HeaderLookupResult { status: HEADER_ERR_REFUSED, index: 0u64 },
+                                false -> HeaderLookupResult { status: HEADER_OK, index: acc.index }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u32_span_contains_step(
+    items: @[u32],
+    idx: u64,
+    end: u64,
+    target: u32
+) -> bool
+    requires idx <= end
+    requires end <= items.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            transition items[idx] == target {
+                true -> true,
+                false -> u32_span_contains_step(items, idx + 1u64, end, target)
+            }
+        }
+    }
+}
+
+machine u32_span_contains(
+    items: @[u32],
+    start: u64,
+    len: u64,
+    target: u32
+) -> bool
+    terminates?
+{
+    transition start <= items.length {
+        false -> false,
+        true -> {
+            transition len <= items.length - start {
+                false -> false,
+                true -> u32_span_contains_step(items, start, start + len, target)
+            }
+        }
+    }
+}
+
+machine calls_span_contains_step(
+    calls: @[RecursiveCallRow],
+    idx: u64,
+    end: u64,
+    caller: u32,
+    callee: u32,
+    ordinal: u32
+) -> bool
+    requires idx <= end
+    requires end <= calls.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let c: RecursiveCallRow = calls[idx];
+            transition c.caller == caller && c.callee == callee && c.call_ordinal == ordinal {
+                true -> true,
+                false -> calls_span_contains_step(calls, idx + 1u64, end, caller, callee, ordinal)
+            }
+        }
+    }
+}
+
+machine calls_span_contains(
+    calls: @[RecursiveCallRow],
+    start: u64,
+    len: u64,
+    caller: u32,
+    callee: u32,
+    ordinal: u32
+) -> bool
+    terminates?
+{
+    transition start <= calls.length {
+        false -> false,
+        true -> {
+            transition len <= calls.length - start {
+                false -> false,
+                true -> calls_span_contains_step(calls, start, start + len, caller, callee, ordinal)
+            }
+        }
+    }
+}
+
+machine covered_by_component_step(
+    comps: @[RecursiveComponentRow],
+    idx: u64,
+    len: u64,
+    members: @[u32],
+    calls: @[RecursiveCallRow],
+    edge: InvocationEdgeRow
+) -> bool
+    requires idx <= len
+    requires len <= comps.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            let comp: RecursiveComponentRow = comps[idx];
+            let has_src: bool = u32_span_contains(members, comp.members_start, comp.members_len, edge.source_machine);
+            let has_dst: bool = u32_span_contains(members, comp.members_start, comp.members_len, edge.target_machine);
+            let has_call: bool = calls_span_contains(calls, comp.calls_start, comp.calls_len, edge.source_machine, edge.target_machine, edge.call_ordinal);
+            transition has_src && has_dst && has_call {
+                true -> true,
+                false -> covered_by_component_step(comps, idx + 1u64, len, members, calls, edge)
+            }
+        }
+    }
+}
+
+// Mirrors `requirements::covered_recursive_edge`.
+public machine covered_recursive_edge(
+    comps: @[RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[RecursiveCallRow],
+    edge: InvocationEdgeRow
+) -> bool
+    requires comps_len <= comps.length
+    terminates?
+{
+    transition edge.provider || !edge.has_call_ordinal {
+        true -> false,
+        false -> covered_by_component_step(comps, 0u64, comps_len, members, calls, edge)
+    }
+}
+
+machine u64_contains_step(
+    items: @[u64],
+    idx: u64,
+    len: u64,
+    target: u64
+) -> bool
+    requires idx <= len
+    requires len <= items.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition items[idx] == target {
+                true -> true,
+                false -> u64_contains_step(items, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+machine push_outgoing_apps_step(
+    edges: @[InvocationEdgeRow],
+    idx: u64,
+    len: u64,
+    from_app: u64,
+    pending: @mutable [u64],
+    sp: u64
+) -> u64
+    requires idx <= len
+    requires len <= edges.length
+    requires sp <= pending.length
+    terminates?
+{
+    transition idx == len {
+        true -> sp,
+        false -> {
+            let e: InvocationEdgeRow = edges[idx];
+            transition e.source_app == from_app {
+                false -> push_outgoing_apps_step(edges, idx + 1u64, len, from_app, pending, sp),
+                true -> {
+                    transition sp < pending.length {
+                        false -> sp,
+                        true -> {
+                            pending[sp] = e.target_app;
+                            push_outgoing_apps_step(edges, idx + 1u64, len, from_app, pending, sp + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine edge_recurrent_dfs(
+    edges: @[InvocationEdgeRow],
+    edges_len: u64,
+    goal_app: u64,
+    pending: @mutable [u64],
+    sp: u64,
+    visited: @mutable [u64],
+    vis_len: u64,
+    budget: u64
+) -> bool
+    requires edges_len <= edges.length
+    requires sp <= pending.length
+    requires vis_len <= visited.length
+    terminates?
+{
+    transition sp == 0u64 || budget == 0u64 {
+        true -> false,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let app: u64 = pending[next_sp];
+            transition app == goal_app {
+                true -> true,
+                false -> {
+                    transition u64_contains_step(visited, 0u64, vis_len, app) {
+                        true -> edge_recurrent_dfs(edges, edges_len, goal_app, pending, next_sp, visited, vis_len, budget - 1u64),
+                        false -> {
+                            transition vis_len < visited.length {
+                                false -> false,
+                                true -> {
+                                    visited[vis_len] = app;
+                                    let sp2: u64 = push_outgoing_apps_step(edges, 0u64, edges_len, app, pending, next_sp);
+                                    transition sp2 <= pending.length {
+                                        false -> false,
+                                        true -> edge_recurrent_dfs(edges, edges_len, goal_app, pending, sp2, visited, vis_len + 1u64, budget - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the recurrence DFS for one edge in `require_hermetic`.
+public machine edge_is_recurrent(
+    edges: @[InvocationEdgeRow],
+    edges_len: u64,
+    edge: InvocationEdgeRow
+) -> bool
+    requires edges_len <= edges.length
+    terminates?
+{
+    mutable pending: [u64; 32];
+    mutable visited: [u64; 32];
+    pending[0u64] = edge.target_app;
+    edge_recurrent_dfs(edges, edges_len, edge.source_app, @mutable pending[..], 1u64, @mutable visited[..], 0u64, 64u64)
+}
+
+machine has_uncovered_recurrent_edge_step(
+    edges: @[InvocationEdgeRow],
+    idx: u64,
+    edges_len: u64,
+    comps: @[RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[RecursiveCallRow]
+) -> bool
+    requires idx <= edges_len
+    requires edges_len <= edges.length
+    requires comps_len <= comps.length
+    terminates?
+{
+    transition idx == edges_len {
+        true -> false,
+        false -> {
+            let edge: InvocationEdgeRow = edges[idx];
+            transition covered_recursive_edge(comps, comps_len, members, calls, edge) {
+                true -> has_uncovered_recurrent_edge_step(edges, idx + 1u64, edges_len, comps, comps_len, members, calls),
+                false -> {
+                    transition edge_is_recurrent(edges, edges_len, edge) {
+                        true -> true,
+                        false -> has_uncovered_recurrent_edge_step(edges, idx + 1u64, edges_len, comps, comps_len, members, calls)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine or_if(
+    mask: u32,
+    cond: bool,
+    flag: u32
+) -> u32
+    terminates?
+{
+    match cond {
+        true -> {
+            mask | flag
+        },
+        false -> mask
+    }
+}
+
+machine accumulate_machine_floor_step(
+    machines: @[u32],
+    idx: u64,
+    machines_len: u64,
+    supplied_mask: u64,
+    headers: @[CompilerEvaluationFactRow],
+    headers_len: u64,
+    acc_viols: u32
+) -> u32
+    requires idx <= machines_len
+    requires machines_len <= machines.length
+    requires headers_len <= headers.length
+    terminates?
+{
+    transition idx == machines_len {
+        true -> acc_viols,
+        false -> {
+            let m: u32 = machines[idx];
+            let is_supplied: bool = idx < 64u64 && ((supplied_mask >> idx) & 1u64) != 0u64;
+            let h: HeaderLookupResult = lookup_evaluation_header(headers, headers_len, m, !is_supplied);
+            transition h.status != HEADER_OK {
+                true -> {
+                    acc_viols | FLOOR_VIOL_HEADER_ERR
+                },
+                false -> {
+                    transition h.index < headers_len {
+                        false -> {
+                            acc_viols | FLOOR_VIOL_HEADER_ERR
+                        },
+                        true -> {
+                            let f: CompilerEvaluationFactRow = headers[h.index];
+                            let v1: u32 = or_if(acc_viols, f.services_mask != 0u64, FLOOR_VIOL_SERVICES);
+                            let v2: u32 = or_if(v1, f.may_suspend, FLOOR_VIOL_SUSPEND);
+                            let v3: u32 = or_if(v2, f.may_block, FLOOR_VIOL_BLOCK);
+                            let v4: u32 = or_if(v3, f.has_linear_carrier, FLOOR_VIOL_LINEAR_CARRIER);
+                            let v5: u32 = or_if(v4, !f.local_terminates && !is_supplied, FLOOR_VIOL_NON_TERMINATING);
+                            accumulate_machine_floor_step(machines, idx + 1u64, machines_len, supplied_mask, headers, headers_len, v5)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CompilerInvocationScope::require_hermetic` + `require_compiler_evaluation_floor`.
+// Returns 0 when hermetic; otherwise a bitmask of `FLOOR_VIOL_*` flags.
+public machine require_hermetic_evaluation(
+    closure_machines: @[u32],
+    machines_len: u64,
+    supplied_mask: u64,
+    headers: @[CompilerEvaluationFactRow],
+    headers_len: u64,
+    edges: @[InvocationEdgeRow],
+    edges_len: u64,
+    comps: @[RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[RecursiveCallRow],
+    has_selection_violation: bool
+) -> u32
+    requires machines_len <= closure_machines.length
+    requires headers_len <= headers.length
+    requires edges_len <= edges.length
+    requires comps_len <= comps.length
+    terminates?
+{
+    let base: u32 = accumulate_machine_floor_step(closure_machines, 0u64, machines_len, supplied_mask, headers, headers_len, 0u32);
+    let with_sel: u32 = or_if(base, has_selection_violation, FLOOR_VIOL_SELECTION);
+    transition has_uncovered_recurrent_edge_step(edges, 0u64, edges_len, comps, comps_len, members, calls) {
+        true -> {
+            with_sel | FLOOR_VIOL_UNCOVERED_CYCLE
+        },
+        false -> with_sel
+    }
+}
