@@ -11,13 +11,14 @@
 // trailing dots/spaces, and reserved Windows device names) before converting
 // slash-separated Git identity bytes into host-separator `PathBuf`s.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::source_acquisition::error::{
     GitSubmoduleEdge, SourceResolveError, git_tree_invalid, too_many_bytes, too_many_files,
 };
-use crate::source_acquisition::limits::{GIT_TREE_GRAPH_ENTRY_LIMIT, LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT};
+use crate::source_acquisition::limits::{
+    GIT_TREE_GRAPH_ENTRY_LIMIT, LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT,
+};
 
 use super::identity::is_object_id;
 use super::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
@@ -70,7 +71,7 @@ fn parse_git_tree_entries_with_policy(
     inspection_scope: GitTreeInspectionScope,
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
     let mut entries = Vec::new();
-    let mut paths = BTreeMap::new();
+    let mut seen_paths: Vec<&[u8]> = Vec::new();
     let mut blob_bytes = 0_u64;
     let mut submodule_edges: Vec<GitSubmoduleEdge> = Vec::new();
 
@@ -141,11 +142,13 @@ fn parse_git_tree_entries_with_policy(
             ),
             _ => return Err(git_tree_invalid(path, "unsupported Git tree entry")),
         };
-        if paths
-            .insert(path.to_vec(), matches!(&kind, GitTreeEntryKind::Tree))
-            .is_some()
-        {
-            return Err(git_tree_invalid(path, "duplicate path"));
+        if seen_paths.last().is_none_or(|last| *last < path) {
+            seen_paths.push(path);
+        } else {
+            match seen_paths.binary_search(&path) {
+                Ok(_) => return Err(git_tree_invalid(path, "duplicate path")),
+                Err(position) => seen_paths.insert(position, path),
+            }
         }
         let identity_entry_count = entries
             .len()
@@ -187,12 +190,15 @@ fn parse_git_tree_entries_with_policy(
             .filter_map(|(index, byte)| (*byte == b'/').then_some(index))
         {
             let parent = &entry.relative_bytes[..separator];
-            match paths.get(parent) {
-                Some(true) => {}
-                Some(false) => {
-                    return Err(bad!(&entry.relative_bytes => "Git path traverses a blob"));
+            match entries
+                .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(parent))
+            {
+                Ok(position) => {
+                    if !matches!(&entries[position].kind, GitTreeEntryKind::Tree) {
+                        return Err(bad!(&entry.relative_bytes => "Git path traverses a blob"));
+                    }
                 }
-                None => {
+                Err(_) => {
                     return Err(git_tree_invalid(
                         &entry.relative_bytes,
                         "Git listing omitted a parent-tree edge",
@@ -211,12 +217,17 @@ fn parse_git_blob_size(path: &[u8], size: &[u8]) -> Result<u64, SourceResolveErr
         .ok_or_else(|| git_tree_invalid(path, "blob size is missing or invalid"))
 }
 
-pub(crate) fn git_directory_paths(entries: &[GitTreeEntry]) -> BTreeSet<Vec<u8>> {
-    entries
+pub(crate) fn git_directory_paths(entries: &[GitTreeEntry]) -> Vec<Vec<u8>> {
+    let mut dirs: Vec<Vec<u8>> = entries
         .iter()
         .filter(|entry| matches!(&entry.kind, GitTreeEntryKind::Tree))
         .map(|entry| entry.relative_bytes.clone())
-        .collect()
+        .collect();
+    if dirs.len() > 1 {
+        dirs.sort_unstable();
+        dirs.dedup();
+    }
+    dirs
 }
 
 pub(super) fn validate_git_path(

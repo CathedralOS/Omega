@@ -1,0 +1,464 @@
+// Source-acquisition canonical path validation, Git tree-entry ordering,
+// flat snapshot shape verification, and workspace member path deduplication.
+// Mirrors `source-rust/subsystems/package-manager/source-acquisition/{selection.rs,git/objects/authentication.rs,git/snapshot.rs,git/resolution/workspace_member/declarations.rs}` 1:1.
+
+public const ACQ_OK: u8 = 0u8;
+public const ACQ_ERR_UNDECLARED_DIR: u8 = 1u8;
+public const ACQ_ERR_UNDECLARED_FILE: u8 = 2u8;
+public const ACQ_ERR_FILE_MODE_MISMATCH: u8 = 3u8;
+public const ACQ_ERR_UNDECLARED_SYMLINK: u8 = 4u8;
+public const ACQ_ERR_SYMLINK_KIND_MISMATCH: u8 = 5u8;
+public const ACQ_ERR_MISSING_EXPECTED: u8 = 6u8;
+public const ACQ_ERR_DUPLICATE_MEMBER: u8 = 7u8;
+public const ACQ_ERR_TOO_MANY_MEMBERS: u8 = 8u8;
+public const ACQ_ERR_CAPACITY: u8 = 9u8;
+
+public const SNAP_KIND_DIR: u8 = 0u8;
+public const SNAP_KIND_FILE: u8 = 1u8;
+public const SNAP_KIND_SYMLINK: u8 = 2u8;
+
+public data GitLeafExpectation [copy] {
+    path_hash: u64;
+    kind: u8;
+    executable: bool;
+}
+
+public data CapturedSnapshotRow [copy] {
+    path_hash: u64;
+    kind: u8;
+    executable: bool;
+}
+
+machine is_ascii_alpha(
+    b: u8
+) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+machine component_is_dot_or_dotdot(
+    bytes: @[u8],
+    start: u64,
+    end_pos: u64
+) -> bool
+    requires start <= end_pos && end_pos <= bytes.length
+{
+    let len: u64 = end_pos - start;
+    match len == 1u64 {
+        true ->
+            match start < bytes.length {
+                false -> false,
+                true -> bytes[start] == 46u8
+            },
+        false ->
+            match len == 2u64 {
+                true ->
+                    match start < bytes.length && start < 1000000u64 {
+                        false -> false,
+                        true ->
+                            match start + 1u64 < bytes.length {
+                                false -> false,
+                                true -> bytes[start] == 46u8 && bytes[start + 1u64] == 46u8
+                            }
+                    },
+                false -> false
+            }
+    }
+}
+
+machine component_has_drive_prefix(
+    bytes: @[u8],
+    start: u64,
+    end_pos: u64
+) -> bool
+    requires start <= end_pos && end_pos <= bytes.length
+{
+    match end_pos - start >= 2u64 && start < bytes.length && start < 1000000u64 {
+        false -> false,
+        true ->
+            match start + 1u64 < bytes.length {
+                false -> false,
+                true -> is_ascii_alpha(bytes[start]) && bytes[start + 1u64] == 58u8
+            }
+    }
+}
+
+machine scan_canonical_path_loop(
+    bytes: @[u8],
+    idx: u64,
+    comp_start: u64,
+    reject_drive: bool
+) -> bool
+    requires comp_start <= idx && idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false ->
+            match comp_start == idx {
+                true -> false,
+                false ->
+                    match component_is_dot_or_dotdot(bytes, comp_start, idx) {
+                        true -> false,
+                        false -> !(reject_drive && component_has_drive_prefix(bytes, comp_start, idx))
+                    }
+            },
+        true -> {
+            let b: u8 = bytes[idx];
+            match b == 0u8 || b == 92u8 {
+                true -> false,
+                false ->
+                    match b == 47u8 {
+                        false -> scan_canonical_path_loop(bytes, idx + 1u64, comp_start, reject_drive),
+                        true ->
+                            match comp_start == idx {
+                                true -> false,
+                                false ->
+                                    match component_is_dot_or_dotdot(bytes, comp_start, idx) {
+                                        true -> false,
+                                        false ->
+                                            match reject_drive && component_has_drive_prefix(bytes, comp_start, idx) {
+                                                true -> false,
+                                                false -> scan_canonical_path_loop(bytes, idx + 1u64, idx + 1u64, reject_drive)
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine canonical_filesystem_metadata_path_is_canonical(
+    bytes: @[u8],
+    allow_empty: bool
+) -> bool {
+    match bytes.length == 0u64 {
+        true -> allow_empty,
+        false -> scan_canonical_path_loop(bytes, 0u64, 0u64, false)
+    }
+}
+
+public machine source_snapshot_path_is_canonical(
+    bytes: @[u8],
+    allow_root: bool
+) -> bool {
+    match bytes.length == 0u64 {
+        true -> allow_root,
+        false -> scan_canonical_path_loop(bytes, 0u64, 0u64, true)
+    }
+}
+
+machine git_order_loop(
+    left: @[u8],
+    left_is_tree: bool,
+    right: @[u8],
+    right_is_tree: bool,
+    common: u64,
+    idx: u64
+) -> bool
+    requires common <= left.length && common <= right.length && idx <= common
+    terminates by common - idx
+{
+    match idx < common {
+        true -> {
+            let lb: u8 = left[idx];
+            let rb: u8 = right[idx];
+            match lb == rb {
+                true -> git_order_loop(left, left_is_tree, right, right_is_tree, common, idx + 1u64),
+                false -> lb < rb
+            }
+        },
+        false -> {
+            let left_next: u8 = match common < left.length {
+                true -> left[common],
+                false ->
+                    match left_is_tree {
+                        true -> 47u8,
+                        false -> 0u8
+                    }
+            };
+            let right_next: u8 = match common < right.length {
+                true -> right[common],
+                false ->
+                    match right_is_tree {
+                        true -> 47u8,
+                        false -> 0u8
+                    }
+            };
+            left_next < right_next
+        }
+    }
+}
+
+public machine git_tree_entry_order_lt(
+    left: @[u8],
+    left_is_tree: bool,
+    right: @[u8],
+    right_is_tree: bool
+) -> bool {
+    let common: u64 = match left.length < right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    git_order_loop(left, left_is_tree, right, right_is_tree, common, 0u64)
+}
+
+machine find_sorted_u64_loop(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires count <= items.length && lo <= hi && hi <= count
+    ensures result <= count
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match items[mid] < target {
+                        true -> find_sorted_u64_loop(items, count, target, mid + 1u64, hi, rem - 1u64),
+                        false -> find_sorted_u64_loop(items, count, target, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_sorted_leaf_loop(
+    leaves: @[GitLeafExpectation],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= leaves.length
+    ensures result <= leaves.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match leaves[mid].path_hash < target {
+                        true -> find_sorted_leaf_loop(leaves, target, mid + 1u64, hi, rem - 1u64),
+                        false -> find_sorted_leaf_loop(leaves, target, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine clear_bools_loop(
+    flags: @mutable [bool],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= flags.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            flags[idx] = false;
+            clear_bools_loop(flags, count, idx + 1u64)
+        }
+    }
+}
+
+machine verify_snapshot_rows_loop(
+    expected_dirs: @[u64],
+    expected_leaves: @[GitLeafExpectation],
+    captured: @[CapturedSnapshotRow],
+    idx: u64,
+    seen_dirs: @mutable [bool],
+    seen_leaves: @mutable [bool],
+    matched_dirs: u64,
+    matched_leaves: u64
+) -> u8
+    requires expected_dirs.length <= seen_dirs.length
+    requires expected_leaves.length <= seen_leaves.length
+    requires idx <= captured.length
+    requires matched_dirs <= idx && matched_leaves <= idx
+    terminates by captured.length - idx
+{
+    match idx < captured.length {
+        false ->
+            match matched_dirs == expected_dirs.length && matched_leaves == expected_leaves.length {
+                true -> ACQ_OK,
+                false -> ACQ_ERR_MISSING_EXPECTED
+            },
+        true -> {
+            let row: CapturedSnapshotRow = captured[idx];
+            match row.kind == SNAP_KIND_DIR {
+                true -> {
+                    let pos: u64 = find_sorted_u64_loop(expected_dirs, expected_dirs.length, row.path_hash, 0u64, expected_dirs.length, expected_dirs.length);
+                    match pos < expected_dirs.length {
+                        false -> ACQ_ERR_UNDECLARED_DIR,
+                        true ->
+                            match expected_dirs[pos] == row.path_hash && !seen_dirs[pos] {
+                                false -> ACQ_ERR_UNDECLARED_DIR,
+                                true -> {
+                                    seen_dirs[pos] = true;
+                                    verify_snapshot_rows_loop(
+                                        expected_dirs,
+                                        expected_leaves,
+                                        captured,
+                                        idx + 1u64,
+                                        seen_dirs,
+                                        seen_leaves,
+                                        matched_dirs + 1u64,
+                                        matched_leaves
+                                    )
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let pos: u64 = find_sorted_leaf_loop(expected_leaves, row.path_hash, 0u64, expected_leaves.length, expected_leaves.length);
+                    match row.kind == SNAP_KIND_FILE {
+                        true ->
+                            match pos < expected_leaves.length {
+                                false -> ACQ_ERR_UNDECLARED_FILE,
+                                true ->
+                                    match expected_leaves[pos].path_hash == row.path_hash && !seen_leaves[pos] {
+                                        false -> ACQ_ERR_UNDECLARED_FILE,
+                                        true -> {
+                                            let exp: GitLeafExpectation = expected_leaves[pos];
+                                            match exp.kind == SNAP_KIND_FILE && exp.executable == row.executable {
+                                                false -> ACQ_ERR_FILE_MODE_MISMATCH,
+                                                true -> {
+                                                    seen_leaves[pos] = true;
+                                                    verify_snapshot_rows_loop(
+                                                        expected_dirs,
+                                                        expected_leaves,
+                                                        captured,
+                                                        idx + 1u64,
+                                                        seen_dirs,
+                                                        seen_leaves,
+                                                        matched_dirs,
+                                                        matched_leaves + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            },
+                        false ->
+                            match pos < expected_leaves.length {
+                                false -> ACQ_ERR_UNDECLARED_SYMLINK,
+                                true ->
+                                    match expected_leaves[pos].path_hash == row.path_hash && !seen_leaves[pos] {
+                                        false -> ACQ_ERR_UNDECLARED_SYMLINK,
+                                        true ->
+                                            match expected_leaves[pos].kind == SNAP_KIND_SYMLINK {
+                                                false -> ACQ_ERR_SYMLINK_KIND_MISMATCH,
+                                                true -> {
+                                                    seen_leaves[pos] = true;
+                                                    verify_snapshot_rows_loop(
+                                                        expected_dirs,
+                                                        expected_leaves,
+                                                        captured,
+                                                        idx + 1u64,
+                                                        seen_dirs,
+                                                        seen_leaves,
+                                                        matched_dirs,
+                                                        matched_leaves + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_git_snapshot_shape(
+    expected_dirs: @[u64],
+    expected_leaves: @[GitLeafExpectation],
+    captured: @[CapturedSnapshotRow],
+    seen_dirs: @mutable [bool],
+    seen_leaves: @mutable [bool]
+) -> u8 {
+    match expected_dirs.length <= seen_dirs.length && expected_leaves.length <= seen_leaves.length {
+        false -> ACQ_ERR_CAPACITY,
+        true -> {
+            _ = clear_bools_loop(seen_dirs, expected_dirs.length, 0u64);
+            _ = clear_bools_loop(seen_leaves, expected_leaves.length, 0u64);
+            verify_snapshot_rows_loop(expected_dirs, expected_leaves, captured, 0u64, seen_dirs, seen_leaves, 0u64, 0u64)
+        }
+    }
+}
+
+machine shift_u64_right_loop(
+    buf: @mutable [u64],
+    pos: u64,
+    cur: u64
+) -> bool
+    requires pos <= cur && cur < buf.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> true,
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_u64_right_loop(buf, pos, cur - 1u64)
+        }
+    }
+}
+
+machine validate_unique_members_loop(
+    members: @[u64],
+    idx: u64,
+    unique_buf: @mutable [u64],
+    count: u64
+) -> u8
+    requires idx <= members.length && count <= unique_buf.length
+    terminates by members.length - idx
+{
+    match idx < members.length {
+        false -> ACQ_OK,
+        true -> {
+            let m: u64 = members[idx];
+            let pos: u64 = find_sorted_u64_loop(unique_buf, count, m, 0u64, count, count);
+            let dup: bool = match pos < count {
+                true -> unique_buf[pos] == m,
+                false -> false
+            };
+            match dup {
+                true -> ACQ_ERR_DUPLICATE_MEMBER,
+                false ->
+                    match count < unique_buf.length {
+                        false -> ACQ_ERR_CAPACITY,
+                        true -> {
+                            _ = shift_u64_right_loop(unique_buf, pos, count);
+                            unique_buf[pos] = m;
+                            validate_unique_members_loop(members, idx + 1u64, unique_buf, count + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_unique_workspace_members(
+    members: @[u64],
+    max_members: u64,
+    unique_buf: @mutable [u64]
+) -> u8 {
+    match members.length <= max_members {
+        false -> ACQ_ERR_TOO_MANY_MEMBERS,
+        true -> validate_unique_members_loop(members, 0u64, unique_buf, 0u64)
+    }
+}

@@ -7,9 +7,9 @@
 // member entries and independently authenticates the projected subtree against
 // the member's declared tree object ID.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use crate::source_acquisition::error::{SourceResolveError, git_tree_invalid, too_many_bytes, too_many_files};
+use crate::source_acquisition::error::{
+    SourceResolveError, git_tree_invalid, too_many_bytes, too_many_files,
+};
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::executable::GitExecutor;
 use crate::source_acquisition::limits::{LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT};
@@ -119,7 +119,7 @@ impl GitTreeProjectionPlan {
         let declaration_paths = select_declarations(graph, request)?;
         let (member_tree_oid, member_rows) = project_member(graph, request, limits)?;
 
-        let mut selected_paths = BTreeSet::new();
+        let mut selected_paths = Vec::with_capacity(declaration_paths.len() + member_rows.len());
         selected_paths.extend(declaration_paths.iter().cloned());
         selected_paths.extend(
             member_rows
@@ -127,6 +127,10 @@ impl GitTreeProjectionPlan {
                 .filter(|row| !matches!(&row.projected.kind, GitTreeEntryKind::Tree))
                 .map(|row| row.source_path.clone()),
         );
+        if selected_paths.len() > 1 {
+            selected_paths.sort_unstable();
+            selected_paths.dedup();
+        }
         let selected_payload_rows = selected_paths
             .into_iter()
             .map(|path| {
@@ -167,19 +171,18 @@ impl GitTreeProjectionPlan {
             &self.selected_payload_rows,
         )?;
 
-        let opened = self
-            .selected_payload_rows
-            .into_iter()
-            .map(|entry| (entry.relative_bytes.clone(), entry))
-            .collect::<BTreeMap<_, _>>();
+        let mut opened = self.selected_payload_rows;
+        if opened.len() > 1 {
+            opened.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
+        }
         let declarations = self
             .declaration_paths
             .iter()
             .map(|path| {
-                opened
-                    .get(path)
-                    .expect("every declaration was selected for opening")
-                    .clone()
+                let position = opened
+                    .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(path.as_slice()))
+                    .expect("every declaration was selected for opening");
+                opened[position].clone()
             })
             .collect::<Vec<_>>();
         let member_entries = self
@@ -235,14 +238,18 @@ fn validate_request_paths(request: &GitTreeProjectionRequest) -> Result<(), Sour
         max_depth: SOURCE_DEPTH_ABSOLUTE_LIMIT,
         ..LocalSourceLimits::default()
     };
-    let mut unique = BTreeSet::new();
+    let mut unique: Vec<&[u8]> = Vec::with_capacity(request.declaration_paths.len());
     for path in &request.declaration_paths {
         validate_git_path(path, validation_limits)?;
-        if !unique.insert(path.as_slice()) {
-            return Err(git_tree_invalid(
-                path,
-                "declaration path was requested more than once",
-            ));
+        let slice = path.as_slice();
+        match unique.binary_search(&slice) {
+            Ok(_) => {
+                return Err(git_tree_invalid(
+                    path,
+                    "declaration path was requested more than once",
+                ));
+            }
+            Err(position) => unique.insert(position, slice),
         }
     }
     if !request.member_tree_path.is_empty() {
@@ -349,18 +356,25 @@ fn project_member(
 
 fn hydrate_projected_entry(
     row: ProjectedGitTreeEntry,
-    opened: &BTreeMap<Vec<u8>, GitTreeEntry>,
+    opened: &[GitTreeEntry],
 ) -> Result<GitTreeEntry, SourceResolveError> {
     if matches!(&row.projected.kind, GitTreeEntryKind::Tree) {
         return Ok(row.projected);
     }
-    let source = opened.get(&row.source_path).ok_or_else(|| {
-        git_tree_invalid(
-            &row.source_path,
-            "projected blob was not selected for authenticated opening",
-        )
-    })?;
-    let mut projected = source.clone();
+    let position = opened
+        .binary_search_by(|entry| {
+            entry
+                .relative_bytes
+                .as_slice()
+                .cmp(row.source_path.as_slice())
+        })
+        .map_err(|_| {
+            git_tree_invalid(
+                &row.source_path,
+                "projected blob was not selected for authenticated opening",
+            )
+        })?;
+    let mut projected = opened[position].clone();
     projected.relative_bytes = row.projected.relative_bytes;
     projected.relative_path = row.projected.relative_path;
     Ok(projected)

@@ -10,7 +10,6 @@
 // later consumed or materialized must then pass `authenticate_git_tree_payloads`.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
 use crate::source_acquisition::error::{SourceResolveError, git_tree_invalid};
@@ -38,7 +37,7 @@ enum AuthenticatedGitTreeNode {
 
 #[derive(Debug, Default)]
 struct AuthenticatedGitDirectory {
-    entries: BTreeMap<Vec<u8>, AuthenticatedGitTreeNode>,
+    entries: Vec<(Vec<u8>, AuthenticatedGitTreeNode)>,
 }
 
 pub(crate) fn verify_exact_git_revision(
@@ -127,7 +126,7 @@ pub(crate) fn authenticate_git_tree_graph(
     for entry in entries {
         insert_authenticated_git_entry(&mut root, entry)?;
     }
-    let actual_tree = authenticate_git_directory(&root, algorithm)?;
+    let actual_tree = authenticate_git_directory(&mut root, algorithm)?;
     if actual_tree != expected_tree {
         return Err(git_object_invalid(
             expected_tree,
@@ -210,16 +209,25 @@ fn insert_authenticated_git_components(
                 oid: entry.oid.clone(),
             },
         };
-        if directory.entries.insert(name.to_vec(), node).is_some() {
-            return Err(git_tree_invalid(
-                &entry.relative_bytes,
-                "authenticated tree contains a duplicate path",
-            ));
+        match directory
+            .entries
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(*name))
+        {
+            Ok(_) => {
+                return Err(git_tree_invalid(
+                    &entry.relative_bytes,
+                    "authenticated tree contains a duplicate path",
+                ));
+            }
+            Err(position) => directory.entries.insert(position, (name.to_vec(), node)),
         }
         return Ok(());
     }
 
-    let Some(node) = directory.entries.get_mut(*name) else {
+    let Ok(position) = directory
+        .entries
+        .binary_search_by(|(existing, _)| existing.as_slice().cmp(*name))
+    else {
         return Err(git_tree_invalid(
             &entry.relative_bytes,
             "authenticated tree path has no declared parent-tree edge",
@@ -227,7 +235,7 @@ fn insert_authenticated_git_components(
     };
     let AuthenticatedGitTreeNode::Tree {
         directory: child, ..
-    } = node
+    } = &mut directory.entries[position].1
     else {
         return Err(git_tree_invalid(
             &entry.relative_bytes,
@@ -238,13 +246,12 @@ fn insert_authenticated_git_components(
 }
 
 fn authenticate_git_directory(
-    directory: &AuthenticatedGitDirectory,
+    directory: &mut AuthenticatedGitDirectory,
     algorithm: GitObjectIdAlgorithm,
 ) -> Result<String, SourceResolveError> {
-    let mut ordered = directory.entries.iter().collect::<Vec<_>>();
-    ordered.sort_by(git_tree_entry_order);
+    directory.entries.sort_by(git_tree_entry_order);
     let mut payload = Vec::new();
-    for (name, node) in ordered {
+    for (name, node) in &mut directory.entries {
         let (mode, oid) = match node {
             AuthenticatedGitTreeNode::Leaf { mode, oid } => (*mode, oid.clone()),
             AuthenticatedGitTreeNode::Tree {
@@ -253,14 +260,14 @@ fn authenticate_git_directory(
             } => {
                 if git_object_algorithm(expected_oid)? != algorithm {
                     return Err(git_object_invalid(
-                        expected_oid,
+                        expected_oid.as_str(),
                         "child tree uses a different hash algorithm than its graph",
                     ));
                 }
                 let actual_oid = authenticate_git_directory(directory, algorithm)?;
                 if actual_oid != *expected_oid {
                     return Err(git_object_invalid(
-                        expected_oid,
+                        expected_oid.as_str(),
                         "child tree bytes do not match the declared tree edge",
                     ));
                 }
@@ -277,8 +284,8 @@ fn authenticate_git_directory(
 }
 
 fn git_tree_entry_order(
-    left: &(&Vec<u8>, &AuthenticatedGitTreeNode),
-    right: &(&Vec<u8>, &AuthenticatedGitTreeNode),
+    left: &(Vec<u8>, AuthenticatedGitTreeNode),
+    right: &(Vec<u8>, AuthenticatedGitTreeNode),
 ) -> Ordering {
     let common = left.0.len().min(right.0.len());
     let prefix = left.0[..common].cmp(&right.0[..common]);
