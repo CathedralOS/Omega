@@ -1,0 +1,504 @@
+// Authored declaration selections, Build selection origins, product request validation,
+// and native binding formation sealing.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection{,.rs,/{build_selection_origin,product}.rs}` 1:1.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/language-core/build_ops.omg as bo;
+use {compiler_foundation}/semantic-records/source_selections.omg as ssel;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {source_admission}/custody.omg as cu;
+
+// --- Exposure / Kind / LateBinding / Target ---------------------------------
+
+public const EXPOSURE_PRIVATE_IMPL: u8 = 0u8;
+public const EXPOSURE_PUBLIC_INTERFACE: u8 = 1u8;
+
+public const SEL_KIND_TYPE_REFERENCE: u8 = 0u8;
+public const SEL_KIND_STATIC_PATH_SEGMENT: u8 = 1u8;
+public const SEL_KIND_MEMBER_ACCESS: u8 = 2u8;
+public const SEL_KIND_STRUCT_LITERAL_TYPE: u8 = 3u8;
+public const SEL_KIND_STRUCT_LITERAL_CASE: u8 = 4u8;
+public const SEL_KIND_STRUCT_LITERAL_FIELD: u8 = 5u8;
+public const SEL_KIND_CASE_REFERENCE: u8 = 6u8;
+public const SEL_KIND_CASE_MEMBERSHIP: u8 = 7u8;
+public const SEL_KIND_DOMAIN_MEMBERSHIP: u8 = 8u8;
+public const SEL_KIND_DOMAIN_ISSUER_AUTHORIZATION: u8 = 9u8;
+public const SEL_KIND_DOMAIN_CLEANUP_SELECTION: u8 = 10u8;
+public const SEL_KIND_CALL: u8 = 11u8;
+public const SEL_KIND_STATIC_ARGUMENT: u8 = 12u8;
+public const SEL_KIND_OPERATOR: u8 = 13u8;
+public const SEL_KIND_CONFORMANCE: u8 = 14u8;
+public const SEL_KIND_INSTALLED_STATIC_ARGUMENT: u8 = 15u8;
+
+public const LATE_CHECKED_STATIC_PATH_SEGMENT: u8 = 0u8;
+public const LATE_CHECKED_MEMBER: u8 = 1u8;
+public const LATE_CHECKED_STRUCT_LITERAL_TYPE: u8 = 2u8;
+public const LATE_CHECKED_STRUCT_LITERAL_CASE: u8 = 3u8;
+public const LATE_CHECKED_STRUCT_LITERAL_FIELD: u8 = 4u8;
+public const LATE_CHECKED_CASE_MEMBERSHIP: u8 = 5u8;
+public const LATE_CHECKED_DOMAIN_MEMBERSHIP: u8 = 6u8;
+public const LATE_CHECKED_CALL: u8 = 7u8;
+public const LATE_CHECKED_STATIC_ARGUMENT: u8 = 8u8;
+public const LATE_CHECKED_OPERATOR: u8 = 9u8;
+public const LATE_CHECKED_CONFORMANCE: u8 = 10u8;
+
+public const TARGET_KIND_RESOLVED: u8 = 0u8;
+public const TARGET_KIND_INTRINSIC: u8 = 1u8;
+public const TARGET_KIND_LATE_BOUND: u8 = 2u8;
+
+// --- AuthoredDeclarationSelectionIntrinsic tags -----------------------------
+
+public const INTRINSIC_BUILD_NATIVE_BINDING: u8 = 0u8;
+public const INTRINSIC_BUILD_NATIVE_EXPORT: u8 = 1u8;
+public const INTRINSIC_BUILD_PROVIDER_READINESS: u8 = 2u8;
+public const INTRINSIC_BUILD_SERVICE_DESCRIPTION: u8 = 3u8;
+public const INTRINSIC_BUILD_ENABLE_UNSAFE: u8 = 4u8;
+public const INTRINSIC_BUILTIN_OPERATOR: u8 = 5u8;
+public const INTRINSIC_COLLECTION_LENGTH: u8 = 6u8;
+public const INTRINSIC_COLLECTION_CAPACITY: u8 = 7u8;
+public const INTRINSIC_BYTE_SEQUENCE_PREDICATE: u8 = 8u8;
+public const INTRINSIC_STORAGE_ADDRESS: u8 = 9u8;
+public const INTRINSIC_BUILD_PRODUCT_OPERAND: u8 = 10u8;
+public const INTRINSIC_BUILD_PROVIDER_SELECTION: u8 = 11u8;
+public const INTRINSIC_BUILD_PROVIDER_EXPORT: u8 = 12u8;
+public const INTRINSIC_BUILD_REPRESENTATION_SELECTION: u8 = 13u8;
+public const INTRINSIC_BUILD_SERVICE_EXCLUSION: u8 = 14u8;
+public const INTRINSIC_BUILD_SERVICE_AUDIT: u8 = 15u8;
+public const INTRINSIC_BUILD_TEST_GROUP_REGISTRATION: u8 = 16u8;
+public const INTRINSIC_BUILD_OPTIMIZATION_SELECTION: u8 = 17u8;
+public const INTRINSIC_BUILD_OPTIMIZATION_REPORT_REQUEST: u8 = 18u8;
+public const INTRINSIC_BUILD_BOUNDARY_ACCEPTANCE: u8 = 19u8;
+public const INTRINSIC_BUILD_WIRE_COMPATIBILITY_REQUEST: u8 = 20u8;
+public const INTRINSIC_WIRE_COMPATIBILITY_FACT: u8 = 21u8;
+public const INTRINSIC_BUILD_LOG_WRITE_LINE: u8 = 22u8;
+public const INTRINSIC_WIRE_ENCODE: u8 = 23u8;
+public const INTRINSIC_WIRE_DECODE: u8 = 24u8;
+public const INTRINSIC_INLINE_ASSEMBLY_OPERATION: u8 = 25u8;
+public const INTRINSIC_PROOF_VIEW: u8 = 26u8;
+public const INTRINSIC_QUOTIENT_DEFINE: u8 = 27u8;
+public const INTRINSIC_QUOTIENT_LIFT: u8 = 28u8;
+public const INTRINSIC_BUILD_PARAMETER_DESCRIPTION: u8 = 29u8;
+public const INTRINSIC_BUILD_FIELD_DESCRIPTION: u8 = 30u8;
+public const INTRINSIC_BUILD_CASE_DESCRIPTION: u8 = 31u8;
+public const INTRINSIC_CORE_INTEGER_OPERATOR: u8 = 32u8;
+public const INTRINSIC_ATOMIC_CELL_OPERATION: u8 = 33u8;
+
+// --- CollectionMeasure ------------------------------------------------------
+
+public const MEASURE_LENGTH: u8 = 0u8;
+public const MEASURE_CAPACITY: u8 = 1u8;
+public const MEASURE_COUNT: u64 = 2u64;
+
+public data CollectionMeasureResult [copy] {
+    found: bool;
+    measure: u8;
+}
+
+public data AuthoredDeclarationSelectionIntrinsic [copy] {
+    kind: u8;
+    sub: u8;
+    position: u32;
+    role: u8;
+}
+
+public data AuthoredDeclarationSelectionTarget [copy] {
+    kind: u8;
+    symbol: |sym|::SymbolHandle;
+    late_binding: u8;
+    intrinsic: AuthoredDeclarationSelectionIntrinsic;
+}
+
+public data ResolvedAuthoredCallBinding [copy] {
+    selected: |sym|::SymbolHandle;
+    original: |sym|::SymbolHandle;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine intrinsic_simple(
+    kind: u8
+) -> AuthoredDeclarationSelectionIntrinsic
+    reaches none
+{
+    AuthoredDeclarationSelectionIntrinsic { kind: kind, sub: 0u8, position: 0u32, role: 0u8 }
+}
+
+public machine intrinsic_eq(
+    a: AuthoredDeclarationSelectionIntrinsic,
+    b: AuthoredDeclarationSelectionIntrinsic
+) -> bool
+    reaches none
+{
+    a.kind == b.kind && a.sub == b.sub && a.position == b.position && a.role == b.role
+}
+
+public machine selection_target_resolved(
+    symbol: |sym|::SymbolHandle
+) -> AuthoredDeclarationSelectionTarget
+    reaches none
+{
+    AuthoredDeclarationSelectionTarget {
+        kind: TARGET_KIND_RESOLVED,
+        symbol: symbol,
+        late_binding: 0u8,
+        intrinsic: intrinsic_simple(0u8)
+    }
+}
+
+public machine selection_target_late_bound(
+    late_binding: u8
+) -> AuthoredDeclarationSelectionTarget
+    reaches none
+{
+    AuthoredDeclarationSelectionTarget {
+        kind: TARGET_KIND_LATE_BOUND,
+        symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
+        late_binding: late_binding,
+        intrinsic: intrinsic_simple(0u8)
+    }
+}
+
+public machine selection_target_intrinsic(
+    intrinsic: AuthoredDeclarationSelectionIntrinsic
+) -> AuthoredDeclarationSelectionTarget
+    reaches none
+{
+    AuthoredDeclarationSelectionTarget {
+        kind: TARGET_KIND_INTRINSIC,
+        symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
+        late_binding: 0u8,
+        intrinsic: intrinsic
+    }
+}
+
+public machine selection_target_eq(
+    a: AuthoredDeclarationSelectionTarget,
+    b: AuthoredDeclarationSelectionTarget
+) -> bool
+    reaches none
+{
+    match a.kind == b.kind {
+        true ->
+            match a.kind {
+                0u8 -> a.symbol.raw == b.symbol.raw,
+                1u8 -> intrinsic_eq(a.intrinsic, b.intrinsic),
+                2u8 -> a.late_binding == b.late_binding,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+public machine collection_measure_spelling(
+    measure: u8
+) -> @[u8]
+    reaches none
+{
+    match measure {
+        0u8 -> "length",
+        1u8 -> "capacity",
+        _ -> ""
+    }
+}
+
+public machine collection_measure_from_spelling(
+    spelling: @[u8]
+) -> CollectionMeasureResult
+    reaches none
+{
+    transition {
+        bytes_eq(spelling, "length") -> CollectionMeasureResult { found: true, measure: MEASURE_LENGTH },
+        bytes_eq(spelling, "capacity") -> CollectionMeasureResult { found: true, measure: MEASURE_CAPACITY },
+        _ -> CollectionMeasureResult { found: false, measure: 0u8 }
+    }
+}
+
+public machine collection_measure_intrinsic(
+    measure: u8
+) -> AuthoredDeclarationSelectionIntrinsic
+    reaches none
+{
+    match measure {
+        0u8 -> intrinsic_simple(INTRINSIC_COLLECTION_LENGTH),
+        _ -> intrinsic_simple(INTRINSIC_COLLECTION_CAPACITY)
+    }
+}
+
+public machine is_unresolved_provider_selection_call(
+    target: @[u8],
+    target_symbol: |sym|::SymbolHandle
+) -> bool
+    reaches none
+{
+    let op: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(target);
+    op.found && op.op == |bo|::BUILD_OP_PROVIDER_SELECTION && target_symbol.raw == |sym|::HANDLE_INVALID
+}
+
+public machine intrinsic_from_build_operation(
+    op: u8
+) -> AuthoredDeclarationSelectionIntrinsic
+    reaches none
+{
+    match op {
+        0u8 -> intrinsic_simple(INTRINSIC_BUILD_PROVIDER_READINESS),
+        1u8 -> intrinsic_simple(INTRINSIC_BUILD_PROVIDER_SELECTION),
+        2u8 -> intrinsic_simple(INTRINSIC_BUILD_REPRESENTATION_SELECTION),
+        3u8 -> intrinsic_simple(INTRINSIC_BUILD_SERVICE_EXCLUSION),
+        4u8 -> intrinsic_simple(INTRINSIC_BUILD_SERVICE_AUDIT),
+        5u8 -> intrinsic_simple(INTRINSIC_BUILD_OPTIMIZATION_SELECTION),
+        6u8 -> intrinsic_simple(INTRINSIC_BUILD_OPTIMIZATION_REPORT_REQUEST),
+        7u8 -> intrinsic_simple(INTRINSIC_BUILD_BOUNDARY_ACCEPTANCE),
+        8u8 -> intrinsic_simple(INTRINSIC_BUILD_WIRE_COMPATIBILITY_REQUEST),
+        9u8 -> intrinsic_simple(INTRINSIC_BUILD_LOG_WRITE_LINE),
+        10u8 -> intrinsic_simple(INTRINSIC_BUILD_NATIVE_BINDING),
+        11u8 -> intrinsic_simple(INTRINSIC_BUILD_NATIVE_EXPORT),
+        12u8 -> intrinsic_simple(INTRINSIC_BUILD_TEST_GROUP_REGISTRATION),
+        13u8 -> intrinsic_simple(INTRINSIC_BUILD_PARAMETER_DESCRIPTION),
+        14u8 -> intrinsic_simple(INTRINSIC_BUILD_FIELD_DESCRIPTION),
+        15u8 -> intrinsic_simple(INTRINSIC_BUILD_CASE_DESCRIPTION),
+        16u8 -> intrinsic_simple(INTRINSIC_BUILD_SERVICE_DESCRIPTION),
+        17u8 -> intrinsic_simple(INTRINSIC_BUILD_ENABLE_UNSAFE),
+        18u8 -> intrinsic_simple(INTRINSIC_BUILD_PROVIDER_EXPORT),
+        _ -> intrinsic_simple(INTRINSIC_BUILTIN_OPERATOR)
+    }
+}
+
+// --- BuildSelectionOrigin ---------------------------------------------------
+
+public const ORIGIN_OK: u8 = 0u8;
+public const ORIGIN_ERR_NOT_MACHINE: u8 = 1u8;
+public const ORIGIN_ERR_INVALID_OCCURRENCE: u8 = 2u8;
+public const ORIGIN_ERR_INVALID_DECL: u8 = 3u8;
+
+public data BuildSelectionOrigin [copy] {
+    activation: |cu|::RetainedDeclaration;
+    author: |cu|::RetainedDeclaration;
+    occurrence: |st|::Span;
+    has_event_ordinal: bool;
+    event_ordinal: u64;
+}
+
+public data BuildSelectionOriginResult [copy] {
+    status: u8;
+    origin: BuildSelectionOrigin;
+}
+
+public machine build_selection_origin_from_retained_parts(
+    activation: |cu|::RetainedDeclaration,
+    author: |cu|::RetainedDeclaration,
+    occurrence: |st|::Span,
+    has_event_ordinal: bool,
+    event_ordinal: u64
+) -> BuildSelectionOriginResult
+    reaches none
+{
+    let empty_origin: BuildSelectionOrigin = BuildSelectionOrigin {
+        activation: activation,
+        author: author,
+        occurrence: occurrence,
+        has_event_ordinal: has_event_ordinal,
+        event_ordinal: event_ordinal
+    };
+    match activation.kind == |sym|::SYM_MACHINE && author.kind == |sym|::SYM_MACHINE {
+        true ->
+            match occurrence.start < occurrence.end && occurrence.end <= author.source.source.len {
+                true -> {
+                    let act_res: |cu|::RetainedDeclarationResult = |cu|::retained_declaration_from_retained_parts(
+                        activation.source,
+                        activation.span,
+                        activation.kind
+                    );
+                    let auth_res: |cu|::RetainedDeclarationResult = |cu|::retained_declaration_from_retained_parts(author.source, author.span, author.kind);
+                    match act_res.status == |cu|::CUSTODY_OK && auth_res.status == |cu|::CUSTODY_OK {
+                        true ->
+                            BuildSelectionOriginResult {
+                                status: ORIGIN_OK,
+                                origin: BuildSelectionOrigin {
+                                    activation: act_res.decl,
+                                    author: auth_res.decl,
+                                    occurrence: occurrence,
+                                    has_event_ordinal: has_event_ordinal,
+                                    event_ordinal: event_ordinal
+                                }
+                            },
+                        _ -> BuildSelectionOriginResult { status: ORIGIN_ERR_INVALID_DECL, origin: empty_origin }
+                    }
+                },
+                _ -> BuildSelectionOriginResult { status: ORIGIN_ERR_INVALID_OCCURRENCE, origin: empty_origin }
+            },
+        _ -> BuildSelectionOriginResult { status: ORIGIN_ERR_NOT_MACHINE, origin: empty_origin }
+    }
+}
+
+// --- ProductDeclarationRequest shape validation -----------------------------
+
+public const SHAPE_OK: u8 = 0u8;
+public const SHAPE_ERR_OPERAND_COUNT: u8 = 1u8;
+public const SHAPE_ERR_NO_OCCURRENCE: u8 = 2u8;
+public const SHAPE_ERR_EMPTY_OPERAND_LOCATOR: u8 = 3u8;
+public const SHAPE_ERR_UNKNOWN_WIRE_FACT: u8 = 4u8;
+public const SHAPE_ERR_DUPLICATE_WIRE_FACT: u8 = 5u8;
+
+public data ProductDeclarationOperandView [copy] {
+    path: |cu|::TextSpan;
+    source_span: |st|::SourceSpan;
+}
+
+const MAX_POOL_LEN: u64 = 1048576u64;
+
+// Validates operand count, request span, operand locators, and unique WireCompatibilityFacts in O(N) via u8 bitmask.
+public machine validate_product_declaration_request_shape(
+    operation: u8,
+    request_span: |st|::SourceSpan,
+    operands: @[ProductDeclarationOperandView],
+    path_pool: @[u8]
+) -> u8
+    terminates?
+{
+    match |bo|::build_op_product_operand_count_valid(operation, operands.length) {
+        false -> SHAPE_ERR_OPERAND_COUNT,
+        true ->
+            match request_span.span.start < request_span.span.end {
+                false -> SHAPE_ERR_NO_OCCURRENCE,
+                true -> check_operands(operation, operands, path_pool, 0u64, 0u8)
+            }
+    }
+
+    machine check_operands(
+        op: u8,
+        ops: @[ProductDeclarationOperandView],
+        pool: @[u8],
+        pos: u64,
+        seen_facts: u8
+    ) -> u8
+        requires pos <= ops.length
+        terminates?
+    {
+        transition pos < ops.length {
+            true -> {
+                let item: ProductDeclarationOperandView = ops[pos];
+                match item.path.len > 0u64 && item.path.start <= MAX_POOL_LEN && item.path.len <= MAX_POOL_LEN && item.path.start + item.path.len <= pool.length
+                        && item.source_span.span.start < item.source_span.span.end {
+                    false -> SHAPE_ERR_EMPTY_OPERAND_LOCATOR,
+                    true -> {
+                        let role_res: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(op, pos);
+                        match role_res.found && role_res.role == |bo|::ROLE_WIRE_COMPATIBILITY_FACT {
+                            true -> {
+                                let end: u64 = item.path.start + item.path.len;
+                                let fact: u8 = |ssel|::wire_compat_fact_from_name(@pool[item.path.start..end]);
+                                match fact < 5u8 {
+                                    false -> SHAPE_ERR_UNKNOWN_WIRE_FACT,
+                                    true -> {
+                                        let bit: u8 = 1u8 << fact;
+                                        match (seen_facts & bit) != 0u8 {
+                                            true -> SHAPE_ERR_DUPLICATE_WIRE_FACT,
+                                            _ -> check_operands(op, ops, pool, pos + 1u64, seen_facts | bit)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> check_operands(op, ops, pool, pos + 1u64, seen_facts)
+                        }
+                    }
+                }
+            },
+            _ -> SHAPE_OK
+        }
+    }
+}
+
+// --- NativeBindingFormation::seal -------------------------------------------
+
+public const SEAL_OK: u8 = 0u8;
+public const SEAL_ERR_CROSS_PACKAGE_SCOPE: u8 = 1u8;
+public const SEAL_ERR_LOST_REQUIREMENT: u8 = 2u8;
+
+public data NativeBindingFormation [copy] {
+    operand_count: u64;
+    requirement_path: |cu|::TextSpan;
+    author: |st|::SourceSpan;
+    has_author_package: bool;
+    author_package: |sp|::PackageKeyIdentity;
+    root_scope: bool;
+    declaration_path: |cu|::TextSpan;
+    callable_identity: |cu|::TextSpan;
+    source_occurrence_digest: [u8; 32];
+    resolution_stratum: u8;
+}
+
+public data NativeBindingSource [copy] {
+    producer_package: |sp|::PackageKeyIdentity;
+    declaration_path: |cu|::TextSpan;
+    callable_identity: |cu|::TextSpan;
+    requirement_path: |cu|::TextSpan;
+    source_occurrence_digest: [u8; 32];
+    resolution_stratum: u8;
+}
+
+public data SealNativeBindingResult [copy] {
+    status: u8;
+    source: NativeBindingSource;
+}
+
+public machine native_binding_formation_seal(
+    formation: NativeBindingFormation,
+    package: |sp|::PackageKeyIdentity
+) -> SealNativeBindingResult
+    terminates?
+{
+    let empty_src: NativeBindingSource = NativeBindingSource {
+        producer_package: |sp|::package_key_zero(),
+        declaration_path: |cu|::TextSpan { start: 0u64, len: 0u64 },
+        callable_identity: |cu|::TextSpan { start: 0u64, len: 0u64 },
+        requirement_path: |cu|::TextSpan { start: 0u64, len: 0u64 },
+        source_occurrence_digest: formation.source_occurrence_digest,
+        resolution_stratum: formation.resolution_stratum
+    };
+    let pkg_mismatch: bool = formation.has_author_package && !|sp|::package_key_eq(formation.author_package, package);
+    match pkg_mismatch || !formation.root_scope {
+        true -> SealNativeBindingResult { status: SEAL_ERR_CROSS_PACKAGE_SCOPE, source: empty_src },
+        _ ->
+            match formation.operand_count == 1u64 {
+                true ->
+                    SealNativeBindingResult {
+                        status: SEAL_OK,
+                        source: NativeBindingSource {
+                            producer_package: package,
+                            declaration_path: formation.declaration_path,
+                            callable_identity: formation.callable_identity,
+                            requirement_path: formation.requirement_path,
+                            source_occurrence_digest: formation.source_occurrence_digest,
+                            resolution_stratum: formation.resolution_stratum
+                        }
+                    },
+                _ -> SealNativeBindingResult { status: SEAL_ERR_LOST_REQUIREMENT, source: empty_src }
+            }
+    }
+}

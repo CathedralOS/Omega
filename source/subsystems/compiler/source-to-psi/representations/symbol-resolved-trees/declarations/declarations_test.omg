@@ -1,0 +1,563 @@
+// Unit tests mirroring all 16 Rust tests in `source-declarations`.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/language-core/build_ops.omg as bo;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {source_admission}/custody.omg as cu;
+use domain_contracts.omg as dc;
+use machine_contracts.omg as mc;
+use declaration_selection.omg as ds;
+use source_selections.omg as ss;
+
+public data DeclarationsTestBufs {
+    rows_a: [|ss|::AuthoredDeclarationSelection; 16];
+    rows_b: [|ss|::AuthoredDeclarationSelection; 16];
+    rows_out: [|ss|::AuthoredDeclarationSelection; 16];
+    operands: [|ds|::ProductDeclarationOperandView; 8];
+    pool: [u8; 256];
+}
+
+public trait SourceDeclarationsTests {
+    machine run(
+        bufs: @mutable DeclarationsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data DeclarationsTestFn = machine(bufs: @mutable DeclarationsTestBufs) crashes? Trap terminates?;
+
+public machine with_declarations_bufs<const Test: DeclarationsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: DeclarationsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+machine mk_span(
+    start: u64,
+    end: u64
+) -> |st|::SourceSpan {
+    |st|::source_span_new(|st|::source_id_new(7u64), |st|::span_new(start, end))
+}
+
+machine sym_h(
+    raw: u32
+) -> |sym|::SymbolHandle {
+    |sym|::SymbolHandle { raw: raw }
+}
+
+machine append_pool(
+    buf: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> |cu|::TextSpan
+    requires pos <= buf.length
+    terminates?
+{
+    match buf.length - pos >= src.length {
+        true -> {
+            copy_loop(buf, pos, src, 0u64);
+            |cu|::TextSpan { start: pos, len: src.length }
+        },
+        _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
+    }
+
+    machine copy_loop(
+        buf: @mutable [u8],
+        pos: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires pos <= buf.length && i <= src.length && buf.length - pos >= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                buf[pos + i] = src[i];
+                copy_loop(buf, pos, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `domain_contracts::tests`, `declaration_selection::tests`, and `native_formation_tests`.
+public machine test_domain_routes_measures_wire_shape_and_native_sealing(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // DomainEstablishmentRoute
+    let checked_trait: |sym|::SymbolHandle = sym_h(9u32);
+    let checked_req: |sym|::SymbolHandle = sym_h(10u32);
+    let checked: |dc|::DomainEstablishmentRoute = |dc|::route_checked_requirement(checked_trait, checked_req);
+    assert_true(bytes_eq(|dc|::route_kind_name(checked), "checked_requirement"));
+    assert_true(|dc|::route_source_symbol(checked).raw == 9u32);
+    assert_true(|dc|::route_requirement_symbol(checked).raw == 10u32);
+
+    let boundary_trait: |sym|::SymbolHandle = sym_h(11u32);
+    let boundary_req: |sym|::SymbolHandle = sym_h(12u32);
+    let b_route: |dc|::DomainEstablishmentRoute = |dc|::route_boundary_requirement(boundary_trait, boundary_req);
+    assert_true(bytes_eq(|dc|::route_kind_name(b_route), "boundary_requirement"));
+    assert_true(|dc|::route_source_symbol(b_route).raw == 11u32);
+    assert_true(|dc|::route_requirement_symbol(b_route).raw == 12u32);
+
+    let exact: |dc|::DomainEstablishmentRoute = |dc|::route_exact_machine(sym_h(13u32));
+    assert_true(bytes_eq(|dc|::route_kind_name(exact), "exact_machine"));
+    assert_true(|dc|::route_requirement_symbol(exact).raw == |sym|::HANDLE_INVALID);
+
+    // MachineSupplyMode
+    assert_true(|mc|::machine_supply_is_boundary_declaration(|mc|::machine_supply_mode_simple(|mc|::SUPPLY_BOUNDARY)));
+    assert_true(!|mc|::machine_supply_is_boundary_declaration(|mc|::machine_supply_mode_simple(|mc|::SUPPLY_CHECKED_BODY)));
+
+    // CollectionMeasure round-trip & rejection
+    let m_len: |ds|::CollectionMeasureResult = |ds|::collection_measure_from_spelling(|ds|::collection_measure_spelling(|ds|::MEASURE_LENGTH));
+    let m_cap: |ds|::CollectionMeasureResult = |ds|::collection_measure_from_spelling(|ds|::collection_measure_spelling(|ds|::MEASURE_CAPACITY));
+    assert_true(m_len.found && m_len.measure == |ds|::MEASURE_LENGTH);
+    assert_true(m_cap.found && m_cap.measure == |ds|::MEASURE_CAPACITY);
+    assert_true(|ds|::collection_measure_intrinsic(|ds|::MEASURE_LENGTH).kind == |ds|::INTRINSIC_COLLECTION_LENGTH);
+    assert_true(|ds|::collection_measure_intrinsic(|ds|::MEASURE_CAPACITY).kind == |ds|::INTRINSIC_COLLECTION_CAPACITY);
+    assert_true(!|ds|::collection_measure_from_spelling("len").found);
+    assert_true(!|ds|::collection_measure_from_spelling("Length").found);
+    assert_true(!|ds|::collection_measure_from_spelling("").found);
+
+    // WireCompatibilityRequest shape validation (valid, unknown fact, duplicate fact)
+    let edge_sp: |cu|::TextSpan = append_pool(@mutable bufs.pool[..], 0u64, "Edge");
+    let lin_sp: |cu|::TextSpan = append_pool(@mutable bufs.pool[..], 4u64, "Lineage");
+    let loc_sp: |cu|::TextSpan = append_pool(@mutable bufs.pool[..], 11u64, "Local");
+    let peer_sp: |cu|::TextSpan = append_pool(@mutable bufs.pool[..], 16u64, "Peer");
+    let read_sp: |cu|::TextSpan = append_pool(@mutable bufs.pool[..], 20u64, "Readable");
+    let write_sp: |cu|::TextSpan = append_pool(@mutable bufs.pool[..], 28u64, "Writable");
+    let imag_sp: |cu|::TextSpan = append_pool(@mutable bufs.pool[..], 36u64, "Imaginary");
+
+    bufs.operands[0u64] = |ds|::ProductDeclarationOperandView { path: edge_sp, source_span: mk_span(2u64, 5u64) };
+    bufs.operands[1u64] = |ds|::ProductDeclarationOperandView { path: lin_sp, source_span: mk_span(2u64, 5u64) };
+    bufs.operands[2u64] = |ds|::ProductDeclarationOperandView { path: loc_sp, source_span: mk_span(2u64, 5u64) };
+    bufs.operands[3u64] = |ds|::ProductDeclarationOperandView { path: peer_sp, source_span: mk_span(2u64, 5u64) };
+    bufs.operands[4u64] = |ds|::ProductDeclarationOperandView { path: read_sp, source_span: mk_span(2u64, 5u64) };
+    bufs.operands[5u64] = |ds|::ProductDeclarationOperandView { path: write_sp, source_span: mk_span(2u64, 5u64) };
+
+    assert_true(|ds|::validate_product_declaration_request_shape(
+        |bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST,
+        mk_span(1u64, 30u64),
+        @bufs.operands[0u64..6u64],
+        @bufs.pool[..]
+    ) == |ds|::SHAPE_OK);
+
+    // Unknown wire compatibility fact
+    bufs.operands[4u64] = |ds|::ProductDeclarationOperandView { path: imag_sp, source_span: mk_span(2u64, 5u64) };
+    assert_true(|ds|::validate_product_declaration_request_shape(
+        |bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST,
+        mk_span(1u64, 30u64),
+        @bufs.operands[0u64..5u64],
+        @bufs.pool[..]
+    ) == |ds|::SHAPE_ERR_UNKNOWN_WIRE_FACT);
+
+    // Duplicate wire compatibility fact
+    bufs.operands[4u64] = |ds|::ProductDeclarationOperandView { path: read_sp, source_span: mk_span(2u64, 5u64) };
+    bufs.operands[5u64] = |ds|::ProductDeclarationOperandView { path: read_sp, source_span: mk_span(2u64, 5u64) };
+    assert_true(|ds|::validate_product_declaration_request_shape(
+        |bo|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST,
+        mk_span(1u64, 30u64),
+        @bufs.operands[0u64..6u64],
+        @bufs.pool[..]
+    ) == |ds|::SHAPE_ERR_DUPLICATE_WIRE_FACT);
+
+    // NativeBindingFormation::seal
+    let pkg: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity {
+        digest: [
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8,
+            7u8
+        ]
+    };
+    let other: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity {
+        digest: [
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8,
+            8u8
+        ]
+    };
+    let occ_d: [u8; 32] = [
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8
+    ];
+    let form_ok: |ds|::NativeBindingFormation = |ds|::NativeBindingFormation {
+        operand_count: 1u64,
+        requirement_path: edge_sp,
+        author: mk_span(0u64, 5u64),
+        has_author_package: true,
+        author_package: pkg,
+        root_scope: true,
+        declaration_path: lin_sp,
+        callable_identity: loc_sp,
+        source_occurrence_digest: occ_d,
+        resolution_stratum: |cu|::STRATUM_BASE
+    };
+    let s_ok: |ds|::SealNativeBindingResult = |ds|::native_binding_formation_seal(form_ok, pkg);
+    assert_true(s_ok.status == |ds|::SEAL_OK && |sp|::package_key_eq(s_ok.source.producer_package, pkg));
+    assert_true(|ds|::native_binding_formation_seal(form_ok, other).status == |ds|::SEAL_ERR_CROSS_PACKAGE_SCOPE);
+
+    let form_nonroot: |ds|::NativeBindingFormation = |ds|::NativeBindingFormation {
+        operand_count: 1u64,
+        requirement_path: edge_sp,
+        author: mk_span(0u64, 5u64),
+        has_author_package: false,
+        author_package: |sp|::package_key_zero(),
+        root_scope: false,
+        declaration_path: lin_sp,
+        callable_identity: loc_sp,
+        source_occurrence_digest: occ_d,
+        resolution_stratum: |cu|::STRATUM_BASE
+    };
+    assert_true(|ds|::native_binding_formation_seal(form_nonroot, pkg).status == |ds|::SEAL_ERR_CROSS_PACKAGE_SCOPE);
+}
+
+// Mirrors `source_selections::tests` for invalid symbol fail-closed, transactional finalization,
+// static argument positions, coordinate ambiguity, and compiler partition enforcement.
+public machine test_selection_ledger_recording_finalization_and_coordinates(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable len: u64 = 0u64;
+
+    // Invalid resolved target fails closed without consuming an identity.
+    let bad: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
+        @mutable bufs.rows_a[..],
+        len,
+        mk_span(4u64, 9u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_TYPE_REFERENCE,
+        sym_h(|sym|::HANDLE_INVALID)
+    );
+    len = bad.new_len;
+    assert_true(bad.status == |ss|::REC_ERR_INVALID_SYMBOL && len == 0u64);
+
+    // Record late-bound operator -> transactional mismatch -> exact finalize -> already resolved.
+    let op_rec: |ss|::OccurrenceResult = |ss|::ledger_record_late_bound(
+        @mutable bufs.rows_a[..],
+        len,
+        mk_span(9u64, 12u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_OPERATOR,
+        |ds|::LATE_CHECKED_OPERATOR
+    );
+    len = op_rec.new_len;
+    assert_true(op_rec.status == |ss|::REC_OK && op_rec.occurrence_id == 0u64 && len == 1u64);
+
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, op_rec.occurrence_id, |ds|::LATE_CHECKED_CALL, sym_h(7u32)) == |ss|::FIN_ERR_LATE_BINDING_MISMATCH);
+    assert_true(bufs.rows_a[0u64].target.kind == |ds|::TARGET_KIND_LATE_BOUND);
+
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, op_rec.occurrence_id, |ds|::LATE_CHECKED_OPERATOR, sym_h(7u32)) == |ss|::FIN_OK);
+    assert_true(bufs.rows_a[0u64].target.kind == |ds|::TARGET_KIND_RESOLVED && bufs.rows_a[0u64].target.symbol.raw == 7u32);
+
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, op_rec.occurrence_id, |ds|::LATE_CHECKED_OPERATOR, sym_h(8u32)) == |ss|::FIN_ERR_ALREADY_RESOLVED);
+
+    // Static argument positions survive resolution and reject drift.
+    let sa_rec: |ss|::OccurrenceResult = |ss|::ledger_record_late_bound(
+        @mutable bufs.rows_a[..],
+        len,
+        mk_span(30u64, 37u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_STATIC_ARGUMENT,
+        |ds|::LATE_CHECKED_STATIC_ARGUMENT
+    );
+    len = sa_rec.new_len;
+    assert_true(sa_rec.status == |ss|::REC_OK && len == 2u64);
+    assert_true(|ss|::ledger_retain_top_level_static_argument_position(@mutable bufs.rows_a[..], len, sa_rec.occurrence_id, 4u64) == |ss|::FIN_OK);
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, sa_rec.occurrence_id, |ds|::LATE_CHECKED_STATIC_ARGUMENT, sym_h(2u32)) == |ss|::FIN_OK);
+    assert_true(bufs.rows_a[1u64].has_static_arg_position && bufs.rows_a[1u64].static_arg_position == 4u64);
+    assert_true(|ss|::ledger_retain_top_level_static_argument_position(@mutable bufs.rows_a[..], len, sa_rec.occurrence_id, 3u64) == |ss|::FIN_ERR_STATIC_ARG_POS_MISMATCH);
+
+    // Coordinate lookup: unique, ambiguous, resolved_occurrence, and compiler partition error.
+    let m1: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
+        @mutable bufs.rows_a[..],
+        len,
+        mk_span(2u64, 6u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS,
+        sym_h(3u32)
+    );
+    len = m1.new_len;
+    assert_true(m1.status == |ss|::REC_OK && len <= 16u64);
+    let c1: |ss|::OccurrenceResult = |ss|::ledger_source_coordinate_occurrence(
+        @bufs.rows_a[..],
+        len,
+        mk_span(2u64, 6u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS
+    );
+    assert_true(c1.status == |ss|::COORD_OK && c1.occurrence_id == m1.occurrence_id);
+
+    let m2: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
+        @mutable bufs.rows_a[..],
+        len,
+        mk_span(2u64, 6u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS,
+        sym_h(9u32)
+    );
+    len = m2.new_len;
+    assert_true(m2.status == |ss|::REC_OK && len <= 16u64);
+    assert_true(|ss|::ledger_source_coordinate_occurrence(@bufs.rows_a[..], len, mk_span(2u64, 6u64), |ds|::EXPOSURE_PRIVATE_IMPL, |ds|::SEL_KIND_MEMBER_ACCESS).status == |ss|::COORD_ERR_AMBIGUOUS);
+    let ro: |ss|::OptionalOccurrence = |ss|::ledger_resolved_occurrence(
+        @bufs.rows_a[..],
+        len,
+        mk_span(2u64, 6u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS,
+        sym_h(9u32)
+    );
+    assert_true(ro.found && ro.occurrence_id == m2.occurrence_id);
+
+    let mp: |ss|::OccurrenceResult = |ss|::ledger_record_resolved_in_partition(
+        @mutable bufs.rows_a[..],
+        len,
+        mk_span(2u64, 6u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS,
+        true,
+        1u64,
+        sym_h(12u32)
+    );
+    len = mp.new_len;
+    assert_true(mp.status == |ss|::REC_OK && len <= 16u64);
+    assert_true(|ss|::ledger_source_coordinate_occurrence(@bufs.rows_a[..], len, mk_span(2u64, 6u64), |ds|::EXPOSURE_PRIVATE_IMPL, |ds|::SEL_KIND_MEMBER_ACCESS).status == |ss|::COORD_ERR_COMPILER_COPY_REQUIRES_OWNER);
+}
+
+// Mirrors `suffix_rebase_preserves_destination_prefix_and_shifts_only_extension_rows`
+// and `suffix_rebase_rejects_prefix_identity_and_target_tampering`.
+public machine test_suffix_rebase_preserves_prefix_and_rejects_tampering(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable src_len: u64 = 0u64;
+    mutable dst_len: u64 = 0u64;
+
+    // Combined has base late-bound row (0) + extension row (1).
+    let base_row: |ss|::OccurrenceResult = |ss|::ledger_record_late_bound(
+        @mutable bufs.rows_a[..],
+        src_len,
+        mk_span(1u64, 2u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_CALL,
+        |ds|::LATE_CHECKED_CALL
+    );
+    src_len = base_row.new_len;
+    let ext_row: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
+        @mutable bufs.rows_a[..],
+        src_len,
+        mk_span(5u64, 6u64),
+        |ds|::EXPOSURE_PUBLIC_INTERFACE,
+        |ds|::SEL_KIND_TYPE_REFERENCE,
+        sym_h(6u32)
+    );
+    src_len = ext_row.new_len;
+    assert_true(base_row.status == |ss|::REC_OK && ext_row.status == |ss|::REC_OK && src_len == 2u64);
+
+    // Destination has finalized base row (0) + typed-only row (1).
+    let d0: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
+        @mutable bufs.rows_b[..],
+        dst_len,
+        mk_span(1u64, 2u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_CALL,
+        sym_h(4u32)
+    );
+    dst_len = d0.new_len;
+    let d1: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
+        @mutable bufs.rows_b[..],
+        dst_len,
+        mk_span(3u64, 4u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS,
+        sym_h(5u32)
+    );
+    dst_len = d1.new_len;
+    assert_true(d0.status == |ss|::REC_OK && d1.status == |ss|::REC_OK && dst_len == 2u64);
+
+    let joined: |ss|::SuffixRebaseResult = |ss|::ledger_replace_prefix_and_rebase_suffix(
+        @bufs.rows_a[..],
+        src_len,
+        1u64,
+        @bufs.rows_b[..],
+        dst_len,
+        @mutable bufs.rows_out[..]
+    );
+    assert_true(joined.status == |ss|::REBASE_OK && joined.new_len == 3u64);
+    assert_true(bufs.rows_out[2u64].occurrence_id == 2u64);
+    let ext_rebased: |ss|::OptionalOccurrence = |ss|::suffix_rebase_extension(joined.rebase, ext_row.occurrence_id);
+    assert_true(ext_rebased.found && ext_rebased.occurrence_id == 2u64);
+    let base_kept: |ss|::OptionalOccurrence = |ss|::suffix_rebase_retain_base(joined.rebase, 0u64);
+    assert_true(base_kept.found && base_kept.occurrence_id == 0u64);
+    assert_true(!|ss|::suffix_rebase_retain_base(joined.rebase, ext_row.occurrence_id).found);
+
+    // Tampered span -> PrefixIdentityMismatch
+    bufs.rows_b[0u64].source_span = mk_span(9u64, 10u64);
+    let id_err: |ss|::SuffixRebaseResult = |ss|::ledger_replace_prefix_and_rebase_suffix(
+        @bufs.rows_a[..],
+        src_len,
+        1u64,
+        @bufs.rows_b[..],
+        dst_len,
+        @mutable bufs.rows_out[..]
+    );
+    assert_true(id_err.status == |ss|::REBASE_ERR_PREFIX_IDENTITY_MISMATCH);
+
+    // Tampered resolved target -> PrefixTargetMismatch
+    bufs.rows_b[0u64].source_span = mk_span(1u64, 2u64);
+    bufs.rows_a[0u64].target = |ds|::selection_target_resolved(sym_h(4u32));
+    bufs.rows_b[0u64].target = |ds|::selection_target_resolved(sym_h(9u32));
+    let tgt_err: |ss|::SuffixRebaseResult = |ss|::ledger_replace_prefix_and_rebase_suffix(
+        @bufs.rows_a[..],
+        src_len,
+        1u64,
+        @bufs.rows_b[..],
+        dst_len,
+        @mutable bufs.rows_out[..]
+    );
+    assert_true(tgt_err.status == |ss|::REBASE_ERR_PREFIX_TARGET_MISMATCH);
+}

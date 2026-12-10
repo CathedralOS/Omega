@@ -1,0 +1,106 @@
+// Source supply, ranking, and termination contracts carried by resolved declarations.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/machine_contracts.rs` 1:1.
+
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+
+// --- MachineSupplyMode ------------------------------------------------------
+
+public const SUPPLY_CHECKED_BODY: u8 = 0u8;
+public const SUPPLY_REQUIREMENT: u8 = 1u8;
+public const SUPPLY_TOP_LEVEL_REQUIREMENT: u8 = 2u8;
+public const SUPPLY_BOUNDARY: u8 = 3u8;
+public const SUPPLY_ADMISSION_CLAIM: u8 = 4u8;
+public const SUPPLY_EXTERNAL_REALIZATION: u8 = 5u8;
+public const SUPPLY_COMPILER_PROVIDED: u8 = 6u8;
+
+public data MachineSupplyMode [copy] {
+    kind: u8;
+    has_binding: bool;
+    binding_id: u32;
+    has_mechanism: bool;
+    mechanism: u8;
+}
+
+public machine machine_supply_mode_simple(
+    kind: u8
+) -> MachineSupplyMode
+    reaches none
+{
+    MachineSupplyMode {
+        kind: kind,
+        has_binding: false,
+        binding_id: 0u32,
+        has_mechanism: false,
+        mechanism: 0u8
+    }
+}
+
+public machine machine_supply_is_boundary_declaration(
+    mode: MachineSupplyMode
+) -> bool
+    reaches none
+{
+    mode.kind == SUPPLY_TOP_LEVEL_REQUIREMENT || mode.kind == SUPPLY_BOUNDARY || mode.kind == SUPPLY_ADMISSION_CLAIM
+}
+
+// --- TerminationGuarantee & TerminationInterface ----------------------------
+
+public const TERM_NO_GUARANTEE: u8 = 0u8;
+public const TERM_TERMINATES: u8 = 1u8;
+
+public data TerminationGuarantee [copy] {
+    kind: u8;
+    premise_start: u32;
+    premise_len: u32;
+}
+
+public machine termination_promises_termination(
+    g: TerminationGuarantee
+) -> bool
+    reaches none
+{
+    g.kind == TERM_TERMINATES
+}
+
+public const TERM_IFACE_INTERNAL_DERIVED: u8 = 0u8;
+public const TERM_IFACE_PUBLISHED: u8 = 1u8;
+
+public data TerminationInterface [copy] {
+    kind: u8;
+    guarantee: TerminationGuarantee;
+}
+
+public machine termination_interface_is_published(
+    iface: TerminationInterface
+) -> bool
+    reaches none
+{
+    iface.kind == TERM_IFACE_PUBLISHED
+}
+
+// --- RankingViewSelection ---------------------------------------------------
+
+public const RANK_VIEW_UNRESOLVED: u8 = 0u8;
+public const RANK_VIEW_DECLARATION: u8 = 1u8;
+public const RANK_VIEW_BUILTIN: u8 = 2u8;
+public const RANK_VIEW_CANONICAL_DEFAULT: u8 = 3u8;
+
+public data RankingViewSelection [copy] {
+    kind: u8;
+    symbol: |sym|::SymbolHandle;
+    view_id: u32;
+}
+
+public data ProgressPremise [copy] {
+    profile: u32;
+    root: |sym|::SymbolHandle;
+    projection_start: u32;
+    projection_len: u32;
+}
+
+public data MachineTerminationPlan [copy] {
+    interface: TerminationInterface;
+    checked_summary: TerminationGuarantee;
+    has_witness: bool;
+    witness_index: u32;
+}
