@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use runtime_spill_recovery_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "runtime_spill_recovery" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|test|::RuntimeSpillRecoveryTests::run>();
+}

@@ -1,0 +1,294 @@
+// Runtime-spill width classification and sorted established-store discovery
+// for FrameAddress victim lineage validation.
+// Mirrors `allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/uses.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+use candidates.omg as cand;
+
+public const SPILL_WIDTH_NONE: u8 = 0u8;
+public const SPILL_WIDTH_WORD: u8 = 1u8;
+public const SPILL_WIDTH_PACKED128: u8 = 2u8;
+public const SPILL_WIDTH_PACKED256: u8 = 3u8;
+
+public const ROLE_OTHER: u8 = 0u8;
+public const ROLE_ADDRESS_LOCAL: u8 = 1u8;
+public const ROLE_WRITE_PLACE: u8 = 2u8;
+
+public data MemoryAccessRow [copy] {
+    instruction_id: u32;
+    has_operation_origin: bool;
+    operation_id: u32;
+    place_id: u32;
+    role: u8;
+}
+
+public data OpPlace [copy] {
+    operation_id: u32;
+    place_id: u32;
+}
+
+// Mirrors `uses.rs` spill-width classification from scalar type.
+public machine classify_spill_width(
+    scalar_kind: u8,
+    integer_bits: u16
+) -> u8 {
+    match scalar_kind == |cand|::SCALAR_CALLABLE || scalar_kind == |cand|::SCALAR_BOOL || scalar_kind == |cand|::SCALAR_FLOAT {
+        true -> SPILL_WIDTH_WORD,
+        _ ->
+            match scalar_kind == |cand|::SCALAR_INTEGER {
+                true ->
+                    match integer_bits >= 1u16 && integer_bits <= 64u16 {
+                        true -> SPILL_WIDTH_WORD,
+                        _ ->
+                            match integer_bits == 128u16 {
+                                true -> SPILL_WIDTH_PACKED128,
+                                _ ->
+                                    match integer_bits == 256u16 {
+                                        true -> SPILL_WIDTH_PACKED256,
+                                        _ -> SPILL_WIDTH_NONE
+                                    }
+                            }
+                    },
+                _ -> SPILL_WIDTH_NONE
+            }
+    }
+}
+
+public machine op_place_less(
+    a: OpPlace,
+    b: OpPlace
+) -> bool {
+    a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.place_id < b.place_id)
+}
+
+public machine op_place_eq(
+    a: OpPlace,
+    b: OpPlace
+) -> bool {
+    a.operation_id == b.operation_id && a.place_id == b.place_id
+}
+
+// Collects sorted, deduplicated `established_stores` instruction IDs for a
+// `FrameAddress` definition into `out_stores`, using flat sorted tables
+// instead of tree sets. Mirrors `uses.rs::collect_victim_uses`.
+public machine collect_established_stores(
+    accesses: @[MemoryAccessRow],
+    access_count: u64,
+    definition_inst: u32,
+    out_stores: @mutable [u32]
+) -> |cb|::OptU64
+    requires access_count <= accesses.length
+{
+    mutable establishing: [OpPlace; 32];
+    let est_count: u64 = collect_establishing(accesses, 0u64, access_count, definition_inst, @mutable establishing, 0u64);
+    match est_count == 0u64 {
+        true -> |cb|::OptU64 { some: true, value: 0u64 },
+        _ -> collect_writes(accesses, 0u64, access_count, @establishing, est_count, out_stores, 0u64)
+    }
+
+    machine insert_op_place(
+        buf: @mutable [OpPlace; 32],
+        len: u64,
+        val: OpPlace
+    ) -> u64
+        requires len <= 32u64
+        ensures result <= 32u64
+    {
+        match contains_op_place(buf, 0u64, len, len, val) {
+            true -> len,
+            _ ->
+                match len >= 32u64 {
+                    true -> len,
+                    _ -> {
+                        insert_sorted_op(buf, len, val);
+                        len + 1u64
+                    }
+                }
+        }
+    }
+
+    machine insert_sorted_op(
+        buf: @mutable [OpPlace; 32],
+        pos: u64,
+        val: OpPlace
+    )
+        requires pos < 32u64
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: OpPlace = buf[pos - 1u64];
+                match op_place_less(val, prev) {
+                    true -> {
+                        buf[pos] = prev;
+                        insert_sorted_op(buf, pos - 1u64, val)
+                    },
+                    _ -> {
+                        buf[pos] = val;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = val;
+            }
+        }
+    }
+
+    machine contains_op_place(
+        buf: @[OpPlace; 32],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: OpPlace
+    ) -> bool
+        requires lo <= hi && hi <= 32u64
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: OpPlace = buf[mid];
+                match op_place_eq(cur, target) {
+                    true -> true,
+                    _ ->
+                        match op_place_less(cur, target) {
+                            true -> contains_op_place(buf, mid + 1u64, hi, rem - 1u64, target),
+                            _ -> contains_op_place(buf, lo, mid, rem - 1u64, target)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine collect_establishing(
+        accesses: @[MemoryAccessRow],
+        i: u64,
+        n: u64,
+        definition_inst: u32,
+        establishing: @mutable [OpPlace; 32],
+        len: u64
+    ) -> u64
+        requires n <= accesses.length && i <= n && len <= 32u64
+        ensures result <= 32u64
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let row: MemoryAccessRow = accesses[i];
+                let next_len: u64 = match row.has_operation_origin && row.role == ROLE_ADDRESS_LOCAL && row.instruction_id == definition_inst {
+                    true -> insert_op_place(establishing, len, OpPlace { operation_id: row.operation_id, place_id: row.place_id }),
+                    _ -> len
+                };
+                collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, next_len)
+            },
+            _ -> len
+        }
+    }
+
+    machine insert_sorted_u32(
+        buf: @mutable [u32],
+        pos: u64,
+        val: u32
+    )
+        requires pos < buf.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: u32 = buf[pos - 1u64];
+                match prev > val {
+                    true -> {
+                        buf[pos] = prev;
+                        insert_sorted_u32(buf, pos - 1u64, val)
+                    },
+                    _ -> {
+                        buf[pos] = val;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = val;
+            }
+        }
+    }
+
+    machine collect_writes(
+        accesses: @[MemoryAccessRow],
+        i: u64,
+        n: u64,
+        establishing: @[OpPlace; 32],
+        est_count: u64,
+        out_stores: @mutable [u32],
+        written: u64
+    ) -> |cb|::OptU64
+        requires n <= accesses.length && i <= n && est_count <= 32u64 && written <= out_stores.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let row: MemoryAccessRow = accesses[i];
+                let hit: bool = row.has_operation_origin && row.role == ROLE_WRITE_PLACE && contains_op_place(
+                    establishing,
+                    0u64,
+                    est_count,
+                    est_count,
+                    OpPlace { operation_id: row.operation_id, place_id: row.place_id }
+                );
+                match hit {
+                    true ->
+                        match contains_u32(out_stores, written, row.instruction_id) {
+                            true -> collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written),
+                            _ ->
+                                match written >= out_stores.length {
+                                    true -> |cb|::OptU64 { some: false, value: written },
+                                    _ -> {
+                                        insert_sorted_u32(out_stores, written, row.instruction_id);
+                                        collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written + 1u64)
+                                    }
+                                }
+                        },
+                    _ -> collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written)
+                }
+            },
+            _ -> |cb|::OptU64 { some: true, value: written }
+        }
+    }
+}
+
+public machine contains_u32(
+    sorted: @[u32],
+    count: u64,
+    target: u32
+) -> bool
+    requires count <= sorted.length
+{
+    bsearch(sorted, 0u64, count, count, target)
+
+    machine bsearch(
+        sorted: @[u32],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> bool
+        requires lo <= hi && hi <= sorted.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u32 = sorted[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> bsearch(sorted, mid + 1u64, hi, rem - 1u64, target),
+                            _ -> bsearch(sorted, lo, mid, rem - 1u64, target)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}

@@ -1,0 +1,140 @@
+use {wire}/codec_bytes.omg as cb;
+use candidates.omg as cand;
+use uses.omg as u;
+
+public trait RuntimeSpillRecoveryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_candidates_loop_weights_and_neighbors()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Loop depth weights: depth 0 -> 0, depth 1 -> 1, depth 2 -> 8, depth 3 -> 64, clamped at depth 17 -> 2^48.
+    require_true(|cand|::loop_depth_weight(0u32) == 0u64);
+    require_true(|cand|::loop_depth_weight(1u32) == 1u64);
+    require_true(|cand|::loop_depth_weight(2u32) == 8u64);
+    require_true(|cand|::loop_depth_weight(3u32) == 64u64);
+    require_true(|cand|::loop_depth_weight(20u32) == 281474976710656u64);
+
+    // Recovery candidate classification.
+    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_RESULT, |cand|::SCALAR_INTEGER, 64u16, false, false, false, false));
+    require_true(!|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_RESULT, |cand|::SCALAR_INTEGER, 64u16, true, false, false, false));
+    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_INTEGER, 128u16, false, false, false, false));
+    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_FLOAT, 64u16, false, true, false, false));
+    require_true(!|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_FLOAT, 64u16, false, false, false, false));
+    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_BOOL, 1u16, false, false, true, false));
+    require_true(|cand|::is_zero_relief_range(2u64, 1u64, 0u64, false));
+    require_true(!|cand|::is_zero_relief_range(2u64, 1u64, 1u64, false));
+
+    // Loop use scoring across two nested loop domains + edge transfer uses.
+    let domains: [|cand|::LoopDomain; 2] = [
+        |cand|::LoopDomain { start: 10u32, end: 20u32, weight: 8u64 },
+        |cand|::LoopDomain { start: 30u32, end: 40u32, weight: 64u64 }
+    ];
+    let occs: [|cand|::RegOccurrence; 4] = [
+        |cand|::RegOccurrence { point: 5u32, access: |cand|::ACCESS_DEF },
+        |cand|::RegOccurrence { point: 12u32, access: |cand|::ACCESS_USE },
+        |cand|::RegOccurrence { point: 35u32, access: |cand|::ACCESS_USE_DEF },
+        |cand|::RegOccurrence { point: 50u32, access: |cand|::ACCESS_USE }
+    ];
+    // 10 (transfer) + 8 (point 12 Use) + 128 (point 35 UseDef) = 146.
+    require_true(|cand|::score_loop_uses(@domains[..], 2u64, @occs[..], 4u64, 10u64) == 146u64);
+
+    // Indexed bitmap & on-demand sorted neighbor collection.
+    let bitmap: [u64; 1] = [5u64];
+    require_true(|cand|::is_indexed_reg(@bitmap[..], true, 0u32));
+    require_true(!|cand|::is_indexed_reg(@bitmap[..], true, 1u32));
+    require_true(|cand|::is_indexed_reg(@bitmap[..], true, 2u32));
+    let pairs: [|cand|::InterferencePair; 4] = [
+        |cand|::InterferencePair { lower: 1u32, higher: 9u32 },
+        |cand|::InterferencePair { lower: 0u32, higher: 1u32 },
+        |cand|::InterferencePair { lower: 1u32, higher: 4u32 },
+        |cand|::InterferencePair { lower: 2u32, higher: 7u32 }
+    ];
+    mutable neighbors: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let n_res: |cb|::OptU64 = |cand|::collect_sorted_neighbors(@pairs[..], 4u64, 1u32, @mutable neighbors[..]);
+    require_true(n_res.some && n_res.value == 3u64);
+    require_true(neighbors[0u64] == 0u32 && neighbors[1u64] == 4u32 && neighbors[2u64] == 9u32);
+}
+
+public machine test_spill_widths_and_established_stores()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |u|::SPILL_WIDTH_WORD);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 128u16) == |u|::SPILL_WIDTH_PACKED128);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 256u16) == |u|::SPILL_WIDTH_PACKED256);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 512u16) == |u|::SPILL_WIDTH_NONE);
+    require_true(|u|::classify_spill_width(|cand|::SCALAR_FLOAT, 64u16) == |u|::SPILL_WIDTH_WORD);
+
+    // Definition inst 10 establishes (op=3, place=7). Writes matching (3, 7) are inst 40 and inst 15 (duplicate 40 deduped).
+    let accesses: [|u|::MemoryAccessRow; 5] = [
+        |u|::MemoryAccessRow {
+            instruction_id: 10u32,
+            has_operation_origin: true,
+            operation_id: 3u32,
+            place_id: 7u32,
+            role: |u|::ROLE_ADDRESS_LOCAL
+        },
+        |u|::MemoryAccessRow {
+            instruction_id: 40u32,
+            has_operation_origin: true,
+            operation_id: 3u32,
+            place_id: 7u32,
+            role: |u|::ROLE_WRITE_PLACE
+        },
+        |u|::MemoryAccessRow {
+            instruction_id: 25u32,
+            has_operation_origin: true,
+            operation_id: 3u32,
+            place_id: 8u32,
+            role: |u|::ROLE_WRITE_PLACE
+        },
+        |u|::MemoryAccessRow {
+            instruction_id: 15u32,
+            has_operation_origin: true,
+            operation_id: 3u32,
+            place_id: 7u32,
+            role: |u|::ROLE_WRITE_PLACE
+        },
+        |u|::MemoryAccessRow {
+            instruction_id: 40u32,
+            has_operation_origin: true,
+            operation_id: 3u32,
+            place_id: 7u32,
+            role: |u|::ROLE_WRITE_PLACE
+        }
+    ];
+    mutable stores: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let s_res: |cb|::OptU64 = |u|::collect_established_stores(@accesses[..], 5u64, 10u32, @mutable stores[..]);
+    require_true(s_res.some && s_res.value == 2u64);
+    require_true(stores[0u64] == 15u32 && stores[1u64] == 40u32);
+    require_true(|u|::contains_u32(@stores[..], 2u64, 15u32));
+    require_true(|u|::contains_u32(@stores[..], 2u64, 40u32));
+    require_true(!|u|::contains_u32(@stores[..], 2u64, 25u32));
+}

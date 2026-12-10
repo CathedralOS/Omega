@@ -87,8 +87,7 @@ pub(crate) struct BatchFunctionIndex {
     indexed_bits: Option<Vec<u64>>,
     neighbor_offsets: Vec<u32>,
     neighbor_targets: Vec<VirtualRegisterId>,
-    extra_neighbors:
-        std::cell::RefCell<std::collections::HashMap<VirtualRegisterId, Vec<VirtualRegisterId>>>,
+    extra_neighbors: std::cell::RefCell<Vec<(VirtualRegisterId, Vec<VirtualRegisterId>)>>,
     pub(super) live_points: Vec<u64>,
     pub(super) occurrence_counts: Vec<u32>,
     pub(super) zero_relief: Vec<bool>,
@@ -920,7 +919,7 @@ impl BatchFunctionIndex {
             indexed_bits,
             neighbor_offsets,
             neighbor_targets,
-            extra_neighbors: std::cell::RefCell::new(std::collections::HashMap::new()),
+            extra_neighbors: std::cell::RefCell::new(Vec::new()),
             live_points,
             occurrence_counts,
             zero_relief,
@@ -967,18 +966,22 @@ impl BatchFunctionIndex {
             return std::borrow::Cow::Borrowed(&self.neighbor_targets[start..end]);
         }
         let mut cache = self.extra_neighbors.borrow_mut();
-        let entry = cache.entry(register).or_insert_with(|| {
-            let mut list = Vec::with_capacity(self.register_degree(register));
-            for pair in &ranges.interference {
-                if pair.lower == register {
-                    list.push(pair.higher);
-                } else if pair.higher == register {
-                    list.push(pair.lower);
+        let pos = match cache.binary_search_by_key(&register, |(id, _)| *id) {
+            Ok(pos) => pos,
+            Err(pos) => {
+                let mut list = Vec::with_capacity(self.register_degree(register));
+                for pair in &ranges.interference {
+                    if pair.lower == register {
+                        list.push(pair.higher);
+                    } else if pair.higher == register {
+                        list.push(pair.lower);
+                    }
                 }
+                list.sort_unstable();
+                cache.insert(pos, (register, list));
+                pos
             }
-            list.sort_unstable();
-            list
-        });
-        std::borrow::Cow::Owned(entry.clone())
+        };
+        std::borrow::Cow::Owned(cache[pos].1.clone())
     }
 }

@@ -1,0 +1,304 @@
+// Runtime-spill recovery candidate classification, loop-depth use scoring,
+// zero-relief live-range detection, and CSR/on-demand interference neighbor lookup.
+// Mirrors `allocation/assignment/runtime_spill/recovery/candidates.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const ORIGIN_INSTRUCTION_RESULT: u8 = 0u8;
+public const ORIGIN_BLOCK_PARAMETER: u8 = 1u8;
+public const ORIGIN_STRUCTURAL_OBSERVATION: u8 = 2u8;
+public const ORIGIN_ABI_TRANSPORT: u8 = 3u8;
+public const ORIGIN_INSTRUCTION_SCRATCH: u8 = 4u8;
+public const ORIGIN_ENTRY_PARAMETER: u8 = 5u8;
+public const ORIGIN_OTHER: u8 = 6u8;
+
+public const SCALAR_INTEGER: u8 = 0u8;
+public const SCALAR_FLOAT: u8 = 1u8;
+public const SCALAR_BOOL: u8 = 2u8;
+public const SCALAR_CALLABLE: u8 = 3u8;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public data LoopDomain [copy] {
+    start: u32;
+    end: u32;
+    weight: u64;
+}
+
+public data RegOccurrence [copy] {
+    point: u32;
+    access: u8;
+}
+
+public data InterferencePair [copy] {
+    lower: u32;
+    higher: u32;
+}
+
+public data NeighborRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+// Weight of one register occurrence at loop nesting depth `depth`.
+// Depth 0 is 0; depth 1 is 1; each deeper nesting level scales by 8x up to 2^48.
+public machine loop_depth_weight(
+    depth: u32
+) -> u64 {
+    match depth == 0u32 {
+        true -> 0u64,
+        _ -> {
+            let clamped: u32 = match depth - 1u32 > 16u32 {
+                true -> 16u32,
+                _ -> depth - 1u32
+            };
+            pow8(clamped, 1u64)
+        }
+    }
+
+    machine pow8(
+        rem: u32,
+        acc: u64
+    ) -> u64
+        requires rem <= 16u32 && acc <= 281474976710656u64
+        terminates by rem
+    {
+        transition rem > 0u32 {
+            true ->
+                match acc <= 35184372088832u64 {
+                    true -> pow8(rem - 1u32, acc * 8u64),
+                    _ -> 281474976710656u64
+                },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `candidates.rs::is_recovery_candidate`.
+public machine is_recovery_candidate(
+    origin: u8,
+    scalar_kind: u8,
+    integer_bits: u16,
+    is_foreign_return_transport: bool,
+    is_scalar_float_scratch_def: bool,
+    is_frame_address_def: bool,
+    is_entry_register: bool
+) -> bool {
+    match is_foreign_return_transport {
+        true -> false,
+        _ ->
+            match origin == ORIGIN_INSTRUCTION_RESULT || origin == ORIGIN_BLOCK_PARAMETER || origin == ORIGIN_STRUCTURAL_OBSERVATION || origin == ORIGIN_ABI_TRANSPORT {
+                true -> true,
+                _ ->
+                    match origin == ORIGIN_INSTRUCTION_SCRATCH {
+                        true -> {
+                            let fixed_int: bool = scalar_kind == SCALAR_INTEGER && (integer_bits == 8u16 || integer_bits == 16u16 || integer_bits == 32u16
+                                || integer_bits == 64u16 || integer_bits == 128u16 || integer_bits == 256u16);
+                            let float_scratch: bool = scalar_kind == SCALAR_FLOAT && is_scalar_float_scratch_def;
+                            fixed_int || float_scratch || is_frame_address_def || is_entry_register
+                        },
+                        _ -> is_entry_register
+                    }
+            }
+    }
+}
+
+// A single-fragment, single-step live range (`points <= 2`) with no edge
+// connectors and no edge transfers cannot break any interference edge when spilled.
+public machine is_zero_relief_range(
+    points: u64,
+    fragment_count: u64,
+    edge_connector_count: u64,
+    in_edge_transfer: bool
+) -> bool {
+    points > 0u64 && points <= 2u64 && fragment_count == 1u64 && edge_connector_count == 0u64 && !in_edge_transfer
+}
+
+public machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match b > 18446744073709551615u64 - a {
+        true -> 18446744073709551615u64,
+        _ -> a + b
+    }
+}
+
+public machine saturating_mul_access(
+    weight: u64,
+    access: u8
+) -> u64 {
+    match access == ACCESS_USE_DEF {
+        true -> saturating_add_u64(weight, weight),
+        _ -> weight
+    }
+}
+
+// Computes total loop-weighted use cost for one virtual register across
+// sorted non-overlapping `loop_domains` plus `transfer_loop_uses`.
+public machine score_loop_uses(
+    loop_domains: @[LoopDomain],
+    domain_count: u64,
+    occurrences: @[RegOccurrence],
+    occ_count: u64,
+    transfer_loop_uses: u64
+) -> u64
+    requires domain_count <= loop_domains.length && occ_count <= occurrences.length
+{
+    match domain_count == 0u64 || occ_count == 0u64 {
+        true -> transfer_loop_uses,
+        _ -> scan_occs(loop_domains, domain_count, occurrences, 0u64, occ_count, transfer_loop_uses)
+    }
+
+    machine lookup_weight(
+        loop_domains: @[LoopDomain],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        point: u32
+    ) -> u64
+        requires lo <= hi && hi <= loop_domains.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let d: LoopDomain = loop_domains[mid];
+                match point >= d.start && point < d.end {
+                    true -> d.weight,
+                    _ ->
+                        match point >= d.end {
+                            true -> lookup_weight(loop_domains, mid + 1u64, hi, rem - 1u64, point),
+                            _ -> lookup_weight(loop_domains, lo, mid, rem - 1u64, point)
+                        }
+                }
+            },
+            _ -> 0u64
+        }
+    }
+
+    machine scan_occs(
+        loop_domains: @[LoopDomain],
+        domain_count: u64,
+        occurrences: @[RegOccurrence],
+        i: u64,
+        occ_count: u64,
+        total: u64
+    ) -> u64
+        requires domain_count <= loop_domains.length && occ_count <= occurrences.length && i <= occ_count
+        terminates by occ_count - i
+    {
+        transition i < occ_count {
+            true -> {
+                let occ: RegOccurrence = occurrences[i];
+                let w: u64 = lookup_weight(loop_domains, 0u64, domain_count, domain_count, occ.point);
+                let next_total: u64 = match w > 0u64 {
+                    true -> saturating_add_u64(total, saturating_mul_access(w, occ.access)),
+                    _ -> total
+                };
+                scan_occs(loop_domains, domain_count, occurrences, i + 1u64, occ_count, next_total)
+            },
+            _ -> total
+        }
+    }
+}
+
+// Checks whether `reg_id` is indexed in the CSR interference table bitmap.
+public machine is_indexed_reg(
+    indexed_bits: @[u64],
+    has_bitmap: bool,
+    reg_id: u32
+) -> bool {
+    match !has_bitmap {
+        true -> true,
+        _ -> {
+            let idx: u64 = reg_id as u64;
+            let word_idx: u64 = idx / 64u64;
+            let bit_idx: u64 = idx % 64u64;
+            match word_idx < indexed_bits.length {
+                true -> ((indexed_bits[word_idx] >> bit_idx) & 1u64) != 0u64,
+                _ -> false
+            }
+        }
+    }
+}
+
+// On-demand neighbor materialization for unindexed virtual registers:
+// extracts all neighbors of `reg_id` from `interference` into `out_neighbors`,
+// sorted ascending. Mirrors `BatchFunctionIndex::register_neighbors`.
+public machine collect_sorted_neighbors(
+    interference: @[InterferencePair],
+    pair_count: u64,
+    reg_id: u32,
+    out_neighbors: @mutable [u32]
+) -> |cb|::OptU64
+    requires pair_count <= interference.length
+{
+    scan_pairs(interference, 0u64, pair_count, reg_id, out_neighbors, 0u64)
+
+    machine insert_sorted(
+        buf: @mutable [u32],
+        pos: u64,
+        val: u32
+    )
+        requires pos < buf.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: u32 = buf[pos - 1u64];
+                match prev > val {
+                    true -> {
+                        buf[pos] = prev;
+                        insert_sorted(buf, pos - 1u64, val)
+                    },
+                    _ -> {
+                        buf[pos] = val;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = val;
+            }
+        }
+    }
+
+    machine scan_pairs(
+        interference: @[InterferencePair],
+        i: u64,
+        pair_count: u64,
+        reg_id: u32,
+        out_neighbors: @mutable [u32],
+        written: u64
+    ) -> |cb|::OptU64
+        requires pair_count <= interference.length && i <= pair_count && written <= out_neighbors.length
+        terminates by pair_count - i
+    {
+        transition i < pair_count {
+            true -> {
+                let p: InterferencePair = interference[i];
+                let hit_lower: bool = p.lower == reg_id;
+                let hit_higher: bool = !hit_lower && p.higher == reg_id;
+                match hit_lower || hit_higher {
+                    true -> {
+                        let neighbor: u32 = match hit_lower {
+                            true -> p.higher,
+                            _ -> p.lower
+                        };
+                        match written >= out_neighbors.length {
+                            true -> |cb|::OptU64 { some: false, value: written },
+                            _ -> {
+                                insert_sorted(out_neighbors, written, neighbor);
+                                scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
+                            }
+                        }
+                    },
+                    _ -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written)
+                }
+            },
+            _ -> |cb|::OptU64 { some: true, value: written }
+        }
+    }
+}
