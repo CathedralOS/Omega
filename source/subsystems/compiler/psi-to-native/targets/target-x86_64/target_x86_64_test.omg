@@ -22,6 +22,7 @@ use generated_entry.omg as ge;
 use inspection.omg as insp;
 use physical_model.omg as pm;
 use preservation_storage.omg as xps;
+use form_effects.omg as fe;
 
 public data TargetX86Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -681,4 +682,115 @@ machine test_physical_model_and_preservation_storage(
         @mutable bufs.pres_units[..]
     );
     assert_true(bad_mod.error == |xps|::X86_PRES_ERR_PHYSICAL_MODEL_MISMATCH);
+}
+
+machine test_form_effects(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
+
+    // Normalized foreign call register encoding & table-call eligibility.
+    let e_rax: |fe|::OptU8 = |fe|::x86_64_machine_register_encoding(|na|::reg_x86_gpr(0u8));
+    let e_rsp: |fe|::OptU8 = |fe|::x86_64_machine_register_encoding(|na|::reg_x86_gpr(4u8));
+    let e_r12: |fe|::OptU8 = |fe|::x86_64_machine_register_encoding(|na|::reg_x86_gpr(12u8));
+    assert_true(e_rax.some && e_rax.value == 0u8);
+    assert_true(!e_rsp.some);
+    assert_true(e_r12.some && e_r12.value == 12u8);
+
+    let ta_ok: |fe|::TableAddressResult = |fe|::x86_64_table_address(true, 64u32, false, false, false, true, |na|::reg_x86_gpr(7u8));
+    let ta_r12: |fe|::TableAddressResult = |fe|::x86_64_table_address(true, 64u32, false, false, false, true, |na|::reg_x86_gpr(12u8));
+    let ta_r11: |fe|::TableAddressResult = |fe|::x86_64_table_address(true, 64u32, false, true, false, true, |na|::reg_x86_gpr(7u8));
+    assert_true(ta_ok.some && ta_ok.register == 7u8 && ta_ok.byte_offset == 64u32);
+    assert_true(!ta_r12.some && !ta_r11.some);
+
+    // Saturating forms: sizes, operand counts, and register acceptance.
+    let sf_add_u64: u8 = |fe|::saturating_form_of(|fe|::SAT_OP_ADD, |fs|::INT_CARRIER_U64);
+    let sf_div_i64: u8 = |fe|::saturating_form_of(|fe|::SAT_OP_DIVIDE, |fs|::INT_CARRIER_I64);
+    let sf_mul_i8: u8 = |fe|::saturating_form_of(|fe|::SAT_OP_MULTIPLY, |fs|::INT_CARRIER_I8);
+    assert_true(sf_add_u64 == |fe|::SAT_FORM_ADD_U64 && |fe|::saturating_form_byte_count(sf_add_u64) == 19u16);
+    assert_true(sf_div_i64 == |fe|::SAT_FORM_DIV_I64 && |fe|::saturating_form_byte_count(sf_div_i64) == 26u16);
+    assert_true(sf_mul_i8 == |fe|::SAT_FORM_MUL_SIGNED_NARROW && |fe|::saturating_form_byte_count(sf_mul_i8) == 41u16);
+    let regs_add_ok: [u8; 3] = [0u8, 1u8, 3u8];
+    let regs_add_bad: [u8; 3] = [0u8, 1u8, 0u8];
+    let regs_div_ok: [u8; 4] = [0u8, 1u8, 0u8, 2u8];
+    let regs_div_bad: [u8; 4] = [0u8, 2u8, 0u8, 2u8];
+    assert_true(|fe|::saturating_form_accepts_registers(sf_add_u64, @regs_add_ok[..]));
+    assert_true(!|fe|::saturating_form_accepts_registers(sf_add_u64, @regs_add_bad[..]));
+    assert_true(|fe|::saturating_form_accepts_registers(sf_div_i64, @regs_div_ok[..]));
+    assert_true(!|fe|::saturating_form_accepts_registers(sf_div_i64, @regs_div_bad[..]));
+
+    // Trapping shapes: arithmetic, narrow range, mul high half, division, shifts, convert.
+    let ts_add_i64: |fe|::TrappingShape = |fe|::trapping_shape_of(|fe|::TRAP_OP_ADD, |fs|::INT_CARRIER_I64, true);
+    let ts_mul_u64: |fe|::TrappingShape = |fe|::trapping_shape_of(|fe|::TRAP_OP_MULTIPLY, |fs|::INT_CARRIER_U64, false);
+    let ts_rem_i32: |fe|::TrappingShape = |fe|::trapping_shape_of(|fe|::TRAP_OP_REMAINDER, |fs|::INT_CARRIER_I32, true);
+    let ts_shl_i64: |fe|::TrappingShape = |fe|::trapping_shape_of(|fe|::TRAP_OP_SHIFT_LEFT, |fs|::INT_CARRIER_I64, true);
+    let ts_cvt_id: |fe|::TrappingShape = |fe|::trapping_shape_of(|fe|::TRAP_OP_CONVERT, |fs|::INT_CARRIER_I64, true);
+    let ts_cvt_i32: |fe|::TrappingShape = |fe|::trapping_shape_of(|fe|::TRAP_OP_CONVERT, |fs|::INT_CARRIER_I32, true);
+    assert_true(|fe|::trapping_shape_byte_count(ts_add_i64) == 10u16);
+    assert_true(|fe|::trapping_shape_byte_count(ts_mul_u64) == 7u16 && |fe|::trapping_shape_row(ts_mul_u64) == |fe|::TRAP_ROW_FIXED_PAIR);
+    assert_true(|fe|::trapping_shape_byte_count(ts_rem_i32) == 31u16);
+    assert_true(|fe|::trapping_shape_byte_count(ts_shl_i64) == 27u16 && |fe|::trapping_shape_row(ts_shl_i64) == |fe|::TRAP_ROW_SHIFT);
+    assert_true(|fe|::trapping_shape_byte_count(ts_cvt_id) == 3u16 && |fe|::trapping_shape_byte_count(ts_cvt_i32) == 13u16);
+    let regs_shl_ok: [u8; 4] = [0u8, 1u8, 2u8, 3u8];
+    let regs_shl_bad: [u8; 4] = [0u8, 2u8, 3u8, 4u8];
+    assert_true(|fe|::trapping_shape_accepts_registers(ts_shl_i64, @regs_shl_ok[..]));
+    assert_true(!|fe|::trapping_shape_accepts_registers(ts_shl_i64, @regs_shl_bad[..]));
+
+    // Atomic, crash, port write, hosted I/O, floating control, float policy, IEEE float, interrupts, register access.
+    let at_xor: |fe|::FormSummary = |fe|::atomic_form_summary(|fe|::ATOMIC_OP_FETCH_XOR);
+    let at_ld: |fe|::FormSummary = |fe|::atomic_form_summary(|fe|::ATOMIC_OP_LOAD);
+    assert_true(at_xor.control == |fe|::CTRL_ATOMIC_RETRY_UNTIL_COMMIT && at_xor.clobbers_flags && at_xor.clobbers_rax);
+    assert_true(at_ld.control == |fe|::CTRL_FALL_THROUGH && !at_ld.clobbers_flags && !at_ld.clobbers_rax);
+
+    let cr_u: |fe|::FormSummary = |fe|::crash_form_summary(false);
+    let cr_p: |fe|::FormSummary = |fe|::crash_form_summary(true);
+    assert_true(cr_u.size.minimum_bytes == 2u16 && cr_u.trap == |fe|::TRAP_EXPLICIT_CRASH);
+    assert_true(cr_p.size.minimum_bytes == 4u16 && cr_p.control == |fe|::CTRL_PRIVILEGED_STOP);
+
+    let pw: |fe|::FormSummary = |fe|::port_write_form_summary();
+    assert_true(pw.size.minimum_bytes == 27u16 && pw.clobbers_rax);
+
+    assert_true(|fe|::hosted_read_form_summary(lin).size.minimum_bytes == 62u16);
+    assert_true(|fe|::hosted_read_form_summary(mac).size.minimum_bytes == 67u16);
+    assert_true(|fe|::hosted_write_form_summary(lin).size.minimum_bytes == 40u16);
+    assert_true(|fe|::hosted_write_form_summary(mac).size.minimum_bytes == 42u16);
+    assert_true(|fe|::hosted_exit_form_summary().size.minimum_bytes == 12u16);
+
+    let fc_save: |fe|::FormSummary = |fe|::floating_control_form_summary(false);
+    let fc_rest: |fe|::FormSummary = |fe|::floating_control_form_summary(true);
+    assert_true(fc_save.memory == |fe|::MEM_WRITE_FRAME_STORAGE && fc_rest.memory == |fe|::MEM_READ_FRAME_STORAGE && fc_rest.stack_pointer_view == |pm|::VIEW_RSP);
+
+    let fp_tr: |fe|::FormSummary = |fe|::float_result_policy_form_summary(|fs|::FLOAT_POLICY_TRAPPING);
+    let fp_sa: |fe|::FormSummary = |fe|::float_result_policy_form_summary(|fs|::FLOAT_POLICY_SATURATING);
+    assert_true(fp_tr.size.minimum_bytes == 38u16 && fp_tr.trap == |fe|::TRAP_TRAPPING_INTEGER);
+    assert_true(fp_sa.size.minimum_bytes == 103u16 && fp_sa.trap == |fe|::TRAP_NEVER);
+
+    let ie_dir: |fe|::FormSummary = |fe|::ieee_float_form_summary(|fs|::FLOAT_OP_DIRECTED_BINARY, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
+    let ie_tr: |fe|::FormSummary = |fe|::ieee_float_form_summary(
+        |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |fs|::FLOAT_FMT_BINARY64,
+        |fs|::INT_CARRIER_I64,
+        |fs|::TRUNC_DOMAIN_TRAPPING
+    );
+    assert_true(ie_dir.memory == |fe|::MEM_TEMPORARY_STACK && ie_dir.temp_stack_bytes == 16u16);
+    assert_true(ie_tr.trap == |fe|::TRAP_TRAPPING_INTEGER && ie_tr.clobbers_flags);
+
+    let ii_cpu: |fe|::FormSummary = |fe|::installed_interrupt_form_summary(|fe|::INT_FORM_CPU_CHECK);
+    let ii_com: |fe|::FormSummary = |fe|::installed_interrupt_form_summary(|fe|::INT_FORM_TASK_COMMIT);
+    let ii_pub: |fe|::FormSummary = |fe|::installed_interrupt_form_summary(|fe|::INT_FORM_TABLE_PUB);
+    assert_true(ii_cpu.temp_stack_bytes == 8u16 && ii_cpu.write_count == 1u8);
+    assert_true(ii_com.control == |fe|::CTRL_FALL_THROUGH_OR_STOP && ii_com.clobbers_rax);
+    assert_true(ii_pub.temp_stack_bytes == 0u16 && ii_pub.read_count == 2u8);
+
+    let ra_cs: |fe|::FormSummary = |fe|::register_access_form_summary(|fe|::REG_OP_SEG_RELOAD_CODE);
+    let ra_iret: |fe|::FormSummary = |fe|::register_access_form_summary(|fe|::REG_OP_IRET_FULL);
+    let ra_hlt: |fe|::FormSummary = |fe|::register_access_form_summary(|fe|::REG_OP_HALT);
+    assert_true(ra_cs.temp_stack_bytes == 16u16 && ra_cs.size.maximum_bytes == 512u16 && ra_cs.clobbers_flags);
+    assert_true(ra_iret.control == |fe|::CTRL_PRIVILEGED_STOP && ra_iret.size.maximum_bytes == 128u16);
+    assert_true(ra_hlt.size.minimum_bytes == 1u16 && ra_hlt.size.kind == |fe|::SIZE_EXACT);
 }

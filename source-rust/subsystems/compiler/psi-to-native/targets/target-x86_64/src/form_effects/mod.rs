@@ -3,6 +3,73 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingRegister;
 
+pub(crate) struct FormEffectUnits {
+    pub(crate) rsp_view: register_model::RegisterViewId,
+    pub(crate) condition_flags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) control_flags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rflags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rip: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rsp: Box<[register_model::RegisterUnitId]>,
+    pub(crate) mxcsr: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rsp_rip: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rsp_mxcsr: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rflags_rsp: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rsp_control_flags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) rax_cond_flags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) xmm3_cond_flags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) xmm3_xmm4_cond_flags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) xmm4_xmm5: Box<[register_model::RegisterUnitId]>,
+    pub(crate) xmm4_xmm5_cond_flags: Box<[register_model::RegisterUnitId]>,
+    pub(crate) xmm3_xmm4_xmm5: Box<[register_model::RegisterUnitId]>,
+    pub(crate) hosted_exit_clobbers: Box<[register_model::RegisterUnitId]>,
+    pub(crate) hosted_io_clobbers: Box<[register_model::RegisterUnitId]>,
+    pub(crate) port_write_clobbers: Box<[register_model::RegisterUnitId]>,
+    pub(crate) interrupt_cpu_check_clobbers: Box<[register_model::RegisterUnitId]>,
+    pub(crate) interrupt_task_commit_clobbers: Box<[register_model::RegisterUnitId]>,
+    pub(crate) interrupt_table_pub_clobbers: Box<[register_model::RegisterUnitId]>,
+}
+
+pub(crate) fn cached_units() -> &'static FormEffectUnits {
+    static CACHE: std::sync::OnceLock<FormEffectUnits> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let u = |names: &[&str]| crate::register_model::units_of(names).into_boxed_slice();
+        FormEffectUnits {
+            rsp_view: crate::register_model::view_of("rsp").id,
+            condition_flags: u(&["condition_flags"]),
+            control_flags: u(&["control_flags"]),
+            rflags: u(&["rflags"]),
+            rip: u(&["rip"]),
+            rsp: u(&["rsp"]),
+            mxcsr: u(&["mxcsr"]),
+            rsp_rip: u(&["rsp", "rip"]),
+            rsp_mxcsr: u(&["rsp", "mxcsr"]),
+            rflags_rsp: u(&["rflags", "rsp"]),
+            rsp_control_flags: u(&["rsp", "control_flags"]),
+            rax_cond_flags: u(&["rax", "condition_flags"]),
+            xmm3_cond_flags: u(&["xmm3", "condition_flags"]),
+            xmm3_xmm4_cond_flags: u(&["xmm3", "xmm4", "condition_flags"]),
+            xmm4_xmm5: u(&["xmm4", "xmm5"]),
+            xmm4_xmm5_cond_flags: u(&["xmm4", "xmm5", "condition_flags"]),
+            xmm3_xmm4_xmm5: u(&["xmm3", "xmm4", "xmm5"]),
+            hosted_exit_clobbers: u(&["rax", "rdi", "rcx", "r11", "rflags"]),
+            hosted_io_clobbers: u(&["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"]),
+            port_write_clobbers: u(&["rax", "rdx", "r10", "r11"]),
+            interrupt_cpu_check_clobbers: u(&["r9", "r10", "r11", "condition_flags"]),
+            interrupt_task_commit_clobbers: u(&[
+                "rax",
+                "rdx",
+                "r8",
+                "r9",
+                "r10",
+                "r11",
+                "condition_flags",
+                "control_flags",
+            ]),
+            interrupt_table_pub_clobbers: u(&["rax"]),
+        }
+    })
+}
+
 #[path = "memory/atomic.rs"]
 pub mod atomic;
 #[path = "memory/atomic_fence.rs"]

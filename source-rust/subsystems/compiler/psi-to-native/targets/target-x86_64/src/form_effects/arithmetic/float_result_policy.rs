@@ -1,4 +1,3 @@
-use crate::register_model::units_of;
 use register_model::RegisterConstraintKey;
 use register_model::RegisterUnitId;
 use selected_instructions::FloatResultPolicyForm;
@@ -12,11 +11,12 @@ use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 
 pub fn clobbers(form: FloatResultPolicyForm) -> Vec<RegisterUnitId> {
-    units_of(if form.can_trap() {
-        &["xmm3", "condition_flags"]
+    let cached = super::cached_units();
+    if form.can_trap() {
+        cached.xmm3_cond_flags.to_vec()
     } else {
-        &["xmm3", "xmm4", "condition_flags"]
-    })
+        cached.xmm3_xmm4_cond_flags.to_vec()
+    }
 }
 
 pub fn effects(form: FloatResultPolicyForm) -> MachineEncodedEffects {

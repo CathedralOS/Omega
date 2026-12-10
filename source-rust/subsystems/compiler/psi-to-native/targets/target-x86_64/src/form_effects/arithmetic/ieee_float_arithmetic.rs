@@ -1,7 +1,5 @@
-use crate::register_model::units;
 use register_model::RegisterConstraintKey;
 use register_model::RegisterUnitId;
-use register_model::sorted_units;
 use selected_instructions::IeeeFloatArithmeticForm;
 use selected_instructions::IeeeFloatArithmeticOperation;
 use selected_instructions::IeeeFloatIntegerCarrier;
@@ -19,11 +17,11 @@ use selected_instructions::MachineTrapBehavior;
 use selected_instructions::ieee_float_arithmetic_is_trapping;
 
 pub fn implicit_uses() -> Vec<RegisterUnitId> {
-    sorted_units(units("mxcsr"))
+    super::cached_units().mxcsr.to_vec()
 }
 
 pub fn clobbers() -> Vec<RegisterUnitId> {
-    sorted_units(units("xmm4").into_iter().chain(units("xmm5")))
+    super::cached_units().xmm4_xmm5.to_vec()
 }
 
 pub fn conversion_control(form: IeeeFloatArithmeticForm) -> bool {
@@ -48,34 +46,36 @@ pub fn conversion_control(form: IeeeFloatArithmeticForm) -> bool {
 }
 
 pub fn effects(form: IeeeFloatArithmeticForm) -> MachineEncodedEffects {
+    let cached = super::cached_units();
     let inputs = form.operand_count() as u16;
+    let directed = form.operation.rounding_direction().is_some();
+    let clobbers = if form.operand_count() == 3 {
+        cached.xmm3_xmm4_xmm5.to_vec()
+    } else if conversion_control(form) {
+        cached.xmm4_xmm5_cond_flags.to_vec()
+    } else {
+        cached.xmm4_xmm5.to_vec()
+    };
     let mut encoded = MachineEncodedEffects {
-        implicit_unit_uses: implicit_uses(),
-        implicit_unit_clobbers: clobbers(),
+        implicit_unit_uses: if directed {
+            cached.rsp_mxcsr.to_vec()
+        } else {
+            cached.mxcsr.to_vec()
+        },
+        implicit_unit_clobbers: clobbers,
         ..MachineEncodedEffects::fallthrough_v1((0..inputs).collect(), vec![inputs])
     };
-    if form.operation.rounding_direction().is_some() {
-        let model = crate::x86_64_physical_register_model_ref();
-        let stack_pointer = model.view_named("rsp").expect("canonical stack pointer").id;
-        encoded.implicit_unit_uses =
-            sorted_units(encoded.implicit_unit_uses.into_iter().chain(units("rsp")));
+    if directed {
         encoded.memory =
             selected_instructions::MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
-                stack_pointer,
+                stack_pointer: cached.rsp_view,
                 byte_count: 16,
             };
         encoded.stack = selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
-            stack_pointer,
+            stack_pointer: cached.rsp_view,
             byte_count: 16,
         };
         encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
-    }
-    if conversion_control(form) {
-        encoded.implicit_unit_clobbers =
-            sorted_units(clobbers().into_iter().chain(units("condition_flags")));
-    }
-    if form.operand_count() == 3 {
-        encoded.implicit_unit_clobbers = sorted_units(clobbers().into_iter().chain(units("xmm3")));
     }
     if ieee_float_arithmetic_is_trapping(form) {
         encoded.trap = MachineEncodedTrapBehavior::TrappingIntegerV1;

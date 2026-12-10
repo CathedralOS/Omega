@@ -1,0 +1,1242 @@
+// Target semantics, register effects, byte-size declarations, saturating/trapping
+// arithmetic shapes, installed-interrupt forms, and table-call eligibility for
+// selected x86-64 forms.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/form_effects/` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/target_profile.omg as tp;
+use float_sizes.omg as fs;
+use hosted_kernel.omg as hk;
+use physical_model.omg as pm;
+
+// Canonical x86-64 physical unit IDs (pinned by `physical_model.omg`, 0..99).
+public const UNIT_RAX_0: u16 = 0u16;
+public const UNIT_RCX_0: u16 = 8u16;
+public const UNIT_RDX_0: u16 = 12u16;
+public const UNIT_RSI_0: u16 = 16u16;
+public const UNIT_RDI_0: u16 = 20u16;
+public const UNIT_RSP_0: u16 = 28u16;
+public const UNIT_R8_0: u16 = 32u16;
+public const UNIT_R9_0: u16 = 36u16;
+public const UNIT_R10_0: u16 = 40u16;
+public const UNIT_R11_0: u16 = 44u16;
+public const UNIT_R15_0: u16 = 60u16;
+public const UNIT_XMM3: u16 = 70u16;
+public const UNIT_XMM4: u16 = 72u16;
+public const UNIT_XMM5: u16 = 74u16;
+public const UNIT_CONDITION_FLAGS: u16 = 96u16;
+public const UNIT_CONTROL_FLAGS: u16 = 97u16;
+public const UNIT_RIP: u16 = 98u16;
+public const UNIT_MXCSR: u16 = 99u16;
+
+// Immediate port-write exact byte width (`form_effects/port_write.rs`).
+public const IMMEDIATE_PORT_WRITE_WIDTH: u16 = 27u16;
+
+// Pinned MachineMemoryEffect / MachineEncodedMemoryEffect tags.
+public const MEM_NONE: u8 = 0u8;
+public const MEM_READ_POINTER: u8 = 1u8;
+public const MEM_WRITE_POINTER: u8 = 2u8;
+public const MEM_WRITE_FIXED_POINTER: u8 = 3u8;
+public const MEM_WRITE_FRAME_STORAGE: u8 = 4u8;
+public const MEM_HOSTED_WRITE_BYTE: u8 = 6u8;
+public const MEM_HOSTED_READ_BYTE: u8 = 8u8;
+public const MEM_READ_FRAME_STORAGE: u8 = 10u8;
+public const MEM_ATOMIC_POINTER: u8 = 11u8;
+public const MEM_TEMPORARY_STACK: u8 = 12u8;
+public const MEM_SEGMENT_RELOAD: u8 = 13u8;
+public const MEM_TASK_REG_ACTIVATE: u8 = 14u8;
+public const MEM_INTERRUPT_CPU_CHECK: u8 = 15u8;
+public const MEM_INTERRUPT_TASK_COMMIT: u8 = 16u8;
+public const MEM_INTERRUPT_TABLE_PUB: u8 = 17u8;
+public const MEM_ATOMIC_FENCE: u8 = 18u8;
+public const MEM_CATALOG_FENCE: u8 = 28u8;
+
+// Pinned MachineTrapBehavior / MachineEncodedTrapBehavior tags.
+public const TRAP_NEVER: u8 = 0u8;
+public const TRAP_MAY_ARCHITECTURAL_FAULT: u8 = 1u8;
+public const TRAP_HOSTED_WRITE_FAILURE: u8 = 2u8;
+public const TRAP_HOSTED_EXIT_RETURNED: u8 = 3u8;
+public const TRAP_HOSTED_READ_FAILURE: u8 = 4u8;
+public const TRAP_EXPLICIT_CRASH: u8 = 5u8;
+public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
+
+// Pinned MachineEncodedControlEffect tags.
+public const CTRL_FALL_THROUGH: u8 = 0u8;
+public const CTRL_HOSTED_WRITE_RETURN_OR_TRAP: u8 = 6u8;
+public const CTRL_HOSTED_EXIT_OR_TRAP: u8 = 7u8;
+public const CTRL_HOSTED_READ_RETURN_OR_TRAP: u8 = 8u8;
+public const CTRL_CRASH: u8 = 9u8;
+public const CTRL_FALL_THROUGH_OR_TRAP: u8 = 10u8;
+public const CTRL_PRIVILEGED_STOP: u8 = 11u8;
+public const CTRL_ATOMIC_RETRY_UNTIL_COMMIT: u8 = 12u8;
+public const CTRL_FALL_THROUGH_OR_STOP: u8 = 13u8;
+
+// Pinned MachineBarrier tags.
+public const BARRIER_NONE: u8 = 0u8;
+public const BARRIER_CONTROL_FLOW: u8 = 1u8;
+public const BARRIER_EXTERNAL_EFFECT: u8 = 2u8;
+
+// Pinned MachineSizeKnowledge tags.
+public const SIZE_EXACT: u8 = 0u8;
+public const SIZE_ENCODER_RESOLVED: u8 = 1u8;
+
+// Pinned AtomicOperation ordinals (0..=9).
+public const ATOMIC_OP_LOAD: u8 = 0u8;
+public const ATOMIC_OP_STORE: u8 = 1u8;
+public const ATOMIC_OP_FETCH_ADD: u8 = 2u8;
+public const ATOMIC_OP_FETCH_SUB: u8 = 3u8;
+public const ATOMIC_OP_FETCH_AND: u8 = 4u8;
+public const ATOMIC_OP_FETCH_OR: u8 = 5u8;
+public const ATOMIC_OP_FETCH_XOR: u8 = 6u8;
+public const ATOMIC_OP_SWAP: u8 = 7u8;
+public const ATOMIC_OP_COMPARE_EXCHANGE: u8 = 8u8;
+public const ATOMIC_OP_COMPARE_EXCHANGE_ONCE: u8 = 9u8;
+
+// Pinned SaturatingOperation & SaturatingForm tags (`arithmetic/saturating_forms.rs`).
+public const SAT_OP_ADD: u8 = 0u8;
+public const SAT_OP_SUBTRACT: u8 = 1u8;
+public const SAT_OP_DIVIDE: u8 = 2u8;
+public const SAT_OP_REMAINDER: u8 = 3u8;
+public const SAT_OP_MULTIPLY: u8 = 4u8;
+
+public const SAT_FORM_ADD_U64: u8 = 0u8;
+public const SAT_FORM_SUB_UNSIGNED: u8 = 1u8;
+public const SAT_FORM_DIV_UNSIGNED: u8 = 2u8;
+public const SAT_FORM_CLAMP_SIGNED_NARROW: u8 = 3u8;
+public const SAT_FORM_CLAMP_UNSIGNED_NARROW: u8 = 4u8;
+public const SAT_FORM_OVERFLOW_SELECT_I64: u8 = 5u8;
+public const SAT_FORM_DIV_SIGNED_NARROW: u8 = 6u8;
+public const SAT_FORM_DIV_I64: u8 = 7u8;
+public const SAT_FORM_REM_UNSIGNED: u8 = 8u8;
+public const SAT_FORM_REM_SIGNED: u8 = 9u8;
+public const SAT_FORM_MUL_SIGNED_NARROW: u8 = 10u8;
+public const SAT_FORM_MUL_UNSIGNED_NARROW: u8 = 11u8;
+public const SAT_FORM_MUL_I64: u8 = 12u8;
+public const SAT_FORM_MUL_U64: u8 = 13u8;
+
+// Pinned TrappingOperation, TrappingRow, RangeCheck, DividendGuard, TrappingShape tags (`arithmetic/trapping_forms.rs`).
+public const TRAP_OP_CONVERT: u8 = 0u8;
+public const TRAP_OP_ADD: u8 = 1u8;
+public const TRAP_OP_SUBTRACT: u8 = 2u8;
+public const TRAP_OP_MULTIPLY: u8 = 3u8;
+public const TRAP_OP_DIVIDE: u8 = 4u8;
+public const TRAP_OP_REMAINDER: u8 = 5u8;
+public const TRAP_OP_SHIFT_LEFT: u8 = 6u8;
+public const TRAP_OP_SHIFT_RIGHT: u8 = 7u8;
+
+public const TRAP_ROW_BINARY: u8 = 0u8;
+public const TRAP_ROW_FIXED_PAIR: u8 = 1u8;
+public const TRAP_ROW_SHIFT: u8 = 2u8;
+public const TRAP_ROW_CONVERT: u8 = 3u8;
+
+public const RANGE_NONE: u8 = 0u8;
+public const RANGE_SIGN_EXT: u8 = 1u8;
+public const RANGE_HIGH_BITS: u8 = 2u8;
+
+public const DIV_GUARD_NONE: u8 = 0u8;
+public const DIV_GUARD_MIN8: u8 = 1u8;
+public const DIV_GUARD_MIN32: u8 = 2u8;
+public const DIV_GUARD_DEC_OVERFLOW: u8 = 3u8;
+
+public const TRAP_SHAPE_OVERFLOW_FLAG: u8 = 0u8;
+public const TRAP_SHAPE_CARRY_FLAG: u8 = 1u8;
+public const TRAP_SHAPE_NARROW_RANGE: u8 = 2u8;
+public const TRAP_SHAPE_MUL_HIGH_HALF: u8 = 3u8;
+public const TRAP_SHAPE_DIVISION: u8 = 4u8;
+public const TRAP_SHAPE_SHL_ROUND_TRIP: u8 = 5u8;
+public const TRAP_SHAPE_SHL_RANGE: u8 = 6u8;
+public const TRAP_SHAPE_SHR: u8 = 7u8;
+public const TRAP_SHAPE_CONVERT: u8 = 8u8;
+
+// InstalledInterrupt Form tags (`installed_interrupt.rs`).
+public const INT_FORM_CPU_CHECK: u8 = 0u8;
+public const INT_FORM_TASK_COMMIT: u8 = 1u8;
+public const INT_FORM_TABLE_PUB: u8 = 2u8;
+
+// x86-64 RegisterOperation tags (`register_access.rs`).
+public const REG_OP_CR_READ: u8 = 1u8;
+public const REG_OP_CR_WRITE: u8 = 2u8;
+public const REG_OP_GDT_LOAD: u8 = 3u8;
+public const REG_OP_GDT_STORE: u8 = 4u8;
+public const REG_OP_FX_SAVE: u8 = 5u8;
+public const REG_OP_FX_RESTORE: u8 = 6u8;
+public const REG_OP_IRET: u8 = 7u8;
+public const REG_OP_IRET_FULL: u8 = 8u8;
+public const REG_OP_SYSRET: u8 = 9u8;
+public const REG_OP_SYSRET_FULL: u8 = 10u8;
+public const REG_OP_TASK_REG_ACTIVATE: u8 = 11u8;
+public const REG_OP_TASK_REG_READ: u8 = 12u8;
+public const REG_OP_SEG_RELOAD_CODE: u8 = 13u8;
+public const REG_OP_SEG_RELOAD_DATA: u8 = 14u8;
+public const REG_OP_SEG_READ: u8 = 15u8;
+public const REG_OP_PORT_READ: u8 = 16u8;
+public const REG_OP_PORT_WRITE: u8 = 17u8;
+public const REG_OP_MSR_READ: u8 = 18u8;
+public const REG_OP_MSR_WRITE: u8 = 19u8;
+public const REG_OP_TSC_READ: u8 = 20u8;
+public const REG_OP_MEMORY_FENCE: u8 = 21u8;
+public const REG_OP_HALT: u8 = 22u8;
+public const REG_OP_SWAPGS: u8 = 23u8;
+public const REG_OP_SOFTWARE_INT: u8 = 24u8;
+public const REG_OP_INT_CONTROL: u8 = 25u8;
+public const REG_OP_RFLAGS_READ: u8 = 26u8;
+public const REG_OP_RFLAGS_WRITE: u8 = 27u8;
+
+// --- Data structures ---
+
+public data OptU8 [copy] {
+    some: bool;
+    value: u8;
+}
+
+public data TableAddressResult [copy] {
+    some: bool;
+    register: u8;
+    byte_offset: u32;
+}
+
+public data SizeKnowledge [copy] {
+    kind: u8;
+    minimum_bytes: u16;
+    has_maximum: bool;
+    maximum_bytes: u16;
+}
+
+public data TrappingShape [copy] {
+    kind: u8;
+    arith: u8;
+    range_kind: u8;
+    range_param: u16;
+    div_guard: u8;
+    remainder: bool;
+    width: u8;
+    signed: bool;
+}
+
+public data FormSummary [copy] {
+    memory: u8;
+    trap: u8;
+    barrier: u8;
+    control: u8;
+    size: SizeKnowledge;
+    read_count: u8;
+    write_count: u8;
+    temp_stack_bytes: u16;
+    stack_pointer_view: u16;
+    clobbers_flags: bool;
+    clobbers_rax: bool;
+}
+
+// --- Normalized foreign call register encoding (`normalized_foreign_call.rs`) ---
+
+public machine x86_64_machine_register_encoding(
+    reg: |na|::MachineRegister
+) -> OptU8 {
+    transition reg.wire_class != |na|::REG_CLASS_X86_GPR {
+        true -> OptU8 { some: false, value: 0u8 },
+        _ -> {
+            match reg.index {
+                0u8 -> OptU8 { some: true, value: 0u8 },
+                1u8 -> OptU8 { some: true, value: 1u8 },
+                2u8 -> OptU8 { some: true, value: 2u8 },
+                3u8 -> OptU8 { some: true, value: 3u8 },
+                6u8 -> OptU8 { some: true, value: 6u8 },
+                7u8 -> OptU8 { some: true, value: 7u8 },
+                8u8 -> OptU8 { some: true, value: 8u8 },
+                9u8 -> OptU8 { some: true, value: 9u8 },
+                10u8 -> OptU8 { some: true, value: 10u8 },
+                11u8 -> OptU8 { some: true, value: 11u8 },
+                12u8 -> OptU8 { some: true, value: 12u8 },
+                13u8 -> OptU8 { some: true, value: 13u8 },
+                14u8 -> OptU8 { some: true, value: 14u8 },
+                15u8 -> OptU8 { some: true, value: 15u8 },
+                _ -> OptU8 { some: false, value: 0u8 }
+            }
+        }
+    }
+}
+
+// --- Table-call eligibility (`table_call.rs`) ---
+// Checks empty callbacks, byte_offset <= i32::MAX, no parameter or indirect result uses r11 (scratch 11),
+// table operand is a single 8-byte register at offset 0 whose encoding has (reg & 7) != 4 (not rsp/r12).
+
+public machine x86_64_table_address(
+    has_table_dispatch: bool,
+    byte_offset: u32,
+    has_callbacks: bool,
+    any_param_uses_r11: bool,
+    any_indirect_res_uses_r11: bool,
+    table_op_is_single_8b_zero_reg: bool,
+    table_op_reg: |na|::MachineRegister
+) -> TableAddressResult {
+    transition !has_table_dispatch || has_callbacks || byte_offset > 2147483647u32 || any_param_uses_r11 || any_indirect_res_uses_r11 || !table_op_is_single_8b_zero_reg {
+        true -> TableAddressResult { some: false, register: 0u8, byte_offset: 0u32 },
+        _ -> {
+            let enc: OptU8 = x86_64_machine_register_encoding(table_op_reg);
+            transition !enc.some || (enc.value % 8u8) == 4u8 {
+                true -> TableAddressResult { some: false, register: 0u8, byte_offset: 0u32 },
+                _ -> TableAddressResult { some: true, register: enc.value, byte_offset: byte_offset }
+            }
+        }
+    }
+}
+
+// --- Carrier helpers ---
+
+public machine carrier_is_signed(
+    carrier: u8
+) -> bool {
+    carrier <= |fs|::INT_CARRIER_I64
+}
+
+public machine carrier_is_narrow(
+    carrier: u8
+) -> bool {
+    carrier != |fs|::INT_CARRIER_I64 && carrier != |fs|::INT_CARRIER_U64
+}
+
+public machine carrier_bits(
+    carrier: u8
+) -> u16
+    ensures result >= 8u16 && result <= 64u16
+{
+    match carrier {
+        0u8 -> 8u16,
+        1u8 -> 16u16,
+        2u8 -> 32u16,
+        3u8 -> 64u16,
+        4u8 -> 8u16,
+        5u8 -> 16u16,
+        6u8 -> 32u16,
+        _ -> 64u16
+    }
+}
+
+// --- Saturating integer forms (`arithmetic/saturating_forms.rs`) ---
+
+public machine saturating_form_of(
+    operation: u8,
+    carrier: u8
+) -> u8 {
+    let signed: bool = carrier_is_signed(carrier);
+    let narrow: bool = carrier_is_narrow(carrier);
+    match operation {
+        0u8 -> {
+            transition !signed && !narrow {
+                true -> SAT_FORM_ADD_U64,
+                _ -> {
+                    transition !signed {
+                        true -> SAT_FORM_CLAMP_UNSIGNED_NARROW,
+                        _ -> {
+                            match narrow {
+                                true -> SAT_FORM_CLAMP_SIGNED_NARROW,
+                                _ -> SAT_FORM_OVERFLOW_SELECT_I64
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            transition !signed {
+                true -> SAT_FORM_SUB_UNSIGNED,
+                _ -> {
+                    match narrow {
+                        true -> SAT_FORM_CLAMP_SIGNED_NARROW,
+                        _ -> SAT_FORM_OVERFLOW_SELECT_I64
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            transition !signed {
+                true -> SAT_FORM_DIV_UNSIGNED,
+                _ -> {
+                    match narrow {
+                        true -> SAT_FORM_DIV_SIGNED_NARROW,
+                        _ -> SAT_FORM_DIV_I64
+                    }
+                }
+            }
+        },
+        3u8 -> {
+            match !signed {
+                true -> SAT_FORM_REM_UNSIGNED,
+                _ -> SAT_FORM_REM_SIGNED
+            }
+        },
+        _ -> {
+            transition signed && narrow {
+                true -> SAT_FORM_MUL_SIGNED_NARROW,
+                _ -> {
+                    transition !signed && narrow {
+                        true -> SAT_FORM_MUL_UNSIGNED_NARROW,
+                        _ -> {
+                            match signed {
+                                true -> SAT_FORM_MUL_I64,
+                                _ -> SAT_FORM_MUL_U64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine saturating_form_byte_count(
+    form: u8
+) -> u16 {
+    match form {
+        0u8 -> 19u16,
+        1u8 -> 13u16,
+        2u8 -> 3u16,
+        3u8 -> 40u16,
+        4u8 -> 23u16,
+        5u8 -> 25u16,
+        6u8 -> 22u16,
+        7u8 -> 26u16,
+        8u8 -> 9u16,
+        9u8 -> 17u16,
+        10u8 -> 41u16,
+        11u8 -> 24u16,
+        12u8 -> 29u16,
+        _ -> 9u16
+    }
+}
+
+public machine saturating_form_operand_count(
+    form: u8
+) -> u64
+    ensures result >= 3u64 && result <= 4u64
+{
+    match form == SAT_FORM_ADD_U64 || form == SAT_FORM_SUB_UNSIGNED {
+        true -> 3u64,
+        _ -> 4u64
+    }
+}
+
+public machine saturating_form_is_division(
+    form: u8
+) -> bool {
+    form == SAT_FORM_DIV_UNSIGNED || form == SAT_FORM_DIV_SIGNED_NARROW || form == SAT_FORM_DIV_I64 || form == SAT_FORM_REM_UNSIGNED || form == SAT_FORM_REM_SIGNED
+}
+
+public machine saturating_form_is_fixed_rax_rdx(
+    form: u8
+) -> bool {
+    saturating_form_is_division(form) || form == SAT_FORM_MUL_U64
+}
+
+public machine saturating_form_accepts_registers(
+    form: u8,
+    regs: @[u8]
+) -> bool {
+    let needed: u64 = saturating_form_operand_count(form);
+    transition regs.length != needed {
+        true -> false,
+        _ -> {
+            transition needed == 3u64 {
+                true -> {
+                    let r0: u8 = regs[0u64];
+                    let r1: u8 = regs[1u64];
+                    let r2: u8 = regs[2u64];
+                    r2 != r0 && r2 != r1
+                },
+                _ -> {
+                    let r0: u8 = regs[0u64];
+                    let r1: u8 = regs[1u64];
+                    let r2: u8 = regs[2u64];
+                    let r3: u8 = regs[3u64];
+                    transition saturating_form_is_fixed_rax_rdx(form) {
+                        true -> {
+                            r0 == 0u8 && r2 == 0u8 && r3 == 2u8 && r1 != 2u8
+                        },
+                        _ -> {
+                            r2 != r0 && r2 != r1 && r3 != r0 && r3 != r1 && r2 != r3
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Trapping integer forms (`arithmetic/trapping_forms.rs`) ---
+
+machine range_check_bytes(
+    kind: u8,
+    param: u16
+) -> u16
+    ensures result <= 11u16
+{
+    match kind {
+        0u8 -> 0u16,
+        1u8 -> {
+            match param == 32u16 {
+                true -> 10u16,
+                _ -> 11u16
+            }
+        },
+        _ -> 11u16
+    }
+}
+
+machine div_guard_of(
+    carrier: u8
+) -> u8 {
+    match carrier {
+        0u8 -> DIV_GUARD_MIN8,
+        1u8 -> DIV_GUARD_MIN32,
+        2u8 -> DIV_GUARD_MIN32,
+        3u8 -> DIV_GUARD_DEC_OVERFLOW,
+        _ -> DIV_GUARD_NONE
+    }
+}
+
+machine div_guard_bytes(
+    guard: u8
+) -> u16
+    ensures result <= 10u16
+{
+    match guard {
+        1u8 -> 8u16,
+        2u8 -> 10u16,
+        3u8 -> 8u16,
+        _ -> 0u16
+    }
+}
+
+public machine trapping_shape_of(
+    operation: u8,
+    carrier: u8,
+    source_is_signed: bool
+) -> TrappingShape {
+    let bits: u16 = carrier_bits(carrier);
+    let signed: bool = carrier_is_signed(carrier);
+    let narrow: bool = carrier_is_narrow(carrier);
+    let narrow_rk: u8 = match signed {
+        true -> RANGE_SIGN_EXT,
+        _ -> RANGE_HIGH_BITS
+    };
+    let arith: u8 = match operation {
+        1u8 -> 0u8,
+        2u8 -> 1u8,
+        _ -> 2u8
+    };
+    match operation {
+        0u8 -> {
+            let rk: u8 = match (source_is_signed && carrier == |fs|::INT_CARRIER_I64) || (!source_is_signed && carrier == |fs|::INT_CARRIER_U64) {
+                true -> RANGE_NONE,
+                _ -> {
+                    match source_is_signed && carrier == |fs|::INT_CARRIER_U64 {
+                        true -> RANGE_HIGH_BITS,
+                        _ -> {
+                            match source_is_signed && signed {
+                                true -> RANGE_SIGN_EXT,
+                                _ -> RANGE_HIGH_BITS
+                            }
+                        }
+                    }
+                }
+            };
+            let rp: u16 = match rk == RANGE_NONE {
+                true -> 0u16,
+                _ -> {
+                    match source_is_signed && carrier == |fs|::INT_CARRIER_U64 {
+                        true -> 63u16,
+                        _ -> {
+                            match !source_is_signed && signed {
+                                true -> {
+                                    bits - 1u16
+                                },
+                                _ -> bits
+                            }
+                        }
+                    }
+                }
+            };
+            TrappingShape {
+                kind: TRAP_SHAPE_CONVERT,
+                arith: 0u8,
+                range_kind: rk,
+                range_param: rp,
+                div_guard: DIV_GUARD_NONE,
+                remainder: false,
+                width: bits as u8,
+                signed: signed
+            }
+        },
+        3u8 -> {
+            transition carrier == |fs|::INT_CARRIER_U64 {
+                true ->
+                    TrappingShape {
+                        kind: TRAP_SHAPE_MUL_HIGH_HALF,
+                        arith: 2u8,
+                        range_kind: RANGE_NONE,
+                        range_param: 0u16,
+                        div_guard: DIV_GUARD_NONE,
+                        remainder: false,
+                        width: 64u8,
+                        signed: false
+                    },
+                _ -> {
+                    let sk: u8 = match carrier == |fs|::INT_CARRIER_I64 {
+                        true -> TRAP_SHAPE_OVERFLOW_FLAG,
+                        _ -> TRAP_SHAPE_NARROW_RANGE
+                    };
+                    TrappingShape {
+                        kind: sk,
+                        arith: 2u8,
+                        range_kind: narrow_rk,
+                        range_param: bits,
+                        div_guard: DIV_GUARD_NONE,
+                        remainder: false,
+                        width: bits as u8,
+                        signed: signed
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let sk: u8 = match carrier == |fs|::INT_CARRIER_I64 {
+                true -> TRAP_SHAPE_OVERFLOW_FLAG,
+                _ -> {
+                    match carrier == |fs|::INT_CARRIER_U64 {
+                        true -> TRAP_SHAPE_CARRY_FLAG,
+                        _ -> TRAP_SHAPE_NARROW_RANGE
+                    }
+                }
+            };
+            TrappingShape {
+                kind: sk,
+                arith: arith,
+                range_kind: narrow_rk,
+                range_param: bits,
+                div_guard: DIV_GUARD_NONE,
+                remainder: false,
+                width: bits as u8,
+                signed: signed
+            }
+        },
+        2u8 -> {
+            let sk: u8 = match carrier == |fs|::INT_CARRIER_I64 {
+                true -> TRAP_SHAPE_OVERFLOW_FLAG,
+                _ -> {
+                    match carrier == |fs|::INT_CARRIER_U64 {
+                        true -> TRAP_SHAPE_CARRY_FLAG,
+                        _ -> TRAP_SHAPE_NARROW_RANGE
+                    }
+                }
+            };
+            TrappingShape {
+                kind: sk,
+                arith: arith,
+                range_kind: narrow_rk,
+                range_param: bits,
+                div_guard: DIV_GUARD_NONE,
+                remainder: false,
+                width: bits as u8,
+                signed: signed
+            }
+        },
+        4u8 ->
+            TrappingShape {
+                kind: TRAP_SHAPE_DIVISION,
+                arith: 0u8,
+                range_kind: RANGE_NONE,
+                range_param: 0u16,
+                div_guard: div_guard_of(carrier),
+                remainder: false,
+                width: bits as u8,
+                signed: signed
+            },
+        5u8 ->
+            TrappingShape {
+                kind: TRAP_SHAPE_DIVISION,
+                arith: 0u8,
+                range_kind: RANGE_NONE,
+                range_param: 0u16,
+                div_guard: div_guard_of(carrier),
+                remainder: true,
+                width: bits as u8,
+                signed: signed
+            },
+        6u8 -> {
+            match narrow {
+                true ->
+                    TrappingShape {
+                        kind: TRAP_SHAPE_SHL_RANGE,
+                        arith: 0u8,
+                        range_kind: narrow_rk,
+                        range_param: bits,
+                        div_guard: DIV_GUARD_NONE,
+                        remainder: false,
+                        width: bits as u8,
+                        signed: signed
+                    },
+                _ ->
+                    TrappingShape {
+                        kind: TRAP_SHAPE_SHL_ROUND_TRIP,
+                        arith: 0u8,
+                        range_kind: RANGE_NONE,
+                        range_param: 0u16,
+                        div_guard: DIV_GUARD_NONE,
+                        remainder: false,
+                        width: bits as u8,
+                        signed: signed
+                    }
+            }
+        },
+        _ ->
+            TrappingShape {
+                kind: TRAP_SHAPE_SHR,
+                arith: 0u8,
+                range_kind: RANGE_NONE,
+                range_param: 0u16,
+                div_guard: DIV_GUARD_NONE,
+                remainder: false,
+                width: bits as u8,
+                signed: signed
+            }
+    }
+}
+
+public machine trapping_shape_row(
+    shape: TrappingShape
+) -> u8 {
+    match shape.kind {
+        0u8 -> TRAP_ROW_BINARY,
+        1u8 -> TRAP_ROW_BINARY,
+        2u8 -> TRAP_ROW_BINARY,
+        3u8 -> TRAP_ROW_FIXED_PAIR,
+        4u8 -> TRAP_ROW_FIXED_PAIR,
+        5u8 -> TRAP_ROW_SHIFT,
+        6u8 -> TRAP_ROW_SHIFT,
+        7u8 -> TRAP_ROW_SHIFT,
+        _ -> TRAP_ROW_CONVERT
+    }
+}
+
+public machine trapping_shape_byte_count(
+    shape: TrappingShape
+) -> u16 {
+    let arith_b: u16 = match shape.arith == 2u8 {
+        true -> 4u16,
+        _ -> 3u16
+    };
+    let rc_b: u16 = range_check_bytes(shape.range_kind, shape.range_param);
+    match shape.kind {
+        0u8 -> {
+            3u16 + arith_b + 4u16
+        },
+        1u8 -> {
+            3u16 + arith_b + 4u16
+        },
+        2u8 -> {
+            3u16 + arith_b + rc_b
+        },
+        3u8 -> 7u16,
+        4u8 -> {
+            let div_b: u16 = match shape.div_guard == DIV_GUARD_NONE {
+                true -> 6u16,
+                _ -> {
+                    11u16 + div_guard_bytes(shape.div_guard)
+                }
+            };
+            let rem_b: u16 = match shape.remainder {
+                true -> 3u16,
+                _ -> 0u16
+            };
+            7u16 + div_b + rem_b
+        },
+        5u8 -> 27u16,
+        6u8 -> {
+            14u16 + rc_b
+        },
+        7u8 -> 14u16,
+        _ -> {
+            rc_b + 3u16
+        }
+    }
+}
+
+public machine trapping_shape_accepts_registers(
+    shape: TrappingShape,
+    regs: @[u8]
+) -> bool {
+    let row: u8 = trapping_shape_row(shape);
+    let needed: u64 = match row == TRAP_ROW_CONVERT {
+        true -> 3u64,
+        _ -> 4u64
+    };
+    transition regs.length != needed {
+        true -> false,
+        _ -> {
+            transition row == TRAP_ROW_CONVERT {
+                true -> {
+                    let r0: u8 = regs[0u64];
+                    let r1: u8 = regs[1u64];
+                    let r2: u8 = regs[2u64];
+                    r1 != r0 && r2 != r0 && r1 != r2
+                },
+                _ -> {
+                    let r0: u8 = regs[0u64];
+                    let r1: u8 = regs[1u64];
+                    let r2: u8 = regs[2u64];
+                    let r3: u8 = regs[3u64];
+                    transition row == TRAP_ROW_FIXED_PAIR {
+                        true -> {
+                            r0 == 0u8 && r2 == 0u8 && r3 == 2u8 && r1 != 2u8
+                        },
+                        _ -> {
+                            transition row == TRAP_ROW_SHIFT && r1 != 1u8 {
+                                true -> false,
+                                _ -> {
+                                    r2 != r0 && r2 != r1 && r3 != r0 && r3 != r1 && r2 != r3
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Atomic, Crash, PortWrite, Hosted I/O, Floating Control, Installed Interrupts, Register Access ---
+
+machine size_exact(
+    b: u16
+) -> SizeKnowledge {
+    SizeKnowledge {
+        kind: SIZE_EXACT,
+        minimum_bytes: b,
+        has_maximum: true,
+        maximum_bytes: b
+    }
+}
+
+machine size_range(
+    min_b: u16,
+    max_b: u16
+) -> SizeKnowledge {
+    SizeKnowledge {
+        kind: SIZE_ENCODER_RESOLVED,
+        minimum_bytes: min_b,
+        has_maximum: true,
+        maximum_bytes: max_b
+    }
+}
+
+public machine atomic_writes_rflags(
+    op: u8
+) -> bool {
+    op != ATOMIC_OP_LOAD && op != ATOMIC_OP_STORE
+}
+
+public machine atomic_is_bitwise_fetch(
+    op: u8
+) -> bool {
+    op == ATOMIC_OP_FETCH_AND || op == ATOMIC_OP_FETCH_OR || op == ATOMIC_OP_FETCH_XOR
+}
+
+public machine atomic_form_summary(
+    op: u8
+) -> FormSummary {
+    let is_bit: bool = atomic_is_bitwise_fetch(op);
+    let clob_rax: bool = op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE || is_bit;
+    let reads: u8 = match op {
+        0u8 -> 1u8,
+        8u8 -> 3u8,
+        9u8 -> 3u8,
+        _ -> 2u8
+    };
+    let writes: u8 = match op {
+        1u8 -> 0u8,
+        8u8 -> 2u8,
+        9u8 -> 2u8,
+        _ -> 1u8
+    };
+    let ctrl: u8 = match is_bit {
+        true -> CTRL_ATOMIC_RETRY_UNTIL_COMMIT,
+        _ -> CTRL_FALL_THROUGH
+    };
+    FormSummary {
+        memory: MEM_ATOMIC_POINTER,
+        trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        control: ctrl,
+        size: size_range(1u16, 40u16),
+        read_count: reads,
+        write_count: writes,
+        temp_stack_bytes: 0u16,
+        stack_pointer_view: 0u16,
+        clobbers_flags: atomic_writes_rflags(op),
+        clobbers_rax: clob_rax
+    }
+}
+
+public machine crash_form_summary(
+    privileged: bool
+) -> FormSummary {
+    match privileged {
+        true ->
+            FormSummary {
+                memory: MEM_NONE,
+                trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+                barrier: BARRIER_CONTROL_FLOW,
+                control: CTRL_PRIVILEGED_STOP,
+                size: size_exact(4u16),
+                read_count: 0u8,
+                write_count: 0u8,
+                temp_stack_bytes: 0u16,
+                stack_pointer_view: 0u16,
+                clobbers_flags: false,
+                clobbers_rax: false
+            },
+        _ ->
+            FormSummary {
+                memory: MEM_NONE,
+                trap: TRAP_EXPLICIT_CRASH,
+                barrier: BARRIER_CONTROL_FLOW,
+                control: CTRL_CRASH,
+                size: size_exact(2u16),
+                read_count: 0u8,
+                write_count: 0u8,
+                temp_stack_bytes: 0u16,
+                stack_pointer_view: 0u16,
+                clobbers_flags: false,
+                clobbers_rax: false
+            }
+    }
+}
+
+public machine port_write_form_summary(
+) -> FormSummary {
+    FormSummary {
+        memory: MEM_NONE,
+        trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        control: CTRL_FALL_THROUGH,
+        size: size_exact(IMMEDIATE_PORT_WRITE_WIDTH),
+        read_count: 0u8,
+        write_count: 0u8,
+        temp_stack_bytes: 0u16,
+        stack_pointer_view: 0u16,
+        clobbers_flags: false,
+        clobbers_rax: true
+    }
+}
+
+public machine hosted_read_byte_leaf_bytes(
+    target: |tp|::NativeTarget
+) -> u16 {
+    match |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
+        true -> |hk|::DARWIN_READ_BYTE_LEAF_BYTES as u16,
+        _ -> 62u16
+    }
+}
+
+public machine hosted_write_byte_leaf_bytes(
+    target: |tp|::NativeTarget
+) -> u16 {
+    let k: |hk|::OptHostedKernel = |hk|::hosted_kernel(target);
+    match k.some && k.value.carry_reports_failure {
+        true -> 42u16,
+        _ -> 40u16
+    }
+}
+
+public machine hosted_exit_form_summary(
+) -> FormSummary {
+    FormSummary {
+        memory: MEM_NONE,
+        trap: TRAP_HOSTED_EXIT_RETURNED,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        control: CTRL_HOSTED_EXIT_OR_TRAP,
+        size: size_exact(12u16),
+        read_count: 1u8,
+        write_count: 0u8,
+        temp_stack_bytes: 0u16,
+        stack_pointer_view: 0u16,
+        clobbers_flags: true,
+        clobbers_rax: true
+    }
+}
+
+public machine hosted_read_form_summary(
+    target: |tp|::NativeTarget
+) -> FormSummary {
+    FormSummary {
+        memory: MEM_HOSTED_READ_BYTE,
+        trap: TRAP_HOSTED_READ_FAILURE,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        control: CTRL_HOSTED_READ_RETURN_OR_TRAP,
+        size: size_exact(hosted_read_byte_leaf_bytes(target)),
+        read_count: 0u8,
+        write_count: 0u8,
+        temp_stack_bytes: 0u16,
+        stack_pointer_view: |pm|::VIEW_RSP,
+        clobbers_flags: true,
+        clobbers_rax: true
+    }
+}
+
+public machine hosted_write_form_summary(
+    target: |tp|::NativeTarget
+) -> FormSummary {
+    FormSummary {
+        memory: MEM_HOSTED_WRITE_BYTE,
+        trap: TRAP_HOSTED_WRITE_FAILURE,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        control: CTRL_HOSTED_WRITE_RETURN_OR_TRAP,
+        size: size_exact(hosted_write_byte_leaf_bytes(target)),
+        read_count: 1u8,
+        write_count: 0u8,
+        temp_stack_bytes: 0u16,
+        stack_pointer_view: |pm|::VIEW_RSP,
+        clobbers_flags: true,
+        clobbers_rax: true
+    }
+}
+
+public machine floating_control_form_summary(
+    restore: bool
+) -> FormSummary {
+    let mem: u8 = match restore {
+        true -> MEM_READ_FRAME_STORAGE,
+        _ -> MEM_WRITE_FRAME_STORAGE
+    };
+    FormSummary {
+        memory: mem,
+        trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        control: CTRL_FALL_THROUGH,
+        size: size_range(4u16, 8u16),
+        read_count: 0u8,
+        write_count: 0u8,
+        temp_stack_bytes: 0u16,
+        stack_pointer_view: |pm|::VIEW_RSP,
+        clobbers_flags: false,
+        clobbers_rax: false
+    }
+}
+
+public machine float_result_policy_form_summary(
+    policy: u8
+) -> FormSummary {
+    let trapping: bool = policy == |fs|::FLOAT_POLICY_TRAPPING;
+    let sz: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(policy);
+    FormSummary {
+        memory: MEM_NONE,
+        trap: match trapping {
+            true -> TRAP_TRAPPING_INTEGER,
+            _ -> TRAP_NEVER
+        },
+        barrier: match trapping {
+            true -> BARRIER_EXTERNAL_EFFECT,
+            _ -> BARRIER_NONE
+        },
+        control: match trapping {
+            true -> CTRL_FALL_THROUGH_OR_TRAP,
+            _ -> CTRL_FALL_THROUGH
+        },
+        size: size_exact(sz.minimum_bytes),
+        read_count: match trapping {
+            true -> 1u8,
+            _ -> 2u8
+        },
+        write_count: 1u8,
+        temp_stack_bytes: 0u16,
+        stack_pointer_view: 0u16,
+        clobbers_flags: true,
+        clobbers_rax: false
+    }
+}
+
+public machine ieee_float_conversion_control(
+    op_kind: u8,
+    int_carrier: u8,
+    trunc_domain: u8
+) -> bool {
+    op_kind == |fs|::FLOAT_OP_IS_NAN || op_kind == |fs|::FLOAT_OP_IS_INFINITE || op_kind == |fs|::FLOAT_OP_IS_FINITE || op_kind == |fs|::FLOAT_OP_IS_NORMAL
+        || op_kind == |fs|::FLOAT_OP_IS_SUBNORMAL || op_kind == |fs|::FLOAT_OP_CLASSIFY || (op_kind == |fs|::FLOAT_OP_FROM_INTEGER && int_carrier == |fs|::INT_CARRIER_U64)
+        || (op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && (int_carrier == |fs|::INT_CARRIER_U64 || trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING))
+}
+
+public machine ieee_float_form_summary(
+    op_kind: u8,
+    format: u8,
+    int_carrier: u8,
+    trunc_domain: u8
+) -> FormSummary {
+    let directed: bool = op_kind == |fs|::FLOAT_OP_DIRECTED_BINARY || op_kind == |fs|::FLOAT_OP_DIRECTED_SQUARE_ROOT || op_kind == |fs|::FLOAT_OP_DIRECTED_FUSED_MULTIPLY_ADD;
+    let trapping: bool = op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING;
+    let sz: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain);
+    let inputs: u8 = match op_kind {
+        11u8 -> 3u8,
+        12u8 -> 3u8,
+        22u8 -> 3u8,
+        0u8 -> 2u8,
+        1u8 -> 2u8,
+        2u8 -> 2u8,
+        3u8 -> 2u8,
+        4u8 -> 2u8,
+        5u8 -> 2u8,
+        19u8 -> 2u8,
+        20u8 -> 2u8,
+        _ -> 1u8
+    };
+    FormSummary {
+        memory: match directed {
+            true -> MEM_TEMPORARY_STACK,
+            _ -> MEM_NONE
+        },
+        trap: match directed {
+            true -> TRAP_MAY_ARCHITECTURAL_FAULT,
+            _ -> {
+                match trapping {
+                    true -> TRAP_TRAPPING_INTEGER,
+                    _ -> TRAP_NEVER
+                }
+            }
+        },
+        barrier: match trapping {
+            true -> BARRIER_EXTERNAL_EFFECT,
+            _ -> BARRIER_NONE
+        },
+        control: match trapping {
+            true -> CTRL_FALL_THROUGH_OR_TRAP,
+            _ -> CTRL_FALL_THROUGH
+        },
+        size: size_range(sz.minimum_bytes, sz.maximum_bytes),
+        read_count: inputs,
+        write_count: 1u8,
+        temp_stack_bytes: match directed {
+            true -> 16u16,
+            _ -> 0u16
+        },
+        stack_pointer_view: match directed {
+            true -> |pm|::VIEW_RSP,
+            _ -> 0u16
+        },
+        clobbers_flags: ieee_float_conversion_control(op_kind, int_carrier, trunc_domain) && inputs != 3u8,
+        clobbers_rax: false
+    }
+}
+
+public machine installed_interrupt_form_summary(
+    form: u8
+) -> FormSummary {
+    match form {
+        0u8 ->
+            FormSummary {
+                memory: MEM_INTERRUPT_CPU_CHECK,
+                trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+                barrier: BARRIER_EXTERNAL_EFFECT,
+                control: CTRL_FALL_THROUGH,
+                size: size_range(1u16, 2048u16),
+                read_count: 3u8,
+                write_count: 1u8,
+                temp_stack_bytes: 8u16,
+                stack_pointer_view: |pm|::VIEW_RSP,
+                clobbers_flags: true,
+                clobbers_rax: false
+            },
+        1u8 ->
+            FormSummary {
+                memory: MEM_INTERRUPT_TASK_COMMIT,
+                trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+                barrier: BARRIER_EXTERNAL_EFFECT,
+                control: CTRL_FALL_THROUGH_OR_STOP,
+                size: size_range(1u16, 2048u16),
+                read_count: 3u8,
+                write_count: 0u8,
+                temp_stack_bytes: 8u16,
+                stack_pointer_view: |pm|::VIEW_RSP,
+                clobbers_flags: true,
+                clobbers_rax: true
+            },
+        _ ->
+            FormSummary {
+                memory: MEM_INTERRUPT_TABLE_PUB,
+                trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+                barrier: BARRIER_EXTERNAL_EFFECT,
+                control: CTRL_FALL_THROUGH,
+                size: size_range(1u16, 2048u16),
+                read_count: 2u8,
+                write_count: 0u8,
+                temp_stack_bytes: 0u16,
+                stack_pointer_view: 0u16,
+                clobbers_flags: false,
+                clobbers_rax: true
+            }
+    }
+}
+
+public machine register_access_form_summary(
+    op: u8
+) -> FormSummary {
+    let mem: u8 = match op {
+        26u8 -> MEM_TEMPORARY_STACK,
+        27u8 -> MEM_TEMPORARY_STACK,
+        13u8 -> MEM_SEGMENT_RELOAD,
+        14u8 -> MEM_SEGMENT_RELOAD,
+        11u8 -> MEM_TASK_REG_ACTIVATE,
+        3u8 -> MEM_READ_POINTER,
+        6u8 -> MEM_READ_POINTER,
+        8u8 -> MEM_READ_POINTER,
+        10u8 -> MEM_READ_POINTER,
+        4u8 -> MEM_WRITE_POINTER,
+        5u8 -> MEM_WRITE_POINTER,
+        21u8 -> MEM_CATALOG_FENCE,
+        _ -> MEM_NONE
+    };
+    let sz: SizeKnowledge = match op {
+        22u8 -> size_exact(1u16),
+        25u8 -> size_exact(1u16),
+        24u8 -> size_exact(2u16),
+        23u8 -> size_exact(3u16),
+        21u8 -> size_exact(3u16),
+        11u8 -> size_range(1u16, 512u16),
+        13u8 -> size_range(1u16, 512u16),
+        14u8 -> size_range(1u16, 512u16),
+        8u8 -> size_range(1u16, 128u16),
+        10u8 -> size_range(1u16, 128u16),
+        _ -> size_range(1u16, 40u16)
+    };
+    let ctrl: u8 = match op == REG_OP_IRET || op == REG_OP_IRET_FULL || op == REG_OP_SYSRET || op == REG_OP_SYSRET_FULL {
+        true -> CTRL_PRIVILEGED_STOP,
+        _ -> CTRL_FALL_THROUGH
+    };
+    let stack_b: u16 = match op {
+        13u8 -> 16u16,
+        14u8 -> 8u16,
+        11u8 -> 8u16,
+        26u8 -> 8u16,
+        27u8 -> 8u16,
+        _ -> 0u16
+    };
+    let sp_view: u16 = match stack_b > 0u16 {
+        true -> |pm|::VIEW_RSP,
+        _ -> 0u16
+    };
+    FormSummary {
+        memory: mem,
+        trap: match op == REG_OP_MEMORY_FENCE {
+            true -> TRAP_NEVER,
+            _ -> TRAP_MAY_ARCHITECTURAL_FAULT
+        },
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        control: ctrl,
+        size: sz,
+        read_count: 0u8,
+        write_count: 0u8,
+        temp_stack_bytes: stack_b,
+        stack_pointer_view: sp_view,
+        clobbers_flags: op == REG_OP_TASK_REG_ACTIVATE || op == REG_OP_SEG_RELOAD_CODE || op == REG_OP_SEG_RELOAD_DATA,
+        clobbers_rax: op == REG_OP_CR_WRITE || op == REG_OP_PORT_READ || op == REG_OP_PORT_WRITE || op == REG_OP_MSR_READ || op == REG_OP_MSR_WRITE
+            || op == REG_OP_TSC_READ || op == REG_OP_IRET_FULL || op == REG_OP_SYSRET_FULL
+    }
+}
