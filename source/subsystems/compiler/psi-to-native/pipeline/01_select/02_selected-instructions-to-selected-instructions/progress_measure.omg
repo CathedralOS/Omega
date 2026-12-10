@@ -1,0 +1,289 @@
+// Strictly decreasing progress measure shared by pre-allocation rewrite passes.
+// Mirrors `selected_rewrites/rewrites/pre_allocation/progress_measure.rs` 1:1
+// using a generation-stamped O(1) `last_definitions` table per virtual register.
+
+public data RankSlot [copy] {
+    stamp: u64;
+    rank: u64;
+}
+
+public data InstOperandRow [copy] {
+    vreg: u32;
+    is_use: bool;
+}
+
+public data InstMeasureRow [copy] {
+    is_narrow_or_ext: bool;
+    is_call_consumer: bool;
+    is_fold_consumer: bool;
+    is_boolean_reader: bool;
+    is_compare_publisher: bool;
+    operands_start: u64;
+    operands_len: u64;
+    implicit_uses_len: u64;
+}
+
+public data BlockMeasureSpan [copy] {
+    insts_start: u64;
+    insts_len: u64;
+    term_is_branch_reader: bool;
+    term_implicit_uses_len: u64;
+}
+
+public data MeasureResult [copy] {
+    ok: bool;
+    total: u64;
+    next_stamp: u64;
+}
+
+// Mirrors `progress_measure::function_contribution`.
+public machine function_contribution(
+    memory_accesses_len: u64,
+    vreg_count: u64,
+    blocks: @[BlockMeasureSpan],
+    insts: @[InstMeasureRow],
+    operands: @[InstOperandRow],
+    slots: @mutable [RankSlot],
+    stamp_in: u64
+) -> MeasureResult
+    terminates?
+{
+    transition vreg_count > slots.length {
+        true -> MeasureResult { ok: false, total: 0u64, next_stamp: stamp_in },
+        _ -> walk_blocks(blocks, insts, operands, slots, vreg_count, 0u64, memory_accesses_len, stamp_in)
+    }
+
+    machine clear_slots(
+        slots: @mutable [RankSlot],
+        n: u64,
+        i: u64
+    )
+        requires n <= slots.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                slots[i] = RankSlot { stamp: 0u64, rank: 0u64 };
+                clear_slots(slots, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine walk_blocks(
+        blocks: @[BlockMeasureSpan],
+        insts: @[InstMeasureRow],
+        operands: @[InstOperandRow],
+        slots: @mutable [RankSlot],
+        vreg_count: u64,
+        bi: u64,
+        total: u64,
+        stamp: u64
+    ) -> MeasureResult
+        requires bi <=
+        blocks.length && vreg_count <= slots.length
+        terminates?
+    {
+        transition bi < blocks.length {
+            true -> {
+                let next_s: u64 = match stamp == 18446744073709551615u64 {
+                    true -> 0u64,
+                    _ -> stamp + 1u64
+                };
+                let block_stamp: u64 = reset_if_wrapped(slots, vreg_count, next_s);
+                let blk: BlockMeasureSpan = blocks[bi];
+                let i_start: u64 = blk.insts_start;
+                let i_len: u64 = blk.insts_len;
+                transition i_start <= insts.length {
+                    true -> {
+                        transition i_len <= insts.length - i_start {
+                            true -> {
+                                let i_end: u64 = i_start + i_len;
+                                let after_insts: MeasureResult = walk_insts(@insts[i_start..i_end], operands, slots, vreg_count, block_stamp, 0u64, total);
+                                transition !after_insts.ok {
+                                    true -> after_insts,
+                                    _ -> {
+                                        let term_add: u64 = match blk.term_is_branch_reader {
+                                            true -> blk.term_implicit_uses_len,
+                                            _ -> 0u64
+                                        };
+                                        transition term_add <= 18446744073709551615u64 - after_insts.total {
+                                            true ->
+                                                walk_blocks(blocks, insts, operands, slots, vreg_count, bi + 1u64, after_insts.total + term_add, block_stamp),
+                                            _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                        }
+                    },
+                    _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                }
+            },
+            _ -> MeasureResult { ok: true, total: total, next_stamp: stamp }
+        }
+    }
+
+    machine reset_if_wrapped(
+        slots: @mutable [RankSlot],
+        vreg_count: u64,
+        candidate: u64
+    ) -> u64
+        requires vreg_count <= slots.length
+        terminates?
+    {
+        transition candidate == 0u64 {
+            true -> {
+                clear_slots(slots, vreg_count, 0u64);
+                1u64
+            },
+            _ -> candidate
+        }
+    }
+
+    machine walk_insts(
+        insts: @[InstMeasureRow],
+        operands: @[InstOperandRow],
+        slots: @mutable [RankSlot],
+        vreg_count: u64,
+        block_stamp: u64,
+        pos: u64,
+        total: u64
+    ) -> MeasureResult
+        requires pos <= insts.length && vreg_count <= slots.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let inst: InstMeasureRow = insts[pos];
+                let op_start: u64 = inst.operands_start;
+                let op_len: u64 = inst.operands_len;
+                transition op_start <= operands.length {
+                    true -> {
+                        transition op_len <= operands.length - op_start {
+                            true -> {
+                                let op_end: u64 = op_start + op_len;
+                                let ops: @[InstOperandRow] = @operands[op_start..op_end];
+                                let base_add: u64 = (
+                                    match inst.is_narrow_or_ext {
+                                        true -> 1u64,
+                                        _ -> 0u64
+                                    }
+                                ) + (
+                                    match inst.is_compare_publisher {
+                                        true -> 1u64,
+                                        _ -> 0u64
+                                    }
+                                );
+                                let bool_add: u64 = match inst.is_boolean_reader {
+                                    true -> inst.implicit_uses_len,
+                                    _ -> 0u64
+                                };
+                                transition base_add <= 18446744073709551615u64 - total {
+                                    true -> {
+                                        let t1: u64 = total + base_add;
+                                        transition bool_add <= 18446744073709551615u64 - t1 {
+                                            true -> {
+                                                let t2: u64 = t1 + bool_add;
+                                                let ranked_len: u64 = match inst.is_call_consumer {
+                                                    true -> op_len,
+                                                    _ ->
+                                                        match inst.is_fold_consumer && op_len >= 1u64 {
+                                                            true -> 1u64,
+                                                            _ -> 0u64
+                                                        }
+                                                };
+                                                let ranked_res: MeasureResult = sum_ranked_uses(ops, ranked_len, slots, vreg_count, block_stamp, 0u64, t2);
+                                                transition !ranked_res.ok {
+                                                    true -> ranked_res,
+                                                    _ -> {
+                                                        record_defs(ops, slots, vreg_count, block_stamp, pos + 1u64, 0u64);
+                                                        walk_insts(insts, operands, slots, vreg_count, block_stamp, pos + 1u64, ranked_res.total)
+                                                    }
+                                                }
+                                            },
+                                            _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                                        }
+                                    },
+                                    _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                                }
+                            },
+                            _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                        }
+                    },
+                    _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                }
+            },
+            _ -> MeasureResult { ok: true, total: total, next_stamp: block_stamp }
+        }
+    }
+
+    machine sum_ranked_uses(
+        ops: @[InstOperandRow],
+        limit: u64,
+        slots: @[RankSlot],
+        vreg_count: u64,
+        block_stamp: u64,
+        i: u64,
+        total: u64
+    ) -> MeasureResult
+        requires limit <= ops.length && i <= limit && vreg_count <= slots.length
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let op: InstOperandRow = ops[i];
+                let rank: u64 = match op.is_use {
+                    true -> {
+                        let vr: u64 = op.vreg as u64;
+                        match vr < vreg_count {
+                            true ->
+                                match slots[vr].stamp == block_stamp {
+                                    true -> slots[vr].rank,
+                                    _ -> 0u64
+                                },
+                            _ -> 0u64
+                        }
+                    },
+                    _ -> 0u64
+                };
+                transition rank <= 18446744073709551615u64 - total {
+                    true -> sum_ranked_uses(ops, limit, slots, vreg_count, block_stamp, i + 1u64, total + rank),
+                    _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
+                }
+            },
+            _ -> MeasureResult { ok: true, total: total, next_stamp: block_stamp }
+        }
+    }
+
+    machine record_defs(
+        ops: @[InstOperandRow],
+        slots: @mutable [RankSlot],
+        vreg_count: u64,
+        block_stamp: u64,
+        rank_val: u64,
+        i: u64
+    )
+        requires i <= ops.length && vreg_count <= slots.length
+        terminates?
+    {
+        transition i < ops.length {
+            true -> {
+                let op: InstOperandRow = ops[i];
+                let vr: u64 = op.vreg as u64;
+                match !op.is_use && vr < vreg_count {
+                    true -> {
+                        slots[vr] = RankSlot { stamp: block_stamp, rank: rank_val };
+                    },
+                    _ -> {
+                    }
+                };
+                record_defs(ops, slots, vreg_count, block_stamp, rank_val, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

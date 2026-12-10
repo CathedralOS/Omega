@@ -27,15 +27,24 @@ pub(crate) fn local_slot_is_place_storage(
             operation,
             place: slot_place,
         } => {
-            slot_place == place
-                && structural_places.iter().any(|declaration| {
-                    declaration.id == place
-                        && matches!(
-                            declaration.kind,
-                            StructuralPlaceKind::OperationResult { producer, .. }
-                                if producer == operation
-                        )
-                })
+            if slot_place != place {
+                return false;
+            }
+            let matches_decl = |declaration: &StructuralPlaceDeclaration| {
+                declaration.id == place
+                    && matches!(
+                        declaration.kind,
+                        StructuralPlaceKind::OperationResult { producer, .. }
+                            if producer == operation
+                    )
+            };
+            if let Some(index) = (place.get() as usize).checked_sub(1)
+                && let Some(declaration) = structural_places.get(index)
+                && declaration.id == place
+            {
+                return matches_decl(declaration);
+            }
+            structural_places.iter().any(matches_decl)
         }
         LocalStorageSlotId::Spill { .. }
         | LocalStorageSlotId::Boundary { .. }
