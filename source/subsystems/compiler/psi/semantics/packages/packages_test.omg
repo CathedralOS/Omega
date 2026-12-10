@@ -1,0 +1,199 @@
+use packages.omg as pkg;
+
+public trait PackagesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_catalog_order_and_witness_bindings()
+    satisfies PackagesTests::run
+    crashes? Trap
+{
+    // Types: 1 = Record, 2 = clean Opaque witness, 3 = clean Opaque witness,
+    //        4 = Opaque with cleanup (invalid witness), 5 = concrete Record.
+    let types: [|pkg|::TypeMeta; 5] = [
+        |pkg|::TypeMeta {
+            id: 1u64,
+            shape_kind: |pkg|::SHAPE_RECORD,
+            has_cleanup: false,
+            has_requires: false
+        },
+        |pkg|::TypeMeta {
+            id: 2u64,
+            shape_kind: |pkg|::SHAPE_OPAQUE,
+            has_cleanup: false,
+            has_requires: false
+        },
+        |pkg|::TypeMeta {
+            id: 3u64,
+            shape_kind: |pkg|::SHAPE_OPAQUE,
+            has_cleanup: false,
+            has_requires: false
+        },
+        |pkg|::TypeMeta {
+            id: 4u64,
+            shape_kind: |pkg|::SHAPE_OPAQUE,
+            has_cleanup: true,
+            has_requires: false
+        },
+        |pkg|::TypeMeta {
+            id: 5u64,
+            shape_kind: |pkg|::SHAPE_RECORD,
+            has_cleanup: false,
+            has_requires: false
+        }
+    ];
+    let witnesses: [u64; 3] = [2u64, 3u64, 4u64];
+    let schemas: [|pkg|::PackageSchemaRow; 1] = [|pkg|::PackageSchemaRow { record: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
+    let openings: [|pkg|::PackageOpeningRow; 1] = [|pkg|::PackageOpeningRow { machine_id: 10u64, record: 1u64, subject_type: 1u64, witnesses_start: 1u64, witnesses_len: 1u64 }];
+    let sites: [|pkg|::PackageSiteRow; 2] = [
+        |pkg|::PackageSiteRow {
+            machine_id: 10u64,
+            operation_id: 1u64,
+            event_kind: |pkg|::EVENT_PROJECT,
+            opening_index: 0u64,
+            projected_kind: |pkg|::PROJ_DESCRIPTOR,
+            projected_id: 50u64
+        },
+        |pkg|::PackageSiteRow {
+            machine_id: 10u64,
+            operation_id: 2u64,
+            event_kind: |pkg|::EVENT_INVOKE,
+            opening_index: 0u64,
+            projected_kind: |pkg|::PROJ_NONE,
+            projected_id: 0u64
+        }
+    ];
+    require_true(|pkg|::validate_package_catalog(@types[..], @schemas[..], @openings[..], @sites[..], @witnesses[..]) == |pkg|::CAT_OK);
+
+    // Unordered sites -> CAT_DUPLICATE_OR_UNORDERED.
+    let bad_sites: [|pkg|::PackageSiteRow; 2] = [sites[1u64], sites[0u64]];
+    require_true(|pkg|::validate_package_catalog(@types[..], @schemas[..], @openings[..], @bad_sites[..], @witnesses[..]) == |pkg|::CAT_DUPLICATE_OR_UNORDERED);
+
+    // Witness with cleanup (type 4 at offset 2) -> CAT_INVALID_SCHEMA_WITNESS.
+    let bad_schemas: [|pkg|::PackageSchemaRow; 1] = [|pkg|::PackageSchemaRow { record: 1u64, witnesses_start: 2u64, witnesses_len: 1u64 }];
+    require_true(|pkg|::validate_package_catalog(@types[..], @bad_schemas[..], @openings[..], @sites[..], @witnesses[..]) == |pkg|::CAT_INVALID_SCHEMA_WITNESS);
+
+    // Opening with wrong subject type -> CAT_INVALID_OPENING.
+    let bad_openings: [|pkg|::PackageOpeningRow; 1] = [|pkg|::PackageOpeningRow { machine_id: 10u64, record: 1u64, subject_type: 5u64, witnesses_start: 1u64, witnesses_len: 1u64 }];
+    require_true(|pkg|::validate_package_catalog(@types[..], @schemas[..], @bad_openings[..], @sites[..], @witnesses[..]) == |pkg|::CAT_INVALID_OPENING);
+
+    // Flat witness substitution consistency (`opened_callable_admits`).
+    let opened_w: [u64; 1] = [3u64];
+    let consistent_pairs: [|pkg|::TypePair; 2] = [
+        |pkg|::TypePair { formal: 3u64, actual: 5u64 },
+        |pkg|::TypePair { formal: 3u64, actual: 5u64 }
+    ];
+    require_true(|pkg|::bind_witness_substitution(@types[..], @opened_w[..], @consistent_pairs[..]));
+
+    // Conflicting concrete bindings for the same witness (3 -> 5 and 3 -> 1) -> rejected.
+    let conflicting_pairs: [|pkg|::TypePair; 2] = [
+        |pkg|::TypePair { formal: 3u64, actual: 5u64 },
+        |pkg|::TypePair { formal: 3u64, actual: 1u64 }
+    ];
+    require_true(!|pkg|::bind_witness_substitution(@types[..], @opened_w[..], @conflicting_pairs[..]));
+}
+
+public machine test_site_ownership_and_event_requirements()
+    satisfies PackagesTests::run
+    crashes? Trap
+{
+    let schemas: [|pkg|::PackageSchemaRow; 1] = [|pkg|::PackageSchemaRow { record: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
+    let openings: [|pkg|::PackageOpeningRow; 1] = [|pkg|::PackageOpeningRow { machine_id: 10u64, record: 1u64, subject_type: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
+    let sites: [|pkg|::PackageSiteRow; 3] = [
+        |pkg|::PackageSiteRow {
+            machine_id: 10u64,
+            operation_id: 1u64,
+            event_kind: |pkg|::EVENT_CONSTRUCT,
+            opening_index: 0u64,
+            projected_kind: |pkg|::PROJ_NONE,
+            projected_id: 0u64
+        },
+        |pkg|::PackageSiteRow {
+            machine_id: 10u64,
+            operation_id: 2u64,
+            event_kind: |pkg|::EVENT_PROJECT,
+            opening_index: 0u64,
+            projected_kind: |pkg|::PROJ_DESCRIPTOR,
+            projected_id: 77u64
+        },
+        |pkg|::PackageSiteRow {
+            machine_id: 10u64,
+            operation_id: 3u64,
+            event_kind: |pkg|::EVENT_INVOKE,
+            opening_index: 0u64,
+            projected_kind: |pkg|::PROJ_NONE,
+            projected_id: 0u64
+        }
+    ];
+    let ops_ok: [|pkg|::OperationCheckRow; 2] = [
+        |pkg|::OperationCheckRow {
+            machine_id: 10u64,
+            operation_id: 1u64,
+            is_establish_record: true,
+            result_type: 1u64,
+            is_call_machine: false,
+            callee_id: 0u64,
+            callee_uses_abstract_witness: false,
+            terminator_enters_package: false
+        },
+        |pkg|::OperationCheckRow {
+            machine_id: 10u64,
+            operation_id: 3u64,
+            is_establish_record: false,
+            result_type: 0u64,
+            is_call_machine: true,
+            callee_id: 77u64,
+            callee_uses_abstract_witness: false,
+            terminator_enters_package: false
+        }
+    ];
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @ops_ok[..]) == |pkg|::SITE_OK);
+
+    // Duplicate claim on projected descriptor 77 -> SITE_DUPLICATE_PROJECTED_CLAIM.
+    let dup_sites: [|pkg|::PackageSiteRow; 2] = [
+        sites[1u64],
+        |pkg|::PackageSiteRow {
+            machine_id: 10u64,
+            operation_id: 4u64,
+            event_kind: |pkg|::EVENT_PROJECT,
+            opening_index: 0u64,
+            projected_kind: |pkg|::PROJ_DESCRIPTOR,
+            projected_id: 77u64
+        }
+    ];
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @dup_sites[..], @ops_ok[..]) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
+
+    // Cross-machine opening use -> SITE_WRONG_OPENING_OWNER.
+    let wrong_owner_sites: [|pkg|::PackageSiteRow; 1] = [|pkg|::PackageSiteRow { machine_id: 99u64, operation_id: 2u64, event_kind: |pkg|::EVENT_PROJECT, opening_index: 0u64, projected_kind: |pkg|::PROJ_DESCRIPTOR, projected_id: 77u64 }];
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @wrong_owner_sites[..], @ops_ok[..]) == |pkg|::SITE_WRONG_OPENING_OWNER);
+
+    // EstablishRecord of package schema without Construct site -> SITE_CONSTRUCT_MISSING_SUBSTITUTION.
+    let missing_construct: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 99u64, is_establish_record: true, result_type: 1u64, is_call_machine: false, callee_id: 0u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @missing_construct[..]) == |pkg|::SITE_CONSTRUCT_MISSING_SUBSTITUTION);
+
+    // CallMachine on projected descriptor 77 without Invoke site -> SITE_INVOKE_MISSING_OPENING.
+    let missing_invoke: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 88u64, is_establish_record: false, result_type: 0u64, is_call_machine: true, callee_id: 77u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @missing_invoke[..]) == |pkg|::SITE_INVOKE_MISSING_OPENING);
+}

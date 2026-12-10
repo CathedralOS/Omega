@@ -1,7 +1,7 @@
 //! Replay the per-construction type substitution and the scope of each
 //! subsequent opening. The operational record and the descriptor in it keep
 //! the same representation throughout.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use semantic_vocabulary::{
     CallableContractId, MachineId, OperationId, ScalarType, StructuralFieldId, StructuralTypeId,
@@ -49,24 +49,25 @@ pub fn hidden_reference_referent(
 }
 
 type Site = (MachineId, OperationId);
+type HashIndexMap<K, V> = HashMap<K, V, arena::BuildIndexHasher>;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Projected {
     Descriptor(ValueId),
     Reference(semantic_vocabulary::PlaceId),
     Owner(semantic_vocabulary::PlaceId),
 }
-type ProjectedOrigins = BTreeMap<(MachineId, Projected), (u32, OperationId)>;
+type ProjectedOrigins = HashIndexMap<(MachineId, Projected), (u32, OperationId)>;
 
 #[derive(Default, Debug)]
 pub struct CheckedPackageSites {
-    fields: BTreeMap<(MachineId, OperationId, StructuralFieldId), StructuralFieldType>,
-    calls: BTreeMap<Site, CallableContractId>,
-    stored: BTreeMap<Site, StructuralFieldType>,
-    repacked_fields: BTreeMap<(MachineId, OperationId, StructuralFieldId), OperationId>,
-    projected_fields: BTreeMap<Site, StructuralFieldId>,
-    descriptors: BTreeMap<Site, (u32, CallableContractId)>,
-    arguments: BTreeMap<(MachineId, OperationId, usize), (StructuralTypeId, StructuralAccess)>,
+    fields: HashIndexMap<(MachineId, OperationId, StructuralFieldId), StructuralFieldType>,
+    calls: HashIndexMap<Site, CallableContractId>,
+    stored: HashIndexMap<Site, StructuralFieldType>,
+    repacked_fields: HashIndexMap<(MachineId, OperationId, StructuralFieldId), OperationId>,
+    projected_fields: HashIndexMap<Site, StructuralFieldId>,
+    descriptors: HashIndexMap<Site, (u32, CallableContractId)>,
+    arguments: HashIndexMap<(MachineId, OperationId, usize), (StructuralTypeId, StructuralAccess)>,
 }
 
 impl CheckedPackageSites {
@@ -369,7 +370,8 @@ pub fn opened_callable_admits(
         return false;
     };
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
-    let mut bindings = BTreeMap::new();
+    let mut public = Vec::with_capacity(opened_witnesses.len());
+    let mut actual_types = Vec::with_capacity(opened_witnesses.len());
     let arguments = required
         .structural_parameters
         .iter()
@@ -380,10 +382,13 @@ pub fn opened_callable_admits(
         .structural()
         .zip(supplied.result.structural());
     for (from, to) in arguments.chain(result) {
-        let mut bind = |formal, actual| {
-            bindings
-                .insert(formal, actual)
-                .is_none_or(|previous| previous == actual)
+        let mut bind = |formal, actual| match public.iter().position(|&id| id == formal) {
+            Some(index) => actual_types[index] == actual,
+            None => {
+                public.push(formal);
+                actual_types.push(actual);
+                true
+            }
         };
         if opened_witnesses.contains(&from) {
             if type_index.find(to).is_none() || !bind(from, to) {
@@ -433,7 +438,6 @@ pub fn opened_callable_admits(
             }
         }
     }
-    let (public, actual_types): (Vec<_>, Vec<_>) = bindings.into_iter().unzip();
     Substitution {
         type_index: &type_index,
         public: &public,
@@ -575,8 +579,10 @@ pub(crate) fn check_package_sites_indexed(
         }
     }
     let mut binders = witnesses::WitnessBinders::from_catalog(catalog)?;
-    let mut projected = BTreeMap::new();
-    let mut events = BTreeMap::new();
+    let mut projected =
+        ProjectedOrigins::with_capacity_and_hasher(catalog.sites.len(), arena::BuildIndexHasher);
+    let mut events =
+        HashIndexMap::with_capacity_and_hasher(catalog.sites.len(), arena::BuildIndexHasher);
     for site in &catalog.sites {
         let machine = module
             .machine(site.machine)
