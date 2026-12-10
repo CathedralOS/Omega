@@ -1,4 +1,4 @@
-use super::selected_forms::resolve_registers;
+use super::selected_forms::resolve_gpr64;
 use super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -343,7 +343,24 @@ fn check_alt(
 }
 
 fn resolve_gpr(physical: &ValidatedPhysicalRegisterModel, id: RegisterViewId) -> Result<u8, Error> {
-    Ok(resolve_registers(physical, &[id])?[0])
+    resolve_gpr64(physical, id)
+}
+
+fn resolve_exact_gprs<const N: usize>(
+    physical: &ValidatedPhysicalRegisterModel,
+    operands: &[RegisterViewId],
+) -> Result<[u8; N], Error> {
+    let mut out = [0u8; N];
+    for (index, &id) in operands.iter().enumerate() {
+        let reg = resolve_gpr64(physical, id)?;
+        if index < N {
+            out[index] = reg;
+        }
+    }
+    if operands.len() != N {
+        return Err(Error::OperandCountMismatch);
+    }
+    Ok(out)
 }
 
 fn resolve_vec(physical: &ValidatedPhysicalRegisterModel, id: RegisterViewId) -> Result<u8, Error> {
@@ -373,19 +390,43 @@ fn resolve_float64(
         .ok_or(Error::EncodedFormMismatch)
 }
 
+fn q_register_units() -> &'static [Vec<register_model::RegisterUnitId>; 32] {
+    static UNITS: std::sync::OnceLock<[Vec<register_model::RegisterUnitId>; 32]> =
+        std::sync::OnceLock::new();
+    UNITS.get_or_init(|| {
+        let physical = aarch64_physical_register_model_ref();
+        std::array::from_fn(|index| {
+            let name = format!("q{index}");
+            physical.view_named(&name).unwrap().units.clone()
+        })
+    })
+}
+
 fn clobber_units(names: &[&str]) -> Vec<register_model::RegisterUnitId> {
-    let physical = aarch64_physical_register_model_ref();
-    let mut out = Vec::new();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let table = q_register_units();
+    let mut out = Vec::with_capacity(names.len() * 2);
     for name in names {
-        out.extend(physical.view_named(name).unwrap().units.iter().copied());
+        if let Some(idx) = name
+            .strip_prefix('q')
+            .and_then(|rest| rest.parse::<usize>().ok())
+            .filter(|&i| i < 32)
+        {
+            out.extend_from_slice(&table[idx]);
+        } else {
+            let physical = aarch64_physical_register_model_ref();
+            out.extend(physical.view_named(name).unwrap().units.iter().copied());
+        }
     }
     out.sort_unstable();
     out.dedup();
     out
 }
 
-fn make_encoded(
-    words: &[u32],
+fn make_encoded_bytes(
+    bytes: Vec<u8>,
     operands: &[RegisterViewId],
     read_idx: Vec<u16>,
     write_idx: Vec<u16>,
@@ -399,7 +440,7 @@ fn make_encoded(
         .map(|&i| operands[usize::from(i)])
         .collect();
     Encoded {
-        bytes: enc::to_bytes(words),
+        bytes,
         footprint: Footprint {
             register_reads,
             register_writes,
@@ -419,6 +460,26 @@ fn make_encoded(
     }
 }
 
+fn make_encoded(
+    words: &[u32],
+    operands: &[RegisterViewId],
+    read_idx: Vec<u16>,
+    write_idx: Vec<u16>,
+    clobbers: &[&str],
+    memory: MemEff,
+    trap: Trap,
+) -> Encoded {
+    make_encoded_bytes(
+        enc::to_bytes(words),
+        operands,
+        read_idx,
+        write_idx,
+        clobbers,
+        memory,
+        trap,
+    )
+}
+
 fn neon_rrr(base: u32, vd: u8, vn: u8, vm: u8) -> u32 {
     base | (u32::from(vm) << 16) | (u32::from(vn) << 5) | u32::from(vd)
 }
@@ -427,7 +488,13 @@ fn neon_rr(base: u32, vd: u8, vn: u8) -> u32 {
     base | (u32::from(vn) << 5) | u32::from(vd)
 }
 
-fn append_fast_shuffle(words: &mut Vec<u32>, pattern: Fast, vd: u8, lhs: u8, rhs: u8) {
+fn append_fast_shuffle<const N: usize>(
+    words: &mut enc::WordBuf<N>,
+    pattern: Fast,
+    vd: u8,
+    lhs: u8,
+    rhs: u8,
+) {
     match pattern {
         Fast::InterleaveLowWords => words.push(neon_rrr(0x4e40_3800, vd, lhs, rhs)),
         Fast::InterleaveHighWords => words.push(neon_rrr(0x4e40_7800, vd, lhs, rhs)),
@@ -651,9 +718,7 @@ fn encode(
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5),
                 0x3dc0_0001 | (u32::from(r[1]) << 5),
@@ -672,9 +737,7 @@ fn encode(
         }
         Kind::PackedMovemaskU8x16 => {
             check_alt(physical, alternative, Fam::PackedMovemaskU8x16)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let (src, dst, scratch) = (r[0], r[1], r[2]);
             let s = u32::from(scratch);
             let words = [
@@ -707,9 +770,7 @@ fn encode(
         }
         Kind::PackedMovemaskU32x4 => {
             check_alt(physical, alternative, Fam::PackedMovemaskU32x4)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let (src, dst, scratch) = (r[0], r[1], r[2]);
             let s = u32::from(scratch);
             let words = [
@@ -740,9 +801,7 @@ fn encode(
         }
         Kind::PackedMovemaskU64x2 => {
             check_alt(physical, alternative, Fam::PackedMovemaskU64x2)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let (src, dst, scratch) = (r[0], r[1], r[2]);
             let s = u32::from(scratch);
             let words = [
@@ -771,9 +830,7 @@ fn encode(
         }
         Kind::PackedTableLookup2U8x16 => {
             check_alt(physical, alternative, Fam::PackedTableLookup2U8x16)?;
-            let r: [u8; 4] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<4>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [t0]
                 0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [t1]
@@ -803,9 +860,7 @@ fn encode(
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, fam)?;
-            let r: [u8; 4] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<4>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[2]) << 5), // ldr q0, [c]
                 0x3dc0_0001 | (u32::from(r[0]) << 5), // ldr q1, [a]
@@ -830,9 +885,7 @@ fn encode(
         }
         Kind::PackedBitSelectF32x4 => {
             check_alt(physical, alternative, Fam::PackedBitSelectF32x4)?;
-            let r: [u8; 4] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<4>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [mask]
                 0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [when_true]
@@ -861,9 +914,7 @@ fn encode(
                 alternative,
                 Fam::PackedPackI32x4PairToI16x8Saturating,
             )?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [r0]
                 0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [r1]
@@ -883,9 +934,7 @@ fn encode(
         }
         Kind::PackedConcatU8x8 => {
             check_alt(physical, alternative, Fam::PackedConcatU8x8)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 0xfd40_0000 | (u32::from(r[0]) << 5), // ldr d0, [r0]
                 0xfd40_0001 | (u32::from(r[1]) << 5), // ldr d1, [r1]
@@ -924,9 +973,7 @@ fn encode(
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, fam)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 load_base | (u32::from(r[0]) << 5),
                 (load_base | 1) | (u32::from(r[1]) << 5),
@@ -954,9 +1001,7 @@ fn encode(
                     Fam::PackedWidenLowI16x8ToI32x4
                 },
             )?;
-            let r: [u8; 2] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<2>(physical, operands)?;
             let op = if is_high { 0x4f10_a400 } else { 0x0f10_a400 };
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [r0]
@@ -1015,9 +1060,7 @@ fn encode(
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, fam)?;
-            let r: [u8; 2] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<2>(physical, operands)?;
             let words = [
                 load_op | (u32::from(r[0]) << 5),
                 store_op | (u32::from(r[1]) << 5),
@@ -1041,9 +1084,7 @@ fn encode(
                 alternative,
                 Fam::PackedNarrowPairI16x8ToU8x16Saturating,
             )?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [r0]
                 0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [r1]
@@ -1063,9 +1104,7 @@ fn encode(
         }
         Kind::PackedWidenDupU8x4ToI16x8 => {
             check_alt(physical, alternative, Fam::PackedWidenDupU8x4ToI16x8)?;
-            let r: [u8; 2] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<2>(physical, operands)?;
             let words = [
                 0xbd40_0000 | (u32::from(r[0]) << 5), // ldr s0, [r0]
                 0x0e00_3800,                          // zip1.8b v0, v0, v0
@@ -1094,9 +1133,7 @@ fn encode(
                 alternative,
                 Fam::PackedRoundingShiftRightArithmeticI32x4,
             )?;
-            let r: [u8; 2] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<2>(physical, operands)?;
             let op = if count == 0 {
                 0x4ea0_1c00 // mov.16b v0, v0
             } else {
@@ -1122,9 +1159,7 @@ fn encode(
         }
         Kind::PackedUdotU8x16ToU32x4 => {
             check_alt(physical, alternative, Fam::PackedUdotU8x16ToU32x4)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [r0]
                 0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [r1]
@@ -1155,9 +1190,7 @@ fn encode(
             {
                 return Err(Error::EncodedFormMismatch);
             }
-            let r: [u8; 4] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<4>(physical, operands)?;
             let mem = MemEff::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
                 b_pointer_operand: 1,
@@ -1220,9 +1253,7 @@ fn encode(
         }
         Kind::PackedClmulStepU64x2 => {
             check_alt(physical, alternative, Fam::PackedClmulStepU64x2)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [r0]
                 0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [r1]
@@ -1244,16 +1275,14 @@ fn encode(
         Kind::PackedShuffleI16x8 { lanes } => {
             let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
             check_alt(physical, alternative, Fam::PackedShuffleI16x8)?;
-            let r: [u8; 3] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
-            let mut words = Vec::with_capacity(5);
+            let r = resolve_exact_gprs::<3>(physical, operands)?;
+            let mut words = enc::WordBuf::<8>::new();
             words.push(0x3dc0_0000 | (u32::from(r[0]) << 5)); // ldr q0, [r0]
             words.push(0x3dc0_0001 | (u32::from(r[1]) << 5)); // ldr q1, [r1]
             append_fast_shuffle(&mut words, pattern, 0, 0, 1);
             words.push(0x3d80_0000 | (u32::from(r[2]) << 5)); // str q0, [r2]
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
@@ -1267,13 +1296,11 @@ fn encode(
                 return Err(Error::EncodedFormMismatch);
             }
             check_alt(physical, alternative, Fam::PackedShuffleGeneralI16x8)?;
-            let r: [u8; 4] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
+            let r = resolve_exact_gprs::<4>(physical, operands)?;
             if r[..3].contains(&r[3]) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut words = Vec::with_capacity(11);
+            let mut words = enc::WordBuf::<12>::new();
             words.push(0x3dc0_0000 | (u32::from(r[0]) << 5)); // ldr q0, [r0]
             words.push(0x3dc0_0001 | (u32::from(r[1]) << 5)); // ldr q1, [r1]
             for (dst_lane, &src_lane) in lanes.iter().enumerate() {
@@ -1284,8 +1311,8 @@ fn encode(
                 words.push(0x6e02_0402 | (dst_idx << 18) | (src_idx << 12) | (src_vec << 5));
             }
             words.push(0x3d80_0002 | (u32::from(r[2]) << 5)); // str q2, [r2]
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1, 2],
                 vec![3],
@@ -1482,48 +1509,46 @@ fn encode(
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
-            let r: [u8; 2] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::OperandCountMismatch)?;
-            let mut words = Vec::with_capacity(3);
+            let r = resolve_exact_gprs::<2>(physical, operands)?;
+            let mut words = enc::WordBuf::<4>::new();
             match kind {
-                Kind::PackedAbsI16x8 => words.extend([
+                Kind::PackedAbsI16x8 => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x4e60_b800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedAbsI8x16 => words.extend([
+                Kind::PackedAbsI8x16 => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x4e20_b800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedAbsI32x4 => words.extend([
+                Kind::PackedAbsI32x4 => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x4ea0_b800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedSqrtF32x4 => words.extend([
+                Kind::PackedSqrtF32x4 => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x6ea1_f800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedNegF32x4 => words.extend([
+                Kind::PackedNegF32x4 => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x6ea0_f800, // fneg v0.4s, v0.4s
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedSqrtF64x2 => words.extend([
+                Kind::PackedSqrtF64x2 => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x6ee1_f800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedConvertI32x4ToF32x4 => words.extend([
+                Kind::PackedConvertI32x4ToF32x4 => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     // scvtf v0.4s, v0.4s
                     0x4e21_d800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedConvertF32x4ToI32x4Saturating => words.extend([
+                Kind::PackedConvertF32x4ToI32x4Saturating => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     // fcvtzs v0.4s, v0.4s
                     0x4ea1_b800,
@@ -1538,7 +1563,7 @@ fn encode(
                     } else {
                         0x4f10_0400 | (u32::from(16 - count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
@@ -1553,7 +1578,7 @@ fn encode(
                     } else {
                         0x4f20_0400 | (u32::from(32 - count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
@@ -1569,7 +1594,7 @@ fn encode(
                         // shl v0.4s, v0.4s, #count
                         0x4f20_5400 | (u32::from(count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
@@ -1585,7 +1610,7 @@ fn encode(
                         // shl v0.8h, v0.8h, #count
                         0x4f10_5400 | (u32::from(count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
@@ -1601,7 +1626,7 @@ fn encode(
                         // ushr v0.8h, v0.8h, #count
                         0x6f10_0400 | (u32::from(16 - count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
@@ -1617,7 +1642,7 @@ fn encode(
                         // shl v0.2d, v0.2d, #count
                         0x4f40_5400 | (u32::from(count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
@@ -1633,7 +1658,7 @@ fn encode(
                         // ushr v0.2d, v0.2d, #count
                         0x6f40_0400 | (u32::from(64 - count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
@@ -1649,50 +1674,50 @@ fn encode(
                         // ushr v0.4s, v0.4s, #count
                         0x6f20_0400 | (u32::from(32 - count) << 16)
                     };
-                    words.extend([
+                    words.extend_slice(&[
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
                         shift_op,
                         0x3d80_0000 | (u32::from(r[1]) << 5),
                     ]);
                 }
-                Kind::PackedWidenI16x4ToI32x4 => words.extend([
+                Kind::PackedWidenI16x4ToI32x4 => words.extend_slice(&[
                     0xfd40_0000 | (u32::from(r[0]) << 5),
                     0x0f10_a400,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedNarrowI32x4ToI16x4Saturating => words.extend([
+                Kind::PackedNarrowI32x4ToI16x4Saturating => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x0e61_4800,
                     0xfd00_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedWidenU8x8ToI16x8 => words.extend([
+                Kind::PackedWidenU8x8ToI16x8 => words.extend_slice(&[
                     0xfd40_0000 | (u32::from(r[0]) << 5),
                     0x2f08_a400,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedNarrowI16x8ToU8x8Saturating => words.extend([
+                Kind::PackedNarrowI16x8ToU8x8Saturating => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x2e21_2800,
                     0xfd00_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedLoadI16x4ZeroExtend => words.extend([
+                Kind::PackedLoadI16x4ZeroExtend => words.extend_slice(&[
                     0xfd40_0000 | (u32::from(r[0]) << 5),
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedWidenU8x4ToI16x8 => words.extend([
+                Kind::PackedWidenU8x4ToI16x8 => words.extend_slice(&[
                     0xbd40_0000 | (u32::from(r[0]) << 5),
                     0x2f08_a400,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
-                Kind::PackedNarrowI16x8ToU8x4Saturating => words.extend([
+                Kind::PackedNarrowI16x8ToU8x4Saturating => words.extend_slice(&[
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x2e21_2800,
                     0xbd00_0000 | (u32::from(r[1]) << 5),
                 ]),
                 _ => unreachable!(),
             }
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1],
                 Vec::new(),
@@ -1750,12 +1775,12 @@ fn encode(
                 resolve_gpr(physical, src_id)?,
                 resolve_gpr(physical, dst_id)?,
             ];
-            let mut words = Vec::with_capacity(6);
+            let mut words = enc::WordBuf::<8>::new();
             words.push(0x3dc0_0000 | (u32::from(r[0]) << 5)); // ldr q0, [x(r0)]
             append_shuffle_u32x4(&mut words, 1, 0, control);
             words.push(0x3d80_0001 | (u32::from(r[1]) << 5)); // str q1, [x(r1)]
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1],
                 Vec::new(),
@@ -1771,7 +1796,7 @@ fn encode(
     }
 }
 
-fn append_shuffle_u32x4(words: &mut Vec<u32>, d: u8, s: u8, control: u8) {
+fn append_shuffle_u32x4<const N: usize>(words: &mut enc::WordBuf<N>, d: u8, s: u8, control: u8) {
     let lanes = [
         control & 3,
         (control >> 2) & 3,

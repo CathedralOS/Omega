@@ -1,8 +1,8 @@
 use super::{
     Encoded, Error, Fam, Fast, Kind, MachineAlternativeKey, MemEff, RegisterViewId, Trap,
     ValidatedPhysicalRegisterModel, append_fast_shuffle, append_shuffle_u32x4, check_alt, enc,
-    encode_vector_mem_word, make_encoded, neon_rr, neon_rrr, resolve_float64, resolve_gpr,
-    resolve_registers, resolve_vec,
+    encode_vector_mem_word, make_encoded, make_encoded_bytes, neon_rr, neon_rrr,
+    resolve_exact_gprs, resolve_float64, resolve_gpr, resolve_vec,
 };
 
 pub(super) fn encode(
@@ -432,13 +432,10 @@ pub(super) fn encode(
             let d = resolve_vec(physical, dst_id)?;
             // `dN` is the low 64 bits of `qN`; same register number elides to 0 bytes,
             // otherwise `fmov d(d), d(s)` copies within the FP register bank.
-            let words: Vec<u32> = if d == s {
-                Vec::new()
-            } else {
-                vec![0x1e60_4000 | ((s as u32) << 5) | (d as u32)]
-            };
+            let word = 0x1e60_4000 | ((s as u32) << 5) | (d as u32);
+            let words: &[u32] = if d == s { &[] } else { &[word] };
             Ok(make_encoded(
-                &words,
+                words,
                 operands,
                 vec![0],
                 vec![1],
@@ -454,13 +451,10 @@ pub(super) fn encode(
             };
             let s = resolve_vec(physical, src_id)?;
             let d = resolve_float64(physical, dst_id)?;
-            let words: Vec<u32> = if d == s {
-                Vec::new()
-            } else {
-                vec![0x1e60_4000 | ((s as u32) << 5) | (d as u32)]
-            };
+            let word = 0x1e60_4000 | ((s as u32) << 5) | (d as u32);
+            let words: &[u32] = if d == s { &[] } else { &[word] };
             Ok(make_encoded(
-                &words,
+                words,
                 operands,
                 vec![0],
                 vec![1],
@@ -476,13 +470,10 @@ pub(super) fn encode(
             };
             let s = resolve_float64(physical, src_id)?;
             let d = resolve_float64(physical, dst_id)?;
-            let words: Vec<u32> = if d == s {
-                Vec::new()
-            } else {
-                vec![0x1e60_4000 | ((s as u32) << 5) | (d as u32)]
-            };
+            let word = 0x1e60_4000 | ((s as u32) << 5) | (d as u32);
+            let words: &[u32] = if d == s { &[] } else { &[word] };
             Ok(make_encoded(
-                &words,
+                words,
                 operands,
                 vec![0],
                 vec![1],
@@ -835,7 +826,7 @@ pub(super) fn encode(
             let t1 = resolve_vec(physical, t1_id)?;
             let idx = resolve_vec(physical, idx_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let mut words = Vec::with_capacity(5);
+            let mut words = enc::WordBuf::<8>::new();
             if t1 == (t0 + 1) % 32 {
                 words.push(neon_rrr(0x4e00_2000, d, t0, idx));
             } else {
@@ -872,8 +863,8 @@ pub(super) fn encode(
                 }
                 words.push(neon_rrr(0x4e00_2000, d, 29, cur[2]));
             }
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1, 2],
                 vec![3],
@@ -907,22 +898,19 @@ pub(super) fn encode(
             let b = resolve_vec(physical, b_id)?;
             let c = resolve_vec(physical, c_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let words: Vec<u32> = if d == c {
-                vec![neon_rrr(acc_op, d, a, b)]
+            let mut words = enc::WordBuf::<3>::new();
+            if d == c {
+                words.push(neon_rrr(acc_op, d, a, b));
             } else if d != a && d != b {
-                vec![
-                    neon_rrr(0x4ea0_1c00, d, c, c), // orr vd.16b, vc.16b, vc.16b
-                    neon_rrr(acc_op, d, a, b),
-                ]
+                words.push(neon_rrr(0x4ea0_1c00, d, c, c)); // orr vd.16b, vc.16b, vc.16b
+                words.push(neon_rrr(acc_op, d, a, b));
             } else {
-                vec![
-                    neon_rrr(0x4ea0_1c00, 31, c, c), // mov.16b v31, vc
-                    neon_rrr(acc_op, 31, a, b),
-                    neon_rrr(0x4ea0_1c00, d, 31, 31), // mov.16b vd, v31
-                ]
-            };
-            Ok(make_encoded(
-                &words,
+                words.push(neon_rrr(0x4ea0_1c00, 31, c, c)); // mov.16b v31, vc
+                words.push(neon_rrr(acc_op, 31, a, b));
+                words.push(neon_rrr(0x4ea0_1c00, d, 31, 31)); // mov.16b vd, v31
+            }
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1, 2],
                 vec![3],
@@ -958,22 +946,19 @@ pub(super) fn encode(
                 } else {
                     0x6e80_9400_u32
                 };
-                let words: Vec<u32> = if d == c {
-                    vec![neon_rrr(acc_op, d, a, b)]
+                let mut words = enc::WordBuf::<3>::new();
+                if d == c {
+                    words.push(neon_rrr(acc_op, d, a, b));
                 } else if d != a && d != b {
-                    vec![
-                        neon_rrr(0x4ea0_1c00, d, c, c), // mov.16b vd, vc
-                        neon_rrr(acc_op, d, a, b),
-                    ]
+                    words.push(neon_rrr(0x4ea0_1c00, d, c, c)); // mov.16b vd, vc
+                    words.push(neon_rrr(acc_op, d, a, b));
                 } else {
-                    vec![
-                        neon_rrr(0x4ea0_1c00, 31, c, c), // mov.16b v31, vc
-                        neon_rrr(acc_op, 31, a, b),
-                        neon_rrr(0x4ea0_1c00, d, 31, 31), // mov.16b vd, v31
-                    ]
-                };
-                Ok(make_encoded(
-                    &words,
+                    words.push(neon_rrr(0x4ea0_1c00, 31, c, c)); // mov.16b v31, vc
+                    words.push(neon_rrr(acc_op, 31, a, b));
+                    words.push(neon_rrr(0x4ea0_1c00, d, 31, 31)); // mov.16b vd, v31
+                }
+                Ok(make_encoded_bytes(
+                    words.into_bytes(),
                     operands,
                     vec![0, 1, 2],
                     vec![3],
@@ -1024,7 +1009,7 @@ pub(super) fn encode(
             let t = resolve_vec(physical, t_id)?;
             let f = resolve_vec(physical, f_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let mut words = Vec::with_capacity(2);
+            let mut words = enc::WordBuf::<2>::new();
             if d == m {
                 // bsl vd.16b, vt.16b, vf.16b: (vd & vt) | (~vd & vf)
                 words.push(neon_rrr(0x6e60_1c00, d, t, f));
@@ -1038,8 +1023,8 @@ pub(super) fn encode(
                 words.push(neon_rrr(0x4ea0_1c00, d, m, m)); // mov vd.16b, vm.16b
                 words.push(neon_rrr(0x6e60_1c00, d, t, f)); // bsl vd.16b, vt.16b, vf.16b
             }
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1, 2],
                 vec![3],
@@ -1065,19 +1050,19 @@ pub(super) fn encode(
             let d = resolve_vec(physical, dst_id)?;
             let imm = u32::from(32 - count) << 16;
             let lo = 0x0f00_9c00 | imm | (u32::from(l) << 5) | u32::from(d);
-            let words: Vec<u32> = if d != r {
+            let mut words = enc::WordBuf::<3>::new();
+            if d != r {
                 let hi = 0x4f00_9c00 | imm | (u32::from(r) << 5) | u32::from(d);
-                vec![lo, hi]
+                words.push(lo);
+                words.push(hi);
             } else {
                 let hi = 0x4f00_9c00 | imm | (31u32 << 5) | u32::from(d);
-                vec![
-                    neon_rrr(0x4ea0_1c00, 31, r, r), // mov.16b v31, vr
-                    lo,                              // sqrshrn.4h vd, vl, #count
-                    hi,                              // sqrshrn2.8h vd, v31, #count
-                ]
-            };
-            Ok(make_encoded(
-                &words,
+                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
+                words.push(lo); // sqrshrn.4h vd, vl, #count
+                words.push(hi); // sqrshrn2.8h vd, v31, #count
+            }
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
@@ -1103,19 +1088,19 @@ pub(super) fn encode(
             let d = resolve_vec(physical, dst_id)?;
             let imm = u32::from(16 - count) << 16;
             let lo = 0x2f00_8400 | imm | (u32::from(l) << 5) | u32::from(d);
-            let words: Vec<u32> = if d != r {
+            let mut words = enc::WordBuf::<3>::new();
+            if d != r {
                 let hi = 0x6f00_8400 | imm | (u32::from(r) << 5) | u32::from(d);
-                vec![lo, hi]
+                words.push(lo);
+                words.push(hi);
             } else {
                 let hi = 0x6f00_8400 | imm | (31u32 << 5) | u32::from(d);
-                vec![
-                    neon_rrr(0x4ea0_1c00, 31, r, r), // mov.16b v31, vr
-                    lo,                              // sqshrun.8b vd, vl, #count
-                    hi,                              // sqshrun2.16b vd, v31, #count
-                ]
-            };
-            Ok(make_encoded(
-                &words,
+                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
+                words.push(lo); // sqshrun.8b vd, vl, #count
+                words.push(hi); // sqshrun2.16b vd, v31, #count
+            }
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
@@ -1147,9 +1132,7 @@ pub(super) fn encode(
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, fam)?;
-            let &[left, right, dst] = resolve_registers(physical, operands)?.as_slice() else {
-                return Err(Error::OperandCountMismatch);
-            };
+            let [left, right, dst] = resolve_exact_gprs::<3>(physical, operands)?;
             let words = [
                 0x3dc0_0000 | (u32::from(left) << 5),
                 0x3dc0_0001 | (u32::from(right) << 5),
@@ -1239,17 +1222,17 @@ pub(super) fn encode(
             let l = resolve_vec(physical, left_id)?;
             let r = resolve_vec(physical, right_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let words: Vec<u32> = if d != r {
-                vec![neon_rr(0x0e61_4800, d, l), neon_rr(0x4e61_4800, d, r)]
+            let mut words = enc::WordBuf::<3>::new();
+            if d != r {
+                words.push(neon_rr(0x0e61_4800, d, l));
+                words.push(neon_rr(0x4e61_4800, d, r));
             } else {
-                vec![
-                    neon_rrr(0x4ea0_1c00, 31, r, r), // mov.16b v31, vr
-                    neon_rr(0x0e61_4800, d, l),      // sqxtn.4h vd, vl
-                    neon_rr(0x4e61_4800, d, 31),     // sqxtn2.8h vd, v31
-                ]
-            };
-            Ok(make_encoded(
-                &words,
+                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
+                words.push(neon_rr(0x0e61_4800, d, l)); // sqxtn.4h vd, vl
+                words.push(neon_rr(0x4e61_4800, d, 31)); // sqxtn2.8h vd, v31
+            }
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
@@ -1267,7 +1250,7 @@ pub(super) fn encode(
             let t = resolve_vec(physical, if_true_id)?;
             let f = resolve_vec(physical, if_false_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let mut words = Vec::with_capacity(2);
+            let mut words = enc::WordBuf::<2>::new();
             if d == m {
                 words.push(neon_rrr(0x6e60_1c00, d, t, f)); // bsl.16b vd, vt, vf
             } else if d == t {
@@ -1278,8 +1261,8 @@ pub(super) fn encode(
                 words.push(neon_rrr(0x4ea0_1c00, d, m, m)); // mov.16b vd, vm
                 words.push(neon_rrr(0x6e60_1c00, d, t, f)); // bsl.16b vd, vt, vf
             }
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1, 2],
                 vec![3],
@@ -1373,10 +1356,10 @@ pub(super) fn encode(
             let l = resolve_vec(physical, lhs_id)?;
             let r = resolve_vec(physical, rhs_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let mut words = Vec::with_capacity(2);
+            let mut words = enc::WordBuf::<4>::new();
             append_fast_shuffle(&mut words, pattern, d, l, r);
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
@@ -1397,17 +1380,17 @@ pub(super) fn encode(
             let l = resolve_vec(physical, lhs_id)?;
             let r = resolve_vec(physical, rhs_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let words: Vec<u32> = if d != r {
-                vec![neon_rr(0x2e21_2800, d, l), neon_rr(0x6e21_2800, d, r)]
+            let mut words = enc::WordBuf::<3>::new();
+            if d != r {
+                words.push(neon_rr(0x2e21_2800, d, l));
+                words.push(neon_rr(0x6e21_2800, d, r));
             } else {
-                vec![
-                    neon_rrr(0x4ea0_1c00, 31, r, r), // mov.16b v31, vr
-                    neon_rr(0x2e21_2800, d, l),      // sqxtun.8b vd, vl
-                    neon_rr(0x6e21_2800, d, 31),     // sqxtun2.16b vd, v31
-                ]
-            };
-            Ok(make_encoded(
-                &words,
+                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
+                words.push(neon_rr(0x2e21_2800, d, l)); // sqxtun.8b vd, vl
+                words.push(neon_rr(0x6e21_2800, d, 31)); // sqxtun2.16b vd, v31
+            }
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
@@ -1462,10 +1445,10 @@ pub(super) fn encode(
             if d == s {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut words = Vec::with_capacity(4);
+            let mut words = enc::WordBuf::<4>::new();
             append_shuffle_u32x4(&mut words, d, s, control);
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0],
                 vec![1],
@@ -1818,22 +1801,26 @@ pub(super) fn encode(
             };
             let s = resolve_vec(physical, src_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let words: Vec<u32> = match op {
+            let mut words = enc::WordBuf::<2>::new();
+            match op {
                 // faddp vd.4s, vs.4s, vs.4s; faddp sd, vd.2s
-                R::SumF32x4 => vec![neon_rrr(0x6e20_d400, d, s, s), neon_rr(0x7e30_d800, d, d)],
+                R::SumF32x4 => {
+                    words.push(neon_rrr(0x6e20_d400, d, s, s));
+                    words.push(neon_rr(0x7e30_d800, d, d));
+                }
                 // fminnmv sd, vs.4s
-                R::MinF32x4 => vec![neon_rr(0x6eb0_c800, d, s)],
+                R::MinF32x4 => words.push(neon_rr(0x6eb0_c800, d, s)),
                 // fmaxnmv sd, vs.4s
-                R::MaxF32x4 => vec![neon_rr(0x6e30_c800, d, s)],
+                R::MaxF32x4 => words.push(neon_rr(0x6e30_c800, d, s)),
                 // faddp dd, vs.2d
-                R::SumF64x2 => vec![neon_rr(0x7e70_d800, d, s)],
+                R::SumF64x2 => words.push(neon_rr(0x7e70_d800, d, s)),
                 // fminnmp dd, vs.2d
-                R::MinF64x2 => vec![neon_rr(0x7ef0_c800, d, s)],
+                R::MinF64x2 => words.push(neon_rr(0x7ef0_c800, d, s)),
                 // fmaxnmp dd, vs.2d
-                R::MaxF64x2 => vec![neon_rr(0x7e70_c800, d, s)],
-            };
-            Ok(make_encoded(
-                &words,
+                R::MaxF64x2 => words.push(neon_rr(0x7e70_c800, d, s)),
+            }
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0],
                 vec![1],
@@ -1849,13 +1836,10 @@ pub(super) fn encode(
             };
             let s = resolve_vec(physical, src_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let words: Vec<u32> = if d == s {
-                Vec::new()
-            } else {
-                vec![neon_rrr(0x4ea0_1c00, d, s, s)]
-            };
+            let word = neon_rrr(0x4ea0_1c00, d, s, s);
+            let words: &[u32] = if d == s { &[] } else { &[word] };
             Ok(make_encoded(
-                &words,
+                words,
                 operands,
                 vec![0],
                 vec![1],
@@ -1903,18 +1887,16 @@ pub(super) fn encode(
             if dst == in0 || dst == in1 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut words = Vec::with_capacity(8);
+            let mut words = [0u32; 8];
             for (dst_lane, &src_lane) in lanes.iter().enumerate() {
                 let src_reg = u32::from(if src_lane >= 8 { in1 } else { in0 });
                 let src_idx = u32::from(src_lane & 7);
                 let dst_idx = dst_lane as u32;
-                words.push(
-                    0x6e02_0400
-                        | (dst_idx << 18)
-                        | (src_idx << 12)
-                        | (src_reg << 5)
-                        | u32::from(dst),
-                );
+                words[dst_lane] = 0x6e02_0400
+                    | (dst_idx << 18)
+                    | (src_idx << 12)
+                    | (src_reg << 5)
+                    | u32::from(dst);
             }
             Ok(make_encoded(
                 &words,
@@ -1950,19 +1932,20 @@ pub(super) fn encode(
                 return Err(Error::OperandCountMismatch);
             }
             let base = resolve_gpr(physical, operands[0])?;
-            let mut outs = Vec::with_capacity(count);
-            for &op_id in &operands[1..] {
+            let mut outs_buf = [0u8; 4];
+            for (i, &op_id) in operands[1..].iter().enumerate() {
                 let r = resolve_vec(physical, op_id)?;
-                if r >= 28 || outs.contains(&r) {
+                if r >= 28 || outs_buf[..i].contains(&r) {
                     return Err(Error::EncodedFormMismatch);
                 }
-                outs.push(r);
+                outs_buf[i] = r;
             }
+            let outs = &outs_buf[..count];
             let consecutive = outs
                 .iter()
                 .enumerate()
                 .all(|(i, &r)| r == (outs[0] + i as u8) % 32);
-            let mut words = Vec::with_capacity(1 + count);
+            let mut words = enc::WordBuf::<8>::new();
             if consecutive {
                 words.push(op | (u32::from(base) << 5) | u32::from(outs[0]));
             } else {
@@ -1972,8 +1955,8 @@ pub(super) fn encode(
                     words.push(neon_rrr(0x4ea0_1c00, out, s, s));
                 }
             }
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 vec![0],
                 (1..=count as u16).collect(),
@@ -2002,15 +1985,16 @@ pub(super) fn encode(
                 return Err(Error::OperandCountMismatch);
             }
             let base = resolve_gpr(physical, operands[0])?;
-            let mut cur = Vec::with_capacity(count);
-            for &op_id in &operands[1..] {
-                cur.push(resolve_vec(physical, op_id)?);
+            let mut cur_buf = [0u8; 4];
+            for (i, &op_id) in operands[1..].iter().enumerate() {
+                cur_buf[i] = resolve_vec(physical, op_id)?;
             }
+            let cur = &mut cur_buf[..count];
             let consecutive = cur
                 .iter()
                 .enumerate()
                 .all(|(i, &r)| r == (cur[0] + i as u8) % 32);
-            let mut words = Vec::with_capacity(2 + count);
+            let mut words = enc::WordBuf::<12>::new();
             if consecutive {
                 words.push(op | (u32::from(base) << 5) | u32::from(cur[0]));
             } else {
@@ -2029,7 +2013,7 @@ pub(super) fn encode(
                         .ok_or(Error::EncodedFormMismatch)?;
                     let old = cur[cycle_idx];
                     words.push(neon_rrr(0x4ea0_1c00, free, old, old));
-                    for slot in &mut cur {
+                    for slot in cur.iter_mut() {
                         if *slot == old {
                             *slot = free;
                         }
@@ -2046,8 +2030,8 @@ pub(super) fn encode(
                 }
                 words.push(op | (u32::from(base) << 5) | 28);
             }
-            Ok(make_encoded(
-                &words,
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
                 operands,
                 (0..=count as u16).collect(),
                 Vec::new(),
