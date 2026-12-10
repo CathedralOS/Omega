@@ -2051,149 +2051,149 @@ impl<'a> Printer<'a> {
     }
 
     fn find_top_level(&self, start: usize, end: usize, target: PunctuationKind) -> Option<usize> {
-        let mut i = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
-        while i < end {
-            let kind = self.tokens[i].kind;
-            if paren == 0 && bracket == 0 && brace == 0 {
-                if kind == TokenKind::Punctuation(target) {
-                    return Some(i);
+        let mut token_index = start;
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        while token_index < end {
+            let token_kind = self.tokens[token_index].kind;
+            if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
+                if token_kind == TokenKind::Punctuation(target) {
+                    return Some(token_index);
                 }
                 if matches!(
-                    kind,
+                    token_kind,
                     TokenKind::Punctuation(
                         PunctuationKind::LeftParen
                             | PunctuationKind::LeftBracket
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let m = self.delim_match[i];
-                    if m != 0 {
-                        let close = (m - 1) as usize;
-                        if close < end {
-                            i = close + 1;
+                    let encoded_closing_index = self.delim_match[token_index];
+                    if encoded_closing_index != 0 {
+                        let closing_index = (encoded_closing_index - 1) as usize;
+                        if closing_index < end {
+                            token_index = closing_index + 1;
                             continue;
                         }
                     }
                 }
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                    brace = brace.saturating_sub(1)
+                    brace_depth = brace_depth.saturating_sub(1)
                 }
                 _ => {}
             }
-            i += 1;
+            token_index += 1;
         }
         None
     }
 
     fn has_top_level_ident(&self, start: usize, end: usize, name: &str) -> bool {
-        let mut i = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
-        while i < end {
-            let tok = &self.tokens[i];
-            if paren == 0 && bracket == 0 && brace == 0 {
-                if tok.kind == TokenKind::Identifier && tok.text == name {
+        let mut token_index = start;
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        while token_index < end {
+            let token = &self.tokens[token_index];
+            if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
+                if token.kind == TokenKind::Identifier && token.text == name {
                     return true;
                 }
                 if matches!(
-                    tok.kind,
+                    token.kind,
                     TokenKind::Punctuation(
                         PunctuationKind::LeftParen
                             | PunctuationKind::LeftBracket
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let m = self.delim_match[i];
-                    if m != 0 {
-                        let close = (m - 1) as usize;
-                        if close < end {
-                            i = close + 1;
+                    let encoded_closing_index = self.delim_match[token_index];
+                    if encoded_closing_index != 0 {
+                        let closing_index = (encoded_closing_index - 1) as usize;
+                        if closing_index < end {
+                            token_index = closing_index + 1;
                             continue;
                         }
                     }
                 }
             }
-            match tok.kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token.kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                    brace = brace.saturating_sub(1)
+                    brace_depth = brace_depth.saturating_sub(1)
                 }
                 _ => {}
             }
-            i += 1;
+            token_index += 1;
         }
         false
     }
 
     fn find_decl_body_or_semi(&self, start: usize, end: usize) -> Option<usize> {
-        let mut i = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
-        while i < end {
-            let kind = self.tokens[i].kind;
-            if paren == 0 && bracket == 0 && brace == 0 {
+        let mut token_index = start;
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        while token_index < end {
+            let token_kind = self.tokens[token_index].kind;
+            if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
                 if matches!(
-                    kind,
+                    token_kind,
                     TokenKind::Punctuation(PunctuationKind::LeftBrace | PunctuationKind::Semicolon)
                 ) {
-                    return Some(i);
+                    return Some(token_index);
                 }
                 if matches!(
-                    kind,
+                    token_kind,
                     TokenKind::Punctuation(
                         PunctuationKind::LeftParen | PunctuationKind::LeftBracket
                     )
                 ) {
-                    let m = self.delim_match[i];
-                    if m != 0 {
-                        let close = (m - 1) as usize;
-                        if close < end {
-                            i = close + 1;
+                    let encoded_closing_index = self.delim_match[token_index];
+                    if encoded_closing_index != 0 {
+                        let closing_index = (encoded_closing_index - 1) as usize;
+                        if closing_index < end {
+                            token_index = closing_index + 1;
                             continue;
                         }
                     }
                 }
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                    brace = brace.saturating_sub(1)
+                    brace_depth = brace_depth.saturating_sub(1)
                 }
                 _ => {}
             }
-            i += 1;
+            token_index += 1;
         }
         None
     }
