@@ -1741,20 +1741,27 @@ public machine check_borrow_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
             !erased_obs && |fir|::strip_domains(prog, ir.places[pid].type_id) != |fir|::TY_ARRAY && (cs.place_init_mask[pid] & mask) != mask -> |cint|::reject(cs, miss_err, idx, ins.src_tok),
             need_excl && ir.places[pid].mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             |cown|::has_loan_conflict(cs, pid, mask, need_excl) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            true -> record_loan(dst, pid, access, mask, idx, ins.src_tok, cs)
+            true -> record_loan(ir, dst, pid, access, mask, idx, ins.src_tok, cs)
         }
     }
-    machine record_loan(dst: u64, pid: u64, access: u8, mask: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine record_loan(ir: @|fir|::FlatIR, dst: u64, pid: u64, access: u8, mask: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         let lid: u8 = |cown|::alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
+        let sl: u64 = |cint|::place_slot(ir, pid);
+        let is_multi: bool = ir.places[pid].field_count > 1 || ir.places[pid].type_id == |fir|::TY_ARRAY;
+        let bk: u16 = match access == (|fir|::ACCESS_SHARED as u8) {
+            true -> match is_multi { true -> cs.place_agg_key[pid], _ -> match sl < |fir|::MAX_PLACES { true -> cs.place_key[sl], _ -> 0 } },
+            _ -> 0
+        };
         transition lid > 0 {
-            true -> finish_b(dst, lid, cs),
+            true -> finish_b(dst, lid, bk, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, pos)
         }
     }
-    machine finish_b(dst: u64, lid: u8, cs: @mutable |cst|::CheckState) -> bool
+    machine finish_b(dst: u64, lid: u8, bk: u16, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
         cs.val_loan_id[dst] = lid;
+        cs.val_key[dst] = bk;
         cs.val_lo[dst] = 0;
         cs.val_hi[dst] = 0;
         cs.val_lo_neg[dst] = 0;
@@ -1797,17 +1804,24 @@ public machine check_borrow_field_inst(prog: @|pops|::ProgramArena, ir: @|fir|::
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         let lid: u8 = |cown|::alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
         let fty: u16 = |cown|::field_type_of_place(prog, ir, pid, f_idx);
+        let base: u64 = |cint|::place_slot(ir, pid);
+        let fc: u64 = ir.places[pid].field_count;
+        let fk: u16 = match access == (|fir|::ACCESS_SHARED as u8) && base > 0 && base < 128 && fc <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 && f_idx < fc && base + f_idx < 128 {
+            true -> cs.place_key[base + f_idx],
+            _ -> 0
+        };
         transition lid > 0 && lid < 32 {
-            true -> finish_fb(dst, lid, f_idx, fty, hf, cs),
+            true -> finish_fb(dst, lid, f_idx, fty, hf, fk, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, pos)
         }
     }
-    machine finish_fb(dst: u64, lid: u8, f_idx: u64, fty: u16, hf: u16, cs: @mutable |cst|::CheckState) -> bool
+    machine finish_fb(dst: u64, lid: u8, f_idx: u64, fty: u16, hf: u16, fk: u16, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, lid < 32 terminates? {
         cs.loan_high_field[lid as u64] = hf;
         cs.loan_root_fidx[lid as u64] = match f_idx < 65535 { true -> (f_idx as u16), _ -> 65535 };
         cs.loan_root_fty[lid as u64] = fty;
         cs.val_loan_id[dst] = lid;
+        cs.val_key[dst] = fk;
         cs.val_lo[dst] = 0;
         cs.val_hi[dst] = 0;
         cs.val_lo_neg[dst] = 0;
@@ -1901,12 +1915,18 @@ public machine check_reborrow_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Flat
             _ -> |cown|::field_type_of_place(prog, ir, parent_p, f_idx)
         };
         let clid: u8 = |cown|::alloc_loan(cs, child_acc, root, cmask, 0, dst, plid as u8, orig);
+        let pbase: u64 = |cint|::place_slot(ir, parent_p);
+        let pfc: u64 = ir.places[parent_p].field_count;
+        let rk: u16 = match child_acc == sh && pbase > 0 && pbase < 128 && pfc <= 16 && (ir.place_flags[parent_p] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 && !is_w && f_idx < pfc && pbase + f_idx < 128 {
+            true -> cs.place_key[pbase + f_idx],
+            _ -> 0
+        };
         transition clid > 0 && clid < 32 {
-            true -> suspend_parent(dst, plid, clid, chf, rfidx, rfty, ris_rc, p_kind, child_acc, sh, mut_k, cs),
+            true -> suspend_parent(dst, plid, clid, chf, rfidx, rfty, ris_rc, p_kind, child_acc, sh, mut_k, rk, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, pos)
         }
     }
-    machine suspend_parent(dst: u64, plid: u64, clid: u8, chf: u16, rfidx: u16, rfty: u16, ris_rc: u8, p_kind: u8, child_acc: u8, sh: u8, mut_k: u8, cs: @mutable |cst|::CheckState) -> bool
+    machine suspend_parent(dst: u64, plid: u64, clid: u8, chf: u16, rfidx: u16, rfty: u16, ris_rc: u8, p_kind: u8, child_acc: u8, sh: u8, mut_k: u8, rk: u16, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, plid < 32, clid < 32 terminates? {
         cs.loan_high_field[clid as u64] = chf;
         cs.loan_root_fidx[clid as u64] = rfidx;
@@ -1923,6 +1943,7 @@ public machine check_reborrow_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Flat
         };
         cs.loan_child_cnt[plid] = match cs.loan_child_cnt[plid] < 255 { true -> cs.loan_child_cnt[plid] + 1, _ -> 255 };
         cs.val_loan_id[dst] = clid;
+        cs.val_key[dst] = rk;
         cs.val_lo[dst] = 0;
         cs.val_hi[dst] = 0;
         cs.val_lo_neg[dst] = 0;

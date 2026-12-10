@@ -626,20 +626,15 @@ machine slice_place_fixed_len(ir: @|fir|::FlatIR, pid: u64, cs: @|cst|::CheckSta
 requires pid < |fir|::MAX_PLACES terminates? {
     let sl: u64 = |cint|::place_slot(ir, pid);
     let pv: u64 = match sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
-    transition pv > 0 && pv < 1024 {
-        true -> chk_pv(ir, pv, cs),
+    let pl_lo: u64 = match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 && cs.place_lo_neg[sl] == 0 {
+        true -> cs.place_lo[sl],
         _ -> 0
-    }
-    machine chk_pv(ir: @|fir|::FlatIR, pv: u64, cs: @|cst|::CheckState) -> u64
-    requires pv < 1024 terminates? {
-        let di: u64 = ir.vals[pv].def_inst;
-        let is_fix: bool = di > 0 && di < |fir|::MAX_INSTS
-            && (ir.insts[di].op == |fir|::OP_MAKE_SLICE || ir.insts[di].op == |fir|::OP_MAKE_SUBSLICE || ir.insts[di].op == |fir|::OP_BYTE_VIEW_EST);
-        match is_fix && cs.val_known[pv] == 1 && cs.val_lo_neg[pv] == 0 && cs.val_hi_neg[pv] == 0 && cs.val_lo[pv] == cs.val_hi[pv] {
-            true -> cs.val_lo[pv],
-            _ -> 0
-        }
-    }
+    };
+    let pv_lo: u64 = match pv > 0 && pv < 1024 && cs.val_known[pv] == 1 && cs.val_lo_neg[pv] == 0 {
+        true -> cs.val_lo[pv],
+        _ -> 0
+    };
+    match pl_lo > pv_lo { true -> pl_lo, _ -> pv_lo }
 }
 
 // Access width in slice elements: 1 for normal indexing, 4 for u32 / 8 for u64
@@ -844,6 +839,10 @@ public machine check_deref_field_write_inst(prog: @|pops|::ProgramArena, ir: @|f
             true -> inv_root(prog, ir, pid, lid, lid, f_idx, cs),
             _ -> {}
         };
+        match base > 0 && base < |fir|::MAX_PLACES && fc <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 && f_idx < fc && base + f_idx < |fir|::MAX_PLACES {
+            true -> { cs.place_key[base + f_idx] = |cown|::val_key_of(cs, vid); },
+            _ -> {}
+        };
         let target: u64 = match lid > 0 && lid < 32 && (cs.loan_root[lid] as u64) > 0 {
             true -> cs.loan_root[lid] as u64,
             _ -> pid
@@ -897,6 +896,10 @@ public machine check_deref_field_write_inst(prog: @|pops|::ProgramArena, ir: @|f
                         true -> {
                             let source: u64 = |cplc|::record_source_slot(ir, vid, idx, span);
                             _ = |cplc|::write_record_bounds(base + f_idx, source, span, 0, cs);
+                            match |fir|::strip_domains(prog, ins.type_id) == |fir|::TY_ARRAY {
+                                true -> { cs.place_key[base + f_idx] = |cown|::val_key_of(cs, vid); },
+                                _ -> {}
+                            };
                         },
                         _ -> {}
                     };
@@ -1316,11 +1319,11 @@ public machine check_case_payload_inst(prog: @|pops|::ProgramArena, ir: @|fir|::
             let i0: |fir|::Inst = ir.insts[k];
             let op: u8 = i0.op;
             let is_end: bool = op == |fir|::OP_BRANCH || op == |fir|::OP_JUMP || op == |fir|::OP_RETURN || op == |fir|::OP_UNREACHABLE;
-            let hit: bool = op == |fir|::OP_MAKE_CASE && i0.dst == pid && i0.arg0 == tag
-                && f_idx < 256 && f_idx < (i0.imm & 255) && i0.arg1 > 0 && i0.arg1 < 512 && i0.arg1 + f_idx < 512;
+            let hit: bool = op == |fir|::OP_MAKE_CASE && i0.dst == pid && i0.imm == tag
+                && f_idx < 256 && f_idx < i0.arg1 && i0.arg0 > 0 && i0.arg0 < 512 && i0.arg0 + f_idx < 512;
             let muts: bool = (op == |fir|::OP_STORE || op == |fir|::OP_FIELD_WRITE || op == |fir|::OP_MAKE_CASE) && i0.dst == pid;
             transition {
-                hit && f_idx < 256 && i0.arg1 < 512 && i0.arg1 + f_idx < 512 -> ir.call_args[i0.arg1 + f_idx],
+                hit && f_idx < 256 && i0.arg0 < 512 && i0.arg0 + f_idx < 512 -> ir.call_args[i0.arg0 + f_idx],
                 is_end || muts -> 0,
                 _ -> find_make_case_arg(ir, k, pid, tag, f_idx)
             }

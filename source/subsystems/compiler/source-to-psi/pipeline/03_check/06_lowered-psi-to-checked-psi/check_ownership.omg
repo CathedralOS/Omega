@@ -2382,7 +2382,7 @@ public machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable |cst|:
             op == |fir|::OP_DEREF_READ && pid > 0 && pid < |fir|::MAX_PLACES -> resolve_deref_read_slot(ir, vid, pid, cs),
             op == |fir|::OP_FIELD_READ && pid > 0 && pid < |fir|::MAX_PLACES && f_idx < 128 -> resolve_slot(ir, vid, pid, f_idx, cs),
             op == |fir|::OP_DEREF_FIELD_READ && pid > 0 && pid < |fir|::MAX_PLACES && f_idx < ir.places[pid].field_count && f_idx < 128 -> resolve_slot(ir, vid, pid, f_idx, cs),
-            op == |fir|::OP_SLICE_LEN && pid > 0 && pid < |fir|::MAX_PLACES -> sync_slice_len(vid, pid, cs),
+            op == |fir|::OP_SLICE_LEN && pid > 0 && pid < |fir|::MAX_PLACES -> sync_slice_len(ir, vid, pid, cs),
             (op == |fir|::OP_CAST || op == |fir|::OP_EMBED) && pid > 0 && pid < 1024 -> unwrap_cast(ir, vid, pid, cs),
             _ -> {}
         }
@@ -2400,12 +2400,41 @@ public machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable |cst|:
             _ -> {}
         };
     }
-    machine sync_slice_len(vid: u64, pid: u64, cs: @mutable |cst|::CheckState)
+    machine sync_slice_len(ir: @|fir|::FlatIR, vid: u64, pid: u64, cs: @mutable |cst|::CheckState)
     requires vid < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         let prev: u64 = cs.slice_len_val[pid];
-        transition prev > 0 && prev < 1024 {
+        match prev > 0 && prev < 1024 {
             true -> chk_sl(vid, prev, cs),
             _ -> { |cint|::tb_log_place(cs, pid); cs.slice_len_val[pid] = vid; }
+        };
+        resolve_slot(ir, vid, pid, 0, cs);
+        let sl: u64 = |cint|::place_slot(ir, pid);
+        let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
+        transition pv > 0 && pv < 1024 && ir.vals[pv].type_id == |fir|::TY_SLICE {
+            true -> prop_slice_val_len(ir, vid, pv, cs),
+            _ -> {}
+        }
+    }
+    machine prop_slice_val_len(ir: @|fir|::FlatIR, vid: u64, pv: u64, cs: @mutable |cst|::CheckState)
+    requires vid < |fir|::MAX_VALS, pv < 1024 terminates? {
+        tighten_val_pair(ir, vid, pv, cs);
+        sync_holding_slots(ir, pv, 1, |cint|::ir_max_p(ir), cs);
+        let pdi: u64 = ir.vals[pv].def_inst;
+        transition pdi > 0 && pdi < |fir|::MAX_INSTS {
+            true -> prop_slice_src(ir, pv, pdi, cs),
+            _ -> {}
+        }
+    }
+    machine prop_slice_src(ir: @|fir|::FlatIR, pv: u64, pdi: u64, cs: @mutable |cst|::CheckState)
+    requires pv < 1024, pdi < |fir|::MAX_INSTS terminates? {
+        let op: u8 = ir.insts[pdi].op;
+        let sp: u64 = ir.insts[pdi].arg0;
+        let sf: u64 = ir.insts[pdi].arg1;
+        transition {
+            (op == |fir|::OP_READ || op == |fir|::OP_MOVE) && sp > 0 && sp < |fir|::MAX_PLACES -> resolve_slot(ir, pv, sp, 0, cs),
+            op == |fir|::OP_FIELD_READ && sp > 0 && sp < |fir|::MAX_PLACES && sf < 128 -> resolve_slot(ir, pv, sp, sf, cs),
+            op == |fir|::OP_DEREF_FIELD_READ && sp > 0 && sp < |fir|::MAX_PLACES && sf < ir.places[sp].field_count && sf < 128 -> resolve_slot(ir, pv, sp, sf, cs),
+            _ -> {}
         }
     }
     machine chk_sl(vid: u64, prev: u64, cs: @mutable |cst|::CheckState)
