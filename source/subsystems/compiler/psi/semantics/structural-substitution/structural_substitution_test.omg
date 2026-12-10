@@ -1,0 +1,169 @@
+// Tests for `structural_claims.omg` and `substitution.omg`.
+
+use structural_claims.omg as sclaims;
+use substitution.omg as subst;
+
+public trait PsiSemanticsStructuralSubstitutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine claim_path_overlap_and_unique_ids_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Segs:
+    // 0..2: [Field(1), Field(2)]
+    // 2..3: [Field(1)]
+    // 3..5: [Field(1), Field(3)]
+    let segs: [|sclaims|::ClaimPathSeg; 5] = [
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 1u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 2u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 1u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 1u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 3u32 }
+    ];
+    let p_1_2: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 0u64, len: 2u64 };
+    let p_1: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 2u64, len: 1u64 };
+    let p_1_3: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 3u64, len: 2u64 };
+
+    assert_true(|sclaims|::paths_may_overlap(@segs[..], p_1_2, p_1));
+    assert_true(|sclaims|::paths_may_overlap(@segs[..], p_1, p_1_2));
+    assert_true(!|sclaims|::paths_may_overlap(@segs[..], p_1_2, p_1_3));
+
+    let disjoint: [|sclaims|::PathSlice; 2] = [p_1_2, p_1_3];
+    let overlapping: [|sclaims|::PathSlice; 2] = [p_1_2, p_1];
+    assert_true(!|sclaims|::catalogue_has_overlap(@disjoint[..], @segs[..]));
+    assert_true(|sclaims|::catalogue_has_overlap(@overlapping[..], @segs[..]));
+
+    let inc: [u32; 3] = [1u32, 4u32, 9u32];
+    let dup: [u32; 3] = [1u32, 4u32, 4u32];
+    assert_true(|sclaims|::validate_strictly_increasing_ids(@inc[..]));
+    assert_true(!|sclaims|::validate_strictly_increasing_ids(@dup[..]));
+}
+
+machine matches_claim_paths_and_returns_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Segs:
+    // 0..1: [Field(1)] (unconditional)
+    // 1..3: [Case(0), Field(2)] (conditional)
+    let segs: [|sclaims|::ClaimPathSeg; 3] = [
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 1u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_CASE, id: 0u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 2u32 }
+    ];
+    let cat: [|sclaims|::PathSlice; 2] = [
+        |sclaims|::PathSlice { start: 0u64, len: 1u64 },
+        |sclaims|::PathSlice { start: 1u64, len: 2u64 }
+    ];
+    assert_true(|sclaims|::path_is_unconditional(@segs[..], cat[0u64]));
+    assert_true(!|sclaims|::path_is_unconditional(@segs[..], cat[1u64]));
+
+    // Return 0 has [unconditional], Return 1 has [unconditional, conditional] with strictly ascending claim IDs.
+    let returns_ok: [|sclaims|::ReturnSlice; 2] = [
+        |sclaims|::ReturnSlice { start: 0u64, len: 1u64 },
+        |sclaims|::ReturnSlice { start: 1u64, len: 2u64 }
+    ];
+    let bindings_ok: [|sclaims|::ReturnClaimBinding; 3] = [
+        |sclaims|::ReturnClaimBinding { claim_id: 1u32, path_start: 0u64, path_len: 1u64 },
+        |sclaims|::ReturnClaimBinding { claim_id: 1u32, path_start: 0u64, path_len: 1u64 },
+        |sclaims|::ReturnClaimBinding { claim_id: 2u32, path_start: 1u64, path_len: 2u64 }
+    ];
+    assert_true(|sclaims|::matches_claim_paths(@cat[..], @segs[..], @returns_ok[..], @bindings_ok[..]));
+
+    // Missing unconditional path on a return must fail.
+    let bindings_missing_uncond: [|sclaims|::ReturnClaimBinding; 1] = [|sclaims|::ReturnClaimBinding { claim_id: 2u32, path_start: 1u64, path_len: 2u64 }];
+    let returns_one: [|sclaims|::ReturnSlice; 1] = [|sclaims|::ReturnSlice { start: 0u64, len: 1u64 }];
+    assert_true(!|sclaims|::matches_claim_paths(@cat[..], @segs[..], @returns_one[..], @bindings_missing_uncond[..]));
+
+    // Non-increasing claim IDs must fail.
+    let bindings_bad_order: [|sclaims|::ReturnClaimBinding; 2] = [
+        |sclaims|::ReturnClaimBinding { claim_id: 5u32, path_start: 0u64, path_len: 1u64 },
+        |sclaims|::ReturnClaimBinding { claim_id: 5u32, path_start: 1u64, path_len: 2u64 }
+    ];
+    let returns_pair: [|sclaims|::ReturnSlice; 1] = [|sclaims|::ReturnSlice { start: 0u64, len: 2u64 }];
+    assert_true(!|sclaims|::matches_claim_paths(@cat[..], @segs[..], @returns_pair[..], @bindings_bad_order[..]));
+}
+
+machine bound_scalar_limits_and_path_rebase_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nodes:
+    // 0: Literal(type=1)
+    // 1: Value(id=1, type=1)
+    // 2: Binary(type=1, left=1, right=0)  -- callee expr `v1 + lit`
+    // 3: Value(id=1, type=2)              -- caller arg with SAME id=1 (different type!), must NOT be rebound
+    let nodes: [|subst|::TermNode; 4] = [
+        |subst|::TermNode {
+            kind: |subst|::NODE_LITERAL,
+            scalar_type: 1u32,
+            value_id: 0u32,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |subst|::TermNode {
+            kind: |subst|::NODE_VALUE,
+            scalar_type: 1u32,
+            value_id: 1u32,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |subst|::TermNode {
+            kind: |subst|::NODE_BINARY,
+            scalar_type: 1u32,
+            value_id: 0u32,
+            left_idx: 1u64,
+            right_idx: 0u64
+        },
+        |subst|::TermNode {
+            kind: |subst|::NODE_VALUE,
+            scalar_type: 1u32,
+            value_id: 1u32,
+            left_idx: 0u64,
+            right_idx: 0u64
+        }
+    ];
+    let args: [|subst|::SortedArgBinding; 1] = [|subst|::SortedArgBinding { value_id: 1u32, root_idx: 3u64, scalar_type: 1u32 }];
+    assert_true(|subst|::lookup_sorted_value(@args[..], 1u32) == 0u64);
+    assert_true(|subst|::lookup_sorted_value(@args[..], 2u32) == 1u64);
+    // Callee expr with caller ValueId(1) does not infinitely rebind and passes within depth/node limits.
+    assert_true(|subst|::check_bound_scalar_limits(@nodes[..], 2u64, @args[..], 8u64, 16u64));
+    // Depth limit 0 fails on binary tree.
+    assert_true(!|subst|::check_bound_scalar_limits(@nodes[..], 2u64, @args[..], 0u64, 16u64));
+    // Literal fast-path passes even with depth 0 and nodes 1.
+    assert_true(|subst|::check_bound_scalar_limits(@nodes[..], 0u64, @args[..], 0u64, 1u64));
+
+    // Type mismatch on bound argument fails.
+    let bad_args: [|subst|::SortedArgBinding; 1] = [|subst|::SortedArgBinding { value_id: 1u32, root_idx: 0u64, scalar_type: 99u32 }];
+    assert_true(!|subst|::check_bound_scalar_limits(@nodes[..], 2u64, @bad_args[..], 8u64, 16u64));
+
+    let prefix: [u32; 2] = [1u32, 2u32];
+    let suffix: [u32; 2] = [3u32, 4u32];
+    mutable out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let r: |subst|::RebaseResult = |subst|::rebase_place_path(@prefix[..], @suffix[..], @mutable out[..]);
+    assert_true(r.ok && r.len == 4u64 && out[0u64] == 1u32 && out[3u64] == 4u32);
+    assert_true(|subst|::can_embed_math_replacement(7u32, true, 7u32));
+    assert_true(!|subst|::can_embed_math_replacement(7u32, false, 7u32));
+}

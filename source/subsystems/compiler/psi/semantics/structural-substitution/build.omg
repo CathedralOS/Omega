@@ -1,0 +1,8 @@
+use structural_substitution_test.omg as sstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_structural_substitution" };
+    _ = builder.tests.group::<|sstest|::PsiSemanticsStructuralSubstitutionTests::run>();
+}

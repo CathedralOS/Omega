@@ -530,6 +530,18 @@ fn substitute_integer_math_term_places<'input>(
         PlaceId,
     ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
 ) -> IntegerMathTerm {
+    match term {
+        IntegerMathTerm::IntegerLiteral(_) | IntegerMathTerm::MathValue { .. } => {
+            return term.clone();
+        }
+        IntegerMathTerm::Embed(scalar) => {
+            return IntegerMathTerm::Embed(Box::new(substitute_scalar_term_places(
+                scalar,
+                substitutions,
+            )));
+        }
+        _ => {}
+    }
     let mut term = term.clone();
     let mut pending = vec![&mut term];
     while let Some(term) = pending.pop() {
@@ -560,13 +572,12 @@ fn substitute_scalar_term_places<'input>(
             ScalarTerm::StructuralRead { root, path, .. } => {
                 if let Some((replacement, prefix)) = substitutions(*root) {
                     *root = *replacement;
-                    let mut rebased = prefix
-                        .iter()
-                        .copied()
-                        .map(ScalarReadProjection::from)
-                        .collect::<Vec<_>>();
-                    rebased.append(path);
-                    *path = rebased;
+                    if !prefix.is_empty() {
+                        let mut rebased = Vec::with_capacity(prefix.len() + path.len());
+                        rebased.extend(prefix.iter().copied().map(ScalarReadProjection::from));
+                        rebased.append(path);
+                        *path = rebased;
+                    }
                 }
                 for projection in path {
                     if let ScalarReadProjection::Index(index) = projection {
@@ -659,6 +670,14 @@ pub fn substitute_bound_scalar_term(
     term: &ScalarTerm,
     arguments: &[(ValueId, ScalarTerm)],
 ) -> Option<ScalarTerm> {
+    match term {
+        semantic_vocabulary::scalar_term_predicate_quint_pattern!(..)
+        | ScalarTerm::Boolean(_)
+        | semantic_vocabulary::scalar_integer_literal!()
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Application { .. } => return Some(term.clone()),
+        _ => {}
+    }
     let argument = |id| {
         let position = arguments
             .binary_search_by_key(&id, |(value, _)| *value)
