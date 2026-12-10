@@ -1,0 +1,245 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/access/accessor_scalar_boundaries.rs`.
+
+public const ACCESSOR_READ: u8 = 0u8;
+public const ACCESSOR_WRITE: u8 = 1u8;
+
+public const ACCESS_SHARED_BORROW: u8 = 0u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
+
+public data RegionProjectionResult [copy] {
+    ok: bool;
+    byte_offset: u64;
+}
+
+public data BoundaryOpRow [copy] {
+    boundary: u32;
+    plan_idx: u32;
+    field_idx: u32;
+    op_kind: u8;
+}
+
+public data UniqueOpResult [copy] {
+    ok: bool;
+    row_idx: u64;
+    op_kind: u8;
+}
+
+public data SlotTransferResult [copy] {
+    ok: bool;
+    byte_offset: u64;
+    transfer_width_bits: u32;
+    observation: u8;
+}
+
+public data AccessorDemandResult [copy] {
+    ok: bool;
+    access: u8;
+    byte_offset: u64;
+    transfer_width_bits: u32;
+    observation: u8;
+    placement_byte_extent: u64;
+}
+
+// Mirrors `access_region_projection` codec, width, containment, and offset checks.
+public machine validate_region_leaf_projection(
+    logical_scalar: u32,
+    stored_scalar: u32,
+    width_bytes: u64,
+    transfer_width_bits: u32,
+    region_byte_offset: u64,
+    region_byte_length: u64,
+    rel_byte_offset: u64
+) -> RegionProjectionResult
+    terminates?
+{
+    let bad: RegionProjectionResult = RegionProjectionResult { ok: false, byte_offset: 0u64 };
+    transition logical_scalar == stored_scalar {
+        false -> bad,
+        true -> {
+            transition width_bytes <= 536870911u64 {
+                false -> bad,
+                true -> {
+                    let bits: u64 = width_bytes * 8u64;
+                    let expected_bits: u64 = transfer_width_bits as u64;
+                    transition bits == expected_bits {
+                        false -> bad,
+                        true -> {
+                            transition rel_byte_offset <= region_byte_length {
+                                false -> bad,
+                                true -> {
+                                    transition width_bytes <= region_byte_length - rel_byte_offset {
+                                        false -> bad,
+                                        true -> {
+                                            transition region_byte_offset <= 18446744073709551615u64 - rel_byte_offset {
+                                                false -> bad,
+                                                true -> RegionProjectionResult { ok: true, byte_offset: region_byte_offset + rel_byte_offset }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_op_step(
+    rows: @[BoundaryOpRow],
+    idx: u64,
+    boundary: u32,
+    found_count: u64,
+    found_idx: u64,
+    found_kind: u8
+) -> UniqueOpResult
+    requires idx <= rows.length
+    terminates?
+{
+    transition idx == rows.length {
+        true -> {
+            transition found_count == 1u64 {
+                true -> UniqueOpResult { ok: true, row_idx: found_idx, op_kind: found_kind },
+                false -> UniqueOpResult { ok: false, row_idx: 0u64, op_kind: 0u8 }
+            }
+        },
+        false -> {
+            let r: BoundaryOpRow = rows[idx];
+            transition r.boundary == boundary {
+                false -> find_unique_op_step(rows, idx + 1u64, boundary, found_count, found_idx, found_kind),
+                true -> {
+                    transition found_count >= 1u64 {
+                        true -> UniqueOpResult { ok: false, row_idx: 0u64, op_kind: 0u8 },
+                        false -> find_unique_op_step(rows, idx + 1u64, boundary, 1u64, idx, r.op_kind)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors unique sealed boundary operation resolution in `accessor_scalar_boundary_demand`.
+public machine find_unique_boundary_operation(
+    rows: @[BoundaryOpRow],
+    boundary: u32
+) -> UniqueOpResult
+    terminates?
+{
+    transition rows.length == 0u64 {
+        true -> UniqueOpResult { ok: false, row_idx: 0u64, op_kind: 0u8 },
+        false -> find_unique_op_step(rows, 0u64, boundary, 0u64, 0u64, 0u8)
+    }
+}
+
+// Mirrors XOR descriptor-vs-region selection in `accessor_scalar_boundary_demand`.
+public machine select_slot_transfer(
+    has_descriptor: bool,
+    desc_offset: u64,
+    desc_bits: u32,
+    desc_obs: u8,
+    has_region: bool,
+    reg_offset: u64,
+    reg_bits: u32,
+    reg_obs: u8
+) -> SlotTransferResult
+    terminates?
+{
+    transition has_descriptor && !has_region {
+        true -> SlotTransferResult {
+                ok: true,
+                byte_offset: desc_offset,
+                transfer_width_bits: desc_bits,
+                observation: desc_obs
+            },
+        false -> {
+            transition !has_descriptor && has_region {
+                true -> SlotTransferResult {
+                        ok: true,
+                        byte_offset: reg_offset,
+                        transfer_width_bits: reg_bits,
+                        observation: reg_obs
+                    },
+                false -> SlotTransferResult {
+                        ok: false,
+                        byte_offset: 0u64,
+                        transfer_width_bits: 0u32,
+                        observation: 0u8
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors value copyability, borrow mode, slot transfer, and extent resolution in `accessor_scalar_boundary_demand`.
+public machine resolve_accessor_boundary_demand(
+    op_kind: u8,
+    value_is_scalar: bool,
+    value_is_copyable: bool,
+    has_descriptor: bool,
+    desc_offset: u64,
+    desc_bits: u32,
+    desc_obs: u8,
+    has_region: bool,
+    reg_offset: u64,
+    reg_bits: u32,
+    reg_obs: u8,
+    has_extent: bool,
+    extent: u64
+) -> AccessorDemandResult
+    terminates?
+{
+    let bad: AccessorDemandResult = AccessorDemandResult {
+        ok: false,
+        access: 0u8,
+        byte_offset: 0u64,
+        transfer_width_bits: 0u32,
+        observation: 0u8,
+        placement_byte_extent: 0u64
+    };
+    transition !value_is_scalar && op_kind == ACCESSOR_READ && !value_is_copyable {
+        true -> bad,
+        false -> {
+            transition !has_extent {
+                true -> bad,
+                false -> {
+                    let slot: SlotTransferResult = select_slot_transfer(
+                        has_descriptor,
+                        desc_offset,
+                        desc_bits,
+                        desc_obs,
+                        has_region,
+                        reg_offset,
+                        reg_bits,
+                        reg_obs
+                    );
+                    transition slot.ok {
+                        false -> bad,
+                        true -> {
+                            transition op_kind == ACCESSOR_READ {
+                                true ->
+                                    AccessorDemandResult {
+                                        ok: true,
+                                        access: ACCESS_SHARED_BORROW,
+                                        byte_offset: slot.byte_offset,
+                                        transfer_width_bits: slot.transfer_width_bits,
+                                        observation: slot.observation,
+                                        placement_byte_extent: extent
+                                    },
+                                false ->
+                                    AccessorDemandResult {
+                                        ok: true,
+                                        access: ACCESS_MUTABLE_BORROW,
+                                        byte_offset: slot.byte_offset,
+                                        transfer_width_bits: slot.transfer_width_bits,
+                                        observation: slot.observation,
+                                        placement_byte_extent: extent
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

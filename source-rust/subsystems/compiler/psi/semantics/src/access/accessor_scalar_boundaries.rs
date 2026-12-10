@@ -24,7 +24,10 @@ pub fn access_region_projection(
         .access()
         .field_region(entry.key())
         .ok_or_else(|| "placed projection requires a repeated parent region".to_owned())?;
-    let schema = terminal_psi::find_structural_type(declarations, plan.schema)
+    let type_index =
+        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(declarations);
+    let schema = type_index
+        .find(plan.schema)
         .ok_or_else(|| "placed projection lost its schema".to_owned())?;
     let StructuralTypeShape::Record { fields, .. } = &schema.shape else {
         return Err("placed projection schema is not a record".to_owned());
@@ -34,7 +37,7 @@ pub fn access_region_projection(
         .find(|row| row.identity == field.schema_field)
         .and_then(|row| row.field_type.as_structural())
         .ok_or_else(|| "placed region has no structural source field".to_owned())?;
-    let mut projection = crate::reference_storage_projection(declarations.iter(), source, path)
+    let mut projection = crate::reference_storage_projection(&type_index, source, path)
         .ok_or_else(|| "placed region path does not select one bounded scalar leaf".to_owned())?;
     let width = u64::from(
         crate::reference_storage_byte_width(projection.stored_scalar)
