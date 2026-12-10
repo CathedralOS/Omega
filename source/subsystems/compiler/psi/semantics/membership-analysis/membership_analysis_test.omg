@@ -1,0 +1,208 @@
+use membership_analysis.omg as ma;
+
+public trait MembershipAnalysisTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_joins_case_roots_and_capture_return()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    // Entry block 0 also has a back-edge -> join!
+    // Block 1 has 1 arrival -> NOT join.
+    // Block 2 has 2 arrivals -> join!
+    let targets: [u64; 4] = [1u64, 2u64, 2u64, 0u64];
+    mutable is_join: [bool; 4] = [false, false, false, false];
+    let jcount: u64 = |ma|::identify_join_blocks(0u64, @targets[..], @mutable is_join[..]);
+    require_true(jcount == 2u64 && is_join[0u64] && !is_join[1u64] && is_join[2u64] && !is_join[3u64]);
+
+    // Filter Case-projected declared roots and sort by root_place
+    let facts: [|ma|::DeclaredFact; 4] = [
+        |ma|::DeclaredFact { root_place: 9u64, domain_id: 1u64, has_case_projection: true },
+        |ma|::DeclaredFact {
+            root_place: 2u64,
+            domain_id: 2u64,
+            has_case_projection: false
+        },
+        |ma|::DeclaredFact { root_place: 3u64, domain_id: 3u64, has_case_projection: true },
+        |ma|::DeclaredFact {
+            root_place: 5u64,
+            domain_id: 4u64,
+            has_case_projection: false
+        }
+    ];
+    let empty_decl: |ma|::DeclaredFact = |ma|::DeclaredFact {
+        root_place: 0u64,
+        domain_id: 0u64,
+        has_case_projection: false
+    };
+    mutable roots: [|ma|::DeclaredFact; 4] = [empty_decl, empty_decl, empty_decl, empty_decl];
+    let rcount: u64 = |ma|::filter_case_declared_roots(@facts[..], @mutable roots[..]);
+    require_true(rcount == 2u64);
+    require_true(roots[0u64].root_place == 3u64 && roots[0u64].domain_id == 3u64);
+    require_true(roots[1u64].root_place == 9u64 && roots[1u64].domain_id == 1u64);
+
+    // Capture return: drop ValueImage inside source, keep Referent inside source and external ValueImage
+    let deps: [|ma|::ReturnDep; 3] = [
+        |ma|::ReturnDep {
+            fact_root: 1u64,
+            fact_in_source: true,
+            dep_kind: |ma|::DEP_VALUE_IMAGE,
+            dep_in_source: true
+        },
+        |ma|::ReturnDep {
+            fact_root: 1u64,
+            fact_in_source: true,
+            dep_kind: |ma|::DEP_REFERENT,
+            dep_in_source: true
+        },
+        |ma|::ReturnDep {
+            fact_root: 2u64,
+            fact_in_source: false,
+            dep_kind: |ma|::DEP_VALUE_IMAGE,
+            dep_in_source: true
+        }
+    ];
+    let empty_dep: |ma|::ReturnDep = |ma|::ReturnDep {
+        fact_root: 0u64,
+        fact_in_source: false,
+        dep_kind: 0u8,
+        dep_in_source: false
+    };
+    mutable kept: [|ma|::ReturnDep; 3] = [empty_dep, empty_dep, empty_dep];
+    let kcount: u64 = |ma|::capture_return_dependencies(@deps[..], @mutable kept[..]);
+    require_true(kcount == 2u64);
+    require_true(kept[0u64].dep_kind == |ma|::DEP_REFERENT && kept[1u64].fact_root == 2u64);
+}
+
+public machine test_membership_dataflow_fixpoint_and_checks()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    // CFG:
+    // 0 (entry, facts = bit0): branches to 1 and 2
+    // 1 (branch A): produces bit1 | bit2 -> edge to 3
+    // 2 (branch B): produces bit1 | bit3 -> edge to 3
+    // 3 (join): meets (bit0|bit1|bit2) & (bit0|bit1|bit3) = bit0|bit1; straight-line to 4
+    // 4 (call + transfer): requires bit1 (site 77), transfers bit0 -> bit4, invalidates bit0, returns promising bit1|bit4
+    let nodes: [|ma|::FlowNode; 5] = [
+        |ma|::FlowNode {
+            is_block_entry: true,
+            is_return: false,
+            required_mask: 0u64,
+            required_site: 0u64,
+            premise_mask: 0u64,
+            premise_site: 0u64,
+            invalidate_mask: 0u64,
+            transfer_src_bit: 0u64,
+            transfer_dst_bit: 0u64,
+            has_transfer: false,
+            produced_mask: 0u64,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |ma|::FlowNode {
+            is_block_entry: true,
+            is_return: false,
+            required_mask: 0u64,
+            required_site: 0u64,
+            premise_mask: 0u64,
+            premise_site: 0u64,
+            invalidate_mask: 0u64,
+            transfer_src_bit: 0u64,
+            transfer_dst_bit: 0u64,
+            has_transfer: false,
+            produced_mask: 6u64,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |ma|::FlowNode {
+            is_block_entry: true,
+            is_return: false,
+            required_mask: 0u64,
+            required_site: 0u64,
+            premise_mask: 0u64,
+            premise_site: 0u64,
+            invalidate_mask: 0u64,
+            transfer_src_bit: 0u64,
+            transfer_dst_bit: 0u64,
+            has_transfer: false,
+            produced_mask: 10u64,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |ma|::FlowNode {
+            is_block_entry: true,
+            is_return: false,
+            required_mask: 0u64,
+            required_site: 0u64,
+            premise_mask: 0u64,
+            premise_site: 0u64,
+            invalidate_mask: 0u64,
+            transfer_src_bit: 0u64,
+            transfer_dst_bit: 0u64,
+            has_transfer: false,
+            produced_mask: 0u64,
+            succ_start: 4u64,
+            succ_len: 1u64
+        },
+        |ma|::FlowNode {
+            is_block_entry: false,
+            is_return: true,
+            required_mask: 2u64,
+            required_site: 77u64,
+            premise_mask: 4u64,
+            premise_site: 88u64,
+            invalidate_mask: 1u64,
+            transfer_src_bit: 0u64,
+            transfer_dst_bit: 4u64,
+            has_transfer: true,
+            produced_mask: 0u64,
+            succ_start: 5u64,
+            succ_len: 0u64
+        }
+    ];
+    let edges: [|ma|::FlowEdge; 5] = [
+        |ma|::FlowEdge { target: 1u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |ma|::FlowEdge { target: 2u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |ma|::FlowEdge { target: 3u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |ma|::FlowEdge { target: 3u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |ma|::FlowEdge { target: 4u64, kill_mask: 0u64, gen_mask: 0u64 }
+    ];
+
+    mutable before: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    // Non-terminating machine ignores premise_mask (bit2) -> STATUS_OK, straight-line carry used for 3 -> 4!
+    let res_ok: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 18u64, false, @mutable before[..]);
+    require_true(res_ok.status == |ma|::STATUS_OK && res_ok.straight_line_steps >= 1u64);
+    require_true(before[3u64] == 3u64 && before[4u64] == 3u64);
+
+    // Terminating machine requires premise bit2 (dropped at join!) -> STATUS_UNCOVERED_PREMISE at site 88!
+    let res_prem: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 18u64, true, @mutable before[..]);
+    require_true(res_prem.status == |ma|::STATUS_UNCOVERED_PREMISE && res_prem.blamed_site == 88u64);
+
+    // Promising invalidated bit0 on return -> STATUS_UNMET_RESULT!
+    let res_ret: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 1u64, false, @mutable before[..]);
+    require_true(res_ret.status == |ma|::STATUS_UNMET_RESULT);
+}

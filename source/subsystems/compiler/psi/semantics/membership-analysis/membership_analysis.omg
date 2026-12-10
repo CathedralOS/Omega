@@ -1,0 +1,809 @@
+// 1:1 Omega port of `proofs/membership_facts/analysis.rs`:
+// - `identify_join_blocks`: computes CFG blocks with > 1 arrival (counting machine entry)
+// - `filter_case_declared_roots`: retains only Case-projected declared facts sorted by root place
+// - `capture_return_dependencies`: drops ValueImage dependencies inside returned source while keeping Referent deps
+// - `run_membership_dataflow`: forward dataflow fixpoint solver with straight-line carry,
+//   join-point intersection, invalidation/transfer/introduction, unmet call/premise/result checks
+
+public const MAX_NODES: u64 = 16u64;
+
+public const DEP_VALUE_IMAGE: u8 = 0u8;
+public const DEP_REFERENT: u8 = 1u8;
+
+public const STATUS_OK: u8 = 0u8;
+public const STATUS_UNMET_INPUT: u8 = 1u8;
+public const STATUS_UNCOVERED_PREMISE: u8 = 2u8;
+public const STATUS_UNMET_RESULT: u8 = 3u8;
+
+public data DeclaredFact [copy] {
+    root_place: u64;
+    domain_id: u64;
+    has_case_projection: bool;
+}
+
+public data ReturnDep [copy] {
+    fact_root: u64;
+    fact_in_source: bool;
+    dep_kind: u8;
+    dep_in_source: bool;
+}
+
+public data FlowNode [copy] {
+    is_block_entry: bool;
+    is_return: bool;
+    required_mask: u64;
+    required_site: u64;
+    premise_mask: u64;
+    premise_site: u64;
+    invalidate_mask: u64;
+    transfer_src_bit: u64;
+    transfer_dst_bit: u64;
+    has_transfer: bool;
+    produced_mask: u64;
+    succ_start: u64;
+    succ_len: u64;
+}
+
+public data FlowEdge [copy] {
+    target: u64;
+    kill_mask: u64;
+    gen_mask: u64;
+}
+
+public data DataflowResult [copy] {
+    status: u8;
+    blamed_site: u64;
+    iterations: u64;
+    straight_line_steps: u64;
+}
+
+/// 1:1 port of join-block detection (`entries.sort_unstable()` + `chunk_by`):
+/// marks every block ID in `0..num_blocks` that receives more than one arrival
+/// (including the initial arrival at `entry_block`).
+public machine identify_join_blocks(
+    entry_block: u64,
+    edge_targets: @[u64],
+    is_join: @mutable [bool]
+) -> u64 {
+    mutable counts: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    match entry_block < 16u64 {
+        true -> {
+            counts[entry_block] = 1u64;
+        },
+        _ -> {
+        }
+    };
+    _ = count_targets(edge_targets, @mutable counts[..], 0u64);
+    mark_joins(@counts[..], is_join, 0u64, 0u64)
+}
+
+/// 1:1 port of `declared_roots`: retains only facts with Case projections
+/// and sorts them by `root_place` for binary-search lookup in `observed_defaults`.
+public machine filter_case_declared_roots(
+    facts: @[DeclaredFact],
+    out: @mutable [DeclaredFact]
+) -> u64 {
+    let count: u64 = filter_case_loop(facts, out, 0u64, 0u64);
+    match count <= 1u64 || count > out.length {
+        true -> count,
+        _ -> {
+            _ = sort_declared(out, count, 1u64);
+            count
+        }
+    }
+}
+
+/// 1:1 port of `capture_return`: for facts contained in the returned source,
+/// drops `DEP_VALUE_IMAGE` dependencies inside the source while keeping
+/// `DEP_REFERENT` dependencies and dependencies on external facts.
+public machine capture_return_dependencies(
+    deps: @[ReturnDep],
+    out: @mutable [ReturnDep]
+) -> u64 {
+    capture_dep_loop(deps, out, 0u64, 0u64)
+}
+
+/// 1:1 port of the forward membership dataflow fixpoint loop in `analyze_observations`:
+/// propagates fact bitmasks through `nodes` and `edges` from `entry_node` with
+/// `entry_facts`, using straight-line carry for non-join single-successor steps
+/// and bitwise intersection at join points, then checks calls, termination premises,
+/// and normal-return promises.
+public machine run_membership_dataflow(
+    nodes: @[FlowNode],
+    edges: @[FlowEdge],
+    entry_node: u64,
+    entry_facts: u64,
+    return_promise_mask: u64,
+    terminates: bool,
+    final_before: @mutable [u64]
+) -> DataflowResult {
+    let err_empty: DataflowResult = DataflowResult {
+        status: STATUS_OK,
+        blamed_site: 0u64,
+        iterations: 0u64,
+        straight_line_steps: 0u64
+    };
+    match nodes.length == 0u64 || nodes.length > MAX_NODES || entry_node >= nodes.length || final_before.length < nodes.length {
+        true -> err_empty,
+        _ -> {
+            mutable visited: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable in_worklist: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable is_join: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable arrivals: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            arrivals[entry_node] = 1u64;
+            _ = count_edge_arrivals(edges, @mutable arrivals[..], 0u64);
+            _ = mark_joins(@arrivals[..], @mutable is_join[..], 0u64, 0u64);
+
+            mutable call_fail: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable ret_visited: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable ret_ok: [bool; 16] = [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ];
+
+            visited[entry_node] = true;
+            in_worklist[entry_node] = true;
+            final_before[entry_node] = entry_facts;
+
+            fixpoint_loop(
+                nodes,
+                edges,
+                return_promise_mask,
+                terminates,
+                @is_join[..],
+                @mutable visited[..],
+                @mutable in_worklist[..],
+                final_before,
+                @mutable call_fail[..],
+                @mutable ret_visited[..],
+                @mutable ret_ok[..],
+                false,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                256u64
+            )
+        }
+    }
+}
+
+public data StepCarry [copy] {
+    has_carry: bool;
+    next_node: u64;
+    next_facts: u64;
+    straight_inc: u64;
+}
+
+machine fixpoint_loop(
+    nodes: @[FlowNode],
+    edges: @[FlowEdge],
+    return_promise_mask: u64,
+    terminates: bool,
+    is_join: @[bool],
+    visited: @mutable [bool],
+    in_worklist: @mutable [bool],
+    before: @mutable [u64],
+    call_fail: @mutable [u64],
+    ret_visited: @mutable [bool],
+    ret_ok: @mutable [bool],
+    has_carry: bool,
+    carry_node: u64,
+    carry_facts: u64,
+    uncovered_site: u64,
+    iters: u64,
+    straight_steps: u64,
+    fuel: u64
+) -> DataflowResult
+    requires nodes.length <= MAX_NODES
+        && before.length >= nodes.length
+        && is_join.length == MAX_NODES
+        && visited.length == MAX_NODES
+        && in_worklist.length == MAX_NODES
+        && call_fail.length == MAX_NODES
+        && ret_visited.length == MAX_NODES
+        && ret_ok.length == MAX_NODES
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> finalize_result(nodes.length, @call_fail[..], @ret_visited[..], @ret_ok[..], uncovered_site, iters, straight_steps),
+        _ -> {
+            let next_pos: u64 = match has_carry {
+                true -> carry_node,
+                _ -> pop_first_pending(in_worklist, nodes.length, 0u64)
+            };
+            match next_pos >= nodes.length {
+                true -> finalize_result(nodes.length, @call_fail[..], @ret_visited[..], @ret_ok[..], uncovered_site, iters, straight_steps),
+                _ -> {
+                    let incoming: u64 = match has_carry {
+                        true -> carry_facts,
+                        _ -> {
+                            in_worklist[next_pos] = false;
+                            before[next_pos]
+                        }
+                    };
+                    // Record observed incoming state at this node
+                    before[next_pos] = incoming;
+                    let node: FlowNode = nodes[next_pos];
+
+                    // Check required input memberships at this position
+                    match node.required_mask != 0u64 {
+                        true -> {
+                            let missing: bool = (incoming & node.required_mask) != node.required_mask;
+                            call_fail[next_pos] = match missing {
+                                true -> node.required_site,
+                                _ -> 0u64
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
+
+                    // Check termination premises if the machine promises termination
+                    let next_uncovered: u64 = match terminates && uncovered_site == 0u64 && node.premise_mask != 0u64 && (incoming & node.premise_mask) != node.premise_mask {
+                        true -> node.premise_site,
+                        _ -> uncovered_site
+                    };
+
+                    // Compute transfers from incoming state, then apply invalidation + transfers
+                    let transferred_bit: u64 = match node.has_transfer && node.transfer_src_bit < 64u64 && node.transfer_dst_bit < 64u64 {
+                        true ->
+                            match (incoming & (1u64 << node.transfer_src_bit)) != 0u64 {
+                                true -> 1u64 << node.transfer_dst_bit,
+                                _ -> 0u64
+                            },
+                        _ -> 0u64
+                    };
+                    let after: u64 = (incoming ^ (incoming & node.invalidate_mask)) | transferred_bit;
+
+                    // Check return promises after write invalidation + transfers
+                    match node.is_return && return_promise_mask != 0u64 {
+                        true -> {
+                            ret_visited[next_pos] = true;
+                            ret_ok[next_pos] = (after & return_promise_mask) == return_promise_mask;
+                        },
+                        _ -> {
+                        }
+                    };
+
+                    // Propagate along outgoing edges
+                    let slen: u64 = node.succ_len;
+                    let carry: StepCarry = propagate_edges(
+                        nodes,
+                        edges,
+                        node.succ_start,
+                        slen,
+                        node.produced_mask,
+                        after,
+                        is_join,
+                        visited,
+                        in_worklist,
+                        before,
+                        0u64
+                    );
+                    let next_iters: u64 = match iters < 1000000u64 {
+                        true -> iters + 1u64,
+                        _ -> iters
+                    };
+                    let next_straight: u64 = match straight_steps < 1000000u64 && carry.straight_inc <= 1u64 {
+                        true -> straight_steps + carry.straight_inc,
+                        _ -> straight_steps
+                    };
+                    fixpoint_loop(
+                        nodes,
+                        edges,
+                        return_promise_mask,
+                        terminates,
+                        is_join,
+                        visited,
+                        in_worklist,
+                        before,
+                        call_fail,
+                        ret_visited,
+                        ret_ok,
+                        carry.has_carry,
+                        carry.next_node,
+                        carry.next_facts,
+                        next_uncovered,
+                        next_iters,
+                        next_straight,
+                        fuel - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine propagate_edges(
+    nodes: @[FlowNode],
+    edges: @[FlowEdge],
+    succ_start: u64,
+    succ_len: u64,
+    produced_mask: u64,
+    after: u64,
+    is_join: @[bool],
+    visited: @mutable [bool],
+    in_worklist: @mutable [bool],
+    before: @mutable [u64],
+    off: u64
+) -> StepCarry
+    requires off <= succ_len
+    terminates by succ_len - off
+{
+    let no_carry: StepCarry = StepCarry {
+        has_carry: false,
+        next_node: 0u64,
+        next_facts: 0u64,
+        straight_inc: 0u64
+    };
+    match off >= succ_len || nodes.length > MAX_NODES || before.length < nodes.length || is_join.length < MAX_NODES || visited.length < MAX_NODES
+            || in_worklist.length < MAX_NODES {
+        true -> no_carry,
+        _ ->
+            match succ_start <= edges.length && off < edges.length - succ_start {
+                false -> no_carry,
+                _ -> {
+                    let e: FlowEdge = edges[succ_start + off];
+                    match e.target >= nodes.length {
+                        true -> propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, off + 1u64),
+                        _ -> {
+                            let next_facts: u64 = (after ^ (after & e.kill_mask)) | e.gen_mask | produced_mask;
+                            let target_node: FlowNode = nodes[e.target];
+                            // Straight-line fast path: single successor that is not a block entry / join
+                            match succ_len == 1u64 && !target_node.is_block_entry && !is_join[e.target] {
+                                true -> StepCarry {
+                                        has_carry: true,
+                                        next_node: e.target,
+                                        next_facts: next_facts,
+                                        straight_inc: 1u64
+                                    },
+                                _ -> {
+                                    let changed: bool = match visited[e.target] {
+                                        false -> {
+                                            visited[e.target] = true;
+                                            before[e.target] = next_facts;
+                                            true
+                                        },
+                                        _ -> {
+                                            let prev: u64 = before[e.target];
+                                            let met: u64 = prev & next_facts;
+                                            before[e.target] = met;
+                                            met != prev
+                                        }
+                                    };
+                                    match changed {
+                                        true -> {
+                                            in_worklist[e.target] = true;
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, off + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine finalize_result(
+    num_nodes: u64,
+    call_fail: @[u64],
+    ret_visited: @[bool],
+    ret_ok: @[bool],
+    uncovered_site: u64,
+    iters: u64,
+    straight_steps: u64
+) -> DataflowResult
+    requires num_nodes <= MAX_NODES && call_fail.length == MAX_NODES && ret_visited.length == MAX_NODES && ret_ok.length == MAX_NODES
+{
+    let first_call_fail: u64 = find_first_nonzero(call_fail, num_nodes, 0u64);
+    match first_call_fail != 0u64 {
+        true -> DataflowResult {
+                status: STATUS_UNMET_INPUT,
+                blamed_site: first_call_fail,
+                iterations: iters,
+                straight_line_steps: straight_steps
+            },
+        _ ->
+            match uncovered_site != 0u64 {
+                true -> DataflowResult {
+                        status: STATUS_UNCOVERED_PREMISE,
+                        blamed_site: uncovered_site,
+                        iterations: iters,
+                        straight_line_steps: straight_steps
+                    },
+                _ ->
+                    match any_return_failed(ret_visited, ret_ok, num_nodes, 0u64) {
+                        true -> DataflowResult {
+                                status: STATUS_UNMET_RESULT,
+                                blamed_site: 0u64,
+                                iterations: iters,
+                                straight_line_steps: straight_steps
+                            },
+                        _ -> DataflowResult {
+                                status: STATUS_OK,
+                                blamed_site: 0u64,
+                                iterations: iters,
+                                straight_line_steps: straight_steps
+                            }
+                    }
+            }
+    }
+}
+
+machine pop_first_pending(
+    in_worklist: @[bool],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= in_worklist.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> len,
+        _ ->
+            match in_worklist[idx] {
+                true -> idx,
+                _ -> pop_first_pending(in_worklist, len, idx + 1u64)
+            }
+    }
+}
+
+machine find_first_nonzero(
+    arr: @[u64],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> 0u64,
+        _ ->
+            match arr[idx] != 0u64 {
+                true -> arr[idx],
+                _ -> find_first_nonzero(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine any_return_failed(
+    visited: @[bool],
+    ok: @[bool],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= visited.length && len <= ok.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        _ ->
+            match visited[idx] && !ok[idx] {
+                true -> true,
+                _ -> any_return_failed(visited, ok, len, idx + 1u64)
+            }
+    }
+}
+
+machine count_targets(
+    targets: @[u64],
+    counts: @mutable [u64],
+    idx: u64
+) -> u64
+    requires idx <= targets.length
+    terminates by targets.length - idx
+{
+    match idx >= targets.length {
+        true -> 0u64,
+        _ -> {
+            let t: u64 = targets[idx];
+            match t < counts.length {
+                true -> {
+                    let prev: u64 = counts[t];
+                    match prev < 1000000u64 {
+                        true -> {
+                            counts[t] = prev + 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            count_targets(targets, counts, idx + 1u64)
+        }
+    }
+}
+
+machine count_edge_arrivals(
+    edges: @[FlowEdge],
+    counts: @mutable [u64],
+    idx: u64
+) -> u64
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true -> 0u64,
+        _ -> {
+            let t: u64 = edges[idx].target;
+            match t < counts.length {
+                true -> {
+                    let prev: u64 = counts[t];
+                    match prev < 1000000u64 {
+                        true -> {
+                            counts[t] = prev + 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            count_edge_arrivals(edges, counts, idx + 1u64)
+        }
+    }
+}
+
+machine mark_joins(
+    counts: @[u64],
+    is_join: @mutable [bool],
+    idx: u64,
+    join_count: u64
+) -> u64
+    requires idx <= is_join.length && join_count <= is_join.length
+    terminates by is_join.length - idx
+{
+    match idx >= is_join.length {
+        true -> join_count,
+        _ -> {
+            let j: bool = match idx < counts.length {
+                true -> counts[idx] > 1u64,
+                _ -> false
+            };
+            is_join[idx] = j;
+            let next_count: u64 = match j && join_count < is_join.length {
+                true -> join_count + 1u64,
+                _ -> join_count
+            };
+            mark_joins(counts, is_join, idx + 1u64, next_count)
+        }
+    }
+}
+
+machine filter_case_loop(
+    facts: @[DeclaredFact],
+    out: @mutable [DeclaredFact],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= facts.length && count <= out.length
+    terminates by facts.length - idx
+{
+    match idx >= facts.length {
+        true -> count,
+        _ -> {
+            let f: DeclaredFact = facts[idx];
+            match f.has_case_projection && count < out.length {
+                true -> {
+                    out[count] = f;
+                    filter_case_loop(facts, out, idx + 1u64, count + 1u64)
+                },
+                _ -> filter_case_loop(facts, out, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine sort_declared(
+    arr: @mutable [DeclaredFact],
+    len: u64,
+    i: u64
+) -> u64
+    requires len <= arr.length && i <= len
+    terminates by len - i
+{
+    match i >= len {
+        true -> 0u64,
+        _ -> {
+            let key: DeclaredFact = arr[i];
+            _ = insert_declared(arr, key, i);
+            sort_declared(arr, len, i + 1u64)
+        }
+    }
+}
+
+machine insert_declared(
+    arr: @mutable [DeclaredFact],
+    key: DeclaredFact,
+    pos: u64
+) -> u64
+    requires pos < arr.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = key;
+            0u64
+        },
+        _ -> {
+            let prev: DeclaredFact = arr[pos - 1u64];
+            match key.root_place < prev.root_place {
+                true -> {
+                    arr[pos] = prev;
+                    insert_declared(arr, key, pos - 1u64)
+                },
+                _ -> {
+                    arr[pos] = key;
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+machine capture_dep_loop(
+    deps: @[ReturnDep],
+    out: @mutable [ReturnDep],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= deps.length && count <= out.length
+    terminates by deps.length - idx
+{
+    match idx >= deps.length {
+        true -> count,
+        _ -> {
+            let d: ReturnDep = deps[idx];
+            let drop: bool = d.fact_in_source && d.dep_kind == DEP_VALUE_IMAGE && d.dep_in_source;
+            match !drop && count < out.length {
+                true -> {
+                    out[count] = d;
+                    capture_dep_loop(deps, out, idx + 1u64, count + 1u64)
+                },
+                _ -> capture_dep_loop(deps, out, idx + 1u64, count)
+            }
+        }
+    }
+}

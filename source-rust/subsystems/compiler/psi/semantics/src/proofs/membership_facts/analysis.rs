@@ -1,3 +1,8 @@
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+use arena::BuildIndexHasher;
+
 use super::*;
 
 /// Prepared once for a module's qualification judgment. These are checking
@@ -116,8 +121,8 @@ impl MembershipFacts {
     }
 }
 
-pub(super) fn declared_roots(
-    rows: impl IntoIterator<Item = Fact>,
+pub(super) fn declared_roots<'a>(
+    rows: impl IntoIterator<Item = &'a Fact>,
     roots: &mut Vec<(PlaceId, Fact)>,
 ) {
     // Whole-value and non-case field declarations are already introduced at
@@ -131,7 +136,7 @@ pub(super) fn declared_roots(
                 .iter()
                 .any(|step| matches!(step, DescriptorPathSegment::Case(_)))
         {
-            roots.push((location.root, fact));
+            roots.push((location.root, fact.clone()));
         }
     }
 }
@@ -145,8 +150,14 @@ pub(super) fn observed_defaults(
     declarations: &[(PlaceId, Fact)],
     state: &mut Facts,
 ) {
+    if declarations.is_empty() {
+        return;
+    }
     let first = declarations.partition_point(|(root, _)| *root < location.root);
     let end = declarations.partition_point(|(root, _)| *root <= location.root);
+    if first == end {
+        return;
+    }
     introduce(module, machine, storage, position, declarations[first..end].iter().filter(|(_, fact)| {
         matches!(&fact.subject, Subject::Storage { location: subject, .. } if location.contains(subject))
     }).map(|(_, fact)| fact.clone()), state);
@@ -232,17 +243,22 @@ pub(super) fn capture_return(state: &mut Facts, source: &SubjectBinding) {
     let SubjectBinding::Structural { actual: source, .. } = source else {
         return;
     };
-    for (fact, dependencies) in &mut state.0 {
-        let Subject::Storage {
+    let first = Fact {
+        subject: Subject::Storage {
             version: ContentPlaceVersion::Current,
-            location,
-        } = &fact.subject
-        else {
-            continue;
-        };
-        if !source.contains(location) {
-            continue;
-        }
+            location: source.clone(),
+        },
+        domain: Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one")),
+    };
+    for (_, dependencies) in state.0.range_mut(first..).take_while(|(fact, _)| {
+        matches!(
+            &fact.subject,
+            Subject::Storage {
+                version: ContentPlaceVersion::Current,
+                location,
+            } if source.contains(location)
+        )
+    }) {
         if let Some(dependencies) = dependencies {
             dependencies.retain(|dependency| !matches!(dependency, Dependency::ValueImage(location) if source.contains(location)));
         }
@@ -375,7 +391,7 @@ pub(super) fn analyze_observations(
             .machines
             .iter()
             .map(|machine| machine.id)
-            .collect::<BTreeSet<_>>();
+            .collect::<HashSet<_, BuildIndexHasher>>();
         if bodies.iter().any(|id| !declared.contains(id)) {
             return Err(unavailable(
                 None,
@@ -411,7 +427,7 @@ pub(super) fn analyze_observations(
                     .map(|row| row.machine),
             )
             .chain(promises.iter().map(|(machine, _)| *machine))
-            .collect::<BTreeSet<_>>();
+            .collect::<HashSet<_, BuildIndexHasher>>();
         // A scalar successor checks a known prerequisite list against its
         // displayed domains. Only an opaque prerequisite can ask whether the
         // incoming value already carries the membership.
@@ -420,14 +436,14 @@ pub(super) fn analyze_observations(
             .iter()
             .filter(|domain| domain.required_memberships.is_none())
             .map(|domain| domain.id)
-            .collect::<BTreeSet<_>>();
+            .collect::<HashSet<_, BuildIndexHasher>>();
         if !opaque_domains.is_empty() {
             let opaque_sets = catalog
                 .sets
                 .iter()
                 .filter(|set| set.domains.iter().any(|id| opaque_domains.contains(id)))
                 .map(|set| set.id)
-                .collect::<BTreeSet<_>>();
+                .collect::<HashSet<_, BuildIndexHasher>>();
             observed.extend(module.machines.iter().filter_map(|machine| {
                 machine
                     .block_parameters()
@@ -506,6 +522,12 @@ pub(super) fn analyze_observations(
         type_index,
         &graphs,
     );
+    let mut changes_by_machine: Vec<&terminal_psi::StructuralQualificationChange> = module
+        .types
+        .structural_qualification_changes
+        .iter()
+        .collect();
+    changes_by_machine.sort_by_key(|change| change.machine);
     let mut inhabitation = None;
     for machine in &module.machines {
         if bodies.binary_search(&machine.id).is_err() {
@@ -535,14 +557,18 @@ pub(super) fn analyze_observations(
             edges: Vec::new(),
             cast_sources: Vec::new(),
         };
-        let mut events = BTreeMap::new();
-        let mut arrivals = BTreeMap::new();
-        let mut returns = BTreeMap::new();
+        let mut events: HashMap<DescriptorPosition, Event, BuildIndexHasher> =
+            HashMap::with_hasher(BuildIndexHasher);
+        let mut arrivals: HashMap<DescriptorPosition, Vec<Fact>, BuildIndexHasher> =
+            HashMap::with_hasher(BuildIndexHasher);
+        let mut returns: HashMap<DescriptorPosition, SubjectBinding, BuildIndexHasher> =
+            HashMap::with_hasher(BuildIndexHasher);
         let mut declarations = Vec::new();
         // Only block entries can receive multiple edges. Count the initial
         // call as an arrival so a back edge also meets the entry facts.
         let mut entries = vec![machine.entry];
-        declared_roots(seed_entry(module, type_index, machine)?, &mut declarations);
+        let entry_seed = seed_entry(module, type_index, machine)?;
+        declared_roots(&entry_seed, &mut declarations);
         for block in &machine.blocks {
             let mut declared = scalar_declarations(module, &block.parameters)?;
             declared.extend(parameter_declarations(
@@ -550,15 +576,23 @@ pub(super) fn analyze_observations(
                 machine.id,
                 &block.structural_parameters,
             )?);
-            declared_roots(declared.iter().cloned(), &mut declarations);
-            arrivals.insert((block.id, 0), declared);
+            declared_roots(&declared, &mut declarations);
+            if !declared.is_empty() {
+                arrivals.insert((block.id, 0), declared);
+            }
             for (ordinal, operation) in block.operations.iter().enumerate() {
                 let ordinal = u32::try_from(ordinal).map_err(|_| {
                     unavailable(machine.id, "membership operation ordinal overflow")
                 })?;
                 let event = operation_event(module, type_index, machine, operation)?;
-                declared_roots(event.declared.iter().cloned(), &mut declarations);
-                events.insert((block.id, ordinal), event);
+                declared_roots(&event.declared, &mut declarations);
+                if !event.required.is_empty()
+                    || !event.premises.is_empty()
+                    || !event.produced.is_empty()
+                    || !event.declared.is_empty()
+                {
+                    events.insert((block.id, ordinal), event);
+                }
             }
             let cut = (
                 block.id,
@@ -659,7 +693,7 @@ pub(super) fn analyze_observations(
             machine,
             &mut storage,
             graph.entry,
-            seed_entry(module, type_index, machine)?
+            entry_seed
                 .into_iter()
                 .chain(inputs::of_contract(
                     module,
@@ -675,7 +709,9 @@ pub(super) fn analyze_observations(
                 )?),
             &mut entry,
         );
-        let mut before = BTreeMap::from([(graph.entry, entry)]);
+        let mut before: HashMap<DescriptorPosition, Facts, BuildIndexHasher> =
+            HashMap::with_hasher(BuildIndexHasher);
+        before.insert(graph.entry, entry);
         // Casts read facts on edges. Edges leaving the same terminator share
         // one observation, and an unreachable terminator has no observation.
         let mut edge_facts: BTreeMap<_, _> = machine_facts
@@ -692,7 +728,8 @@ pub(super) fn analyze_observations(
             }
             edge_facts.entry(test.position).or_insert(None);
         }
-        let mut completed = BTreeMap::new();
+        let mut completed: HashMap<DescriptorPosition, bool, BuildIndexHasher> =
+            HashMap::with_hasher(BuildIndexHasher);
         let mut unsatisfied_calls = BTreeMap::new();
         let terminates =
             machine.contract.termination == semantic_vocabulary::Termination::Terminates;
@@ -895,7 +932,11 @@ pub(super) fn analyze_observations(
                         ))
                     })
                     .collect::<Vec<_>>();
-                let transported = after.transferred(&transfers);
+                let transported = if transfers.is_empty() {
+                    Vec::new()
+                } else {
+                    after.transferred(&transfers)
+                };
                 let scalar_transfers = graph
                     .payload_scalar_bindings
                     .get(&position)
@@ -906,17 +947,32 @@ pub(super) fn analyze_observations(
                 } else {
                     after.clone()
                 };
-                let mut defined = edge.definitions.clone();
-                defined.extend(edge.parameters.iter().cloned());
-                next.invalidate(&defined);
+                let defined: Cow<'_, [DescriptorLocation]> = if edge.parameters.is_empty() {
+                    Cow::Borrowed(&edge.definitions)
+                } else if edge.definitions.is_empty() {
+                    Cow::Borrowed(&edge.parameters)
+                } else {
+                    let mut combined =
+                        Vec::with_capacity(edge.definitions.len() + edge.parameters.len());
+                    combined.extend(edge.definitions.iter().cloned());
+                    combined.extend(edge.parameters.iter().cloned());
+                    Cow::Owned(combined)
+                };
+                if !defined.is_empty() {
+                    next.invalidate(&defined);
+                }
                 if let Some(parameters) = (edge.target.1 == 0)
                     .then(|| graph.payload_scalar_parameters.get(&edge.target.0))
                     .flatten()
                 {
                     next.0.retain(|fact, _| !matches!(fact.subject, Subject::Value(value) if parameters.contains(&value)));
                 }
-                next.accept_transfers(transported, Some(&defined));
-                if let Some(transfers) = scalar_transfers {
+                if !transported.is_empty() {
+                    next.accept_transfers(transported, Some(&defined));
+                }
+                if let Some(transfers) = scalar_transfers
+                    && !transfers.is_empty()
+                {
                     next.accept_transfers(transfers, Some(&defined));
                 }
                 if let Some(event) = events.get(&position) {
@@ -973,12 +1029,9 @@ pub(super) fn analyze_observations(
                 detail: "normal completion does not establish its promised runtime membership",
             });
         }
-        for change in module
-            .types
-            .structural_qualification_changes
-            .iter()
-            .filter(|change| change.machine == machine.id)
-        {
+        let first_change = changes_by_machine.partition_point(|change| change.machine < machine.id);
+        let end_change = changes_by_machine.partition_point(|change| change.machine <= machine.id);
+        for change in &changes_by_machine[first_change..end_change] {
             let Some(position) = machine_facts.edge_position(change.edge) else {
                 continue;
             };
