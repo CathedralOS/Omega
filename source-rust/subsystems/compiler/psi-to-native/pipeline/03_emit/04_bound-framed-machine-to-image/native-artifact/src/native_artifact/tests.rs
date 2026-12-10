@@ -20,7 +20,6 @@ use build_providers::plans::{
 };
 use build_providers::selections::{SelectedProviderPlanFacts, SelectedRequirementSpecialization};
 use semantic_vocabulary::OperationId;
-use std::collections::BTreeSet;
 use std::slice::from_ref;
 use target::TargetProfile;
 use target_vocabulary::CallSiteOwner;
@@ -399,7 +398,7 @@ fn closed_import_reports_rejoin_original_execution_and_reject_plan_substitution(
         normalized_root_report_identity: 13,
         boundary_contract_report_fingerprint: 14,
     };
-    let required = BTreeSet::from([(selected.into(), 7, 11, 12, 13, 14)]);
+    let required = [(selected.into(), 7, 11, 12, 13, 14)];
     assert_eq!(plan.selected_requirement_identity(closed), selected);
     assert_eq!(plan.selected_requirement_identity(other), other);
     validate_provider_execution_reports(from_ref(&plan), from_ref(&execution), &required).unwrap();
@@ -547,7 +546,7 @@ fn compact_equal_execution_cannot_substitute_an_exact_requirement() {
         NativeSelectedProviderPlanDigest::from_digest([23; 32]),
         vec!["core::Expected".to_owned()],
     )];
-    let required = BTreeSet::from([("core::Expected".to_owned(), 7, 11, 13, 17, 19)]);
+    let required = [("core::Expected".to_owned(), 7, 11, 13, 17, 19)];
     let substituted = vec![NativeProviderExecution {
         requirement_identity: "core::Substitute".to_owned(),
         provider_plan_report_identity: 7,

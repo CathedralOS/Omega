@@ -45,7 +45,6 @@ use optimization_core::{
     OptimizedOperatorOccurrenceIdentity,
 };
 use semantic_vocabulary::InvocationSite;
-use std::collections::{BTreeMap, BTreeSet};
 use target::NativeTarget;
 use target_vocabulary::CallSiteOwner;
 use terminal_psi::OperationKind;
@@ -196,7 +195,7 @@ fn derive_object_physical_evidence(
             optimized.projection().clone()
         }
     };
-    let mut settlements = BTreeMap::new();
+    let mut settlements = Vec::with_capacity(object.boundary_settlements().len());
     for installed in object.boundary_settlements() {
         let key = (
             installed.machine,
@@ -204,12 +203,14 @@ fn derive_object_physical_evidence(
             installed.settlement.boundary,
             installed.settlement.operation_ordinal,
         );
-        if settlements.insert(key, installed).is_some() {
-            return Err("native physical evidence found duplicate boundary settlements");
-        }
+        settlements.push((key, installed));
+    }
+    settlements.sort_unstable_by_key(|(key, _)| *key);
+    if settlements.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("native physical evidence found duplicate boundary settlements");
     }
 
-    let occurrence_keys = projection
+    let mut occurrence_keys: Vec<_> = projection
         .boundary_occurrences()
         .iter()
         .map(|occurrence| {
@@ -220,8 +221,13 @@ fn derive_object_physical_evidence(
                 occurrence.operation_ordinal(),
             )
         })
-        .collect::<std::collections::BTreeSet<_>>();
-    if settlements.keys().any(|key| !occurrence_keys.contains(key)) {
+        .collect();
+    occurrence_keys.sort_unstable();
+    occurrence_keys.dedup();
+    if settlements
+        .iter()
+        .any(|(key, _)| occurrence_keys.binary_search(key).is_err())
+    {
         return Err("native physical evidence found a stale boundary settlement");
     }
 
@@ -231,7 +237,7 @@ fn derive_object_physical_evidence(
         }
         _ => None,
     };
-    let mut foreign_calls = BTreeMap::new();
+    let mut foreign_calls: Vec<(_, _)> = Vec::with_capacity(object.foreign_calls().len());
     for foreign in object.foreign_calls() {
         let invocation_site = match foreign.owner {
             CallSiteOwner::Operation(operation) => InvocationSite::Operation(operation),
@@ -254,23 +260,28 @@ fn derive_object_physical_evidence(
             }
         };
         let key = (foreign.machine, invocation_site);
-        if foreign_calls.insert(key, foreign).is_some() {
-            return Err("native physical evidence found duplicate normalized foreign calls");
+        match foreign_calls.binary_search_by_key(&key, |(existing, _)| *existing) {
+            Ok(_) => {
+                return Err("native physical evidence found duplicate normalized foreign calls");
+            }
+            Err(pos) => foreign_calls.insert(pos, (key, foreign)),
         }
     }
-    let foreign_occurrence_keys = projection
+    let mut foreign_occurrence_keys: Vec<_> = projection
         .boundary_occurrences()
         .iter()
         .map(|occurrence| (occurrence.machine(), occurrence.invocation_site()))
-        .collect::<BTreeSet<_>>();
+        .collect();
+    foreign_occurrence_keys.sort_unstable();
+    foreign_occurrence_keys.dedup();
     if foreign_calls
-        .keys()
-        .any(|key| !foreign_occurrence_keys.contains(key))
+        .iter()
+        .any(|(key, _)| foreign_occurrence_keys.binary_search(key).is_err())
     {
         return Err("native physical evidence found a stale normalized foreign call");
     }
 
-    let boundary_identities = module
+    let mut boundary_identities: Vec<_> = module
         .interfaces
         .boundary_machines
         .iter()
@@ -283,7 +294,18 @@ fn derive_object_physical_evidence(
                     .unwrap_or_default(),
             )
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect();
+    boundary_identities.sort_by_key(|(id, _)| *id);
+    let mut write = 0;
+    for read in 0..boundary_identities.len() {
+        if write > 0 && boundary_identities[write - 1].0 == boundary_identities[read].0 {
+            boundary_identities[write - 1] = boundary_identities[read];
+        } else {
+            boundary_identities[write] = boundary_identities[read];
+            write += 1;
+        }
+    }
+    boundary_identities.truncate(write);
     let placement = PhysicalChildPlacement {
         projection: projection.identity(),
         image_text_offset,
@@ -298,8 +320,17 @@ fn derive_object_physical_evidence(
             occurrence.boundary(),
             occurrence.operation_ordinal(),
         );
-        let installed = settlements.get(&key);
-        let foreign = foreign_calls.get(&(occurrence.machine(), occurrence.invocation_site()));
+        let installed = settlements
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| settlements[index].1);
+        let foreign = foreign_calls
+            .binary_search_by_key(
+                &(occurrence.machine(), occurrence.invocation_site()),
+                |(existing, _)| *existing,
+            )
+            .ok()
+            .map(|index| foreign_calls[index].1);
         let internal_call = boundary_internal_call_exists(object, occurrence);
         if [installed.is_some(), foreign.is_some(), internal_call]
             .into_iter()
@@ -310,8 +341,9 @@ fn derive_object_physical_evidence(
             return Err("native physical evidence found two realizations for one boundary call");
         }
         let requirement = boundary_identities
-            .get(&occurrence.boundary())
-            .copied()
+            .binary_search_by_key(&occurrence.boundary(), |(id, _)| *id)
+            .ok()
+            .map(|index| boundary_identities[index].1)
             .ok_or("native physical evidence names an absent boundary requirement")?;
         let mut matching_plans = selected_provider_plans.iter().filter(|plan| {
             plan.requirement_identities()
@@ -601,45 +633,52 @@ pub(crate) fn validate_exact_physical_child_coordinates(
     projection: &NativeOptimizationProjection,
     children: impl IntoIterator<Item = PhysicalChildCoordinate>,
 ) -> Result<(), &'static str> {
-    let expected = projection
+    let total_expected = projection
         .operator_occurrences()
-        .iter()
-        .map(|occurrence| (NativePhysicalOccurrence::Operator(occurrence.identity()), 1))
-        .chain(
-            projection
-                .boundary_occurrences()
-                .iter()
-                .map(|occurrence| (NativePhysicalOccurrence::Boundary(occurrence.identity()), 2)),
-        )
-        .collect::<BTreeMap<_, _>>();
-    if expected.len()
-        != projection
-            .operator_occurrences()
-            .len()
-            .checked_add(projection.boundary_occurrences().len())
-            .ok_or("native physical evidence occurrence count overflow")?
-    {
+        .len()
+        .checked_add(projection.boundary_occurrences().len())
+        .ok_or("native physical evidence occurrence count overflow")?;
+    let mut expected = Vec::with_capacity(total_expected);
+    for occurrence in projection.operator_occurrences() {
+        expected.push((
+            NativePhysicalOccurrence::Operator(occurrence.identity()),
+            1u8,
+        ));
+    }
+    for occurrence in projection.boundary_occurrences() {
+        expected.push((
+            NativePhysicalOccurrence::Boundary(occurrence.identity()),
+            2u8,
+        ));
+    }
+    expected.sort_unstable_by_key(|(occurrence, _)| *occurrence);
+    if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("native physical evidence projection repeats an optimized occurrence");
     }
 
-    let mut observed = BTreeMap::new();
+    let mut seen = vec![false; expected.len()];
+    let mut seen_count = 0usize;
     for child in children {
         if child.projection != projection.identity() {
             return Err("native physical child is detached from its optimized projection");
         }
+        let Ok(index) =
+            expected.binary_search_by_key(&child.occurrence, |(occurrence, _)| *occurrence)
+        else {
+            return Err("native physical child swapped or substituted its semantic parent role");
+        };
         if child.parent_role != child.occurrence.role_tag()
-            || expected.get(&child.occurrence) != Some(&child.parent_role)
+            || expected[index].1 != child.parent_role
         {
             return Err("native physical child swapped or substituted its semantic parent role");
         }
-        if observed
-            .insert(child.occurrence, child.parent_role)
-            .is_some()
-        {
+        if seen[index] {
             return Err("native physical evidence contains duplicate optimized occurrences");
         }
+        seen[index] = true;
+        seen_count += 1;
     }
-    if observed != expected {
+    if seen_count != expected.len() {
         return Err("native physical evidence does not cover the exact surviving occurrence set");
     }
     Ok(())
@@ -650,12 +689,16 @@ fn derive_identity_projection(
     module: &terminal_psi::TerminalModule,
     boundary_application_coverage: &TerminalBoundaryApplicationCoverage,
 ) -> Result<NativeOptimizationProjection, &'static str> {
-    let operator_operations = boundary_application_coverage
+    let mut operator_operations: Vec<_> = boundary_application_coverage
         .references()
         .iter()
         .map(|reference| reference.terminal_operation())
-        .collect::<BTreeSet<_>>();
-    if operator_operations.len() != boundary_application_coverage.references().len() {
+        .collect();
+    operator_operations.sort_unstable();
+    if operator_operations
+        .windows(2)
+        .any(|pair| pair[0] == pair[1])
+    {
         return Err("native optimization projection contains duplicate D29 operations");
     }
     let mut operator_occurrences = Vec::with_capacity(operator_operations.len());
@@ -664,7 +707,7 @@ fn derive_identity_projection(
         let mut operation_ordinal = 0_usize;
         for block in &machine.blocks {
             for operation in &block.operations {
-                if operator_operations.contains(&operation.id) {
+                if operator_operations.binary_search(&operation.id).is_ok() {
                     let identity = operator_occurrence_identity(
                         terminal,
                         machine.id,
