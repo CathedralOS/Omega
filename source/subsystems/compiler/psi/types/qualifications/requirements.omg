@@ -1,0 +1,512 @@
+// Port of `source-rust/subsystems/compiler/psi/types/qualifications/requirements.rs`.
+
+use qualifications.omg as q;
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+machine find_domain_step(
+    rows: @[|q|::StructuralDomainDecl],
+    idx: u64,
+    len: u64,
+    semantic_domain: u64,
+    carrier: u64
+) -> u64
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> NOT_FOUND,
+        false -> {
+            let r: |q|::StructuralDomainDecl = rows[idx];
+            transition r.semantic_domain == semantic_domain && r.carrier == carrier {
+                true -> idx,
+                false -> find_domain_step(rows, idx + 1u64, len, semantic_domain, carrier)
+            }
+        }
+    }
+}
+
+// Unique lookup by `(semantic_domain, carrier)`.
+public machine resolve_domain(
+    rows: @[|q|::StructuralDomainDecl],
+    len: u64,
+    semantic_domain: u64,
+    carrier: u64
+) -> u64
+    requires len <= rows.length
+    terminates?
+{
+    let first: u64 = find_domain_step(rows, 0u64, len, semantic_domain, carrier);
+    transition first < len {
+        false -> NOT_FOUND,
+        true -> {
+            let second: u64 = find_domain_step(rows, first + 1u64, len, semantic_domain, carrier);
+            transition second < len {
+                true -> NOT_FOUND,
+                false -> first
+            }
+        }
+    }
+}
+
+machine strictly_ascending_step(
+    items: @[u64],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= items.length
+    terminates?
+{
+    transition idx == end {
+        true -> true,
+        false -> {
+            let next: u64 = idx + 1u64;
+            transition next == end {
+                true -> true,
+                false -> {
+                    transition items[idx] < items[next] {
+                        false -> false,
+                        true -> strictly_ascending_step(items, next, end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine required_is_strictly_ascending(
+    items: @[u64],
+    start: u64,
+    len: u64
+) -> bool
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> true,
+        false -> {
+            transition start <= items.length {
+                false -> false,
+                true -> {
+                    transition len <= items.length - start {
+                        false -> false,
+                        true -> strictly_ascending_step(items, start, start + len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u64_step(
+    items: @[u64],
+    idx: u64,
+    len: u64,
+    needle: u64
+) -> bool
+    requires idx <= len
+    requires len <= items.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition items[idx] == needle {
+                true -> true,
+                false -> contains_u64_step(items, idx + 1u64, len, needle)
+            }
+        }
+    }
+}
+
+public data ClosureResult [copy] {
+    ok: bool;
+    complete: bool;
+    node_count: u64;
+    node_domains: [u64; 32];
+}
+
+data WalkState [copy] {
+    pending_dom: [u64; 64];
+    pending_done: [bool; 64];
+    pending_len: u64;
+    active: [u64; 32];
+    active_len: u64;
+    visited: [u64; 32];
+    visited_len: u64;
+    nodes: [u64; 32];
+    nodes_len: u64;
+    complete: bool;
+}
+
+machine push_pending_rev_step(
+    required: @[u64],
+    start: u64,
+    remaining: u64,
+    st: @mutable WalkState
+) -> bool
+    requires start <= required.length
+    requires remaining <= required.length - start
+    terminates?
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> {
+            let plen: u64 = st.pending_len;
+            transition plen < 64u64 {
+                false -> false,
+                true -> {
+                    let dom: u64 = required[start + (remaining - 1u64)];
+                    st.pending_dom[plen] = dom;
+                    st.pending_done[plen] = false;
+                    st.pending_len = plen + 1u64;
+                    push_pending_rev_step(required, start, remaining - 1u64, st)
+                }
+            }
+        }
+    }
+}
+
+machine walk_step(
+    rows: @[|q|::StructuralDomainDecl],
+    rows_len: u64,
+    required_pool: @[u64],
+    carrier: u64,
+    pruned: @[u64],
+    pruned_len: u64,
+    st: @mutable WalkState,
+    fuel: u64
+) -> bool
+    requires rows_len <= rows.length
+    requires pruned_len <= pruned.length
+    terminates?
+{
+    let plen: u64 = st.pending_len;
+    transition plen == 0u64 {
+        true -> true,
+        false -> {
+            transition fuel == 0u64 {
+                true -> false,
+                false -> {
+                    transition plen <= 64u64 {
+                        false -> false,
+                        true -> {
+                            let top: u64 = plen - 1u64;
+                            let dom: u64 = st.pending_dom[top];
+                            let completed: bool = st.pending_done[top];
+                            st.pending_len = top;
+                            transition completed {
+                                true -> {
+                                    let alen: u64 = st.active_len;
+                                    transition alen >= 1u64 {
+                                        false -> false,
+                                        true -> {
+                                            transition alen <= 32u64 {
+                                                false -> false,
+                                                true -> {
+                                                    let a_top: u64 = alen - 1u64;
+                                                    transition st.active[a_top] == dom {
+                                                        false -> false,
+                                                        true -> {
+                                                            st.active_len = a_top;
+                                                            let vlen: u64 = st.visited_len;
+                                                            transition vlen < 32u64 {
+                                                                false -> false,
+                                                                true -> {
+                                                                    st.visited[vlen] = dom;
+                                                                    st.visited_len = vlen + 1u64;
+                                                                    walk_step(rows, rows_len, required_pool, carrier, pruned, pruned_len, st, fuel - 1u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition contains_u64_step(pruned, 0u64, pruned_len, dom) {
+                                        true -> walk_step(rows, rows_len, required_pool, carrier, pruned, pruned_len, st, fuel - 1u64),
+                                        false -> {
+                                            let alen: u64 = st.active_len;
+                                            let vlen: u64 = st.visited_len;
+                                            transition alen <= 32u64 {
+                                                false -> false,
+                                                true -> {
+                                                    transition contains_u64_step(@st.active[..], 0u64, alen, dom) {
+                                                        true -> false,
+                                                        false -> {
+                                                            transition vlen <= 32u64 {
+                                                                false -> false,
+                                                                true -> {
+                                                                    transition contains_u64_step(@st.visited[..], 0u64, vlen, dom) {
+                                                                        true ->
+                                                                            walk_step(
+                                                                                rows,
+                                                                                rows_len,
+                                                                                required_pool,
+                                                                                carrier,
+                                                                                pruned,
+                                                                                pruned_len,
+                                                                                st,
+                                                                                fuel - 1u64
+                                                                            ),
+                                                                        false -> {
+                                                                            let found: u64 = resolve_domain(rows, rows_len, dom, carrier);
+                                                                            transition found < rows_len {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    let row: |q|::StructuralDomainDecl = rows[found];
+                                                                                    let nlen: u64 = st.nodes_len;
+                                                                                    let cur_p: u64 = st.pending_len;
+                                                                                    transition nlen < 32u64 && alen < 32u64 && cur_p < 64u64 {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            st.nodes[nlen] = dom;
+                                                                                            st.nodes_len = nlen + 1u64;
+                                                                                            st.active[alen] = dom;
+                                                                                            st.active_len = alen + 1u64;
+                                                                                            st.pending_dom[cur_p] = dom;
+                                                                                            st.pending_done[cur_p] = true;
+                                                                                            st.pending_len = cur_p + 1u64;
+                                                                                            transition !row.has_required_memberships {
+                                                                                                true -> {
+                                                                                                    st.complete = false;
+                                                                                                    walk_step(
+                                                                                                        rows,
+                                                                                                        rows_len,
+                                                                                                        required_pool,
+                                                                                                        carrier,
+                                                                                                        pruned,
+                                                                                                        pruned_len,
+                                                                                                        st,
+                                                                                                        fuel - 1u64
+                                                                                                    )
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    let rs: u64 = row.required_start;
+                                                                                                    let rl: u64 = row.required_len;
+                                                                                                    transition required_is_strictly_ascending(
+                                                                                                            required_pool,
+                                                                                                            rs,
+                                                                                                            rl
+                                                                                                        ) {
+                                                                                                        false -> false,
+                                                                                                        true -> {
+                                                                                                            transition rs <= required_pool.length {
+                                                                                                                false -> false,
+                                                                                                                true -> {
+                                                                                                                    transition rl <= required_pool.length - rs {
+                                                                                                                        false -> false,
+                                                                                                                        true -> {
+                                                                                                                            transition push_pending_rev_step(
+                                                                                                                                    required_pool,
+                                                                                                                                    rs,
+                                                                                                                                    rl,
+                                                                                                                                    st
+                                                                                                                                ) {
+                                                                                                                                false -> false,
+                                                                                                                                true ->
+                                                                                                                                    walk_step(
+                                                                                                                                        rows,
+                                                                                                                                        rows_len,
+                                                                                                                                        required_pool,
+                                                                                                                                        carrier,
+                                                                                                                                        pruned,
+                                                                                                                                        pruned_len,
+                                                                                                                                        st,
+                                                                                                                                        fuel - 1u64
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine domain_closure(
+    root: |q|::StructuralDomainDecl,
+    rows: @[|q|::StructuralDomainDecl],
+    rows_len: u64,
+    required_pool: @[u64],
+    pruned: @[u64],
+    pruned_len: u64
+) -> ClosureResult
+    requires rows_len <= rows.length
+    requires pruned_len <= pruned.length
+    terminates?
+{
+    mutable st: WalkState;
+    st.pending_dom[0u64] = root.semantic_domain;
+    st.pending_done[0u64] = false;
+    st.pending_len = 1u64;
+    st.complete = true;
+    let ok: bool = walk_step(rows, rows_len, required_pool, root.carrier, pruned, pruned_len, @mutable st, 256u64);
+    ClosureResult {
+        ok: ok,
+        complete: ok && st.complete,
+        node_count: st.nodes_len,
+        node_domains: st.nodes
+    }
+}
+
+machine domain_is_locally_content_independent(
+    row: |q|::StructuralDomainDecl
+) -> bool {
+    row.complete_predicate_theory && row.has_truth_predicate && !row.has_byte_predicate && !row.has_content_projection
+}
+
+machine has_dup_id_inner(
+    rows: @[|q|::StructuralDomainDecl],
+    i: u64,
+    j: u64,
+    len: u64
+) -> bool
+    requires i < len
+    requires j <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition j == len {
+        true -> false,
+        false -> {
+            transition rows[i].id == rows[j].id {
+                true -> true,
+                false -> has_dup_id_inner(rows, i, j + 1u64, len)
+            }
+        }
+    }
+}
+
+machine has_dup_id_outer(
+    rows: @[|q|::StructuralDomainDecl],
+    i: u64,
+    len: u64
+) -> bool
+    requires i <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition i == len {
+        true -> false,
+        false -> {
+            transition has_dup_id_inner(rows, i, i + 1u64, len) {
+                true -> true,
+                false -> has_dup_id_outer(rows, i + 1u64, len)
+            }
+        }
+    }
+}
+
+machine all_closure_nodes_content_independent_step(
+    rows: @[|q|::StructuralDomainDecl],
+    rows_len: u64,
+    carrier: u64,
+    node_domains: @[u64],
+    idx: u64,
+    len: u64
+) -> bool
+    requires rows_len <= rows.length
+    requires idx <= len
+    requires len <= node_domains.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let found: u64 = resolve_domain(rows, rows_len, node_domains[idx], carrier);
+            transition found < rows_len {
+                false -> false,
+                true -> {
+                    transition domain_is_locally_content_independent(rows[found]) {
+                        false -> false,
+                        true -> all_closure_nodes_content_independent_step(rows, rows_len, carrier, node_domains, idx + 1u64, len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_content_independent_step(
+    rows: @[|q|::StructuralDomainDecl],
+    idx: u64,
+    len: u64,
+    required_pool: @[u64],
+    out_ids: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <= rows.length
+    requires out_len <= out_ids.length
+    terminates?
+{
+    transition idx == len {
+        true -> out_len,
+        false -> {
+            let row: |q|::StructuralDomainDecl = rows[idx];
+            mutable empty_pruned: [u64; 1];
+            let cl: ClosureResult = domain_closure(row, rows, len, required_pool, @empty_pruned[..], 0u64);
+            let holds: bool = match cl.complete && cl.node_count <= 32u64 {
+                false -> false,
+                true -> all_closure_nodes_content_independent_step(rows, len, row.carrier, @cl.node_domains[..], 0u64, cl.node_count)
+            };
+            transition holds && out_len < out_ids.length {
+                true -> {
+                    out_ids[out_len] = row.id;
+                    collect_content_independent_step(rows, idx + 1u64, len, required_pool, out_ids, out_len + 1u64)
+                },
+                false -> collect_content_independent_step(rows, idx + 1u64, len, required_pool, out_ids, out_len)
+            }
+        }
+    }
+}
+
+// Mirrors `StructuralDomainDeclaration::content_independent_memberships`.
+public machine content_independent_memberships(
+    rows: @[|q|::StructuralDomainDecl],
+    len: u64,
+    required_pool: @[u64],
+    out_ids: @mutable [u64]
+) -> u64
+    requires len <= rows.length
+    terminates?
+{
+    transition len == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition has_dup_id_outer(rows, 0u64, len) {
+                true -> 0u64,
+                false -> collect_content_independent_step(rows, 0u64, len, required_pool, out_ids, 0u64)
+            }
+        }
+    }
+}

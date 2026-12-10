@@ -122,7 +122,7 @@ pub enum StructuralEstablishmentRoute {
 }
 
 impl StructuralEstablishmentRoute {
-    pub fn identity(&self) -> TerminalIdentityIndex {
+    pub const fn identity(&self) -> TerminalIdentityIndex {
         match self {
             Self::CheckedRequirement {
                 requirement_identity,
@@ -138,7 +138,7 @@ impl StructuralEstablishmentRoute {
         }
     }
 
-    pub fn declaration(&self) -> &crate::NominalDeclarationIdentity {
+    pub const fn declaration(&self) -> &crate::NominalDeclarationIdentity {
         match self {
             Self::CheckedRequirement { declaration, .. }
             | Self::BoundaryRequirement { declaration, .. }
@@ -234,6 +234,7 @@ impl StructuralPathQualification {
         prefix: &[StructuralPathSegment],
         destination: &mut Vec<Self>,
     ) {
+        destination.reserve(whole.len() + projected.len());
         for domain in whole {
             destination.push(Self {
                 path: prefix.to_vec(),
@@ -241,8 +242,9 @@ impl StructuralPathQualification {
             });
         }
         for row in projected {
-            let mut path = prefix.to_vec();
-            path.extend(row.path.iter().cloned());
+            let mut path = Vec::with_capacity(prefix.len() + row.path.len());
+            path.extend_from_slice(prefix);
+            path.extend_from_slice(&row.path);
             destination.push(Self {
                 path,
                 domain: row.domain,
@@ -273,10 +275,14 @@ impl StructuralPathQualification {
                 }
             }
         }
-        qualifications.sort();
-        qualifications.dedup();
-        descendants.sort();
-        descendants.dedup();
+        if qualifications.len() > 1 {
+            qualifications.sort();
+            qualifications.dedup();
+        }
+        if descendants.len() > 1 {
+            descendants.sort();
+            descendants.dedup();
+        }
         (qualifications, descendants)
     }
 }
