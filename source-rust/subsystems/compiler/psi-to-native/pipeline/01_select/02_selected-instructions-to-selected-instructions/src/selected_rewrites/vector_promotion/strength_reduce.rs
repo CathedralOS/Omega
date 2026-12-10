@@ -2460,6 +2460,17 @@ fn shifted_and(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8, boo
     }
 }
 
+fn shifted_flag_consumer(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::CompareI64
+            | SelectedInstructionKind::CompareI64Zero
+            | SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Signed(0) | IntegerValue::Unsigned(0)
+            }
+    )
+}
+
 /// Fold a single-use immediate shift into an ALU instruction or flag setter.
 /// AArch64 W forms require a proof of carrier normalization. On x86-64 only
 /// left shifts representable by an LEA scale can become an addition.
@@ -2533,15 +2544,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     let flag_users = cmp_row
         .filter(|_| {
             is_aarch64
-                && function.blocks.iter().any(|b| {
-                    b.instructions.iter().any(|i| {
-                        matches!(
-                            i.kind,
-                            SelectedInstructionKind::CompareI64
-                                | SelectedInstructionKind::CompareI64Zero
-                        )
-                    })
-                })
+                && function
+                    .blocks
+                    .iter()
+                    .any(|b| b.instructions.iter().any(|i| shifted_flag_consumer(i.kind)))
         })
         .map(|row| FlagUsers::new(&function.blocks, &row.implicit_defs));
 
@@ -2556,12 +2562,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
 
         for k in 1..len {
             if is_aarch64
-                && matches!(
-                    block.instructions[k].kind,
-                    SelectedInstructionKind::CompareI64
-                        | SelectedInstructionKind::CompareI64Zero
-                        | SelectedInstructionKind::ZeroExtendU32
-                )
+                && (shifted_flag_consumer(block.instructions[k].kind)
+                    || block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32)
             {
                 let folder = WordFolder {
                     instructions: &block.instructions,

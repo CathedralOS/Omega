@@ -10370,6 +10370,33 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 if let SelectedTerminator::Return { instruction, .. } = &mut block.terminator {
                     instruction.operands[0].virtual_register = VirtualRegisterId(1);
                 }
+                for immediate in [
+                    semantic_vocabulary::IntegerValue::Signed(0),
+                    semantic_vocabulary::IntegerValue::Unsigned(0),
+                    semantic_vocabulary::IntegerValue::Unsigned(1),
+                ] {
+                    let mut modified = pair.clone();
+                    modified.blocks[0].instructions[2] = mk_inst(
+                        2,
+                        SelectedInstructionKind::CompareI64Immediate { immediate },
+                        keys.compare_i64_immediate,
+                        env.constraint(keys.compare_i64_immediate).unwrap(),
+                        &[VirtualRegisterId(3)],
+                    );
+                    super::strength_reduce::fuse_shifted_alu_and_adds(
+                        &mut modified,
+                        &env,
+                        &keys,
+                        gpr_class,
+                    );
+                    assert_eq!(
+                        modified.blocks[0].instructions.iter().any(|i| matches!(
+                            i.kind,
+                            SelectedInstructionKind::TestShiftedI64 { .. }
+                        )),
+                        expect_tst && immediate != semantic_vocabulary::IntegerValue::Unsigned(1)
+                    );
+                }
                 let mut cross_block = pair.clone();
                 let predecessor = &mut cross_block.blocks[0];
                 let reader = predecessor.instructions.pop().unwrap();
