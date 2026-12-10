@@ -1,0 +1,8 @@
+use activation_lease_park_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "activation_lease_park" };
+    _ = builder.tests.group::<|test|::ActivationLeaseParkTests::run>();
+}

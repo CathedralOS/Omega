@@ -365,16 +365,16 @@ pub fn prepare_shape(
         || boundary.service_reach_is_installation_bound
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
-        || !only_declared_inputs(boundary)
         || !boundary.unconditional_termination
-        || text(closed.template.identity())? != source_owner("prepare")
-        || text(closed.template_entry.identity())? != source_owner("prepare::entry")
         || closed.capture.is_some()
         || source.machine != boundary.owner
         || source.callable != boundary.identity
         || checked.service_declaration != source.contract
         || source.published_may_suspend
         || source.published_may_block
+        || !only_declared_inputs(boundary)
+        || text(closed.template.identity())? != source_owner("prepare")
+        || text(closed.template_entry.identity())? != source_owner("prepare::entry")
     {
         return Err("prepare differs from its sealed core declaration");
     }
@@ -694,20 +694,25 @@ fn reply_result_matches(
 
 pub fn scalar_identity(scalar: semantic_vocabulary::ScalarType) -> Option<String> {
     use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, ScalarType};
-    let atom = match scalar {
-        ScalarType::Boolean => "bool".into(),
-        ScalarType::Integer(i) if i.is_address() => "address".into(),
-        ScalarType::Integer(i) => format!(
-            "{}{}",
-            if i.sign() == IntegerSign::Signed {
-                'i'
-            } else {
-                'u'
-            },
-            i.bits()?
-        ),
-        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => "f32".into(),
-        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => "f64".into(),
+    let atom: std::borrow::Cow<'static, str> = match scalar {
+        ScalarType::Boolean => std::borrow::Cow::Borrowed("bool"),
+        ScalarType::Integer(i) if i.is_address() => std::borrow::Cow::Borrowed("address"),
+        ScalarType::Integer(i) => match (i.sign(), i.bits()?) {
+            (IntegerSign::Signed, 8) => std::borrow::Cow::Borrowed("i8"),
+            (IntegerSign::Signed, 16) => std::borrow::Cow::Borrowed("i16"),
+            (IntegerSign::Signed, 32) => std::borrow::Cow::Borrowed("i32"),
+            (IntegerSign::Signed, 64) => std::borrow::Cow::Borrowed("i64"),
+            (IntegerSign::Signed, 128) => std::borrow::Cow::Borrowed("i128"),
+            (IntegerSign::Unsigned, 8) => std::borrow::Cow::Borrowed("u8"),
+            (IntegerSign::Unsigned, 16) => std::borrow::Cow::Borrowed("u16"),
+            (IntegerSign::Unsigned, 32) => std::borrow::Cow::Borrowed("u32"),
+            (IntegerSign::Unsigned, 64) => std::borrow::Cow::Borrowed("u64"),
+            (IntegerSign::Unsigned, 128) => std::borrow::Cow::Borrowed("u128"),
+            (IntegerSign::Signed, bits) => std::borrow::Cow::Owned(format!("i{bits}")),
+            (IntegerSign::Unsigned, bits) => std::borrow::Cow::Owned(format!("u{bits}")),
+        },
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => std::borrow::Cow::Borrowed("f32"),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => std::borrow::Cow::Borrowed("f64"),
         ScalarType::Callable(_) => return None,
     };
     Some(application_identity::type_identity::compiler_type_identity(
@@ -722,8 +727,6 @@ fn checked_reply(
     use terminal_psi::{
         BoundaryCompletion, BoundaryRequirementKind, CheckedBoundaryExecution, ClosedReachArgument,
     };
-    let operation = ActivationOperation::Park;
-    let name = "park";
     let checked = boundary
         .declaration
         .as_ref()
@@ -734,10 +737,7 @@ fn checked_reply(
         .specialization
         .as_ref()
         .ok_or("park has no closed reply type")?;
-    if checked.execution != CheckedBoundaryExecution::OwnedActivation(operation)
-        || text(specialized.template.identity()) != Some(source_owner(name).as_str())
-        || text(specialized.template_entry.identity())
-            != Some(source_owner(&format!("{name}::entry")).as_str())
+    if checked.execution != CheckedBoundaryExecution::OwnedActivation(ActivationOperation::Park)
         || specialized.capture.is_some()
         || source.machine != boundary.owner
         || source.callable != boundary.identity
@@ -756,8 +756,10 @@ fn checked_reply(
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
         || source.contract == [0; 32]
-        || !only_declared_inputs(boundary)
         || !boundary.result_reference_regions.is_empty()
+        || !only_declared_inputs(boundary)
+        || text(specialized.template.identity()) != Some(source_owner("park").as_str())
+        || text(specialized.template_entry.identity()) != Some(source_owner("park::entry").as_str())
     {
         return Err("park differs from its sealed source or suspension contract");
     }
@@ -853,10 +855,6 @@ pub fn resume_permit(
         return Err("resume needs owner, permit and value");
     };
     if checked.execution != CheckedBoundaryExecution::OwnedActivation(ActivationOperation::Resume)
-        || module.identities.text(closed.template.identity())
-            != Some(source_owner("resume").as_str())
-        || module.identities.text(closed.template_entry.identity())
-            != Some(source_owner("resume::entry").as_str())
         || closed.capture.is_some()
         || source.machine != boundary.owner
         || source.callable != boundary.identity
@@ -873,9 +871,13 @@ pub fn resume_permit(
         || boundary.service_reach_is_installation_bound
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
-        || !only_declared_inputs(boundary)
         || !boundary.unconditional_termination
         || boundary.parameter_order.get(1) != Some(&BoundaryParameterKind::Structural)
+        || !only_declared_inputs(boundary)
+        || module.identities.text(closed.template.identity())
+            != Some(source_owner("resume").as_str())
+        || module.identities.text(closed.template_entry.identity())
+            != Some(source_owner("resume::entry").as_str())
     {
         return Err("resume has a different operation or value type");
     }
@@ -904,6 +906,56 @@ pub fn resume_permit(
         .filter(|p| p.position == 1)
         .ok_or("resume needs its original answer permit")?;
     publication_shape(module, permit, *declared, *value, *reply, "AnswerRole", 1)
+}
+
+fn check_reply_issuance_policy(
+    module: &TerminalModule,
+    qualified: &terminal_psi::StructuralDomainDeclaration,
+    carrier_id: semantic_vocabulary::StructuralTypeId,
+    mismatch_message: &'static str,
+) -> Result<(), &'static str> {
+    static REPLY_ISSUER_IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    static LEASE_ISSUER_IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let plan = qualified
+        .access_policy
+        .as_ref()
+        .ok_or("publication lost its issuance policy")?;
+    let Some(routes) = plan.issuance.as_deref() else {
+        return Err("only the checked reply issuer may mint a publication");
+    };
+    if qualified.carrier != carrier_id
+        || routes.is_empty()
+        || routes.len() > 2
+        || !matches!(plan.writers.as_slice(), [((root, Some(path)), writers)]
+            if *root == plan.schema.root() && path.is_empty() && writers.is_empty())
+    {
+        return Err(mismatch_message);
+    }
+    let reply_issuer = REPLY_ISSUER_IDENTITY.get_or_init(|| {
+        core_owner(
+            &language_core::bundled_files::core_revision::REPLY,
+            "new_reply_pair",
+        )
+    });
+    let lease_issuer = LEASE_ISSUER_IDENTITY.get_or_init(|| {
+        core_owner(
+            &language_core::bundled_files::core_revision::REPLY,
+            "new_lease_pair",
+        )
+    });
+    let valid_routes = routes.iter().all(|(_, route)| match route {
+        terminal_psi::StructuralEstablishmentRoute::ExactMachine { declaration, .. } => {
+            matches!(
+                module.identities.text(declaration.identity()),
+                Some(name) if name == reply_issuer.as_str() || name == lease_issuer.as_str()
+            )
+        }
+        _ => false,
+    });
+    if !valid_routes {
+        return Err(mismatch_message);
+    }
+    Ok(())
 }
 
 fn publication_shape(
@@ -936,39 +988,12 @@ fn publication_shape(
     let qualified = module
         .structural_domain(*qualification)
         .ok_or("publication domain is absent")?;
-    let plan = qualified
-        .access_policy
-        .as_ref()
-        .ok_or("publication lost its issuance policy")?;
-    let Some(routes) = plan.issuance.as_deref() else {
-        return Err("only the checked reply issuer may mint a publication");
-    };
-    let reply_issuer = core_owner(
-        &language_core::bundled_files::core_revision::REPLY,
-        "new_reply_pair",
-    );
-    let lease_issuer = core_owner(
-        &language_core::bundled_files::core_revision::REPLY,
-        "new_lease_pair",
-    );
-    let valid_routes = !routes.is_empty()
-        && routes.len() <= 2
-        && routes.iter().all(|(_, route)| match route {
-            terminal_psi::StructuralEstablishmentRoute::ExactMachine { declaration, .. } => {
-                matches!(
-                    text(declaration.identity()),
-                    Some(name) if name == reply_issuer || name == lease_issuer
-                )
-            }
-            _ => false,
-        });
-    if !valid_routes
-        || qualified.carrier != carrier.id
-        || !matches!(plan.writers.as_slice(), [((root, Some(path)), writers)]
-            if *root == plan.schema.root() && path.is_empty() && writers.is_empty())
-    {
-        return Err("park request must retain its exact issuer and deny re-targeting the slot");
-    }
+    check_reply_issuance_policy(
+        module,
+        qualified,
+        carrier.id,
+        "park request must retain its exact issuer and deny re-targeting the slot",
+    )?;
     let StructuralTypeShape::Record {
         fields,
         storage: terminal_psi::StructuralRecordStorage::Packed,

@@ -1,0 +1,250 @@
+use activation_lease_park.omg as alp;
+
+public trait ActivationLeaseParkTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_preparation_matching_and_forwarded_quals()
+    satisfies ActivationLeaseParkTests::run
+    crashes? Trap
+{
+    require_true(|alp|::transfers_owner(|alp|::OP_PREPARE));
+    require_true(|alp|::transfers_owner(|alp|::OP_OPEN_LEASE));
+    require_true(|alp|::transfers_owner(|alp|::OP_RESUME_LEASE));
+    require_true(!|alp|::transfers_owner(|alp|::OP_PARK));
+    require_true(!|alp|::transfers_owner(|alp|::OP_LEASE_GET));
+
+    let prep_fixed: |alp|::PrepSignature = |alp|::PrepSignature {
+        op: |alp|::OP_PREPARE,
+        arg_count: 4u64,
+        args_id: 10u64,
+        result_id: 20u64,
+        worker_id: 30u64,
+        plan_id: 40u64,
+        plan_kind: |alp|::PLAN_FIXED
+    };
+    let step_fixed: |alp|::PrepSignature = |alp|::PrepSignature {
+        op: |alp|::OP_STEP_FIXED_PROGRESS,
+        arg_count: 3u64,
+        args_id: 10u64,
+        result_id: 20u64,
+        worker_id: 30u64,
+        plan_id: 0u64,
+        plan_kind: 0u64
+    };
+    let step_split: |alp|::PrepSignature = |alp|::PrepSignature {
+        op: |alp|::OP_STEP_SPLIT,
+        arg_count: 3u64,
+        args_id: 10u64,
+        result_id: 20u64,
+        worker_id: 30u64,
+        plan_id: 0u64,
+        plan_kind: 0u64
+    };
+    let open_lease: |alp|::PrepSignature = |alp|::PrepSignature {
+        op: |alp|::OP_OPEN_LEASE,
+        arg_count: 7u64,
+        args_id: 10u64,
+        result_id: 20u64,
+        worker_id: 30u64,
+        plan_id: 40u64,
+        plan_kind: 0u64
+    };
+    let get_mut: |alp|::PrepSignature = |alp|::PrepSignature {
+        op: |alp|::OP_LEASE_GET_MUTABLE,
+        arg_count: 6u64,
+        args_id: 10u64,
+        result_id: 20u64,
+        worker_id: 30u64,
+        plan_id: 40u64,
+        plan_kind: 0u64
+    };
+    require_true(|alp|::same_preparation(step_fixed, prep_fixed));
+    require_true(!|alp|::same_preparation(step_split, prep_fixed));
+    require_true(|alp|::same_preparation(open_lease, prep_fixed));
+    require_true(|alp|::same_preparation(get_mut, prep_fixed));
+
+    // Forwarded qualifications: root and projected match accepted, minted domain rejected.
+    let root_quals: [u64; 1] = [77u64];
+    let proj_quals: [|alp|::ProjectedQualRow; 1] = [|alp|::ProjectedQualRow { tail_len: 1u64, tail_hash: 500u64, domain: 88u64 }];
+    let allowed: [|alp|::AllowedFieldSource; 1] = [|alp|::AllowedFieldSource { field_identity: 9u64, has_source: true, root_qual_start: 0u64, root_qual_len: 1u64, proj_qual_start: 0u64, proj_qual_len: 1u64 }];
+    let ok_out: [|alp|::OutputQualRow; 2] = [
+        |alp|::OutputQualRow {
+            has_case_and_field: true,
+            case_id: 2u64,
+            field_identity: 9u64,
+            tail_len: 0u64,
+            tail_hash: 0u64,
+            domain: 77u64
+        },
+        |alp|::OutputQualRow {
+            has_case_and_field: true,
+            case_id: 2u64,
+            field_identity: 9u64,
+            tail_len: 1u64,
+            tail_hash: 500u64,
+            domain: 88u64
+        }
+    ];
+    let bad_out: [|alp|::OutputQualRow; 1] = [|alp|::OutputQualRow { has_case_and_field: true, case_id: 2u64, field_identity: 9u64, tail_len: 0u64, tail_hash: 0u64, domain: 99u64 }];
+    require_true(|alp|::forwarded_qualifications(@ok_out[..], 2u64, @allowed[..], @root_quals[..], @proj_quals[..]));
+    require_true(!|alp|::forwarded_qualifications(@bad_out[..], 2u64, @allowed[..], @root_quals[..], @proj_quals[..]));
+}
+
+public machine test_publication_and_lease_shapes()
+    satisfies ActivationLeaseParkTests::run
+    crashes? Trap
+{
+    let routes_ok: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_LEASE_ISSUER];
+    let routes_bad: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_OTHER];
+    let pub_in: |alp|::PublicationCheckInput = |alp|::PublicationCheckInput {
+        request_access: |alp|::ACCESS_OWNED,
+        request_mult: |alp|::MULT_LINEAR,
+        carrier_mult: |alp|::MULT_LINEAR,
+        is_publication_decl: true,
+        owns_linear_claim: true,
+        has_projected_quals: false,
+        has_additional_quals: false,
+        qual_count: 1u64,
+        has_access_policy: true,
+        has_issuance: true,
+        route_start: 0u64,
+        route_len: 2u64,
+        carrier_matches_domain: true,
+        single_empty_writer_denial: true,
+        is_packed_single_field_record: true,
+        anchor_is_shared_u8_ref: true,
+        anchor_decl_matches: true,
+        anchor_is_erased: false,
+        anchor_has_storage: false,
+        declared_type_matches: true,
+        qualified_id_matches: true,
+        subject_id_matches: true,
+        carrier_id_matches: true
+    };
+    require_true(|alp|::check_publication_anchor(pub_in, @routes_ok[..]) == |alp|::ERR_OK);
+    require_true(|alp|::check_publication_anchor(pub_in, @routes_bad[..]) == |alp|::ERR_PUB_ISSUANCE_POLICY);
+
+    // Lease carrier operand matching (stored-reply normalization accepted).
+    let carrier_in: |alp|::LeaseCarrierInput = |alp|::LeaseCarrierInput {
+        owns_linear_claim: true,
+        multiplicity: |alp|::MULT_LINEAR,
+        is_suspension_lease_decl: true,
+        is_borrowing_opaque: true,
+        ready_operand_count: 5u64,
+        lease_operand_count: 9u64,
+        ready_args: 1u64,
+        ready_out: 2u64,
+        ready_entry: 3u64,
+        ready_plan: 4u64,
+        lease_args: 1u64,
+        lease_out: 2u64,
+        lease_mode: |alp|::LEASE_MUTABLE,
+        lease_payload: 55u64,
+        lease_reply: 66u64,
+        lease_entry: 3u64,
+        lease_plan: 4u64,
+        expected_mode: |alp|::LEASE_MUTABLE,
+        expected_payload: 50u64,
+        expected_stored_payload: 55u64,
+        expected_reply: 60u64,
+        expected_stored_reply: 66u64
+    };
+    require_true(|alp|::check_lease_carrier(carrier_in) == |alp|::ERR_OK);
+
+    // OpenLease single-pass sum recognition (Mismatch before Leased, reversed mismatch fields).
+    let cases: [|alp|::OpenLeaseCaseRow; 2] = [
+        |alp|::OpenLeaseCaseRow {
+            id: 20u64,
+            tag: |alp|::CASE_MISMATCH,
+            field_start: 0u64,
+            field_len: 2u64
+        },
+        |alp|::OpenLeaseCaseRow {
+            id: 10u64,
+            tag: |alp|::CASE_LEASED,
+            field_start: 2u64,
+            field_len: 1u64
+        }
+    ];
+    let fields: [|alp|::OpenLeaseFieldRow; 3] = [
+        |alp|::OpenLeaseFieldRow {
+            id: 202u64,
+            tag: |alp|::FIELD_PERMIT,
+            has_storage: false,
+            is_erased: false,
+            is_structural: true,
+            type_id: 900u64
+        },
+        |alp|::OpenLeaseFieldRow {
+            id: 201u64,
+            tag: |alp|::FIELD_OWNER,
+            has_storage: false,
+            is_erased: false,
+            is_structural: true,
+            type_id: 800u64
+        },
+        |alp|::OpenLeaseFieldRow {
+            id: 101u64,
+            tag: |alp|::FIELD_LEASE,
+            has_storage: false,
+            is_erased: false,
+            is_structural: true,
+            type_id: 700u64
+        }
+    ];
+    let ol: |alp|::OpenLeaseResult = |alp|::check_open_lease_result_shape(true, true, false, @cases[..], @fields[..], 800u64, 900u64, true);
+    require_true(ol.status == |alp|::ERR_OK);
+    require_true(ol.leased_case == 10u64 && ol.leased_field == 101u64 && ol.lease_owner == 700u64);
+    require_true(ol.mismatch_case == 20u64 && ol.mismatch_owner == 201u64 && ol.mismatch_permit == 202u64);
+
+    // LeaseGet mutable vs shared, and ResumeLease.
+    let get_ok: |alp|::LeaseGetInput = |alp|::LeaseGetInput {
+        mutable_access: true,
+        param_count_ok: true,
+        param_access: |alp|::ACCESS_MUTABLE_BORROW,
+        param_has_quals: false,
+        result_is_ref: true,
+        result_ref_access: |alp|::ACCESS_MUTABLE_BORROW,
+        result_has_quals: false,
+        referent_matches_payload: true,
+        carrier_ok: true
+    };
+    require_true(|alp|::check_lease_get_shape(get_ok) == |alp|::ERR_OK);
+
+    let res_ok: |alp|::ResumeLeaseInput = |alp|::ResumeLeaseInput {
+        lease_pos_zero: true,
+        lease_access: |alp|::ACCESS_OWNED,
+        lease_mult: |alp|::MULT_LINEAR,
+        lease_has_quals: false,
+        reply_param_is_scalar: true,
+        reply_scalar_matches: true,
+        reply_struct_owned_and_matches: false,
+        carrier_ok: true,
+        result_is_structural: true,
+        result_matches_ready_owner: true,
+        result_mult: |alp|::MULT_LINEAR,
+        result_has_quals: false
+    };
+    require_true(|alp|::check_resume_lease_shape(res_ok) == |alp|::ERR_OK);
+}
