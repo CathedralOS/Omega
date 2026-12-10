@@ -1,0 +1,14 @@
+use {omega}/build/dependency.omg;
+use isa_x86_64_test.omg as ixtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_isa_x86_64" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-x86_64" }));
+    _ = builder.tests.group::<|ixtest|::IsaX86Tests::run, |ixtest|::with_isa_x86_bufs>();
+}
