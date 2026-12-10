@@ -5,7 +5,6 @@
 
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::IntegerValue;
-use std::collections::BTreeMap;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{TerminalEffectRejection, TerminalProgram, TerminalScalarValue};
 use terminal_psi::BoundaryMachineDeclaration;
@@ -17,7 +16,7 @@ pub(super) mod mapped;
 
 #[derive(Default)]
 pub(super) struct Handles {
-    entries: BTreeMap<i64, State>,
+    entries: Vec<Option<State>>,
 }
 
 enum State {
@@ -26,13 +25,24 @@ enum State {
 }
 
 impl Handles {
+    fn slot_index(guest: i64) -> Option<usize> {
+        guest
+            .checked_sub(3)
+            .and_then(|offset| usize::try_from(offset).ok())
+    }
+
     fn translate(&self, guest: i64) -> Result<i64, TerminalEffectRejection> {
-        match self.entries.get(&guest) {
+        if guest == 0 {
+            return Ok(0);
+        }
+        match Self::slot_index(guest)
+            .and_then(|index| self.entries.get(index))
+            .and_then(Option::as_ref)
+        {
             Some(State::Open(native)) => Ok(*native),
             Some(State::Uncertain) => {
                 Err(rejection("Windows handle is uncertain after failed close"))
             }
-            None if guest == 0 => Ok(0),
             None => Err(rejection(
                 "Windows file handle is outside the supplied guest namespace",
             )),
@@ -43,11 +53,36 @@ impl Handles {
         if native == 0 || native == -1 {
             return Ok(native);
         }
-        let guest = (3..=i64::MAX)
-            .find(|guest| !self.entries.contains_key(guest))
+        if let Some(index) = self.entries.iter().position(Option::is_none) {
+            let guest = i64::try_from(index)
+                .ok()
+                .and_then(|offset| offset.checked_add(3))
+                .ok_or_else(|| rejection("guest Windows handle namespace is exhausted"))?;
+            self.entries[index] = Some(State::Open(native));
+            return Ok(guest);
+        }
+        let index = self.entries.len();
+        let guest = i64::try_from(index)
+            .ok()
+            .and_then(|offset| offset.checked_add(3))
             .ok_or_else(|| rejection("guest Windows handle namespace is exhausted"))?;
-        self.entries.insert(guest, State::Open(native));
+        self.entries.push(Some(State::Open(native)));
         Ok(guest)
+    }
+
+    fn close_succeeded(&mut self, guest: i64) {
+        if let Some(slot) = Self::slot_index(guest).and_then(|index| self.entries.get_mut(index)) {
+            *slot = None;
+        }
+    }
+
+    fn mark_uncertain(&mut self, guest: i64) {
+        if let Some(index) = Self::slot_index(guest) {
+            if index >= self.entries.len() {
+                self.entries.resize_with(index + 1, || None);
+            }
+            self.entries[index] = Some(State::Uncertain);
+        }
     }
 }
 
@@ -488,13 +523,9 @@ impl Call {
                     })?)?;
                 if guest != 0 {
                     if signed(&value)? != 0 {
-                        self.context.windows.borrow_mut().entries.remove(&guest);
+                        self.context.windows.borrow_mut().close_succeeded(guest);
                     } else {
-                        self.context
-                            .windows
-                            .borrow_mut()
-                            .entries
-                            .insert(guest, State::Uncertain);
+                        self.context.windows.borrow_mut().mark_uncertain(guest);
                     }
                 }
                 Ok(value)

@@ -1,0 +1,8 @@
+use host_imports_test.omg as hitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_host_imports" };
+    _ = builder.tests.group::<|hitest|::InterpreterHostImportsTests::run>();
+}

@@ -1,0 +1,204 @@
+use descriptor_mode_and_grants.omg as hi;
+
+public trait InterpreterHostImportsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_descriptor_mode_table()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable table: |hi|::DescriptorModeTable = |hi|::descriptor_mode_table_new();
+    // Default mode is O_TEXT; switching descriptor 1 to O_BINARY returns O_TEXT.
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_BINARY) == |hi|::O_TEXT);
+    // Rejected invalid modes leave previous mode intact.
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, 0i32) == -1i32);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, 4660i32) == -1i32);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, -1i32) == -1i32);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, 16385i32) == -1i32);
+    // Descriptor 2 remains O_TEXT; descriptor 1 still holds O_BINARY.
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 2i32, |hi|::O_TEXT) == |hi|::O_TEXT);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_TEXT) == |hi|::O_BINARY);
+    // Out-of-range descriptors fail without side effects.
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 3i32, |hi|::O_BINARY) == -1i32);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, -1i32, |hi|::O_BINARY) == -1i32);
+    // All Unicode modes report O_WTEXT as the previous mode (MSVCRT parity).
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_WTEXT) == |hi|::O_TEXT);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_TEXT) == |hi|::O_WTEXT);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_U16TEXT) == |hi|::O_TEXT);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_TEXT) == |hi|::O_WTEXT);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_U8TEXT) == |hi|::O_TEXT);
+    assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_TEXT) == |hi|::O_WTEXT);
+}
+
+machine test_program_grant_table()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|hi|::ProgramGrantEntry; 8];
+    mutable pool: [u8; 64];
+    mutable count: u64 = 0u64;
+    mutable pool_used: u64 = 0u64;
+
+    // "/tools/z"
+    let path_z: [u8; 8] = [47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 122u8];
+    // "/tools/a"
+    let path_a: [u8; 8] = [47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 97u8];
+    // "/bin/cc"
+    let path_b: [u8; 7] = [47u8, 98u8, 105u8, 110u8, 47u8, 99u8, 99u8];
+    // Invalid relative path "tools/a"
+    let bad_rel: [u8; 7] = [116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 97u8];
+    // Invalid traversal "/tools/../a"
+    let bad_dotdot: [u8; 11] = [
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        47u8,
+        46u8,
+        46u8,
+        47u8,
+        97u8
+    ];
+
+    let r1: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @path_z[..], 60000u64, 10u64);
+    assert_true(r1.status == |hi|::GRANT_OK);
+    count = r1.new_count;
+    pool_used = r1.new_pool_used;
+
+    let r2: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @path_a[..], 30000u64, 20u64);
+    assert_true(r2.status == |hi|::GRANT_OK);
+    count = r2.new_count;
+    pool_used = r2.new_pool_used;
+
+    let r3: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @path_b[..], 15000u64, 30u64);
+    assert_true(r3.status == |hi|::GRANT_OK);
+    count = r3.new_count;
+    pool_used = r3.new_pool_used;
+    assert_true(count == 3u64);
+
+    // Duplicate logical path is rejected cleanly without modifying count.
+    let dup: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @path_a[..], 1000u64, 99u64);
+    assert_true(dup.status == |hi|::GRANT_ERR_DUPLICATE);
+    assert_true(dup.new_count == 3u64);
+
+    // Invalid paths are rejected.
+    let inv1: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @bad_rel[..], 1000u64, 1u64);
+    assert_true(inv1.status == |hi|::GRANT_ERR_INVALID_PATH);
+    let inv2: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @bad_dotdot[..], 1000u64, 1u64);
+    assert_true(inv2.status == |hi|::GRANT_ERR_INVALID_PATH);
+
+    // Sorted order is ["/bin/cc", "/tools/a", "/tools/z"].
+    let lb: |hi|::GrantLookupResult = |hi|::lookup_program_grant(@entries[..], count, @pool[..], @path_b[..]);
+    assert_true(lb.found && lb.index == 0u64 && entries[0u64].pinned_id == 30u64);
+    let la: |hi|::GrantLookupResult = |hi|::lookup_program_grant(@entries[..], count, @pool[..], @path_a[..]);
+    assert_true(la.found && la.index == 1u64 && entries[1u64].pinned_id == 20u64);
+    let lz: |hi|::GrantLookupResult = |hi|::lookup_program_grant(@entries[..], count, @pool[..], @path_z[..]);
+    assert_true(lz.found && lz.index == 2u64 && entries[2u64].pinned_id == 10u64);
+}
+
+machine test_windows_handle_table()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable slots: [|hi|::WindowsHandleSlot; 8];
+    mutable len: u64 = 0u64;
+
+    // Sentinel handles 0 and -1 pass through without allocating slots.
+    let s0: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 0i64);
+    assert_true(s0.ok && s0.guest == 0i64 && s0.new_len == 0u64);
+    let s1: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, -1i64);
+    assert_true(s1.ok && s1.guest == -1i64 && s1.new_len == 0u64);
+    let t0: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 0i64);
+    assert_true(t0.status == |hi|::WIN_TRANS_OK && t0.native == 0i64);
+
+    // Acquire two handles: guests 3 and 4.
+    let a1: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 100i64);
+    assert_true(a1.ok && a1.guest == 3i64);
+    len = a1.new_len;
+    let a2: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 200i64);
+    assert_true(a2.ok && a2.guest == 4i64);
+    len = a2.new_len;
+
+    let tr1: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 3i64);
+    assert_true(tr1.status == |hi|::WIN_TRANS_OK && tr1.native == 100i64);
+
+    // Failed close poisons guest 3 as Uncertain; next acquire skips it (gets 5).
+    |hi|::windows_close_handle(@mutable slots[..], len, 3i64, false);
+    let tu: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 3i64);
+    assert_true(tu.status == |hi|::WIN_TRANS_UNCERTAIN);
+
+    let a3: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 300i64);
+    assert_true(a3.ok && a3.guest == 5i64);
+    len = a3.new_len;
+
+    // Successful close frees guest 4; next acquire reuses lowest empty slot (4).
+    |hi|::windows_close_handle(@mutable slots[..], len, 4i64, true);
+    let to: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 4i64);
+    assert_true(to.status == |hi|::WIN_TRANS_OUTSIDE);
+
+    let a4: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 400i64);
+    assert_true(a4.ok && a4.guest == 4i64 && a4.new_len == 3u64);
+}
+
+machine test_wasi_handle_tables()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable fds: [u8; 8];
+    mutable fd_len: u64 = |hi|::wasi_init_fds(@mutable fds[..], true);
+    assert_true(|hi|::wasi_fd_kind(@fds[..], fd_len, 3u32) == |hi|::WASI_FD_PREOPEN);
+    assert_true(|hi|::wasi_fd_kind(@fds[..], fd_len, 2u32) == |hi|::WASI_FD_CLOSED);
+
+    // Monotonic allocation starts at fd 4 and never reuses closed fds.
+    let f1: |hi|::WasiFdAllocResult = |hi|::wasi_alloc_fd(@mutable fds[..], fd_len, |hi|::WASI_FD_FILE);
+    assert_true(f1.ok && f1.fd == 4u32);
+    fd_len = f1.new_len;
+    assert_true(|hi|::wasi_close_fd(@mutable fds[..], fd_len, 4u32));
+    assert_true(!|hi|::wasi_close_fd(@mutable fds[..], fd_len, 4u32));
+    assert_true(|hi|::wasi_fd_kind(@fds[..], fd_len, 4u32) == |hi|::WASI_FD_CLOSED);
+
+    let f2: |hi|::WasiFdAllocResult = |hi|::wasi_alloc_fd(@mutable fds[..], fd_len, |hi|::WASI_FD_DIR);
+    assert_true(f2.ok && f2.fd == 5u32);
+    fd_len = f2.new_len;
+    // Closing preopen fd 3 succeeds as a no-op without removing preopen root.
+    assert_true(|hi|::wasi_close_fd(@mutable fds[..], fd_len, 3u32));
+    assert_true(|hi|::wasi_fd_kind(@fds[..], fd_len, 3u32) == |hi|::WASI_FD_PREOPEN);
+
+    // 1-based monotonic pollables.
+    mutable pollables: [|hi|::WasiPollableSlot; 8];
+    mutable poll_len: u64 = 0u64;
+    let p1: |hi|::WasiPollableAllocResult = |hi|::wasi_alloc_pollable(@mutable pollables[..], poll_len, 5000u64);
+    assert_true(p1.ok && p1.id == 1u32);
+    poll_len = p1.new_len;
+    let q1: |hi|::WasiPollableLookup = |hi|::wasi_get_pollable(@pollables[..], poll_len, 1u32);
+    assert_true(q1.live && q1.duration_ns == 5000u64);
+    |hi|::wasi_drop_pollable(@mutable pollables[..], poll_len, 1u32);
+    let q2: |hi|::WasiPollableLookup = |hi|::wasi_get_pollable(@pollables[..], poll_len, 1u32);
+    assert_true(!q2.live);
+    let p2: |hi|::WasiPollableAllocResult = |hi|::wasi_alloc_pollable(@mutable pollables[..], poll_len, 9000u64);
+    assert_true(p2.ok && p2.id == 2u32);
+}

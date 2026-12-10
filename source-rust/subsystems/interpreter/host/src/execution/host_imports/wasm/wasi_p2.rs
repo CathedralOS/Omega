@@ -230,9 +230,7 @@ impl WasiP2Op {
             }
             Self::MonotonicSubscribeDuration => {
                 let duration = scalar_u64(args, 0)?;
-                let id = state.next_pollable;
-                state.next_pollable = state.next_pollable.saturating_add(1);
-                state.pollables.insert(id, duration);
+                let id = state.alloc_pollable(duration);
                 u32_result(id)
             }
             Self::WallNow => {
@@ -244,19 +242,19 @@ impl WasiP2Op {
             }
             Self::PollableBlock => {
                 let id = scalar_u32(args, 0)?;
-                if let Some(ns) = state.pollables.get(&id).copied() {
+                if let Some(ns) = state.pollable(id) {
                     wasi_sleep_ns(state.clock.as_ref(), ns)?;
                 }
                 Ok(TerminalEffectResult::Unit)
             }
             Self::PollableDrop => {
                 let id = scalar_u32(args, 0)?;
-                state.pollables.remove(&id);
+                state.drop_pollable(id);
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsGetDirectories => {
                 let retptr = scalar_u32(args, 0)?;
-                if state.fds.contains_key(&3) {
+                if state.has_fd(3) {
                     let dot_ptr = state.cabi_alloc(b".".to_vec(), 1)?;
                     let mut entry = Vec::with_capacity(12);
                     entry.extend_from_slice(&3u32.to_le_bytes());
@@ -278,7 +276,7 @@ impl WasiP2Op {
             }
             Self::FsDropDirStream => {
                 let stream = scalar_u32(args, 0)?;
-                state.dir_streams.remove(&stream);
+                state.drop_dir_stream(stream);
                 Ok(TerminalEffectResult::Unit)
             }
             Self::FsOpenAt => {

@@ -8,8 +8,6 @@
 //! without starting a native worker or touching the raw host namespace.
 
 #[cfg(windows)]
-use std::collections::HashMap;
-#[cfg(windows)]
 use std::rc::Rc;
 
 #[cfg(windows)]
@@ -389,19 +387,22 @@ fn prepare_open_relative(
     {
         return Err(invalid());
     }
-    let by_path: HashMap<&[Path], TerminalScalarValue> = buffer_req
+    let mut by_path: Vec<(&[Path], TerminalScalarValue)> = buffer_req
         .values()
         .iter()
         .map(|entry| (entry.path(), entry.value()))
         .collect();
+    by_path.sort_unstable_by(|left, right| left.0.cmp(right.0));
     let mut child_utf16 = Vec::with_capacity(unit_count);
     let buffer_loan = buffer_req.loan();
     for index in 0..unit_count {
         let target = buffer_loan
             .scalar_path(&[Path::FixedIndex(index as u64)])
             .ok_or_else(invalid)?;
-        let value = by_path.get(target.as_slice()).ok_or_else(invalid)?;
-        child_utf16.push(scalar_u16(value)?);
+        let slot = by_path
+            .binary_search_by(|(path, _)| (*path).cmp(target.as_slice()))
+            .map_err(|_| invalid())?;
+        child_utf16.push(scalar_u16(&by_path[slot].1)?);
     }
 
     let (iosb_req_idx, iosb_req) = find_unique_request(requests, |request| {

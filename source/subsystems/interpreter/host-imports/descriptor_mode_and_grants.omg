@@ -1,0 +1,670 @@
+// Data-oriented host-import runtime tables for interpreted Psi execution:
+// - Fixed 3-slot MSVCRT `_setmode` translation-mode table (zero heap allocations)
+// - Sorted `RuntimeProgramLaunchTable` logical-path grant table (zero key clones)
+// - Dense O(1) direct-indexed Windows guest HANDLE table (`guest - 3`)
+// - Dense O(1) direct-indexed WASI descriptor and pollable tables
+//
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/`:
+// `io/descriptor_mode.rs`, `program_launch.rs`, `filesystem/windows/windows.rs`,
+// and `wasm/mod.rs`.
+
+public const O_TEXT: i32 = 16384i32;
+public const O_BINARY: i32 = 32768i32;
+public const O_WTEXT: i32 = 65536i32;
+public const O_U16TEXT: i32 = 131072i32;
+public const O_U8TEXT: i32 = 262144i32;
+
+public const GRANT_OK: i32 = 0i32;
+public const GRANT_ERR_INVALID_PATH: i32 = -1i32;
+public const GRANT_ERR_DUPLICATE: i32 = -2i32;
+public const GRANT_ERR_CAPACITY: i32 = -3i32;
+
+public const WIN_HANDLE_EMPTY: u8 = 0u8;
+public const WIN_HANDLE_OPEN: u8 = 1u8;
+public const WIN_HANDLE_UNCERTAIN: u8 = 2u8;
+
+public const WIN_TRANS_OK: u8 = 0u8;
+public const WIN_TRANS_UNCERTAIN: u8 = 1u8;
+public const WIN_TRANS_OUTSIDE: u8 = 2u8;
+
+public const WASI_FD_CLOSED: u8 = 0u8;
+public const WASI_FD_PREOPEN: u8 = 1u8;
+public const WASI_FD_FILE: u8 = 2u8;
+public const WASI_FD_DIR: u8 = 3u8;
+
+// -----------------------------------------------------------------------------
+// 1. MSVCRT `_setmode` fixed 3-slot descriptor-mode table
+// -----------------------------------------------------------------------------
+
+public data DescriptorModeTable [copy] {
+    modes: [i32; 3];
+}
+
+public machine descriptor_mode_table_new(
+) -> DescriptorModeTable
+    terminates?
+{
+    DescriptorModeTable { modes: [O_TEXT, O_TEXT, O_TEXT] }
+}
+
+public machine is_valid_descriptor_mode(
+    mode: i32
+) -> bool
+    terminates?
+{
+    mode == O_TEXT || mode == O_BINARY || mode == O_WTEXT || mode == O_U16TEXT || mode == O_U8TEXT
+}
+
+public machine set_descriptor_mode(
+    table: @mutable DescriptorModeTable,
+    descriptor: i32,
+    mode: i32
+) -> i32
+    terminates?
+{
+    transition (descriptor < 0i32 || descriptor > 2i32 || !is_valid_descriptor_mode(mode)) {
+        true -> -1i32,
+        false -> {
+            let slot_idx: u64 = descriptor as u64;
+            let previous: i32 = table.modes[slot_idx];
+            table.modes[slot_idx] = mode;
+            transition (previous == O_U16TEXT || previous == O_U8TEXT) {
+                true -> O_WTEXT,
+                false -> previous
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 2. Sorted `RuntimeProgramLaunchTable` grant table
+// -----------------------------------------------------------------------------
+
+public data ProgramGrantEntry [copy] {
+    path_start: u64;
+    path_end: u64;
+    timeout_ms: u64;
+    pinned_id: u64;
+}
+
+public data GrantLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data GrantInsertResult [copy] {
+    status: i32;
+    new_count: u64;
+    new_pool_used: u64;
+}
+
+machine check_segment_valid(
+    seg: @[u8]
+) -> bool
+    terminates?
+{
+    transition (seg.length == 0u64) {
+        true -> false,
+        false -> {
+            transition (seg.length == 1u64) {
+                true -> {
+                    seg[0u64] != 46u8
+                },
+                false -> {
+                    transition (seg.length == 2u64) {
+                        true -> {
+                            seg[0u64] != 46u8 || seg[1u64] != 46u8
+                        },
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_logical_tail(
+    bytes: @[u8],
+    cursor: u64,
+    seg_start: u64
+) -> bool
+    requires seg_start <= cursor && cursor <= bytes.length
+    terminates?
+{
+    transition (cursor >= bytes.length) {
+        true -> check_segment_valid(@bytes[seg_start..cursor]),
+        false -> {
+            let b: u8 = bytes[cursor];
+            transition (b == 0u8 || b == 92u8) {
+                true -> false,
+                false -> {
+                    transition (b == 47u8) {
+                        true -> {
+                            transition (check_segment_valid(@bytes[seg_start..cursor])) {
+                                false -> false,
+                                true -> validate_logical_tail(bytes, cursor + 1u64, cursor + 1u64)
+                            }
+                        },
+                        false -> validate_logical_tail(bytes, cursor + 1u64, seg_start)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_logical_program_path(
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    transition (bytes.length < 2u64) {
+        true -> false,
+        false -> {
+            transition (bytes[0u64] != 47u8) {
+                true -> false,
+                false -> validate_logical_tail(bytes, 1u64, 1u64)
+            }
+        }
+    }
+}
+
+machine cmp_bytes_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> i32
+    requires idx <= a.length && idx <= b.length
+    terminates?
+{
+    transition (idx == a.length || idx == b.length) {
+        true -> {
+            transition (a.length < b.length) {
+                true -> -1i32,
+                false -> {
+                    transition (a.length > b.length) {
+                        true -> 1i32,
+                        false -> 0i32
+                    }
+                }
+            }
+        },
+        false -> {
+            let ca: u8 = a[idx];
+            let cb: u8 = b[idx];
+            transition (ca < cb) {
+                true -> -1i32,
+                false -> {
+                    transition (ca > cb) {
+                        true -> 1i32,
+                        false -> cmp_bytes_loop(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine grant_bsearch_loop(
+    entries: @[ProgramGrantEntry],
+    pool: @[u8],
+    lo: u64,
+    hi: u64,
+    path: @[u8]
+) -> GrantLookupResult
+    requires lo <= hi && hi <= entries.length
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> GrantLookupResult { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let entry: ProgramGrantEntry = entries[mid];
+            transition (entry.path_start <= entry.path_end && entry.path_end <= pool.length) {
+                false -> GrantLookupResult { found: false, index: mid },
+                true -> {
+                    let existing: @[u8] = @pool[entry.path_start..entry.path_end];
+                    let ord: i32 = cmp_bytes_loop(existing, path, 0u64);
+                    transition (ord == 0i32) {
+                        true -> GrantLookupResult { found: true, index: mid },
+                        false -> {
+                            transition (ord < 0i32) {
+                                true -> grant_bsearch_loop(entries, pool, mid + 1u64, hi, path),
+                                false -> grant_bsearch_loop(entries, pool, lo, mid, path)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_program_grant(
+    entries: @[ProgramGrantEntry],
+    count: u64,
+    pool: @[u8],
+    path: @[u8]
+) -> GrantLookupResult
+    requires count <= entries.length
+    terminates?
+{
+    grant_bsearch_loop(entries, pool, 0u64, count, path)
+}
+
+machine shift_grants_right(
+    entries: @mutable [ProgramGrantEntry],
+    dst_idx: u64,
+    stop_idx: u64
+)
+    requires stop_idx <= dst_idx && dst_idx < entries.length
+    terminates?
+{
+    transition (dst_idx == stop_idx) {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = dst_idx - 1u64;
+            entries[dst_idx] = entries[prev];
+            shift_grants_right(entries, prev, stop_idx)
+        }
+    }
+}
+
+machine copy_path_bytes(
+    dst: @mutable [u8],
+    dst_offset: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
+    terminates?
+{
+    transition (idx == src.length) {
+        true -> {
+        },
+        false -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_path_bytes(dst, dst_offset, src, idx + 1u64)
+        }
+    }
+}
+
+public machine insert_program_grant(
+    entries: @mutable [ProgramGrantEntry],
+    count: u64,
+    pool: @mutable [u8],
+    pool_used: u64,
+    path: @[u8],
+    timeout_ms: u64,
+    pinned_id: u64
+) -> GrantInsertResult
+    requires count <= entries.length && pool_used <= pool.length
+    ensures result.new_count <= entries.length && result.new_pool_used <= pool.length
+    terminates?
+{
+    transition (validate_logical_program_path(path)) {
+        false -> GrantInsertResult {
+                status: GRANT_ERR_INVALID_PATH,
+                new_count: count,
+                new_pool_used: pool_used
+            },
+        true -> {
+            let lookup: GrantLookupResult = grant_bsearch_loop(@entries[..], @pool[..], 0u64, count, path);
+            transition (lookup.found) {
+                true -> GrantInsertResult {
+                        status: GRANT_ERR_DUPLICATE,
+                        new_count: count,
+                        new_pool_used: pool_used
+                    },
+                false -> {
+                    let insert_idx: u64 = lookup.index;
+                    transition (count >= entries.length || insert_idx > count || path.length > pool.length - pool_used) {
+                        true -> GrantInsertResult {
+                                status: GRANT_ERR_CAPACITY,
+                                new_count: count,
+                                new_pool_used: pool_used
+                            },
+                        false -> {
+                            copy_path_bytes(pool, pool_used, path, 0u64);
+                            shift_grants_right(entries, count, insert_idx);
+                            entries[insert_idx] = ProgramGrantEntry {
+                                path_start: pool_used,
+                                path_end: pool_used + path.length,
+                                timeout_ms: timeout_ms,
+                                pinned_id: pinned_id
+                            };
+                            GrantInsertResult {
+                                status: GRANT_OK,
+                                new_count: count + 1u64,
+                                new_pool_used: pool_used + path.length
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 3. Dense O(1) Windows guest HANDLE table (`guest - 3`)
+// -----------------------------------------------------------------------------
+
+public data WindowsHandleSlot [copy] {
+    state: u8;
+    native: i64;
+}
+
+public data WindowsTranslateResult [copy] {
+    status: u8;
+    native: i64;
+}
+
+public data WindowsAcquireResult [copy] {
+    ok: bool;
+    guest: i64;
+    new_len: u64;
+}
+
+public machine windows_translate_handle(
+    slots: @[WindowsHandleSlot],
+    len: u64,
+    guest: i64
+) -> WindowsTranslateResult
+    requires len <= slots.length
+    terminates?
+{
+    transition (guest == 0i64) {
+        true -> WindowsTranslateResult { status: WIN_TRANS_OK, native: 0i64 },
+        false -> {
+            transition (guest < 3i64) {
+                true -> WindowsTranslateResult { status: WIN_TRANS_OUTSIDE, native: 0i64 },
+                false -> {
+                    let idx: u64 = (guest - 3i64) as u64;
+                    transition (idx >= len) {
+                        true -> WindowsTranslateResult { status: WIN_TRANS_OUTSIDE, native: 0i64 },
+                        false -> {
+                            let slot: WindowsHandleSlot = slots[idx];
+                            transition (slot.state == WIN_HANDLE_OPEN) {
+                                true -> WindowsTranslateResult { status: WIN_TRANS_OK, native: slot.native },
+                                false -> {
+                                    transition (slot.state == WIN_HANDLE_UNCERTAIN) {
+                                        true -> WindowsTranslateResult { status: WIN_TRANS_UNCERTAIN, native: 0i64 },
+                                        false -> WindowsTranslateResult { status: WIN_TRANS_OUTSIDE, native: 0i64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_free_win_slot(
+    slots: @[WindowsHandleSlot],
+    idx: u64,
+    len: u64
+) -> u64
+    requires idx <= len && len <= slots.length
+    terminates?
+{
+    transition (idx >= len) {
+        true -> len,
+        false -> {
+            transition (slots[idx].state == WIN_HANDLE_EMPTY) {
+                true -> idx,
+                false -> find_free_win_slot(slots, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine windows_acquire_handle(
+    slots: @mutable [WindowsHandleSlot],
+    len: u64,
+    native: i64
+) -> WindowsAcquireResult
+    requires len <= slots.length && slots.length <= 1048576u64
+    ensures result.new_len <= slots.length
+    terminates?
+{
+    transition (native == 0i64 || native == -1i64) {
+        true -> WindowsAcquireResult { ok: true, guest: native, new_len: len },
+        false -> {
+            let slot_idx: u64 = find_free_win_slot(@slots[..], 0u64, len);
+            transition (slot_idx < len) {
+                true -> {
+                    slots[slot_idx] = WindowsHandleSlot { state: WIN_HANDLE_OPEN, native: native };
+                    WindowsAcquireResult { ok: true, guest: (slot_idx as i64) + 3i64, new_len: len }
+                },
+                false -> {
+                    transition (len >= slots.length) {
+                        true -> WindowsAcquireResult { ok: false, guest: -1i64, new_len: len },
+                        false -> {
+                            slots[len] = WindowsHandleSlot { state: WIN_HANDLE_OPEN, native: native };
+                            WindowsAcquireResult { ok: true, guest: (len as i64) + 3i64, new_len: len + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine windows_close_handle(
+    slots: @mutable [WindowsHandleSlot],
+    len: u64,
+    guest: i64,
+    succeeded: bool
+)
+    requires len <= slots.length
+    terminates?
+{
+    transition (guest < 3i64) {
+        true -> {
+        },
+        false -> {
+            let idx: u64 = (guest - 3i64) as u64;
+            transition (idx >= len) {
+                true -> {
+                },
+                false -> {
+                    transition (succeeded) {
+                        true -> {
+                            slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_EMPTY, native: 0i64 };
+                        },
+                        false -> {
+                            slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_UNCERTAIN, native: 0i64 };
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 4. Dense O(1) WASI fd (3-based) and pollable (1-based) tables
+// -----------------------------------------------------------------------------
+
+public data WasiFdAllocResult [copy] {
+    ok: bool;
+    fd: u32;
+    new_len: u64;
+}
+
+public data WasiPollableAllocResult [copy] {
+    ok: bool;
+    id: u32;
+    new_len: u64;
+}
+
+public data WasiPollableLookup [copy] {
+    live: bool;
+    duration_ns: u64;
+}
+
+public data WasiPollableSlot [copy] {
+    live: bool;
+    duration_ns: u64;
+}
+
+public machine wasi_init_fds(
+    fds: @mutable [u8],
+    has_preopen: bool
+) -> u64
+    requires fds.length >= 1u64
+    ensures result == 1u64
+    terminates?
+{
+    transition (has_preopen) {
+        true -> {
+            fds[0u64] = WASI_FD_PREOPEN;
+            1u64
+        },
+        false -> {
+            fds[0u64] = WASI_FD_CLOSED;
+            1u64
+        }
+    }
+}
+
+public machine wasi_fd_kind(
+    fds: @[u8],
+    len: u64,
+    fd: u32
+) -> u8
+    requires len <= fds.length
+    terminates?
+{
+    transition (fd < 3u32) {
+        true -> WASI_FD_CLOSED,
+        false -> {
+            let idx: u64 = (fd - 3u32) as u64;
+            transition (idx >= len) {
+                true -> WASI_FD_CLOSED,
+                false -> fds[idx]
+            }
+        }
+    }
+}
+
+public machine wasi_alloc_fd(
+    fds: @mutable [u8],
+    len: u64,
+    kind: u8
+) -> WasiFdAllocResult
+    requires len <= fds.length && fds.length <= 1048576u64
+    ensures result.new_len <= fds.length
+    terminates?
+{
+    transition (len >= fds.length) {
+        true -> WasiFdAllocResult { ok: false, fd: 0u32, new_len: len },
+        false -> {
+            fds[len] = kind;
+            WasiFdAllocResult { ok: true, fd: (len as u32) + 3u32, new_len: len + 1u64 }
+        }
+    }
+}
+
+public machine wasi_close_fd(
+    fds: @mutable [u8],
+    len: u64,
+    fd: u32
+) -> bool
+    requires len <= fds.length
+    terminates?
+{
+    transition (fd == 3u32) {
+        true -> true,
+        false -> {
+            transition (fd < 3u32) {
+                true -> false,
+                false -> {
+                    let idx: u64 = (fd - 3u32) as u64;
+                    transition (idx >= len) {
+                        true -> false,
+                        false -> {
+                            let prev: u8 = fds[idx];
+                            transition (prev == WASI_FD_CLOSED) {
+                                true -> false,
+                                false -> {
+                                    fds[idx] = WASI_FD_CLOSED;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine wasi_alloc_pollable(
+    pollables: @mutable [WasiPollableSlot],
+    len: u64,
+    duration_ns: u64
+) -> WasiPollableAllocResult
+    requires len <= pollables.length && pollables.length <= 1048576u64
+    ensures result.new_len <= pollables.length
+    terminates?
+{
+    transition (len >= pollables.length) {
+        true -> WasiPollableAllocResult { ok: false, id: 0u32, new_len: len },
+        false -> {
+            pollables[len] = WasiPollableSlot { live: true, duration_ns: duration_ns };
+            WasiPollableAllocResult { ok: true, id: (len as u32) + 1u32, new_len: len + 1u64 }
+        }
+    }
+}
+
+public machine wasi_get_pollable(
+    pollables: @[WasiPollableSlot],
+    len: u64,
+    id: u32
+) -> WasiPollableLookup
+    requires len <= pollables.length
+    terminates?
+{
+    transition (id == 0u32) {
+        true -> WasiPollableLookup { live: false, duration_ns: 0u64 },
+        false -> {
+            let idx: u64 = (id - 1u32) as u64;
+            transition (idx >= len) {
+                true -> WasiPollableLookup { live: false, duration_ns: 0u64 },
+                false -> {
+                    let slot: WasiPollableSlot = pollables[idx];
+                    WasiPollableLookup { live: slot.live, duration_ns: slot.duration_ns }
+                }
+            }
+        }
+    }
+}
+
+public machine wasi_drop_pollable(
+    pollables: @mutable [WasiPollableSlot],
+    len: u64,
+    id: u32
+)
+    requires len <= pollables.length
+    terminates?
+{
+    transition (id == 0u32) {
+        true -> {
+        },
+        false -> {
+            let idx: u64 = (id - 1u32) as u64;
+            transition (idx >= len) {
+                true -> {
+                },
+                false -> {
+                    pollables[idx] = WasiPollableSlot { live: false, duration_ns: 0u64 };
+                }
+            }
+        }
+    }
+}
