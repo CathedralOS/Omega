@@ -1,0 +1,170 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/entry/order.rs`.
+
+public const REL_OTHER: u8 = 0u8;
+public const REL_LE: u8 = 1u8;
+public const REL_LT: u8 = 2u8;
+public const REL_MATH_LE: u8 = 3u8;
+
+public const ORDER_RULE_NONE: u8 = 0u8;
+public const ORDER_RULE_DISCRETENESS: u8 = 1u8;
+public const ORDER_RULE_TRANSLATE_TRANSITIVITY: u8 = 2u8;
+
+// Represents `left_var + left_offset <rel> right_var + right_offset`.
+public data LinearOrderProp [copy] {
+    kind: u8;
+    left_var: u32;
+    left_offset: i64;
+    right_var: u32;
+    right_offset: i64;
+}
+
+public data OrderDerivation [copy] {
+    rule: u8;
+    addend_offset: i64;
+    substituted_left: bool;
+}
+
+public data EndpointDecision [copy] {
+    unchanged: bool;
+    eq_left: u64;
+    eq_right: u64;
+}
+
+public machine can_apply_discreteness(
+    premise_kind: u8,
+    goal_kind: u8
+) -> bool
+    terminates?
+{
+    (premise_kind == REL_LE && goal_kind == REL_LT) || (premise_kind == REL_LT && goal_kind == REL_LE)
+}
+
+machine discreteness_matches(
+    premise: LinearOrderProp,
+    goal: LinearOrderProp
+) -> bool
+    terminates?
+{
+    transition premise.left_var == goal.left_var && premise.right_var == goal.right_var && premise.left_offset == goal.left_offset {
+        false -> false,
+        true -> {
+            transition premise.kind == REL_LE && goal.kind == REL_LT {
+                true -> {
+                    // x <= c  ==>  x < c + 1
+                    premise.right_offset < 9223372036854775807i64 && goal.right_offset == premise.right_offset + 1i64
+                },
+                false -> {
+                    transition premise.kind == REL_LT && goal.kind == REL_LE {
+                        true -> {
+                            // x < c  ==>  x <= c - 1
+                            premise.right_offset > - 9223372036854775807i64 && goal.right_offset == premise.right_offset - 1i64
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `order::derive`: checks discreteness first, then lifts `<=` / math-`<=`,
+// verifies `translated_right <= goal_right` before left-endpoint substitution.
+public machine derive_integer_order(
+    premise: LinearOrderProp,
+    goal: LinearOrderProp
+) -> OrderDerivation
+    terminates?
+{
+    transition can_apply_discreteness(premise.kind, goal.kind) {
+        true -> {
+            transition discreteness_matches(premise, goal) {
+                true -> OrderDerivation {
+                        rule: ORDER_RULE_DISCRETENESS,
+                        addend_offset: 0i64,
+                        substituted_left: false
+                    },
+                false -> OrderDerivation {
+                        rule: ORDER_RULE_NONE,
+                        addend_offset: 0i64,
+                        substituted_left: false
+                    }
+            }
+        },
+        false -> {
+            transition goal.kind == REL_MATH_LE {
+                false -> OrderDerivation {
+                        rule: ORDER_RULE_NONE,
+                        addend_offset: 0i64,
+                        substituted_left: false
+                    },
+                true -> {
+                    let liftable: bool = premise.kind == REL_MATH_LE || premise.kind == REL_LE;
+                    transition liftable && premise.left_var == goal.left_var && premise.right_var == goal.right_var {
+                        false -> OrderDerivation {
+                                rule: ORDER_RULE_NONE,
+                                addend_offset: 0i64,
+                                substituted_left: false
+                            },
+                        true -> {
+                            // Bound offsets to prevent i64 overflow during subtraction/addition.
+                            let safe_offsets: bool = goal.left_offset >= -1000000000i64 && goal.left_offset <= 1000000000i64 && premise.left_offset >= -1000000000i64
+                                && premise.left_offset <= 1000000000i64 && premise.right_offset >= -1000000000i64 && premise.right_offset <= 1000000000i64
+                                && goal.right_offset >= -1000000000i64 && goal.right_offset <= 1000000000i64;
+                            transition safe_offsets {
+                                false -> OrderDerivation {
+                                        rule: ORDER_RULE_NONE,
+                                        addend_offset: 0i64,
+                                        substituted_left: false
+                                    },
+                                true -> {
+                                    let addend: i64 = goal.left_offset - premise.left_offset;
+                                    let translated_right: i64 = premise.right_offset + addend;
+                                    // Check upper bound BEFORE constructing left-endpoint substitution.
+                                    transition translated_right <= goal.right_offset {
+                                        true ->
+                                            OrderDerivation {
+                                                rule: ORDER_RULE_TRANSLATE_TRANSITIVITY,
+                                                addend_offset: addend,
+                                                substituted_left: addend != 0i64
+                                            },
+                                        false -> OrderDerivation {
+                                                rule: ORDER_RULE_NONE,
+                                                addend_offset: 0i64,
+                                                substituted_left: false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `order::replace_endpoint` equality ordering and short-circuit.
+public machine replace_endpoint_decision(
+    original_id: u64,
+    replacement_id: u64
+) -> EndpointDecision
+    terminates?
+{
+    transition original_id == replacement_id {
+        true -> EndpointDecision { unchanged: true, eq_left: 0u64, eq_right: 0u64 },
+        false -> {
+            transition original_id <= replacement_id {
+                true -> EndpointDecision {
+                        unchanged: false,
+                        eq_left: original_id,
+                        eq_right: replacement_id
+                    },
+                false -> EndpointDecision {
+                        unchanged: false,
+                        eq_left: replacement_id,
+                        eq_right: original_id
+                    }
+            }
+        }
+    }
+}

@@ -14,6 +14,21 @@ pub(crate) fn close(
     let Some((context, requirements)) = &machine.payload_entry_predicates else {
         return;
     };
+    if !domains
+        .iter()
+        .any(|domain| domain.content_projection.is_none() && domain.establishment_routes.is_none())
+    {
+        if contract.qualifications.len() > 1 {
+            contract.qualifications.sort();
+            contract.qualifications.dedup();
+        }
+        if contract.projected_qualifications.len() > 1 {
+            contract.projected_qualifications.sort();
+            contract.projected_qualifications.dedup();
+        }
+        return;
+    }
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
     let mut pending = vec![(contract.carrier, Vec::new(), Vec::new(), 0usize)];
     let mut remaining = 4096usize;
     while let Some((carrier, path, storage, depth)) = pending.pop() {
@@ -26,11 +41,18 @@ pub(crate) fn close(
                 && domain.content_projection.is_none()
                 && domain.establishment_routes.is_none()
         }) {
-            let (supplied, _) = terminal_psi::StructuralPathQualification::select(
-                &contract.qualifications,
-                &contract.projected_qualifications,
-                &storage,
-            );
+            let supplied = if contract.qualifications.is_empty()
+                && contract.projected_qualifications.is_empty()
+            {
+                Vec::new()
+            } else {
+                terminal_psi::StructuralPathQualification::select(
+                    &contract.qualifications,
+                    &contract.projected_qualifications,
+                    &storage,
+                )
+                .0
+            };
             let Some(predicate) = super::payload_predicates::introduction_predicate(
                 types, domains, domain, &supplied,
             ) else {
@@ -70,7 +92,7 @@ pub(crate) fn close(
         if depth >= 64 {
             continue;
         }
-        let Some(declaration) = terminal_psi::find_structural_type(types, carrier) else {
+        let Some(declaration) = type_index.find(carrier) else {
             continue;
         };
         if let Some(fields) = declaration.shape.direct_fields() {
@@ -105,10 +127,14 @@ pub(crate) fn close(
             }
         }
     }
-    contract.qualifications.sort();
-    contract.qualifications.dedup();
-    contract.projected_qualifications.sort();
-    contract.projected_qualifications.dedup();
+    if contract.qualifications.len() > 1 {
+        contract.qualifications.sort();
+        contract.qualifications.dedup();
+    }
+    if contract.projected_qualifications.len() > 1 {
+        contract.projected_qualifications.sort();
+        contract.projected_qualifications.dedup();
+    }
 }
 
 pub(crate) fn prove(

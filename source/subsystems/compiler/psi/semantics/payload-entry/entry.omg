@@ -1,0 +1,668 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/entry/entry.rs`.
+
+public const SHAPE_SCALAR: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+
+public const PROP_ATOM: u8 = 0u8;
+public const PROP_TRUTH: u8 = 1u8;
+public const PROP_REFL_EQ: u8 = 2u8;
+public const PROP_CONJ2: u8 = 3u8;
+public const PROP_DISJ2: u8 = 4u8;
+
+public const RULE_UNPROVED: u8 = 0u8;
+public const RULE_PRIMITIVE: u8 = 1u8;
+public const RULE_ASSUMPTION: u8 = 2u8;
+public const RULE_CONJ_INTRO: u8 = 3u8;
+public const RULE_DISJ_INTRO: u8 = 4u8;
+public const RULE_CONJ_ELIM: u8 = 5u8;
+
+public data EntryDomainRow [copy] {
+    domain_id: u64;
+    carrier: u64;
+    has_content_projection: bool;
+    has_establishment_routes: bool;
+    predicate_provable: bool;
+}
+
+public data EntryTypeRow [copy] {
+    shape: u8;
+    fields_start: u64;
+    fields_len: u64;
+    elem_type: u64;
+    array_len: u64;
+    array_is_literal: bool;
+}
+
+public data EntryFieldRow [copy] {
+    is_erased: bool;
+    is_structural: bool;
+    child_type: u64;
+}
+
+public data EntryWorkItem [copy] {
+    carrier: u64;
+    storage_depth: u64;
+    depth: u64;
+}
+
+public data EntryClosureResult [copy] {
+    skipped_dfs: bool;
+    root_qual_count: u64;
+    projected_qual_count: u64;
+}
+
+public data PropNode [copy] {
+    kind: u8;
+    atom_id: u64;
+    left_idx: u64;
+    right_idx: u64;
+}
+
+public machine empty_work_item(
+) -> EntryWorkItem
+    terminates?
+{
+    EntryWorkItem { carrier: 0u64, storage_depth: 0u64, depth: 0u64 }
+}
+
+machine has_eligible_domain_loop(
+    domains: @[EntryDomainRow],
+    idx: u64
+) -> bool
+    requires idx <= domains.length
+    terminates?
+{
+    transition idx < domains.length {
+        true -> {
+            let d: EntryDomainRow = domains[idx];
+            transition !d.has_content_projection && !d.has_establishment_routes {
+                true -> true,
+                false -> has_eligible_domain_loop(domains, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine has_eligible_open_domain(
+    domains: @[EntryDomainRow]
+) -> bool
+    terminates?
+{
+    has_eligible_domain_loop(domains, 0u64)
+}
+
+machine insert_u64_loop(
+    values: @mutable [u64],
+    pos: u64,
+    key: u64
+)
+    requires pos < values.length
+    terminates?
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: u64 = values[prev_idx];
+            transition prev > key {
+                true -> {
+                    values[pos] = prev;
+                    insert_u64_loop(values, prev_idx, key)
+                },
+                false -> {
+                    values[pos] = key;
+                }
+            }
+        },
+        false -> {
+            values[0u64] = key;
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let key: u64 = values[idx];
+            insert_u64_loop(values, idx, key);
+            sort_u64_loop(values, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= values.length
+    requires read_idx <= count
+    requires write_idx <= read_idx
+    ensures result <= count
+    terminates?
+{
+    transition read_idx < count {
+        true -> {
+            let v: u64 = values[read_idx];
+            transition write_idx == 0u64 {
+                true -> {
+                    values[0u64] = v;
+                    dedup_sorted_u64_loop(values, count, read_idx + 1u64, 1u64)
+                },
+                false -> {
+                    transition values[write_idx - 1u64] == v {
+                        true -> dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx),
+                        false -> {
+                            values[write_idx] = v;
+                            dedup_sorted_u64_loop(values, count, read_idx + 1u64, write_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> write_idx
+    }
+}
+
+machine sort_dedup_if_many(
+    values: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= values.length
+    ensures result <= count
+    terminates?
+{
+    transition count > 1u64 {
+        true -> {
+            sort_u64_loop(values, count, 1u64);
+            dedup_sorted_u64_loop(values, count, 0u64, 0u64)
+        },
+        false -> count
+    }
+}
+
+data QualPair [copy] {
+    root_len: u64;
+    proj_len: u64;
+}
+
+machine record_matching_domains_loop(
+    domains: @[EntryDomainRow],
+    idx: u64,
+    carrier: u64,
+    storage_depth: u64,
+    root_quals: @mutable [u64],
+    root_len: u64,
+    proj_quals: @mutable [u64],
+    proj_len: u64
+) -> QualPair
+    requires idx <= domains.length
+    requires root_len <= root_quals.length
+    requires proj_len <= proj_quals.length
+    ensures result.root_len <= root_quals.length
+    ensures result.proj_len <= proj_quals.length
+    terminates?
+{
+    transition idx < domains.length {
+        true -> {
+            let d: EntryDomainRow = domains[idx];
+            let eligible: bool = d.carrier == carrier && !d.has_content_projection && !d.has_establishment_routes && d.predicate_provable;
+            transition eligible {
+                false -> record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len),
+                true -> {
+                    transition storage_depth == 0u64 {
+                        true -> {
+                            transition root_len < root_quals.length {
+                                true -> {
+                                    root_quals[root_len] = d.domain_id;
+                                    record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len + 1u64, proj_quals, proj_len)
+                                },
+                                false -> record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len)
+                            }
+                        },
+                        false -> {
+                            transition proj_len < proj_quals.length {
+                                true -> {
+                                    proj_quals[proj_len] = d.domain_id;
+                                    record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len + 1u64)
+                                },
+                                false -> record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> QualPair { root_len: root_len, proj_len: proj_len }
+    }
+}
+
+machine push_record_children_loop(
+    fields: @[EntryFieldRow],
+    cursor: u64,
+    end: u64,
+    child_depth: u64,
+    child_storage_depth: u64,
+    remaining: u64,
+    pending: @mutable [EntryWorkItem],
+    pending_len: u64
+) -> u64
+    requires cursor <= end
+    requires end <= fields.length
+    requires pending_len <= pending.length
+    ensures result <= pending.length
+    terminates?
+{
+    transition cursor < end {
+        true -> {
+            let f: EntryFieldRow = fields[cursor];
+            transition f.is_erased {
+                true -> push_record_children_loop(fields, cursor + 1u64, end, child_depth, child_storage_depth, remaining, pending, pending_len),
+                false -> {
+                    transition pending_len < remaining {
+                        false -> pending_len,
+                        true -> {
+                            transition f.is_structural {
+                                true -> {
+                                    transition pending_len < pending.length {
+                                        true -> {
+                                            pending[pending_len] = EntryWorkItem {
+                                                carrier: f.child_type,
+                                                storage_depth: child_storage_depth,
+                                                depth: child_depth
+                                            };
+                                            push_record_children_loop(
+                                                fields,
+                                                cursor + 1u64,
+                                                end,
+                                                child_depth,
+                                                child_storage_depth,
+                                                remaining,
+                                                pending,
+                                                pending_len + 1u64
+                                            )
+                                        },
+                                        false -> pending_len
+                                    }
+                                },
+                                false ->
+                                    push_record_children_loop(fields, cursor + 1u64, end, child_depth, child_storage_depth, remaining, pending, pending_len)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> pending_len
+    }
+}
+
+machine push_array_children_loop(
+    elem_type: u64,
+    idx: u64,
+    array_len: u64,
+    child_depth: u64,
+    child_storage_depth: u64,
+    remaining: u64,
+    pending: @mutable [EntryWorkItem],
+    pending_len: u64
+) -> u64
+    requires idx <= array_len
+    requires pending_len <= pending.length
+    ensures result <= pending.length
+    terminates?
+{
+    transition idx < array_len {
+        true -> {
+            transition pending_len < remaining {
+                false -> pending_len,
+                true -> {
+                    transition pending_len < pending.length {
+                        true -> {
+                            pending[pending_len] = EntryWorkItem {
+                                carrier: elem_type,
+                                storage_depth: child_storage_depth,
+                                depth: child_depth
+                            };
+                            push_array_children_loop(elem_type, idx + 1u64, array_len, child_depth, child_storage_depth, remaining, pending, pending_len + 1u64)
+                        },
+                        false -> pending_len
+                    }
+                }
+            }
+        },
+        false -> pending_len
+    }
+}
+
+machine push_children_for_item(
+    types: @[EntryTypeRow],
+    fields: @[EntryFieldRow],
+    item: EntryWorkItem,
+    remaining: u64,
+    pending: @mutable [EntryWorkItem],
+    pending_len: u64
+) -> u64
+    requires pending_len <= pending.length
+    ensures result <= pending.length
+    terminates?
+{
+    transition item.depth >= 64u64 {
+        true -> pending_len,
+        false -> {
+            transition item.carrier < types.length {
+                false -> pending_len,
+                true -> {
+                    let decl: EntryTypeRow = types[item.carrier];
+                    let next_depth: u64 = item.depth + 1u64;
+                    transition item.storage_depth < 1000u64 {
+                        false -> pending_len,
+                        true -> {
+                            let next_sdepth: u64 = item.storage_depth + 1u64;
+                            transition decl.shape == SHAPE_RECORD {
+                                true -> {
+                                    transition decl.fields_start <= fields.length {
+                                        true -> {
+                                            transition decl.fields_len <= fields.length - decl.fields_start {
+                                                true ->
+                                                    push_record_children_loop(
+                                                        fields,
+                                                        decl.fields_start,
+                                                        decl.fields_start + decl.fields_len,
+                                                        next_depth,
+                                                        next_sdepth,
+                                                        remaining,
+                                                        pending,
+                                                        pending_len
+                                                    ),
+                                                false -> pending_len
+                                            }
+                                        },
+                                        false -> pending_len
+                                    }
+                                },
+                                false -> {
+                                    transition decl.shape == SHAPE_FIXED_ARRAY && decl.array_is_literal && decl.array_len <= 4096u64 {
+                                        true ->
+                                            push_array_children_loop(
+                                                decl.elem_type,
+                                                0u64,
+                                                decl.array_len,
+                                                next_depth,
+                                                next_sdepth,
+                                                remaining,
+                                                pending,
+                                                pending_len
+                                            ),
+                                        false -> pending_len
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine entry_close_dfs_loop(
+    types: @[EntryTypeRow],
+    fields: @[EntryFieldRow],
+    domains: @[EntryDomainRow],
+    pending: @mutable [EntryWorkItem],
+    pending_len: u64,
+    root_quals: @mutable [u64],
+    root_len: u64,
+    proj_quals: @mutable [u64],
+    proj_len: u64,
+    remaining: u64
+) -> QualPair
+    requires pending_len <= pending.length
+    requires root_len <= root_quals.length
+    requires proj_len <= proj_quals.length
+    ensures result.root_len <= root_quals.length
+    ensures result.proj_len <= proj_quals.length
+    terminates?
+{
+    transition pending_len == 0u64 {
+        true -> QualPair { root_len: root_len, proj_len: proj_len },
+        false -> {
+            transition remaining == 0u64 {
+                true -> QualPair { root_len: root_len, proj_len: proj_len },
+                false -> {
+                    let top_idx: u64 = pending_len - 1u64;
+                    let item: EntryWorkItem = pending[top_idx];
+                    let next_rem: u64 = remaining - 1u64;
+                    let qp: QualPair = record_matching_domains_loop(domains, 0u64, item.carrier, item.storage_depth, root_quals, root_len, proj_quals, proj_len);
+                    let next_pending: u64 = push_children_for_item(types, fields, item, next_rem, pending, top_idx);
+                    entry_close_dfs_loop(types, fields, domains, pending, next_pending, root_quals, qp.root_len, proj_quals, qp.proj_len, next_rem)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `payload::entry::close`, including empty/no-eligible-domain DFS skip
+// and `len > 1` sort/dedup guards.
+public machine close_entry_contract(
+    has_entry_predicates: bool,
+    root_carrier: u64,
+    types: @[EntryTypeRow],
+    fields: @[EntryFieldRow],
+    domains: @[EntryDomainRow],
+    pending: @mutable [EntryWorkItem],
+    root_quals: @mutable [u64],
+    init_root_len: u64,
+    proj_quals: @mutable [u64],
+    init_proj_len: u64,
+    budget: u64
+) -> EntryClosureResult
+    requires init_root_len <= root_quals.length
+    requires init_proj_len <= proj_quals.length
+    terminates?
+{
+    transition !has_entry_predicates {
+        true -> EntryClosureResult {
+                skipped_dfs: true,
+                root_qual_count: init_root_len,
+                projected_qual_count: init_proj_len
+            },
+        false -> {
+            transition !has_eligible_open_domain(domains) {
+                true -> {
+                    let rl: u64 = sort_dedup_if_many(root_quals, init_root_len);
+                    let pl: u64 = sort_dedup_if_many(proj_quals, init_proj_len);
+                    EntryClosureResult {
+                        skipped_dfs: true,
+                        root_qual_count: rl,
+                        projected_qual_count: pl
+                    }
+                },
+                false -> {
+                    transition pending.length == 0u64 {
+                        true -> EntryClosureResult {
+                                skipped_dfs: true,
+                                root_qual_count: init_root_len,
+                                projected_qual_count: init_proj_len
+                            },
+                        false -> {
+                            pending[0u64] = EntryWorkItem { carrier: root_carrier, storage_depth: 0u64, depth: 0u64 };
+                            let qp: QualPair = entry_close_dfs_loop(
+                                types,
+                                fields,
+                                domains,
+                                pending,
+                                1u64,
+                                root_quals,
+                                init_root_len,
+                                proj_quals,
+                                init_proj_len,
+                                budget
+                            );
+                            let rl: u64 = sort_dedup_if_many(root_quals, qp.root_len);
+                            let pl: u64 = sort_dedup_if_many(proj_quals, qp.proj_len);
+                            EntryClosureResult {
+                                skipped_dfs: false,
+                                root_qual_count: rl,
+                                projected_qual_count: pl
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prop_eq_shallow(
+    a: PropNode,
+    b: PropNode
+) -> bool
+    terminates?
+{
+    a.kind == b.kind && a.atom_id == b.atom_id && a.left_idx == b.left_idx && a.right_idx == b.right_idx
+}
+
+machine premise_proves_goal(
+    nodes: @[PropNode],
+    premise_idx: u64,
+    goal_idx: u64,
+    depth: u64
+) -> u8
+    requires premise_idx < nodes.length
+    requires goal_idx < nodes.length
+    terminates?
+{
+    let p: PropNode = nodes[premise_idx];
+    let g: PropNode = nodes[goal_idx];
+    transition prop_eq_shallow(p, g) {
+        true -> RULE_ASSUMPTION,
+        false -> {
+            transition depth == 0u64 {
+                true -> RULE_UNPROVED,
+                false -> {
+                    // Conjunction elimination on premise (one-step shallow check for binary conj).
+                    transition p.kind == PROP_CONJ2 {
+                        true -> {
+                            let left_ok: bool = p.left_idx < nodes.length && prop_eq_shallow(nodes[p.left_idx], g);
+                            let right_ok: bool = p.right_idx < nodes.length && prop_eq_shallow(nodes[p.right_idx], g);
+                            transition left_ok || right_ok {
+                                true -> RULE_CONJ_ELIM,
+                                false -> RULE_UNPROVED
+                            }
+                        },
+                        false -> RULE_UNPROVED
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine search_assumptions_loop(
+    nodes: @[PropNode],
+    req_indices: @[u64],
+    idx: u64,
+    goal_idx: u64
+) -> u8
+    requires idx <= req_indices.length
+    requires goal_idx < nodes.length
+    terminates?
+{
+    transition idx < req_indices.length {
+        true -> {
+            let ridx: u64 = req_indices[idx];
+            transition ridx < nodes.length {
+                true -> {
+                    let r: u8 = premise_proves_goal(nodes, ridx, goal_idx, 1u64);
+                    transition r != RULE_UNPROVED {
+                        true -> r,
+                        false -> search_assumptions_loop(nodes, req_indices, idx + 1u64, goal_idx)
+                    }
+                },
+                false -> search_assumptions_loop(nodes, req_indices, idx + 1u64, goal_idx)
+            }
+        },
+        false -> RULE_UNPROVED
+    }
+}
+
+machine prove_leaf_or_assumption(
+    nodes: @[PropNode],
+    req_indices: @[u64],
+    goal_idx: u64
+) -> u8
+    requires goal_idx < nodes.length
+    terminates?
+{
+    let g: PropNode = nodes[goal_idx];
+    transition g.kind == PROP_TRUTH || g.kind == PROP_REFL_EQ {
+        true -> RULE_PRIMITIVE,
+        false -> search_assumptions_loop(nodes, req_indices, 0u64, goal_idx)
+    }
+}
+
+// 1:1 decision procedure mirroring `prove_with_budget` rule order for
+// primitive, assumption, conjunction intro/elim, and disjunction intro.
+public machine prove_propositional_goal(
+    nodes: @[PropNode],
+    req_indices: @[u64],
+    goal_idx: u64
+) -> u8
+    requires goal_idx < nodes.length
+    terminates?
+{
+    let direct: u8 = prove_leaf_or_assumption(nodes, req_indices, goal_idx);
+    transition direct != RULE_UNPROVED {
+        true -> direct,
+        false -> {
+            let g: PropNode = nodes[goal_idx];
+            transition g.kind == PROP_CONJ2 {
+                true -> {
+                    transition g.left_idx < nodes.length {
+                        false -> RULE_UNPROVED,
+                        true -> {
+                            transition g.right_idx < nodes.length {
+                                false -> RULE_UNPROVED,
+                                true -> {
+                                    let l: u8 = prove_leaf_or_assumption(nodes, req_indices, g.left_idx);
+                                    let r: u8 = prove_leaf_or_assumption(nodes, req_indices, g.right_idx);
+                                    transition l != RULE_UNPROVED && r != RULE_UNPROVED {
+                                        true -> RULE_CONJ_INTRO,
+                                        false -> RULE_UNPROVED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition g.kind == PROP_DISJ2 {
+                        true -> {
+                            let l_ok: bool = g.left_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.left_idx) != RULE_UNPROVED;
+                            let r_ok: bool = g.right_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.right_idx) != RULE_UNPROVED;
+                            transition l_ok || r_ok {
+                                true -> RULE_DISJ_INTRO,
+                                false -> RULE_UNPROVED
+                            }
+                        },
+                        false -> RULE_UNPROVED
+                    }
+                }
+            }
+        }
+    }
+}

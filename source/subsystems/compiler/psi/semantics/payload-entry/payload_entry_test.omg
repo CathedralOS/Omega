@@ -1,0 +1,265 @@
+// Tests for `order.omg` and `entry.omg`.
+
+use entry.omg as ent;
+use order.omg as ord;
+
+public trait PsiSemanticsPayloadEntryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine order_derivation_and_endpoint_test()
+    satisfies PsiSemanticsPayloadEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Discreteness: x <= 5 ==> x < 6; x < 5 ==> x <= 4.
+    let p_le5: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LE,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 0u32,
+        right_offset: 5i64
+    };
+    let g_lt6: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LT,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 0u32,
+        right_offset: 6i64
+    };
+    let d1: |ord|::OrderDerivation = |ord|::derive_integer_order(p_le5, g_lt6);
+    assert_true(d1.rule == |ord|::ORDER_RULE_DISCRETENESS);
+
+    let g_lt5: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LT,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 0u32,
+        right_offset: 5i64
+    };
+    let g_le4: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LE,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 0u32,
+        right_offset: 4i64
+    };
+    assert_true(|ord|::derive_integer_order(g_lt5, g_le4).rule == |ord|::ORDER_RULE_DISCRETENESS);
+
+    // Math order translation + transitivity: x <= y implies x + 2 <= y + 5, refuses x + 5 <= y + 2.
+    let p_xy: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_LE,
+        left_var: 1u32,
+        left_offset: 0i64,
+        right_var: 2u32,
+        right_offset: 0i64
+    };
+    let g_ok: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_MATH_LE,
+        left_var: 1u32,
+        left_offset: 2i64,
+        right_var: 2u32,
+        right_offset: 5i64
+    };
+    let d2: |ord|::OrderDerivation = |ord|::derive_integer_order(p_xy, g_ok);
+    assert_true(d2.rule == |ord|::ORDER_RULE_TRANSLATE_TRANSITIVITY && d2.addend_offset == 2i64 && d2.substituted_left);
+
+    let g_bad: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
+        kind: |ord|::REL_MATH_LE,
+        left_var: 1u32,
+        left_offset: 5i64,
+        right_var: 2u32,
+        right_offset: 2i64
+    };
+    assert_true(|ord|::derive_integer_order(p_xy, g_bad).rule == |ord|::ORDER_RULE_NONE);
+
+    // Endpoint substitution short-circuits equality and orders distinct endpoints canonically.
+    let ep_same: |ord|::EndpointDecision = |ord|::replace_endpoint_decision(7u64, 7u64);
+    assert_true(ep_same.unchanged);
+    let ep_swap: |ord|::EndpointDecision = |ord|::replace_endpoint_decision(9u64, 4u64);
+    assert_true(!ep_swap.unchanged && ep_swap.eq_left == 4u64 && ep_swap.eq_right == 9u64);
+}
+
+machine entry_closure_walk_and_fast_path_test()
+    satisfies PsiSemanticsPayloadEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 0: Scalar; Type 1: Record with 1 structural field (Type 0) + 1 erased field.
+    let types: [|ent|::EntryTypeRow; 2] = [
+        |ent|::EntryTypeRow {
+            shape: |ent|::SHAPE_SCALAR,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            elem_type: 0u64,
+            array_len: 0u64,
+            array_is_literal: false
+        },
+        |ent|::EntryTypeRow {
+            shape: |ent|::SHAPE_RECORD,
+            fields_start: 0u64,
+            fields_len: 2u64,
+            elem_type: 0u64,
+            array_len: 0u64,
+            array_is_literal: false
+        }
+    ];
+    let fields: [|ent|::EntryFieldRow; 2] = [
+        |ent|::EntryFieldRow { is_erased: true, is_structural: true, child_type: 0u64 },
+        |ent|::EntryFieldRow { is_erased: false, is_structural: true, child_type: 0u64 }
+    ];
+    let ew: |ent|::EntryWorkItem = |ent|::empty_work_item();
+    mutable pending: [|ent|::EntryWorkItem; 8] = [ew, ew, ew, ew, ew, ew, ew, ew];
+    mutable root_quals: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable proj_quals: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // 1. Only routed/projected domains -> skips DFS completely.
+    let closed_domains: [|ent|::EntryDomainRow; 2] = [
+        |ent|::EntryDomainRow {
+            domain_id: 10u64,
+            carrier: 1u64,
+            has_content_projection: true,
+            has_establishment_routes: false,
+            predicate_provable: true
+        },
+        |ent|::EntryDomainRow {
+            domain_id: 20u64,
+            carrier: 0u64,
+            has_content_projection: false,
+            has_establishment_routes: true,
+            predicate_provable: true
+        }
+    ];
+    let r_skip: |ent|::EntryClosureResult = |ent|::close_entry_contract(
+        true,
+        1u64,
+        @types[..],
+        @fields[..],
+        @closed_domains[..],
+        @mutable pending[..],
+        @mutable root_quals[..],
+        0u64,
+        @mutable proj_quals[..],
+        0u64,
+        64u64
+    );
+    assert_true(r_skip.skipped_dfs && r_skip.root_qual_count == 0u64 && r_skip.projected_qual_count == 0u64);
+
+    // 2. Open domains on root (carrier 1) and child (carrier 0) populate root & projected quals.
+    let open_domains: [|ent|::EntryDomainRow; 3] = [
+        |ent|::EntryDomainRow {
+            domain_id: 50u64,
+            carrier: 1u64,
+            has_content_projection: false,
+            has_establishment_routes: false,
+            predicate_provable: true
+        },
+        |ent|::EntryDomainRow {
+            domain_id: 30u64,
+            carrier: 0u64,
+            has_content_projection: false,
+            has_establishment_routes: false,
+            predicate_provable: true
+        },
+        |ent|::EntryDomainRow {
+            domain_id: 40u64,
+            carrier: 0u64,
+            has_content_projection: false,
+            has_establishment_routes: false,
+            predicate_provable: false
+        }
+    ];
+    let r_walk: |ent|::EntryClosureResult = |ent|::close_entry_contract(
+        true,
+        1u64,
+        @types[..],
+        @fields[..],
+        @open_domains[..],
+        @mutable pending[..],
+        @mutable root_quals[..],
+        0u64,
+        @mutable proj_quals[..],
+        0u64,
+        64u64
+    );
+    assert_true(!r_walk.skipped_dfs && r_walk.root_qual_count == 1u64 && r_walk.projected_qual_count == 1u64);
+    assert_true(root_quals[0u64] == 50u64 && proj_quals[0u64] == 30u64);
+}
+
+machine entry_propositional_prover_test()
+    satisfies PsiSemanticsPayloadEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nodes:
+    // 0: Truth
+    // 1: Atom(10)
+    // 2: Atom(20)
+    // 3: Atom(30)
+    // 4: Conj(1, 2)
+    // 5: Disj(3, 1)
+    let nodes: [|ent|::PropNode; 6] = [
+        |ent|::PropNode {
+            kind: |ent|::PROP_TRUTH,
+            atom_id: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |ent|::PropNode {
+            kind: |ent|::PROP_ATOM,
+            atom_id: 10u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |ent|::PropNode {
+            kind: |ent|::PROP_ATOM,
+            atom_id: 20u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |ent|::PropNode {
+            kind: |ent|::PROP_ATOM,
+            atom_id: 30u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |ent|::PropNode {
+            kind: |ent|::PROP_CONJ2,
+            atom_id: 0u64,
+            left_idx: 1u64,
+            right_idx: 2u64
+        },
+        |ent|::PropNode {
+            kind: |ent|::PROP_DISJ2,
+            atom_id: 0u64,
+            left_idx: 3u64,
+            right_idx: 1u64
+        }
+    ];
+    let req_conj: [u64; 1] = [4u64];
+    assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_conj[..], 0u64) == |ent|::RULE_PRIMITIVE);
+    assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_conj[..], 4u64) == |ent|::RULE_ASSUMPTION);
+    assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_conj[..], 2u64) == |ent|::RULE_CONJ_ELIM);
+    assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_conj[..], 5u64) == |ent|::RULE_DISJ_INTRO);
+    assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_conj[..], 3u64) == |ent|::RULE_UNPROVED);
+
+    let req_pair: [u64; 2] = [1u64, 2u64];
+    assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_pair[..], 4u64) == |ent|::RULE_CONJ_INTRO);
+}
