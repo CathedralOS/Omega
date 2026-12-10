@@ -1,0 +1,660 @@
+// Precolored source-segment conflict graph, forced-unit constraint propagation,
+// clique Hall-bound stranding detection, and coalescing-aware view selection.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/precolored/fixed_precolored_segment_homes/{fixed_precolored_segment_homes.rs,compute/{conflicts.rs,placement.rs}}`.
+
+public const PLACE_OK: u32 = 0u32;
+public const PLACE_ERR_STRANDED: u32 = 1u32;
+public const PLACE_ERR_CLIQUE_VIOLATED: u32 = 2u32;
+public const PLACE_ERR_NO_VIABLE_VIEW: u32 = 3u32;
+
+public data DomainView [copy] {
+    domain: u32;
+    view: u16;
+}
+
+public data ConflictEntry [copy] {
+    left_domain: u32;
+    left_view: u16;
+    right_domain: u32;
+    right_view: u16;
+}
+
+public data AffinityEdge [copy] {
+    lower: u32;
+    upper: u32;
+}
+
+public data ViewScore [copy] {
+    found: bool;
+    view: u16;
+    guaranteed: u64;
+    votes: u64;
+    stolen: u64;
+}
+
+public machine bit_u64(
+    view: u16
+) -> u64 {
+    match view < 64u16 {
+        true -> 1u64 << (view as u64),
+        false -> 0u64
+    }
+}
+
+machine popcount_u64_loop(
+    bits: u64,
+    acc: u64,
+    steps: u64
+) -> u64
+    terminates by steps
+{
+    transition (bits == 0u64 || steps == 0u64) {
+        true -> acc,
+        false -> {
+            let cleared: u64 = bits & (bits - 1u64);
+            match acc < 64u64 {
+                true -> popcount_u64_loop(cleared, acc + 1u64, steps - 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine popcount_u64(
+    bits: u64
+) -> u64 {
+    popcount_u64_loop(bits, 0u64, 64u64)
+}
+
+machine lowest_view_loop(
+    bits: u64,
+    idx: u16
+) -> u16
+    requires idx <= 64u16
+    terminates by 64u16 - idx
+{
+    transition (idx < 64u16) {
+        false -> 64u16,
+        true -> {
+            match (bits & (1u64 << (idx as u64))) != 0u64 {
+                true -> idx,
+                false -> lowest_view_loop(bits, idx + 1u16)
+            }
+        }
+    }
+}
+
+public machine lowest_view(
+    bits: u64
+) -> u16 {
+    lowest_view_loop(bits, 0u16)
+}
+
+public machine domains_conflict(
+    domain_conflict_masks: @[u64],
+    left: u32,
+    right: u32
+) -> bool {
+    let l: u64 = left as u64;
+    let r: u64 = right as u64;
+    match l < domain_conflict_masks.length && r < 64u64 {
+        true -> (domain_conflict_masks[l] & (1u64 << (r & 63u64))) != 0u64,
+        false -> false
+    }
+}
+
+// Removes `conflicting_view` from each neighbor of `(member, home)` in `retained_masks`.
+// Enqueues any neighbor reduced to a single viable view; returns `true` if any neighbor is stranded (mask == 0).
+machine apply_conflict_edges_loop(
+    conflicts: @[ConflictEntry],
+    conflict_count: u64,
+    idx: u64,
+    member: u32,
+    home: u16,
+    domain_count: u64,
+    retained_masks: @mutable [u64],
+    queued: @mutable [bool],
+    forced_domains: @mutable [u32],
+    forced_views: @mutable [u16],
+    forced_len: u64
+) -> u64
+    requires conflict_count <= conflicts.length
+        && idx <= conflict_count
+        && domain_count <= retained_masks.length
+        && domain_count <= queued.length
+        && forced_len <= forced_domains.length
+        && forced_len <= forced_views.length
+    terminates by conflict_count - idx
+{
+    transition (idx < conflict_count) {
+        false -> forced_len,
+        true -> {
+            let e: ConflictEntry = conflicts[idx];
+            let match_left: bool = e.left_domain == member && e.left_view == home;
+            let match_right: bool = e.right_domain == member && e.right_view == home;
+            let has_hit: bool = match_left || match_right;
+            match !has_hit {
+                true ->
+                    apply_conflict_edges_loop(
+                        conflicts,
+                        conflict_count,
+                        idx + 1u64,
+                        member,
+                        home,
+                        domain_count,
+                        retained_masks,
+                        queued,
+                        forced_domains,
+                        forced_views,
+                        forced_len
+                    ),
+                false -> {
+                    let neighbor: u32 = match match_left {
+                        true -> e.right_domain,
+                        false -> e.left_domain
+                    };
+                    let bad_view: u16 = match match_left {
+                        true -> e.right_view,
+                        false -> e.left_view
+                    };
+                    let n_idx: u64 = neighbor as u64;
+                    match n_idx < domain_count && n_idx < retained_masks.length && n_idx < queued.length {
+                        false ->
+                            apply_conflict_edges_loop(
+                                conflicts,
+                                conflict_count,
+                                idx + 1u64,
+                                member,
+                                home,
+                                domain_count,
+                                retained_masks,
+                                queued,
+                                forced_domains,
+                                forced_views,
+                                forced_len
+                            ),
+                        true -> {
+                            let prev_mask: u64 = retained_masks[n_idx];
+                            // Only active unassigned domains have nonzero mask; already-zeroed masks are inactive.
+                            match prev_mask == 0u64 {
+                                true ->
+                                    apply_conflict_edges_loop(
+                                        conflicts,
+                                        conflict_count,
+                                        idx + 1u64,
+                                        member,
+                                        home,
+                                        domain_count,
+                                        retained_masks,
+                                        queued,
+                                        forced_domains,
+                                        forced_views,
+                                        forced_len
+                                    ),
+                                false -> {
+                                    let next_mask: u64 = prev_mask & (~bit_u64(bad_view));
+                                    retained_masks[n_idx] = next_mask;
+                                    match next_mask == 0u64 {
+                                        // Sentinel `forced_domains.length + 1` signals stranding.
+                                        true -> 18446744073709551615u64,
+                                        false -> {
+                                            let rem_count: u64 = popcount_u64(next_mask);
+                                            match rem_count == 1u64 && !queued[n_idx] && forced_len < forced_domains.length && forced_len < forced_views.length {
+                                                true -> {
+                                                    queued[n_idx] = true;
+                                                    forced_domains[forced_len] = neighbor;
+                                                    forced_views[forced_len] = lowest_view(next_mask);
+                                                    apply_conflict_edges_loop(
+                                                        conflicts,
+                                                        conflict_count,
+                                                        idx + 1u64,
+                                                        member,
+                                                        home,
+                                                        domain_count,
+                                                        retained_masks,
+                                                        queued,
+                                                        forced_domains,
+                                                        forced_views,
+                                                        forced_len + 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    apply_conflict_edges_loop(
+                                                        conflicts,
+                                                        conflict_count,
+                                                        idx + 1u64,
+                                                        member,
+                                                        home,
+                                                        domain_count,
+                                                        retained_masks,
+                                                        queued,
+                                                        forced_domains,
+                                                        forced_views,
+                                                        forced_len
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_forced_loop(
+    conflicts: @[ConflictEntry],
+    conflict_count: u64,
+    domain_count: u64,
+    retained_masks: @mutable [u64],
+    queued: @mutable [bool],
+    forced_domains: @mutable [u32],
+    forced_views: @mutable [u16],
+    cursor: u64,
+    forced_len: u64,
+    budget: u64
+) -> bool
+    requires conflict_count <= conflicts.length
+        && domain_count <= retained_masks.length
+        && domain_count <= queued.length
+        && forced_len <= forced_domains.length
+        && forced_len <= forced_views.length
+        && cursor <= forced_len
+    terminates by budget
+{
+    transition (cursor >= forced_len || budget == 0u64) {
+        true -> false,
+        false -> {
+            let member: u32 = forced_domains[cursor];
+            let home: u16 = forced_views[cursor];
+            let next_len: u64 = apply_conflict_edges_loop(
+                conflicts,
+                conflict_count,
+                0u64,
+                member,
+                home,
+                domain_count,
+                retained_masks,
+                queued,
+                forced_domains,
+                forced_views,
+                forced_len
+            );
+            match next_len == 18446744073709551615u64 {
+                true -> true,
+                false -> {
+                    match cursor + 1u64 <= next_len && next_len <= forced_domains.length && next_len <= forced_views.length {
+                        true ->
+                            propagate_forced_loop(
+                                conflicts,
+                                conflict_count,
+                                domain_count,
+                                retained_masks,
+                                queued,
+                                forced_domains,
+                                forced_views,
+                                cursor + 1u64,
+                                next_len,
+                                budget - 1u64
+                            ),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_forced(
+    conflicts: @[ConflictEntry],
+    conflict_count: u64,
+    domain_count: u64,
+    retained_masks: @mutable [u64],
+    queued: @mutable [bool],
+    forced_domains: @mutable [u32],
+    forced_views: @mutable [u16],
+    initial_forced_len: u64
+) -> bool
+    requires conflict_count <= conflicts.length
+        && domain_count <= retained_masks.length
+        && domain_count <= queued.length
+        && initial_forced_len <= forced_domains.length
+        && initial_forced_len <= forced_views.length
+{
+    propagate_forced_loop(conflicts, conflict_count, domain_count, retained_masks, queued, forced_domains, forced_views, 0u64, initial_forced_len, 256u64)
+}
+
+// Hall / clique bound check: if any mutual-conflict clique whose viable sets are subsets of `pool`
+// exceeds `popcount(pool)`, no valid coloring exists (`placement.rs::clique_bound_violated`).
+machine clique_all_conflict_loop(
+    domain_conflict_masks: @[u64],
+    clique: @[u32],
+    clique_len: u64,
+    neighbor: u32,
+    idx: u64
+) -> bool
+    requires clique_len <= clique.length && idx <= clique_len
+    terminates by clique_len - idx
+{
+    transition (idx < clique_len) {
+        false -> true,
+        true -> {
+            match domains_conflict(domain_conflict_masks, clique[idx], neighbor) {
+                false -> false,
+                true -> clique_all_conflict_loop(domain_conflict_masks, clique, clique_len, neighbor, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine clique_inner_loop(
+    retained_masks: @[u64],
+    domain_count: u64,
+    domain_conflict_masks: @[u64],
+    base: u64,
+    pool_mask: u64,
+    pool_size: u64,
+    neighbor: u64,
+    clique: @mutable [u32],
+    clique_len: u64
+) -> bool
+    requires domain_count <= retained_masks.length && neighbor <= domain_count && clique_len <= clique.length
+    terminates by domain_count - neighbor
+{
+    transition (neighbor < domain_count) {
+        false -> false,
+        true -> {
+            let keeps: u64 = retained_masks[neighbor];
+            let is_subset: bool = keeps != 0u64 && (keeps & (~pool_mask)) == 0u64;
+            match neighbor == base || !is_subset || neighbor > 4294967295u64 {
+                true -> clique_inner_loop(retained_masks, domain_count, domain_conflict_masks, base, pool_mask, pool_size, neighbor + 1u64, clique, clique_len),
+                false -> {
+                    let nb_u32: u32 = neighbor as u32;
+                    match clique_all_conflict_loop(domain_conflict_masks, clique, clique_len, nb_u32, 0u64) {
+                        false ->
+                            clique_inner_loop(
+                                retained_masks,
+                                domain_count,
+                                domain_conflict_masks,
+                                base,
+                                pool_mask,
+                                pool_size,
+                                neighbor + 1u64,
+                                clique,
+                                clique_len
+                            ),
+                        true -> {
+                            match clique_len < clique.length {
+                                false -> false,
+                                true -> {
+                                    clique[clique_len] = nb_u32;
+                                    let next_len: u64 = clique_len + 1u64;
+                                    match next_len > pool_size {
+                                        true -> true,
+                                        false ->
+                                            clique_inner_loop(
+                                                retained_masks,
+                                                domain_count,
+                                                domain_conflict_masks,
+                                                base,
+                                                pool_mask,
+                                                pool_size,
+                                                neighbor + 1u64,
+                                                clique,
+                                                next_len
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clique_outer_loop(
+    retained_masks: @[u64],
+    domain_count: u64,
+    domain_conflict_masks: @[u64],
+    base: u64,
+    clique_scratch: @mutable [u32]
+) -> bool
+    requires domain_count <= retained_masks.length && base <= domain_count && clique_scratch.length > 0u64
+    terminates by domain_count - base
+{
+    transition (base < domain_count) {
+        false -> false,
+        true -> {
+            let pool_mask: u64 = retained_masks[base];
+            let pool_size: u64 = popcount_u64(pool_mask);
+            match pool_size < 2u64 || base > 4294967295u64 {
+                true -> clique_outer_loop(retained_masks, domain_count, domain_conflict_masks, base + 1u64, clique_scratch),
+                false -> {
+                    clique_scratch[0] = base as u32;
+                    match clique_inner_loop(retained_masks, domain_count, domain_conflict_masks, base, pool_mask, pool_size, 0u64, clique_scratch, 1u64) {
+                        true -> true,
+                        false -> clique_outer_loop(retained_masks, domain_count, domain_conflict_masks, base + 1u64, clique_scratch)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine clique_bound_violated(
+    retained_masks: @[u64],
+    domain_count: u64,
+    domain_conflict_masks: @[u64],
+    clique_scratch: @mutable [u32]
+) -> bool
+    requires domain_count <= retained_masks.length && clique_scratch.length > 0u64
+{
+    clique_outer_loop(retained_masks, domain_count, domain_conflict_masks, 0u64, clique_scratch)
+}
+
+// Coalescing rank evaluation: `(guaranteed, votes, Reverse(stolen))` (`placement.rs::preferred_view`).
+machine count_guaranteed_loop(
+    edges: @[AffinityEdge],
+    edge_count: u64,
+    idx: u64,
+    domain: u32,
+    view: u16,
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    acc: u64
+) -> u64
+    requires edge_count <= edges.length && idx <= edge_count
+    terminates by edge_count - idx
+{
+    transition (idx < edge_count) {
+        false -> acc,
+        true -> {
+            let e: AffinityEdge = edges[idx];
+            let is_incident: bool = e.lower == domain || e.upper == domain;
+            match !is_incident {
+                true -> count_guaranteed_loop(edges, edge_count, idx + 1u64, domain, view, assigned_flags, assigned_views, acc),
+                false -> {
+                    let partner: u64 = match e.lower == domain {
+                        true -> e.upper as u64,
+                        false -> e.lower as u64
+                    };
+                    match partner < assigned_flags.length && partner < assigned_views.length && assigned_flags[partner] && assigned_views[partner] == view
+                            && acc < 1000000000u64 {
+                        true -> count_guaranteed_loop(edges, edge_count, idx + 1u64, domain, view, assigned_flags, assigned_views, acc + 1u64),
+                        false -> count_guaranteed_loop(edges, edge_count, idx + 1u64, domain, view, assigned_flags, assigned_views, acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_stolen_loop(
+    edges: @[AffinityEdge],
+    edge_count: u64,
+    idx: u64,
+    domain: u32,
+    view: u16,
+    domain_conflict_masks: @[u64],
+    viable_masks: @[u64],
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    acc: u64
+) -> u64
+    requires edge_count <= edges.length && idx <= edge_count
+    terminates by edge_count - idx
+{
+    transition (idx < edge_count) {
+        false -> acc,
+        true -> {
+            let e: AffinityEdge = edges[idx];
+            let lo: u64 = e.lower as u64;
+            let hi: u64 = e.upper as u64;
+            let vbit: u64 = bit_u64(view);
+            // Count if one endpoint is an unassigned conflicting neighbor with `view` viable
+            // and the other endpoint is already assigned to `view`.
+            let lo_stolen: bool = lo < assigned_flags.length && hi < assigned_flags.length && lo < viable_masks.length && hi < assigned_views.length
+                && e.lower != domain && !assigned_flags[lo] && assigned_flags[hi] && assigned_views[hi] == view && domains_conflict(
+                domain_conflict_masks,
+                e.lower,
+                domain
+            ) && (viable_masks[lo] & vbit) != 0u64;
+            let hi_stolen: bool = lo < assigned_flags.length && hi < assigned_flags.length && hi < viable_masks.length && lo < assigned_views.length
+                && e.upper != domain && !assigned_flags[hi] && assigned_flags[lo] && assigned_views[lo] == view && domains_conflict(
+                domain_conflict_masks,
+                e.upper,
+                domain
+            ) && (viable_masks[hi] & vbit) != 0u64;
+            let add: u64 = match lo_stolen && hi_stolen {
+                true -> 2u64,
+                false ->
+                    match lo_stolen || hi_stolen {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            match acc < 1000000000u64 && add <= 2u64 {
+                true ->
+                    count_stolen_loop(
+                        edges,
+                        edge_count,
+                        idx + 1u64,
+                        domain,
+                        view,
+                        domain_conflict_masks,
+                        viable_masks,
+                        assigned_flags,
+                        assigned_views,
+                        acc + add
+                    ),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine pick_best_view_loop(
+    pool_mask: u64,
+    v: u16,
+    domain: u32,
+    edges: @[AffinityEdge],
+    edge_count: u64,
+    domain_conflict_masks: @[u64],
+    viable_masks: @[u64],
+    assigned_flags: @[bool],
+    assigned_views: @[u16],
+    best: ViewScore
+) -> ViewScore
+    requires v <= 64u16 && edge_count <= edges.length
+    terminates by 64u16 - v
+{
+    transition (v < 64u16) {
+        false -> best,
+        true -> {
+            match (pool_mask & (1u64 << (v as u64))) == 0u64 {
+                true ->
+                    pick_best_view_loop(
+                        pool_mask,
+                        v + 1u16,
+                        domain,
+                        edges,
+                        edge_count,
+                        domain_conflict_masks,
+                        viable_masks,
+                        assigned_flags,
+                        assigned_views,
+                        best
+                    ),
+                false -> {
+                    let g: u64 = count_guaranteed_loop(edges, edge_count, 0u64, domain, v, assigned_flags, assigned_views, 0u64);
+                    let s: u64 = count_stolen_loop(
+                        edges,
+                        edge_count,
+                        0u64,
+                        domain,
+                        v,
+                        domain_conflict_masks,
+                        viable_masks,
+                        assigned_flags,
+                        assigned_views,
+                        0u64
+                    );
+                    let wins: bool = !best.found || g > best.guaranteed || (g == best.guaranteed && s < best.stolen);
+                    let next_best: ViewScore = match wins {
+                        true -> ViewScore { found: true, view: v, guaranteed: g, votes: 0u64, stolen: s },
+                        false -> best
+                    };
+                    pick_best_view_loop(
+                        pool_mask,
+                        v + 1u16,
+                        domain,
+                        edges,
+                        edge_count,
+                        domain_conflict_masks,
+                        viable_masks,
+                        assigned_flags,
+                        assigned_views,
+                        next_best
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine pick_preferred_view(
+    pool_mask: u64,
+    domain: u32,
+    edges: @[AffinityEdge],
+    edge_count: u64,
+    domain_conflict_masks: @[u64],
+    viable_masks: @[u64],
+    assigned_flags: @[bool],
+    assigned_views: @[u16]
+) -> ViewScore
+    requires edge_count <= edges.length
+{
+    pick_best_view_loop(
+        pool_mask,
+        0u16,
+        domain,
+        edges,
+        edge_count,
+        domain_conflict_masks,
+        viable_masks,
+        assigned_flags,
+        assigned_views,
+        ViewScore {
+            found: false,
+            view: 0u16,
+            guaranteed: 0u64,
+            votes: 0u64,
+            stolen: 0u64
+        }
+    )
+}

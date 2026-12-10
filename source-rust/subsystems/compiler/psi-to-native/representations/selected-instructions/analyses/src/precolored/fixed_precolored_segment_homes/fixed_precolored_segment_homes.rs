@@ -17,7 +17,6 @@ use selected_instructions::{
     CopyAffinity, FunctionLiveRanges, LiveRangePoint, SelectedBlockId, VirtualLiveRange,
     VirtualRegisterId,
 };
-use std::collections::BTreeMap;
 
 use crate::work_accounting::Work;
 
@@ -65,28 +64,46 @@ fn affinity_edges(
     domains: &[Domain],
     ranges: &FunctionLiveRanges,
     work: &mut Work,
-) -> Result<BTreeMap<usize, Vec<(usize, usize)>>, FixedPrecoloredSegmentHomeError> {
+) -> Result<Vec<Vec<(usize, usize)>>, FixedPrecoloredSegmentHomeError> {
     if ranges.copy_affinities.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(Vec::new());
     }
-    let mut members = BTreeMap::<VirtualRegisterId, Vec<usize>>::new();
-    for (index, domain) in domains.iter().enumerate() {
-        members
-            .entry(domain.virtual_register)
-            .or_default()
-            .push(index);
+    let mut members: Vec<(VirtualRegisterId, usize)> = domains
+        .iter()
+        .enumerate()
+        .map(|(index, domain)| (domain.virtual_register, index))
+        .collect();
+    if members.len() > 1 {
+        members.sort_unstable();
     }
-    let mut by_register = BTreeMap::<VirtualRegisterId, &VirtualLiveRange>::new();
-    for range in &ranges.virtual_registers {
-        by_register.insert(range.virtual_register, range);
+    let mut by_register: Vec<(VirtualRegisterId, usize)> = ranges
+        .virtual_registers
+        .iter()
+        .enumerate()
+        .map(|(idx, range)| (range.virtual_register, idx))
+        .collect();
+    if by_register.len() > 1 {
+        by_register.sort_unstable_by_key(|&(reg, _)| reg);
     }
+    let lookup_range = |reg: VirtualRegisterId| -> Option<&VirtualLiveRange> {
+        let end = by_register.partition_point(|&(r, _)| r <= reg);
+        end.checked_sub(1)
+            .and_then(|pos| by_register.get(pos))
+            .filter(|&&(r, _)| r == reg)
+            .map(|&(_, idx)| &ranges.virtual_registers[idx])
+    };
+    let member_slice = |reg: VirtualRegisterId| -> &[(VirtualRegisterId, usize)] {
+        let start = members.partition_point(|&(r, _)| r < reg);
+        let end = members[start..].partition_point(|&(r, _)| r == reg) + start;
+        &members[start..end]
+    };
     let mut edges = Vec::new();
     for affinity in &ranges.copy_affinities {
         work.validation_steps(1)?;
         work.iterations(1)?;
         let (Some(source), Some(destination)) = (
-            by_register.get(&affinity.source).copied(),
-            by_register.get(&affinity.destination).copied(),
+            lookup_range(affinity.source),
+            lookup_range(affinity.destination),
         ) else {
             continue;
         };
@@ -97,12 +114,18 @@ fn affinity_edges(
             continue;
         };
         let (Some(source_domain), Some(destination_domain)) = (
-            members.get(&affinity.source).and_then(|member| {
-                containing_domain(member, domains, affinity.block, source_point)
-            }),
-            members.get(&affinity.destination).and_then(|member| {
-                containing_domain(member, domains, affinity.block, destination_point)
-            }),
+            containing_domain(
+                member_slice(affinity.source),
+                domains,
+                affinity.block,
+                source_point,
+            ),
+            containing_domain(
+                member_slice(affinity.destination),
+                domains,
+                affinity.block,
+                destination_point,
+            ),
         ) else {
             continue;
         };
@@ -113,11 +136,14 @@ fn affinity_edges(
             ));
         }
     }
+    if edges.is_empty() {
+        return Ok(Vec::new());
+    }
     edges.sort_unstable();
-    let mut incident = BTreeMap::<usize, Vec<(usize, usize)>>::new();
+    let mut incident = vec![Vec::new(); domains.len()];
     for &edge in &edges {
-        incident.entry(edge.0).or_default().push(edge);
-        incident.entry(edge.1).or_default().push(edge);
+        incident[edge.0].push(edge);
+        incident[edge.1].push(edge);
     }
     Ok(incident)
 }
@@ -137,12 +163,12 @@ fn occurrence_point(
 }
 
 fn containing_domain(
-    members: &[usize],
+    members: &[(VirtualRegisterId, usize)],
     domains: &[Domain],
     block: SelectedBlockId,
     point: LiveRangePoint,
 ) -> Option<usize> {
-    members.iter().copied().find(|&index| {
+    members.iter().map(|&(_, index)| index).find(|&index| {
         domains[index]
             .segments
             .iter()
