@@ -227,16 +227,10 @@ impl FunctionFlow {
         let word_count = if include_virtual {
             let max_decl_words = function
                 .virtual_registers
-                .last()
-                .map_or(0, |last| (last.id.0 as usize / 64) + 1)
-                .max(
-                    function
-                        .virtual_registers
-                        .iter()
-                        .map(|reg| (reg.id.0 as usize / 64) + 1)
-                        .max()
-                        .unwrap_or(0),
-                );
+                .iter()
+                .map(|reg| reg.id.0)
+                .max()
+                .map_or(0, |id| (id as usize / 64) + 1);
             max_decl_words
                 .max(function.blocks.max_referenced_register_word_count())
                 .max(1)

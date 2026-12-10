@@ -1,0 +1,519 @@
+// Backward CFG dataflow liveness fixpoint solver with edge substitutions and operand constraint checks.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/dataflow/liveness/{liveness.rs,compute/{control.rs,flow.rs,compute.rs},edge_values/edge_values.rs}` 1:1.
+
+use tied_registers.omg as tr;
+
+public const LIVE_OK: u32 = 0u32;
+public const LIVE_ERR_UNSUPPORTED_USE_DEF: u32 = 1u32;
+public const LIVE_ERR_UNSUPPORTED_TIED_OPERAND: u32 = 2u32;
+public const LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER: u32 = 3u32;
+public const LIVE_ERR_FUNCTION_MISMATCH: u32 = 4u32;
+
+public const OP_ACCESS_USE: u8 = 0u8;
+public const OP_ACCESS_DEF: u8 = 1u8;
+public const OP_ACCESS_USE_DEF: u8 = 2u8;
+
+public data EdgeSubPair [copy] {
+    parameter: u32;
+    argument: u32;
+}
+
+public data LivenessEdge [copy] {
+    source_block: u64;
+    target_block: u64;
+    sub_start: u64;
+    sub_count: u64;
+}
+
+public data BlockTransferSummary [copy] {
+    virtual_uses_mask: u64;
+    virtual_kills_mask: u64;
+    unit_uses_mask: u64;
+    unit_kills_mask: u64;
+}
+
+public data BlockLiveState [copy] {
+    virtual_entry: u64;
+    virtual_exit: u64;
+    unit_entry: u64;
+    unit_exit: u64;
+}
+
+public data ConstraintOperand [copy] {
+    instruction_id: u32;
+    operand_ordinal: u16;
+    virtual_register: u32;
+    access: u8;
+    class_id: u16;
+    has_tied_to: bool;
+    tied_to_ordinal: u16;
+    early_clobber: bool;
+}
+
+machine bit_for_vreg(
+    reg: u32
+) -> u64 {
+    transition (reg >= 64u32) {
+        true -> 0u64,
+        false -> {
+            1u64 << (reg as u64)
+        }
+    }
+}
+
+machine apply_edge_subs_loop(
+    subs: @[EdgeSubPair],
+    sub_base: u64,
+    sub_count: u64,
+    offset: u64,
+    target_entry: u64,
+    param_mask: u64,
+    arg_mask: u64
+) -> u64
+    requires sub_base <= subs.length && sub_count <= subs.length - sub_base && offset <= sub_count
+    terminates?
+{
+    transition (offset >= sub_count) {
+        true -> {
+            (target_entry & (~param_mask)) | arg_mask
+        },
+        false -> {
+            let pair: EdgeSubPair = subs[sub_base + offset];
+            let p_bit: u64 = bit_for_vreg(pair.parameter);
+            let a_bit: u64 = bit_for_vreg(pair.argument);
+            let next_arg: u64 = match (target_entry & p_bit) != 0u64 {
+                true -> arg_mask | a_bit,
+                false -> arg_mask
+            };
+            apply_edge_subs_loop(subs, sub_base, sub_count, offset + 1u64, target_entry, param_mask | p_bit, next_arg)
+        }
+    }
+}
+
+machine accumulate_block_exits_loop(
+    block_idx: u64,
+    block_count: u64,
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    subs: @[EdgeSubPair],
+    states: @[BlockLiveState],
+    edge_idx: u64,
+    v_exit: u64,
+    u_exit: u64
+) -> BlockLiveState
+    requires block_count <= states.length && edge_count <= edges.length && edge_idx <= edge_count
+    terminates?
+{
+    transition (edge_idx >= edge_count) {
+        true -> BlockLiveState {
+                virtual_entry: 0u64,
+                virtual_exit: v_exit,
+                unit_entry: 0u64,
+                unit_exit: u_exit
+            },
+        false -> {
+            let e: LivenessEdge = edges[edge_idx];
+            transition (e.source_block != block_idx || e.target_block >= block_count) {
+                true -> accumulate_block_exits_loop(block_idx, block_count, edges, edge_count, subs, states, edge_idx + 1u64, v_exit, u_exit),
+                false -> {
+                    let target_state: BlockLiveState = states[e.target_block];
+                    let contrib: u64 = match e.sub_count == 0u64 || e.sub_start > subs.length || e.sub_count > subs.length - e.sub_start {
+                        true -> target_state.virtual_entry,
+                        false -> apply_edge_subs_loop(subs, e.sub_start, e.sub_count, 0u64, target_state.virtual_entry, 0u64, 0u64)
+                    };
+                    accumulate_block_exits_loop(
+                        block_idx,
+                        block_count,
+                        edges,
+                        edge_count,
+                        subs,
+                        states,
+                        edge_idx + 1u64,
+                        v_exit | contrib,
+                        u_exit | target_state.unit_entry
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine fixpoint_sweep_blocks_loop(
+    transfers: @[BlockTransferSummary],
+    block_count: u64,
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    subs: @[EdgeSubPair],
+    idx: u64,
+    changed: bool,
+    states: @mutable [BlockLiveState]
+) -> bool
+    requires block_count <= transfers.length && block_count <= states.length && edge_count <= edges.length && idx <= block_count
+    terminates?
+{
+    transition (idx == 0u64) {
+        true -> changed,
+        false -> {
+            let b: u64 = idx - 1u64;
+            let exits: BlockLiveState = accumulate_block_exits_loop(b, block_count, edges, edge_count, subs, states, 0u64, 0u64, 0u64);
+            let tr_b: BlockTransferSummary = transfers[b];
+            let new_v_in: u64 = (exits.virtual_exit & (~tr_b.virtual_kills_mask)) | tr_b.virtual_uses_mask;
+            let new_u_in: u64 = (exits.unit_exit & (~tr_b.unit_kills_mask)) | tr_b.unit_uses_mask;
+            let prev: BlockLiveState = states[b];
+            let diff: bool = prev.virtual_entry != new_v_in || prev.virtual_exit != exits.virtual_exit || prev.unit_entry != new_u_in || prev.unit_exit != exits.unit_exit;
+            states[b] = BlockLiveState {
+                virtual_entry: new_v_in,
+                virtual_exit: exits.virtual_exit,
+                unit_entry: new_u_in,
+                unit_exit: exits.unit_exit
+            };
+            fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, b, changed || diff, states)
+        }
+    }
+}
+
+machine run_fixpoint_loop(
+    transfers: @[BlockTransferSummary],
+    block_count: u64,
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    subs: @[EdgeSubPair],
+    fuel: u64,
+    states: @mutable [BlockLiveState]
+)
+    requires block_count <= transfers.length && block_count <= states.length && edge_count <= edges.length
+    terminates?
+{
+    transition (fuel == 0u64) {
+        true -> {
+        },
+        false -> {
+            let changed: bool = fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, block_count, false, states);
+            transition (!changed) {
+                true -> {
+                },
+                false -> run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, fuel - 1u64, states)
+            }
+        }
+    }
+}
+
+machine init_live_states_loop(
+    states: @mutable [BlockLiveState],
+    block_count: u64,
+    idx: u64
+)
+    requires block_count <= states.length && idx <= block_count
+    terminates?
+{
+    transition (idx >= block_count) {
+        true -> {
+        },
+        false -> {
+            states[idx] = BlockLiveState {
+                virtual_entry: 0u64,
+                virtual_exit: 0u64,
+                unit_entry: 0u64,
+                unit_exit: 0u64
+            };
+            init_live_states_loop(states, block_count, idx + 1u64)
+        }
+    }
+}
+
+machine block_has_predecessor_loop(
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    target_block: u64,
+    idx: u64
+) -> bool
+    requires edge_count <= edges.length && idx <= edge_count
+    terminates?
+{
+    transition (idx >= edge_count) {
+        true -> false,
+        false -> {
+            transition (edges[idx].target_block == target_block) {
+                true -> true,
+                false -> block_has_predecessor_loop(edges, edge_count, target_block, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_live_in_registers_loop(
+    states: @[BlockLiveState],
+    block_count: u64,
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    valid_register_mask: u64,
+    idx: u64
+) -> u32
+    requires block_count <= states.length && edge_count <= edges.length && idx <= block_count
+    terminates?
+{
+    transition (idx >= block_count) {
+        true -> LIVE_OK,
+        false -> {
+            let has_pred: bool = block_has_predecessor_loop(edges, edge_count, idx, 0u64);
+            let bad: bool = has_pred && (states[idx].virtual_entry & (~valid_register_mask)) != 0u64;
+            transition (bad) {
+                true -> LIVE_ERR_FUNCTION_MISMATCH,
+                false -> validate_live_in_registers_loop(states, block_count, edges, edge_count, valid_register_mask, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine compute_liveness_flow(
+    transfers: @[BlockTransferSummary],
+    block_count: u64,
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    subs: @[EdgeSubPair],
+    valid_register_mask: u64,
+    out_states: @mutable [BlockLiveState]
+) -> u32
+    requires block_count <= transfers.length && block_count <= out_states.length && edge_count <= edges.length
+    terminates?
+{
+    init_live_states_loop(out_states, block_count, 0u64);
+    let max_iters: u64 = match block_count <= 16u64 {
+        true -> block_count + 4u64,
+        false -> 32u64
+    };
+    run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, max_iters, out_states);
+    transition (edge_count == 0u64) {
+        true -> LIVE_OK,
+        false -> validate_live_in_registers_loop(out_states, block_count, edges, edge_count, valid_register_mask, 0u64)
+    }
+}
+
+public machine has_edge_use(
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    subs: @[EdgeSubPair],
+    register: u32
+) -> bool
+    requires edge_count <= edges.length
+    terminates?
+{
+    has_edge_use_loop(edges, edge_count, subs, register, 0u64)
+}
+
+machine edge_subs_uses_reg_loop(
+    subs: @[EdgeSubPair],
+    base: u64,
+    count: u64,
+    offset: u64,
+    register: u32
+) -> bool
+    requires base <= subs.length && count <= subs.length - base && offset <= count
+    terminates?
+{
+    transition (offset >= count) {
+        true -> false,
+        false -> {
+            transition (subs[base + offset].argument == register) {
+                true -> true,
+                false -> edge_subs_uses_reg_loop(subs, base, count, offset + 1u64, register)
+            }
+        }
+    }
+}
+
+machine has_edge_use_loop(
+    edges: @[LivenessEdge],
+    edge_count: u64,
+    subs: @[EdgeSubPair],
+    register: u32,
+    idx: u64
+) -> bool
+    requires edge_count <= edges.length && idx <= edge_count
+    terminates?
+{
+    transition (idx >= edge_count) {
+        true -> false,
+        false -> {
+            let e: LivenessEdge = edges[idx];
+            let found: bool = match e.sub_start <= subs.length && e.sub_count <= subs.length - e.sub_start {
+                true -> edge_subs_uses_reg_loop(subs, e.sub_start, e.sub_count, 0u64, register),
+                false -> false
+            };
+            transition (found) {
+                true -> true,
+                false -> has_edge_use_loop(edges, edge_count, subs, register, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_operand_by_ordinal_loop(
+    operands: @[ConstraintOperand],
+    op_count: u64,
+    inst_id: u32,
+    ordinal: u16,
+    idx: u64
+) -> u64
+    requires op_count <= operands.length && idx <= op_count
+    terminates?
+{
+    transition (idx >= op_count) {
+        true -> op_count,
+        false -> {
+            let o: ConstraintOperand = operands[idx];
+            transition (o.instruction_id == inst_id && o.operand_ordinal == ordinal) {
+                true -> idx,
+                false -> find_operand_by_ordinal_loop(operands, op_count, inst_id, ordinal, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_operand_constraints_loop(
+    operands: @[ConstraintOperand],
+    op_count: u64,
+    idx: u64,
+    edge_len: u64,
+    early_len: u64,
+    out_edges: @mutable [|tr|::TiedEdge],
+    out_early_defs: @mutable [u32]
+) -> u32
+    requires op_count <= operands.length && idx <= op_count && edge_len <= out_edges.length && early_len <= out_early_defs.length
+    terminates?
+{
+    transition (idx >= op_count) {
+        true -> {
+            mutable regs: [u32; 16];
+            mutable comps: [|tr|::TiedComponent; 16];
+            let counts: |tr|::TiedTableCounts = |tr|::build_tied_registers(
+                out_edges,
+                edge_len,
+                out_early_defs,
+                early_len,
+                @mutable regs[..],
+                @mutable comps[..]
+            );
+            transition (counts.edge_len > out_edges.length || counts.reg_len > 16u64) {
+                true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
+                false -> check_early_clobber_ties_loop(operands, op_count, out_edges, counts.edge_len, @regs[..], @comps[..], counts.reg_len, 0u64)
+            }
+        },
+        false -> {
+            let op: ConstraintOperand = operands[idx];
+            transition (op.access == OP_ACCESS_USE_DEF) {
+                true -> LIVE_ERR_UNSUPPORTED_USE_DEF,
+                false -> {
+                    transition (op.has_tied_to) {
+                        true -> {
+                            let use_idx: u64 = find_operand_by_ordinal_loop(operands, op_count, op.instruction_id, op.tied_to_ordinal, 0u64);
+                            transition (use_idx >= op_count) {
+                                true -> LIVE_ERR_UNSUPPORTED_TIED_OPERAND,
+                                false -> {
+                                    let u: ConstraintOperand = operands[use_idx];
+                                    let bad_tie: bool = op.access != OP_ACCESS_DEF || u.access != OP_ACCESS_USE || op.operand_ordinal <= u.operand_ordinal
+                                        || op.virtual_register == u.virtual_register || op.class_id != u.class_id || u.has_tied_to;
+                                    transition (bad_tie || edge_len >= out_edges.length) {
+                                        true -> LIVE_ERR_UNSUPPORTED_TIED_OPERAND,
+                                        false -> {
+                                            out_edges[edge_len] = |tr|::TiedEdge { source: u.virtual_register, definition: op.virtual_register };
+                                            let next_early: u64 = match op.early_clobber && early_len < out_early_defs.length {
+                                                true -> {
+                                                    out_early_defs[early_len] = op.virtual_register;
+                                                    early_len + 1u64
+                                                },
+                                                false -> early_len
+                                            };
+                                            validate_operand_constraints_loop(
+                                                operands,
+                                                op_count,
+                                                idx + 1u64,
+                                                edge_len + 1u64,
+                                                next_early,
+                                                out_edges,
+                                                out_early_defs
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> validate_operand_constraints_loop(operands, op_count, idx + 1u64, edge_len, early_len, out_edges, out_early_defs)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_early_clobber_ties_loop(
+    operands: @[ConstraintOperand],
+    op_count: u64,
+    edges: @[|tr|::TiedEdge],
+    edge_len: u64,
+    regs: @[u32],
+    comps: @[|tr|::TiedComponent],
+    reg_len: u64,
+    idx: u64
+) -> u32
+    requires op_count <= operands.length && edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length && idx <= op_count
+    terminates?
+{
+    transition (idx >= op_count) {
+        true -> LIVE_OK,
+        false -> {
+            let op: ConstraintOperand = operands[idx];
+            transition (!op.early_clobber) {
+                true -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, regs, comps, reg_len, idx + 1u64),
+                false -> {
+                    transition (op.access != OP_ACCESS_DEF) {
+                        true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
+                        false -> {
+                            transition (op.has_tied_to) {
+                                true -> {
+                                    let use_idx: u64 = find_operand_by_ordinal_loop(operands, op_count, op.instruction_id, op.tied_to_ordinal, 0u64);
+                                    transition (use_idx >= op_count) {
+                                        true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
+                                        false -> {
+                                            let ok: bool = |tr|::is_only_early_definition(
+                                                edges,
+                                                edge_len,
+                                                regs,
+                                                comps,
+                                                reg_len,
+                                                operands[use_idx].virtual_register,
+                                                op.virtual_register
+                                            );
+                                            transition (!ok) {
+                                                true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
+                                                false -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, regs, comps, reg_len, idx + 1u64)
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (|tr|::tied_contains(regs, reg_len, op.virtual_register)) {
+                                        true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
+                                        false -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, regs, comps, reg_len, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reject_unsupported_constraints(
+    operands: @[ConstraintOperand],
+    op_count: u64
+) -> u32
+    requires op_count <= operands.length
+    terminates?
+{
+    mutable tied_edges: [|tr|::TiedEdge; 16];
+    mutable early_defs: [u32; 16];
+    validate_operand_constraints_loop(operands, op_count, 0u64, 0u64, 0u64, @mutable tied_edges[..], @mutable early_defs[..])
+}

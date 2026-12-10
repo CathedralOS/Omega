@@ -1,0 +1,513 @@
+// Physical register write traversal and bounded work-usage accounting for callee-saved preservation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/dataflow/register_writes/{error.rs,state.rs,work.rs}` 1:1.
+
+use work_accounting.omg as wa;
+
+public const RW_OK: u32 = 0u32;
+public const RW_ERR_HOME_ROSTER_MISMATCH: u32 = 1u32;
+public const RW_ERR_DUPLICATE_HOME: u32 = 2u32;
+public const RW_ERR_MISSING_HOME: u32 = 3u32;
+public const RW_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW: u32 = 4u32;
+public const RW_ERR_WORK_OVERFLOW: u32 = 5u32;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public data HomeAssignment [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    view_id: u16;
+}
+
+public data RegisterViewSpec [copy] {
+    view_id: u16;
+    class_id: u16;
+    write_units_mask: u64;
+    write_unit_count: u8;
+}
+
+public data OperandWriteSpec [copy] {
+    block_id: u32;
+    instruction_id: u32;
+    operand_idx: u16;
+    virtual_register: u32;
+    access: u8;
+    class_id: u16;
+    has_fixed_view: bool;
+    fixed_view_id: u16;
+}
+
+public data ImplicitWriteSpec [copy] {
+    implicit_defs_mask: u64;
+    implicit_def_count: u8;
+    clobbers_mask: u64;
+    clobber_count: u8;
+}
+
+public data TraversalCounters [copy] {
+    status: u32;
+    function_count: u64;
+    block_count: u64;
+    instruction_count: u64;
+    operand_count: u64;
+    write_count: u64;
+    witness_count: u64;
+    modified_units_mask: u64;
+}
+
+public machine zero_traversal_counters(
+) -> TraversalCounters {
+    TraversalCounters {
+        status: RW_OK,
+        function_count: 0u64,
+        block_count: 0u64,
+        instruction_count: 0u64,
+        operand_count: 0u64,
+        write_count: 0u64,
+        witness_count: 0u64,
+        modified_units_mask: 0u64
+    }
+}
+
+machine insert_home_step(
+    homes: @mutable [HomeAssignment],
+    pos: u64
+)
+    requires pos < homes.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: HomeAssignment = homes[pos - 1u64];
+            let cur: HomeAssignment = homes[pos];
+            transition (cur.virtual_register < prev.virtual_register) {
+                true -> {
+                    homes[pos - 1u64] = cur;
+                    homes[pos] = prev;
+                    insert_home_step(homes, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_homes_loop(
+    homes: @mutable [HomeAssignment],
+    len: u64,
+    idx: u64
+)
+    requires len <= homes.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            insert_home_step(homes, idx);
+            sort_homes_loop(homes, len, idx + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_home_loop(
+    homes: @[HomeAssignment],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= homes.length && idx >= 1u64 && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (homes[idx - 1u64].virtual_register == homes[idx].virtual_register) {
+                true -> true,
+                false -> has_duplicate_home_loop(homes, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine build_sorted_home_index(
+    homes: @mutable [HomeAssignment],
+    len: u64
+) -> u32
+    requires len <= homes.length
+    terminates?
+{
+    transition (len <= 1u64) {
+        true -> RW_OK,
+        false -> {
+            sort_homes_loop(homes, len, 1u64);
+            transition (has_duplicate_home_loop(homes, len, 1u64)) {
+                true -> RW_ERR_DUPLICATE_HOME,
+                false -> RW_OK
+            }
+        }
+    }
+}
+
+machine find_home_loop(
+    homes: @[HomeAssignment],
+    len: u64,
+    vreg: u32,
+    idx: u64
+) -> u64
+    requires len <= homes.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> len,
+        false -> {
+            transition (homes[idx].virtual_register == vreg) {
+                true -> idx,
+                false -> find_home_loop(homes, len, vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine popcount_u64_loop(
+    bits: u64,
+    acc: u64
+) -> u64
+    requires acc <= 64u64
+    terminates?
+{
+    transition (bits == 0u64 || acc >= 64u64) {
+        true -> acc,
+        false -> popcount_u64_loop(bits & (bits - 1u64), acc + 1u64)
+    }
+}
+
+machine scan_operands_loop(
+    operands: @[OperandWriteSpec],
+    op_count: u64,
+    homes: @[HomeAssignment],
+    home_count: u64,
+    views: @[RegisterViewSpec],
+    view_count: u64,
+    callee_saved_mask: u64,
+    idx: u64,
+    state: TraversalCounters
+) -> TraversalCounters
+    requires op_count <= operands.length && home_count <= homes.length && view_count <= views.length && idx <= op_count
+    terminates?
+{
+    transition (idx >= op_count || state.status != RW_OK) {
+        true -> state,
+        false -> {
+            let op: OperandWriteSpec = operands[idx];
+            let next_ops: |wa|::CheckedU64 = |wa|::checked_add_u64(state.operand_count, 1u64);
+            transition (!next_ops.ok) {
+                true ->
+                    TraversalCounters {
+                        status: RW_ERR_WORK_OVERFLOW,
+                        function_count: state.function_count,
+                        block_count: state.block_count,
+                        instruction_count: state.instruction_count,
+                        operand_count: state.operand_count,
+                        write_count: state.write_count,
+                        witness_count: state.witness_count,
+                        modified_units_mask: state.modified_units_mask
+                    },
+                false -> {
+                    let is_def: bool = op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF;
+                    transition (!is_def) {
+                        true ->
+                            scan_operands_loop(
+                                operands,
+                                op_count,
+                                homes,
+                                home_count,
+                                views,
+                                view_count,
+                                callee_saved_mask,
+                                idx + 1u64,
+                                TraversalCounters {
+                                    status: RW_OK,
+                                    function_count: state.function_count,
+                                    block_count: state.block_count,
+                                    instruction_count: state.instruction_count,
+                                    operand_count: next_ops.value,
+                                    write_count: state.write_count,
+                                    witness_count: state.witness_count,
+                                    modified_units_mask: state.modified_units_mask
+                                }
+                            ),
+                        false -> {
+                            let h_idx: u64 = find_home_loop(homes, home_count, op.virtual_register, 0u64);
+                            transition (h_idx >= home_count) {
+                                true ->
+                                    TraversalCounters {
+                                        status: RW_ERR_MISSING_HOME,
+                                        function_count: state.function_count,
+                                        block_count: state.block_count,
+                                        instruction_count: state.instruction_count,
+                                        operand_count: next_ops.value,
+                                        write_count: state.write_count,
+                                        witness_count: state.witness_count,
+                                        modified_units_mask: state.modified_units_mask
+                                    },
+                                false -> {
+                                    let home: HomeAssignment = homes[h_idx];
+                                    let v_idx: u64 = home.view_id as u64;
+                                    let fixed_bad: bool = op.has_fixed_view && op.fixed_view_id != home.view_id;
+                                    transition (home.class_id != op.class_id || fixed_bad || v_idx >= view_count) {
+                                        true ->
+                                            TraversalCounters {
+                                                status: RW_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
+                                                function_count: state.function_count,
+                                                block_count: state.block_count,
+                                                instruction_count: state.instruction_count,
+                                                operand_count: next_ops.value,
+                                                write_count: state.write_count,
+                                                witness_count: state.witness_count,
+                                                modified_units_mask: state.modified_units_mask
+                                            },
+                                        false -> {
+                                            let view: RegisterViewSpec = views[v_idx];
+                                            transition (view.view_id != home.view_id || view.class_id != op.class_id) {
+                                                true ->
+                                                    TraversalCounters {
+                                                        status: RW_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
+                                                        function_count: state.function_count,
+                                                        block_count: state.block_count,
+                                                        instruction_count: state.instruction_count,
+                                                        operand_count: next_ops.value,
+                                                        write_count: state.write_count,
+                                                        witness_count: state.witness_count,
+                                                        modified_units_mask: state.modified_units_mask
+                                                    },
+                                                false -> {
+                                                    let hit_mask: u64 = view.write_units_mask & callee_saved_mask;
+                                                    let hit_count: u64 = popcount_u64_loop(hit_mask, 0u64);
+                                                    let nw: |wa|::CheckedU64 = |wa|::checked_add_u64(state.write_count, view.write_unit_count as u64);
+                                                    let nwit: |wa|::CheckedU64 = |wa|::checked_add_u64(state.witness_count, hit_count);
+                                                    transition (!nw.ok || !nwit.ok) {
+                                                        true ->
+                                                            TraversalCounters {
+                                                                status: RW_ERR_WORK_OVERFLOW,
+                                                                function_count: state.function_count,
+                                                                block_count: state.block_count,
+                                                                instruction_count: state.instruction_count,
+                                                                operand_count: next_ops.value,
+                                                                write_count: state.write_count,
+                                                                witness_count: state.witness_count,
+                                                                modified_units_mask: state.modified_units_mask
+                                                            },
+                                                        false ->
+                                                            scan_operands_loop(
+                                                                operands,
+                                                                op_count,
+                                                                homes,
+                                                                home_count,
+                                                                views,
+                                                                view_count,
+                                                                callee_saved_mask,
+                                                                idx + 1u64,
+                                                                TraversalCounters {
+                                                                    status: RW_OK,
+                                                                    function_count: state.function_count,
+                                                                    block_count: state.block_count,
+                                                                    instruction_count: state.instruction_count,
+                                                                    operand_count: next_ops.value,
+                                                                    write_count: nw.value,
+                                                                    witness_count: nwit.value,
+                                                                    modified_units_mask: state.modified_units_mask | hit_mask
+                                                                }
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_implicits_loop(
+    implicits: @[ImplicitWriteSpec],
+    inst_count: u64,
+    callee_saved_mask: u64,
+    idx: u64,
+    state: TraversalCounters
+) -> TraversalCounters
+    requires inst_count <= implicits.length && idx <= inst_count
+    terminates?
+{
+    transition (idx >= inst_count || state.status != RW_OK) {
+        true -> state,
+        false -> {
+            let imp: ImplicitWriteSpec = implicits[idx];
+            let def_hits: u64 = imp.implicit_defs_mask & callee_saved_mask;
+            let clob_hits: u64 = imp.clobbers_mask & callee_saved_mask;
+            let add_writes: u64 = (imp.implicit_def_count as u64) + (imp.clobber_count as u64);
+            let nw: |wa|::CheckedU64 = |wa|::checked_add_u64(state.write_count, add_writes);
+            let nwit1: |wa|::CheckedU64 = |wa|::checked_add_u64(state.witness_count, popcount_u64_loop(def_hits, 0u64));
+            let nwit: |wa|::CheckedU64 = |wa|::checked_add_u64(nwit1.value, popcount_u64_loop(clob_hits, 0u64));
+            transition (!nw.ok || !nwit1.ok || !nwit.ok) {
+                true ->
+                    TraversalCounters {
+                        status: RW_ERR_WORK_OVERFLOW,
+                        function_count: state.function_count,
+                        block_count: state.block_count,
+                        instruction_count: state.instruction_count,
+                        operand_count: state.operand_count,
+                        write_count: state.write_count,
+                        witness_count: state.witness_count,
+                        modified_units_mask: state.modified_units_mask
+                    },
+                false ->
+                    scan_implicits_loop(
+                        implicits,
+                        inst_count,
+                        callee_saved_mask,
+                        idx + 1u64,
+                        TraversalCounters {
+                            status: RW_OK,
+                            function_count: state.function_count,
+                            block_count: state.block_count,
+                            instruction_count: state.instruction_count,
+                            operand_count: state.operand_count,
+                            write_count: nw.value,
+                            witness_count: nwit.value,
+                            modified_units_mask: state.modified_units_mask | def_hits | clob_hits
+                        }
+                    )
+            }
+        }
+    }
+}
+
+public machine walk_function_writes(
+    function_machine: u64,
+    homes_machine: u64,
+    is_hardware_entry: bool,
+    block_count: u64,
+    inst_count: u64,
+    operands: @[OperandWriteSpec],
+    op_count: u64,
+    implicits: @[ImplicitWriteSpec],
+    homes: @mutable [HomeAssignment],
+    home_count: u64,
+    views: @[RegisterViewSpec],
+    view_count: u64,
+    callee_saved_mask: u64
+) -> TraversalCounters
+    requires op_count <= operands.length && inst_count <= implicits.length && home_count <= homes.length && view_count <= views.length
+    terminates?
+{
+    transition (function_machine != homes_machine) {
+        true ->
+            TraversalCounters {
+                status: RW_ERR_HOME_ROSTER_MISMATCH,
+                function_count: 0u64,
+                block_count: 0u64,
+                instruction_count: 0u64,
+                operand_count: 0u64,
+                write_count: 0u64,
+                witness_count: 0u64,
+                modified_units_mask: 0u64
+            },
+        false -> {
+            let idx_status: u32 = build_sorted_home_index(homes, home_count);
+            transition (idx_status != RW_OK) {
+                true ->
+                    TraversalCounters {
+                        status: idx_status,
+                        function_count: 0u64,
+                        block_count: 0u64,
+                        instruction_count: 0u64,
+                        operand_count: 0u64,
+                        write_count: 0u64,
+                        witness_count: 0u64,
+                        modified_units_mask: 0u64
+                    },
+                false -> {
+                    transition (is_hardware_entry) {
+                        true ->
+                            TraversalCounters {
+                                status: RW_OK,
+                                function_count: 1u64,
+                                block_count: 0u64,
+                                instruction_count: 0u64,
+                                operand_count: 0u64,
+                                write_count: 0u64,
+                                witness_count: 0u64,
+                                modified_units_mask: 0u64
+                            },
+                        false -> {
+                            let base: TraversalCounters = TraversalCounters {
+                                status: RW_OK,
+                                function_count: 1u64,
+                                block_count: block_count,
+                                instruction_count: inst_count,
+                                operand_count: 0u64,
+                                write_count: 0u64,
+                                witness_count: 0u64,
+                                modified_units_mask: 0u64
+                            };
+                            let after_ops: TraversalCounters = scan_operands_loop(
+                                operands,
+                                op_count,
+                                homes,
+                                home_count,
+                                views,
+                                view_count,
+                                callee_saved_mask,
+                                0u64,
+                                base
+                            );
+                            scan_implicits_loop(implicits, inst_count, callee_saved_mask, 0u64, after_ops)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine traversal_usage(
+    state: TraversalCounters
+) -> |wa|::WorkOutcome
+    terminates?
+{
+    let mod_units: u64 = popcount_u64_loop(state.modified_units_mask, 0u64);
+    let s1: |wa|::CheckedU64 = |wa|::checked_add_u64(state.function_count, state.block_count);
+    let s2: |wa|::CheckedU64 = |wa|::checked_add_u64(s1.value, state.instruction_count);
+    let s3: |wa|::CheckedU64 = |wa|::checked_add_u64(s2.value, state.operand_count);
+    let extent: |wa|::CheckedU64 = |wa|::checked_add_u64(s3.value, state.write_count);
+    let rules: |wa|::CheckedU64 = |wa|::checked_add_u64(state.function_count, 1u64);
+    let c1: |wa|::CheckedU64 = |wa|::checked_add_u64(1u64, state.function_count);
+    let c2: |wa|::CheckedU64 = |wa|::checked_add_u64(c1.value, mod_units);
+    let commits: |wa|::CheckedU64 = |wa|::checked_add_u64(c2.value, state.witness_count);
+    transition (!s1.ok || !s2.ok || !s3.ok || !extent.ok || !rules.ok || !c1.ok || !c2.ok || !commits.ok) {
+        true -> |wa|::WorkOutcome {
+                status: |wa|::WORK_ERR_OVERFLOW,
+                usage: |wa|::zero_work_usage()
+            },
+        false ->
+            |wa|::WorkOutcome {
+                status: |wa|::WORK_OK,
+                usage: |wa|::WorkUsage {
+                    rule_evaluations: rules.value,
+                    candidates: mod_units,
+                    validation_steps: extent.value,
+                    commits: commits.value,
+                    iterations: extent.value
+                }
+            }
+    }
+}

@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use dataflow_test.omg as dt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_analyses_dataflow" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|dt|::DataflowTests::run, |dt|::with_dataflow_bufs>();
+}

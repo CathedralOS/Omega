@@ -1,0 +1,530 @@
+// Union-find over directed tied-register chains for early-clobber validation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/dataflow/tied_registers.rs` 1:1.
+
+public data TiedEdge [copy] {
+    source: u32;
+    definition: u32;
+}
+
+public data TiedComponent [copy] {
+    root: u64;
+    size: u64;
+    early_definitions: u64;
+}
+
+public data TiedTableCounts [copy] {
+    edge_len: u64;
+    reg_len: u64;
+}
+
+machine edge_less(
+    a: TiedEdge,
+    b: TiedEdge
+) -> bool {
+    transition (a.source < b.source) {
+        true -> true,
+        false -> {
+            transition (a.source > b.source) {
+                true -> false,
+                false -> {
+                    a.definition < b.definition
+                }
+            }
+        }
+    }
+}
+
+machine edge_eq(
+    a: TiedEdge,
+    b: TiedEdge
+) -> bool {
+    a.source == b.source && a.definition == b.definition
+}
+
+machine insert_edge_step(
+    edges: @mutable [TiedEdge],
+    pos: u64
+)
+    requires pos < edges.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: TiedEdge = edges[pos - 1u64];
+            let cur: TiedEdge = edges[pos];
+            transition (edge_less(cur, prev)) {
+                true -> {
+                    edges[pos - 1u64] = cur;
+                    edges[pos] = prev;
+                    insert_edge_step(edges, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_edges_loop(
+    edges: @mutable [TiedEdge],
+    len: u64,
+    idx: u64
+)
+    requires len <= edges.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            insert_edge_step(edges, idx);
+            sort_edges_loop(edges, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_edges_loop(
+    edges: @mutable [TiedEdge],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= edges.length && read_idx <= len && write_idx <= read_idx && write_idx >= 1u64
+    terminates?
+{
+    transition (read_idx >= len) {
+        true -> write_idx,
+        false -> {
+            let cur: TiedEdge = edges[read_idx];
+            transition (edge_eq(cur, edges[write_idx - 1u64])) {
+                true -> dedup_edges_loop(edges, len, read_idx + 1u64, write_idx),
+                false -> {
+                    edges[write_idx] = cur;
+                    dedup_edges_loop(edges, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine insert_u32_step(
+    regs: @mutable [u32],
+    pos: u64
+)
+    requires pos < regs.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: u32 = regs[pos - 1u64];
+            let cur: u32 = regs[pos];
+            transition (cur < prev) {
+                true -> {
+                    regs[pos - 1u64] = cur;
+                    regs[pos] = prev;
+                    insert_u32_step(regs, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_loop(
+    regs: @mutable [u32],
+    len: u64,
+    idx: u64
+)
+    requires len <= regs.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            insert_u32_step(regs, idx);
+            sort_u32_loop(regs, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_u32_loop(
+    regs: @mutable [u32],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= regs.length && read_idx <= len && write_idx <= read_idx && write_idx >= 1u64
+    terminates?
+{
+    transition (read_idx >= len) {
+        true -> write_idx,
+        false -> {
+            let cur: u32 = regs[read_idx];
+            transition (cur == regs[write_idx - 1u64]) {
+                true -> dedup_u32_loop(regs, len, read_idx + 1u64, write_idx),
+                false -> {
+                    regs[write_idx] = cur;
+                    dedup_u32_loop(regs, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_u32_loop(
+    regs: @[u32],
+    len: u64,
+    target: u32,
+    idx: u64
+) -> u64
+    requires len <= regs.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> len,
+        false -> {
+            transition (regs[idx] == target) {
+                true -> idx,
+                false -> find_u32_loop(regs, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_edge_loop(
+    edges: @[TiedEdge],
+    len: u64,
+    target: TiedEdge,
+    idx: u64
+) -> bool
+    requires len <= edges.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (edge_eq(edges[idx], target)) {
+                true -> true,
+                false -> find_edge_loop(edges, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_edge_regs_loop(
+    edges: @[TiedEdge],
+    edge_len: u64,
+    idx: u64,
+    out_len: u64,
+    regs: @mutable [u32]
+) -> u64
+    requires edge_len <= edges.length && idx <= edge_len && out_len <= regs.length
+    terminates?
+{
+    transition (idx >= edge_len) {
+        true -> out_len,
+        false -> {
+            let e: TiedEdge = edges[idx];
+            transition (regs.length < 2u64 || out_len > regs.length - 2u64) {
+                true -> out_len,
+                false -> {
+                    regs[out_len] = e.source;
+                    regs[out_len + 1u64] = e.definition;
+                    collect_edge_regs_loop(edges, edge_len, idx + 1u64, out_len + 2u64, regs)
+                }
+            }
+        }
+    }
+}
+
+machine init_components_loop(
+    comps: @mutable [TiedComponent],
+    len: u64,
+    idx: u64
+)
+    requires len <= comps.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            comps[idx] = TiedComponent { root: idx, size: 1u64, early_definitions: 0u64 };
+            init_components_loop(comps, len, idx + 1u64)
+        }
+    }
+}
+
+machine find_root_bounded(
+    comps: @mutable [TiedComponent],
+    len: u64,
+    idx: u64,
+    fuel: u64
+) -> u64
+    requires len <= comps.length && idx < len
+    terminates?
+{
+    let parent: u64 = comps[idx].root;
+    transition (parent == idx || parent >= len || fuel == 0u64) {
+        true -> idx,
+        false -> {
+            let grand: u64 = comps[parent].root;
+            let next: u64 = match grand < len {
+                true -> grand,
+                false -> parent
+            };
+            comps[idx] = TiedComponent {
+                root: next,
+                size: comps[idx].size,
+                early_definitions: comps[idx].early_definitions
+            };
+            find_root_bounded(comps, len, next, fuel - 1u64)
+        }
+    }
+}
+
+machine union_pair(
+    comps: @mutable [TiedComponent],
+    len: u64,
+    a: u64,
+    b: u64
+)
+    requires len <= comps.length && a < len && b < len
+    terminates?
+{
+    let ra: u64 = find_root_bounded(comps, len, a, len);
+    let rb: u64 = find_root_bounded(comps, len, b, len);
+    transition (ra == rb || ra >= len || rb >= len) {
+        true -> {
+        },
+        false -> {
+            let ca: TiedComponent = comps[ra];
+            let cb: TiedComponent = comps[rb];
+            let merged_size: u64 = match ca.size <= 1000000u64 && cb.size <= 1000000u64 {
+                true -> ca.size + cb.size,
+                false -> 1000000u64
+            };
+            transition (ca.size < cb.size) {
+                true -> {
+                    comps[ra] = TiedComponent {
+                        root: rb,
+                        size: ca.size,
+                        early_definitions: ca.early_definitions
+                    };
+                    comps[rb] = TiedComponent {
+                        root: rb,
+                        size: merged_size,
+                        early_definitions: cb.early_definitions
+                    };
+                },
+                false -> {
+                    comps[rb] = TiedComponent {
+                        root: ra,
+                        size: cb.size,
+                        early_definitions: cb.early_definitions
+                    };
+                    comps[ra] = TiedComponent {
+                        root: ra,
+                        size: merged_size,
+                        early_definitions: ca.early_definitions
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine union_edges_loop(
+    edges: @[TiedEdge],
+    edge_len: u64,
+    regs: @[u32],
+    reg_len: u64,
+    idx: u64,
+    comps: @mutable [TiedComponent]
+)
+    requires edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length && idx <= edge_len
+    terminates?
+{
+    transition (idx >= edge_len) {
+        true -> {
+        },
+        false -> {
+            let e: TiedEdge = edges[idx];
+            let si: u64 = find_u32_loop(regs, reg_len, e.source, 0u64);
+            let di: u64 = find_u32_loop(regs, reg_len, e.definition, 0u64);
+            transition (si < reg_len && di < reg_len) {
+                true -> {
+                    union_pair(comps, reg_len, si, di);
+                    union_edges_loop(edges, edge_len, regs, reg_len, idx + 1u64, comps)
+                },
+                false -> union_edges_loop(edges, edge_len, regs, reg_len, idx + 1u64, comps)
+            }
+        }
+    }
+}
+
+machine flatten_roots_loop(
+    comps: @mutable [TiedComponent],
+    len: u64,
+    idx: u64
+)
+    requires len <= comps.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            let r: u64 = find_root_bounded(comps, len, idx, len);
+            let cur: TiedComponent = comps[idx];
+            comps[idx] = TiedComponent {
+                root: r,
+                size: cur.size,
+                early_definitions: cur.early_definitions
+            };
+            flatten_roots_loop(comps, len, idx + 1u64)
+        }
+    }
+}
+
+machine count_early_defs_loop(
+    early_defs: @[u32],
+    early_len: u64,
+    regs: @[u32],
+    reg_len: u64,
+    idx: u64,
+    comps: @mutable [TiedComponent]
+)
+    requires early_len <= early_defs.length && reg_len <= regs.length && reg_len <= comps.length && idx <= early_len
+    terminates?
+{
+    transition (idx >= early_len) {
+        true -> {
+        },
+        false -> {
+            let reg_idx: u64 = find_u32_loop(regs, reg_len, early_defs[idx], 0u64);
+            transition (reg_idx < reg_len) {
+                true -> {
+                    let r: u64 = comps[reg_idx].root;
+                    transition (r < reg_len) {
+                        true -> {
+                            let cur: TiedComponent = comps[r];
+                            let next_ed: u64 = match cur.early_definitions < 1000000u64 {
+                                true -> cur.early_definitions + 1u64,
+                                false -> cur.early_definitions
+                            };
+                            comps[r] = TiedComponent { root: cur.root, size: cur.size, early_definitions: next_ed };
+                            count_early_defs_loop(early_defs, early_len, regs, reg_len, idx + 1u64, comps)
+                        },
+                        false -> count_early_defs_loop(early_defs, early_len, regs, reg_len, idx + 1u64, comps)
+                    }
+                },
+                false -> count_early_defs_loop(early_defs, early_len, regs, reg_len, idx + 1u64, comps)
+            }
+        }
+    }
+}
+
+public machine build_tied_registers(
+    edges: @mutable [TiedEdge],
+    edge_count: u64,
+    early_defs: @[u32],
+    early_count: u64,
+    regs: @mutable [u32],
+    comps: @mutable [TiedComponent]
+) -> TiedTableCounts
+    requires edge_count <= edges.length && early_count <= early_defs.length && regs.length == comps.length
+    terminates?
+{
+    transition (edge_count == 0u64) {
+        true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
+        false -> {
+            let unique_edges: u64 = match edge_count <= 1u64 {
+                true -> edge_count,
+                false -> {
+                    sort_edges_loop(edges, edge_count, 1u64);
+                    dedup_edges_loop(edges, edge_count, 1u64, 1u64)
+                }
+            };
+            transition (unique_edges > edges.length) {
+                true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
+                false -> {
+                    let raw_regs: u64 = collect_edge_regs_loop(edges, unique_edges, 0u64, 0u64, regs);
+                    transition (raw_regs == 0u64 || raw_regs > regs.length) {
+                        true -> TiedTableCounts { edge_len: unique_edges, reg_len: 0u64 },
+                        false -> {
+                            let unique_regs: u64 = match raw_regs <= 1u64 {
+                                true -> raw_regs,
+                                false -> {
+                                    sort_u32_loop(regs, raw_regs, 1u64);
+                                    dedup_u32_loop(regs, raw_regs, 1u64, 1u64)
+                                }
+                            };
+                            transition (unique_regs > regs.length) {
+                                true -> TiedTableCounts { edge_len: unique_edges, reg_len: 0u64 },
+                                false -> {
+                                    init_components_loop(comps, unique_regs, 0u64);
+                                    union_edges_loop(edges, unique_edges, regs, unique_regs, 0u64, comps);
+                                    flatten_roots_loop(comps, unique_regs, 0u64);
+                                    count_early_defs_loop(early_defs, early_count, regs, unique_regs, 0u64, comps);
+                                    TiedTableCounts { edge_len: unique_edges, reg_len: unique_regs }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine tied_contains(
+    regs: @[u32],
+    reg_len: u64,
+    register: u32
+) -> bool
+    requires reg_len <= regs.length
+    terminates?
+{
+    let idx: u64 = find_u32_loop(regs, reg_len, register, 0u64);
+    idx < reg_len
+}
+
+public machine is_only_early_definition(
+    edges: @[TiedEdge],
+    edge_len: u64,
+    regs: @[u32],
+    comps: @[TiedComponent],
+    reg_len: u64,
+    source: u32,
+    definition: u32
+) -> bool
+    requires edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length
+    terminates?
+{
+    let has_edge: bool = find_edge_loop(edges, edge_len, TiedEdge { source: source, definition: definition }, 0u64);
+    transition (!has_edge) {
+        true -> false,
+        false -> {
+            let idx: u64 = find_u32_loop(regs, reg_len, definition, 0u64);
+            transition (idx >= reg_len) {
+                true -> false,
+                false -> {
+                    let root: u64 = comps[idx].root;
+                    transition (root >= comps.length || root >= reg_len) {
+                        true -> false,
+                        false -> {
+                            comps[root].early_definitions == 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

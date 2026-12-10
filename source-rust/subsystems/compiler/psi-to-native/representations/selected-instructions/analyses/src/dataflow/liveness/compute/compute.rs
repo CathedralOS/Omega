@@ -277,6 +277,8 @@ pub(super) fn reject_unsupported_constraints(
         .filter(|&(block_index, _)| function.blocks.block_has_constraint_operands(block_index))
         .flat_map(|(_, block)| block_instructions(block))
     {
+        let mut has_early = false;
+        let mut has_tied = false;
         for operand in &instruction.operands {
             if operand.access == RegisterOperandAccess::UseDef {
                 return Err(LivenessError::UnsupportedUseDef {
@@ -285,12 +287,10 @@ pub(super) fn reject_unsupported_constraints(
                     operand: operand.operand,
                 });
             }
+            has_early |= operand.early_clobber;
+            has_tied |= operand.tied_to.is_some();
         }
-        if instruction
-            .operands
-            .iter()
-            .any(|operand| operand.early_clobber)
-        {
+        if has_early {
             let early = instruction
                 .operands
                 .iter()
@@ -401,11 +401,7 @@ pub(super) fn reject_unsupported_constraints(
                 ));
             }
         }
-        if instruction
-            .operands
-            .iter()
-            .any(|operand| operand.tied_to.is_some())
-        {
+        if has_tied {
             for definition in instruction
                 .operands
                 .iter()
@@ -500,8 +496,10 @@ fn materialize_block(
                         flow.incoming_argument(function_index, substitutions, *register)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                virtual_live.sort_unstable();
-                virtual_live.dedup();
+                if virtual_live.len() > 1 {
+                    virtual_live.sort_unstable();
+                    virtual_live.dedup();
+                }
                 virtual_live
             };
             Ok(SuccessorLiveness {

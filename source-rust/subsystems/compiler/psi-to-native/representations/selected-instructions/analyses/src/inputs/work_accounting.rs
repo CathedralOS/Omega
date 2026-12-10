@@ -23,6 +23,7 @@ pub(crate) fn count(value: usize) -> Result<u64, WorkDefect> {
     u64::try_from(value).map_err(|_| WorkDefect::Overflow)
 }
 
+#[inline]
 pub fn combine(
     left: OptimizationWorkUsage,
     right: OptimizationWorkUsage,
@@ -36,8 +37,12 @@ pub fn combine(
     })
 }
 
-fn checked(left: u64, right: u64) -> Result<u64, WorkDefect> {
-    left.checked_add(right).ok_or(WorkDefect::Overflow)
+#[inline]
+const fn checked(left: u64, right: u64) -> Result<u64, WorkDefect> {
+    match left.checked_add(right) {
+        Some(value) => Ok(value),
+        None => Err(WorkDefect::Overflow),
+    }
 }
 
 pub fn admit<E>(
@@ -61,22 +66,27 @@ impl Work {
         Self { usage: initial }
     }
 
+    #[inline]
     pub(crate) fn rule_evaluations(&mut self, amount: u64) -> Result<(), WorkDefect> {
         add(&mut self.usage.rule_evaluations, amount)
     }
 
+    #[inline]
     pub(crate) fn candidates(&mut self, amount: u64) -> Result<(), WorkDefect> {
         add(&mut self.usage.candidates, amount)
     }
 
+    #[inline]
     pub(crate) fn validation_steps(&mut self, amount: u64) -> Result<(), WorkDefect> {
         add(&mut self.usage.validation_steps, amount)
     }
 
+    #[inline]
     pub(crate) fn commits(&mut self, amount: u64) -> Result<(), WorkDefect> {
         add(&mut self.usage.commits, amount)
     }
 
+    #[inline]
     pub(crate) fn iterations(&mut self, amount: u64) -> Result<(), WorkDefect> {
         add(&mut self.usage.iterations, amount)
     }

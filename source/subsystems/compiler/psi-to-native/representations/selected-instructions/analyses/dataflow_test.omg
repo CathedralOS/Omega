@@ -1,0 +1,314 @@
+use work_accounting.omg as wa;
+use tied_registers.omg as tr;
+use register_writes.omg as rw;
+use liveness_flow.omg as lf;
+
+public data DataflowTestBufs {
+    tr_edges: [|tr|::TiedEdge; 8];
+    tr_early: [u32; 8];
+    tr_regs: [u32; 16];
+    tr_comps: [|tr|::TiedComponent; 16];
+    rw_homes: [|rw|::HomeAssignment; 8];
+    rw_views: [|rw|::RegisterViewSpec; 8];
+    rw_ops: [|rw|::OperandWriteSpec; 8];
+    rw_imps: [|rw|::ImplicitWriteSpec; 8];
+    lf_transfers: [|lf|::BlockTransferSummary; 8];
+    lf_edges: [|lf|::LivenessEdge; 8];
+    lf_subs: [|lf|::EdgeSubPair; 8];
+    lf_states: [|lf|::BlockLiveState; 8];
+    lf_cops: [|lf|::ConstraintOperand; 8];
+}
+
+public trait DataflowTests {
+    machine run(
+        bufs: @mutable DataflowTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data DataflowTestFn = machine(bufs: @mutable DataflowTestBufs) crashes? Trap terminates?;
+
+public machine with_dataflow_bufs<const Test: DataflowTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: DataflowTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_work_accounting_and_budget_admission(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.tr_early[0u64] = 0u32;
+    let budget: |wa|::WorkBudget = |wa|::WorkBudget {
+        max_rule_evaluations: 10u64,
+        max_candidates: 10u64,
+        max_validation_steps: 20u64,
+        max_commits: 10u64,
+        max_iterations: 20u64
+    };
+    let s0: |wa|::WorkOutcome = |wa|::WorkOutcome { status: |wa|::WORK_OK, usage: |wa|::zero_work_usage() };
+    let d1: |wa|::WorkUsage = |wa|::WorkUsage {
+        rule_evaluations: 3u64,
+        candidates: 2u64,
+        validation_steps: 5u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let s1: |wa|::WorkOutcome = |wa|::charge_work_step(s0, d1);
+    let ok: |wa|::WorkOutcome = |wa|::finish_work(s1, budget);
+    require_true(ok.status == |wa|::WORK_OK);
+    require_true(ok.usage.commits == 4u64);
+
+    let big: |wa|::WorkUsage = |wa|::WorkUsage {
+        rule_evaluations: 8u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    };
+    let over: |wa|::WorkOutcome = |wa|::finish_work(|wa|::charge_work_step(s1, big), budget);
+    require_true(over.status == |wa|::WORK_ERR_BUDGET_EXCEEDED);
+
+    let ovf: |wa|::CheckedU64 = |wa|::checked_add_u64(|wa|::U64_MAX, 1u64);
+    require_true(!ovf.ok);
+}
+
+public machine test_tied_registers_union_find_and_early_clobber(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+    terminates?
+{
+    // Chain: 1 -> 2 -> 3, plus separate edge 10 -> 11.
+    bufs.tr_edges[0u64] = |tr|::TiedEdge { source: 2u32, definition: 3u32 };
+    bufs.tr_edges[1u64] = |tr|::TiedEdge { source: 1u32, definition: 2u32 };
+    bufs.tr_edges[2u64] = |tr|::TiedEdge { source: 10u32, definition: 11u32 };
+    bufs.tr_early[0u64] = 2u32;
+    bufs.tr_early[1u64] = 3u32;
+    bufs.tr_early[2u64] = 11u32;
+
+    let counts: |tr|::TiedTableCounts = |tr|::build_tied_registers(
+        @mutable bufs.tr_edges[..],
+        3u64,
+        @bufs.tr_early[..],
+        3u64,
+        @mutable bufs.tr_regs[..],
+        @mutable bufs.tr_comps[..]
+    );
+    require_true(counts.edge_len == 3u64);
+    require_true(counts.reg_len == 5u64);
+    require_true(|tr|::tied_contains(@bufs.tr_regs[..], 5u64, 1u32));
+    require_true(!|tr|::tied_contains(@bufs.tr_regs[..], 5u64, 99u32));
+    // Component {1,2,3} has 2 early definitions -> neither (1,2) nor (2,3) is the only early def.
+    require_true(!|tr|::is_only_early_definition(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 1u32, 2u32));
+    // Component {10,11} has 1 early definition -> (10,11) is valid!
+    require_true(|tr|::is_only_early_definition(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 10u32, 11u32));
+}
+
+public machine test_register_writes_traversal_and_usage(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.rw_homes[0u64] = |rw|::HomeAssignment { virtual_register: 5u32, class_id: 1u16, view_id: 1u16 };
+    bufs.rw_homes[1u64] = |rw|::HomeAssignment { virtual_register: 2u32, class_id: 1u16, view_id: 0u16 };
+    bufs.rw_views[0u64] = |rw|::RegisterViewSpec {
+        view_id: 0u16,
+        class_id: 1u16,
+        write_units_mask: 0x01u64,
+        write_unit_count: 1u8
+    };
+    bufs.rw_views[1u64] = |rw|::RegisterViewSpec {
+        view_id: 1u16,
+        class_id: 1u16,
+        write_units_mask: 0x04u64,
+        write_unit_count: 1u8
+    };
+
+    // Operand 0: Def of vreg 5 (unit 2, callee-saved); Operand 1: Use of vreg 2 (not a def).
+    bufs.rw_ops[0u64] = |rw|::OperandWriteSpec {
+        block_id: 0u32,
+        instruction_id: 0u32,
+        operand_idx: 0u16,
+        virtual_register: 5u32,
+        access: |rw|::ACCESS_DEF,
+        class_id: 1u16,
+        has_fixed_view: false,
+        fixed_view_id: 0u16
+    };
+    bufs.rw_ops[1u64] = |rw|::OperandWriteSpec {
+        block_id: 0u32,
+        instruction_id: 0u32,
+        operand_idx: 1u16,
+        virtual_register: 2u32,
+        access: |rw|::ACCESS_USE,
+        class_id: 1u16,
+        has_fixed_view: false,
+        fixed_view_id: 0u16
+    };
+    // Implicit clobber of unit 3 (callee-saved).
+    bufs.rw_imps[0u64] = |rw|::ImplicitWriteSpec {
+        implicit_defs_mask: 0u64,
+        implicit_def_count: 0u8,
+        clobbers_mask: 0x08u64,
+        clobber_count: 1u8
+    };
+    let callee_saved_mask: u64 = 0x0Cu64; // units 2 and 3
+    let counters: |rw|::TraversalCounters = |rw|::walk_function_writes(
+        42u64,
+        42u64,
+        false,
+        1u64,
+        1u64,
+        @bufs.rw_ops[..],
+        2u64,
+        @bufs.rw_imps[..],
+        @mutable bufs.rw_homes[..],
+        2u64,
+        @bufs.rw_views[..],
+        2u64,
+        callee_saved_mask
+    );
+    require_true(counters.status == |rw|::RW_OK);
+    require_true(counters.modified_units_mask == 0x0Cu64);
+    require_true(counters.write_count == 2u64);
+    require_true(counters.witness_count == 2u64);
+
+    let usage: |wa|::WorkOutcome = |rw|::traversal_usage(counters);
+    require_true(usage.status == |wa|::WORK_OK);
+    require_true(usage.usage.candidates == 2u64);
+    require_true(usage.usage.rule_evaluations == 2u64);
+    // commits = 1 + fn(1) + mod_units(2) + witnesses(2) = 6
+    require_true(usage.usage.commits == 6u64);
+
+    // Hardware entry returns zero callee-saved modified units.
+    let hw: |rw|::TraversalCounters = |rw|::walk_function_writes(
+        42u64,
+        42u64,
+        true,
+        1u64,
+        1u64,
+        @bufs.rw_ops[..],
+        2u64,
+        @bufs.rw_imps[..],
+        @mutable bufs.rw_homes[..],
+        2u64,
+        @bufs.rw_views[..],
+        2u64,
+        callee_saved_mask
+    );
+    require_true(hw.status == |rw|::RW_OK);
+    require_true(hw.modified_units_mask == 0u64);
+}
+
+public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG: block 0 -> block 1 (edge substitutes param v2 <- arg v1), block 1 uses v2 and v3 (pass-through).
+    // Block 0 kills v1 (defines it), uses v0.
+    bufs.lf_transfers[0u64] = |lf|::BlockTransferSummary {
+        virtual_uses_mask: 0x01u64, // v0
+        virtual_kills_mask: 0x02u64, // v1
+        unit_uses_mask: 0x01u64,
+        unit_kills_mask: 0u64
+    };
+    bufs.lf_transfers[1u64] = |lf|::BlockTransferSummary {
+        virtual_uses_mask: 0x0Cu64, // v2 | v3
+        virtual_kills_mask: 0u64,
+        unit_uses_mask: 0x02u64,
+        unit_kills_mask: 0u64
+    };
+    bufs.lf_edges[0u64] = |lf|::LivenessEdge {
+        source_block: 0u64,
+        target_block: 1u64,
+        sub_start: 0u64,
+        sub_count: 1u64
+    };
+    bufs.lf_subs[0u64] = |lf|::EdgeSubPair { parameter: 2u32, argument: 1u32 };
+
+    let valid_mask: u64 = 0x0Fu64; // v0, v1, v2, v3
+    let st: u32 = |lf|::compute_liveness_flow(
+        @bufs.lf_transfers[..],
+        2u64,
+        @bufs.lf_edges[..],
+        1u64,
+        @bufs.lf_subs[..],
+        valid_mask,
+        @mutable bufs.lf_states[..]
+    );
+    require_true(st == |lf|::LIVE_OK);
+    // Block 1 live-in: v2 | v3 = 0x0C; unit live-in: 0x02.
+    require_true(bufs.lf_states[1u64].virtual_entry == 0x0Cu64);
+    // Block 0 live-out: v2 substituted by v1, plus pass-through v3 -> v1 | v3 = 0x0A.
+    require_true(bufs.lf_states[0u64].virtual_exit == 0x0Au64);
+    // Block 0 live-in: (0x0A & ~v1) | v0 = v0 | v3 = 0x09.
+    require_true(bufs.lf_states[0u64].virtual_entry == 0x09u64);
+    require_true(bufs.lf_states[0u64].unit_entry == 0x03u64);
+
+    // has_edge_use detects v1 on edge 0->1, not v3.
+    require_true(|lf|::has_edge_use(@bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], 1u32));
+    require_true(!|lf|::has_edge_use(@bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], 3u32));
+
+    // Constraint validation: valid tied early-clobber def (op 1 tied to use op 0).
+    bufs.lf_cops[0u64] = |lf|::ConstraintOperand {
+        instruction_id: 1u32,
+        operand_ordinal: 0u16,
+        virtual_register: 1u32,
+        access: |lf|::OP_ACCESS_USE,
+        class_id: 0u16,
+        has_tied_to: false,
+        tied_to_ordinal: 0u16,
+        early_clobber: false
+    };
+    bufs.lf_cops[1u64] = |lf|::ConstraintOperand {
+        instruction_id: 1u32,
+        operand_ordinal: 1u16,
+        virtual_register: 2u32,
+        access: |lf|::OP_ACCESS_DEF,
+        class_id: 0u16,
+        has_tied_to: true,
+        tied_to_ordinal: 0u16,
+        early_clobber: true
+    };
+    require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 2u64) == |lf|::LIVE_OK);
+
+    // UseDef operand must be rejected.
+    bufs.lf_cops[2u64] = |lf|::ConstraintOperand {
+        instruction_id: 2u32,
+        operand_ordinal: 0u16,
+        virtual_register: 3u32,
+        access: |lf|::OP_ACCESS_USE_DEF,
+        class_id: 0u16,
+        has_tied_to: false,
+        tied_to_ordinal: 0u16,
+        early_clobber: false
+    };
+    require_true(|lf|::reject_unsupported_constraints(@bufs.lf_cops[..], 3u64) == |lf|::LIVE_ERR_UNSUPPORTED_USE_DEF);
+}
