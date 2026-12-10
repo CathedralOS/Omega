@@ -54,7 +54,17 @@ impl<'a> DescriptorAnalysis<'a> {
         if let Ok(index) = self.flows.binary_search_by_key(&identity, |(id, _)| *id) {
             return Ok(std::sync::Arc::clone(&self.flows[index].1));
         }
+        if let Some(shared) = self
+            .replay
+            .shared
+            .and_then(|shared| shared.prepared_flow(identity))
+        {
+            return Ok(shared);
+        }
         let prepared = std::sync::Arc::new(self.prepare_flow(identity, None)?);
+        if let Some(shared) = self.replay.shared {
+            shared.publish_prepared_flow(identity, std::sync::Arc::clone(&prepared));
+        }
         let index = self
             .flows
             .binary_search_by_key(&identity, |(id, _)| *id)

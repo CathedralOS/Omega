@@ -521,7 +521,7 @@ pub(super) fn analyze_observations(
                     "runtime membership lost its machine's storage graph",
                 )
             })?;
-        let flow = storage.flow(machine.id).map_err(|_| {
+        let flow = storage.flow_arc(machine.id).map_err(|_| {
             unavailable(
                 machine.id,
                 "runtime membership storage aliases could not be resolved",

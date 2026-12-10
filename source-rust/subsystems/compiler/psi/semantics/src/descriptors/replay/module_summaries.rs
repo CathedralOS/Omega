@@ -15,9 +15,12 @@
 
 use super::StorageWriteTarget;
 use super::engine::Summary;
-use crate::descriptors::descriptor_results::{DescriptorPosition, DescriptorSlotKind};
+use crate::descriptors::descriptor_results::{
+    DescriptorFlowStep, DescriptorPosition, DescriptorSlotKind,
+};
 use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
 use semantic_vocabulary::MachineId;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use terminal_psi::generic_calls::NominalCallType;
 use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
@@ -41,6 +44,7 @@ pub(crate) struct ReusableSummaries {
     published: Vec<OnceLock<PublishedSummary>>,
     validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
+    prepared_flows: Vec<OnceLock<Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>>>,
 }
 
 pub struct ModuleSummaries<'m> {
@@ -58,6 +62,10 @@ pub struct ModuleSummaries<'m> {
     /// Completed acyclic transitive write frames (`prepare_precise_write_frame`),
     /// shared across every caller's analysis instead of recomputed per machine.
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
+    /// Completed per-machine borrowed-storage flow graphs (`prepare_flow`),
+    /// shared across passes on the same bundle row family (such as
+    /// `reference_ends`, `check_affine`, and `finish_discharge`).
+    prepared_flows: Vec<OnceLock<Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>>>,
 }
 
 pub(crate) struct PublishedSummary {
@@ -97,6 +105,7 @@ impl<'m> ModuleSummaries<'m> {
         let published = machines.iter().map(|_| OnceLock::new()).collect();
         let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
         let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
+        let prepared_flows = machines.iter().map(|_| OnceLock::new()).collect();
         Self {
             types,
             nominal_calls,
@@ -106,6 +115,7 @@ impl<'m> ModuleSummaries<'m> {
             published,
             validated_graphs,
             precise_write_frames,
+            prepared_flows,
         }
     }
 
@@ -127,6 +137,7 @@ impl<'m> ModuleSummaries<'m> {
             published: self.published,
             validated_graphs: self.validated_graphs,
             precise_write_frames: self.precise_write_frames,
+            prepared_flows: self.prepared_flows,
         }
     }
 
@@ -181,10 +192,13 @@ impl<'m> ModuleSummaries<'m> {
                         carried.validated_graphs[rank] = OnceLock::new();
                     }
                 }
-                // Precise write frames depend transitively on direct callees,
-                // which may differ from state-replay callees, so drop them on
-                // any module mutation.
+                // Precise write frames and prepared flows depend transitively on
+                // direct callees, which may differ from state-replay callees, so
+                // drop them on any module mutation.
                 for slot in &mut carried.precise_write_frames {
+                    *slot = OnceLock::new();
+                }
+                for slot in &mut carried.prepared_flows {
                     *slot = OnceLock::new();
                 }
             }
@@ -198,6 +212,7 @@ impl<'m> ModuleSummaries<'m> {
             published: carried.published,
             validated_graphs: carried.validated_graphs,
             precise_write_frames: carried.precise_write_frames,
+            prepared_flows: carried.prepared_flows,
         }
     }
 
@@ -279,6 +294,33 @@ impl<'m> ModuleSummaries<'m> {
             .and_then(|rank| self.precise_write_frames.get(rank))
         {
             let _ = slot.set(writes);
+        }
+    }
+
+    /// Returns a shared prepared flow for `machine` when this table serves a
+    /// `ModuleAnalyses` row family (where every analysis shares identical
+    /// package-site bindings).
+    pub(crate) fn prepared_flow(
+        &self,
+        machine: MachineId,
+    ) -> Option<Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>> {
+        self.family?;
+        self.prepared_flows.get(self.rank(machine)?)?.get().cloned()
+    }
+
+    pub(crate) fn publish_prepared_flow(
+        &self,
+        machine: MachineId,
+        flow: Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+    ) {
+        if self.family.is_none() {
+            return;
+        }
+        if let Some(slot) = self
+            .rank(machine)
+            .and_then(|rank| self.prepared_flows.get(rank))
+        {
+            let _ = slot.set(flow);
         }
     }
 
