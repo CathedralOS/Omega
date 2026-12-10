@@ -167,9 +167,14 @@ publisher a 256 MiB output buffer. The second selection uses this buffer
 and permits 256 MiB ELF images, including the 216-byte ELF header and startup.
 Its generated applications retain their ordinary 128 MiB output budget.
 The buffer ends at the existing pair heap boundary. Both generations compile
-ordinary Gamma source, and repeating the second build must reproduce its
-executable. The optional boundary controls run the exact limit and one byte
-above it for each output budget.
+ordinary Gamma source. Compiling the second source twice produced the same
+55,141-byte image publisher (SHA-256
+`c0d6a6b0ba7bc64a126c4306e1b031777a3741debbf4ef336f6d2baa9f7ae1e9`).
+The optional controls exercise the output budgets and ELF publication
+separately. They append one inert field to the scalar program during final
+label layout. At exactly 128 MiB and 256 MiB, respectively, the stock and
+wide publishers produced ELF images that ran and wrote byte 42. One extra
+byte made each publisher exit 254 with zero output.
 
 ## Build from the seed
 

@@ -2,10 +2,11 @@
 import argparse
 import hashlib
 import json
+import struct
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests/bootstrap'))
@@ -58,6 +59,38 @@ def output_boundaries(directory, stock, maker, compiler):
     return cases
 
 
+def image_boundaries(directory, producer, source, role, capacity, scalar, actual_size):
+    # Append one inert field to the scalar program. The real label layout and
+    # ELF publisher must produce a runnable image at the limit and refuse +1.
+    layout = b'(i_layout (second compiled) 0 0 (m_empty))'
+    if source.count(layout) != 1:
+        raise ValueError('expected one final label layout in the Linux Gamma compiler')
+    cases = []
+    for extra, status, expected in [(0, 0, capacity), (1, 254, 0)]:
+        padding = capacity + extra - actual_size
+        padded = f'(i_layout (second (i_field compiled {padding} 0)) 0 0 (m_empty))'.encode()
+        runner = build(directory, producer, source.replace(layout, padded), f'{role}-image-boundary-{extra}')
+        with TemporaryDirectory(dir=directory) as scratch:
+            image = Path(scratch) / 'scalar'
+            with image.open('wb') as output:
+                result = subprocess.run([runner], input=scalar, stdout=output, stderr=subprocess.PIPE)
+            size = image.stat().st_size
+            if (result.returncode, size, result.stderr) != (status, expected, b''):
+                raise ValueError(f'{role} ELF publication failed at {capacity + extra} bytes')
+            if size:
+                with image.open('rb') as stream:
+                    header = stream.read(120)
+                if header[:4] != b'\x7fELF' or struct.unpack_from('<QQ', header, 96) != (size, size):
+                    raise ValueError(f'{role} ELF segment lengths disagree with the published image')
+                image.chmod(0o700)
+                program = subprocess.run([image], capture_output=True, check=True)
+                if program.stdout != b'*' or program.stderr:
+                    raise ValueError(f'{role} maximum-size ELF failed its scalar control')
+        cases.append({'role': role, 'requested_image_bytes': capacity + extra,
+                      'status': status, 'stdout_bytes': size})
+    return cases
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stages', type=Path, help='Linux bootstrap directory containing the seed-built Gamma compiler')
@@ -102,6 +135,9 @@ def main():
               'publisher_builder': digest(maker), 'image_compiler': digest(compiler), 'scalar': digest(candidate)}
     if args.check_output_bounds:
         report['output_controls'] = output_boundaries(directory, stock, maker, compiler)
+        length = original.stat().st_size
+        report['image_controls'] = image_boundaries(directory, stock, source, 'stock', 134217728, scalar, length)
+        report['image_controls'] += image_boundaries(directory, maker, image_source, 'wide', 268435456, scalar, length)
     (directory / 'profile.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
 
