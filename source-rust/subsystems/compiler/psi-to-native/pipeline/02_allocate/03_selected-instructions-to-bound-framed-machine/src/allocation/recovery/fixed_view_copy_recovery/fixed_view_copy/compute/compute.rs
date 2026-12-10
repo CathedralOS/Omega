@@ -3,8 +3,6 @@ pub(crate) mod preflight;
 pub(crate) mod site;
 pub(crate) mod source_exit;
 
-use std::collections::BTreeSet;
-
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterInstructionConstraint, RegisterOperandAccess,
@@ -28,6 +26,20 @@ use selected_instructions::VirtualFixedConstraintSite;
 use preflight::{copy_row, next_instruction_id, next_register_id, validate_roots, work_usage};
 use site::build_site_copies;
 use source_exit::build_source_exit_copies;
+
+pub(super) fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_some_and(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(index) => {
+            values.insert(index, value);
+            true
+        }
+    }
+}
 
 pub(crate) fn compute_terminal_fixed_view_copies(
     selected: &SelectedProgram,
@@ -65,12 +77,22 @@ pub(crate) fn compute_terminal_fixed_view_copies(
 
     let mut transformed = selected.plan().clone();
     let mut copies = Vec::new();
+    let mut boundary_cursor = 0usize;
+    let mut boundaries = Vec::new();
     for (function_index, source_function) in selected.plan().functions.iter().enumerate() {
-        let boundaries = evidence
-            .boundaries
-            .iter()
-            .filter(|boundary| boundary.function == function_index)
-            .collect::<Vec<_>>();
+        while boundary_cursor < evidence.boundaries.len()
+            && evidence.boundaries[boundary_cursor].function < function_index
+        {
+            boundary_cursor += 1;
+        }
+        let start = boundary_cursor;
+        while boundary_cursor < evidence.boundaries.len()
+            && evidence.boundaries[boundary_cursor].function == function_index
+        {
+            boundary_cursor += 1;
+        }
+        boundaries.clear();
+        boundaries.extend(evidence.boundaries[start..boundary_cursor].iter());
         let next_instruction = next_instruction_id(function_index, source_function)?;
         let next_register = next_register_id(function_index, source_function)?;
         if matches!(

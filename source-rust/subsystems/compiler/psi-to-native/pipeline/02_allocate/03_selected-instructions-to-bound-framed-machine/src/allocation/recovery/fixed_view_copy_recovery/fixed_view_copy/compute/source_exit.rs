@@ -1,9 +1,9 @@
 use super::apply::apply_copy;
 use super::site::{admitted_source, destination_block};
 use super::{
-    BTreeSet, FixedViewCopy, FixedViewCopyDestination, FixedViewCopyError, FixedViewCopyPolicy,
+    FixedViewCopy, FixedViewCopyDestination, FixedViewCopyError, FixedViewCopyPolicy,
     RegisterInstructionConstraint, RegisterOperandAccess, SelectedInstructionId,
-    VirtualFixedConstraintSite, VirtualRegisterId,
+    VirtualFixedConstraintSite, VirtualRegisterId, insert_unique_sorted,
 };
 use register_model::RegisterConstraintKey;
 
@@ -21,7 +21,7 @@ pub(crate) fn build_source_exit_copies(
 ) -> Result<Vec<FixedViewCopy>, FixedViewCopyError> {
     let declared = policy == FixedViewCopyPolicy::SharedEntryAfterCompareBeforeBranchV1;
     let mut copies = Vec::new();
-    let mut destinations = BTreeSet::new();
+    let mut destinations = Vec::with_capacity(boundaries.len());
     for emission in super::super::emission::copy_emissions(boundaries) {
         if declared && emission.exit.is_none() {
             return Err(FixedViewCopyError::UnsupportedSharedTransitionSet {
@@ -53,7 +53,7 @@ pub(crate) fn build_source_exit_copies(
                     register: member.virtual_register.0,
                 });
             };
-            if !destinations.insert((instruction, operand)) {
+            if !insert_unique_sorted(&mut destinations, (instruction, operand)) {
                 return Err(FixedViewCopyError::NonCanonicalCopies);
             }
             let block = destination_block(

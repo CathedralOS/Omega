@@ -1,0 +1,475 @@
+// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
+// fixed-view copy recovery (`allocation/recovery/fixed_view_copy_recovery/`):
+// 1. `evidence/compute.rs`: closing-home flat-table tracking and boundary derivation.
+// 2. `emission.rs`: zero-allocation shared-exit copy emission grouping.
+// 3. `compute/{source_exit.rs,site.rs}`: canonical destination uniqueness checks.
+
+public const OPENING_SOURCE_RANGE_START: u8 = 0u8;
+public const OPENING_INCOMING_SOURCE_EDGE: u8 = 1u8;
+public const OPENING_INCOMPATIBLE_FIXED_USE: u8 = 2u8;
+
+public const EVIDENCE_OK: u32 = 0u32;
+public const EVIDENCE_MISMATCH: u32 = 1u32;
+
+public data SegmentRow [copy] {
+    block_id: u32;
+    is_fragment_start: bool;
+    is_fragment_end: bool;
+    opening_kind: u8;
+    source_segment: u32;
+    allocation_domain: u32;
+    view: u16;
+    expected_dest_view: u16;
+    has_incoming: bool;
+    connector_source: u32;
+    connector_target: u32;
+    connector_terminator: u32;
+    site_instruction: u32;
+    site_operand: u16;
+}
+
+public data ClosingHome [copy] {
+    block_id: u32;
+    source_segment: u32;
+    allocation_domain: u32;
+    view: u16;
+}
+
+public data AuthenticatedBoundary [copy] {
+    virtual_register: u32;
+    source_segment: u32;
+    source_domain: u32;
+    from_view: u16;
+    dest_segment: u32;
+    dest_domain: u32;
+    block_id: u32;
+    to_view: u16;
+    has_incoming: bool;
+    connector_source: u32;
+    connector_terminator: u32;
+    site_instruction: u32;
+    site_operand: u16;
+}
+
+public data DeriveResult [copy] {
+    status: u32;
+    boundary_count: u64;
+}
+
+machine find_closing_home(
+    closing: @[ClosingHome],
+    len: u64,
+    block_id: u32,
+    idx: u64
+) -> u64
+    requires len <= closing.length && idx <= len
+    ensures result <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match closing[idx].block_id == block_id {
+                true -> idx,
+                _ -> find_closing_home(closing, len, block_id, idx + 1u64)
+            }
+        },
+        _ -> len
+    }
+}
+
+machine upsert_closing_home(
+    closing: @mutable [ClosingHome],
+    len: u64,
+    entry: ClosingHome
+) -> u64
+    requires len <= closing.length
+    ensures result <= closing.length
+{
+    let pos: u64 = find_closing_home(@closing[..], len, entry.block_id, 0u64);
+    match pos < len {
+        true -> {
+            closing[pos] = entry;
+            len
+        },
+        _ -> {
+            match len < closing.length {
+                true -> {
+                    closing[len] = entry;
+                    len + 1u64
+                },
+                _ -> len
+            }
+        }
+    }
+}
+
+machine derive_segments_loop(
+    vreg: u32,
+    segments: @[SegmentRow],
+    idx: u64,
+    has_prev: bool,
+    prev_home: ClosingHome,
+    closing: @mutable [ClosingHome],
+    closing_len: u64,
+    out: @mutable [AuthenticatedBoundary],
+    out_len: u64
+) -> DeriveResult
+    requires idx <= segments.length && closing_len <= closing.length && out_len <= out.length
+    ensures result.boundary_count <= out.length
+    terminates by segments.length - idx
+{
+    transition idx < segments.length {
+        true -> {
+            let seg: SegmentRow = segments[idx];
+            let effective_has_prev: bool = match seg.is_fragment_start {
+                true -> false,
+                _ -> has_prev
+            };
+            let current_home: ClosingHome = ClosingHome {
+                block_id: seg.block_id,
+                source_segment: seg.source_segment,
+                allocation_domain: seg.allocation_domain,
+                view: seg.view
+            };
+            match seg.opening_kind == OPENING_SOURCE_RANGE_START {
+                true -> {
+                    match effective_has_prev {
+                        true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                        _ -> {
+                            let next_closing_len: u64 = match seg.is_fragment_end {
+                                true -> upsert_closing_home(closing, closing_len, current_home),
+                                _ -> closing_len
+                            };
+                            derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, next_closing_len, out, out_len)
+                        }
+                    }
+                },
+                _ -> {
+                    match seg.opening_kind == OPENING_INCOMING_SOURCE_EDGE {
+                        true -> {
+                            let pos: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
+                            match pos < closing_len {
+                                true -> {
+                                    let src: ClosingHome = closing[pos];
+                                    match seg.connector_target == seg.block_id && src.allocation_domain == seg.allocation_domain && src.view == seg.view {
+                                        true -> {
+                                            let next_closing_len: u64 = match seg.is_fragment_end {
+                                                true -> upsert_closing_home(closing, closing_len, current_home),
+                                                _ -> closing_len
+                                            };
+                                            derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, next_closing_len, out, out_len)
+                                        },
+                                        _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                    }
+                                },
+                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                            }
+                        },
+                        _ -> {
+                            let has_src: bool = match seg.has_incoming {
+                                true -> {
+                                    let pos: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
+                                    seg.connector_target == seg.block_id && pos < closing_len
+                                },
+                                _ -> effective_has_prev
+                            };
+                            match has_src {
+                                true -> {
+                                    let src: ClosingHome = match seg.has_incoming {
+                                        true -> {
+                                            let pos: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
+                                            match pos < closing_len {
+                                                true -> closing[pos],
+                                                _ -> prev_home
+                                            }
+                                        },
+                                        _ -> prev_home
+                                    };
+                                    match seg.view == seg.expected_dest_view && src.allocation_domain != seg.allocation_domain && out_len < out.length {
+                                        true -> {
+                                            out[out_len] = AuthenticatedBoundary {
+                                                virtual_register: vreg,
+                                                source_segment: src.source_segment,
+                                                source_domain: src.allocation_domain,
+                                                from_view: src.view,
+                                                dest_segment: seg.source_segment,
+                                                dest_domain: seg.allocation_domain,
+                                                block_id: seg.block_id,
+                                                to_view: seg.view,
+                                                has_incoming: seg.has_incoming,
+                                                connector_source: seg.connector_source,
+                                                connector_terminator: seg.connector_terminator,
+                                                site_instruction: seg.site_instruction,
+                                                site_operand: seg.site_operand
+                                            };
+                                            let next_closing_len: u64 = match seg.is_fragment_end {
+                                                true -> upsert_closing_home(closing, closing_len, current_home),
+                                                _ -> closing_len
+                                            };
+                                            derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, next_closing_len, out, out_len + 1u64)
+                                        },
+                                        _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                    }
+                                },
+                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> DeriveResult { status: EVIDENCE_OK, boundary_count: out_len }
+    }
+}
+
+public machine derive_register_boundaries(
+    vreg: u32,
+    segments: @[SegmentRow],
+    out: @mutable [AuthenticatedBoundary]
+) -> DeriveResult
+    ensures result.boundary_count <= out.length
+{
+    let zero_home: ClosingHome = ClosingHome {
+        block_id: 0u32,
+        source_segment: 0u32,
+        allocation_domain: 0u32,
+        view: 0u16
+    };
+    mutable closing: [ClosingHome; 16] = [
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home,
+        zero_home
+    ];
+    derive_segments_loop(vreg, segments, 0u64, false, zero_home, @mutable closing[..], 0u64, out, 0u64)
+}
+
+// =========================================================================
+// emission.rs — zero-allocation shared-exit copy emission grouping
+// =========================================================================
+
+public data CopyEmissionSummary [copy] {
+    member_count: u64;
+    has_shared_exit: bool;
+    exit_source_block: u32;
+    exit_terminator: u32;
+}
+
+machine same_group(
+    a: AuthenticatedBoundary,
+    b: AuthenticatedBoundary
+) -> bool {
+    a.virtual_register == b.virtual_register && a.source_segment == b.source_segment && a.source_domain == b.source_domain && a.from_view == b.from_view
+        && a.to_view == b.to_view
+}
+
+machine group_seen_earlier(
+    boundaries: @[AuthenticatedBoundary],
+    first: AuthenticatedBoundary,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= boundaries.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            match same_group(boundaries[scan], first) {
+                true -> true,
+                _ -> group_seen_earlier(boundaries, first, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine count_group_members(
+    boundaries: @[AuthenticatedBoundary],
+    first: AuthenticatedBoundary,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= boundaries.length && acc <= boundaries.length
+    ensures result <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition idx < boundaries.length {
+        true -> {
+            match same_group(boundaries[idx], first) && acc < boundaries.length {
+                true -> count_group_members(boundaries, first, idx + 1u64, acc + 1u64),
+                _ -> count_group_members(boundaries, first, idx + 1u64, acc)
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine group_shares_exit(
+    boundaries: @[AuthenticatedBoundary],
+    first: AuthenticatedBoundary,
+    idx: u64
+) -> bool
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition idx < boundaries.length {
+        true -> {
+            let b: AuthenticatedBoundary = boundaries[idx];
+            match same_group(b, first) {
+                true -> {
+                    match b.has_incoming && b.connector_source == first.connector_source && b.connector_terminator == first.connector_terminator {
+                        true -> group_shares_exit(boundaries, first, idx + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> group_shares_exit(boundaries, first, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine emit_individual_copies(
+    count: u64,
+    out: @mutable [CopyEmissionSummary],
+    written: u64
+) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by count
+{
+    transition count > 0u64 {
+        true -> {
+            match written < out.length {
+                true -> {
+                    out[written] = CopyEmissionSummary {
+                        member_count: 1u64,
+                        has_shared_exit: false,
+                        exit_source_block: 0u32,
+                        exit_terminator: 0u32
+                    };
+                    emit_individual_copies(count - 1u64, out, written + 1u64)
+                },
+                _ -> written
+            }
+        },
+        _ -> written
+    }
+}
+
+machine copy_emissions_loop(
+    boundaries: @[AuthenticatedBoundary],
+    idx: u64,
+    out: @mutable [CopyEmissionSummary],
+    written: u64
+) -> u64
+    requires idx <= boundaries.length && written <= out.length
+    ensures result <= out.length
+    terminates by boundaries.length - idx
+{
+    transition idx < boundaries.length {
+        true -> {
+            let first: AuthenticatedBoundary = boundaries[idx];
+            match group_seen_earlier(boundaries, first, idx, 0u64) {
+                true -> copy_emissions_loop(boundaries, idx + 1u64, out, written),
+                _ -> {
+                    let count: u64 = count_group_members(boundaries, first, idx, 0u64);
+                    let shared: bool = count > 1u64 && first.has_incoming && group_shares_exit(boundaries, first, idx);
+                    match shared {
+                        true -> {
+                            match written < out.length {
+                                true -> {
+                                    out[written] = CopyEmissionSummary {
+                                        member_count: count,
+                                        has_shared_exit: true,
+                                        exit_source_block: first.connector_source,
+                                        exit_terminator: first.connector_terminator
+                                    };
+                                    copy_emissions_loop(boundaries, idx + 1u64, out, written + 1u64)
+                                },
+                                _ -> written
+                            }
+                        },
+                        _ -> {
+                            let next_written: u64 = emit_individual_copies(count, out, written);
+                            copy_emissions_loop(boundaries, idx + 1u64, out, next_written)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> written
+    }
+}
+
+public machine plan_copy_emissions(
+    boundaries: @[AuthenticatedBoundary],
+    out: @mutable [CopyEmissionSummary]
+) -> u64
+    ensures result <= out.length
+{
+    copy_emissions_loop(boundaries, 0u64, out, 0u64)
+}
+
+// =========================================================================
+// compute/{source_exit.rs,site.rs} — canonical destination uniqueness check
+// =========================================================================
+
+machine dest_seen_earlier(
+    boundaries: @[AuthenticatedBoundary],
+    inst: u32,
+    operand: u16,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= boundaries.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            let b: AuthenticatedBoundary = boundaries[scan];
+            match b.site_instruction == inst && b.site_operand == operand {
+                true -> true,
+                _ -> dest_seen_earlier(boundaries, inst, operand, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_unique_destinations_loop(
+    boundaries: @[AuthenticatedBoundary],
+    idx: u64
+) -> bool
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition idx < boundaries.length {
+        true -> {
+            let b: AuthenticatedBoundary = boundaries[idx];
+            match dest_seen_earlier(boundaries, b.site_instruction, b.site_operand, idx, 0u64) {
+                true -> false,
+                _ -> check_unique_destinations_loop(boundaries, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine destinations_are_canonical(
+    boundaries: @[AuthenticatedBoundary]
+) -> bool {
+    check_unique_destinations_loop(boundaries, 0u64)
+}

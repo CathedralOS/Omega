@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use optimization_core::OptimizationWorkUsage;
 
 use crate::allocation::{
@@ -27,7 +25,7 @@ pub(crate) fn derive(
         homes.plan().functions.as_slice(),
         &mut work,
     )?;
-    boundaries.sort_by_key(boundary_key);
+    boundaries.sort_unstable_by_key(boundary_key);
     Ok(FixedViewBoundaryEvidence {
         boundaries,
         usage: work.finish()?,
@@ -59,6 +57,37 @@ fn validate_roots(
     Ok(())
 }
 
+fn lookup_closing(
+    closing: &[(
+        selected_instructions::SelectedBlockId,
+        FixedPrecoloredSourceSegmentHome,
+    )],
+    block: selected_instructions::SelectedBlockId,
+) -> Option<FixedPrecoloredSourceSegmentHome> {
+    closing
+        .binary_search_by_key(&block, |&(b, _)| b)
+        .ok()
+        .map(|index| closing[index].1)
+}
+
+fn upsert_closing(
+    closing: &mut Vec<(
+        selected_instructions::SelectedBlockId,
+        FixedPrecoloredSourceSegmentHome,
+    )>,
+    block: selected_instructions::SelectedBlockId,
+    home: FixedPrecoloredSourceSegmentHome,
+) {
+    if closing.last().is_some_and(|&(last, _)| last < block) {
+        closing.push((block, home));
+        return;
+    }
+    match closing.binary_search_by_key(&block, |&(b, _)| b) {
+        Ok(index) => closing[index].1 = home,
+        Err(index) => closing.insert(index, (block, home)),
+    }
+}
+
 fn derive_roster(
     requirements: &[FunctionFixedPrecoloredSplitRequirements],
     homes: &[FunctionFixedPrecoloredSegmentHomes],
@@ -68,6 +97,7 @@ fn derive_roster(
         return Err(FixedViewCopyError::SegmentEvidenceMismatch);
     }
     let mut boundaries = Vec::new();
+    let mut closing = Vec::new();
     for (function, (requirements, homes)) in requirements.iter().zip(homes).enumerate() {
         bump(&mut work.functions)?;
         if requirements.machine != homes.machine {
@@ -76,7 +106,7 @@ fn derive_roster(
         let mut assignment_index = 0;
         for register in &requirements.registers {
             bump(&mut work.registers)?;
-            let mut closing = BTreeMap::<_, FixedPrecoloredSourceSegmentHome>::new();
+            closing.clear();
             for fragment in &register.fragments {
                 bump(&mut work.fragments)?;
                 let mut previous = None;
@@ -101,9 +131,8 @@ fn derive_roster(
                             }
                         }
                         FixedPrecoloredSourceSegmentOpening::IncomingSourceEdgeV1 { connector } => {
-                            let source = closing.get(&connector.source).copied().ok_or(
-                                FixedViewCopyError::SegmentEvidenceMismatch,
-                            )?;
+                            let source = lookup_closing(&closing, connector.source)
+                                .ok_or(FixedViewCopyError::SegmentEvidenceMismatch)?;
                             if connector.target != fragment.block
                                 || source.allocation_domain != assignment.allocation_domain
                                 || source.view != assignment.view
@@ -121,7 +150,7 @@ fn derive_roster(
                                     if connector.target != fragment.block {
                                         return Err(FixedViewCopyError::SegmentEvidenceMismatch);
                                     }
-                                    closing.get(&connector.source).copied()
+                                    lookup_closing(&closing, connector.source)
                                 }
                                 None => previous,
                             }
@@ -152,7 +181,7 @@ fn derive_roster(
                     previous = Some(*assignment);
                 }
                 let last = previous.ok_or(FixedViewCopyError::SegmentEvidenceMismatch)?;
-                closing.insert(fragment.block, last);
+                upsert_closing(&mut closing, fragment.block, last);
             }
         }
         if assignment_index != homes.assignments.len() {
