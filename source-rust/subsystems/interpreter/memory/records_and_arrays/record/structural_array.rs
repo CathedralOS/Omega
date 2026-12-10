@@ -14,19 +14,28 @@ fn validate_element_memberships(
     if required.iter().any(|domain| !actual.contains(domain)) {
         return Err(malformed());
     }
+    let mut types_and_cases = None;
     for row in projected_required {
         if projected.contains(row) {
             continue;
         }
-        if let ConstructorValue::Access(value) = child
-            && !crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
-                &execution.structural_types(),
+        if let ConstructorValue::Access(value) = child {
+            let (types, cases) = types_and_cases.get_or_insert_with(|| {
+                (
+                    execution.structural_types(),
+                    execution
+                        .array_initialization
+                        .cases(&execution.structural_cases),
+                )
+            });
+            if !crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
+                types,
                 value,
-                &execution.array_initialization.cases(&execution.structural_cases),
+                cases,
                 &row.path,
-            )?
-        {
-            continue;
+            )? {
+                continue;
+            }
         }
         return Err(malformed());
     }
@@ -46,13 +55,14 @@ impl TerminalExecution<'_> {
         use crate::storage::element_views::{
             ElementView, immutable_sequence::ImmutableStructuralSequence,
         };
+        let element_decl = self.structural_declaration(element)?;
         if !result.qualifications.is_empty()
             || !result.claims.is_empty()
             || !result.qualification_establishments.is_empty()
             || self.result_place_in_use(result.place)
-            || self.structural_declaration(element)?.owns_linear_claim
-            || !self.structural_declaration(element)?.no_code_affine_cleanup
-            || !self.structural_declaration(element)?.descriptor_cleanup
+            || element_decl.owns_linear_claim
+            || !element_decl.no_code_affine_cleanup
+            || !element_decl.descriptor_cleanup
         {
             return Err(malformed());
         }
@@ -66,7 +76,7 @@ impl TerminalExecution<'_> {
         let mut staged = ConstructorStorage::new(self.account.as_ref());
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
-        let mut claim_operands = Vec::new();
+        let mut claim_operands = Vec::with_capacity(elements.len());
         let (required, projected) = StructuralPathQualification::select(
             &[],
             &result.projected_qualifications,
@@ -145,25 +155,18 @@ impl TerminalExecution<'_> {
     ) -> Result<crate::engine::execution::OperationFlow, TerminalInterpretError> {
         operation_kind!(operation => EstablishStructuralArray { elements });
         let result = operation.result.structural().ok_or(malformed())?;
-        if let StructuralTypeShape::ElementView {
-            element,
-            access: None | Some(StructuralAccess::SharedBorrow),
-        } = self.structural_declaration(result.structural_type)?.shape
-        {
-            return self.establish_immutable_elements(result, element, elements);
-        }
-        let Some(StructuralTypeShape::FixedArray {
-            element,
-            length: terminal_psi::ArrayExtent::Literal(length),
-        }) = self
-            .structural_types()
-            .get(&result.structural_type)
-            .map(|row| &row.shape)
-        else {
-            return Err(malformed());
+        let (element, length) = match &self.structural_declaration(result.structural_type)?.shape {
+            StructuralTypeShape::ElementView {
+                element,
+                access: None | Some(StructuralAccess::SharedBorrow),
+            } => return self.establish_immutable_elements(result, *element, elements),
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } => (*element, *length),
+            _ => return Err(malformed()),
         };
-        let element = *element;
-        if u64::try_from(elements.len()).ok() != Some(*length)
+        if u64::try_from(elements.len()).ok() != Some(length)
             || !result.qualifications.is_empty()
             || self.live_affine_discard_at(result.place).is_some()
             || crate::engine::custody::place_is_claimed(&self.live_claims, result.place)
@@ -180,7 +183,7 @@ impl TerminalExecution<'_> {
         let mut staged = ConstructorStorage::new(self.account.as_ref());
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
-        let mut claim_operands = Vec::new();
+        let mut claim_operands = Vec::with_capacity(elements.len());
         let (required, projected) = StructuralPathQualification::select(
             &[],
             &result.projected_qualifications,
