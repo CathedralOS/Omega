@@ -148,6 +148,13 @@ impl ScalarSlots {
             }
             self.live_count += 1;
             Ok(self.slots[idx].insert(value))
+        } else if self.overflow.last().is_none_or(|(last, _)| *last < key) {
+            if self.account.is_some() {
+                reserve_row(&mut self.lease, self.account.as_ref())?;
+            }
+            self.overflow.push((key, value));
+            self.live_count += 1;
+            Ok(&mut self.overflow.last_mut().expect("pushed entry").1)
         } else {
             match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
                 Ok(_) => Err(crate::boundary::errors::malformed()),
@@ -171,6 +178,13 @@ impl ScalarSlots {
     ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
         if let Some(idx) = Self::dense_index(key) {
             self.set_dense(idx, value)
+        } else if self.overflow.last().is_none_or(|(last, _)| *last < key) {
+            if self.account.is_some() {
+                reserve_row(&mut self.lease, self.account.as_ref())?;
+            }
+            self.overflow.push((key, value));
+            self.live_count += 1;
+            Ok(None)
         } else {
             match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
                 Ok(pos) => Ok(Some(std::mem::replace(&mut self.overflow[pos].1, value))),
@@ -255,6 +269,16 @@ impl ScalarSlots {
                 .map_err(TerminalInterpretError::Storage)?,
             (None, _) => self.lease = other.lease.take(),
             _ => {}
+        }
+        if self.live_count == 0 {
+            std::mem::swap(&mut self.slots, &mut other.slots);
+            std::mem::swap(&mut self.overflow, &mut other.overflow);
+            self.live_count = other.live_count;
+            other.slots.clear();
+            other.overflow.clear();
+            other.live_count = 0;
+            self.retire_removed_rows();
+            return Ok(());
         }
         if other.slots.len() > self.slots.len() {
             self.slots.resize(other.slots.len(), None);

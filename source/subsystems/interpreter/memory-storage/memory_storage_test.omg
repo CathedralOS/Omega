@@ -1,0 +1,166 @@
+use scalar_slots.omg as slots;
+use runtime_rows.omg as rr;
+use scalar_storage.omg as ss;
+use structural_identities.omg as si;
+
+public trait InterpreterMemoryStorageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_scalar_slots_and_runtime_rows()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    // Dense index boundaries and slab recycling limits.
+    let d1: |slots|::DenseIndexResult = |slots|::dense_index(1u64);
+    let d_max: |slots|::DenseIndexResult = |slots|::dense_index(65536u64);
+    let d_ovf: |slots|::DenseIndexResult = |slots|::dense_index(65537u64);
+    assert_true(d1.is_dense && d1.index == 0u64);
+    assert_true(d_max.is_dense && d_max.index == 65535u64);
+    assert_true(!d_ovf.is_dense);
+    assert_true(|slots|::can_recycle_slab(0u64, 128u64));
+    assert_true(!|slots|::can_recycle_slab(64u64, 128u64));
+    assert_true(!|slots|::can_recycle_slab(0u64, 8192u64));
+
+    // Dense slot insert, replace, budget limit, and remove lease truncation.
+    mutable table: [|slots|::SlotEntry; 4];
+    table[0u64] = |slots|::SlotEntry { occupied: false, value: 0u64 };
+    table[1u64] = |slots|::SlotEntry { occupied: false, value: 0u64 };
+    table[2u64] = |slots|::SlotEntry { occupied: false, value: 0u64 };
+    table[3u64] = |slots|::SlotEntry { occupied: false, value: 0u64 };
+
+    let ins1: |slots|::SlotInsertResult = |slots|::scalar_slot_set_dense(@mutable table[..], 0u64, 42u64, 0u64, 0u64, 1u64);
+    assert_true(ins1.status == |slots|::SLOT_OK && !ins1.replaced && ins1.live_count == 1u64 && ins1.leased_cells == 1u64);
+    // Replace keeps cell budget unchanged.
+    let ins2: |slots|::SlotInsertResult = |slots|::scalar_slot_set_dense(@mutable table[..], 0u64, 99u64, ins1.live_count, ins1.leased_cells, 1u64);
+    assert_true(ins2.status == |slots|::SLOT_OK && ins2.replaced && ins2.previous == 42u64 && ins2.leased_cells == 1u64);
+    // Growing beyond limit 1 fails without modifying table.
+    let ins3: |slots|::SlotInsertResult = |slots|::scalar_slot_set_dense(@mutable table[..], 1u64, 7u64, ins2.live_count, ins2.leased_cells, 1u64);
+    assert_true(ins3.status == |slots|::SLOT_STORAGE_EXHAUSTED);
+    // insert_vacant rejects occupied slot.
+    let vac: |slots|::SlotInsertResult = |slots|::scalar_slot_insert_vacant_dense(@mutable table[..], 0u64, 5u64, ins2.live_count, ins2.leased_cells, 4u64);
+    assert_true(vac.status == |slots|::SLOT_OCCUPIED);
+    // Remove retires cell.
+    let rem: |slots|::SlotRemoveResult = |slots|::scalar_slot_remove_dense(@mutable table[..], 0u64, ins2.live_count, ins2.leased_cells);
+    assert_true(rem.removed && rem.previous == 99u64 && rem.live_count == 0u64 && rem.leased_cells == 0u64);
+
+    // RuntimeRows lease accounting: join retires overlapping cells without recharging.
+    let left: |rr|::LeaseState = |rr|::LeaseState {
+        has_account: true,
+        invocation_id: 1u64,
+        live_rows: 2u64,
+        leased_cells: 2u64,
+        peak_cells: 2u64
+    };
+    let right_same: |rr|::LeaseState = |rr|::LeaseState {
+        has_account: true,
+        invocation_id: 1u64,
+        live_rows: 2u64,
+        leased_cells: 2u64,
+        peak_cells: 2u64
+    };
+    let right_other: |rr|::LeaseState = |rr|::LeaseState {
+        has_account: true,
+        invocation_id: 2u64,
+        live_rows: 1u64,
+        leased_cells: 1u64,
+        peak_cells: 1u64
+    };
+    assert_true(|rr|::validate_append_accounts(left, right_same) == |rr|::APPEND_OK);
+    assert_true(|rr|::validate_append_accounts(left, right_other) == |rr|::APPEND_ACCOUNT_MISMATCH);
+    let joined: |rr|::LeaseState = |rr|::lease_after_append(left, right_same, 1u64);
+    assert_true(joined.live_rows == 3u64 && joined.leased_cells == 3u64 && joined.peak_cells == 4u64);
+}
+
+machine test_scalar_storage_and_loans()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_atomic: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess {
+        borrow: |ss|::ACCESS_SHARED,
+        has_atomic: true,
+        atomic_carrier: 64u64,
+        has_bounds: true,
+        min_val: 0u64,
+        max_val: 10u64
+    };
+    let shared_plain: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess {
+        borrow: |ss|::ACCESS_SHARED,
+        has_atomic: false,
+        atomic_carrier: 0u64,
+        has_bounds: false,
+        min_val: 0u64,
+        max_val: 0u64
+    };
+    assert_true(|ss|::scalar_loan_may_alias(shared_atomic, shared_atomic));
+    assert_true(|ss|::scalar_loan_writable(shared_atomic));
+    assert_true(!|ss|::scalar_loan_writable(shared_plain));
+    assert_true(|ss|::component_view_allows_write(true, shared_atomic, 64u64, 64u64, 7u64));
+    assert_true(!|ss|::component_view_allows_write(true, shared_atomic, 64u64, 64u64, 11u64));
+    assert_true(!|ss|::component_view_allows_write(false, shared_atomic, 64u64, 64u64, 7u64));
+
+    // Relocation preserves resident on move, localizes on copy.
+    let res_cell: |ss|::ScalarCellMeta = |ss|::ScalarCellMeta {
+        kind: |ss|::CELL_RESIDENT,
+        scalar_type: 64u64,
+        backing_id: 9u64,
+        value: 37u64
+    };
+    let moved: |ss|::ScalarCellMeta = |ss|::scalar_cell_relocate(res_cell, true);
+    let copied: |ss|::ScalarCellMeta = |ss|::scalar_cell_relocate(res_cell, false);
+    assert_true(moved.kind == |ss|::CELL_RESIDENT && moved.backing_id == 9u64);
+    assert_true(copied.kind == |ss|::CELL_LOCAL && copied.value == 37u64);
+
+    // Resident replacement preflight: full coverage, missing coverage, and type mismatch.
+    let orig: [|ss|::CellRow; 1] = [|ss|::CellRow { key: 11u64, cell: res_cell }];
+    let inc_ok: [|ss|::CellRow; 1] = [|ss|::CellRow { key: 11u64, cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, scalar_type: 64u64, backing_id: 0u64, value: 91u64 } }];
+    let inc_bad_type: [|ss|::CellRow; 1] = [|ss|::CellRow { key: 11u64, cell: |ss|::ScalarCellMeta { kind: |ss|::CELL_LOCAL, scalar_type: 1u64, backing_id: 0u64, value: 1u64 } }];
+    let p_ok: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement(@orig[..], 1u64, @inc_ok[..], 1u64, true);
+    assert_true(p_ok.status == |ss|::REPLACE_OK && p_ok.write_count == 1u64);
+    let p_miss: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement(@orig[..], 1u64, @inc_ok[..], 0u64, true);
+    assert_true(p_miss.status == |ss|::REPLACE_MISSING_ACTIVE_RESIDENT);
+    let p_type: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement(@orig[..], 1u64, @inc_bad_type[..], 1u64, true);
+    assert_true(p_type.status == |ss|::REPLACE_TYPE_MISMATCH);
+}
+
+machine test_structural_identities()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let reserved: [u64; 3] = [0u64, 1u64, 3u64];
+    // Allocation skips reserved 0 and 1, returns 2 with next=3.
+    let a1: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], 3u64, true, 0u64, 16u64);
+    assert_true(a1.ok && a1.identity == 2u64 && a1.has_next && a1.next == 3u64);
+    // Next allocation skips reserved 3, returns 4 with next=5.
+    let a2: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], 3u64, a1.has_next, a1.next, 16u64);
+    assert_true(a2.ok && a2.identity == 4u64 && a2.has_next && a2.next == 5u64);
+
+    assert_true(|si|::owns_allocated(@reserved[..], 3u64, a2.has_next, a2.next, 2u64));
+    assert_true(!|si|::owns_allocated(@reserved[..], 3u64, a2.has_next, a2.next, 3u64));
+    assert_true(!|si|::owns_allocated(@reserved[..], 3u64, a2.has_next, a2.next, 5u64));
+
+    // Host reservation at cursor rejects regression and aliasing allocated IDs.
+    assert_true(|si|::validate_reserve_host_at_cursor(@reserved[..], 3u64, true, 5u64, true, 3u64, 9u64) == |si|::RESERVE_MALFORMED);
+    assert_true(|si|::validate_reserve_host_at_cursor(@reserved[..], 3u64, true, 5u64, true, 5u64, 2u64) == |si|::RESERVE_ALIASING);
+    assert_true(|si|::validate_reserve_host_at_cursor(@reserved[..], 3u64, true, 5u64, true, 5u64, 7u64) == |si|::RESERVE_OK);
+}

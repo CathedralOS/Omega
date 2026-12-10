@@ -1,0 +1,193 @@
+// Dense register-slot storage for per-frame `ValueId -> scalar` bindings with
+// exact storage-lease accounting, slab recycling limits, and sorted overflow.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/scalar_slots.rs`.
+
+public const DENSE_LIMIT: u64 = 65536u64;
+public const MAX_POOLED_SLABS: u64 = 64u64;
+public const MAX_POOLED_SLAB_CAP: u64 = 4096u64;
+
+public const SLOT_OK: u8 = 0u8;
+public const SLOT_STORAGE_EXHAUSTED: u8 = 1u8;
+public const SLOT_OCCUPIED: u8 = 2u8;
+public const SLOT_INVALID_KEY: u8 = 3u8;
+
+public data SlotEntry [copy] {
+    occupied: bool;
+    value: u64;
+}
+
+public data DenseIndexResult [copy] {
+    is_dense: bool;
+    index: u64;
+}
+
+public data SlotInsertResult [copy] {
+    status: u8;
+    replaced: bool;
+    previous: u64;
+    live_count: u64;
+    leased_cells: u64;
+}
+
+public data SlotRemoveResult [copy] {
+    removed: bool;
+    previous: u64;
+    live_count: u64;
+    leased_cells: u64;
+}
+
+// Mirrors `ScalarSlots::dense_index`.
+public machine dense_index(
+    raw_value_id: u64
+) -> DenseIndexResult {
+    transition (raw_value_id >= 1u64 && raw_value_id <= DENSE_LIMIT) {
+        true -> DenseIndexResult { is_dense: true, index: raw_value_id - 1u64 },
+        false -> DenseIndexResult { is_dense: false, index: 0u64 }
+    }
+}
+
+// Mirrors `ScalarSlots::recycle_into` eligibility check.
+public machine can_recycle_slab(
+    pool_len: u64,
+    slab_cap: u64
+) -> bool {
+    pool_len < MAX_POOLED_SLABS && slab_cap > 0u64 && slab_cap <= MAX_POOLED_SLAB_CAP
+}
+
+public machine scalar_slot_get_dense(
+    slots: @[SlotEntry],
+    idx: u64
+) -> SlotEntry {
+    transition (idx < slots.length) {
+        true -> slots[idx],
+        false -> SlotEntry { occupied: false, value: 0u64 }
+    }
+}
+
+// Mirrors `ScalarSlots::set_dense` with cell-budget check.
+public machine scalar_slot_set_dense(
+    slots: @mutable [SlotEntry],
+    idx: u64,
+    value: u64,
+    live_count: u64,
+    leased_cells: u64,
+    cell_limit: u64
+) -> SlotInsertResult {
+    transition (idx >= slots.length) {
+        true -> SlotInsertResult {
+                status: SLOT_INVALID_KEY,
+                replaced: false,
+                previous: 0u64,
+                live_count: live_count,
+                leased_cells: leased_cells
+            },
+        false -> {
+            let cur: SlotEntry = slots[idx];
+            transition (cur.occupied) {
+                true -> {
+                    slots[idx] = SlotEntry { occupied: true, value: value };
+                    SlotInsertResult {
+                        status: SLOT_OK,
+                        replaced: true,
+                        previous: cur.value,
+                        live_count: live_count,
+                        leased_cells: leased_cells
+                    }
+                },
+                false -> {
+                    transition (leased_cells >= cell_limit || live_count == 18446744073709551615u64) {
+                        true ->
+                            SlotInsertResult {
+                                status: SLOT_STORAGE_EXHAUSTED,
+                                replaced: false,
+                                previous: 0u64,
+                                live_count: live_count,
+                                leased_cells: leased_cells
+                            },
+                        false -> {
+                            slots[idx] = SlotEntry { occupied: true, value: value };
+                            SlotInsertResult {
+                                status: SLOT_OK,
+                                replaced: false,
+                                previous: 0u64,
+                                live_count: live_count + 1u64,
+                                leased_cells: leased_cells + 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarSlots::insert_vacant` on dense slots.
+public machine scalar_slot_insert_vacant_dense(
+    slots: @mutable [SlotEntry],
+    idx: u64,
+    value: u64,
+    live_count: u64,
+    leased_cells: u64,
+    cell_limit: u64
+) -> SlotInsertResult {
+    transition (idx >= slots.length) {
+        true -> SlotInsertResult {
+                status: SLOT_INVALID_KEY,
+                replaced: false,
+                previous: 0u64,
+                live_count: live_count,
+                leased_cells: leased_cells
+            },
+        false -> {
+            transition (slots[idx].occupied) {
+                true -> SlotInsertResult {
+                        status: SLOT_OCCUPIED,
+                        replaced: false,
+                        previous: 0u64,
+                        live_count: live_count,
+                        leased_cells: leased_cells
+                    },
+                false -> scalar_slot_set_dense(slots, idx, value, live_count, leased_cells, cell_limit)
+            }
+        }
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+// Mirrors `ScalarSlots::remove` on dense slots with exact lease truncation.
+public machine scalar_slot_remove_dense(
+    slots: @mutable [SlotEntry],
+    idx: u64,
+    live_count: u64,
+    leased_cells: u64
+) -> SlotRemoveResult {
+    transition (idx >= slots.length || !slots[idx].occupied || live_count == 0u64) {
+        true -> SlotRemoveResult {
+                removed: false,
+                previous: 0u64,
+                live_count: live_count,
+                leased_cells: leased_cells
+            },
+        false -> {
+            let prev: u64 = slots[idx].value;
+            slots[idx] = SlotEntry { occupied: false, value: 0u64 };
+            let next_live: u64 = live_count - 1u64;
+            let next_leased: u64 = min_u64(next_live, leased_cells);
+            SlotRemoveResult {
+                removed: true,
+                previous: prev,
+                live_count: next_live,
+                leased_cells: next_leased
+            }
+        }
+    }
+}

@@ -1,0 +1,191 @@
+// Scalar cell Local/Resident semantics, component scalar loan access/lifetime
+// checks, and resident-replacement preflight validation.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/{scalar_storage.rs, component_scalar_loans.rs}`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const CELL_LOCAL: u8 = 0u8;
+public const CELL_RESIDENT: u8 = 1u8;
+
+public const REPLACE_OK: u8 = 0u8;
+public const REPLACE_MISSING_ACTIVE_RESIDENT: u8 = 1u8;
+public const REPLACE_TYPE_MISMATCH: u8 = 2u8;
+
+public data ScalarLoanAccess [copy] {
+    borrow: u8;
+    has_atomic: bool;
+    atomic_carrier: u64;
+    has_bounds: bool;
+    min_val: u64;
+    max_val: u64;
+}
+
+public data ScalarCellMeta [copy] {
+    kind: u8;
+    scalar_type: u64;
+    backing_id: u64;
+    value: u64;
+}
+
+public data CellRow [copy] {
+    key: u64;
+    cell: ScalarCellMeta;
+}
+
+public data ReplacementPreflight [copy] {
+    status: u8;
+    write_count: u64;
+}
+
+// Mirrors `ScalarLoanAccess::may_alias`.
+public machine scalar_loan_may_alias(
+    left: ScalarLoanAccess,
+    right: ScalarLoanAccess
+) -> bool {
+    left.borrow == ACCESS_SHARED && right.borrow == ACCESS_SHARED && left.has_atomic == right.has_atomic && (!left.has_atomic || (left.atomic_carrier == right.atomic_carrier
+        && left.has_bounds == right.has_bounds && (!left.has_bounds || (left.min_val == right.min_val && left.max_val == right.max_val))))
+}
+
+// Mirrors `ScalarLoanAccess::writable`.
+public machine scalar_loan_writable(
+    access: ScalarLoanAccess
+) -> bool {
+    access.borrow == ACCESS_MUTABLE || access.has_atomic
+}
+
+// Mirrors `ComponentScalarView::read`/`write` lifetime + writability + bounds checks.
+public machine component_view_allows_write(
+    scope_live: bool,
+    access: ScalarLoanAccess,
+    expected_carrier: u64,
+    written_carrier: u64,
+    written_value: u64
+) -> bool {
+    scope_live && scalar_loan_writable(access) && written_carrier == expected_carrier && (!access.has_atomic || !access.has_bounds || (written_value >= access.min_val
+        && written_value <= access.max_val))
+}
+
+// Mirrors `ScalarCell::relocated(transfer)`: moves preserve resident backing,
+// copies materialize a local snapshot.
+public machine scalar_cell_relocate(
+    cell: ScalarCellMeta,
+    transfer: bool
+) -> ScalarCellMeta {
+    transition (transfer) {
+        true -> cell,
+        false -> ScalarCellMeta {
+                kind: CELL_LOCAL,
+                scalar_type: cell.scalar_type,
+                backing_id: 0u64,
+                value: cell.value
+            }
+    }
+}
+
+machine find_cell_row_loop(
+    rows: @[CellRow],
+    count: u64,
+    key: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= count || idx >= rows.length) {
+        true -> count,
+        false -> {
+            transition (rows[idx].key == key) {
+                true -> idx,
+                false -> find_cell_row_loop(rows, count, key, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_original_residents_covered_loop(
+    original: @[CellRow],
+    orig_count: u64,
+    incoming: @[CellRow],
+    inc_count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= orig_count || idx >= original.length) {
+        true -> true,
+        false -> {
+            let row: CellRow = original[idx];
+            transition (row.cell.kind == CELL_RESIDENT && find_cell_row_loop(incoming, inc_count, row.key, 0u64) >= inc_count) {
+                true -> false,
+                false -> check_original_residents_covered_loop(original, orig_count, incoming, inc_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine count_resident_writes_loop(
+    original: @[CellRow],
+    orig_count: u64,
+    incoming: @[CellRow],
+    inc_count: u64,
+    idx: u64,
+    writes: u64
+) -> ReplacementPreflight
+    terminates?
+{
+    transition (idx >= inc_count || idx >= incoming.length) {
+        true -> ReplacementPreflight { status: REPLACE_OK, write_count: writes },
+        false -> {
+            let inc: CellRow = incoming[idx];
+            let pos: u64 = find_cell_row_loop(original, orig_count, inc.key, 0u64);
+            transition (pos >= orig_count || pos >= original.length) {
+                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes),
+                false -> {
+                    let orig_cell: ScalarCellMeta = original[pos].cell;
+                    transition (orig_cell.kind != CELL_RESIDENT) {
+                        true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes),
+                        false -> {
+                            transition (inc.cell.kind == CELL_RESIDENT && inc.cell.backing_id == orig_cell.backing_id) {
+                                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes),
+                                false -> {
+                                    transition (inc.cell.scalar_type != orig_cell.scalar_type) {
+                                        true -> ReplacementPreflight { status: REPLACE_TYPE_MISMATCH, write_count: writes },
+                                        false -> {
+                                            transition (writes < 1000000u64) {
+                                                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes + 1u64),
+                                                false -> ReplacementPreflight { status: REPLACE_OK, write_count: writes }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarStorageRows::prepare_resident_replacement` with our empty-table fast path.
+public machine prepare_resident_replacement(
+    original: @[CellRow],
+    orig_count: u64,
+    incoming: @[CellRow],
+    inc_count: u64,
+    require_full_root_coverage: bool
+) -> ReplacementPreflight
+    terminates?
+{
+    transition (!require_full_root_coverage && (orig_count == 0u64 || inc_count == 0u64)) {
+        true -> ReplacementPreflight { status: REPLACE_OK, write_count: 0u64 },
+        false -> {
+            transition (require_full_root_coverage && !check_original_residents_covered_loop(original, orig_count, incoming, inc_count, 0u64)) {
+                true -> ReplacementPreflight { status: REPLACE_MISSING_ACTIVE_RESIDENT, write_count: 0u64 },
+                false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, 0u64, 0u64)
+            }
+        }
+    }
+}
