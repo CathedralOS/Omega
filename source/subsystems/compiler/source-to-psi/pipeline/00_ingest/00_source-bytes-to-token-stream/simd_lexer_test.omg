@@ -10,6 +10,7 @@ refusal positions.
 use {omega_source}/lexer.omg as lex;
 use representations/ingest.omg as ing;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/parallel_lex.omg as par00;
 
 public trait SimdLexerTests {
     machine run(
@@ -284,4 +285,69 @@ machine simd_lexer_negative_twins(
     terminates?
 {
     require_true(test_negative_twins(kinds, starts, lens));
+}
+
+// Verify `lex_compact_soa_packed`, `fnv1a_packed_range == fnv1a_soa_range`,
+// `copy_bytes_simd` across unaligned lengths, and packed overflow refusal.
+machine test_packed_soa_and_fnv1a(
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) -> bool terminates? {
+    let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
+    mutable copy_buf: [u8; 199];
+    |par00|::copy_bytes_simd(@mutable copy_buf[..], 0u64, @src[..], 0u64, 199u64);
+    let copy_ok: bool = bytes_eq(@src[..], @copy_buf[..], 0u64, 199u64);
+
+    let r_soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+        @copy_buf[..], 0u64, 199u64,
+        @mutable kinds[..], @mutable starts[..], @mutable lens[..]
+    );
+    mutable p_kinds: [u8; 512];
+    mutable p_spans: [u8; 4096];
+    let r_pk: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
+        @copy_buf[..], 0u64, 199u64,
+        @mutable p_kinds[..], @mutable p_spans[..]
+    );
+    let r_ovf: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
+        @copy_buf[..], 0u64, 199u64,
+        @mutable p_kinds[0..4], @mutable p_spans[0..32]
+    );
+    let n: u64 = r_soa.count;
+    let h_soa: u64 = match r_soa.ok && n <= 512u64 {
+        true -> |par00|::fnv1a_soa_range(@kinds[..], @starts[..], @lens[..], 0u64, n, |par00|::FNV1A_OFFSET_BASIS),
+        _ -> 0u64
+    };
+    let h_pk: u64 = match r_pk.ok && r_pk.count <= 512u64 {
+        true -> |par00|::fnv1a_packed_range(@p_kinds[..], @p_spans[..], 0u64, r_pk.count, |par00|::FNV1A_OFFSET_BASIS),
+        _ -> 1u64
+    };
+    copy_ok && r_soa.ok && r_pk.ok && r_soa.count == r_pk.count
+        && h_soa == h_pk && h_soa != |par00|::FNV1A_OFFSET_BASIS
+        && !r_ovf.ok && r_ovf.overflow
+
+    machine bytes_eq(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
+    requires n <= a.length, n <= b.length, i <= n
+    reaches none terminates? {
+        transition i < n {
+            true -> match a[i] == b[i] {
+                true -> bytes_eq(a, b, i + 1u64, n),
+                _ -> false
+            },
+            _ -> true
+        }
+    }
+}
+
+machine simd_lexer_packed_soa_and_fnv1a(
+    _ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_packed_soa_and_fnv1a(kinds, starts, lens));
 }

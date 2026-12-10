@@ -948,3 +948,324 @@ public machine lex_compact_soa(
         tail_soa(src, next_pos, end, kinds, starts, lens, cap, out_len + 1u64)
     }
 }
+
+// Compact SoA batch lexer writing `kinds: [u8]` and 8-byte little-endian
+// packed `(start: u32) | ((len: u32) << 32)` spans into `packed_spans: [u8]`.
+// Used by the zero-Unsafe parallel strip lexer (`parallel_lex.omg`) so worker
+// threads emit full SoA streams directly into byte-backed `StripWorkerSlot`
+// buffers without stack staging or unsafe casts.
+public machine lex_compact_soa_packed(
+    src: @[u8],
+    start: u64,
+    end: u64,
+    kinds: @mutable [u8],
+    packed_spans: @mutable [u8]
+) -> CompactLexResult
+requires start <= end, end <= src.length terminates? {
+    let raw_span_cap: u64 = packed_spans.length / 8u64;
+    let span_cap: u64 = match raw_span_cap > 1073741824u64 { true -> 1073741824u64, _ -> raw_span_cap };
+    let cap: u64 = match kinds.length < span_cap { true -> kinds.length, _ -> span_cap };
+    loop_packed(src, start, end, kinds, packed_spans, cap, 0u64)
+
+    machine write_packed_span(packed_spans: @mutable [u8], idx: u64, span: u64)
+    requires idx < 1073741824u64
+    reaches none {
+        let off: u64 = idx * 8u64;
+        transition packed_spans.length >= 8u64 && off <= packed_spans.length - 8u64 {
+            true -> |bytes|::store_u64_le(packed_spans, off, span),
+            _ -> noop()
+        }
+        machine noop() reaches none {}
+    }
+
+    machine loop_packed(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap terminates? {
+        transition end >= 72u64 && pos <= end - 72u64 {
+            true -> step_chunk64(src, pos, end, kinds, packed_spans, cap, out_len),
+            _ -> tail_packed(src, pos, end, kinds, packed_spans, cap, out_len)
+        }
+    }
+
+    machine step_chunk64(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+    requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && cap <= kinds.length && cap <= 1073741824u64 && out_len <= cap terminates? {
+        let win: @[u8] = @src[pos..(pos + 72u64)];
+        let ch: PreparedChunk = prepare_chunk64(win);
+        transition ch.last_bit < 64u64 {
+            true -> dispatch_chunk(src, win, pos, end, kinds, packed_spans, cap, out_len, ch),
+            _ -> loop_packed(src, pos + 64u64, end, kinds, packed_spans, cap, out_len)
+        }
+    }
+
+    machine dispatch_chunk(
+        src: @[u8],
+        win: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        ch: PreparedChunk
+    ) -> CompactLexResult
+    requires win.length == 72u64 && end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && out_len <= cap terminates? {
+        let has_bad: bool = ch.bad != 0u64;
+        let first_bad: u64 = match has_bad { true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64), _ -> 64u64 };
+        let stop_bit: u64 = match first_bad < ch.last_bit { true -> first_bad, _ -> ch.last_bit };
+        let prefix_mask: u64 = match stop_bit > 0u64 { true -> ((1u64 <<% stop_bit) -% 1u64), _ -> 0u64 };
+        let valid: u64 = ch.starts & prefix_mask;
+        let chunk_toks: u64 = |sscan|::popcount_u64(valid);
+        transition chunk_toks <= cap - out_len {
+            true -> drain_and_continue(src, win, pos, end, kinds, packed_spans, cap, out_len, ch, valid, first_bad),
+            _ -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true }
+        }
+    }
+
+    machine drain_and_continue(
+        src: @[u8],
+        win: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        ch: PreparedChunk,
+        valid: u64,
+        first_bad: u64
+    ) -> CompactLexResult
+    requires win.length == 72u64 && end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && out_len <= cap terminates? {
+        let p_end: u64 = pos + 72u64;
+        let next_out: u64 = drain_bits(win, pos, valid, ch.ident_cont, ch.digit, ch.merged_op2, kinds, packed_spans, cap, out_len);
+        transition {
+            first_bad < ch.last_bit && first_bad < 64u64 -> handle_scalar(src, p_end - (72u64 - first_bad), end, kinds, packed_spans, cap, next_out),
+            ch.last_bit == 0u64 -> handle_scalar(src, pos, end, kinds, packed_spans, cap, next_out),
+            _ -> loop_packed(src, p_end - (72u64 - ch.last_bit), end, kinds, packed_spans, cap, next_out)
+        }
+    }
+
+    machine drain_bits(
+        win: @[u8],
+        pos: u64,
+        s: u64,
+        ident_cont: u64,
+        digit: u64,
+        merged_op2: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        idx: u64
+    ) -> u64
+    requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && idx <= cap
+    ensures result <= cap terminates? {
+        transition s != 0u64 && idx < cap {
+            true -> emit_one_bit(win, pos, s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx),
+            _ -> idx
+        }
+    }
+
+    machine emit_one_bit(
+        win: @[u8],
+        pos: u64,
+        s: u64,
+        ident_cont: u64,
+        digit: u64,
+        merged_op2: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        idx: u64
+    ) -> u64
+    requires win.length == 72u64 && s != 0u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+    ensures result <= cap terminates? {
+        let b: u64 = |int_ops|::trailing_zeros_u64(s) % 64u64;
+        let next_s: u64 = s & (s -% 1u64);
+        let is_id: bool = ((ident_cont >> b) & 1u64) != 0u64;
+        let is_op2: bool = ((merged_op2 >> b) & 1u64) != 0u64;
+        transition {
+            is_id -> emit_ident_or_num(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx),
+            is_op2 -> emit_op2(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx),
+            _ -> emit_single(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx)
+        }
+    }
+
+    machine emit_ident_or_num(
+        win: @[u8],
+        pos: u64,
+        b: u64,
+        next_s: u64,
+        ident_cont: u64,
+        digit: u64,
+        merged_op2: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        idx: u64
+    ) -> u64
+    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+    ensures result <= cap terminates? {
+        let raw_run: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> b) % 64u64;
+        let max_run: u64 = 64u64 - b;
+        let tok_len: u64 = match raw_run >= 1u64 && raw_run <= max_run { true -> raw_run, _ -> 1u64 };
+        let is_dig: bool = ((digit >> b) & 1u64) != 0u64;
+        let kind: u8 = match is_dig {
+            true -> (|lex|::TOK_INT as u8),
+            _ -> match tok_len >= 2u64 && tok_len <= 10u64 {
+                true -> {
+                    let word: u64 = |bytes|::load_u64_le(win, b);
+                    let w16: u16 = (word % 65536u64) as u16;
+                    let key: u32 = (w16 as u32) | (((tok_len % 256u64) as u32) <<% 16u32);
+                    let slot: u64 = (((key *% |ftab|::HASH_MULT) >> 25u32) as u64) % 128u64;
+                    let klen: u8 = |ftab|::KW_LEN[slot];
+                    let shift: u64 = (|ftab|::KW_SHIFT[slot] as u64) % 64u64;
+                    let matched: bool = (((word ^ |ftab|::KW_WORD[slot]) <<% shift) == 0u64);
+                    match matched && (klen as u64) == tok_len {
+                        true -> |ftab|::KW_KIND[slot],
+                        _ -> match matched && klen == 255u8 && tok_len <= 72u64 - b && |ftab|::verify_long_kw(win, b, tok_len) {
+                            true -> |ftab|::KW_KIND[slot],
+                            _ -> (|lex|::TOK_IDENT as u8)
+                        }
+                    }
+                },
+                _ -> (|lex|::TOK_IDENT as u8)
+            }
+        };
+        kinds[idx] = kind;
+        let st_u64: u64 = (pos +% b) % 4294967296u64;
+        let ln_u64: u64 = tok_len % 4294967296u64;
+        write_packed_span(packed_spans, idx, st_u64 | (ln_u64 <<% 32u64));
+        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx + 1u64)
+    }
+
+    machine emit_op2(
+        win: @[u8],
+        pos: u64,
+        b: u64,
+        next_s: u64,
+        ident_cont: u64,
+        digit: u64,
+        merged_op2: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        idx: u64
+    ) -> u64
+    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+    ensures result <= cap terminates? {
+        let w16: u16 = (win[b] as u16) | ((win[b + 1u64] as u16) <<% 8u16);
+        kinds[idx] = |ftab|::KW_KIND[|ftab|::fast_slot(w16, 2u64)];
+        let st_u64: u64 = (pos +% b) % 4294967296u64;
+        write_packed_span(packed_spans, idx, st_u64 | (2u64 <<% 32u64));
+        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx + 1u64)
+    }
+
+    machine emit_single(
+        win: @[u8],
+        pos: u64,
+        b: u64,
+        next_s: u64,
+        ident_cont: u64,
+        digit: u64,
+        merged_op2: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        idx: u64
+    ) -> u64
+    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+    ensures result <= cap terminates? {
+        kinds[idx] = |ftab|::SINGLE_TOK_KIND[win[b] as u64];
+        let st_u64: u64 = (pos +% b) % 4294967296u64;
+        write_packed_span(packed_spans, idx, st_u64 | (1u64 <<% 32u64));
+        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx + 1u64)
+    }
+
+    machine handle_scalar(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap terminates? {
+        let st: RawStep = scan_one_raw(src, pos, end);
+        transition {
+            !st.ok -> CompactLexResult { ok: false, count: out_len, err_pos: st.next_pos, overflow: false },
+            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
+            out_len < cap -> store_and_loop(src, end, kinds, packed_spans, cap, out_len, st),
+            _ -> CompactLexResult { ok: false, count: out_len, err_pos: st.tok.start, overflow: true }
+        }
+    }
+
+    machine store_and_loop(
+        src: @[u8],
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        st: RawStep
+    ) -> CompactLexResult
+    requires end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len < cap terminates? {
+        kinds[out_len] = (st.tok.kind % 256u16) as u8;
+        let st_u64: u64 = st.tok.start % 4294967296u64;
+        let ln_u64: u64 = st.tok.len % 4294967296u64;
+        write_packed_span(packed_spans, out_len, st_u64 | (ln_u64 <<% 32u64));
+        let next_pos: u64 = match st.next_pos <= end { true -> st.next_pos, _ -> end };
+        loop_packed(src, next_pos, end, kinds, packed_spans, cap, out_len + 1u64)
+    }
+
+    machine tail_packed(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap terminates? {
+        let st: RawStep = scan_one_raw(src, pos, end);
+        transition {
+            !st.ok -> CompactLexResult { ok: false, count: out_len, err_pos: st.next_pos, overflow: false },
+            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
+            out_len < cap -> store_and_tail(src, end, kinds, packed_spans, cap, out_len, st),
+            _ -> CompactLexResult { ok: false, count: out_len, err_pos: st.tok.start, overflow: true }
+        }
+    }
+
+    machine store_and_tail(
+        src: @[u8],
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        st: RawStep
+    ) -> CompactLexResult
+    requires end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len < cap terminates? {
+        kinds[out_len] = (st.tok.kind % 256u16) as u8;
+        let st_u64: u64 = st.tok.start % 4294967296u64;
+        let ln_u64: u64 = st.tok.len % 4294967296u64;
+        write_packed_span(packed_spans, out_len, st_u64 | (ln_u64 <<% 32u64));
+        let next_pos: u64 = match st.next_pos <= end { true -> st.next_pos, _ -> end };
+        tail_packed(src, next_pos, end, kinds, packed_spans, cap, out_len + 1u64)
+    }
+}
