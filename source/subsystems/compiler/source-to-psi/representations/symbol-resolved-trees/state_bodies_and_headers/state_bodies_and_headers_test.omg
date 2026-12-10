@@ -1,0 +1,169 @@
+use state_header_and_roots.omg as shr;
+use state_block_traversal.omg as sbt;
+
+public trait StateBodiesAndHeadersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_state_header_equality_and_lexical_root()
+    satisfies StateBodiesAndHeadersTests::run
+    crashes? Trap
+{
+    let base: |shr|::StateRecord = |shr|::StateRecord {
+        symbol_index: 5u32,
+        symbol_gen: 1u32,
+        name_id: 10u32,
+        params_start: 0u32,
+        params_len: 2u32,
+        has_return_type: true,
+        return_type_id: 42u32,
+        contracts_start: 1u32,
+        contracts_len: 3u32,
+        construction_stmts_start: 0u32,
+        construction_stmts_len: 4u32,
+        stmt_nodes_start: 0u32,
+        stmt_nodes_len: 4u32
+    };
+    let replaced_body: |shr|::StateRecord = |shr|::StateRecord {
+        symbol_index: 5u32,
+        symbol_gen: 1u32,
+        name_id: 10u32,
+        params_start: 0u32,
+        params_len: 2u32,
+        has_return_type: true,
+        return_type_id: 42u32,
+        contracts_start: 1u32,
+        contracts_len: 3u32,
+        construction_stmts_start: 99u32,
+        construction_stmts_len: 12u32,
+        stmt_nodes_start: 88u32,
+        stmt_nodes_len: 12u32
+    };
+    let changed_ret: |shr|::StateRecord = |shr|::StateRecord {
+        symbol_index: 5u32,
+        symbol_gen: 1u32,
+        name_id: 10u32,
+        params_start: 0u32,
+        params_len: 2u32,
+        has_return_type: true,
+        return_type_id: 43u32,
+        contracts_start: 1u32,
+        contracts_len: 3u32,
+        construction_stmts_start: 0u32,
+        construction_stmts_len: 4u32,
+        stmt_nodes_start: 0u32,
+        stmt_nodes_len: 4u32
+    };
+    require_true(|shr|::has_same_header_as(base, replaced_body));
+    require_true(!|shr|::has_same_header_as(base, changed_ret));
+
+    // Lexical parent chain: 3 -> 2 -> 0 (root)
+    let machines: [|shr|::MachineParentRow; 4] = [
+        |shr|::MachineParentRow { has_parent: false, parent_index: 0u32 },
+        |shr|::MachineParentRow { has_parent: true, parent_index: 0u32 },
+        |shr|::MachineParentRow { has_parent: true, parent_index: 0u32 },
+        |shr|::MachineParentRow { has_parent: true, parent_index: 2u32 }
+    ];
+    require_true(|shr|::lexical_root(@machines[..], 0u32) == 0u32);
+    require_true(|shr|::lexical_root(@machines[..], 3u32) == 0u32);
+}
+
+public machine test_state_block_traversal_and_two_tier_local_lookup()
+    satisfies StateBodiesAndHeadersTests::run
+    crashes? Trap
+{
+    // Stmts:
+    // 0 (root): local sym=1, type=101, direct_blocks=[0]
+    // 1 (block 0): local sym=2, type=202, no direct blocks
+    // 2 (block 1, tail of block 0): local sym=3, type=303, no direct blocks
+    let stmts: [|sbt|::StateStmt; 3] = [
+        |sbt|::StateStmt {
+            is_local_data: true,
+            symbol: 1u32,
+            type_id: 101u32,
+            first_direct_block: 0u64,
+            direct_block_count: 1u64
+        },
+        |sbt|::StateStmt {
+            is_local_data: true,
+            symbol: 2u32,
+            type_id: 202u32,
+            first_direct_block: 0u64,
+            direct_block_count: 0u64
+        },
+        |sbt|::StateStmt {
+            is_local_data: true,
+            symbol: 3u32,
+            type_id: 303u32,
+            first_direct_block: 0u64,
+            direct_block_count: 0u64
+        }
+    ];
+    let direct_blocks: [u32; 1] = [0u32];
+    let blocks: [|sbt|::BlockExpr; 2] = [
+        |sbt|::BlockExpr {
+            has_tail_block: true,
+            tail_block_id: 1u32,
+            first_stmt: 1u64,
+            stmt_count: 1u64
+        },
+        |sbt|::BlockExpr {
+            has_tail_block: false,
+            tail_block_id: 0u32,
+            first_stmt: 2u64,
+            stmt_count: 1u64
+        }
+    ];
+    mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable block_buf: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // collect_statement_blocks expands direct block 0 -> tail block 1
+    let collected: u64 = |sbt|::collect_statement_blocks(@direct_blocks[..], @blocks[..], stmts[0u64], @mutable block_buf[..], 0u64);
+    require_true(collected == 2u64 && block_buf[0u64] == 0u32 && block_buf[1u64] == 1u32);
+
+    // Root local lookup (sym=1) hits tier 1
+    let r1: |sbt|::LocalLookupResult = |sbt|::lookup_state_local(
+        @stmts[..],
+        @direct_blocks[..],
+        @blocks[..],
+        0u64,
+        1u64,
+        1u32,
+        @mutable pending[..],
+        @mutable block_buf[..]
+    );
+    require_true(r1.found && r1.type_id == 101u32);
+
+    // Nested tail-block local lookup (sym=3) hits tier 2 through block 0 -> tail block 1
+    let r3: |sbt|::LocalLookupResult = |sbt|::lookup_state_local(
+        @stmts[..],
+        @direct_blocks[..],
+        @blocks[..],
+        0u64,
+        1u64,
+        3u32,
+        @mutable pending[..],
+        @mutable block_buf[..]
+    );
+    require_true(r3.found && r3.type_id == 303u32);
+
+    // Missing symbol and invalid symbol 0 both return not found
+    require_true(!|sbt|::lookup_state_local(@stmts[..], @direct_blocks[..], @blocks[..], 0u64, 1u64, 99u32, @mutable pending[..], @mutable block_buf[..]).found);
+    require_true(!|sbt|::lookup_state_local(@stmts[..], @direct_blocks[..], @blocks[..], 0u64, 1u64, 0u32, @mutable pending[..], @mutable block_buf[..]).found);
+}
