@@ -1,0 +1,720 @@
+// Completed product lifecycle, publication state transitions, package receipt consistency,
+// shared Psi publication admission, and spilled Psi reload identity checks.
+// Mirrors `source-rust/subsystems/compiler/build/publication/output.rs` 1:1.
+// CompileOutputKind (mirrors `output.rs::CompileOutputKind`).
+public const OUTPUT_TERMINAL_ARTIFACT: u8 = 0u8;
+public const OUTPUT_RETAINED_NATIVE_ARTIFACT: u8 = 1u8;
+public const OUTPUT_NATIVE_EXECUTABLE: u8 = 2u8;
+
+// CompileProduct variants (mirrors `output.rs::CompileProduct`).
+public const PRODUCT_TERMINAL_ARTIFACT: u8 = 0u8;
+public const PRODUCT_PUBLISHED_PSI: u8 = 1u8;
+public const PRODUCT_RETAINED_NATIVE_ARTIFACT: u8 = 2u8;
+public const PRODUCT_NATIVE_EXECUTABLE: u8 = 3u8;
+public const PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT: u8 = 4u8;
+public const PRODUCT_DYNAMIC_ELF_EXECUTABLE: u8 = 5u8;
+public const PRODUCT_RETAINED_WASM_ARTIFACT: u8 = 6u8;
+public const PRODUCT_WASM_EXECUTABLE: u8 = 7u8;
+
+// RetainedNativeProgramIdentity variants.
+public const NATIVE_ID_NONE: u8 = 0u8;
+public const NATIVE_ID_DIRECT: u8 = 1u8;
+public const NATIVE_ID_DYNAMIC_ELF: u8 = 2u8;
+public const NATIVE_ID_WASM: u8 = 3u8;
+
+// Target object format tags (mirrors `target::ObjectFormat`).
+public const OBJ_FMT_ELF: u8 = 0u8;
+public const OBJ_FMT_MACHO: u8 = 1u8;
+public const OBJ_FMT_COFF: u8 = 2u8;
+public const OBJ_FMT_WASM: u8 = 3u8;
+
+// HostedApplicationIntent tags (mirrors `target::HostedApplicationIntent`).
+public const INTENT_NONE: u8 = 0u8;
+public const INTENT_CLI: u8 = 1u8;
+public const INTENT_GUI: u8 = 2u8;
+
+// Output lifecycle status codes.
+public const OUT_OK: u8 = 0u8;
+public const OUT_ERR_UNCHECKED_PSI: u8 = 1u8;
+public const OUT_ERR_ALREADY_WRITTEN: u8 = 2u8;
+public const OUT_ERR_WRONG_PRODUCT_KIND: u8 = 3u8;
+public const OUT_ERR_PACKAGE_DISAGREES: u8 = 4u8;
+public const OUT_ERR_COMPONENT_UNSUPPORTED_FORMAT: u8 = 5u8;
+public const OUT_ERR_MISSING_RUNTIME_PROVISIONS: u8 = 6u8;
+public const OUT_ERR_PROCESS_ROOT_MISMATCH: u8 = 7u8;
+public const OUT_ERR_MACOS_APP_NO_COMPANIONS: u8 = 8u8;
+public const OUT_ERR_MACOS_APP_MISSING_NAME: u8 = 9u8;
+public const OUT_ERR_MACOS_APP_MISSING_IDENTIFIER: u8 = 10u8;
+public const OUT_ERR_EMPTY_PRODUCTS: u8 = 11u8;
+public const OUT_ERR_NOT_UNPUBLISHED_PSI: u8 = 12u8;
+public const OUT_ERR_NOT_PSI_EXTENSION: u8 = 13u8;
+public const OUT_ERR_QUOTA_EXCEEDED: u8 = 14u8;
+public const OUT_ERR_SHARED_PSI_DISAGREE: u8 = 15u8;
+public const OUT_ERR_MISSING_FILENAME: u8 = 16u8;
+public const OUT_ERR_MANIFEST_MISMATCH: u8 = 17u8;
+public const OUT_ERR_SEMANTIC_MISMATCH: u8 = 18u8;
+
+public data NativeApplicationMeta [copy] {
+    intent: u8;
+    has_name: bool;
+    name_hash: u64;
+    has_identifier: bool;
+    identifier_hash: u64;
+}
+
+public data ExecutableReceiptMeta [copy] {
+    output_path_hash: u64;
+    container_digest_hash: u64;
+    byte_count: u64;
+}
+
+public data PackageReceiptMeta [copy] {
+    package_root_hash: u64;
+    app_name_hash: u64;
+    app_identifier_hash: u64;
+    inner_executable_path_hash: u64;
+    container_digest_hash: u64;
+    byte_count: u64;
+    replay_valid: bool;
+}
+
+public data CompletedProductState [copy] {
+    product_kind: u8;
+    wrote_output: bool;
+    has_runtime_provisions: bool;
+    component_count: u64;
+    has_contained_artifact: bool;
+    target_object_format: u8;
+    application: NativeApplicationMeta;
+    has_executable: bool;
+    executable: ExecutableReceiptMeta;
+    has_package: bool;
+    package_receipt: PackageReceiptMeta;
+    native_identity_hash: u64;
+    psi_manifest_hash: u64;
+    psi_semantic_hash: u64;
+    psi_byte_len: u64;
+}
+
+public data ProductTransitionResult [copy] {
+    status: u8;
+    product: CompletedProductState;
+}
+
+public data CheckedPathResult [copy] {
+    ok: bool;
+    path_hash: u64;
+}
+
+public data RetainedNativeProgramRef [copy] {
+    identity_kind: u8;
+    identity_hash: u64;
+    psi_manifest_hash: u64;
+}
+
+public data MacosPackagePlan [copy] {
+    status: u8;
+    package_as_app: bool;
+}
+
+public machine empty_application_meta(
+) -> NativeApplicationMeta {
+    NativeApplicationMeta {
+        intent: INTENT_NONE,
+        has_name: false,
+        name_hash: 0u64,
+        has_identifier: false,
+        identifier_hash: 0u64
+    }
+}
+
+public machine empty_executable_receipt(
+) -> ExecutableReceiptMeta {
+    ExecutableReceiptMeta {
+        output_path_hash: 0u64,
+        container_digest_hash: 0u64,
+        byte_count: 0u64
+    }
+}
+
+public machine empty_package_receipt(
+) -> PackageReceiptMeta {
+    PackageReceiptMeta {
+        package_root_hash: 0u64,
+        app_name_hash: 0u64,
+        app_identifier_hash: 0u64,
+        inner_executable_path_hash: 0u64,
+        container_digest_hash: 0u64,
+        byte_count: 0u64,
+        replay_valid: false
+    }
+}
+
+public machine product_output_kind(
+    product_kind: u8
+) -> u8 {
+    match product_kind {
+        0u8 -> OUTPUT_TERMINAL_ARTIFACT,
+        1u8 -> OUTPUT_TERMINAL_ARTIFACT,
+        2u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
+        4u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
+        6u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
+        _ -> OUTPUT_NATIVE_EXECUTABLE
+    }
+}
+
+public machine product_has_application(
+    product_kind: u8
+) -> bool {
+    match product_kind {
+        0u8 -> false,
+        1u8 -> false,
+        _ -> true
+    }
+}
+
+// Mirrors `CompletedProduct::from_native`.
+public machine completed_from_native(
+    requested_kind: u8,
+    target_object_format: u8,
+    has_runtime_provisions: bool,
+    component_count: u64,
+    application: NativeApplicationMeta,
+    native_identity_hash: u64,
+    psi_manifest_hash: u64,
+    psi_semantic_hash: u64,
+    psi_byte_len: u64
+) -> CompletedProductState {
+    let product_kind: u8 = match requested_kind {
+        1u8 -> PRODUCT_RETAINED_NATIVE_ARTIFACT,
+        2u8 -> PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT,
+        _ -> PRODUCT_RETAINED_WASM_ARTIFACT
+    };
+    CompletedProductState {
+        product_kind: product_kind,
+        wrote_output: false,
+        has_runtime_provisions: has_runtime_provisions,
+        component_count: component_count,
+        has_contained_artifact: false,
+        target_object_format: target_object_format,
+        application: application,
+        has_executable: false,
+        executable: empty_executable_receipt(),
+        has_package: false,
+        package_receipt: empty_package_receipt(),
+        native_identity_hash: native_identity_hash,
+        psi_manifest_hash: psi_manifest_hash,
+        psi_semantic_hash: psi_semantic_hash,
+        psi_byte_len: psi_byte_len
+    }
+}
+
+// Mirrors `CompletedProduct::from_published_psi`: refuses artifacts lacking publication metadata.
+public machine completed_from_published_psi(
+    has_publication_metadata: bool,
+    psi_manifest_hash: u64,
+    psi_semantic_hash: u64,
+    psi_byte_len: u64
+) -> ProductTransitionResult {
+    let state: CompletedProductState = CompletedProductState {
+        product_kind: PRODUCT_PUBLISHED_PSI,
+        wrote_output: false,
+        has_runtime_provisions: false,
+        component_count: 0u64,
+        has_contained_artifact: false,
+        target_object_format: OBJ_FMT_ELF,
+        application: empty_application_meta(),
+        has_executable: false,
+        executable: empty_executable_receipt(),
+        has_package: false,
+        package_receipt: empty_package_receipt(),
+        native_identity_hash: 0u64,
+        psi_manifest_hash: psi_manifest_hash,
+        psi_semantic_hash: psi_semantic_hash,
+        psi_byte_len: psi_byte_len
+    };
+    match has_publication_metadata {
+        true -> ProductTransitionResult { status: OUT_OK, product: state },
+        _ -> ProductTransitionResult { status: OUT_ERR_UNCHECKED_PSI, product: state }
+    }
+}
+
+// Mirrors `CompletedProduct::from_runtime`.
+public machine completed_from_runtime(
+    has_contained_artifact: bool,
+    component_count: u64,
+    psi_manifest_hash: u64,
+    psi_semantic_hash: u64,
+    psi_byte_len: u64
+) -> CompletedProductState {
+    CompletedProductState {
+        product_kind: PRODUCT_TERMINAL_ARTIFACT,
+        wrote_output: false,
+        has_runtime_provisions: true,
+        component_count: component_count,
+        has_contained_artifact: has_contained_artifact,
+        target_object_format: OBJ_FMT_ELF,
+        application: empty_application_meta(),
+        has_executable: false,
+        executable: empty_executable_receipt(),
+        has_package: false,
+        package_receipt: empty_package_receipt(),
+        native_identity_hash: 0u64,
+        psi_manifest_hash: psi_manifest_hash,
+        psi_semantic_hash: psi_semantic_hash,
+        psi_byte_len: psi_byte_len
+    }
+}
+
+// Mirrors `CompletedProduct::retained_native_program`.
+public machine retained_native_program(
+    p: CompletedProductState
+) -> RetainedNativeProgramRef {
+    let kind: u8 = match p.product_kind {
+        2u8 -> NATIVE_ID_DIRECT,
+        4u8 -> NATIVE_ID_DYNAMIC_ELF,
+        6u8 -> NATIVE_ID_WASM,
+        _ -> NATIVE_ID_NONE
+    };
+    match kind {
+        0u8 -> RetainedNativeProgramRef {
+                identity_kind: NATIVE_ID_NONE,
+                identity_hash: 0u64,
+                psi_manifest_hash: 0u64
+            },
+        _ -> RetainedNativeProgramRef {
+                identity_kind: kind,
+                identity_hash: p.native_identity_hash,
+                psi_manifest_hash: p.psi_manifest_hash
+            }
+    }
+}
+
+// Mirrors `CompletedProduct::retain_psi_program` / `into_retained_psi_program` availability.
+public machine can_retain_psi_program(
+    p: CompletedProductState
+) -> bool {
+    match p.product_kind {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        4u8 -> true,
+        6u8 -> true,
+        _ -> false
+    }
+}
+
+// Mirrors `CompletedProduct::contained_artifact`.
+public machine has_contained_terminal_artifact(
+    p: CompletedProductState
+) -> bool {
+    p.product_kind == PRODUCT_TERMINAL_ARTIFACT && p.has_contained_artifact
+}
+
+// Mirrors `CompletedProduct::package_is_consistent` and `NativePackagePublicationReceipt::binds_executable`.
+public machine package_is_consistent(
+    app: NativeApplicationMeta,
+    exec: ExecutableReceiptMeta,
+    pkg: PackageReceiptMeta
+) -> bool {
+    let identity_matches: bool = app.has_name && app.name_hash == pkg.app_name_hash && app.has_identifier && app.identifier_hash == pkg.app_identifier_hash;
+    let binds_exec: bool = pkg.replay_valid && pkg.inner_executable_path_hash == exec.output_path_hash && pkg.container_digest_hash == exec.container_digest_hash
+        && pkg.byte_count == exec.byte_count;
+    identity_matches && binds_exec
+}
+
+// Mirrors `CompletedProduct::checked_package_receipt`.
+public machine checked_package_receipt_ok(
+    p: CompletedProductState
+) -> bool {
+    p.product_kind == PRODUCT_NATIVE_EXECUTABLE && p.has_executable && p.has_package && package_is_consistent(p.application, p.executable, p.package_receipt)
+}
+
+// Mirrors `CompletedProduct::checked_native_executable_path`.
+public machine checked_native_executable_path(
+    p: CompletedProductState
+) -> CheckedPathResult {
+    match p.product_kind {
+        3u8 ->
+            match p.has_executable {
+                false -> CheckedPathResult { ok: false, path_hash: 0u64 },
+                true ->
+                    match p.has_package && !package_is_consistent(p.application, p.executable, p.package_receipt) {
+                        true -> CheckedPathResult { ok: false, path_hash: 0u64 },
+                        _ -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash }
+                    }
+            },
+        5u8 ->
+            match p.has_executable {
+                true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
+                _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+            },
+        7u8 ->
+            match p.has_executable {
+                true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
+                _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+            },
+        _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+    }
+}
+
+// Mirrors `CompletedProduct::checked_native_package_path`.
+public machine checked_native_package_path(
+    p: CompletedProductState
+) -> CheckedPathResult {
+    match checked_package_receipt_ok(p) {
+        true -> CheckedPathResult { ok: true, path_hash: p.package_receipt.package_root_hash },
+        _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+    }
+}
+
+// Mirrors `CompletedProduct::record_component_publications` format & runtime-provisions gate.
+public machine check_record_component_publications(
+    p: CompletedProductState
+) -> u8 {
+    let format_ok: bool = match p.product_kind {
+        4u8 -> true,
+        6u8 -> true,
+        2u8 -> p.target_object_format == OBJ_FMT_MACHO || p.target_object_format == OBJ_FMT_COFF,
+        _ -> false
+    };
+    match format_ok {
+        false -> OUT_ERR_COMPONENT_UNSUPPORTED_FORMAT,
+        true ->
+            match p.has_runtime_provisions {
+                true -> OUT_OK,
+                _ -> OUT_ERR_MISSING_RUNTIME_PROVISIONS
+            }
+    }
+}
+
+// Mirrors `CompletedProduct::validate_component_process_inputs`.
+public machine validate_component_process_inputs(
+    p: CompletedProductState,
+    executable_path_hash: u64
+) -> u8 {
+    match !p.has_runtime_provisions || p.component_count == 0u64 {
+        true -> OUT_OK,
+        _ -> {
+            let checked: CheckedPathResult = checked_native_executable_path(p);
+            match checked.ok && checked.path_hash == executable_path_hash {
+                true -> OUT_OK,
+                _ -> OUT_ERR_PROCESS_ROOT_MISMATCH
+            }
+        }
+    }
+}
+
+// Mirrors `publication.rs::publish_executable` macOS GUI `.app` packaging gate.
+public machine plan_macos_app_packaging(
+    p: CompletedProductState
+) -> MacosPackagePlan {
+    let want_package: bool = p.target_object_format == OBJ_FMT_MACHO && p.application.intent == INTENT_GUI;
+    match want_package {
+        false -> MacosPackagePlan { status: OUT_OK, package_as_app: false },
+        true ->
+            match p.component_count > 0u64 {
+                true -> MacosPackagePlan {
+                        status: OUT_ERR_MACOS_APP_NO_COMPANIONS,
+                        package_as_app: false
+                    },
+                _ ->
+                    match !p.application.has_name {
+                        true -> MacosPackagePlan {
+                                status: OUT_ERR_MACOS_APP_MISSING_NAME,
+                                package_as_app: false
+                            },
+                        _ ->
+                            match !p.application.has_identifier {
+                                true -> MacosPackagePlan {
+                                        status: OUT_ERR_MACOS_APP_MISSING_IDENTIFIER,
+                                        package_as_app: false
+                                    },
+                                _ -> MacosPackagePlan { status: OUT_OK, package_as_app: true }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `CompletedProduct::record_native_publication`.
+public machine record_native_publication(
+    p: CompletedProductState,
+    exec: ExecutableReceiptMeta,
+    has_package: bool,
+    pkg: PackageReceiptMeta
+) -> ProductTransitionResult {
+    match p.product_kind != PRODUCT_RETAINED_NATIVE_ARTIFACT || p.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+        _ ->
+            match has_package && !package_is_consistent(p.application, exec, pkg) {
+                true -> ProductTransitionResult { status: OUT_ERR_PACKAGE_DISAGREES, product: p },
+                _ ->
+                    ProductTransitionResult {
+                        status: OUT_OK,
+                        product: CompletedProductState {
+                            product_kind: PRODUCT_NATIVE_EXECUTABLE,
+                            wrote_output: true,
+                            has_runtime_provisions: p.has_runtime_provisions,
+                            component_count: p.component_count,
+                            has_contained_artifact: p.has_contained_artifact,
+                            target_object_format: p.target_object_format,
+                            application: p.application,
+                            has_executable: true,
+                            executable: exec,
+                            has_package: has_package,
+                            package_receipt: pkg,
+                            native_identity_hash: p.native_identity_hash,
+                            psi_manifest_hash: p.psi_manifest_hash,
+                            psi_semantic_hash: p.psi_semantic_hash,
+                            psi_byte_len: p.psi_byte_len
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `CompletedProduct::record_dynamic_elf_publication`.
+public machine record_dynamic_elf_publication(
+    p: CompletedProductState,
+    exec: ExecutableReceiptMeta
+) -> ProductTransitionResult {
+    match p.product_kind != PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT || p.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+        _ ->
+            ProductTransitionResult {
+                status: OUT_OK,
+                product: CompletedProductState {
+                    product_kind: PRODUCT_DYNAMIC_ELF_EXECUTABLE,
+                    wrote_output: true,
+                    has_runtime_provisions: p.has_runtime_provisions,
+                    component_count: p.component_count,
+                    has_contained_artifact: p.has_contained_artifact,
+                    target_object_format: p.target_object_format,
+                    application: p.application,
+                    has_executable: true,
+                    executable: exec,
+                    has_package: false,
+                    package_receipt: empty_package_receipt(),
+                    native_identity_hash: p.native_identity_hash,
+                    psi_manifest_hash: p.psi_manifest_hash,
+                    psi_semantic_hash: p.psi_semantic_hash,
+                    psi_byte_len: p.psi_byte_len
+                }
+            }
+    }
+}
+
+// Mirrors `CompletedProduct::record_wasm_publication`.
+public machine record_wasm_publication(
+    p: CompletedProductState,
+    exec: ExecutableReceiptMeta
+) -> ProductTransitionResult {
+    match p.product_kind != PRODUCT_RETAINED_WASM_ARTIFACT || p.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+        _ ->
+            ProductTransitionResult {
+                status: OUT_OK,
+                product: CompletedProductState {
+                    product_kind: PRODUCT_WASM_EXECUTABLE,
+                    wrote_output: true,
+                    has_runtime_provisions: p.has_runtime_provisions,
+                    component_count: p.component_count,
+                    has_contained_artifact: p.has_contained_artifact,
+                    target_object_format: p.target_object_format,
+                    application: p.application,
+                    has_executable: true,
+                    executable: exec,
+                    has_package: false,
+                    package_receipt: empty_package_receipt(),
+                    native_identity_hash: p.native_identity_hash,
+                    psi_manifest_hash: p.psi_manifest_hash,
+                    psi_semantic_hash: p.psi_semantic_hash,
+                    psi_byte_len: p.psi_byte_len
+                }
+            }
+    }
+}
+
+// Mirrors `CompletedProduct::record_terminal_publication`.
+public machine record_terminal_publication(
+    p: CompletedProductState
+) -> ProductTransitionResult {
+    match product_output_kind(p.product_kind) != OUTPUT_TERMINAL_ARTIFACT || p.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+        _ ->
+            ProductTransitionResult {
+                status: OUT_OK,
+                product: CompletedProductState {
+                    product_kind: p.product_kind,
+                    wrote_output: true,
+                    has_runtime_provisions: p.has_runtime_provisions,
+                    component_count: p.component_count,
+                    has_contained_artifact: p.has_contained_artifact,
+                    target_object_format: p.target_object_format,
+                    application: p.application,
+                    has_executable: p.has_executable,
+                    executable: p.executable,
+                    has_package: p.has_package,
+                    package_receipt: p.package_receipt,
+                    native_identity_hash: p.native_identity_hash,
+                    psi_manifest_hash: p.psi_manifest_hash,
+                    psi_semantic_hash: p.psi_semantic_hash,
+                    psi_byte_len: p.psi_byte_len
+                }
+            }
+    }
+}
+
+machine ascii_lower(
+    b: u8
+) -> u8 {
+    match b >= 65u8 && b <= 90u8 {
+        true -> b + 32u8,
+        _ -> b
+    }
+}
+
+// Returns true iff `path` has a non-empty file name component whose extension is `.psi` (ASCII case-insensitive).
+// Mirrors Rust `Path::extension().is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))` and `Path::file_name()`.
+public machine path_has_psi_extension(
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    let last_sep: u64 = find_last_sep(path, 0u64, path.length);
+    let fname_start: u64 = match last_sep < path.length {
+        true -> last_sep + 1u64,
+        _ -> 0u64
+    };
+    let fname_len: u64 = path.length - fname_start;
+    // Must have at least 1 stem byte + ".psi" (5 bytes total, so `.psi` alone has no extension in Rust `Path::extension`).
+    match fname_len < 5u64 {
+        true -> false,
+        _ -> {
+            let dot_pos: u64 = path.length - 4u64;
+            path[dot_pos] == 46u8 && ascii_lower(path[dot_pos + 1u64]) == 112u8 && ascii_lower(path[dot_pos + 2u64]) == 115u8 && ascii_lower(path[dot_pos + 3u64]) == 105u8
+        }
+    }
+
+    machine find_last_sep(
+        p: @[u8],
+        i: u64,
+        best: u64
+    ) -> u64
+        requires i <= p.length
+        requires best <= p.length
+        terminates?
+    {
+        transition i < p.length {
+            true -> {
+                let next_best: u64 = match p[i] == 47u8 || p[i] == 92u8 {
+                    true -> i,
+                    _ -> best
+                };
+                find_last_sep(p, i + 1u64, next_best)
+            },
+            _ -> best
+        }
+    }
+}
+
+// Mirrors `CompletedProduct::save_shared_psi_with_quota` admission + marking all products written.
+public machine admit_save_shared_psi(
+    products: @mutable [CompletedProductState],
+    output_path: @[u8],
+    has_quota: bool,
+    maximum_bytes: u64
+) -> u8
+    terminates?
+{
+    match products.length == 0u64 {
+        true -> OUT_ERR_EMPTY_PRODUCTS,
+        _ -> {
+            let first: CompletedProductState = products[0u64];
+            match first.product_kind != PRODUCT_PUBLISHED_PSI || first.wrote_output {
+                true -> OUT_ERR_NOT_UNPUBLISHED_PSI,
+                _ ->
+                    match !path_has_psi_extension(output_path) {
+                        true -> OUT_ERR_NOT_PSI_EXTENSION,
+                        _ ->
+                            match has_quota && first.psi_byte_len > maximum_bytes {
+                                true -> OUT_ERR_QUOTA_EXCEEDED,
+                                _ -> {
+                                    let rest_status: u8 = check_rest(products, first.psi_manifest_hash, first.psi_semantic_hash, first.psi_byte_len, 1u64);
+                                    match rest_status != OUT_OK {
+                                        true -> rest_status,
+                                        _ -> {
+                                            mark_written(products, 0u64);
+                                            OUT_OK
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine check_rest(
+        prods: @mutable [CompletedProductState],
+        manifest_h: u64,
+        semantic_h: u64,
+        byte_len: u64,
+        i: u64
+    ) -> u8
+        requires i <= prods.length
+        terminates?
+    {
+        transition i < prods.length {
+            true -> {
+                let p: CompletedProductState = prods[i];
+                match p.product_kind != PRODUCT_PUBLISHED_PSI || p.wrote_output {
+                    true -> OUT_ERR_NOT_UNPUBLISHED_PSI,
+                    _ ->
+                        match p.psi_manifest_hash != manifest_h || p.psi_semantic_hash != semantic_h || p.psi_byte_len != byte_len {
+                            true -> OUT_ERR_SHARED_PSI_DISAGREE,
+                            _ -> check_rest(prods, manifest_h, semantic_h, byte_len, i + 1u64)
+                        }
+                }
+            },
+            _ -> OUT_OK
+        }
+    }
+
+    machine mark_written(
+        prods: @mutable [CompletedProductState],
+        i: u64
+    )
+        requires i <= prods.length
+        terminates?
+    {
+        transition i < prods.length {
+            true -> {
+                prods[i].wrote_output = true;
+                mark_written(prods, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+// Mirrors `reload_authorized_psi_artifact` identity verification on spilled Psi reload.
+public machine verify_reloaded_psi_identity(
+    expected_manifest_hash: u64,
+    check_semantic: bool,
+    expected_semantic_hash: u64,
+    decoded_manifest_hash: u64,
+    decoded_semantic_hash: u64
+) -> u8 {
+    match decoded_manifest_hash != expected_manifest_hash {
+        true -> OUT_ERR_MANIFEST_MISMATCH,
+        _ ->
+            match check_semantic && decoded_semantic_hash != expected_semantic_hash {
+                true -> OUT_ERR_SEMANTIC_MISMATCH,
+                _ -> OUT_OK
+            }
+    }
+}

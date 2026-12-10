@@ -694,7 +694,13 @@ impl CompletedProduct {
     pub fn checked_native_executable_path(&self) -> Option<&std::path::Path> {
         match &self.product {
             CompileProduct::NativeExecutable(product) => {
-                if product.package.is_some() && self.checked_package_receipt().is_none() {
+                if let Some(package) = product.package.as_ref()
+                    && !Self::package_is_consistent(
+                        &product.application,
+                        &product.executable,
+                        package,
+                    )
+                {
                     return None;
                 }
                 Some(product.executable.output_path())
@@ -817,9 +823,12 @@ impl CompletedProduct {
                 bytes.len()
             ));
         }
+        let expected_manifest = artifact.manifest();
         for other in rest {
             let other = other.unpublished_psi()?;
-            if !std::sync::Arc::ptr_eq(artifact, other) && other.to_bytes() != bytes {
+            if !std::sync::Arc::ptr_eq(artifact, other)
+                && (other.manifest() != expected_manifest || other.to_bytes() != bytes)
+            {
                 return Err("the requested targets produce different Psi programs and cannot share one output file".into());
             }
         }

@@ -51,7 +51,7 @@ pub fn publish_wasm_with_companions(
     let output_path = build_dir.join(artifact.file_name());
     let wit_companion = companion_wit_entry(artifact);
     let receipts = if components.is_empty() && wit_companion.is_none() {
-        let staged = vec![stage_exact_bytes(
+        let staged = [stage_exact_bytes(
             &output_path,
             artifact.wasm_bytes(),
             false,
@@ -59,10 +59,9 @@ pub fn publish_wasm_with_companions(
         install_staged_files(&staged)?;
         Vec::new()
     } else {
-        let mut root_companions: Vec<(&str, &[u8])> = Vec::new();
-        if let Some((ref wit_name, wit_bytes)) = wit_companion {
-            root_companions.push((wit_name.as_str(), wit_bytes));
-        }
+        let root_companions = wit_companion
+            .as_ref()
+            .map(|(wit_name, wit_bytes)| (wit_name.as_str(), *wit_bytes));
         publish_flat_native_files(
             &output_path,
             artifact.wasm_bytes(),

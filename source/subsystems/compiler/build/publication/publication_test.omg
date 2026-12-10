@@ -1,4 +1,5 @@
 use components_wasm.omg as cw;
+use output.omg as out_mod;
 use output_directory.omg as od;
 use publication.omg as pub_mod;
 
@@ -31,7 +32,7 @@ public machine test_wit_naming_owner_records_and_companions()
     crashes? Trap
     terminates?
 {
-    mutable buf: [u8; 128];
+    mutable buf: [u8; 256];
 
     // 1. Companion `.wit` file naming (mirrors `companion_wit_name_replaces_wasm_suffix`).
     let w_in1: [u8; 9] = "math.wasm";
@@ -59,6 +60,33 @@ public machine test_wit_naming_owner_records_and_companions()
     let id1: |od|::DirectoryIdentity = |od|::DirectoryIdentity { canonical_path_hash: 1u64, dev: 2u64, ino: 3u64 };
     let id2: |od|::DirectoryIdentity = |od|::DirectoryIdentity { canonical_path_hash: 1u64, dev: 2u64, ino: 4u64 };
     require_true(|od|::confirm_admitted(id1, id1) && !|od|::confirm_admitted(id1, id2));
+
+    // 2b. `.omega-occupant` record formatting, detail extraction, and default build dir path.
+    let host_name: [u8; 6] = "devbox";
+    let occ: |cw|::WriteNameResult = |od|::format_occupant_record(@root_a[..], 4219u64, @host_name[..], 1700000000000u64, @mutable buf[..]);
+    require_true(occ.ok && occ.len > 60u64 && occ.len <= 256u64);
+    let occ_len: u64 = match occ.len <= 256u64 {
+        true -> occ.len,
+        _ -> 0u64
+    };
+    mutable detail_buf: [u8; 128];
+    let det: |cw|::WriteNameResult = |od|::format_occupant_detail(@buf[0u64..occ_len], @mutable detail_buf[..]);
+    let exp_det: [u8; 64] = "root /proj/app.omg, pid 4219, host devbox, unix_ms 1700000000000";
+    require_true(det.ok && det.len == 64u64 && |cw|::bytes_eq(@detail_buf[0u64..64u64], @exp_det[..]));
+
+    let no_req: [u8; 0] = [];
+    let bd1: |cw|::WriteNameResult = |od|::default_build_dir_path(@root_a[..], @no_req[..], @mutable detail_buf[..]);
+    let exp_bd1: [u8; 11] = "/proj/build";
+    require_true(bd1.ok && bd1.len == 11u64 && |cw|::bytes_eq(@detail_buf[0u64..11u64], @exp_bd1[..]));
+
+    let bare_root: [u8; 9] = "saved.psi";
+    let bd2: |cw|::WriteNameResult = |od|::default_build_dir_path(@bare_root[..], @no_req[..], @mutable detail_buf[..]);
+    let exp_bd2: [u8; 5] = "build";
+    require_true(bd2.ok && bd2.len == 5u64 && |cw|::bytes_eq(@detail_buf[0u64..5u64], @exp_bd2[..]));
+
+    let req_dir: [u8; 8] = "/tmp/out";
+    let bd3: |cw|::WriteNameResult = |od|::default_build_dir_path(@root_a[..], @req_dir[..], @mutable detail_buf[..]);
+    require_true(bd3.ok && bd3.len == 8u64 && |cw|::bytes_eq(@detail_buf[0u64..8u64], @req_dir[..]));
 
     // 3. Component export index TSV formatting + deduplication + disagreement + TSV injection.
     // "Foo::bar" (8) + "comp.so" (7) + "sym_1" (5) + "bad\treq" (7) = 27 bytes.
@@ -116,4 +144,172 @@ public machine test_wit_naming_owner_records_and_companions()
     require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_agree[..], @cpool[..]) == |pub_mod|::PUB_OK);
     require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_disagree[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_DISAGREE);
     require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_collide[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+}
+
+public machine test_completed_product_lifecycle_and_package_consistency()
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let app: |out_mod|::NativeApplicationMeta = |out_mod|::NativeApplicationMeta {
+        intent: |out_mod|::INTENT_GUI,
+        has_name: true,
+        name_hash: 1001u64,
+        has_identifier: true,
+        identifier_hash: 2002u64
+    };
+    let retained: |out_mod|::CompletedProductState = |out_mod|::completed_from_native(
+        |out_mod|::NATIVE_ID_DIRECT,
+        |out_mod|::OBJ_FMT_MACHO,
+        true,
+        0u64,
+        app,
+        3003u64,
+        4004u64,
+        5005u64,
+        128u64
+    );
+    require_true(|out_mod|::product_output_kind(retained.product_kind) == |out_mod|::OUTPUT_RETAINED_NATIVE_ARTIFACT);
+    require_true(|out_mod|::can_retain_psi_program(retained));
+    let nref: |out_mod|::RetainedNativeProgramRef = |out_mod|::retained_native_program(retained);
+    require_true(nref.identity_kind == |out_mod|::NATIVE_ID_DIRECT && nref.identity_hash == 3003u64 && nref.psi_manifest_hash == 4004u64);
+
+    // macOS GUI packaging plan succeeds with 0 companions and name+identifier, refuses companions.
+    let plan_ok: |out_mod|::MacosPackagePlan = |out_mod|::plan_macos_app_packaging(retained);
+    require_true(plan_ok.status == |out_mod|::OUT_OK && plan_ok.package_as_app);
+    let with_comp: |out_mod|::CompletedProductState = |out_mod|::completed_from_native(
+        |out_mod|::NATIVE_ID_DIRECT,
+        |out_mod|::OBJ_FMT_MACHO,
+        true,
+        1u64,
+        app,
+        3003u64,
+        4004u64,
+        5005u64,
+        128u64
+    );
+    require_true(|out_mod|::plan_macos_app_packaging(with_comp).status == |out_mod|::OUT_ERR_MACOS_APP_NO_COMPANIONS);
+
+    // Recording native publication with consistent macOS `.app` package receipt succeeds.
+    let exec_r: |out_mod|::ExecutableReceiptMeta = |out_mod|::ExecutableReceiptMeta {
+        output_path_hash: 7007u64,
+        container_digest_hash: 8008u64,
+        byte_count: 4096u64
+    };
+    let pkg_ok: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
+        package_root_hash: 9009u64,
+        app_name_hash: 1001u64,
+        app_identifier_hash: 2002u64,
+        inner_executable_path_hash: 7007u64,
+        container_digest_hash: 8008u64,
+        byte_count: 4096u64,
+        replay_valid: true
+    };
+    let pub_ok: |out_mod|::ProductTransitionResult = |out_mod|::record_native_publication(retained, exec_r, true, pkg_ok);
+    require_true(pub_ok.status == |out_mod|::OUT_OK && pub_ok.product.wrote_output);
+    require_true(|out_mod|::product_output_kind(pub_ok.product.product_kind) == |out_mod|::OUTPUT_NATIVE_EXECUTABLE);
+    require_true(!|out_mod|::can_retain_psi_program(pub_ok.product));
+    let chk_exe: |out_mod|::CheckedPathResult = |out_mod|::checked_native_executable_path(pub_ok.product);
+    let chk_pkg: |out_mod|::CheckedPathResult = |out_mod|::checked_native_package_path(pub_ok.product);
+    require_true(chk_exe.ok && chk_exe.path_hash == 7007u64 && chk_pkg.ok && chk_pkg.path_hash == 9009u64);
+
+    // Double publication is refused.
+    require_true(|out_mod|::record_native_publication(pub_ok.product, exec_r, true, pkg_ok).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
+
+    // Mutating identifier, container digest, byte count, or replay validity rejects package consistency.
+    let pkg_bad_id: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
+        package_root_hash: 9009u64,
+        app_name_hash: 1001u64,
+        app_identifier_hash: 9999u64,
+        inner_executable_path_hash: 7007u64,
+        container_digest_hash: 8008u64,
+        byte_count: 4096u64,
+        replay_valid: true
+    };
+    require_true(|out_mod|::record_native_publication(retained, exec_r, true, pkg_bad_id).status == |out_mod|::OUT_ERR_PACKAGE_DISAGREES);
+
+    let pkg_bad_replay: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
+        package_root_hash: 9009u64,
+        app_name_hash: 1001u64,
+        app_identifier_hash: 2002u64,
+        inner_executable_path_hash: 7007u64,
+        container_digest_hash: 8008u64,
+        byte_count: 4096u64,
+        replay_valid: false
+    };
+    require_true(!|out_mod|::package_is_consistent(app, exec_r, pkg_bad_replay));
+
+    // Component publication format gating: direct ELF refused, dynamic ELF & Mach-O/COFF/Wasm accepted.
+    let direct_elf: |out_mod|::CompletedProductState = |out_mod|::completed_from_native(
+        |out_mod|::NATIVE_ID_DIRECT,
+        |out_mod|::OBJ_FMT_ELF,
+        true,
+        1u64,
+        |out_mod|::empty_application_meta(),
+        1u64,
+        2u64,
+        3u64,
+        64u64
+    );
+    require_true(|out_mod|::check_record_component_publications(direct_elf) == |out_mod|::OUT_ERR_COMPONENT_UNSUPPORTED_FORMAT);
+    let dyn_elf: |out_mod|::CompletedProductState = |out_mod|::completed_from_native(
+        |out_mod|::NATIVE_ID_DYNAMIC_ELF,
+        |out_mod|::OBJ_FMT_ELF,
+        true,
+        2u64,
+        |out_mod|::empty_application_meta(),
+        1u64,
+        2u64,
+        3u64,
+        64u64
+    );
+    require_true(|out_mod|::check_record_component_publications(dyn_elf) == |out_mod|::OUT_OK);
+    let dyn_pub: |out_mod|::ProductTransitionResult = |out_mod|::record_dynamic_elf_publication(dyn_elf, exec_r);
+    require_true(dyn_pub.status == |out_mod|::OUT_OK);
+    require_true(|out_mod|::validate_component_process_inputs(dyn_pub.product, 7007u64) == |out_mod|::OUT_OK);
+    require_true(|out_mod|::validate_component_process_inputs(dyn_pub.product, 1234u64) == |out_mod|::OUT_ERR_PROCESS_ROOT_MISMATCH);
+}
+
+public machine test_shared_psi_admission_and_spilled_reload_identity()
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unchecked Psi cannot construct PublishedPsi.
+    let unchecked: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(false, 11u64, 22u64, 512u64);
+    require_true(unchecked.status == |out_mod|::OUT_ERR_UNCHECKED_PSI);
+
+    let p1: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 11u64, 22u64, 512u64);
+    let p2: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 11u64, 22u64, 512u64);
+    let p_diff: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 99u64, 22u64, 512u64);
+    require_true(p1.status == |out_mod|::OUT_OK && p2.status == |out_mod|::OUT_OK);
+
+    // Extension check (case-insensitive `.psi`, rejects `.psi` with no stem or `.bin`).
+    let path_ok: [u8; 12] = "/tmp/app.PSI";
+    let path_bad_ext: [u8; 12] = "/tmp/app.bin";
+    let path_dot_psi: [u8; 9] = "/tmp/.psi";
+    require_true(|out_mod|::path_has_psi_extension(@path_ok[..]));
+    require_true(!|out_mod|::path_has_psi_extension(@path_bad_ext[..]));
+    require_true(!|out_mod|::path_has_psi_extension(@path_dot_psi[..]));
+
+    // Quota rejection leaves products unwritten.
+    mutable pair: [|out_mod|::CompletedProductState; 2] = [p1.product, p2.product];
+    require_true(|out_mod|::admit_save_shared_psi(@mutable pair[..], @path_ok[..], true, 256u64) == |out_mod|::OUT_ERR_QUOTA_EXCEEDED);
+    require_true(!pair[0u64].wrote_output && !pair[1u64].wrote_output);
+
+    // Disagreement across targets is refused without writing.
+    mutable disagree_pair: [|out_mod|::CompletedProductState; 2] = [p1.product, p_diff.product];
+    require_true(|out_mod|::admit_save_shared_psi(@mutable disagree_pair[..], @path_ok[..], true, 1024u64) == |out_mod|::OUT_ERR_SHARED_PSI_DISAGREE);
+    require_true(!disagree_pair[0u64].wrote_output);
+
+    // Matching pair within quota succeeds and marks both written; second save is refused.
+    require_true(|out_mod|::admit_save_shared_psi(@mutable pair[..], @path_ok[..], true, 1024u64) == |out_mod|::OUT_OK);
+    require_true(pair[0u64].wrote_output && pair[1u64].wrote_output);
+    require_true(|out_mod|::admit_save_shared_psi(@mutable pair[..], @path_ok[..], false, 0u64) == |out_mod|::OUT_ERR_NOT_UNPUBLISHED_PSI);
+
+    // Spilled Psi reload identity verification (mirrors `spilled_psi_program_reloads_exact_identity_and_cleans_up_temp_dir`).
+    require_true(|out_mod|::verify_reloaded_psi_identity(11u64, true, 22u64, 11u64, 22u64) == |out_mod|::OUT_OK);
+    require_true(|out_mod|::verify_reloaded_psi_identity(11u64, true, 22u64, 77u64, 22u64) == |out_mod|::OUT_ERR_MANIFEST_MISMATCH);
+    require_true(|out_mod|::verify_reloaded_psi_identity(11u64, true, 22u64, 11u64, 88u64) == |out_mod|::OUT_ERR_SEMANTIC_MISMATCH);
+    require_true(|out_mod|::verify_reloaded_psi_identity(11u64, false, 22u64, 11u64, 88u64) == |out_mod|::OUT_OK);
 }

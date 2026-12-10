@@ -45,7 +45,7 @@ fn publish_psi(
     })?;
     let psi_path = build_dir.join(format!("{stem}.psi"));
     let psi_bytes = artifact.to_bytes();
-    let staged_products = vec![stage_exact_bytes(&psi_path, &psi_bytes, false)?];
+    let staged_products = [stage_exact_bytes(&psi_path, &psi_bytes, false)?];
     install_staged_files(&staged_products)
 }
 
@@ -194,7 +194,9 @@ fn publish_flat_native_files<'file>(
         .ok_or("native process root has no directory")?;
     let mut staged = Vec::with_capacity(components.len() + 2);
     let mut paths = Vec::with_capacity(components.len());
-    let mut export_index = String::from("omega-native-components-v1\n");
+    const EXPORT_INDEX_HEADER: &str = "omega-native-components-v1\n";
+    let mut export_index = String::with_capacity(EXPORT_INDEX_HEADER.len() + components.len() * 64);
+    export_index.push_str(EXPORT_INDEX_HEADER);
     for (index, component) in components.iter().enumerate() {
         if component.locator().target().native_target() != target {
             return Err("component file target differs from its selected process root".into());
@@ -203,7 +205,6 @@ fn publish_flat_native_files<'file>(
         component
             .verify_contents(component.image().image().contents())
             .map_err(str::to_owned)?;
-        paths.push(path.clone());
         // Two receivers can bind the same export. Each retains its own receipt for one file.
         if let Some(previous) = components[..index]
             .iter()
@@ -212,6 +213,7 @@ fn publish_flat_native_files<'file>(
             if previous.description() != component.description() {
                 return Err("receivers disagree on a shared component publication".into());
             }
+            paths.push(path);
             continue;
         }
         staged.push(stage_exact_bytes(
@@ -219,6 +221,7 @@ fn publish_flat_native_files<'file>(
             component.image().image().contents(),
             false,
         )?);
+        paths.push(path);
         let requirement = &component.application().requirement_identity;
         if requirement.contains(['\t', '\r', '\n']) {
             return Err("component requirement cannot be represented in the export index".into());
@@ -243,12 +246,13 @@ fn publish_flat_native_files<'file>(
         .iter()
         .flat_map(|component| component.image().companion_images())
         .map(|file| (file.filename(), file.contents()));
+    let output_file_name = output_path.file_name();
     let mut companions = Vec::new();
     for (filename, contents) in root_companions.into_iter().chain(component_files) {
         if components
             .iter()
             .any(|component| component.locator().image_filename() == filename)
-            || output_path.file_name().is_some_and(|name| name == filename)
+            || output_file_name.is_some_and(|name| name == filename)
         {
             return Err("a native product already uses a compiler companion filename".into());
         }

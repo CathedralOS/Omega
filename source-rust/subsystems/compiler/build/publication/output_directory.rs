@@ -156,11 +156,16 @@ pub fn acquire(build_dir: &Path, root_path: &Path) -> Result<BuildDirOccupancy, 
     let occupant = admitted.canonical.join(OCCUPANT_FILE);
     match File::create_new(&occupant) {
         Ok(mut marker) => {
-            let _ = writeln!(marker, "{OCCUPANT_MAGIC}");
-            let _ = writeln!(marker, "root {root}");
-            let _ = writeln!(marker, "pid {}", std::process::id());
-            let _ = writeln!(marker, "host {}", host_name());
-            let _ = writeln!(marker, "unix_ms {}", unix_millis());
+            use std::fmt::Write as _;
+            let host = host_name();
+            let mut record =
+                String::with_capacity(OCCUPANT_MAGIC.len() + root.len() + host.len() + 64);
+            let _ = writeln!(record, "{OCCUPANT_MAGIC}");
+            let _ = writeln!(record, "root {root}");
+            let _ = writeln!(record, "pid {}", std::process::id());
+            let _ = writeln!(record, "host {host}");
+            let _ = writeln!(record, "unix_ms {}", unix_millis());
+            let _ = marker.write_all(record.as_bytes());
             if let Err(conflict) = confirm_admitted(build_dir, &admitted) {
                 let _ = fs::remove_file(&occupant);
                 return Err(conflict);
@@ -174,7 +179,16 @@ pub fn acquire(build_dir: &Path, root_path: &Path) -> Result<BuildDirOccupancy, 
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             let detail = fs::read_to_string(&occupant)
-                .map(|contents| contents.lines().skip(1).collect::<Vec<_>>().join(", "))
+                .map(|contents| {
+                    let mut joined = String::with_capacity(contents.len());
+                    for (index, line) in contents.lines().skip(1).enumerate() {
+                        if index > 0 {
+                            joined.push_str(", ");
+                        }
+                        joined.push_str(line);
+                    }
+                    joined
+                })
                 .unwrap_or_else(|_| "unreadable occupant record".to_owned());
             Err(BuildDirConflict::Occupied {
                 build_dir: admitted.canonical,
