@@ -1,0 +1,338 @@
+// ClauseIdentity typed values, portability checks, selected-declaration commitments,
+// raw float literal identity, and topological clause validation.
+// 1:1 port of `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/clause_identity.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+
+public const CARRIER_PARAMETER: u8 = 0u8;
+public const CARRIER_SCALAR_BOOL: u8 = 1u8;
+public const CARRIER_SCALAR_INT: u8 = 2u8;
+public const CARRIER_SCALAR_FLOAT: u8 = 3u8;
+public const CARRIER_STRUCTURAL: u8 = 4u8;
+public const CARRIER_FLOAT_MEANING: u8 = 5u8;
+
+public const DECL_SOURCE_ABSTRACT: u8 = 0u8;
+public const DECL_SOURCE_SUPPLIED: u8 = 1u8;
+public const DECL_SELECTED: u8 = 2u8;
+
+public const OPERAND_SCALAR: u8 = 0u8;
+public const OPERAND_INPUT: u8 = 1u8;
+public const OPERAND_PROJECTED_INPUT: u8 = 2u8;
+public const OPERAND_FORMAL: u8 = 3u8;
+public const OPERAND_APPLICATION: u8 = 4u8;
+public const OPERAND_MATH_APPLICATION: u8 = 5u8;
+public const OPERAND_FLOAT_MEANING: u8 = 6u8;
+public const OPERAND_CONSTRUCTION: u8 = 7u8;
+public const OPERAND_CASE_TEST: u8 = 8u8;
+
+public const CLAUSE_OK: u8 = 0u8;
+public const CLAUSE_ERR_INVALID: u8 = 1u8;
+public const CLAUSE_ERR_MIXED_FLOAT_MEANING: u8 = 2u8;
+public const CLAUSE_ERR_CARRIER_MISMATCH: u8 = 3u8;
+public const CLAUSE_ERR_NON_TOPOLOGICAL_ARG: u8 = 4u8;
+
+public data ClauseCarrier [copy] {
+    kind: u8;
+    id_or_format: u32;
+}
+
+public data ClauseValueEntry [copy] {
+    carrier: ClauseCarrier;
+    operand_kind: u8;
+    decl_kind: u8;
+    scalar_matches_carrier: bool;
+    projected_has_index: bool;
+    projected_has_extent_or_align: bool;
+    projected_indices_valid: bool;
+    arg_count: u8;
+    arg0: u32;
+    arg1: u32;
+    subject: u32;
+    is_float_literal: bool;
+    float_bits: u64;
+}
+
+public data RawFloatIdentityResult [copy] {
+    some: bool;
+    identical: bool;
+}
+
+public machine clause_carrier_eq(
+    a: ClauseCarrier,
+    b: ClauseCarrier
+) -> bool {
+    a.kind == b.kind && a.id_or_format == b.id_or_format
+}
+
+// Bit-exact port of `ClauseDeclaration::selected`: SHA-256 domain commitment over
+// `(supplier, requirement, realization)` under `"omega.psi.selected-clause-operation.v1\0"`.
+public machine clause_declaration_selected_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    supplier: @[u8],
+    requirement: @[u8],
+    realization: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 39] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        112u8,
+        115u8,
+        105u8,
+        46u8,
+        115u8,
+        101u8,
+        108u8,
+        101u8,
+        99u8,
+        116u8,
+        101u8,
+        100u8,
+        45u8,
+        99u8,
+        108u8,
+        97u8,
+        117u8,
+        115u8,
+        101u8,
+        45u8,
+        111u8,
+        112u8,
+        101u8,
+        114u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        46u8,
+        118u8,
+        49u8,
+        0u8
+    ];
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_bytes(enc, supplier);
+    |dde|::dde_bytes(enc, requirement);
+    |dde|::dde_bytes(enc, realization);
+    |dde|::dde_finish(enc)
+}
+
+machine is_scalar_carrier(
+    kind: u8
+) -> bool {
+    kind == CARRIER_SCALAR_BOOL || kind == CARRIER_SCALAR_INT || kind == CARRIER_SCALAR_FLOAT
+}
+
+machine value_is_portable(
+    v: ClauseValueEntry
+) -> bool {
+    match v.operand_kind {
+        1u8 -> v.carrier.kind == CARRIER_STRUCTURAL,
+        4u8 -> (is_scalar_carrier(v.carrier.kind) || v.carrier.kind == CARRIER_STRUCTURAL) && v.decl_kind == DECL_SELECTED,
+        0u8 -> is_scalar_carrier(v.carrier.kind),
+        6u8 -> v.carrier.kind == CARRIER_FLOAT_MEANING,
+        _ -> false
+    }
+}
+
+machine has_abstract_loop(
+    values: @[ClauseValueEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true -> {
+            let v: ClauseValueEntry = values[idx];
+            match v.operand_kind == OPERAND_APPLICATION && v.decl_kind == DECL_SOURCE_ABSTRACT {
+                true -> true,
+                false -> has_abstract_loop(values, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ClauseIdentity::has_abstract_operation`.
+public machine clause_has_abstract_operation(
+    values: @[ClauseValueEntry],
+    count: u64
+) -> bool
+    terminates?
+{
+    match count <= values.length {
+        true -> has_abstract_loop(values, count, 0u64),
+        false -> false
+    }
+}
+
+machine portable_loop(
+    values: @[ClauseValueEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    terminates?
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match value_is_portable(values[idx]) {
+                true -> portable_loop(values, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+// Mirrors `ClauseIdentity::is_portable`.
+public machine clause_is_portable(
+    values: @[ClauseValueEntry],
+    count: u64
+) -> bool
+    terminates?
+{
+    match count <= values.length {
+        true -> portable_loop(values, count, 0u64),
+        false -> false
+    }
+}
+
+// Mirrors `ClauseIdentity::raw_float_literal_identity`: exact raw bit equality on matching format
+// (preserves signed zero distinction and exact NaN payload bits).
+public machine clause_raw_float_literal_identity(
+    values: @[ClauseValueEntry],
+    count: u64,
+    left_idx: u32,
+    right_idx: u32
+) -> RawFloatIdentityResult {
+    let li: u64 = left_idx as u64;
+    let ri: u64 = right_idx as u64;
+    match count <= values.length {
+        false -> RawFloatIdentityResult { some: false, identical: false },
+        true ->
+            match li < count && ri < count {
+                false -> RawFloatIdentityResult { some: false, identical: false },
+                true -> {
+                    let lv: ClauseValueEntry = values[li];
+                    let rv: ClauseValueEntry = values[ri];
+                    let l_ok: bool = lv.carrier.kind == CARRIER_SCALAR_FLOAT && lv.operand_kind == OPERAND_SCALAR && lv.is_float_literal;
+                    let r_ok: bool = rv.carrier.kind == CARRIER_SCALAR_FLOAT && rv.operand_kind == OPERAND_SCALAR && rv.is_float_literal;
+                    match l_ok && r_ok && lv.carrier.id_or_format == rv.carrier.id_or_format {
+                        true -> RawFloatIdentityResult { some: true, identical: lv.float_bits == rv.float_bits },
+                        false -> RawFloatIdentityResult { some: false, identical: false }
+                    }
+                }
+            }
+    }
+}
+
+machine args_are_topological(
+    v: ClauseValueEntry,
+    pos: u64
+) -> bool {
+    let ok0: bool = match v.arg_count >= 1u8 {
+        true -> (v.arg0 as u64) < pos,
+        false -> true
+    };
+    let ok1: bool = match v.arg_count >= 2u8 {
+        true -> (v.arg1 as u64) < pos,
+        false -> true
+    };
+    ok0 && ok1
+}
+
+machine validate_clause_loop(
+    values: @[ClauseValueEntry],
+    count: u64,
+    pos: u64
+) -> u8
+    requires count <= values.length
+    terminates?
+{
+    match pos < count {
+        false -> CLAUSE_OK,
+        true -> {
+            let v: ClauseValueEntry = values[pos];
+            match v.carrier.kind == CARRIER_FLOAT_MEANING || v.operand_kind == OPERAND_FLOAT_MEANING {
+                true -> CLAUSE_ERR_MIXED_FLOAT_MEANING,
+                false -> {
+                    let step_status: u8 = match v.operand_kind {
+                        2u8 ->
+                            match v.carrier.kind == CARRIER_STRUCTURAL && v.projected_has_index && !v.projected_has_extent_or_align && v.projected_indices_valid {
+                                true -> CLAUSE_OK,
+                                false -> CLAUSE_ERR_INVALID
+                            },
+                        0u8 ->
+                            match v.scalar_matches_carrier {
+                                true -> CLAUSE_OK,
+                                false -> CLAUSE_ERR_CARRIER_MISMATCH
+                            },
+                        4u8 ->
+                            match args_are_topological(v, pos) {
+                                true -> CLAUSE_OK,
+                                false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
+                            },
+                        5u8 ->
+                            match args_are_topological(v, pos) {
+                                true -> CLAUSE_OK,
+                                false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
+                            },
+                        7u8 ->
+                            match v.carrier.kind == CARRIER_STRUCTURAL && args_are_topological(v, pos) {
+                                true -> CLAUSE_OK,
+                                false -> CLAUSE_ERR_INVALID
+                            },
+                        8u8 -> {
+                            let subj: u64 = v.subject as u64;
+                            match v.carrier.kind == CARRIER_SCALAR_BOOL && subj < pos {
+                                false -> CLAUSE_ERR_INVALID,
+                                true ->
+                                    match values[subj].carrier.kind == CARRIER_STRUCTURAL {
+                                        true -> CLAUSE_OK,
+                                        false -> CLAUSE_ERR_INVALID
+                                    }
+                            }
+                        },
+                        _ -> CLAUSE_OK
+                    };
+                    match step_status == CLAUSE_OK {
+                        true -> validate_clause_loop(values, count, pos + 1u64),
+                        false -> step_status
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ClauseIdentity::validate` for non-FloatMeaning identity clauses.
+public machine clause_validate(
+    values: @[ClauseValueEntry],
+    count: u64,
+    left_idx: u32,
+    right_idx: u32
+) -> u8
+    terminates?
+{
+    let li: u64 = left_idx as u64;
+    let ri: u64 = right_idx as u64;
+    match count <= values.length {
+        false -> CLAUSE_ERR_INVALID,
+        true ->
+            match li < count && ri < count {
+                false -> CLAUSE_ERR_INVALID,
+                true ->
+                    match clause_carrier_eq(values[li].carrier, values[ri].carrier) {
+                        false -> CLAUSE_ERR_CARRIER_MISMATCH,
+                        true -> validate_clause_loop(values, count, 0u64)
+                    }
+            }
+    }
+}
