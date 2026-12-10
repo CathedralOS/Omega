@@ -172,33 +172,46 @@ pub fn resume_shape(
     {
         return Err("resume returned different worker, storage or reply operands");
     }
-    let case = |declaration| {
-        cases
-            .iter()
-            .find(|row| module.identities.text(row.declaration_identity) == Some(declaration))
-            .ok_or("resume is missing a declared case")
+    let (mut ready, mut mismatch) = (None, None);
+    for row in cases {
+        match module.identities.text(row.declaration_identity) {
+            Some("toolchain::ResumeAttempt::Ready") if ready.is_none() => ready = Some(row),
+            Some("toolchain::ResumeAttempt::Mismatch") if mismatch.is_none() => {
+                mismatch = Some(row);
+            }
+            _ => {}
+        }
+    }
+    let (Some(ready), Some(mismatch)) = (ready, mismatch) else {
+        return Err("resume is missing a declared case");
     };
-    let ready = case("toolchain::ResumeAttempt::Ready")?;
-    let mismatch = case("toolchain::ResumeAttempt::Mismatch")?;
     if ready.fields.len() != 1 || mismatch.fields.len() != 3 {
         return Err("resume changed a case's field count");
     }
     let ready_field = field(module, ready, "toolchain::ResumeAttempt::Ready::owner")?;
-    let owner_field = field(
-        module,
-        mismatch,
-        "toolchain::ResumeAttempt::Mismatch::owner",
-    )?;
-    let permit_field = field(
-        module,
-        mismatch,
-        "toolchain::ResumeAttempt::Mismatch::permit",
-    )?;
-    let value_field = field(
-        module,
-        mismatch,
-        "toolchain::ResumeAttempt::Mismatch::value",
-    )?;
+    let (mut owner_field, mut permit_field, mut value_field) = (None, None, None);
+    for candidate in &mismatch.fields {
+        if candidate.storage.is_some() {
+            continue;
+        }
+        match module.identities.text(candidate.declaration_identity) {
+            Some("toolchain::ResumeAttempt::Mismatch::owner") if owner_field.is_none() => {
+                owner_field = Some(candidate);
+            }
+            Some("toolchain::ResumeAttempt::Mismatch::permit") if permit_field.is_none() => {
+                permit_field = Some(candidate);
+            }
+            Some("toolchain::ResumeAttempt::Mismatch::value") if value_field.is_none() => {
+                value_field = Some(candidate);
+            }
+            _ => {}
+        }
+    }
+    let (Some(owner_field), Some(permit_field), Some(value_field)) =
+        (owner_field, permit_field, value_field)
+    else {
+        return Err("resume lost a declared result field");
+    };
     if ready_field.relevance.is_erased()
         || owner_field.relevance.is_erased()
         || permit_field.relevance.is_erased()

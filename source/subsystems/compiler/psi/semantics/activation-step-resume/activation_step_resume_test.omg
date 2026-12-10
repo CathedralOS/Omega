@@ -1,0 +1,189 @@
+use activation_step_resume.omg as asr;
+
+public trait ActivationStepResumeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_step_effects_backing_and_shapes()
+    satisfies ActivationStepResumeTests::run
+    crashes? Trap
+{
+    // effects_covered checks fixed reach + service ceiling + sync entries + Truth crash guard.
+    let w_svc: [u64; 1] = [10u64];
+    let b_fix: [u64; 2] = [10u64, 20u64];
+    let b_ceil: [u64; 1] = [10u64];
+    let w_sync: [u64; 1] = [30u64];
+    let b_sync: [u64; 2] = [30u64, 40u64];
+    let w_crash: [|asr|::CrashRouteRow; 1] = [|asr|::CrashRouteRow { cause: 1u64, has_truth_guard: false }];
+    let b_crash_ok: [|asr|::CrashRouteRow; 1] = [|asr|::CrashRouteRow { cause: 1u64, has_truth_guard: true }];
+    let b_crash_bad: [|asr|::CrashRouteRow; 1] = [|asr|::CrashRouteRow { cause: 1u64, has_truth_guard: false }];
+
+    require_true(|asr|::effects_covered(@w_svc[..], @b_fix[..], @b_ceil[..], @w_sync[..], @b_sync[..], @w_crash[..], @b_crash_ok[..]));
+    require_true(!|asr|::effects_covered(@w_svc[..], @b_fix[..], @b_ceil[..], @w_sync[..], @b_sync[..], @w_crash[..], @b_crash_bad[..]));
+
+    // execution_backing_carrier
+    let b_mut: |asr|::BackingInputRow = |asr|::BackingInputRow {
+        type_id: 5u64,
+        shape: |asr|::SHAPE_BORROWED_BYTE_VIEW,
+        declared_access: |asr|::ACCESS_NONE,
+        value_access: |asr|::ACCESS_SHARED,
+        param_access: |asr|::ACCESS_MUTABLE
+    };
+    let b_owned_shared: |asr|::BackingInputRow = |asr|::BackingInputRow {
+        type_id: 5u64,
+        shape: |asr|::SHAPE_BORROWED_BYTE_VIEW,
+        declared_access: |asr|::ACCESS_SHARED,
+        value_access: |asr|::ACCESS_SHARED,
+        param_access: |asr|::ACCESS_OWNED
+    };
+    require_true(|asr|::execution_backing_carrier(b_mut));
+    require_true(!|asr|::execution_backing_carrier(b_owned_shared));
+
+    // SplitActivationStep 3-case single-pass recognition (permuted case & field order).
+    let split_cases: [|asr|::CaseRow; 3] = [
+        |asr|::CaseRow {
+            id: 3u64,
+            tag: |asr|::STEP_CASE_REJECTED,
+            field_start: 3u64,
+            field_len: 1u64
+        },
+        |asr|::CaseRow {
+            id: 1u64,
+            tag: |asr|::STEP_CASE_RETURNED,
+            field_start: 0u64,
+            field_len: 2u64
+        },
+        |asr|::CaseRow {
+            id: 2u64,
+            tag: |asr|::STEP_CASE_PARKED,
+            field_start: 2u64,
+            field_len: 1u64
+        }
+    ];
+    let split_fields: [|asr|::FieldRow; 4] = [
+        |asr|::FieldRow {
+            id: 10u64,
+            tag: |asr|::STEP_FIELD_RETAINED,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 90u64,
+            is_structural: true
+        },
+        |asr|::FieldRow {
+            id: 11u64,
+            tag: |asr|::STEP_FIELD_VALUE,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 91u64,
+            is_structural: true
+        },
+        |asr|::FieldRow {
+            id: 12u64,
+            tag: |asr|::STEP_FIELD_OWNER,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 92u64,
+            is_structural: true
+        },
+        |asr|::FieldRow {
+            id: 13u64,
+            tag: |asr|::STEP_FIELD_OWNER,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 88u64,
+            is_structural: true
+        }
+    ];
+    let r_split: |asr|::StepShapeResult = |asr|::check_step_result_shape(true, true, @split_cases[..], @split_fields[..], 88u64, 90u64, true, true);
+    require_true(r_split.status == |asr|::STATUS_OK);
+    require_true(r_split.returned_case == 1u64 && r_split.value_field == 11u64 && r_split.retained_field == 10u64);
+    require_true(r_split.parked_case == 2u64 && r_split.owner_field == 12u64);
+    require_true(r_split.has_rejected && r_split.rejected_case == 3u64 && r_split.rejected_owner_field == 13u64);
+
+    // Wrong rejected owner type -> STATUS_ERR_BAD_OWNER.
+    let r_bad_owner: |asr|::StepShapeResult = |asr|::check_step_result_shape(true, true, @split_cases[..], @split_fields[..], 77u64, 90u64, true, true);
+    require_true(r_bad_owner.status == |asr|::STATUS_ERR_BAD_OWNER);
+}
+
+public machine test_resume_result_shape_recognition()
+    satisfies ActivationStepResumeTests::run
+    crashes? Trap
+{
+    // Reversed cases (Mismatch, Ready) and permuted mismatch fields (value, permit, owner).
+    let cases: [|asr|::CaseRow; 2] = [
+        |asr|::CaseRow {
+            id: 22u64,
+            tag: |asr|::RESUME_CASE_MISMATCH,
+            field_start: 1u64,
+            field_len: 3u64
+        },
+        |asr|::CaseRow {
+            id: 21u64,
+            tag: |asr|::RESUME_CASE_READY,
+            field_start: 0u64,
+            field_len: 1u64
+        }
+    ];
+    let fields: [|asr|::FieldRow; 4] = [
+        |asr|::FieldRow {
+            id: 200u64,
+            tag: |asr|::RESUME_FIELD_READY_OWNER,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 50u64,
+            is_structural: true
+        },
+        |asr|::FieldRow {
+            id: 201u64,
+            tag: |asr|::RESUME_FIELD_MISMATCH_VALUE,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 53u64,
+            is_structural: true
+        },
+        |asr|::FieldRow {
+            id: 202u64,
+            tag: |asr|::RESUME_FIELD_MISMATCH_PERMIT,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 52u64,
+            is_structural: true
+        },
+        |asr|::FieldRow {
+            id: 203u64,
+            tag: |asr|::RESUME_FIELD_MISMATCH_OWNER,
+            is_erased: false,
+            has_storage: false,
+            structural_type: 51u64,
+            is_structural: true
+        }
+    ];
+    let ok: |asr|::ResumeShapeResult = |asr|::check_resume_result_shape(true, @cases[..], @fields[..], 50u64, 51u64, 52u64, true);
+    require_true(ok.status == |asr|::STATUS_OK);
+    require_true(ok.ready_case == 21u64 && ok.ready_field == 200u64);
+    require_true(ok.mismatch_case == 22u64 && ok.mismatch_owner == 203u64 && ok.mismatch_permit == 202u64 && ok.mismatch_value == 201u64);
+
+    // Mismatched reply input -> STATUS_ERR_BAD_CARRIER.
+    let bad: |asr|::ResumeShapeResult = |asr|::check_resume_result_shape(true, @cases[..], @fields[..], 50u64, 51u64, 52u64, false);
+    require_true(bad.status == |asr|::STATUS_ERR_BAD_CARRIER);
+}
