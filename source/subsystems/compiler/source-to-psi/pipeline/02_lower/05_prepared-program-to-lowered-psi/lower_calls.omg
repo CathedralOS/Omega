@@ -373,6 +373,141 @@ data WitExprRes [copy] {
     wit_ty: u16;
 }
 
+data NaturalLiteral [copy] {
+    value: u64;
+    next_tok: u64;
+}
+
+// Nat has a proof-number carrier in IR, so its closed constructor values do
+// not use the runtime sum layout.
+machine read_natural_literal(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64
+) -> NaturalLiteral
+    terminates?
+{
+    mutable closers: [u16; 32];
+    walk(src, ts, i, base, @mutable closers, 0)
+
+    machine walk(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        closers: @mutable [u16; 32],
+        depth: u64
+    ) -> NaturalLiteral
+        terminates?
+    {
+        transition depth <= 32 && i < 4092 && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i), "Nat") && |lcor|::tok_kind(
+                ts,
+                i + 1
+            ) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT {
+            true -> read_case(src, ts, i + 2, base, closers, depth),
+            _ -> NaturalLiteral { value: 0, next_tok: 0 }
+        }
+    }
+
+    machine read_case(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        closers: @mutable [u16; 32],
+        depth: u64
+    ) -> NaturalLiteral
+        requires i < 4094, depth <= 32
+        terminates?
+    {
+        let start: u64 = |lcor|::tok_abs_start(ts, i, base);
+        let len: u64 = |lcor|::tok_len(ts, i);
+        let open: u16 = |lcor|::tok_kind(ts, i + 1);
+        let successor: bool = depth < 32 && |lcor|::span_eq(src, start, len, "Succ");
+        transition {
+            |lcor|::span_eq(src, start, len, "Zero") -> read_closers(ts, i + 1, closers, depth, depth),
+            successor && depth < 32 && open == |lex|::TOK_LPAREN -> push_closer(src, ts, i + 2, base, closers, depth, |lex|::TOK_RPAREN),
+            successor && depth < 32 && i < 4090 && open == |lex|::TOK_LBRACE && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2), "prev") && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON ->
+                push_closer(src, ts, i + 4, base, closers, depth, |lex|::TOK_RBRACE),
+            _ -> NaturalLiteral { value: 0, next_tok: 0 }
+        }
+    }
+
+    machine push_closer(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        closers: @mutable [u16; 32],
+        depth: u64,
+        close: u16
+    ) -> NaturalLiteral
+        requires depth < 32
+        terminates?
+    {
+        closers[depth] = close;
+        transition {
+            _ -> walk(src, ts, i, base, closers, depth + 1)
+        }
+    }
+
+    machine read_closers(
+        ts: @|lex|::TokenStream,
+        i: u64,
+        closers: @[u16; 32],
+        remaining: u64,
+        value: u64
+    ) -> NaturalLiteral
+        requires remaining <= 32
+        terminates?
+    {
+        let end: u64 = match i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, i) == |lex|::TOK_COMMA {
+            true -> i + 1,
+            _ -> i
+        };
+        transition {
+            remaining == 0 -> NaturalLiteral { value: value, next_tok: i },
+            remaining > 0 && end < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end) == closers[remaining - 1] ->
+                read_closers(ts, end + 1, closers, remaining - 1, value),
+            _ -> NaturalLiteral { value: 0, next_tok: 0 }
+        }
+    }
+}
+
+machine read_record_natural_literal(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    template: u64,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    ty: u16
+) -> NaturalLiteral
+    terminates?
+{
+    let start: u64 = |lcor|::tok_abs_start(ts, i, base);
+    let len: u64 = |lcor|::tok_len(ts, i);
+    let is_nat: bool = ty == |fir|::TY_NAT && |lcor|::span_eq(src, start, len, "Nat");
+    let owner: u64 = match is_nat {
+        true -> |lcor|::lookup_data_decl(src, prog, start, len),
+        _ -> 0
+    };
+    let generic: bool = is_nat && (|mono|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_TYPE, start, len) != 0 || |mono|::find_non_lt_gparam(
+        src,
+        prog,
+        template,
+        |arena|::GPARAM_TRAIT_IMPL,
+        start,
+        len
+    ) != 0 || |mono|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_BOUNDARY, start, len) != 0);
+    let bundled: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[prog.decls[owner].file_id] == |arena|::PKG_OMEGA;
+    transition is_nat && !generic && (owner == 0 || bundled) {
+        true -> read_natural_literal(src, ts, i, base),
+        _ -> NaturalLiteral { value: 0, next_tok: 0 }
+    }
+}
+
 public machine lower_inline_record_lit(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -1102,9 +1237,18 @@ public machine lower_inline_record_lit_by_did(
                     wit_ty: 0
                 }
         };
+        let natural: NaturalLiteral = read_record_natural_literal(src, prog, mono.cur_subst.template_decl, ts, vi, base, fi.type_id);
         let raw_val: |lcor|::ExprResult = match {
             !fi.found -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 },
             fw_k == |arena|::SOME_FW_CALLABLE -> cal_res.er,
+            natural.next_tok > vi -> {
+                let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_NAT, 0, 0, natural.value, f_pos, ir);
+                |lcor|::ExprResult {
+                    val_id: value,
+                    type_id: |fir|::TY_NAT,
+                    next_tok: natural.next_tok
+                }
+            },
             is_array_view && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS ->
                 lower_array_view_field(src, prog, mono, ts, vi, did, fi.member_slot, base, ir),
             is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, vi, |fir|::TY_U8, false, base, ir),
