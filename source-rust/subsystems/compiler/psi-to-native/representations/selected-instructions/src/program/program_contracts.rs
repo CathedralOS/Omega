@@ -5,7 +5,7 @@
 //! contract chunk rather than reopening the prepared program. The metadata
 //! commitment is derived here once, never supplied by a caller.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use semantic_vocabulary::MachineId;
 use target::TargetProfile;
@@ -120,7 +120,9 @@ impl SelectedProgramContracts {
         self
     }
 
-    pub const fn proved_value_ranges(&self) -> &operation_evidence::value_ranges::ProvedValueRanges {
+    pub const fn proved_value_ranges(
+        &self,
+    ) -> &operation_evidence::value_ranges::ProvedValueRanges {
         &self.proved_value_ranges
     }
 
@@ -179,14 +181,19 @@ impl SelectedProgramContracts {
 
 impl Default for SelectedProgramContracts {
     fn default() -> Self {
-        Self::new(
-            Default::default(),
-            None,
-            Arc::from([]),
-            Default::default(),
-            None,
-        )
-        .expect("the empty ABI and publication rosters are ordered")
+        static EMPTY: OnceLock<SelectedProgramContracts> = OnceLock::new();
+        EMPTY
+            .get_or_init(|| {
+                Self::new(
+                    Default::default(),
+                    None,
+                    Arc::from([]),
+                    Default::default(),
+                    None,
+                )
+                .expect("the empty ABI and publication rosters are ordered")
+            })
+            .clone()
     }
 }
 

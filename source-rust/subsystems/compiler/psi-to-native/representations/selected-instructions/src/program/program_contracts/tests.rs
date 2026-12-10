@@ -206,3 +206,23 @@ fn a_nonempty_abi_roster_cannot_omit_the_prepared_execution_context() {
         "execution context entry has no current function ABI"
     );
 }
+
+#[test]
+fn default_contracts_share_empty_roster_and_match_new_identity() {
+    let first = SelectedProgramContracts::default();
+    let second = SelectedProgramContracts::default();
+    assert!(Arc::ptr_eq(first.function_abis(), second.function_abis()));
+    let constructed = SelectedProgramContracts::new(
+        Default::default(),
+        None,
+        Arc::from([]),
+        Default::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(first, constructed);
+    assert_eq!(first.identity_bytes(), constructed.identity_bytes());
+    let without_vectors = first.clone().with_opportunistic_vector_registers(false);
+    assert!(!without_vectors.allows_opportunistic_vector_registers());
+    assert_ne!(first.identity_bytes(), without_vectors.identity_bytes());
+}
