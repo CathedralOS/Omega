@@ -1921,37 +1921,41 @@ impl<'a> Printer<'a> {
     }
 
     fn scan_until_clause_start(&self, start: usize, end: usize) -> usize {
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut angle = 0usize;
-        for i in start..end {
-            let kind = self.tokens[i].kind;
-            if paren == 0 && bracket == 0 && angle == 0 {
-                if self.tokens[i].kind == TokenKind::Identifier
-                    && is_machine_clause_keyword(self.tokens[i].text)
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut generic_depth = 0usize;
+        for token_index in start..end {
+            let token_kind = self.tokens[token_index].kind;
+            if parenthesis_depth == 0 && bracket_depth == 0 && generic_depth == 0 {
+                if self.tokens[token_index].kind == TokenKind::Identifier
+                    && is_machine_clause_keyword(self.tokens[token_index].text)
                 {
-                    return i;
+                    return token_index;
                 }
-                if kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
-                    || kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
+                if token_kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
+                    || token_kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
                 {
-                    return i;
+                    return token_index;
                 }
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
-                    angle += 1
+                TokenKind::Punctuation(PunctuationKind::Less)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
-                    angle = angle.saturating_sub(1)
+                TokenKind::Punctuation(PunctuationKind::Greater)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth = generic_depth.saturating_sub(1)
                 }
                 _ => {}
             }
@@ -1963,86 +1967,101 @@ impl<'a> Printer<'a> {
         if start >= end {
             return;
         }
-        let mut cur = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
-        let mut angle = 0usize;
-        for i in (start + 1)..end {
-            let kind = self.tokens[i].kind;
-            if paren == 0 && bracket == 0 && brace == 0 && angle == 0 {
-                let starts_clause = (kind == TokenKind::Identifier
-                    && is_machine_clause_keyword(self.tokens[i].text)
-                    && !(self.tokens[i].text == "satisfies"
-                        && i > start
-                        && self.tokens[i - 1].kind == TokenKind::Identifier))
-                    || kind == TokenKind::Punctuation(PunctuationKind::Arrow);
+        let mut clause_start = start;
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        let mut generic_depth = 0usize;
+        for token_index in (start + 1)..end {
+            let token_kind = self.tokens[token_index].kind;
+            if parenthesis_depth == 0
+                && bracket_depth == 0
+                && brace_depth == 0
+                && generic_depth == 0
+            {
+                let starts_clause = (token_kind == TokenKind::Identifier
+                    && is_machine_clause_keyword(self.tokens[token_index].text)
+                    && !(self.tokens[token_index].text == "satisfies"
+                        && token_index > start
+                        && self.tokens[token_index - 1].kind == TokenKind::Identifier))
+                    || token_kind == TokenKind::Punctuation(PunctuationKind::Arrow);
                 if starts_clause {
                     // Don't split on `->` inside `terminates by x -> Nat::Descending`.
-                    let in_terminates = self.tokens[cur].text == "terminates"
-                        && kind == TokenKind::Punctuation(PunctuationKind::Arrow);
+                    let is_termination_order_arrow = self.tokens[clause_start].text == "terminates"
+                        && token_kind == TokenKind::Punctuation(PunctuationKind::Arrow);
                     // Don't split on `reaches` inside a machine-type parameter.
-                    if !in_terminates {
-                        self.scratch_clauses.push((cur, i));
-                        cur = i;
+                    if !is_termination_order_arrow {
+                        self.scratch_clauses.push((clause_start, token_index));
+                        clause_start = token_index;
                     }
                 }
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                    brace = brace.saturating_sub(1)
+                    brace_depth = brace_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
-                    angle += 1
+                TokenKind::Punctuation(PunctuationKind::Less)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
-                    angle = angle.saturating_sub(1)
+                TokenKind::Punctuation(PunctuationKind::Greater)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth = generic_depth.saturating_sub(1)
                 }
                 _ => {}
             }
         }
-        if cur < end {
-            self.scratch_clauses.push((cur, end));
+        if clause_start < end {
+            self.scratch_clauses.push((clause_start, end));
         }
     }
 
     fn find_decl_clause_start(&self, start: usize, end: usize) -> usize {
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut angle = 0usize;
-        for i in start..end {
-            let kind = self.tokens[i].kind;
-            if paren == 0
-                && bracket == 0
-                && angle == 0
-                && kind == TokenKind::Identifier
-                && matches!(self.tokens[i].text, "requires" | "ensures" | "access")
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut generic_depth = 0usize;
+        for token_index in start..end {
+            let token_kind = self.tokens[token_index].kind;
+            if parenthesis_depth == 0
+                && bracket_depth == 0
+                && generic_depth == 0
+                && token_kind == TokenKind::Identifier
+                && matches!(
+                    self.tokens[token_index].text,
+                    "requires" | "ensures" | "access"
+                )
             {
-                return i;
+                return token_index;
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
-                    angle += 1
+                TokenKind::Punctuation(PunctuationKind::Less)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
-                    angle = angle.saturating_sub(1)
+                TokenKind::Punctuation(PunctuationKind::Greater)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth = generic_depth.saturating_sub(1)
                 }
                 _ => {}
             }
@@ -2054,41 +2073,48 @@ impl<'a> Printer<'a> {
         if start >= end {
             return;
         }
-        let mut cur = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut angle = 0usize;
-        for i in (start + 1)..end {
-            let kind = self.tokens[i].kind;
-            if paren == 0
-                && bracket == 0
-                && angle == 0
-                && kind == TokenKind::Identifier
-                && matches!(self.tokens[i].text, "requires" | "ensures" | "access")
+        let mut clause_start = start;
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut generic_depth = 0usize;
+        for token_index in (start + 1)..end {
+            let token_kind = self.tokens[token_index].kind;
+            if parenthesis_depth == 0
+                && bracket_depth == 0
+                && generic_depth == 0
+                && token_kind == TokenKind::Identifier
+                && matches!(
+                    self.tokens[token_index].text,
+                    "requires" | "ensures" | "access"
+                )
             {
-                self.scratch_clauses.push((cur, i));
-                cur = i;
+                self.scratch_clauses.push((clause_start, token_index));
+                clause_start = token_index;
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
-                    angle += 1
+                TokenKind::Punctuation(PunctuationKind::Less)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
-                    angle = angle.saturating_sub(1)
+                TokenKind::Punctuation(PunctuationKind::Greater)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth = generic_depth.saturating_sub(1)
                 }
                 _ => {}
             }
         }
-        if cur < end {
-            self.scratch_clauses.push((cur, end));
+        if clause_start < end {
+            self.scratch_clauses.push((clause_start, end));
         }
     }
 
