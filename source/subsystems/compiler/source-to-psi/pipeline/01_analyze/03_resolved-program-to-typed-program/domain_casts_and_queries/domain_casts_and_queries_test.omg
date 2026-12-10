@@ -1,0 +1,235 @@
+use domain_cast_accounting.omg as dca;
+use typing_queries.omg as tq;
+
+public trait DomainCastsAndQueriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_cast_run_extraction_and_accounting()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Run extraction: chain expr 1 (first, op=0) -> expr 2 (non-first, op=1) -> expr 3 (non-first, op=2).
+    // Only expr 3 is outermost; expr 1 and expr 2 are inner.
+    let sites: [|dca|::CastSite; 3] = [
+        |dca|::CastSite {
+            expr_id: 1u32,
+            operand_id: 0u32,
+            is_first: true,
+            entry_kind: 0u8,
+            atom_id: 1u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 2u32,
+            operand_id: 1u32,
+            is_first: false,
+            entry_kind: 1u8,
+            atom_id: 2u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 3u32,
+            operand_id: 2u32,
+            is_first: false,
+            entry_kind: 2u8,
+            atom_id: 3u32,
+            is_policy: true
+        }
+    ];
+    mutable is_inner: [bool; 5] = [false, false, false, false, false];
+    let outer_count: u64 = |dca|::mark_inner_cast_entries(@sites[..], @mutable is_inner[..]);
+    require_true(outer_count == 1u64);
+    require_true(is_inner[1u64]);
+    require_true(is_inner[2u64]);
+    require_true(!is_inner[3u64]);
+
+    // 2. Valid simultaneous accounting: operand carries atoms {1, 2}; cast does `=1 -2 +3(policy)` -> result {1, 3}.
+    let carried: [bool; 5] = [false, true, true, false, false];
+    mutable seen: [bool; 5] = [false, false, false, false, false];
+    mutable result: [bool; 5] = [false, false, false, false, false];
+    let ok: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @sites[..], @mutable seen[..], @mutable result[..]);
+    require_true(ok.status == 0u8);
+    require_true(ok.result_count == 2u64);
+    require_true(result[1u64]);
+    require_true(!result[2u64]);
+    require_true(result[3u64]);
+
+    // 3. Unaccounted carried domain atom 2 fails with status 2.
+    let partial_entries: [|dca|::CastSite; 1] = [|dca|::CastSite { expr_id: 1u32, operand_id: 0u32, is_first: true, entry_kind: 0u8, atom_id: 1u32, is_policy: false }];
+    mutable seen2: [bool; 5] = [false, false, false, false, false];
+    mutable result2: [bool; 5] = [false, false, false, false, false];
+    let unaccounted: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @partial_entries[..], @mutable seen2[..], @mutable result2[..]);
+    require_true(unaccounted.status == 2u8);
+    require_true(unaccounted.offending_atom == 2u32);
+
+    // 4. Two arithmetic policies in the result set fails with status 5.
+    let dup_pol: [|dca|::CastSite; 4] = [
+        |dca|::CastSite {
+            expr_id: 1u32,
+            operand_id: 0u32,
+            is_first: true,
+            entry_kind: 0u8,
+            atom_id: 1u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 2u32,
+            operand_id: 1u32,
+            is_first: false,
+            entry_kind: 1u8,
+            atom_id: 2u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 3u32,
+            operand_id: 2u32,
+            is_first: false,
+            entry_kind: 2u8,
+            atom_id: 3u32,
+            is_policy: true
+        },
+        |dca|::CastSite {
+            expr_id: 4u32,
+            operand_id: 3u32,
+            is_first: false,
+            entry_kind: 2u8,
+            atom_id: 4u32,
+            is_policy: true
+        }
+    ];
+    mutable seen3: [bool; 5] = [false, false, false, false, false];
+    mutable result3: [bool; 5] = [false, false, false, false, false];
+    let pol_err: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @dup_pol[..], @mutable seen3[..], @mutable result3[..]);
+    require_true(pol_err.status == 5u8);
+    require_true(pol_err.offending_atom == 4u32);
+}
+
+public machine test_typing_queries_fixed_byte_literal_match_join_and_arithmetic()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Fixed byte-array literal landing validation.
+    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
+        is_string_literal: true,
+        dest_is_fixed_array: false,
+        elem_is_u8: false,
+        has_closed_width: false,
+        expected_width: 0u64,
+        actual_bytes: 5u64
+    }) == 0u8);
+    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
+        is_string_literal: true,
+        dest_is_fixed_array: true,
+        elem_is_u8: true,
+        has_closed_width: true,
+        expected_width: 4u64,
+        actual_bytes: 4u64
+    }) == 1u8);
+    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
+        is_string_literal: true,
+        dest_is_fixed_array: true,
+        elem_is_u8: true,
+        has_closed_width: true,
+        expected_width: 4u64,
+        actual_bytes: 3u64
+    }) == 4u8);
+
+    // 2. Match arm type join with anonymous numeric literal adoption.
+    let ok_arms: [|tq|::MatchArmType; 3] = [
+        |tq|::MatchArmType {
+            is_anonymous_numeric: true,
+            has_type: false,
+            type_id: 0u32,
+            is_numeric_builtin: false
+        },
+        |tq|::MatchArmType {
+            is_anonymous_numeric: false,
+            has_type: true,
+            type_id: 7u32,
+            is_numeric_builtin: true
+        },
+        |tq|::MatchArmType {
+            is_anonymous_numeric: false,
+            has_type: true,
+            type_id: 7u32,
+            is_numeric_builtin: true
+        }
+    ];
+    let joined: |tq|::TypeJoinResult = |tq|::join_match_arm_types(@ok_arms[..]);
+    require_true(joined.valid);
+    require_true(joined.type_id == 7u32);
+
+    let bad_anon_arms: [|tq|::MatchArmType; 2] = [
+        |tq|::MatchArmType {
+            is_anonymous_numeric: true,
+            has_type: false,
+            type_id: 0u32,
+            is_numeric_builtin: false
+        },
+        |tq|::MatchArmType {
+            is_anonymous_numeric: false,
+            has_type: true,
+            type_id: 9u32,
+            is_numeric_builtin: false
+        }
+    ];
+    require_true(!|tq|::join_match_arm_types(@bad_anon_arms[..]).valid);
+
+    // 3. Arithmetic binary typing: shift returns left type; bitwise/policy preserves type parameter; exact rejects it.
+    let left_u64: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: false,
+        has_type: true,
+        symbol_id: 1u32,
+        type_id: 10u32,
+        kind: 1u8
+    };
+    let right_u8: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: false,
+        has_type: true,
+        symbol_id: 2u32,
+        type_id: 11u32,
+        kind: 1u8
+    };
+    let shift_res: |tq|::TypeJoinResult = |tq|::resolve_arithmetic_binary_type(true, false, left_u64, right_u8);
+    require_true(shift_res.valid);
+    require_true(shift_res.type_id == 10u32);
+
+    let tp: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: false,
+        has_type: true,
+        symbol_id: 5u32,
+        type_id: 20u32,
+        kind: 2u8
+    };
+    let anon: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: true,
+        has_type: false,
+        symbol_id: 0u32,
+        type_id: 0u32,
+        kind: 0u8
+    };
+    require_true(!|tq|::resolve_arithmetic_binary_type(false, false, tp, anon).valid);
+    let bitwise_tp: |tq|::TypeJoinResult = |tq|::resolve_arithmetic_binary_type(false, true, tp, anon);
+    require_true(bitwise_tp.valid);
+    require_true(bitwise_tp.type_id == 20u32);
+}

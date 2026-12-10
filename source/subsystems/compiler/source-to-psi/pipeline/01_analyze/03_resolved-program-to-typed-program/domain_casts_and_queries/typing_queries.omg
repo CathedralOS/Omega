@@ -1,0 +1,148 @@
+// Stage 03 typing queries: fixed byte-array literal landing, match-arm type joining,
+// and arithmetic binary expression typing.
+// Mirrors: `03_symbol-resolved-trees-to-typed-trees/src/types/typing_queries/{literals,expression_types}.rs`
+// ByteLiteralLanding status:
+// 0 = NotApplicable, 1 = Landed, 2 = NonU8Element, 3 = UnknownWidth, 4 = LengthMismatch
+public data ByteLiteralQuery [copy] {
+    is_string_literal: bool;
+    dest_is_fixed_array: bool;
+    elem_is_u8: bool;
+    has_closed_width: bool;
+    expected_width: u64;
+    actual_bytes: u64;
+}
+
+public data MatchArmType [copy] {
+    is_anonymous_numeric: bool;
+    has_type: bool;
+    type_id: u32;
+    is_numeric_builtin: bool;
+}
+
+public data TypeJoinResult [copy] {
+    valid: bool;
+    type_id: u32;
+}
+
+// OperandKind codes: 0 = Other, 1 = BuiltinType, 2 = TypeParameter
+public data BinaryOperandInfo [copy] {
+    is_anonymous: bool;
+    has_type: bool;
+    symbol_id: u32;
+    type_id: u32;
+    kind: u8;
+}
+
+public machine validate_fixed_byte_literal(
+    q: ByteLiteralQuery
+) -> u8 {
+    match q.is_string_literal && q.dest_is_fixed_array {
+        false -> 0u8,
+        true ->
+            match q.elem_is_u8 {
+                false -> 2u8,
+                true ->
+                    match q.has_closed_width {
+                        false -> 3u8,
+                        true ->
+                            match q.actual_bytes == q.expected_width {
+                                true -> 1u8,
+                                false -> 4u8
+                            }
+                    }
+            }
+    }
+}
+
+public machine join_match_arm_types(
+    arms: @[MatchArmType]
+) -> TypeJoinResult
+    terminates?
+{
+    walk(arms, 0u64, false, 0u32, false, false)
+
+    machine walk(
+        arms: @[MatchArmType],
+        idx: u64,
+        has_joined: bool,
+        joined_type: u32,
+        joined_is_numeric: bool,
+        has_anonymous: bool
+    ) -> TypeJoinResult
+        terminates?
+    {
+        transition idx < arms.length {
+            false ->
+                match has_joined && (!has_anonymous || joined_is_numeric) {
+                    true -> TypeJoinResult { valid: true, type_id: joined_type },
+                    false -> TypeJoinResult { valid: false, type_id: 0u32 }
+                },
+            true -> {
+                let arm: MatchArmType = arms[idx];
+                match arm.is_anonymous_numeric {
+                    true -> walk(arms, idx + 1u64, has_joined, joined_type, joined_is_numeric, true),
+                    false ->
+                        match arm.has_type {
+                            false -> TypeJoinResult { valid: false, type_id: 0u32 },
+                            true ->
+                                match has_joined {
+                                    false -> walk(arms, idx + 1u64, true, arm.type_id, arm.is_numeric_builtin, has_anonymous),
+                                    true ->
+                                        match joined_type == arm.type_id {
+                                            true -> walk(arms, idx + 1u64, true, joined_type, joined_is_numeric, has_anonymous),
+                                            false -> TypeJoinResult { valid: false, type_id: 0u32 }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_arithmetic_binary_type(
+    is_shift: bool,
+    is_bitwise_or_non_exact_policy: bool,
+    left: BinaryOperandInfo,
+    right: BinaryOperandInfo
+) -> TypeJoinResult {
+    let invalid: TypeJoinResult = TypeJoinResult { valid: false, type_id: 0u32 };
+    match (!left.is_anonymous && !left.has_type) || (!right.is_anonymous && !right.has_type) {
+        true -> invalid,
+        false ->
+            match is_shift {
+                true -> {
+                    let left_ok: bool = !left.is_anonymous && (left.kind == 1u8 || left.kind == 2u8);
+                    let right_ok: bool = right.is_anonymous || right.kind == 1u8 || right.kind == 2u8;
+                    match left_ok && right_ok {
+                        true -> TypeJoinResult { valid: true, type_id: left.type_id },
+                        false -> invalid
+                    }
+                },
+                false -> {
+                    let left_valid: bool = left.is_anonymous || left.kind == 1u8 || (is_bitwise_or_non_exact_policy && left.kind == 2u8);
+                    let right_valid: bool = right.is_anonymous || right.kind == 1u8 || (is_bitwise_or_non_exact_policy && right.kind == 2u8);
+                    match !left_valid || !right_valid {
+                        true -> invalid,
+                        false ->
+                            match !left.is_anonymous && !right.is_anonymous {
+                                true ->
+                                    match left.symbol_id == right.symbol_id {
+                                        true -> TypeJoinResult { valid: true, type_id: left.type_id },
+                                        false -> invalid
+                                    },
+                                false ->
+                                    match !left.is_anonymous {
+                                        true -> TypeJoinResult { valid: true, type_id: left.type_id },
+                                        false ->
+                                            match !right.is_anonymous {
+                                                true -> TypeJoinResult { valid: true, type_id: right.type_id },
+                                                false -> invalid
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}

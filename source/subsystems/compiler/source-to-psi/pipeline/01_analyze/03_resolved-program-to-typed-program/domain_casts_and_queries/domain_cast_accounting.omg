@@ -1,0 +1,223 @@
+// Stage 03 domain-cast run extraction and simultaneous entry accounting.
+// Mirrors: `03_symbol-resolved-trees-to-typed-trees/src/types/domain_cast_accounting.rs`
+// CastEntryKind codes: 0 = Keep (`=`), 1 = Remove (`-`), 2 = Add (`+`)
+// Accounting status codes:
+// 0 = Ok, 1 = DuplicateEntry, 2 = UnaccountedCarriedDomain,
+// 3 = KeepOrRemoveNotCarried, 4 = AddAlreadyCarried, 5 = MultiplePolicies
+public data CastSite [copy] {
+    expr_id: u32;
+    operand_id: u32;
+    is_first: bool;
+    entry_kind: u8;
+    atom_id: u32;
+    is_policy: bool;
+}
+
+public data CastAccountResult [copy] {
+    status: u8;
+    result_count: u64;
+    offending_atom: u32;
+}
+
+public machine mark_inner_cast_entries(
+    sites: @[CastSite],
+    is_inner: @mutable [bool]
+) -> u64
+    terminates?
+{
+    walk(sites, is_inner, 0u64, 0u64)
+
+    machine walk(
+        sites: @[CastSite],
+        is_inner: @mutable [bool],
+        idx: u64,
+        outer_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition idx < sites.length {
+            false -> count_outer(sites, @is_inner[..], 0u64, 0u64),
+            true -> {
+                let s: CastSite = sites[idx];
+                match !s.is_first {
+                    true -> {
+                        let op_idx: u64 = s.operand_id as u64;
+                        match op_idx < is_inner.length {
+                            true -> {
+                                is_inner[op_idx] = true;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                walk(sites, is_inner, idx + 1u64, outer_count)
+            }
+        }
+    }
+
+    machine count_outer(
+        sites: @[CastSite],
+        is_inner: @[bool],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        terminates?
+    {
+        transition idx < sites.length {
+            false -> acc,
+            true -> {
+                let e_idx: u64 = sites[idx].expr_id as u64;
+                let inner_flag: bool = match e_idx < is_inner.length {
+                    true -> is_inner[e_idx],
+                    false -> false
+                };
+                let next_acc: u64 = match !inner_flag && acc < sites.length {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_outer(sites, is_inner, idx + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+public machine account_domain_cast_run(
+    carried_atoms: @[bool],
+    entries: @[CastSite],
+    seen_atoms: @mutable [bool],
+    result_atoms: @mutable [bool]
+) -> CastAccountResult
+    terminates?
+{
+    let step1: CastAccountResult = check_entries(carried_atoms, entries, seen_atoms, result_atoms, 0u64, 0u64, 0u64);
+    match step1.status != 0u8 {
+        true -> step1,
+        false -> check_all_carried_accounted(carried_atoms, @seen_atoms[..], 0u64, step1.result_count)
+    }
+
+    machine check_entries(
+        carried_atoms: @[bool],
+        entries: @[CastSite],
+        seen_atoms: @mutable [bool],
+        result_atoms: @mutable [bool],
+        idx: u64,
+        result_count: u64,
+        policy_count: u64
+    ) -> CastAccountResult
+        terminates?
+    {
+        transition idx < entries.length {
+            false -> CastAccountResult {
+                    status: 0u8,
+                    result_count: result_count,
+                    offending_atom: 0u32
+                },
+            true -> {
+                let e: CastSite = entries[idx];
+                let a_idx: u64 = e.atom_id as u64;
+                match a_idx < seen_atoms.length && a_idx < result_atoms.length {
+                    false -> CastAccountResult { status: 3u8, result_count: 0u64, offending_atom: e.atom_id },
+                    true ->
+                        match seen_atoms[a_idx] {
+                            true -> CastAccountResult { status: 1u8, result_count: 0u64, offending_atom: e.atom_id },
+                            false -> {
+                                seen_atoms[a_idx] = true;
+                                let is_carried: bool = match a_idx < carried_atoms.length {
+                                    true -> carried_atoms[a_idx],
+                                    false -> false
+                                };
+                                match e.entry_kind {
+                                    0u8 ->
+                                        match is_carried {
+                                            false -> CastAccountResult { status: 3u8, result_count: 0u64, offending_atom: e.atom_id },
+                                            true -> {
+                                                let next_pol: u64 = match e.is_policy && policy_count < entries.length {
+                                                    true -> policy_count + 1u64,
+                                                    false -> policy_count
+                                                };
+                                                match next_pol > 1u64 {
+                                                    true -> CastAccountResult { status: 5u8, result_count: 0u64, offending_atom: e.atom_id },
+                                                    false -> {
+                                                        result_atoms[a_idx] = true;
+                                                        let next_rc: u64 = match result_count < entries.length {
+                                                            true -> result_count + 1u64,
+                                                            false -> result_count
+                                                        };
+                                                        check_entries(carried_atoms, entries, seen_atoms, result_atoms, idx + 1u64, next_rc, next_pol)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    1u8 ->
+                                        match is_carried {
+                                            false -> CastAccountResult { status: 3u8, result_count: 0u64, offending_atom: e.atom_id },
+                                            true -> check_entries(carried_atoms, entries, seen_atoms, result_atoms, idx + 1u64, result_count, policy_count)
+                                        },
+                                    2u8 ->
+                                        match is_carried {
+                                            true -> CastAccountResult { status: 4u8, result_count: 0u64, offending_atom: e.atom_id },
+                                            false -> {
+                                                let next_pol: u64 = match e.is_policy && policy_count < entries.length {
+                                                    true -> policy_count + 1u64,
+                                                    false -> policy_count
+                                                };
+                                                match next_pol > 1u64 {
+                                                    true -> CastAccountResult { status: 5u8, result_count: 0u64, offending_atom: e.atom_id },
+                                                    false -> {
+                                                        result_atoms[a_idx] = true;
+                                                        let next_rc: u64 = match result_count < entries.length {
+                                                            true -> result_count + 1u64,
+                                                            false -> result_count
+                                                        };
+                                                        check_entries(carried_atoms, entries, seen_atoms, result_atoms, idx + 1u64, next_rc, next_pol)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    _ -> CastAccountResult { status: 3u8, result_count: 0u64, offending_atom: e.atom_id }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_all_carried_accounted(
+        carried_atoms: @[bool],
+        seen_atoms: @[bool],
+        idx: u64,
+        result_count: u64
+    ) -> CastAccountResult
+        terminates?
+    {
+        transition idx < carried_atoms.length {
+            false -> CastAccountResult {
+                    status: 0u8,
+                    result_count: result_count,
+                    offending_atom: 0u32
+                },
+            true -> {
+                let was_seen: bool = match idx < seen_atoms.length {
+                    true -> seen_atoms[idx],
+                    false -> false
+                };
+                match carried_atoms[idx] && !was_seen {
+                    true ->
+                        CastAccountResult {
+                            status: 2u8,
+                            result_count: 0u64,
+                            offending_atom: match idx <= 4294967295u64 {
+                                true -> idx as u32,
+                                false -> 0u32
+                            }
+                        },
+                    false -> check_all_carried_accounted(carried_atoms, seen_atoms, idx + 1u64, result_count)
+                }
+            }
+        }
+    }
+}

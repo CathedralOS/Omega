@@ -1,0 +1,8 @@
+use domain_casts_and_queries_test.omg as dcqtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "domain_casts_and_queries" };
+    _ = builder.tests.group::<|dcqtest|::DomainCastsAndQueriesTests::run>();
+}

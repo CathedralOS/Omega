@@ -63,20 +63,80 @@ impl DeclaredExpressionTypes {
             .into_iter()
             .flatten()
         {
-            let mut operands = Vec::with_capacity(form.operands().len());
-            for operand in form.operands() {
-                operands.push(
-                    if crate::source_state::closed_numeric::has_anonymous_numeric_results(
+            let form_operands = form.operands();
+            let mut stack_operands = [None; 3];
+            let mut heap_operands = Vec::new();
+            let operands_slice: &[Option<TypeReferenceHandle>] = if form_operands.len() <= 3 {
+                for (slot, operand) in stack_operands.iter_mut().zip(form_operands.iter()) {
+                    *slot = if crate::source_state::closed_numeric::has_anonymous_numeric_results(
                         program, *operand,
                     ) {
                         None
                     } else {
                         Some(self.get(program, owner, *operand)?)
-                    },
-                );
+                    };
+                }
+                &stack_operands[..form_operands.len()]
+            } else {
+                heap_operands.reserve(form_operands.len());
+                for operand in form_operands {
+                    heap_operands.push(
+                        if crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                            program, *operand,
+                        ) {
+                            None
+                        } else {
+                            Some(self.get(program, owner, *operand)?)
+                        },
+                    );
+                }
+                heap_operands.as_slice()
+            };
+            let Some(target) = crate::expressions::operator_calls::selection_for_operands(
+                program,
+                owner,
+                form,
+                operands_slice,
+                span,
+            )
+            .ok()
+            .flatten() else {
+                continue;
+            };
+            if !target.arguments.is_empty() {
+                return None;
+            }
+            return target.result_type.filter(|reference| {
+                program
+                    .type_reference_table
+                    .contains_type_reference(*reference)
+            });
+        }
+        None
+    }
+
+    /// Selects a non-generic binary operator's declared return type using
+    /// precomputed `[left, right]` operand types to avoid redundant lookups.
+    fn selected_binary_operator_result(
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        expression: ExpressionHandle,
+        operands: &[Option<TypeReferenceHandle>; 2],
+    ) -> Option<TypeReferenceHandle> {
+        let span = program.expression_table.source_span(expression);
+        for form in crate::expressions::operator_calls::forms(program, expression)
+            .into_iter()
+            .flatten()
+        {
+            if form.operands().len() != 2 {
+                continue;
             }
             let Some(target) = crate::expressions::operator_calls::selection_for_operands(
-                program, owner, form, &operands, span,
+                program,
+                owner,
+                form,
+                operands.as_slice(),
+                span,
             )
             .ok()
             .flatten() else {
@@ -384,30 +444,28 @@ impl DeclaredExpressionTypes {
             }
             // Use the selected operator's declared return type before any outer cast.
             ExpressionNode::Binary(binary) if binary.operator.is_arithmetic() => {
-                let mut operands = Vec::with_capacity(2);
-                for operand in [binary.left, binary.right] {
-                    operands.push(
-                        if crate::source_state::closed_numeric::has_anonymous_numeric_results(
-                            program, operand,
-                        ) {
-                            None
-                        } else {
-                            Some(self.get(program, owner, operand)?)
-                        },
-                    );
+                let mut operands = [None; 2];
+                for (slot, operand) in operands.iter_mut().zip([binary.left, binary.right]) {
+                    *slot = if crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                        program, operand,
+                    ) {
+                        None
+                    } else {
+                        Some(self.get(program, owner, operand)?)
+                    };
                 }
-                if let Some(result) = self.selected_operator_result(program, owner, expression) {
+                if let Some(result) =
+                    Self::selected_binary_operator_result(program, owner, expression, &operands)
+                {
                     return Some(result);
                 }
-                let [left, right] = operands.as_slice() else {
-                    unreachable!("binary operator has two operands")
-                };
+                let [left, right] = operands;
                 if let Some(result) = crate::source_state::operator::core_integer_result(
                     program,
                     binary.operator,
                     binary.policy,
-                    *left,
-                    *right,
+                    left,
+                    right,
                 ) {
                     return Some(result);
                 }
@@ -423,7 +481,7 @@ impl DeclaredExpressionTypes {
                                 )
                         )
                     };
-                    if let Some(left) = *left
+                    if let Some(left) = left
                         && is_bare_scalar_or_parameter(left)
                         && right.is_none_or(is_bare_scalar_or_parameter)
                     {
@@ -440,9 +498,9 @@ impl DeclaredExpressionTypes {
                             | BinaryOperator::BitwiseXor
                     );
                 let mut result = None;
-                for reference in operands.iter().flatten() {
+                for reference in operands.into_iter().flatten() {
                     let TypeReferenceNode::Named { symbol, .. } =
-                        program.type_reference_table.type_reference(*reference)
+                        program.type_reference_table.type_reference(reference)
                     else {
                         return None;
                     };
@@ -455,7 +513,7 @@ impl DeclaredExpressionTypes {
                     }
                     result = Some(*symbol);
                 }
-                result.and_then(|_| operands.into_iter().flatten().next())
+                result.and_then(|_| left.or(right))
             }
             _ => None,
         }
