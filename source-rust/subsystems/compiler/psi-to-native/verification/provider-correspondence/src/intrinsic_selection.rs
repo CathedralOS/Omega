@@ -3,7 +3,6 @@ use crate::CompilerIntrinsicPlanProvenance;
 use build_providers::plans::ServiceSchema;
 use diagnostics::Diagnostic;
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
-use std::collections::BTreeSet;
 pub struct SelectedIntrinsicRow<'a> {
     pub requirement_identity: &'a str,
     pub plan_index: usize,
@@ -16,7 +15,7 @@ pub struct SelectedIntrinsicRow<'a> {
 pub fn visit_selected_intrinsics<'a>(
     selected: &'a build_providers::selections::SelectedProviderPlanFacts,
     provenance: impl ExactSizeIterator<Item = CompilerIntrinsicPlanProvenance<'a>>,
-    demanded_boundaries: &BTreeSet<String>,
+    demanded_boundaries: &[String],
     module: &terminal_psi::TerminalModule,
     mut visit: impl FnMut(
         &str,
@@ -83,17 +82,21 @@ pub fn visit_selected_intrinsics<'a>(
     }
 
     let boundary_index = (demanded_boundaries.len() > 1 && boundaries.len() > 8).then(|| {
-        let mut index = std::collections::HashMap::with_capacity(boundaries.len());
-        for boundary in boundaries {
-            if let Some(name) = identities.text(boundary.identity) {
-                index
-                    .entry(name)
-                    .and_modify(
-                        |slot: &mut Option<&terminal_psi::BoundaryMachineDeclaration>| {
-                            *slot = None;
-                        },
-                    )
-                    .or_insert(Some(boundary));
+        let mut raw: Vec<(&str, &terminal_psi::BoundaryMachineDeclaration)> = boundaries
+            .iter()
+            .filter_map(|boundary| {
+                identities
+                    .text(boundary.identity)
+                    .map(|name| (name, boundary))
+            })
+            .collect();
+        raw.sort_unstable_by_key(|(name, _)| *name);
+        let mut index: Vec<(&str, Option<&terminal_psi::BoundaryMachineDeclaration>)> =
+            Vec::with_capacity(raw.len());
+        for (name, boundary) in raw {
+            match index.last_mut() {
+                Some((last_name, slot)) if *last_name == name => *slot = None,
+                _ => index.push((name, Some(boundary))),
             }
         }
         index
@@ -128,7 +131,10 @@ pub fn visit_selected_intrinsics<'a>(
             continue;
         };
         let unique_boundary = if let Some(index) = &boundary_index {
-            index.get(requirement.as_str()).copied().flatten()
+            index
+                .binary_search_by_key(&requirement.as_str(), |(name, _)| *name)
+                .ok()
+                .and_then(|pos| index[pos].1)
         } else {
             let mut matching_boundaries = boundaries.iter().filter(|boundary| {
                 identities.text(boundary.identity) == Some(requirement.as_str())

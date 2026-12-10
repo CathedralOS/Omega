@@ -175,3 +175,115 @@ public machine resolve_installation_reach(
         }
     }
 }
+
+public data OwnPlanEntry [copy] {
+    requirement_id: u32;
+    plan_id: u64;
+    row_position: u32;
+}
+
+public data PublisherEntry [copy] {
+    requirement_id: u32;
+    unique: bool;
+    row_position: u32;
+}
+
+machine own_key_less(
+    req_a: u32,
+    plan_a: u64,
+    req_b: u32,
+    plan_b: u64
+) -> bool {
+    match req_a < req_b {
+        true -> true,
+        false ->
+            match req_a > req_b {
+                true -> false,
+                false -> plan_a < plan_b
+            }
+    }
+}
+
+machine find_own_indexed_loop(
+    own: @[OwnPlanEntry],
+    req: u32,
+    plan: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u32
+    requires lo <= hi && hi <= own.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> |reach|::REACH_DEP_NONE,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> |reach|::REACH_DEP_NONE,
+                true -> {
+                    let e: OwnPlanEntry = own[mid];
+                    match e.requirement_id == req && e.plan_id == plan {
+                        true -> e.row_position,
+                        false ->
+                            match own_key_less(e.requirement_id, e.plan_id, req, plan) {
+                                true -> find_own_indexed_loop(own, req, plan, mid + 1u64, hi, rem - 1u64),
+                                false -> find_own_indexed_loop(own, req, plan, lo, mid, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_publisher_indexed_loop(
+    publishers: @[PublisherEntry],
+    req: u32,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u32
+    requires lo <= hi && hi <= publishers.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> |reach|::REACH_DEP_NONE,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> |reach|::REACH_DEP_NONE,
+                true -> {
+                    let p: PublisherEntry = publishers[mid];
+                    match p.requirement_id == req {
+                        true ->
+                            match p.unique {
+                                true -> p.row_position,
+                                false -> |reach|::REACH_DEP_NONE
+                            },
+                        false ->
+                            match p.requirement_id < req {
+                                true -> find_publisher_indexed_loop(publishers, req, mid + 1u64, hi, rem - 1u64),
+                                false -> find_publisher_indexed_loop(publishers, req, lo, mid, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `resolve_installation_reach` O(log N) binary-search lookup over sorted
+// `own` (`(requirement, plan) -> row`) and `publishers` (`requirement -> Option<row>`).
+public machine resolve_indexed_dep_target(
+    own: @[OwnPlanEntry],
+    publishers: @[PublisherEntry],
+    dep_req: u32,
+    owner_plan: u64
+) -> u32 {
+    let own_hit: u32 = find_own_indexed_loop(own, dep_req, owner_plan, 0u64, own.length, own.length);
+    match own_hit != |reach|::REACH_DEP_NONE {
+        true -> own_hit,
+        false -> find_publisher_indexed_loop(publishers, dep_req, 0u64, publishers.length, publishers.length)
+    }
+}

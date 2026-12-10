@@ -2,7 +2,6 @@ use build_providers::plans::ProviderPlan;
 use provider_correspondence::external_providers::{
     matches_external_selection, selected_sealed_native_provider,
 };
-use std::collections::BTreeSet;
 
 // A selected external realization needs its exact declaring owner only where
 // the module retains the requirement as a boundary or boundary application:
@@ -30,14 +29,16 @@ pub fn validate_external_provider_owners(
                     )
                 })
         })
-        .collect::<Result<BTreeSet<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     for demand in &module.interfaces.boundary_application_demands {
         let identity = demand.requirement().overload();
         if identity.is_empty() {
             return Err("retained boundary application has no callable identity".into());
         }
-        retained.insert(identity);
+        retained.push(identity);
     }
+    retained.sort_unstable();
+    retained.dedup();
     validate_retained_provider_owners(
         &module.interfaces.external_providers,
         &module.identities,
@@ -50,7 +51,7 @@ pub(crate) fn validate_retained_provider_owners(
     external_providers: &[terminal_psi::ExternalProviderConformance],
     identities: &terminal_psi::TerminalIdentityTable,
     facts: &build_providers::selections::SelectedProviderPlanFacts,
-    retained: &BTreeSet<&str>,
+    retained: &[&str],
 ) -> Result<(), String> {
     let requires_declaration =
         |plan: &ProviderPlan, row: &build_providers::plans::ProviderPlanRow| {

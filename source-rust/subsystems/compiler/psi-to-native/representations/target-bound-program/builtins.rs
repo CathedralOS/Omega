@@ -6,7 +6,6 @@ use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use provider_correspondence::external_providers::reconcile_numeric_meaning;
 use provider_correspondence::{CompilerIntrinsicPlanProvenance, selected_external_execution};
 use semantic_vocabulary::{BoundaryMachineId, IeeeFloatFormat};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +26,7 @@ impl SelectedCompilerBuiltin {
     pub fn select<'a>(
         selected: &'a Arc<SelectedProviderPlanFacts>,
         provenance: impl ExactSizeIterator<Item = CompilerIntrinsicPlanProvenance<'a>>,
-        demanded_boundaries: &BTreeSet<String>,
+        demanded_boundaries: &[String],
         artifact: terminal_codec::TerminalArtifactView<'_>,
         direct_leaves: &[direct_boundary_bindings::DirectBoundaryLeaf],
     ) -> Result<Vec<Self>, Vec<Diagnostic>> {

@@ -151,7 +151,7 @@ impl build_time_evaluation::scalars::TargetImportRealizations for TargetRealized
         let module = self.artifact.view().module();
         // Catalog admission matches selected rows by callable identity. An
         // import with no identity cannot match one and stays unrealized.
-        let demanded = imports
+        let mut demanded = imports
             .iter()
             .filter_map(|slot| {
                 let boundary = terminal_psi::find_boundary_machine(
@@ -164,7 +164,9 @@ impl build_time_evaluation::scalars::TargetImportRealizations for TargetRealized
                     .filter(|identity| !identity.is_empty())
                     .map(str::to_owned)
             })
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        demanded.sort_unstable();
+        demanded.dedup();
         // Constant evaluation holds no host or device review, so no row
         // carries a reviewed execution: numeric rows close their sealed
         // meaning through the catalog and any other demanded intrinsic is

@@ -5,7 +5,6 @@ use build_providers::plans::{
     EvaluatedBindingProducerClosureDigest, EvaluatedBindingReceipt, EvaluatedBindingUsage,
     EvaluatedForeignImport, ProviderBinding, ProviderIdentityTable, ProviderPlan, ProviderPlanRow,
 };
-use std::collections::BTreeSet;
 
 fn leaf_plan(binding: ProviderBinding, bytes: u64) -> ProviderPlan {
     let mut identities = ProviderIdentityTable::default();
@@ -56,7 +55,7 @@ fn import_binding() -> ProviderBinding {
 
 #[test]
 fn authored_same_stack_bytes_replace_the_unmeasured_reserve() {
-    let demanded = BTreeSet::from(["Leaves::output_string".to_owned()]);
+    let demanded = ["Leaves::output_string".to_owned()];
     let identities = terminal_psi::TerminalIdentityTable::from(vec![
         String::new(),
         "Leaves::output_string".to_owned(),
@@ -95,7 +94,7 @@ fn authored_same_stack_bytes_replace_the_unmeasured_reserve() {
 
 #[test]
 fn legacy_table_provider_bindings_are_refused() {
-    let demanded = BTreeSet::from(["Leaves::output_string".to_owned()]);
+    let demanded = ["Leaves::output_string".to_owned()];
     let identities = terminal_psi::TerminalIdentityTable::from(vec![
         String::new(),
         "Leaves::output_string".to_owned(),

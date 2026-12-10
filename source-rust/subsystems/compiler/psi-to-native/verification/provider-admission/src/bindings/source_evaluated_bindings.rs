@@ -25,7 +25,16 @@ use provider_stack_contribution::{
     admit_same_stack_contribution,
 };
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+
+fn demanded_contains(demanded: &[String], requirement: &str) -> bool {
+    if demanded.len() > 8 && demanded.is_sorted() {
+        demanded
+            .binary_search_by(|entry| entry.as_str().cmp(requirement))
+            .is_ok()
+    } else {
+        demanded.iter().any(|entry| entry == requirement)
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct SourceEvaluatedImportSettlement<'evidence> {
@@ -73,7 +82,7 @@ struct PreparedSystemCall<'plan> {
 
 pub fn prepare_source_evaluated_bindings<'input>(
     plans: &'input [ProviderPlan],
-    demanded: &BTreeSet<String>,
+    demanded: &[String],
     supplied: &[SourceEvaluatedImportSettlement<'input>],
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<PreparedSourceEvaluatedBindings<'input>, Vec<Diagnostic>> {
@@ -201,13 +210,13 @@ struct DemandedImport<'plan> {
 
 fn demanded_imports<'plan>(
     plans: &'plan [ProviderPlan],
-    demanded: &BTreeSet<String>,
+    demanded: &[String],
 ) -> Result<Vec<DemandedImport<'plan>>, Vec<Diagnostic>> {
     let mut imports = Vec::new();
     for plan in plans {
         for row in &plan.rows {
             let requirement = plan.identities.text(row.requirement_identity);
-            if !demanded.contains(requirement) {
+            if !demanded_contains(demanded, requirement) {
                 continue;
             }
             let locator = match &row.binding {
@@ -326,7 +335,7 @@ fn mint_source_evaluated_imports<'plan>(
 
 fn prepare_system_calls<'plan>(
     plans: &'plan [ProviderPlan],
-    demanded: &BTreeSet<String>,
+    demanded: &[String],
 ) -> Result<Vec<PreparedSystemCall<'plan>>, Vec<Diagnostic>> {
     let mut prepared = Vec::new();
     for plan in plans {
@@ -335,7 +344,7 @@ fn prepare_system_calls<'plan>(
                 continue;
             };
             let requirement = plan.identities.text(row.requirement_identity);
-            if !demanded.contains(requirement) {
+            if !demanded_contains(demanded, requirement) {
                 continue;
             }
             let count = plans

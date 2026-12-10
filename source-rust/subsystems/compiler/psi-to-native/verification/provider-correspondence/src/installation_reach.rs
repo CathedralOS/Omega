@@ -30,35 +30,54 @@ pub fn resolve_installation_reach(
     // Name every publisher before resolving: a not-yet-ready competing plan
     // cannot make a foreign requirement look unambiguous.
     let dependencies = {
-        let mut own = std::collections::HashMap::with_capacity(rows.len());
-        let mut publishers = std::collections::HashMap::with_capacity(rows.len());
-        for (position, row) in rows.iter().enumerate() {
-            own.entry((
-                row.requirement_identity.as_str(),
-                row.provider_plan_report_identity,
-            ))
-            .or_insert(position);
-            let publisher = publishers
-                .entry(row.requirement_identity.as_str())
-                .or_insert(Some((row.provider_plan_report_identity, position)));
-            if publisher.is_some_and(|(plan, _)| plan != row.provider_plan_report_identity) {
-                *publisher = None;
+        let mut own: Vec<((&str, u64), usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(position, row)| {
+                (
+                    (
+                        row.requirement_identity.as_str(),
+                        row.provider_plan_report_identity,
+                    ),
+                    position,
+                )
+            })
+            .collect();
+        // Stable sort + dedup keeps the first occurrence per `(requirement, plan)` matching `or_insert`.
+        own.sort_by_key(|(key, _)| *key);
+        own.dedup_by_key(|(key, _)| *key);
+
+        let mut publishers: Vec<(&str, Option<(u64, usize)>)> = Vec::with_capacity(own.len());
+        for &((requirement, plan), position) in &own {
+            match publishers.last_mut() {
+                Some((last_req, slot)) if *last_req == requirement => {
+                    if slot.is_some_and(|(existing_plan, _)| existing_plan != plan) {
+                        *slot = None;
+                    }
+                }
+                _ => publishers.push((requirement, Some((plan, position)))),
             }
         }
+
         rows.iter()
             .map(|row| {
                 row.dependencies
                     .iter()
                     .map(|dependency| {
-                        own.get(&(dependency.as_str(), row.provider_plan_report_identity))
-                            .copied()
-                            .or_else(|| {
-                                publishers
-                                    .get(dependency.as_str())
-                                    .copied()
-                                    .flatten()
-                                    .map(|(_, position)| position)
-                            })
+                        let dep = dependency.as_str();
+                        own.binary_search_by_key(
+                            &(dep, row.provider_plan_report_identity),
+                            |(key, _)| *key,
+                        )
+                        .ok()
+                        .map(|idx| own[idx].1)
+                        .or_else(|| {
+                            publishers
+                                .binary_search_by_key(&dep, |(req, _)| *req)
+                                .ok()
+                                .and_then(|idx| publishers[idx].1)
+                                .map(|(_, position)| position)
+                        })
                     })
                     .collect::<Vec<_>>()
             })

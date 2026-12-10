@@ -457,7 +457,7 @@ fn check_callback_publication(retain_body_source: bool) {
             .unwrap();
     let prepared = prepare_source_evaluated_bindings(
         fixture.selected.plans(),
-        &std::collections::BTreeSet::from([REGISTRAR.to_owned()]),
+        &[REGISTRAR.to_owned()],
         &[],
         fixture.selected.identities(),
     )

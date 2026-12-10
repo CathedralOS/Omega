@@ -28,13 +28,15 @@ pub struct PreparedRetainedNativeProviders<'input> {
 
 impl PreparedRetainedNativeProviders<'_> {
     pub fn program_settlements(&self) -> Vec<NativeProviderSettlement<'_>> {
+        let demands = self.execution.demands();
         self.bindings
             .settlements()
             .iter()
             .filter(|settlement| {
-                self.execution
-                    .demands()
-                    .contains(settlement.provider_execution.requirement_identity())
+                let requirement = settlement.provider_execution.requirement_identity();
+                demands
+                    .binary_search_by(|entry| entry.as_str().cmp(requirement))
+                    .is_ok()
             })
             .copied()
             .collect()

@@ -63,11 +63,16 @@ impl TryFrom<terminal_psi::CheckedBoundaryExecution> for DirectBindingSource {
 }
 
 impl DirectBoundaryLeaf {
-    pub fn matches_any_requirement(&self, requirements: &std::collections::BTreeSet<&str>) -> bool {
-        self.plan
-            .rows
-            .iter()
-            .any(|row| requirements.contains(self.plan.identities.text(row.requirement_identity)))
+    pub fn matches_any_requirement(&self, requirements: &[&str]) -> bool {
+        let sorted = requirements.len() > 8 && requirements.is_sorted();
+        self.plan.rows.iter().any(|row| {
+            let requirement = self.plan.identities.text(row.requirement_identity);
+            if sorted {
+                requirements.binary_search(&requirement).is_ok()
+            } else {
+                requirements.contains(&requirement)
+            }
+        })
     }
 
     /// Keep the closed callable tied to its original method and complete ABI
