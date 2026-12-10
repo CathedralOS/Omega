@@ -56,13 +56,19 @@ impl PackagePolicyBaseline {
         });
         self.slack_uses
             .retain(|slack| slack.class != PackageReviewDangerousAuthorityClass::ConsumerAudit);
-        let additions = self
-            .service_audits
-            .iter()
-            .cloned()
-            .map(|service| (service, PackageReviewDangerousAuthorityClass::ConsumerAudit))
-            .collect::<Vec<_>>();
-        self.apply_service_classes(&additions);
+        for service in &self.service_audits {
+            apply_service_class_rows(
+                &self.callables.callables,
+                &mut self.dangerous_capabilities,
+                &mut self.slack_uses,
+                service,
+                PackageReviewDangerousAuthorityClass::ConsumerAudit,
+            );
+        }
+        self.dangerous_capabilities.sort();
+        self.dangerous_capabilities.dedup();
+        self.slack_uses.sort();
+        self.slack_uses.dedup();
     }
 
     /// Derive findings and ceiling slack from the stored callable facts and exact classified identities.
@@ -74,41 +80,56 @@ impl PackagePolicyBaseline {
         )],
     ) {
         for (service, class) in classes {
-            let authority = PackageReviewDangerousAuthority {
-                class: *class,
-                service: service.clone(),
-            };
-            if self.dangerous_capabilities.contains(&authority)
-                || !self
-                    .callables
-                    .callables
-                    .iter()
-                    .any(|callable| validation::exposes(callable, service))
-            {
-                continue;
-            }
-            self.dangerous_capabilities.push(authority);
-            for callable in &self.callables.callables {
-                if callable
-                    .declared_service_reach()
-                    .is_some_and(|ceiling| ceiling.contains(service))
-                    && callable
-                        .checked_service_reach()
-                        .realized()
-                        .is_some_and(|realized| !realized.contains(service))
-                {
-                    self.slack_uses.push(PackageReviewDangerousAuthoritySlack {
-                        class: *class,
-                        callable: callable.identity().clone(),
-                        service: service.clone(),
-                    });
-                }
-            }
+            apply_service_class_rows(
+                &self.callables.callables,
+                &mut self.dangerous_capabilities,
+                &mut self.slack_uses,
+                service,
+                *class,
+            );
         }
         self.dangerous_capabilities.sort();
         self.dangerous_capabilities.dedup();
         self.slack_uses.sort();
         self.slack_uses.dedup();
+    }
+}
+
+fn apply_service_class_rows(
+    callables: &[crate::record::PackagePolicyCallable],
+    dangerous_capabilities: &mut Vec<PackageReviewDangerousAuthority>,
+    slack_uses: &mut Vec<PackageReviewDangerousAuthoritySlack>,
+    service: &PackageReviewServiceIdentity,
+    class: crate::record::PackageReviewDangerousAuthorityClass,
+) {
+    if dangerous_capabilities
+        .iter()
+        .any(|authority| authority.class == class && authority.service == *service)
+        || !callables
+            .iter()
+            .any(|callable| validation::exposes(callable, service))
+    {
+        return;
+    }
+    dangerous_capabilities.push(PackageReviewDangerousAuthority {
+        class,
+        service: service.clone(),
+    });
+    for callable in callables {
+        if callable
+            .declared_service_reach()
+            .is_some_and(|ceiling| ceiling.contains(service))
+            && callable
+                .checked_service_reach()
+                .realized()
+                .is_some_and(|realized| !realized.contains(service))
+        {
+            slack_uses.push(PackageReviewDangerousAuthoritySlack {
+                class,
+                callable: callable.identity().clone(),
+                service: service.clone(),
+            });
+        }
     }
 }
 
@@ -259,23 +280,32 @@ impl PackagePolicyNativeBinding {
         let [calling] = self.method.calling.as_slice() else {
             return Err("native inventory has no unique pinned calling application");
         };
-        let omitted_callbacks: Vec<usize> = calling
-            .callbacks
-            .binders
-            .iter()
-            .map(|binder| binder.static_parameter_ordinal as usize)
-            .collect();
         match application {
-            Some(application)
-                if !self.method.requirement.matches_closed_calling_application(
-                    application,
-                    &calling.abi,
-                    &omitted_callbacks,
-                )? =>
-            {
-                return Err(
-                    "native inventory application differs from its complete calling identity",
-                );
+            Some(application) => {
+                let matches = if calling.callbacks.binders.is_empty() {
+                    self.method.requirement.matches_closed_calling_application(
+                        application,
+                        &calling.abi,
+                        &[],
+                    )?
+                } else {
+                    let omitted_callbacks: Vec<usize> = calling
+                        .callbacks
+                        .binders
+                        .iter()
+                        .map(|binder| binder.static_parameter_ordinal as usize)
+                        .collect();
+                    self.method.requirement.matches_closed_calling_application(
+                        application,
+                        &calling.abi,
+                        &omitted_callbacks,
+                    )?
+                };
+                if !matches {
+                    return Err(
+                        "native inventory application differs from its complete calling identity",
+                    );
+                }
             }
             None if !calling.abi.operands.is_empty() => {
                 return Err("native inventory lost its closed calling application");

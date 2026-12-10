@@ -95,7 +95,7 @@ impl PackagePolicyBaseline {
         self.validate_external_associations()?;
         ordered(&self.dangerous_capabilities)?;
         ordered(&self.slack_uses)?;
-        self.validated_semantic_dependencies()?;
+        self.validated_semantic_dependencies_with_sorted_callables(true)?;
         ordered(&self.service_audits)?;
         ordered(&self.component_assumptions)?;
         for row in &self.component_assumptions {
@@ -129,7 +129,10 @@ impl PackagePolicyBaseline {
         for authority in &self.dangerous_capabilities {
             authority.service.validate_resolved()?;
             if authority.class == crate::record::PackageReviewDangerousAuthorityClass::ConsumerAudit
-                && !self.service_audits.contains(&authority.service)
+                && self
+                    .service_audits
+                    .binary_search(&authority.service)
+                    .is_err()
             {
                 return Err("consumer audit finding has no retained root policy registration");
             }
@@ -137,7 +140,7 @@ impl PackagePolicyBaseline {
                 .callables
                 .callables
                 .iter()
-                .any(|callable| exposes(callable, &authority.service))
+                .any(|callable| exposes_sorted(callable, &authority.service))
             {
                 return Err("dangerous capability has no retained callable exposure");
             }
@@ -145,26 +148,30 @@ impl PackagePolicyBaseline {
         for slack in &self.slack_uses {
             slack.service.validate_resolved()?;
             let callable = self
-                .callables
-                .callables
-                .iter()
-                .find(|callable| callable.identity == slack.callable)
+                .find_callable(&slack.callable)
                 .ok_or("package policy relation refers to an absent callable")?;
             if !callable
                 .declared_service_reach()
-                .is_some_and(|ceiling| ceiling.contains(&slack.service))
+                .is_some_and(|ceiling| ceiling.binary_search(&slack.service).is_ok())
                 || !callable
                     .checked_service_reach()
                     .realized()
-                    .is_some_and(|realized| !realized.contains(&slack.service))
+                    .is_some_and(|realized| realized.binary_search(&slack.service).is_err())
             {
                 return Err(
                     "internal compiler error: authority slack does not match the recorded limit and actual reach",
                 );
             }
-            if !self.dangerous_capabilities.iter().any(|authority| {
-                authority.class == slack.class && authority.service == slack.service
-            }) {
+            if self
+                .dangerous_capabilities
+                .binary_search_by(|authority| {
+                    authority
+                        .class
+                        .cmp(&slack.class)
+                        .then_with(|| authority.service.cmp(&slack.service))
+                })
+                .is_err()
+            {
                 return Err("authority slack has no matching dangerous capability");
             }
         }
@@ -205,6 +212,18 @@ impl PackagePolicyBaseline {
     pub(crate) fn validated_semantic_dependencies(
         &self,
     ) -> Result<&[crate::record::PackagePolicySemanticDependency], &'static str> {
+        let callables_sorted = self
+            .callables
+            .callables
+            .windows(2)
+            .all(|pair| pair[0].identity < pair[1].identity);
+        self.validated_semantic_dependencies_with_sorted_callables(callables_sorted)
+    }
+
+    fn validated_semantic_dependencies_with_sorted_callables(
+        &self,
+        callables_sorted: bool,
+    ) -> Result<&[crate::record::PackagePolicySemanticDependency], &'static str> {
         ordered(&self.semantic_dependencies)?;
         let mut previous_carried: Option<(
             &crate::record::PackageReviewNominalIdentity,
@@ -218,7 +237,7 @@ impl PackagePolicyBaseline {
                     consumer, exposure, ..
                 } => match consumer {
                     PackagePolicySemanticDependencyConsumer::Callable(identity) => {
-                        self.callable(identity)?;
+                        self.callable(identity, callables_sorted)?;
                     }
                     PackagePolicySemanticDependencyConsumer::PackageImplementation => {
                         if *exposure
@@ -257,13 +276,32 @@ impl PackagePolicyBaseline {
         Ok(&self.semantic_dependencies)
     }
 
-    fn callable(&self, identity: &PackageReviewNominalIdentity) -> Result<(), &'static str> {
-        if self
+    /// Binary search over `self.callables.callables`; requires canonical identity ordering.
+    pub(super) fn find_callable(
+        &self,
+        identity: &PackageReviewNominalIdentity,
+    ) -> Option<&PackagePolicyCallable> {
+        self.callables
             .callables
-            .callables
-            .iter()
-            .any(|callable| &callable.identity == identity)
-        {
+            .binary_search_by(|callable| callable.identity.cmp(identity))
+            .ok()
+            .map(|index| &self.callables.callables[index])
+    }
+
+    fn callable(
+        &self,
+        identity: &PackageReviewNominalIdentity,
+        callables_sorted: bool,
+    ) -> Result<(), &'static str> {
+        let present = if callables_sorted {
+            self.find_callable(identity).is_some()
+        } else {
+            self.callables
+                .callables
+                .iter()
+                .any(|callable| &callable.identity == identity)
+        };
+        if present {
             Ok(())
         } else {
             Err("package policy relation refers to an absent callable")
@@ -273,10 +311,7 @@ impl PackagePolicyBaseline {
     fn symbolic_demands(&self) -> Result<(), &'static str> {
         for demand in &self.boundary_applications.demands {
             let producer = self
-                .callables
-                .callables
-                .iter()
-                .find(|callable| callable.identity == demand.producer_callable)
+                .find_callable(&demand.producer_callable)
                 .ok_or("symbolic demand has no exact retained producer callable")?;
             if producer.role != PackagePolicyCallableRole::Public
                 || producer.supply != PackageReviewCallableSupply::CheckedBody
@@ -317,4 +352,33 @@ pub(super) fn exposes(
     callable
         .exposed_services()
         .any(|candidate| candidate == service)
+}
+
+/// Binary-search exposure check for a callable whose service-reach slices have
+/// already passed `PackagePolicyCallables::validate_canonical_structure`.
+fn exposes_sorted(
+    callable: &PackagePolicyCallable,
+    service: &PackageReviewServiceIdentity,
+) -> bool {
+    callable
+        .published_service_reach()
+        .is_some_and(|services| services.binary_search(service).is_ok())
+        || callable
+            .checked_service_reach()
+            .realized()
+            .is_some_and(|services| services.binary_search(service).is_ok())
+        || callable
+            .checked_service_reach()
+            .concrete()
+            .is_some_and(|services| services.binary_search(service).is_ok())
+        || callable
+            .unresolved_installation_reaches()
+            .iter()
+            .any(|row| row.upper_bound().binary_search(service).is_ok())
+        || callable
+            .declared_synchronous_invocations()
+            .into_iter()
+            .flatten()
+            .chain(callable.realized_synchronous_invocations())
+            .any(|entry| entry.service() == Some(service))
 }
