@@ -1,0 +1,122 @@
+// 1:1 port of structural/content_transformations/ancestry/ancestry.rs
+
+public data LineageStepSpec [copy] {
+    producer_op_bit: u64;
+    inputs_mask: u64;
+    outputs_mask: u64;
+    inputs_canonical: bool;
+    outputs_canonical: bool;
+}
+
+// Status:
+//   0 = Ok, 1 = BadRoots, 2 = BadStepOrMissingParent,
+//   3 = DuplicateLiveDescendant, 4 = FinalFrontierMismatch
+machine replay_lineage_steps_loop(
+    steps: @[LineageStepSpec],
+    len: u64,
+    idx: u64,
+    frontier: u64,
+    seen_producers: u64,
+    expected_final: u64
+) -> u64
+    requires len <= steps.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> {
+            transition (frontier == expected_final) {
+                true -> 0u64,
+                false -> 4u64
+            }
+        },
+        false -> {
+            let s: LineageStepSpec = steps[idx];
+            let dup_producer: bool = (seen_producers & s.producer_op_bit) != 0u64;
+            let all_inputs_live: bool = (frontier & s.inputs_mask) == s.inputs_mask;
+            let invalid_step: bool = s.inputs_mask == 0u64 || s.outputs_mask == 0u64 || !s.inputs_canonical || !s.outputs_canonical || dup_producer
+                || !all_inputs_live;
+            transition (invalid_step) {
+                true -> 2u64,
+                false -> {
+                    let remaining: u64 = frontier & (18446744073709551615u64 ^ s.inputs_mask);
+                    transition ((remaining & s.outputs_mask) != 0u64) {
+                        true -> 3u64,
+                        false ->
+                            replay_lineage_steps_loop(steps, len, idx + 1u64, remaining | s.outputs_mask, seen_producers | s.producer_op_bit, expected_final)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors ancestry::validate_frontier.
+public machine validate_lineage_frontier(
+    roots_mask: u64,
+    roots_canonical: bool,
+    steps: @[LineageStepSpec],
+    steps_len: u64,
+    expected_consumed_mask: u64
+) -> u64
+    requires steps_len <= steps.length
+{
+    transition (roots_mask == 0u64 || !roots_canonical) {
+        true -> 1u64,
+        false -> replay_lineage_steps_loop(steps, steps_len, 0u64, roots_mask, 0u64, expected_consumed_mask)
+    }
+}
+
+// Mirrors ancestry::validate_producers dominance + same-block ordinal check.
+public machine producer_precedes_consumer(
+    prod_block: u64,
+    prod_ord: u64,
+    cons_block: u64,
+    cons_ord: u64,
+    prod_dominates_cons: bool
+) -> bool {
+    transition (prod_block == cons_block) {
+        true -> {
+            prod_ord < cons_ord && prod_dominates_cons
+        },
+        false -> prod_dominates_cons
+    }
+}
+
+// Mirrors RunPartition Split(0) -> 1, Merge(1) -> 2, and direct 2-claim canonicalization.
+public machine run_partition_expected_inputs(
+    is_merge: bool
+) -> u64 {
+    transition (is_merge) {
+        true -> 2u64,
+        false -> 1u64
+    }
+}
+
+public data TwoClaimPair [copy] {
+    len: u64;
+    c0: u64;
+    c1: u64;
+}
+
+public machine canonicalize_two_claims(
+    a: u64,
+    b: u64
+) -> TwoClaimPair {
+    transition (a == b) {
+        true -> TwoClaimPair { len: 1u64, c0: a, c1: 0u64 },
+        false -> {
+            transition (a < b) {
+                true -> TwoClaimPair { len: 2u64, c0: a, c1: b },
+                false -> TwoClaimPair { len: 2u64, c0: b, c1: a }
+            }
+        }
+    }
+}
+
+public machine origin_budget_ok(
+    remaining_work: u64,
+    active_depth: u64
+) -> bool {
+    remaining_work > 0u64 && active_depth < 128u64
+}

@@ -110,7 +110,8 @@ pub(crate) fn roots(
             if actual.access != StructuralAccess::Owned {
                 return Err("content arrival changes the source's owned access");
             }
-            let mut path = actual.path.clone();
+            let mut path = Vec::with_capacity(actual.path.len() + entry.path.len());
+            path.extend_from_slice(&actual.path);
             path.extend_from_slice(&entry.path);
             let source = source_claim(
                 machine,

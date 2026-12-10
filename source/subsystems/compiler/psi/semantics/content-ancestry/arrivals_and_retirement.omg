@@ -1,0 +1,143 @@
+// 1:1 port of structural/content_transformations/ancestry/{arrivals,retirement}.rs
+// Zero-allocation slice equality check: full == prefix ++ suffix
+// (mirrors our Rust backport in retirement::{advance_owned_frontier, apply_nominal_disposals}).
+machine slice_eq_range_loop(
+    full: @[u64],
+    full_offset: u64,
+    part: @[u64],
+    part_len: u64,
+    idx: u64
+) -> bool
+    requires part_len <= part.length
+    requires full_offset <= full.length
+    requires part_len <= full.length - full_offset
+    requires idx <= part_len
+    terminates by part_len - idx
+{
+    transition (idx >= part_len) {
+        true -> true,
+        false -> {
+            transition (full[full_offset + idx] == part[idx]) {
+                true -> slice_eq_range_loop(full, full_offset, part, part_len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine path_matches_prefix_and_suffix(
+    full: @[u64],
+    full_len: u64,
+    prefix: @[u64],
+    prefix_len: u64,
+    suffix: @[u64],
+    suffix_len: u64
+) -> bool
+    requires full_len <= full.length
+    requires prefix_len <= prefix.length
+    requires suffix_len <= suffix.length
+{
+    transition (prefix_len > full_len || full_len - prefix_len != suffix_len) {
+        true -> false,
+        false -> {
+            slice_eq_range_loop(full, 0u64, prefix, prefix_len, 0u64) && slice_eq_range_loop(full, prefix_len, suffix, suffix_len, 0u64)
+        }
+    }
+}
+
+// Mirrors arrivals::roots across incoming predecessor edges:
+// skips self-loops (source_claim == dest_claim), requires at least one predecessor,
+// and requires every non-self predecessor to agree on the exact root mask.
+public data IncomingArrival [copy] {
+    source_claim: u64;
+    is_owned: bool;
+    roots_mask: u64;
+}
+
+public data ArrivalResult [copy] {
+    // 0 = Ok, 1 = AccessChanged, 2 = ConflictingRoots, 3 = NoPredecessor
+    status: u64;
+    has_roots: bool;
+    roots_mask: u64;
+}
+
+machine arrival_roots_loop(
+    edges: @[IncomingArrival],
+    len: u64,
+    idx: u64,
+    dest_claim: u64,
+    has_roots: bool,
+    acc_roots: u64
+) -> ArrivalResult
+    requires len <= edges.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> ArrivalResult { status: 0u64, has_roots: has_roots, roots_mask: acc_roots },
+        false -> {
+            let e: IncomingArrival = edges[idx];
+            transition (!e.is_owned) {
+                true -> ArrivalResult { status: 1u64, has_roots: false, roots_mask: 0u64 },
+                false -> {
+                    transition (e.source_claim == dest_claim) {
+                        true -> arrival_roots_loop(edges, len, idx + 1u64, dest_claim, has_roots, acc_roots),
+                        false -> {
+                            transition (has_roots && acc_roots != e.roots_mask) {
+                                true -> ArrivalResult { status: 2u64, has_roots: false, roots_mask: 0u64 },
+                                false -> arrival_roots_loop(edges, len, idx + 1u64, dest_claim, true, e.roots_mask)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_arrival_roots(
+    edges: @[IncomingArrival],
+    len: u64,
+    dest_claim: u64
+) -> ArrivalResult
+    requires len <= edges.length
+{
+    transition (len == 0u64) {
+        true -> ArrivalResult { status: 3u64, has_roots: false, roots_mask: 0u64 },
+        false -> arrival_roots_loop(edges, len, 0u64, dest_claim, false, 0u64)
+    }
+}
+
+// Mirrors retirement::{apply_nominal_disposals, entry_claim_is_retired} return check.
+// ActionKind: 0 = InvokeOwned, 1 = DiscardRootOrRetireHome, 2 = DiscardResidual
+public machine disposal_action_admitted(
+    action_kind: u64,
+    claim_place_matches: bool,
+    claim_path_overlaps: bool,
+    cleanup_retires_claim: bool
+) -> bool {
+    transition (action_kind) {
+        0u64 -> {
+            !claim_place_matches || cleanup_retires_claim
+        },
+        1u64 -> {
+            !claim_place_matches
+        },
+        _ -> {
+            !(claim_place_matches && claim_path_overlaps)
+        }
+    }
+}
+
+public machine normal_return_retires_frontier(
+    frontier_mask: u64,
+    returned_claims_mask: u64,
+    disposed_mask: u64
+) -> bool {
+    transition ((frontier_mask & returned_claims_mask) != 0u64) {
+        true -> false,
+        false -> {
+            (frontier_mask & (18446744073709551615u64 ^ disposed_mask)) == 0u64
+        }
+    }
+}
