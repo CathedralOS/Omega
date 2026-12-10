@@ -1,0 +1,821 @@
+// Region extent placement/replay with BLAKE3 + FNV-1a evidence digests,
+// symbol addressing, alignment helpers, and shared-library export validation.
+// Mirrors `region_extent.rs`, `symbols.rs`, `exports.rs`, and `align_to_u64`
+// in the self-host Omega subset with zero heap allocations.
+
+use {wire}/digest_encoder.omg as de;
+use {wire}/fnv1a.omg as fnv;
+use relocations.omg as rel;
+
+public const EXTENT_OK: u8 = 0u8;
+public const EXTENT_ERR_ZERO_WIDTH: u8 = 1u8;
+public const EXTENT_ERR_EXCEEDS_BYTES: u8 = 2u8;
+public const EXTENT_ERR_OVERLAP_OR_ORDER: u8 = 3u8;
+public const EXTENT_ERR_ADDRESS_OVERFLOW: u8 = 4u8;
+public const EXTENT_ERR_BYTE_COUNT_MISMATCH: u8 = 5u8;
+public const EXTENT_ERR_EXTENT_DIGEST_MISMATCH: u8 = 6u8;
+public const EXTENT_ERR_EXTENT_FP_MISMATCH: u8 = 7u8;
+public const EXTENT_ERR_REGION_ADDRESS_MISMATCH: u8 = 8u8;
+public const EXTENT_ERR_REGION_DIGEST_MISMATCH: u8 = 9u8;
+public const EXTENT_ERR_REGION_FP_MISMATCH: u8 = 10u8;
+public const EXTENT_ERR_GAP_PARTITION_MISMATCH: u8 = 11u8;
+public const EXTENT_ERR_INVENTORY_FP_MISMATCH: u8 = 12u8;
+public const EXTENT_ERR_INVENTORY_DIGEST_MISMATCH: u8 = 13u8;
+public const EXTENT_ERR_CAPACITY: u8 = 14u8;
+
+public const EXP_OK: u8 = 0u8;
+public const EXP_ERR_EMPTY_ROSTER: u8 = 1u8;
+public const EXP_ERR_BAD_ORDINAL: u8 = 2u8;
+public const EXP_ERR_DUP_ORDINAL: u8 = 3u8;
+public const EXP_ERR_EMPTY_NAME: u8 = 4u8;
+public const EXP_ERR_NUL_IN_NAME: u8 = 5u8;
+public const EXP_ERR_DUP_NAME: u8 = 6u8;
+public const EXP_ERR_INVALID_SYMBOL: u8 = 7u8;
+
+public const SYM_KIND_NONE: u8 = 0u8;
+public const SYM_KIND_FUNCTION: u8 = 1u8;
+public const SYM_KIND_OBJECT: u8 = 2u8;
+
+public const MAX_PLACED_REGIONS: u64 = 32u64;
+public const MAX_PLACED_GAPS: u64 = 33u64;
+
+public data FinalImageLayout [copy] {
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+}
+
+public data FinalImageSymbol [copy] {
+    valid: bool;
+    kind: u8;
+    section: u8;
+    offset: u64;
+    size: u64;
+}
+
+public data OptAddr [copy] {
+    some: bool;
+    address: u64;
+}
+
+public data SharedLibraryExport [copy] {
+    symbol_index: u64;
+    name_start: u64;
+    name_len: u64;
+    has_ordinal: bool;
+    ordinal: u16;
+}
+
+public data RegionSpec [copy] {
+    origin_tag: u8;
+    section_offset: u64;
+    byte_count: u64;
+    symbol_id: u32;
+}
+
+public data PlacedRegion [copy] {
+    origin_tag: u8;
+    section_offset: u64;
+    address: u64;
+    byte_count: u64;
+    symbol_id: u32;
+    byte_digest: [u8; 32];
+    byte_report_fingerprint: u64;
+}
+
+public data PlacedGap [copy] {
+    section_offset: u64;
+    address: u64;
+    byte_count: u64;
+    byte_digest: [u8; 32];
+    byte_report_fingerprint: u64;
+}
+
+public data PlacedExtentInventory {
+    base_address: u64;
+    byte_count: u64;
+    extent_digest: [u8; 32];
+    extent_fingerprint: u64;
+    region_count: u64;
+    regions: [PlacedRegion; 32];
+    gap_count: u64;
+    gaps: [PlacedGap; 33];
+    inventory_digest: [u8; 32];
+    inventory_fingerprint: u64;
+}
+
+public machine align_to_u64(
+    value: u64,
+    alignment: u64
+) -> u64 {
+    let a: u64 = match alignment == 0u64 {
+        true -> 1u64,
+        _ -> alignment
+    };
+    match value == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let rem: u64 = value % a;
+            match rem == 0u64 {
+                true -> value,
+                _ -> {
+                    let add: u64 = a - rem;
+                    match value <= 18446744073709551615u64 - add {
+                        true -> value + add,
+                        _ -> value
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine final_image_symbol_address(
+    sym: FinalImageSymbol,
+    layout: FinalImageLayout
+) -> OptAddr {
+    match !sym.valid {
+        true -> OptAddr { some: false, address: 0u64 },
+        _ -> {
+            let base: OptAddr = match sym.section {
+                1u8 -> OptAddr { some: true, address: layout.text_address },
+                2u8 -> OptAddr { some: true, address: layout.data_address },
+                3u8 -> OptAddr { some: true, address: layout.bss_address },
+                _ -> OptAddr { some: false, address: 0u64 }
+            };
+            match base.some && sym.offset <= 18446744073709551615u64 - base.address {
+                true -> OptAddr { some: true, address: base.address + sym.offset },
+                _ -> OptAddr { some: false, address: 0u64 }
+            }
+        }
+    }
+}
+
+machine slice_eq(
+    pool: @[u8],
+    s1: u64,
+    l1: u64,
+    s2: u64,
+    l2: u64
+) -> bool {
+    match l1 == l2 && s1 <= pool.length && l1 <= pool.length - s1 && s2 <= pool.length && l2 <= pool.length - s2 {
+        true -> cmp(@pool[s1..s1 + l1], @pool[s2..s2 + l2], 0u64),
+        _ -> false
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates by a.length - i
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine slice_contains_nul(
+    pool: @[u8],
+    start: u64,
+    len: u64
+) -> bool {
+    match start <= pool.length && len <= pool.length - start {
+        true -> scan(@pool[start..start + len], 0u64),
+        _ -> true
+    }
+
+    machine scan(
+        s: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            true ->
+                match s[i] == 0u8 {
+                    true -> true,
+                    _ -> scan(s, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine validate_shared_library_exports(
+    symbols: @[FinalImageSymbol],
+    text_len: u64,
+    data_len: u64,
+    name_pool: @[u8],
+    exports: @[SharedLibraryExport],
+    allow_ordinals: bool
+) -> u8 {
+    match exports.length == 0u64 {
+        true -> EXP_ERR_EMPTY_ROSTER,
+        _ -> check_all(symbols, text_len, data_len, name_pool, exports, allow_ordinals, 0u64)
+    }
+
+    machine has_dup_ordinal(
+        exports: @[SharedLibraryExport],
+        limit: u64,
+        i: u64,
+        ord: u16
+    ) -> bool
+        requires limit <= exports.length && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            true ->
+                match exports[i].has_ordinal && exports[i].ordinal == ord {
+                    true -> true,
+                    _ -> has_dup_ordinal(exports, limit, i + 1u64, ord)
+                },
+            _ -> false
+        }
+    }
+
+    machine has_dup_name(
+        name_pool: @[u8],
+        exports: @[SharedLibraryExport],
+        limit: u64,
+        i: u64,
+        ns: u64,
+        nl: u64
+    ) -> bool
+        requires limit <= exports.length && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            true ->
+                match slice_eq(name_pool, exports[i].name_start, exports[i].name_len, ns, nl) {
+                    true -> true,
+                    _ -> has_dup_name(name_pool, exports, limit, i + 1u64, ns, nl)
+                },
+            _ -> false
+        }
+    }
+
+    machine check_all(
+        symbols: @[FinalImageSymbol],
+        text_len: u64,
+        data_len: u64,
+        name_pool: @[u8],
+        exports: @[SharedLibraryExport],
+        allow_ordinals: bool,
+        pos: u64
+    ) -> u8
+        requires pos <= exports.length
+        terminates by exports.length - pos
+    {
+        transition pos < exports.length {
+            true -> {
+                let ex: SharedLibraryExport = exports[pos];
+                let ord_err: u8 = match ex.has_ordinal {
+                    true ->
+                        match !allow_ordinals || ex.ordinal == 0u16 {
+                            true -> EXP_ERR_BAD_ORDINAL,
+                            _ ->
+                                match has_dup_ordinal(exports, pos, 0u64, ex.ordinal) {
+                                    true -> EXP_ERR_DUP_ORDINAL,
+                                    _ -> EXP_OK
+                                }
+                        },
+                    _ -> EXP_OK
+                };
+                match ord_err != EXP_OK {
+                    true -> ord_err,
+                    _ -> {
+                        let name_err: u8 = match ex.name_len == 0u64 {
+                            true ->
+                                match allow_ordinals && ex.has_ordinal {
+                                    true -> EXP_OK,
+                                    _ -> EXP_ERR_EMPTY_NAME
+                                },
+                            _ ->
+                                match slice_contains_nul(name_pool, ex.name_start, ex.name_len) {
+                                    true -> EXP_ERR_NUL_IN_NAME,
+                                    _ ->
+                                        match has_dup_name(name_pool, exports, pos, 0u64, ex.name_start, ex.name_len) {
+                                            true -> EXP_ERR_DUP_NAME,
+                                            _ -> EXP_OK
+                                        }
+                                }
+                        };
+                        match name_err != EXP_OK {
+                            true -> name_err,
+                            _ ->
+                                match ex.symbol_index < symbols.length {
+                                    false -> EXP_ERR_INVALID_SYMBOL,
+                                    _ -> {
+                                        let sym: FinalImageSymbol = symbols[ex.symbol_index];
+                                        let sym_ok: bool = sym.valid && sym.size > 0u64 && ((sym.kind == SYM_KIND_FUNCTION && sym.section == |rel|::SEC_TEXT
+                                            && sym.offset <= text_len && sym.size <= text_len - sym.offset) || (sym.kind == SYM_KIND_OBJECT && sym.section == |rel|::SEC_DATA
+                                            && sym.offset <= data_len && sym.size <= data_len - sym.offset));
+                                        match sym_ok {
+                                            true -> check_all(symbols, text_len, data_len, name_pool, exports, allow_ordinals, pos + 1u64),
+                                            _ -> EXP_ERR_INVALID_SYMBOL
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> EXP_OK
+        }
+    }
+}
+
+machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine digest_domain_bytes(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain: @[u8],
+    bytes: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    |de|::dde_init(enc, domain);
+    |de|::dde_bytes(enc, bytes);
+    |de|::dde_finish(enc)
+}
+
+machine byte_fp(
+    bytes: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable h, bytes);
+    h.state
+}
+
+machine gap_eq(
+    a: @PlacedGap,
+    b: @PlacedGap
+) -> bool {
+    a.section_offset == b.section_offset && a.address == b.address && a.byte_count == b.byte_count && a.byte_report_fingerprint == b.byte_report_fingerprint
+        && digest32_eq(@a.byte_digest, @b.byte_digest)
+}
+
+machine compute_inventory_evidence(
+    enc: @mutable |de|::DomainDigestEncoder,
+    inv_domain: @[u8],
+    inv: @PlacedExtentInventory,
+    out_digest: @mutable [u8; 32]
+) -> u64
+    terminates?
+{
+    |de|::dde_init(enc, inv_domain);
+    |de|::dde_u64(enc, inv.base_address);
+    |de|::dde_u64(enc, inv.byte_count);
+    |de|::dde_raw(enc, @inv.extent_digest[..]);
+    |de|::dde_u64(enc, inv.region_count);
+    mutable fp: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u64(@mutable fp, inv.base_address);
+    |fnv|::fnv1a_u64(@mutable fp, inv.byte_count);
+    |fnv|::fnv1a_u64(@mutable fp, inv.extent_fingerprint);
+
+    let r_n: u64 = match inv.region_count <= MAX_PLACED_REGIONS {
+        true -> inv.region_count,
+        _ -> MAX_PLACED_REGIONS
+    };
+    feed_regions(enc, @mutable fp, inv, 0u64, r_n);
+    |de|::dde_u64(enc, inv.gap_count);
+    let g_n: u64 = match inv.gap_count <= MAX_PLACED_GAPS {
+        true -> inv.gap_count,
+        _ -> MAX_PLACED_GAPS
+    };
+    feed_gaps(enc, @mutable fp, inv, 0u64, g_n);
+    let d: [u8; 32] = |de|::dde_finish(enc);
+    copy_d32(out_digest, @d, 0u64);
+    fp.
+    state machine copy_d32(dst: @mutable [u8; 32], src: @[u8; 32], i: u64)
+        requires i <= 32u64 terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_d32(dst, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine feed_regions(
+        enc: @mutable |de|::DomainDigestEncoder,
+        fp: @mutable |fnv|::Fnv1a,
+        inv: @PlacedExtentInventory,
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_PLACED_REGIONS && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let r: @PlacedRegion = @inv.regions[i];
+                let rd: [u8; 32] = r.byte_digest;
+                |de|::dde_byte(enc, r.origin_tag);
+                |de|::dde_u64(enc, r.section_offset);
+                |de|::dde_u64(enc, r.address);
+                |de|::dde_u64(enc, r.byte_count);
+                |de|::dde_raw(enc, @rd[..]);
+                |de|::dde_u32(enc, r.symbol_id);
+                |fnv|::fnv1a_byte(fp, r.origin_tag);
+                |fnv|::fnv1a_u64(fp, r.section_offset);
+                |fnv|::fnv1a_u64(fp, r.address);
+                |fnv|::fnv1a_u64(fp, r.byte_count);
+                |fnv|::fnv1a_u64(fp, r.byte_report_fingerprint);
+                |fnv|::fnv1a_u32(fp, r.symbol_id);
+                feed_regions(enc, fp, inv, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine feed_gaps(
+        enc: @mutable |de|::DomainDigestEncoder,
+        fp: @mutable |fnv|::Fnv1a,
+        inv: @PlacedExtentInventory,
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_PLACED_GAPS && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let g: @PlacedGap = @inv.gaps[i];
+                let gd: [u8; 32] = g.byte_digest;
+                |de|::dde_u64(enc, g.section_offset);
+                |de|::dde_u64(enc, g.address);
+                |de|::dde_u64(enc, g.byte_count);
+                |de|::dde_raw(enc, @gd[..]);
+                |fnv|::fnv1a_u64(fp, g.section_offset);
+                |fnv|::fnv1a_u64(fp, g.address);
+                |fnv|::fnv1a_u64(fp, g.byte_count);
+                |fnv|::fnv1a_u64(fp, g.byte_report_fingerprint);
+                feed_gaps(enc, fp, inv, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine place_extent(
+    enc: @mutable |de|::DomainDigestEncoder,
+    extent_domain: @[u8],
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    inv_domain: @[u8],
+    base_address: u64,
+    bytes: @[u8],
+    regions: @[RegionSpec],
+    out: @mutable PlacedExtentInventory
+) -> u8
+    terminates?
+{
+    match regions.length > MAX_PLACED_REGIONS {
+        true -> EXTENT_ERR_CAPACITY,
+        _ -> {
+            out.base_address = base_address;
+            out.byte_count = bytes.length;
+            out.extent_digest = digest_domain_bytes(enc, extent_domain, bytes);
+            out.extent_fingerprint = byte_fp(bytes);
+            out.region_count = 0u64;
+            out.gap_count = 0u64;
+            let st: u8 = walk_place(enc, region_domain, gap_domain, base_address, bytes, regions, 0u64, 0u64, out);
+            match st != EXTENT_OK {
+                true -> st,
+                _ -> {
+                    mutable inv_dig: [u8; 32];
+                    let inv_fp: u64 = compute_inventory_evidence(enc, inv_domain, out, @mutable inv_dig);
+                    out.inventory_digest = inv_dig;
+                    out.inventory_fingerprint = inv_fp;
+                    EXTENT_OK
+                }
+            }
+        }
+    }
+
+    machine push_gap(
+        enc: @mutable |de|::DomainDigestEncoder,
+        gap_domain: @[u8],
+        base_address: u64,
+        bytes: @[u8],
+        offset: u64,
+        len: u64,
+        out: @mutable PlacedExtentInventory
+    ) -> u8
+        requires offset <= bytes.length && len <= bytes.length - offset
+        terminates?
+    {
+        match out.gap_count >= MAX_PLACED_GAPS {
+            true -> EXTENT_ERR_CAPACITY,
+            _ ->
+                match offset > 18446744073709551615u64 - base_address {
+                    true -> EXTENT_ERR_ADDRESS_OVERFLOW,
+                    _ -> {
+                        let gs: @[u8] = @bytes[offset..offset + len];
+                        let gi: u64 = out.gap_count;
+                        out.gaps[gi] = PlacedGap {
+                            section_offset: offset,
+                            address: base_address + offset,
+                            byte_count: len,
+                            byte_digest: digest_domain_bytes(enc, gap_domain, gs),
+                            byte_report_fingerprint: byte_fp(gs)
+                        };
+                        out.gap_count = gi + 1u64;
+                        EXTENT_OK
+                    }
+                }
+        }
+    }
+
+    machine walk_place(
+        enc: @mutable |de|::DomainDigestEncoder,
+        region_domain: @[u8],
+        gap_domain: @[u8],
+        base_address: u64,
+        bytes: @[u8],
+        regions: @[RegionSpec],
+        i: u64,
+        cursor: u64,
+        out: @mutable PlacedExtentInventory
+    ) -> u8
+        requires regions.length <= MAX_PLACED_REGIONS && i <= regions.length && cursor <= bytes.length
+        terminates?
+    {
+        transition i < regions.length {
+            true -> {
+                let spec: RegionSpec = regions[i];
+                match spec.byte_count == 0u64 {
+                    true -> EXTENT_ERR_ZERO_WIDTH,
+                    _ ->
+                        match spec.section_offset > bytes.length || spec.byte_count > bytes.length - spec.section_offset {
+                            true -> EXTENT_ERR_EXCEEDS_BYTES,
+                            _ ->
+                                match spec.section_offset < cursor {
+                                    true -> EXTENT_ERR_OVERLAP_OR_ORDER,
+                                    _ -> {
+                                        let gap_st: u8 = match spec.section_offset > cursor {
+                                            true -> push_gap(enc, gap_domain, base_address, bytes, cursor, spec.section_offset - cursor, out),
+                                            _ -> EXTENT_OK
+                                        };
+                                        match gap_st != EXTENT_OK {
+                                            true -> gap_st,
+                                            _ ->
+                                                match spec.section_offset > 18446744073709551615u64 - base_address {
+                                                    true -> EXTENT_ERR_ADDRESS_OVERFLOW,
+                                                    _ ->
+                                                        match out.region_count < MAX_PLACED_REGIONS {
+                                                            false -> EXTENT_ERR_CAPACITY,
+                                                            _ -> {
+                                                                let end: u64 = spec.section_offset + spec.byte_count;
+                                                                let rs: @[u8] = @bytes[spec.section_offset..end];
+                                                                let ri: u64 = out.region_count;
+                                                                out.regions[ri] = PlacedRegion {
+                                                                    origin_tag: spec.origin_tag,
+                                                                    section_offset: spec.section_offset,
+                                                                    address: base_address + spec.section_offset,
+                                                                    byte_count: spec.byte_count,
+                                                                    symbol_id: spec.symbol_id,
+                                                                    byte_digest: digest_domain_bytes(enc, region_domain, rs),
+                                                                    byte_report_fingerprint: byte_fp(rs)
+                                                                };
+                                                                out.region_count = ri + 1u64;
+                                                                walk_place(enc, region_domain, gap_domain, base_address, bytes, regions, i + 1u64, end, out)
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            },
+            _ ->
+                match cursor < bytes.length {
+                    true -> push_gap(enc, gap_domain, base_address, bytes, cursor, bytes.length - cursor, out),
+                    _ -> EXTENT_OK
+                }
+        }
+    }
+}
+
+// Replays a placed inventory against final bytes with zero gap-buffer allocation
+// and exact region-before-gap diagnostic precedence.
+public machine replay_extent(
+    enc: @mutable |de|::DomainDigestEncoder,
+    extent_domain: @[u8],
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    inv_domain: @[u8],
+    inv: @PlacedExtentInventory,
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
+    match inv.byte_count != bytes.length {
+        true -> EXTENT_ERR_BYTE_COUNT_MISMATCH,
+        _ -> {
+            let ext_d: [u8; 32] = digest_domain_bytes(enc, extent_domain, bytes);
+            match !digest32_eq(@inv.extent_digest, @ext_d) {
+                true -> EXTENT_ERR_EXTENT_DIGEST_MISMATCH,
+                _ ->
+                    match inv.extent_fingerprint != byte_fp(bytes) {
+                        true -> EXTENT_ERR_EXTENT_FP_MISMATCH,
+                        _ ->
+                            match inv.region_count <= MAX_PLACED_REGIONS && inv.gap_count <= MAX_PLACED_GAPS {
+                                false -> EXTENT_ERR_CAPACITY,
+                                _ -> {
+                                    let st: u8 = walk_replay(enc, region_domain, gap_domain, inv, bytes, 0u64, 0u64, 0u64, true);
+                                    match st != EXTENT_OK {
+                                        true -> st,
+                                        _ -> {
+                                            mutable inv_dig: [u8; 32];
+                                            let inv_fp: u64 = compute_inventory_evidence(enc, inv_domain, inv, @mutable inv_dig);
+                                            match inv.inventory_fingerprint != inv_fp {
+                                                true -> EXTENT_ERR_INVENTORY_FP_MISMATCH,
+                                                _ ->
+                                                    match !digest32_eq(@inv.inventory_digest, @inv_dig) {
+                                                        true -> EXTENT_ERR_INVENTORY_DIGEST_MISMATCH,
+                                                        _ -> EXTENT_OK
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine check_gap(
+        enc: @mutable |de|::DomainDigestEncoder,
+        gap_domain: @[u8],
+        inv: @PlacedExtentInventory,
+        bytes: @[u8],
+        offset: u64,
+        len: u64,
+        gap_idx: u64
+    ) -> u8
+        requires offset <= bytes.length && len <= bytes.length - offset && inv.gap_count <= MAX_PLACED_GAPS
+        terminates?
+    {
+        match offset > 18446744073709551615u64 - inv.base_address {
+            true -> EXTENT_ERR_ADDRESS_OVERFLOW,
+            _ ->
+                match gap_idx < inv.gap_count {
+                    false -> EXTENT_ERR_GAP_PARTITION_MISMATCH,
+                    _ -> {
+                        let gs: @[u8] = @bytes[offset..offset + len];
+                        let expected: PlacedGap = PlacedGap {
+                            section_offset: offset,
+                            address: inv.base_address + offset,
+                            byte_count: len,
+                            byte_digest: digest_domain_bytes(enc, gap_domain, gs),
+                            byte_report_fingerprint: byte_fp(gs)
+                        };
+                        match gap_eq(@inv.gaps[gap_idx], @expected) {
+                            true -> EXTENT_OK,
+                            _ -> EXTENT_ERR_GAP_PARTITION_MISMATCH
+                        }
+                    }
+                }
+        }
+    }
+
+    machine walk_replay(
+        enc: @mutable |de|::DomainDigestEncoder,
+        region_domain: @[u8],
+        gap_domain: @[u8],
+        inv: @PlacedExtentInventory,
+        bytes: @[u8],
+        i: u64,
+        cursor: u64,
+        gap_idx: u64,
+        gaps_ok: bool
+    ) -> u8
+        requires inv.region_count <= MAX_PLACED_REGIONS && inv.gap_count <= MAX_PLACED_GAPS && i <= inv.region_count && gap_idx <= i && cursor <= bytes.length
+        terminates?
+    {
+        transition i < inv.region_count {
+            true -> {
+                let r: @PlacedRegion = @inv.regions[i];
+                match r.byte_count == 0u64 {
+                    true -> EXTENT_ERR_ZERO_WIDTH,
+                    _ ->
+                        match r.section_offset > bytes.length || r.byte_count > bytes.length - r.section_offset {
+                            true -> EXTENT_ERR_EXCEEDS_BYTES,
+                            _ ->
+                                match r.section_offset < cursor {
+                                    true -> EXTENT_ERR_OVERLAP_OR_ORDER,
+                                    _ -> {
+                                        let next_gap_idx: u64 = match r.section_offset > cursor {
+                                            true -> gap_idx + 1u64,
+                                            _ -> gap_idx
+                                        };
+                                        let gap_res: u8 = match r.section_offset > cursor && gaps_ok {
+                                            true -> check_gap(enc, gap_domain, inv, bytes, cursor, r.section_offset - cursor, gap_idx),
+                                            _ -> EXTENT_OK
+                                        };
+                                        match gap_res == EXTENT_ERR_ADDRESS_OVERFLOW {
+                                            true -> EXTENT_ERR_ADDRESS_OVERFLOW,
+                                            _ -> {
+                                                let next_gaps_ok: bool = gaps_ok && gap_res == EXTENT_OK;
+                                                match r.section_offset > 18446744073709551615u64 - inv.base_address {
+                                                    true -> EXTENT_ERR_ADDRESS_OVERFLOW,
+                                                    _ ->
+                                                        match r.address != inv.base_address + r.section_offset {
+                                                            true -> EXTENT_ERR_REGION_ADDRESS_MISMATCH,
+                                                            _ -> {
+                                                                let end: u64 = r.section_offset + r.byte_count;
+                                                                let rs: @[u8] = @bytes[r.section_offset..end];
+                                                                let rd: [u8; 32] = digest_domain_bytes(enc, region_domain, rs);
+                                                                match !digest32_eq(@r.byte_digest, @rd) {
+                                                                    true -> EXTENT_ERR_REGION_DIGEST_MISMATCH,
+                                                                    _ ->
+                                                                        match r.byte_report_fingerprint != byte_fp(rs) {
+                                                                            true -> EXTENT_ERR_REGION_FP_MISMATCH,
+                                                                            _ ->
+                                                                                walk_replay(
+                                                                                    enc,
+                                                                                    region_domain,
+                                                                                    gap_domain,
+                                                                                    inv,
+                                                                                    bytes,
+                                                                                    i + 1u64,
+                                                                                    end,
+                                                                                    next_gap_idx,
+                                                                                    next_gaps_ok
+                                                                                )
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            },
+            _ -> {
+                let tail_idx: u64 = match cursor < bytes.length {
+                    true -> gap_idx + 1u64,
+                    _ -> gap_idx
+                };
+                let tail_res: u8 = match cursor < bytes.length && gaps_ok {
+                    true -> check_gap(enc, gap_domain, inv, bytes, cursor, bytes.length - cursor, gap_idx),
+                    _ -> EXTENT_OK
+                };
+                match tail_res == EXTENT_ERR_ADDRESS_OVERFLOW {
+                    true -> EXTENT_ERR_ADDRESS_OVERFLOW,
+                    _ ->
+                        match gaps_ok && tail_res == EXTENT_OK && tail_idx == inv.gap_count {
+                            true -> EXTENT_OK,
+                            _ -> EXTENT_ERR_GAP_PARTITION_MISMATCH
+                        }
+                }
+            }
+        }
+    }
+}

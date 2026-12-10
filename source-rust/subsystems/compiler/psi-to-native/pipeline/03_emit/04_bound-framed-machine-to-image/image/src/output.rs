@@ -150,7 +150,9 @@ impl From<&'static [u8]> for ImageBytes {
 impl PartialEq for ImageBytes {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.as_slice() == other.as_slice()
+        let left = self.as_slice();
+        let right = other.as_slice();
+        (left.len() == right.len() && left.as_ptr() == right.as_ptr()) || left == right
     }
 }
 

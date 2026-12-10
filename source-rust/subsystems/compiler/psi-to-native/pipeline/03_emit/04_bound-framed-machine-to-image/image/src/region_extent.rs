@@ -187,7 +187,14 @@ impl ExtentKind {
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
 
-        let mut expected_gaps = Vec::new();
+        let gap_mismatch = || {
+            Diagnostic::error(format!(
+                "final {name} inventory gap partition does not match final {noun} regions"
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        };
+        let mut gap_index = 0usize;
+        let mut gaps_ok = true;
         let mut cursor = 0usize;
         for row in regions {
             let region = |claim: &str| {
@@ -208,7 +215,12 @@ impl ExtentKind {
                 return Err(region("is out of order or overlaps a preceding region"));
             }
             if start > cursor {
-                expected_gaps.push(self.gap(base_address, bytes, cursor, start - cursor)?);
+                let expected: PlacedGap<G> =
+                    self.gap(base_address, bytes, cursor, start - cursor)?;
+                if gaps_ok && gaps.get(gap_index) != Some(&expected) {
+                    gaps_ok = false;
+                }
+                gap_index += 1;
             }
             let expected_address = base_address.checked_add(start as u64).ok_or_else(|| {
                 Diagnostic::error(format!("placed {name} region address overflows"))
@@ -233,13 +245,15 @@ impl ExtentKind {
             cursor = end;
         }
         if cursor < bytes.len() {
-            expected_gaps.push(self.gap(base_address, bytes, cursor, bytes.len() - cursor)?);
+            let expected: PlacedGap<G> =
+                self.gap(base_address, bytes, cursor, bytes.len() - cursor)?;
+            if gaps_ok && gaps.get(gap_index) != Some(&expected) {
+                gaps_ok = false;
+            }
+            gap_index += 1;
         }
-        if gaps != expected_gaps.as_slice() {
-            return Err(Diagnostic::error(format!(
-                "final {name} inventory gap partition does not match final {noun} regions"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        if !gaps_ok || gap_index != gaps.len() {
+            return Err(gap_mismatch());
         }
 
         let fingerprint = inventory_report_fingerprint(

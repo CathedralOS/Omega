@@ -1,0 +1,297 @@
+use {wire}/digest_encoder.omg as de;
+use {backend_target}/target_profile.omg as tp;
+use relocations.omg as rel;
+use region_extent.omg as re;
+
+public data ImageTestBufs {
+    enc: |de|::DomainDigestEncoder;
+    inv: |re|::PlacedExtentInventory;
+    text_a: [u8; 64];
+    text_b: [u8; 64];
+    data_a: [u8; 32];
+    data_b: [u8; 32];
+}
+
+public data ImageTestFn = machine(bufs: @mutable ImageTestBufs) crashes? Trap terminates?;
+
+public machine with_image_bufs<const Test: ImageTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ImageTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait ImageTests {
+    machine run(
+        bufs: @mutable ImageTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero_buf(
+    buf: @mutable [u8],
+    i: u64
+)
+    requires i <= buf.length
+    terminates by buf.length - i
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = 0u8;
+            zero_buf(buf, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine test_relocations_patch_and_target_validation(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+    terminates?
+{
+    zero_buf(@mutable bufs.text_a[..], 0u64);
+    require_ok(|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_ABSOLUTE64, |tp|::ARCH_X86_64));
+    require_ok(|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_X86_64_RELATIVE32, |tp|::ARCH_X86_64));
+    require_ok(!|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_X86_64_RELATIVE32, |tp|::ARCH_AARCH64));
+    require_ok(|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_AARCH64_BRANCH26, |tp|::ARCH_AARCH64));
+
+    // x86-64 Relative32 forward and backward patching + validation round-trip.
+    require_ok(|rel|::patch_x86_64_relative32(@mutable bufs.text_a[..], 1u64, 4096u64, 8192u64) == |rel|::REL_OK);
+    require_ok(|rel|::validate_relative_relocation_target(|rel|::REL_KIND_X86_64_RELATIVE32, @bufs.text_a[..], 1u64, 4096u64, 8192u64) == |rel|::REL_OK);
+    require_ok(|rel|::validate_relative_relocation_target(|rel|::REL_KIND_X86_64_RELATIVE32, @bufs.text_a[..], 1u64, 4096u64, 8196u64) == |rel|::REL_ERR_TARGET_MISMATCH);
+
+    require_ok(|rel|::patch_x86_64_relative32(@mutable bufs.text_a[..], 8u64, 8192u64, 4096u64) == |rel|::REL_OK);
+    require_ok(|rel|::validate_relative_relocation_target(|rel|::REL_KIND_X86_64_RELATIVE32, @bufs.text_a[..], 8u64, 8192u64, 4096u64) == |rel|::REL_OK);
+
+    // Out-of-range x86-64 Relative32 (> 2 GiB) is rejected.
+    require_ok(|rel|::patch_x86_64_relative32(@mutable bufs.text_a[..], 16u64, 4096u64, 4294967296u64) == |rel|::REL_ERR_RANGE);
+
+    // AArch64 BL (0x9400_0000) forward and backward Branch26 + unaligned refusal.
+    bufs.text_a[24u64] = 0u8;
+    bufs.text_a[25u64] = 0u8;
+    bufs.text_a[26u64] = 0u8;
+    bufs.text_a[27u64] = 148u8;
+    require_ok(|rel|::patch_aarch64_branch26(@mutable bufs.text_a[..], 24u64, 8216u64, 4096u64) == |rel|::REL_OK);
+    require_ok(|rel|::validate_relative_relocation_target(|rel|::REL_KIND_AARCH64_BRANCH26, @bufs.text_a[..], 24u64, 8192u64, 4096u64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_aarch64_branch26(@mutable bufs.text_a[..], 24u64, 8216u64, 4098u64) == |rel|::REL_ERR_ALIGNMENT);
+
+    // AArch64 ADRP (0x9000_0000) + ADD page offset (0x9100_0000).
+    bufs.text_a[32u64] = 0u8;
+    bufs.text_a[33u64] = 0u8;
+    bufs.text_a[34u64] = 0u8;
+    bufs.text_a[35u64] = 144u8;
+    bufs.text_a[36u64] = 0u8;
+    bufs.text_a[37u64] = 0u8;
+    bufs.text_a[38u64] = 0u8;
+    bufs.text_a[39u64] = 145u8;
+    require_ok(|rel|::patch_aarch64_adrp(@mutable bufs.text_a[..], 32u64, 4096u64, 12544u64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_aarch64_add_page_offset(@mutable bufs.text_a[..], 36u64, 12544u64) == |rel|::REL_OK);
+    // High opcode byte of ADRP still has bit 31 = 1 and bit 28 = 1 (0x90 base preserved outside mask 0x60ff_ffe0).
+    require_ok((bufs.text_a[35u64] & 159u8) == 144u8);
+}
+
+public machine test_text_and_data_relocation_envelopes(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+    terminates?
+{
+    zero_buf(@mutable bufs.data_a[..], 0u64);
+    zero_buf(@mutable bufs.data_b[..], 0u64);
+    // Patch declared Absolute64 slots at offsets 0 and 16 in data_b.
+    require_ok(|rel|::patch_absolute64(@mutable bufs.data_b[..], 0u64, 123456789u64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_absolute64(@mutable bufs.data_b[..], 16u64, 987654321u64) == |rel|::REL_OK);
+
+    let data_relocs: [|rel|::RelocationRecord; 2] = [
+        |rel|::RelocationRecord {
+            section: |rel|::SEC_DATA,
+            offset: 16u64,
+            byte_width: 8u64,
+            kind: |rel|::REL_KIND_ABSOLUTE64
+        },
+        |rel|::RelocationRecord {
+            section: |rel|::SEC_DATA,
+            offset: 0u64,
+            byte_width: 8u64,
+            kind: |rel|::REL_KIND_ABSOLUTE64
+        }
+    ];
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope(@bufs.data_a[0u64..24u64], @bufs.data_b[0u64..24u64], @data_relocs[..]) == |rel|::REL_OK);
+
+    // Mutating byte 8 outside declared slots is rejected.
+    bufs.data_b[8u64] = 1u8;
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope(@bufs.data_a[0u64..24u64], @bufs.data_b[0u64..24u64], @data_relocs[..]) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+    bufs.data_b[8u64] = 0u8;
+
+    // Overlapping and misaligned data slots are rejected.
+    let dup_relocs: [|rel|::RelocationRecord; 2] = [
+        |rel|::RelocationRecord {
+            section: |rel|::SEC_DATA,
+            offset: 8u64,
+            byte_width: 8u64,
+            kind: |rel|::REL_KIND_ABSOLUTE64
+        },
+        |rel|::RelocationRecord {
+            section: |rel|::SEC_DATA,
+            offset: 8u64,
+            byte_width: 8u64,
+            kind: |rel|::REL_KIND_ABSOLUTE64
+        }
+    ];
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope(@bufs.data_a[0u64..24u64], @bufs.data_a[0u64..24u64], @dup_relocs[..]) == |rel|::REL_ERR_OVERLAP);
+
+    // Text envelope: AArch64 Branch26 at offset 4 allows lower 26 bits to change, rejects opcode bit flip.
+    zero_buf(@mutable bufs.text_a[..], 0u64);
+    zero_buf(@mutable bufs.text_b[..], 0u64);
+    bufs.text_a[7u64] = 148u8;
+    bufs.text_b[7u64] = 148u8;
+    require_ok(|rel|::patch_aarch64_branch26(@mutable bufs.text_b[..], 4u64, 4100u64, 4200u64) == |rel|::REL_OK);
+    // Appended suffix beyond encoded length (bytes 16..24) stays outside text custody.
+    bufs.text_b[20u64] = 255u8;
+
+    let text_relocs: [|rel|::RelocationRecord; 1] = [|rel|::RelocationRecord { section: |rel|::SEC_TEXT, offset: 4u64, byte_width: 4u64, kind: |rel|::REL_KIND_AARCH64_BRANCH26 }];
+    require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @text_relocs[..]) == |rel|::REL_OK);
+
+    // Flipping top opcode bit (bit 31) inside the Branch26 word is rejected!
+    bufs.text_b[7u64] = bufs.text_b[7u64] ^ 128u8;
+    require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @text_relocs[..]) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+}
+
+public machine test_region_extent_place_replay_and_exports(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(|re|::align_to_u64(0u64, 16u64) == 0u64);
+    require_ok(|re|::align_to_u64(17u64, 16u64) == 32u64);
+    require_ok(|re|::align_to_u64(32u64, 16u64) == 32u64);
+
+    let payload: [u8; 16] = "0123456789abcdef";
+    let ext_dom: [u8; 10] = "ext-dom\0\0\0";
+    let reg_dom: [u8; 10] = "reg-dom\0\0\0";
+    let gap_dom: [u8; 10] = "gap-dom\0\0\0";
+    let inv_dom: [u8; 10] = "inv-dom\0\0\0";
+
+    // Regions at [2..6) and [10..14) leave 3 gaps: [0..2), [6..10), [14..16).
+    let specs: [|re|::RegionSpec; 2] = [
+        |re|::RegionSpec {
+            origin_tag: 1u8,
+            section_offset: 2u64,
+            byte_count: 4u64,
+            symbol_id: 10u32
+        },
+        |re|::RegionSpec {
+            origin_tag: 2u8,
+            section_offset: 10u64,
+            byte_count: 4u64,
+            symbol_id: 20u32
+        }
+    ];
+    let pst: u8 = |re|::place_extent(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        4096u64,
+        @payload[..],
+        @specs[..],
+        @mutable bufs.inv
+    );
+    require_ok(pst == |re|::EXTENT_OK);
+    require_ok(bufs.inv.region_count == 2u64 && bufs.inv.gap_count == 3u64);
+    require_ok(bufs.inv.regions[0u64].address == 4098u64 && bufs.inv.gaps[1u64].section_offset == 6u64);
+
+    // Replay matches exact bytes.
+    require_ok(|re|::replay_extent(@mutable bufs.enc, @ext_dom[..], @reg_dom[..], @gap_dom[..], @inv_dom[..], @bufs.inv, @payload[..]) == |re|::EXTENT_OK);
+
+    // Shifting region 0 section_offset without updating address reports region-address mismatch BEFORE gap mismatch!
+    bufs.inv.regions[0u64].section_offset = 3u64;
+    require_ok(|re|::replay_extent(@mutable bufs.enc, @ext_dom[..], @reg_dom[..], @gap_dom[..], @inv_dom[..], @bufs.inv, @payload[..]) == |re|::EXTENT_ERR_REGION_ADDRESS_MISMATCH);
+    bufs.inv.regions[0u64].section_offset = 2u64;
+
+    // Dropping a trailing gap reports gap-partition mismatch.
+    bufs.inv.gap_count = 2u64;
+    require_ok(|re|::replay_extent(@mutable bufs.enc, @ext_dom[..], @reg_dom[..], @gap_dom[..], @inv_dom[..], @bufs.inv, @payload[..]) == |re|::EXTENT_ERR_GAP_PARTITION_MISMATCH);
+
+    // Symbol addressing & shared library exports validation.
+    let layout: |re|::FinalImageLayout = |re|::FinalImageLayout {
+        text_address: 4096u64,
+        data_address: 8192u64,
+        bss_address: 12288u64
+    };
+    let syms: [|re|::FinalImageSymbol; 3] = [
+        |re|::FinalImageSymbol {
+            valid: true,
+            kind: |re|::SYM_KIND_FUNCTION,
+            section: |rel|::SEC_TEXT,
+            offset: 16u64,
+            size: 32u64
+        },
+        |re|::FinalImageSymbol {
+            valid: true,
+            kind: |re|::SYM_KIND_OBJECT,
+            section: |rel|::SEC_DATA,
+            offset: 0u64,
+            size: 16u64
+        },
+        |re|::FinalImageSymbol {
+            valid: true,
+            kind: |re|::SYM_KIND_OBJECT,
+            section: |rel|::SEC_BSS,
+            offset: 0u64,
+            size: 8u64
+        }
+    ];
+    let addr0: |re|::OptAddr = |re|::final_image_symbol_address(syms[0u64], layout);
+    require_ok(addr0.some && addr0.address == 4112u64);
+
+    let names: [u8; 8] = "foo\0barx";
+    let ok_exports: [|re|::SharedLibraryExport; 2] = [
+        |re|::SharedLibraryExport {
+            symbol_index: 0u64,
+            name_start: 0u64,
+            name_len: 3u64,
+            has_ordinal: true,
+            ordinal: 1u16
+        },
+        |re|::SharedLibraryExport {
+            symbol_index: 1u64,
+            name_start: 4u64,
+            name_len: 3u64,
+            has_ordinal: true,
+            ordinal: 2u16
+        }
+    ];
+    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @ok_exports[..], true) == |re|::EXP_OK);
+    // Disallowing ordinals refuses ordinal-tagged export.
+    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @ok_exports[..], false) == |re|::EXP_ERR_BAD_ORDINAL);
+    // Exporting a BSS object is refused.
+    let bss_export: [|re|::SharedLibraryExport; 1] = [|re|::SharedLibraryExport { symbol_index: 2u64, name_start: 4u64, name_len: 3u64, has_ordinal: false, ordinal: 0u16 }];
+    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @bss_export[..], false) == |re|::EXP_ERR_INVALID_SYMBOL);
+    // NUL byte inside export name is refused.
+    let nul_export: [|re|::SharedLibraryExport; 1] = [|re|::SharedLibraryExport { symbol_index: 0u64, name_start: 0u64, name_len: 4u64, has_ordinal: false, ordinal: 0u16 }];
+    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @nul_export[..], false) == |re|::EXP_ERR_NUL_IN_NAME);
+}
