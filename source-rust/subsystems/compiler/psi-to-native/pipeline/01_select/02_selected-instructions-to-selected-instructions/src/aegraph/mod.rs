@@ -1387,6 +1387,7 @@ fn optimize_pure_region(
                 let t = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
                 let f = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
                 let n = ENode::Select {
+                    transform: None,
                     cond: condition,
                     true_val: t,
                     false_val: f,
@@ -2255,6 +2256,7 @@ impl<'env> EmitRows<'env> {
             has_madd: self
                 .madd_key
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_select_transform: self.arch == Architecture::Aarch64 && self.select_key.is_some(),
             has_shifted_alu: self.arch == Architecture::Aarch64 && add_safe,
             has_add_imm: self
                 .add_imm_key
@@ -2729,13 +2731,18 @@ impl<'env> EmitRows<'env> {
                 make(kind, self.copy_key, self.copy_row, &[resolve(a)?, dst])
             }
             ENode::Select {
+                transform,
                 cond,
                 true_val,
                 false_val,
             } => {
                 let (key, row) = self.select_key?;
+                let kind = match transform {
+                    Some(transform) => SelectedInstructionKind::SelectTransformedI64 { condition: cond, transform },
+                    None => SelectedInstructionKind::SelectI64 { condition: cond },
+                };
                 make(
-                    SelectedInstructionKind::SelectI64 { condition: cond },
+                    kind,
                     key,
                     row,
                     &[resolve(true_val)?, resolve(false_val)?, dst],

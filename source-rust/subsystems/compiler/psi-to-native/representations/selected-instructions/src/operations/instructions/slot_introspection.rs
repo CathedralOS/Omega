@@ -567,7 +567,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::MaterializeBooleanI64LessThan
         | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
         | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
-        | SelectedInstructionKind::SelectI64 { .. }
+        | SelectedInstructionKind::SelectTransformedI64 { .. } | SelectedInstructionKind::SelectI64 { .. }
     };
 }
 
