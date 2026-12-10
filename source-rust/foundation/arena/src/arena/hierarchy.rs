@@ -208,30 +208,28 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
         input.allocate(
             nodes
                 .storage_len()
-                .checked_mul(2 + std::mem::size_of::<usize>())
+                .checked_mul(1 + std::mem::size_of::<usize>())
                 .ok_or_else(|| input.error("hierarchy validation allocation overflow"))?,
         )?;
-        let mut completed = vec![false; nodes.storage_len()];
-        let mut visiting = vec![false; completed.len()];
-        let mut chain = Vec::with_capacity(completed.len());
+        // 0 = unvisited, 1 = visiting (on active chain), 2 = completed (acyclic).
+        let mut state = vec![0u8; nodes.storage_len()];
+        let mut chain = Vec::with_capacity(state.len());
         for (handle, _) in nodes.iter() {
             chain.clear();
             let mut current = handle;
             while current.is_valid() {
                 let position = current.arena_index() as usize - 1;
-                if completed[position] {
-                    break;
+                match state[position] {
+                    2 => break,
+                    1 => return Err(input.error("hierarchy parent chain is cyclic")),
+                    _ => {}
                 }
-                if visiting[position] {
-                    return Err(input.error("hierarchy parent chain is cyclic"));
-                }
-                visiting[position] = true;
+                state[position] = 1;
                 chain.push(position);
                 current = nodes.get(current).parent();
             }
             for &position in &chain {
-                visiting[position] = false;
-                completed[position] = true;
+                state[position] = 2;
             }
         }
         Ok(Self {

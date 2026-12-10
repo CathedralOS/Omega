@@ -98,15 +98,11 @@ impl<T> fmt::Debug for Handle<T> {
 }
 
 pub fn unique_handles_in_order<T>(handles: impl IntoIterator<Item = Handle<T>>) -> Vec<Handle<T>> {
-    let mut ordered: Vec<_> = handles
-        .into_iter()
-        .enumerate()
-        .map(|(order, handle)| (handle, order))
-        .collect();
-    ordered.sort_by_key(|(handle, _)| (handle.arena_index(), handle.generation()));
-    ordered.dedup_by_key(|(handle, _)| (handle.arena_index(), handle.generation()));
-    ordered.sort_by_key(|(_, order)| *order);
-    ordered.into_iter().map(|(handle, _)| handle).collect()
+    let mut seen = crate::HandleSet::new();
+    for handle in handles {
+        seen.insert(handle);
+    }
+    seen.into_vec()
 }
 
 impl<T: 'static> record_storage::Record for Handle<T> {

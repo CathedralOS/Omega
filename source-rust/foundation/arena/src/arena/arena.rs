@@ -282,8 +282,10 @@ impl<T> Arena<T> {
     }
 
     pub fn equal_by(&self, other: &Self, mut equal: impl FnMut(&T, &T) -> bool) -> bool {
-        equal(&self.dummy, &other.dummy)
+        self.active_count == other.active_count
+            && self.fresh_generation == other.fresh_generation
             && self.items.len() == other.items.len()
+            && equal(&self.dummy, &other.dummy)
             && self
                 .items
                 .iter()
@@ -291,19 +293,18 @@ impl<T> Arena<T> {
                 .all(|(left, right)| equal(left, right))
             && self.equal_slot_metadata(other)
             && self.slot_metadata().free_indices == other.slot_metadata().free_indices
-            && self.active_count == other.active_count
-            && self.fresh_generation == other.fresh_generation
     }
 }
 
 impl<T: PartialEq> PartialEq for Arena<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.dummy == other.dummy
+        self.active_count == other.active_count
+            && self.fresh_generation == other.fresh_generation
+            && self.items.len() == other.items.len()
+            && self.dummy == other.dummy
             && self.items == other.items
             && self.equal_slot_metadata(other)
             && self.slot_metadata().free_indices == other.slot_metadata().free_indices
-            && self.active_count == other.active_count
-            && self.fresh_generation == other.fresh_generation
     }
 }
 

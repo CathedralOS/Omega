@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use arena_test.omg as atest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "omega_arena" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire" }));
+    _ = builder.tests.group::<|atest|::ArenaTests::run, |atest|::with_arena_bufs>();
+}
