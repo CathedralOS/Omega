@@ -102,14 +102,14 @@ pub(crate) fn verify_preserved(
             next_original_code_token_index =
                 next_code_token_index(original_stream, original_token_index + 1);
             original_code_token_ordinal += 1;
-        } else if let Some(after_alias_index) = index_after_redundant_import_alias(
+        } else if let Some(next_code_token_after_alias) = index_after_redundant_import_alias(
             original_source,
             original_stream,
             original_token_index,
         ) {
             // Permitted removal of a redundant default `as <stem>` import alias
             // under RedundantImportAlias::Strip.
-            next_original_code_token_index = after_alias_index;
+            next_original_code_token_index = next_code_token_after_alias;
             original_code_token_ordinal += 2;
         } else {
             return Err(format!(
@@ -137,39 +137,42 @@ pub(crate) fn verify_preserved(
 }
 
 #[inline]
-fn is_code_kind(kind: TokenKind) -> bool {
+fn is_code_token_kind(kind: TokenKind) -> bool {
     !matches!(kind, TokenKind::Whitespace | TokenKind::Comment(_))
 }
 
 #[inline]
-fn next_code_token_index(tokens: &[Token], mut token_index: usize) -> Option<usize> {
-    while token_index < tokens.len() {
-        if is_code_kind(tokens[token_index].kind) {
-            return Some(token_index);
+fn next_code_token_index(tokens: &[Token], mut candidate_token_index: usize) -> Option<usize> {
+    while candidate_token_index < tokens.len() {
+        if is_code_token_kind(tokens[candidate_token_index].kind) {
+            return Some(candidate_token_index);
         }
-        token_index += 1;
+        candidate_token_index += 1;
     }
     None
 }
 
 #[inline]
-fn previous_code_token_index(tokens: &[Token], mut token_index: usize) -> Option<usize> {
-    while token_index > 0 {
-        token_index -= 1;
-        if is_code_kind(tokens[token_index].kind) {
-            return Some(token_index);
+fn previous_code_token_index(tokens: &[Token], mut before_token_index: usize) -> Option<usize> {
+    while before_token_index > 0 {
+        before_token_index -= 1;
+        if is_code_token_kind(tokens[before_token_index].kind) {
+            return Some(before_token_index);
         }
     }
     None
 }
 
-fn count_remaining_code_tokens(tokens: &[Token], mut next_code_index: Option<usize>) -> usize {
-    let mut count = 0usize;
-    while let Some(token_index) = next_code_index {
-        count += 1;
-        next_code_index = next_code_token_index(tokens, token_index + 1);
+fn count_remaining_code_tokens(
+    tokens: &[Token],
+    mut next_code_token_index_to_count: Option<usize>,
+) -> usize {
+    let mut remaining_code_token_count = 0usize;
+    while let Some(token_index) = next_code_token_index_to_count {
+        remaining_code_token_count += 1;
+        next_code_token_index_to_count = next_code_token_index(tokens, token_index + 1);
     }
-    count
+    remaining_code_token_count
 }
 
 #[inline]
