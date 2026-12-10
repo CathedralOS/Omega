@@ -1,0 +1,8 @@
+use vector_promotion_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "vector_promotion" };
+    _ = builder.tests.group::<|test|::VectorPromotionTests::run>();
+}

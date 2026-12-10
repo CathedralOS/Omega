@@ -1,0 +1,315 @@
+// 1:1 Omega port of target addressing predicates, CFG dominator and call-cycle
+// bitset analyses, edge-binding interference rules, and movemask bitwise fusion
+// predicates from `selected_rewrites/vector_promotion/vector_promotion.rs`.
+
+public const ARCH_X86_64: u32 = 1u32;
+public const ARCH_AARCH64: u32 = 2u32;
+public const ARCH_WASM32: u32 = 3u32;
+public const ARCH_WASM64: u32 = 4u32;
+
+public const MAX_I32_U64: u64 = 2147483647u64;
+public const MAX_I32_U32: u32 = 2147483647u32;
+public const NO_INDEX: u64 = 18446744073709551615u64;
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `vector_promotion::external_offset_supported`.
+public machine external_offset_supported(
+    arch: u32,
+    offset: u64
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true -> offset <= MAX_I32_U64,
+        _ ->
+            match arch == ARCH_AARCH64 {
+                true -> offset <= 255u64 || ((offset % 8u64) == 0u64 && offset <= 32760u64),
+                _ -> false
+            }
+    }
+}
+
+/// 1:1 port of `vector_promotion::packed_mem_offset_supported`.
+public machine packed_mem_offset_supported(
+    arch: u32,
+    offset: u32,
+    width: u32
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true -> offset <= MAX_I32_U32,
+        _ ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    match width > 0u32 {
+                        true -> ((offset % width) == 0u32 && (offset / width) <= 4095u32) || offset <= 255u32,
+                        _ -> offset <= 255u32
+                    },
+                _ -> false
+            }
+    }
+}
+
+/// Bitset fixed-point reachability over a 64-block CFG adjacency bitmask array.
+public machine reach_from(
+    adj_masks: @[u64],
+    num_blocks: u64,
+    start_mask: u64
+) -> u64
+    requires num_blocks <= adj_masks.length && num_blocks <= 64u64
+{
+    rounds(adj_masks, num_blocks, start_mask, 0u64)
+
+    machine expand(
+        adj_masks: @[u64],
+        num_blocks: u64,
+        visited: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires num_blocks <= adj_masks.length && num_blocks <= 64u64 && i <= num_blocks
+        terminates by num_blocks - i
+    {
+        transition i < num_blocks {
+            true -> {
+                let next_acc: u64 = match (visited & bit_u64(i)) != 0u64 {
+                    true -> acc | adj_masks[i],
+                    _ -> acc
+                };
+                expand(adj_masks, num_blocks, visited, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine rounds(
+        adj_masks: @[u64],
+        num_blocks: u64,
+        visited: u64,
+        iter: u64
+    ) -> u64
+        requires num_blocks <= adj_masks.length && num_blocks <= 64u64 && iter <= num_blocks
+        terminates by num_blocks - iter
+    {
+        transition iter < num_blocks {
+            true -> {
+                let next: u64 = visited | expand(adj_masks, num_blocks, visited, 0u64, 0u64);
+                match next == visited {
+                    true -> visited,
+                    _ -> rounds(adj_masks, num_blocks, next, iter + 1u64)
+                }
+            },
+            _ -> visited
+        }
+    }
+}
+
+/// 1:1 port of the exact dominator bitsets in `vector_promotion::analyze_cfg`.
+/// `dom_out[b]` receives a bitmask of all blocks dominating `b`.
+public machine compute_dominators(
+    num_blocks: u64,
+    entry_idx: u64,
+    pred_masks: @[u64],
+    reachable_mask: u64,
+    dom_out: @mutable [u64]
+)
+    requires num_blocks <= pred_masks.length && num_blocks <= dom_out.length && num_blocks <= 64u64
+{
+    init_dom(num_blocks, entry_idx, reachable_mask, dom_out, 0u64);
+    fixpoint(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, 0u64);
+
+    machine init_dom(
+        num_blocks: u64,
+        entry_idx: u64,
+        reachable_mask: u64,
+        dom_out: @mutable [u64],
+        b: u64
+    )
+        requires num_blocks <= dom_out.length && num_blocks <= 64u64 && b <= num_blocks
+        terminates by num_blocks - b
+    {
+        transition b < num_blocks {
+            true -> {
+                let is_reach: bool = (reachable_mask & bit_u64(b)) != 0u64;
+                dom_out[b] = match is_reach {
+                    false -> 0u64,
+                    _ ->
+                        match b == entry_idx {
+                            true -> bit_u64(b),
+                            _ -> reachable_mask
+                        }
+                };
+                init_dom(num_blocks, entry_idx, reachable_mask, dom_out, b + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine intersect_preds(
+        num_blocks: u64,
+        preds: u64,
+        dom_out: @[u64],
+        p: u64,
+        acc: u64,
+        any_pred: bool
+    ) -> u64
+        requires num_blocks <= dom_out.length && num_blocks <= 64u64 && p <= num_blocks
+        terminates by num_blocks - p
+    {
+        transition p < num_blocks {
+            true -> {
+                match (preds & bit_u64(p)) != 0u64 {
+                    true -> intersect_preds(num_blocks, preds, dom_out, p + 1u64, acc & dom_out[p], true),
+                    _ -> intersect_preds(num_blocks, preds, dom_out, p + 1u64, acc, any_pred)
+                }
+            },
+            _ ->
+                match any_pred {
+                    true -> acc,
+                    _ -> 0u64
+                }
+        }
+    }
+
+    machine sweep(
+        num_blocks: u64,
+        entry_idx: u64,
+        pred_masks: @[u64],
+        reachable_mask: u64,
+        dom_out: @mutable [u64],
+        b: u64,
+        changed: bool
+    ) -> bool
+        requires num_blocks <= pred_masks.length && num_blocks <= dom_out.length && num_blocks <= 64u64 && b <= num_blocks
+        terminates by num_blocks - b
+    {
+        transition b < num_blocks {
+            true -> {
+                let is_reach: bool = (reachable_mask & bit_u64(b)) != 0u64;
+                match is_reach && b != entry_idx {
+                    false -> sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, b + 1u64, changed),
+                    _ -> {
+                        let reach_preds: u64 = pred_masks[b] & reachable_mask;
+                        let new_dom: u64 = intersect_preds(num_blocks, reach_preds, dom_out, 0u64, reachable_mask, false) | bit_u64(b);
+                        let did_change: bool = new_dom != dom_out[b];
+                        dom_out[b] = new_dom;
+                        sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, b + 1u64, changed || did_change)
+                    }
+                }
+            },
+            _ -> changed
+        }
+    }
+
+    machine fixpoint(
+        num_blocks: u64,
+        entry_idx: u64,
+        pred_masks: @[u64],
+        reachable_mask: u64,
+        dom_out: @mutable [u64],
+        iter: u64
+    )
+        requires num_blocks <= pred_masks.length && num_blocks <= dom_out.length && num_blocks <= 64u64 && iter <= num_blocks
+        terminates by num_blocks - iter
+    {
+        transition iter < num_blocks {
+            true -> {
+                let changed: bool = sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, 0u64, false);
+                match changed {
+                    true -> fixpoint(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, iter + 1u64),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+/// 1:1 port of `in_call_cycle` in `vector_promotion::analyze_cfg`.
+/// Returns a bitmask of blocks that lie on a directed cycle passing through a call block.
+public machine compute_in_call_cycle(
+    num_blocks: u64,
+    succ_masks: @[u64],
+    pred_masks: @[u64],
+    has_call_mask: u64
+) -> u64
+    requires num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && num_blocks <= 64u64
+{
+    scan(num_blocks, succ_masks, pred_masks, has_call_mask, 0u64, 0u64)
+
+    machine scan(
+        num_blocks: u64,
+        succ_masks: @[u64],
+        pred_masks: @[u64],
+        has_call_mask: u64,
+        c: u64,
+        acc: u64
+    ) -> u64
+        requires num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && num_blocks <= 64u64 && c <= num_blocks
+        terminates by num_blocks - c
+    {
+        transition c < num_blocks {
+            true -> {
+                match (has_call_mask & bit_u64(c)) == 0u64 {
+                    true -> scan(num_blocks, succ_masks, pred_masks, has_call_mask, c + 1u64, acc),
+                    _ -> {
+                        let fwd: u64 = reach_from(succ_masks, num_blocks, succ_masks[c]);
+                        match (fwd & bit_u64(c)) == 0u64 {
+                            true -> scan(num_blocks, succ_masks, pred_masks, has_call_mask, c + 1u64, acc),
+                            _ -> {
+                                let bwd: u64 = reach_from(pred_masks, num_blocks, pred_masks[c]);
+                                scan(num_blocks, succ_masks, pred_masks, has_call_mask, c + 1u64, acc | (fwd & bwd))
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> acc
+        }
+    }
+}
+
+/// 1:1 port of edge-argument interference checking in `promote_function`.
+public machine edge_arg_needs_copy(
+    dup_other_chunk: bool,
+    is_param_mismatch: bool,
+    has_def_in_block: bool,
+    def_idx: u64,
+    is_early_clobber: bool,
+    max_succ_param_last_use: u64,
+    matching_param_last_use: u64,
+    matches_own_param: bool,
+    any_other_succ_param: bool,
+    unsupported_origin: bool,
+    is_fixed_view: bool
+) -> bool {
+    let interferes: bool = match has_def_in_block {
+        true -> {
+            let succ_after: bool = max_succ_param_last_use != NO_INDEX && max_succ_param_last_use > def_idx;
+            let own_after: bool = matching_param_last_use != NO_INDEX && matching_param_last_use > def_idx;
+            is_early_clobber || succ_after || own_after
+        },
+        _ -> !matches_own_param && any_other_succ_param
+    };
+    dup_other_chunk || is_param_mismatch || interferes || unsupported_origin || is_fixed_view
+}
+
+/// 1:1 port of movemask bitwise fusion eligibility in `fuse_movemask_bitwise_ops`.
+public machine can_fuse_movemask_pair(
+    lhs_vreg: u64,
+    rhs_vreg: u64,
+    lhs_has_mm_def: bool,
+    rhs_has_mm_def: bool,
+    any_chain_deleted: bool,
+    has_vec_bitwise_op: bool
+) -> bool {
+    has_vec_bitwise_op && lhs_vreg != rhs_vreg && lhs_has_mm_def && rhs_has_mm_def && !any_chain_deleted
+}

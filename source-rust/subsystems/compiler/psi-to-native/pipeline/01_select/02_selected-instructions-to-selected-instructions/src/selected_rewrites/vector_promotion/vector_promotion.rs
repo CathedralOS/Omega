@@ -904,13 +904,11 @@ struct CfgInfo {
 
 fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
     let n = function.blocks.len();
-    let id_to_idx: HashMap<SelectedBlockId, usize> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.id, i))
-        .collect();
-    let entry_idx = id_to_idx.get(&function.entry_block).copied().unwrap_or(0);
+    let mut id_to_idx = selected_instructions::scratch::StampMap::new();
+    for (i, b) in function.blocks.iter().enumerate() {
+        id_to_idx.insert(b.id.0, i);
+    }
+    let entry_idx = id_to_idx.get(function.entry_block.0).copied().unwrap_or(0);
 
     let mut succs: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
     let mut incoming_edges: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
@@ -919,7 +917,7 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
             .into_iter()
             .enumerate()
         {
-            if let Some(&s_idx) = id_to_idx.get(&edge.block) {
+            if let Some(&s_idx) = id_to_idx.get(edge.block.0) {
                 succs[b_idx].push((edge_ord, s_idx));
                 incoming_edges[s_idx].push((b_idx, edge_ord));
             }
@@ -962,6 +960,7 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
                 }
             }
         }
+        let mut new_dom = vec![false; n];
         let mut changed = true;
         while changed {
             changed = false;
@@ -969,7 +968,7 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
                 if b == entry_idx {
                     continue;
                 }
-                let mut new_dom = vec![true; n];
+                new_dom.fill(true);
                 let mut any_pred = false;
                 for &(p, _) in &incoming_edges[b] {
                     if !reachable[p] {
@@ -985,7 +984,7 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
                 }
                 new_dom[b] = true;
                 if new_dom != dom[b] {
-                    dom[b] = new_dom;
+                    dom[b].copy_from_slice(&new_dom);
                     changed = true;
                 }
             }
@@ -1678,6 +1677,14 @@ fn promote_function(
         SelectedInstructionId,
         u16,
     )> = Vec::new();
+    let mut def_info: selected_instructions::scratch::StampMap<(usize, bool)> =
+        selected_instructions::scratch::StampMap::new();
+    let mut last_use: selected_instructions::scratch::StampMap<usize> =
+        selected_instructions::scratch::StampMap::new();
+    let mut fixed_view_vregs = selected_instructions::scratch::StampSet::new();
+    let mut block_param_set = selected_instructions::scratch::StampSet::new();
+    let mut used_arg_chunk: selected_instructions::scratch::StampMap<(LocalStorageSlotId, u32)> =
+        selected_instructions::scratch::StampMap::new();
     for &block_idx in &cfg.rpo {
         let mut ctx = BlockCtx::new(
             environment,
@@ -1867,45 +1874,45 @@ fn promote_function(
             // 3. Attach edge bindings, inserting `PackedCopy128Reg` when `early_clobber` or
             //    `SameHomeComponents` interference could arise.
             if !resolved_edges.is_empty() {
-                let mut def_info: HashMap<VirtualRegisterId, (usize, bool)> = HashMap::new();
-                let mut last_use: HashMap<VirtualRegisterId, usize> = HashMap::new();
-                let mut fixed_view_vregs: HashSet<VirtualRegisterId> = function
-                    .virtual_registers
-                    .iter()
-                    .filter(|r| r.entry_fixed_view.is_some())
-                    .map(|r| r.id)
-                    .collect();
+                def_info.clear();
+                last_use.clear();
+                fixed_view_vregs.clear();
+                for r in &function.virtual_registers {
+                    if r.entry_fixed_view.is_some() {
+                        fixed_view_vregs.insert(r.id.0);
+                    }
+                }
                 for inst in function.blocks.iter().flat_map(block_instructions) {
                     for op in &inst.operands {
                         if op.fixed_view.is_some() {
-                            fixed_view_vregs.insert(op.virtual_register);
+                            fixed_view_vregs.insert(op.virtual_register.0);
                         }
                     }
                 }
                 for (inst_idx, inst) in out.iter().enumerate() {
                     for op in &inst.operands {
                         if op.fixed_view.is_some() {
-                            fixed_view_vregs.insert(op.virtual_register);
+                            fixed_view_vregs.insert(op.virtual_register.0);
                         }
                         if matches!(
                             op.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            def_info.insert(op.virtual_register, (inst_idx, op.early_clobber));
+                            def_info.insert(op.virtual_register.0, (inst_idx, op.early_clobber));
                         }
                         if matches!(
                             op.access,
                             RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                         ) {
-                            last_use.insert(op.virtual_register, inst_idx);
+                            last_use.insert(op.virtual_register.0, inst_idx);
                         }
                     }
                 }
                 let copy_key = packed_keys.copy_128_reg;
-                let block_param_set: HashSet<VirtualRegisterId> = block_vec_params[block_idx]
-                    .iter()
-                    .map(|p| p.param_vreg)
-                    .collect();
+                block_param_set.clear();
+                for p in &block_vec_params[block_idx] {
+                    block_param_set.insert(p.param_vreg.0);
+                }
 
                 // Group successor parameter vregs by `(slot, offset)` across all outgoing edges
                 // so a multi-successor block emits at most one `PackedCopy128Reg` per chunk.
@@ -1925,8 +1932,7 @@ fn promote_function(
                 }
                 let mut chunk_final_arg: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
                     HashMap::new();
-                let mut used_arg_chunk: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> =
-                    HashMap::new();
+                used_arg_chunk.clear();
 
                 for (edge_ord, pairs) in resolved_edges {
                     let mut final_bindings = Vec::with_capacity(pairs.len());
@@ -1940,22 +1946,22 @@ fn promote_function(
                                 .find(|p| p.slot == vp.slot && p.offset == vp.offset)
                                 .map(|p| p.param_vreg);
                             let dup_other_chunk = used_arg_chunk
-                                .get(&raw_arg_vreg)
+                                .get(raw_arg_vreg.0)
                                 .is_some_and(|&owner| owner != chunk_key);
-                            let is_param_mismatch = block_param_set.contains(&raw_arg_vreg)
+                            let is_param_mismatch = block_param_set.contains(raw_arg_vreg.0)
                                 && Some(raw_arg_vreg) != matching_param_in_b;
                             let succ_params = chunk_succ_params
                                 .get(&chunk_key)
                                 .map(Vec::as_slice)
                                 .unwrap_or(&[]);
                             let is_ec_or_interferes =
-                                if let Some(&(def_idx, is_ec)) = def_info.get(&raw_arg_vreg) {
+                                if let Some(&(def_idx, is_ec)) = def_info.get(raw_arg_vreg.0) {
                                     is_ec
-                                        || succ_params
-                                            .iter()
-                                            .any(|p| last_use.get(p).is_some_and(|&u| u > def_idx))
+                                        || succ_params.iter().any(|p| {
+                                            last_use.get(p.0).is_some_and(|&u| u > def_idx)
+                                        })
                                         || matching_param_in_b.is_some_and(|p| {
-                                            last_use.get(&p).is_some_and(|&u| u > def_idx)
+                                            last_use.get(p.0).is_some_and(|&u| u > def_idx)
                                         })
                                 } else {
                                     Some(raw_arg_vreg) != matching_param_in_b
@@ -1979,7 +1985,7 @@ fn promote_function(
                                 || is_param_mismatch
                                 || is_ec_or_interferes
                                 || unsupported_origin
-                                || fixed_view_vregs.contains(&raw_arg_vreg)
+                                || fixed_view_vregs.contains(raw_arg_vreg.0)
                             {
                                 let ck = copy_key.ok_or_else(StructuralRewriteError::custody)?;
                                 let (_, copied) = ctx.emit_def_inst(
@@ -1992,7 +1998,7 @@ fn promote_function(
                                 )?;
                                 copied
                             } else {
-                                used_arg_chunk.insert(raw_arg_vreg, chunk_key);
+                                used_arg_chunk.insert(raw_arg_vreg.0, chunk_key);
                                 raw_arg_vreg
                             };
                             chunk_final_arg.insert(chunk_key, chosen);
@@ -2144,10 +2150,12 @@ fn promote_function(
         all_edge_reads.entry(b_idx).or_default().extend(slots);
     }
 
-    let folded_ext_load_ids: HashSet<SelectedInstructionId> = folded_ext_load_groups
-        .iter()
-        .flat_map(|g| g.old_ids.into_iter().flatten())
-        .collect();
+    let mut folded_ext_load_ids = InstSet::new();
+    folded_ext_load_ids.extend(
+        folded_ext_load_groups
+            .iter()
+            .flat_map(|g| g.old_ids.into_iter().flatten()),
+    );
 
     // Fixpoint CopyI64/PackedCopy256Reg alias propagation, pure DCE, and cross-block dead local-store elision.
     dce_and_copy_prop(
@@ -2239,14 +2247,14 @@ fn promote_function(
 
     // Map any deleted external Load64 halves onto their replacement PackedLoad* instruction.
     if !folded_ext_load_groups.is_empty() {
-        let mut surviving_insts = HashSet::new();
+        let mut surviving_insts = InstSet::new();
         for block in &function.blocks {
             for inst in &block.instructions {
                 surviving_insts.insert(inst.id);
             }
             surviving_insts.insert(terminator_instruction(&block.terminator).id);
         }
-        let mut remapped_replacements: HashSet<SelectedInstructionId> = HashSet::new();
+        let mut remapped_replacements = InstSet::new();
         for group in &folded_ext_load_groups {
             if !surviving_insts.contains(&group.replacement_id) {
                 continue;
@@ -2637,7 +2645,7 @@ pub(crate) fn normalize_baseline_addressing(
         {
             changed = true;
         }
-        let mut mem_remap = HashMap::new();
+        let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
         let post_addr_multi_def = collect_multi_def_vregs(function);
         if address_mode_fold::fold_x86_scalar_memory_alu_operands(
             function,
