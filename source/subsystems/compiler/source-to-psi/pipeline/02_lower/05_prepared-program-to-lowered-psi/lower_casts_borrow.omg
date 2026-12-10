@@ -1492,7 +1492,7 @@ public machine remember_record_argument(src: @[u8], prog: @|pops|::ProgramArena,
     machine check_rec(src: @[u8], prog: @|pops|::ProgramArena, owner: u64, did: u64, a: |lcor|::ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         transition owner > 0 && owner < |arena|::MAX_DECLS && (prog.decls[owner].contract_count > 0 || prog.term.rank_view[owner] == |arena|::RANK_VIEW_RECORD_FIELDS) && did > 0 && did < |arena|::MAX_DECLS
         && a.val_id > 0 && a.val_id < 1024 && ir.vals[a.val_id].def_inst == ir.inst_count
-        && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 && prog.decls[did].copy_kind == |arena|::COPY_COPY
+        && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0
         && |fir|::type_cleanup_decl(prog, a.type_id) == 0 {
         true -> {
             let fields: u64 = |llfp|::count_data_leaves(src, prog, did);
