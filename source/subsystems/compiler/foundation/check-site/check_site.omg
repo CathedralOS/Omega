@@ -1,0 +1,273 @@
+// `CompilerCheckSite`: source location of an internal compiler custody or shape
+// check. Ported 1:1 from `source-rust/subsystems/compiler/foundation/check-site/check_site.rs`.
+//
+// Retains compiler source file, line, and column as inspectable data so distinct
+// internal checks compare unequal, while withholding the compiler source path in
+// rendered output unless `reveal_sites` (`OMEGA_COMPILER_CHECK_SITES`) is enabled.
+
+public const CHECK_SITE_MAX_FILE_BYTES: u64 = 128u64;
+public const CHECK_SITE_MAX_RENDERED_BYTES: u64 = 160u64;
+public const WITHHELD_MESSAGE_LEN: u64 = 53u64;
+
+public data CompilerCheckSite [copy] {
+    file_len: u64;
+    file: [u8; 128];
+    line: u32;
+    column: u32;
+}
+
+public data CheckSiteRendered {
+    len: u64;
+    bytes: [u8; 160];
+}
+
+machine push_byte(
+    out: @mutable CheckSiteRendered,
+    b: u8
+) {
+    let n: u64 = out.len;
+    match n < CHECK_SITE_MAX_RENDERED_BYTES {
+        true -> {
+            out.bytes[n] = b;
+            out.len = n + 1u64;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_file_bytes(
+    src: @[u8; 128],
+    dst: @mutable [u8; 128],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    terminates?
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_file_bytes(src, dst, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine equal_file_bytes(
+    a: @[u8; 128],
+    b: @[u8; 128],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition a[i] != b[i] {
+                true -> false,
+                _ -> equal_file_bytes(a, b, i + 1u64, n)
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine check_site_init(
+    site: @mutable CompilerCheckSite,
+    file: @[u8; 128],
+    file_len: u64,
+    line: u32,
+    column: u32
+)
+    terminates?
+{
+    let n: u64 = match file_len <= CHECK_SITE_MAX_FILE_BYTES {
+        true -> file_len,
+        _ -> CHECK_SITE_MAX_FILE_BYTES
+    };
+    site.file_len = n;
+    copy_file_bytes(file, @mutable site.file, 0u64, n);
+    site.line = line;
+    site.column = column;
+}
+
+public machine check_site_equals(
+    a: @CompilerCheckSite,
+    b: @CompilerCheckSite
+) -> bool
+    terminates?
+{
+    transition a.line != b.line || a.column != b.column || a.file_len != b.file_len {
+        true -> false,
+        _ -> {
+            let n: u64 = a.file_len;
+            transition n <= CHECK_SITE_MAX_FILE_BYTES {
+                true -> equal_file_bytes(@a.file, @b.file, 0u64, n),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine push_file_slice(
+    out: @mutable CheckSiteRendered,
+    file: @[u8; 128],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    terminates?
+{
+    transition i < n {
+        true -> {
+            push_byte(out, file[i]);
+            push_file_slice(out, file, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine push_u32_decimal(
+    out: @mutable CheckSiteRendered,
+    value: u32
+)
+    terminates?
+{
+    transition value == 0u32 {
+        true -> push_byte(out, 48u8),
+        _ -> {
+            mutable digits: [u8; 10];
+            let count: u64 = extract_digits(value, @mutable digits, 0u64);
+            emit_reverse(out, @digits, count);
+        }
+    }
+
+    machine extract_digits(
+        rem: u32,
+        digits: @mutable [u8; 10],
+        count: u64
+    ) -> u64
+        requires count <= 10u64
+        ensures result <= 10u64
+        terminates?
+    {
+        transition rem > 0u32 && count < 10u64 {
+            true -> {
+                let d: u32 = rem % 10u32;
+                digits[count] = (48u32 + d) as u8;
+                extract_digits(rem / 10u32, digits, count + 1u64)
+            },
+            _ -> count
+        }
+    }
+
+    machine emit_reverse(
+        out: @mutable CheckSiteRendered,
+        digits: @[u8; 10],
+        remaining: u64
+    )
+        requires remaining <= 10u64
+        terminates?
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                push_byte(out, digits[idx]);
+                emit_reverse(out, digits, idx)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Writes `"withheld; set OMEGA_COMPILER_CHECK_SITES to reveal it"` (53 bytes).
+machine push_withheld_message(
+    out: @mutable CheckSiteRendered
+) {
+    // "withheld; set "
+    push_byte(out, 119u8);
+    push_byte(out, 105u8);
+    push_byte(out, 116u8);
+    push_byte(out, 104u8);
+    push_byte(out, 104u8);
+    push_byte(out, 101u8);
+    push_byte(out, 108u8);
+    push_byte(out, 100u8);
+    push_byte(out, 59u8);
+    push_byte(out, 32u8);
+    push_byte(out, 115u8);
+    push_byte(out, 101u8);
+    push_byte(out, 116u8);
+    push_byte(out, 32u8);
+    // "OMEGA_COMPILER_CHECK_SITES"
+    push_byte(out, 79u8);
+    push_byte(out, 77u8);
+    push_byte(out, 69u8);
+    push_byte(out, 71u8);
+    push_byte(out, 65u8);
+    push_byte(out, 95u8);
+    push_byte(out, 67u8);
+    push_byte(out, 79u8);
+    push_byte(out, 77u8);
+    push_byte(out, 80u8);
+    push_byte(out, 73u8);
+    push_byte(out, 76u8);
+    push_byte(out, 69u8);
+    push_byte(out, 82u8);
+    push_byte(out, 95u8);
+    push_byte(out, 67u8);
+    push_byte(out, 72u8);
+    push_byte(out, 69u8);
+    push_byte(out, 67u8);
+    push_byte(out, 75u8);
+    push_byte(out, 95u8);
+    push_byte(out, 83u8);
+    push_byte(out, 73u8);
+    push_byte(out, 84u8);
+    push_byte(out, 69u8);
+    push_byte(out, 83u8);
+    // " to reveal it"
+    push_byte(out, 32u8);
+    push_byte(out, 116u8);
+    push_byte(out, 111u8);
+    push_byte(out, 32u8);
+    push_byte(out, 114u8);
+    push_byte(out, 101u8);
+    push_byte(out, 118u8);
+    push_byte(out, 101u8);
+    push_byte(out, 97u8);
+    push_byte(out, 108u8);
+    push_byte(out, 32u8);
+    push_byte(out, 105u8);
+    push_byte(out, 116u8);
+}
+
+// Formats `site` according to `reveal_sites`:
+// - `false`: `"withheld; set OMEGA_COMPILER_CHECK_SITES to reveal it"`
+// - `true`: `"<file>:<line>"`
+public machine check_site_format(
+    site: @CompilerCheckSite,
+    reveal_sites: bool,
+    out: @mutable CheckSiteRendered
+)
+    terminates?
+{
+    out.len = 0u64;
+    transition reveal_sites {
+        true -> {
+            let n: u64 = match site.file_len <= CHECK_SITE_MAX_FILE_BYTES {
+                true -> site.file_len,
+                _ -> CHECK_SITE_MAX_FILE_BYTES
+            };
+            push_file_slice(out, @site.file, 0u64, n);
+            push_byte(out, 58u8);
+            push_u32_decimal(out, site.line);
+        },
+        _ -> push_withheld_message(out)
+    }
+}

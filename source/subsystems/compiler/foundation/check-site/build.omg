@@ -1,0 +1,8 @@
+use check_site_test.omg as cstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_check_site" };
+    _ = builder.tests.group::<|cstest|::CheckSiteTests::run, |cstest|::with_check_site_bufs>();
+}

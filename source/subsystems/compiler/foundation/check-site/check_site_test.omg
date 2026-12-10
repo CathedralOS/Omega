@@ -1,0 +1,107 @@
+// Unit & parity tests for `check_site.omg`.
+
+use check_site.omg as cs;
+
+public data CheckSiteTestBufs {
+    a: |cs|::CompilerCheckSite;
+    b: |cs|::CompilerCheckSite;
+    out: |cs|::CheckSiteRendered;
+    path_buf: [u8; 128];
+}
+
+public trait CheckSiteTests {
+    machine run(
+        bufs: @mutable CheckSiteTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data CheckSiteTestFn = machine(bufs: @mutable CheckSiteTestBufs) crashes? Trap terminates?;
+
+public machine with_check_site_bufs<const Test: CheckSiteTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CheckSiteTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Writes "a/b.omg" (7 bytes) into `buf`.
+machine write_sample_path(
+    buf: @mutable [u8; 128]
+) {
+    buf[0u64] = 97u8;
+    buf[1u64] = 47u8;
+    buf[2u64] = 98u8;
+    buf[3u64] = 46u8;
+    buf[4u64] = 111u8;
+    buf[5u64] = 109u8;
+    buf[6u64] = 103u8;
+}
+
+public machine test_withheld_and_revealed_formatting_and_equality(
+    bufs: @mutable CheckSiteTestBufs
+)
+    satisfies CheckSiteTests::run
+    crashes? Trap
+    terminates?
+{
+    write_sample_path(@mutable bufs.path_buf);
+    |cs|::check_site_init(@mutable bufs.a, @bufs.path_buf, 7u64, 42u32, 9u32);
+    |cs|::check_site_init(@mutable bufs.b, @bufs.path_buf, 7u64, 42u32, 9u32);
+
+    // Identical sites compare equal; raw location data remains readable
+    require_true(|cs|::check_site_equals(@bufs.a, @bufs.b));
+    require_true(bufs.a.file_len == 7u64 && bufs.a.line == 42u32 && bufs.a.column == 9u32);
+
+    // Distinct line, column, file content, or length compare unequal
+    bufs.b.line = 43u32;
+    require_true(!|cs|::check_site_equals(@bufs.a, @bufs.b));
+    bufs.b.line = 42u32;
+    bufs.b.column = 10u32;
+    require_true(!|cs|::check_site_equals(@bufs.a, @bufs.b));
+    bufs.b.column = 9u32;
+    bufs.b.file[2u64] = 99u8;
+    require_true(!|cs|::check_site_equals(@bufs.a, @bufs.b));
+
+    // Withheld format outputs exact 53-byte placeholder and does not leak path bytes
+    |cs|::check_site_format(@bufs.a, false, @mutable bufs.out);
+    require_true(bufs.out.len == |cs|::WITHHELD_MESSAGE_LEN);
+    require_true(bufs.out.bytes[0u64] == 119u8 && bufs.out.bytes[7u64] == 100u8 && bufs.out.bytes[8u64] == 59u8);
+    require_true(bufs.out.bytes[14u64] == 79u8 && bufs.out.bytes[51u64] == 105u8 && bufs.out.bytes[52u64] == 116u8);
+
+    // Revealed format outputs "a/b.omg:42" (10 bytes)
+    |cs|::check_site_format(@bufs.a, true, @mutable bufs.out);
+    require_true(bufs.out.len == 10u64);
+    require_true(bufs.out.bytes[0u64] == 97u8 && bufs.out.bytes[6u64] == 103u8 && bufs.out.bytes[7u64] == 58u8);
+    require_true(bufs.out.bytes[8u64] == 52u8 && bufs.out.bytes[9u64] == 50u8);
+
+    // Boundary line numbers: 0 and u32::MAX (4294967295)
+    bufs.a.line = 0u32;
+    |cs|::check_site_format(@bufs.a, true, @mutable bufs.out);
+    require_true(bufs.out.len == 9u64 && bufs.out.bytes[7u64] == 58u8 && bufs.out.bytes[8u64] == 48u8);
+
+    bufs.a.line = 4294967295u32;
+    |cs|::check_site_format(@bufs.a, true, @mutable bufs.out);
+    require_true(bufs.out.len == 18u64);
+    require_true(bufs.out.bytes[8u64] == 52u8 && bufs.out.bytes[9u64] == 50u8 && bufs.out.bytes[16u64] == 57u8 && bufs.out.bytes[17u64] == 53u8);
+}
