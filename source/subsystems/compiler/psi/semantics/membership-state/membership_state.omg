@@ -1,0 +1,625 @@
+// 1:1 Omega port of `proofs/membership_facts/{state.rs, domains.rs}`:
+// - `loc_contains`, `loc_overlaps`, `loc_transported`, `rewrites_only_own_carrier`, `dep_transported`
+// - `combine_dependencies`, `accept_transfer_survives`, `invalidate_fact_survives`, `intersect_fact_sets`
+// - `domain_supplies` (same-kind transitive required-domain closure)
+
+public const MAX_PATH: u64 = 4u64;
+public const MAX_FACTS: u64 = 16u64;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_INDEX: u8 = 1u8;
+public const SEG_CASE: u8 = 2u8;
+public const SEG_REFERENT: u8 = 3u8;
+
+public const DEP_VALUE_IMAGE: u8 = 0u8;
+public const DEP_REFERENT: u8 = 1u8;
+
+public const SUBJ_VALUE: u8 = 0u8;
+public const SUBJ_STORAGE_ENTRY: u8 = 1u8;
+public const SUBJ_STORAGE_CURRENT: u8 = 2u8;
+
+public const DOM_SCALAR: u8 = 0u8;
+public const DOM_STRUCTURAL: u8 = 1u8;
+
+public data PathSeg [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data LocPath [copy] {
+    root: u32;
+    len: u64;
+    s0: PathSeg;
+    s1: PathSeg;
+    s2: PathSeg;
+    s3: PathSeg;
+}
+
+public data TransportedLoc [copy] {
+    ok: bool;
+    loc: LocPath;
+}
+
+public data DepItem [copy] {
+    kind: u8;
+    loc: LocPath;
+    is_private: bool;
+}
+
+public data CombinedDeps [copy] {
+    known: bool;
+    mask: u64;
+    changed: bool;
+}
+
+public data FactEntry [copy] {
+    subj_kind: u8;
+    subj_id: u32;
+    domain_kind: u8;
+    domain_id: u32;
+    deps_known: bool;
+    deps_mask: u64;
+}
+
+public data DomainEdge [copy] {
+    domain_kind: u8;
+    from_id: u32;
+    req_id: u32;
+}
+
+public data IntersectSummary [copy] {
+    kept_count: u64;
+    changed: bool;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+public machine seg_at(
+    loc: LocPath,
+    idx: u64
+) -> PathSeg {
+    match idx == 0u64 {
+        true -> loc.s0,
+        _ ->
+            match idx == 1u64 {
+                true -> loc.s1,
+                _ ->
+                    match idx == 2u64 {
+                        true -> loc.s2,
+                        _ -> loc.s3
+                    }
+            }
+    }
+}
+
+machine seg_eq(
+    a: PathSeg,
+    b: PathSeg
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+machine set_seg(
+    loc: LocPath,
+    idx: u64,
+    seg: PathSeg
+) -> LocPath {
+    match idx == 0u64 {
+        true -> LocPath {
+                root: loc.root,
+                len: loc.len,
+                s0: seg,
+                s1: loc.s1,
+                s2: loc.s2,
+                s3: loc.s3
+            },
+        _ ->
+            match idx == 1u64 {
+                true -> LocPath {
+                        root: loc.root,
+                        len: loc.len,
+                        s0: loc.s0,
+                        s1: seg,
+                        s2: loc.s2,
+                        s3: loc.s3
+                    },
+                _ ->
+                    match idx == 2u64 {
+                        true -> LocPath {
+                                root: loc.root,
+                                len: loc.len,
+                                s0: loc.s0,
+                                s1: loc.s1,
+                                s2: seg,
+                                s3: loc.s3
+                            },
+                        _ -> LocPath {
+                                root: loc.root,
+                                len: loc.len,
+                                s0: loc.s0,
+                                s1: loc.s1,
+                                s2: loc.s2,
+                                s3: seg
+                            }
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `DescriptorLocation::contains`.
+public machine loc_contains(
+    parent: LocPath,
+    child: LocPath
+) -> bool {
+    match parent.root != child.root || parent.len > child.len || parent.len > MAX_PATH {
+        true -> false,
+        _ -> prefix_eq(parent, child, 0u64)
+    }
+
+    machine prefix_eq(
+        parent: LocPath,
+        child: LocPath,
+        idx: u64
+    ) -> bool
+        requires parent.len <= MAX_PATH
+        requires idx <= parent.len
+        terminates by parent.len - idx
+    {
+        transition idx < parent.len {
+            false -> true,
+            true ->
+                match seg_eq(seg_at(parent, idx), seg_at(child, idx)) {
+                    true -> prefix_eq(parent, child, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+/// 1:1 port of `DescriptorLocation::overlaps` for canonical field/index/case/referent paths.
+public machine loc_overlaps(
+    a: LocPath,
+    b: LocPath
+) -> bool {
+    match a.root != b.root || a.len > MAX_PATH || b.len > MAX_PATH {
+        true -> false,
+        _ -> {
+            let min_len: u64 = match a.len < b.len {
+                true -> a.len,
+                _ -> b.len
+            };
+            check_prefix(a, b, min_len, 0u64)
+        }
+    }
+
+    machine check_prefix(
+        a: LocPath,
+        b: LocPath,
+        min_len: u64,
+        idx: u64
+    ) -> bool
+        requires min_len <= MAX_PATH
+        requires idx <= min_len
+        terminates by min_len - idx
+    {
+        transition idx < min_len {
+            false -> true,
+            true ->
+                match seg_eq(seg_at(a, idx), seg_at(b, idx)) {
+                    true -> check_prefix(a, b, min_len, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+/// 1:1 port of `DescriptorLocation::transported`.
+public machine loc_transported(
+    loc: LocPath,
+    source: LocPath,
+    dest: LocPath
+) -> TransportedLoc {
+    match !loc_contains(source, loc) || loc.len > MAX_PATH || source.len > loc.len || dest.len > MAX_PATH {
+        true -> TransportedLoc { ok: false, loc: loc },
+        _ -> {
+            let suffix_len: u64 = loc.len - source.len;
+            match suffix_len > MAX_PATH - dest.len {
+                true -> TransportedLoc { ok: false, loc: loc },
+                _ -> {
+                    let base: LocPath = LocPath {
+                        root: dest.root,
+                        len: dest.len + suffix_len,
+                        s0: dest.s0,
+                        s1: dest.s1,
+                        s2: dest.s2,
+                        s3: dest.s3
+                    };
+                    let built: LocPath = append_suffix(loc, source.len, dest.len, suffix_len, 0u64, base);
+                    TransportedLoc { ok: true, loc: built }
+                }
+            }
+        }
+    }
+
+    machine append_suffix(
+        loc: LocPath,
+        src_len: u64,
+        dst_len: u64,
+        suffix_len: u64,
+        i: u64,
+        acc: LocPath
+    ) -> LocPath
+        requires src_len <= MAX_PATH
+        requires dst_len <= MAX_PATH
+        requires suffix_len <= MAX_PATH - src_len
+        requires suffix_len <= MAX_PATH - dst_len
+        requires i <= suffix_len
+        terminates by suffix_len - i
+    {
+        transition i < suffix_len {
+            false -> acc,
+            true -> {
+                let next_acc: LocPath = set_seg(acc, dst_len + i, seg_at(loc, src_len + i));
+                append_suffix(loc, src_len, dst_len, suffix_len, i + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+/// Returns index of first `SEG_REFERENT` in `loc`, or `MAX_PATH` if none.
+public machine first_referent_crossing(
+    loc: LocPath
+) -> u64 {
+    match loc.len > MAX_PATH {
+        true -> MAX_PATH,
+        _ -> scan(loc, 0u64)
+    }
+
+    machine scan(
+        loc: LocPath,
+        idx: u64
+    ) -> u64
+        requires loc.len <= MAX_PATH
+        requires idx <= loc.len
+        terminates by loc.len - idx
+    {
+        transition idx < loc.len {
+            false -> MAX_PATH,
+            true ->
+                match seg_at(loc, idx).kind == SEG_REFERENT {
+                    true -> idx,
+                    _ -> scan(loc, idx + 1u64)
+                }
+        }
+    }
+}
+
+/// 1:1 port of `state::rewrites_only_own_carrier`: writing a carrier prefix
+/// at or before the first `SEG_REFERENT` crossing rewrites only the carrier
+/// path, not the storage reached through that reference.
+public machine rewrites_only_own_carrier(
+    destination: LocPath,
+    referent: LocPath,
+    written: LocPath
+) -> bool {
+    let crossing: u64 = first_referent_crossing(referent);
+    match crossing >= MAX_PATH {
+        true -> false,
+        _ -> destination.len <= crossing && written.len <= crossing && loc_contains(destination, referent) && loc_contains(written, referent)
+    }
+}
+
+/// 1:1 port of `Dependency::transported`: `ValueImage` transports along copies;
+/// `Referent` transports only when `through_reference(location)` holds.
+public machine dep_transported(
+    dep: DepItem,
+    source: LocPath,
+    dest: LocPath
+) -> DepItem {
+    let tr: TransportedLoc = loc_transported(dep.loc, source, dest);
+    match dep.kind == DEP_VALUE_IMAGE {
+        true ->
+            match tr.ok {
+                true -> DepItem {
+                        kind: DEP_VALUE_IMAGE,
+                        loc: tr.loc,
+                        is_private: dep.is_private
+                    },
+                _ -> dep
+            },
+        _ ->
+            match tr.ok && first_referent_crossing(dep.loc) < MAX_PATH {
+                true -> DepItem { kind: DEP_REFERENT, loc: tr.loc, is_private: dep.is_private },
+                _ -> dep
+            }
+    }
+}
+
+/// 1:1 port of `state::combine_dependencies`.
+public machine combine_dependencies(
+    left_known: bool,
+    left_mask: u64,
+    right_known: bool,
+    right_mask: u64
+) -> CombinedDeps {
+    match left_known && right_known {
+        true -> {
+            let merged: u64 = left_mask | right_mask;
+            CombinedDeps { known: true, mask: merged, changed: merged != left_mask }
+        },
+        _ ->
+            match left_known && !right_known {
+                true -> CombinedDeps { known: false, mask: 0u64, changed: true },
+                _ -> CombinedDeps { known: false, mask: 0u64, changed: false }
+            }
+    }
+}
+
+/// 1:1 port of `Facts::accept_transfers` survival predicate for one transferred fact.
+public machine accept_transfer_survives(
+    destination: LocPath,
+    deps_known: bool,
+    deps_mask: u64,
+    dep_pool: @[DepItem],
+    has_known_writes: bool,
+    writes: @[LocPath]
+) -> bool {
+    match has_known_writes && writes.length == 0u64 {
+        true -> true,
+        _ ->
+            match !deps_known || !has_known_writes {
+                true -> false,
+                _ -> check_deps(destination, deps_mask, dep_pool, writes, 0u64)
+            }
+    }
+
+    machine referent_safe_against_writes(
+        destination: LocPath,
+        referent: LocPath,
+        writes: @[LocPath],
+        wi: u64
+    ) -> bool
+        requires wi <= writes.length
+        terminates by writes.length - wi
+    {
+        transition wi < writes.length {
+            false -> true,
+            true -> {
+                let w: LocPath = writes[wi];
+                match !loc_overlaps(referent, w) || rewrites_only_own_carrier(destination, referent, w) {
+                    true -> referent_safe_against_writes(destination, referent, writes, wi + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine check_deps(
+        destination: LocPath,
+        deps_mask: u64,
+        dep_pool: @[DepItem],
+        writes: @[LocPath],
+        di: u64
+    ) -> bool
+        requires di <= dep_pool.length
+        terminates by dep_pool.length - di
+    {
+        transition di < dep_pool.length {
+            false -> true,
+            true ->
+                match (deps_mask & bit_u64(di)) == 0u64 {
+                    true -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
+                    _ -> {
+                        let d: DepItem = dep_pool[di];
+                        match d.kind == DEP_VALUE_IMAGE {
+                            true -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
+                            _ ->
+                                match referent_safe_against_writes(destination, d.loc, writes, 0u64) {
+                                    true -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+/// 1:1 port of `Facts::invalidate` and `Facts::invalidate_unknown_writes` retention predicates.
+public machine fact_survives_invalidation(
+    fact: FactEntry,
+    dep_pool: @[DepItem],
+    unknown_writes: bool,
+    writes: @[LocPath]
+) -> bool {
+    match fact.subj_kind != SUBJ_STORAGE_CURRENT {
+        true -> true,
+        _ ->
+            match !unknown_writes && writes.length == 0u64 {
+                true -> true,
+                _ ->
+                    match !fact.deps_known {
+                        true -> false,
+                        _ -> check_pool(fact.deps_mask, dep_pool, unknown_writes, writes, 0u64)
+                    }
+            }
+    }
+
+    machine disjoint_from_writes(
+        loc: LocPath,
+        writes: @[LocPath],
+        wi: u64
+    ) -> bool
+        requires wi <= writes.length
+        terminates by writes.length - wi
+    {
+        transition wi < writes.length {
+            false -> true,
+            true ->
+                match loc_overlaps(loc, writes[wi]) {
+                    true -> false,
+                    _ -> disjoint_from_writes(loc, writes, wi + 1u64)
+                }
+        }
+    }
+
+    machine check_pool(
+        deps_mask: u64,
+        dep_pool: @[DepItem],
+        unknown_writes: bool,
+        writes: @[LocPath],
+        di: u64
+    ) -> bool
+        requires di <= dep_pool.length
+        terminates by dep_pool.length - di
+    {
+        transition di < dep_pool.length {
+            false -> true,
+            true ->
+                match (deps_mask & bit_u64(di)) == 0u64 {
+                    true -> check_pool(deps_mask, dep_pool, unknown_writes, writes, di + 1u64),
+                    _ -> {
+                        let d: DepItem = dep_pool[di];
+                        let ok: bool = match unknown_writes {
+                            true -> d.kind == DEP_VALUE_IMAGE && d.is_private,
+                            _ -> disjoint_from_writes(d.loc, writes, 0u64)
+                        };
+                        match ok {
+                            true -> check_pool(deps_mask, dep_pool, unknown_writes, writes, di + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+        }
+    }
+}
+
+/// 1:1 port of `Facts::intersect` over two fact slices.
+public machine intersect_fact_sets(
+    left: @[FactEntry],
+    right: @[FactEntry]
+) -> IntersectSummary {
+    scan(left, right, 0u64, 0u64, false)
+
+    machine find_match(
+        right: @[FactEntry],
+        target: FactEntry,
+        ri: u64
+    ) -> u64
+        requires ri <= right.length
+        terminates by right.length - ri
+    {
+        transition ri < right.length {
+            false -> right.length,
+            true -> {
+                let r: FactEntry = right[ri];
+                match r.subj_kind == target.subj_kind && r.subj_id == target.subj_id && r.domain_kind == target.domain_kind && r.domain_id == target.domain_id {
+                    true -> ri,
+                    _ -> find_match(right, target, ri + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan(
+        left: @[FactEntry],
+        right: @[FactEntry],
+        li: u64,
+        kept: u64,
+        changed: bool
+    ) -> IntersectSummary
+        requires li <= left.length
+        requires kept <= li
+        terminates by left.length - li
+    {
+        transition li < left.length {
+            false -> IntersectSummary { kept_count: kept, changed: changed },
+            true -> {
+                let l: FactEntry = left[li];
+                let idx: u64 = find_match(right, l, 0u64);
+                match idx >= right.length {
+                    true -> scan(left, right, li + 1u64, kept, true),
+                    _ -> {
+                        let r: FactEntry = right[idx];
+                        let c: CombinedDeps = combine_dependencies(l.deps_known, l.deps_mask, r.deps_known, r.deps_mask);
+                        scan(left, right, li + 1u64, kept + 1u64, changed || c.changed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `domains::domain_supplies`: rejects cross-kind queries in O(1),
+/// otherwise checks transitive required-domain reachability within the kind.
+public machine domain_supplies(
+    edges: @[DomainEdge],
+    actual_kind: u8,
+    actual_id: u32,
+    required_kind: u8,
+    required_id: u32
+) -> bool {
+    match actual_kind != required_kind {
+        true -> false,
+        _ ->
+            match actual_id == required_id {
+                true -> true,
+                _ -> reach(edges, actual_kind, bit_u64(actual_id as u64), required_id, 16u64)
+            }
+    }
+
+    machine step_edges(
+        edges: @[DomainEdge],
+        kind: u8,
+        reached_mask: u64,
+        ei: u64,
+        acc: u64
+    ) -> u64
+        requires ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> acc,
+            true -> {
+                let e: DomainEdge = edges[ei];
+                let next_acc: u64 = match e.domain_kind == kind && (reached_mask & bit_u64(e.from_id as u64)) != 0u64 {
+                    true -> acc | bit_u64(e.req_id as u64),
+                    _ -> acc
+                };
+                step_edges(edges, kind, reached_mask, ei + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine reach(
+        edges: @[DomainEdge],
+        kind: u8,
+        reached_mask: u64,
+        target_id: u32,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            false -> (reached_mask & bit_u64(target_id as u64)) != 0u64,
+            true -> {
+                let next_mask: u64 = step_edges(edges, kind, reached_mask, 0u64, reached_mask);
+                match (next_mask & bit_u64(target_id as u64)) != 0u64 {
+                    true -> true,
+                    _ ->
+                        match next_mask == reached_mask {
+                            true -> false,
+                            _ -> reach(edges, kind, next_mask, target_id, fuel - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}

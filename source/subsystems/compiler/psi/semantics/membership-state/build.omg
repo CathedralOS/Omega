@@ -1,0 +1,8 @@
+use membership_state_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "membership_state" };
+    _ = builder.tests.group::<|test|::MembershipStateTests::run>();
+}
