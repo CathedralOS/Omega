@@ -1,0 +1,756 @@
+// 1:1 port of source-rust/subsystems/compiler/psi/semantics/src/structural/nominal_cleanup/nominal_cleanup.rs
+// Covers machine identity indexing (sorted fast-path + duplicate detection),
+// owned cleanup target and selection validation, decomposition authorization,
+// and normal-return completion checking with 3-color cycle detection.
+
+public data CleanupStatus [copy] {
+    code: u64;
+}
+
+public machine status_ok(
+) -> CleanupStatus {
+    CleanupStatus { code: 0u64 }
+}
+
+public machine status_duplicate_machine(
+) -> CleanupStatus {
+    CleanupStatus { code: 1u64 }
+}
+
+public machine status_bad_selection(
+) -> CleanupStatus {
+    CleanupStatus { code: 2u64 }
+}
+
+public machine status_missing_target(
+) -> CleanupStatus {
+    CleanupStatus { code: 3u64 }
+}
+
+public machine status_bad_target_signature(
+) -> CleanupStatus {
+    CleanupStatus { code: 4u64 }
+}
+
+public machine status_unauthorized_decomposition(
+) -> CleanupStatus {
+    CleanupStatus { code: 5u64 }
+}
+
+public machine status_recursive_cleanup(
+) -> CleanupStatus {
+    CleanupStatus { code: 6u64 }
+}
+
+public machine status_unsafe_contract(
+) -> CleanupStatus {
+    CleanupStatus { code: 7u64 }
+}
+
+public machine status_unranked_cycle_or_abnormal_exit(
+) -> CleanupStatus {
+    CleanupStatus { code: 8u64 }
+}
+
+public data MachineContractSummary [copy] {
+    may_block: bool;
+    may_suspend: bool;
+    has_crash_routes: bool;
+    has_service_ceiling: bool;
+    has_sync_entries: bool;
+    terminates_unconditionally: bool;
+}
+
+public data CleanupMachineSpec [copy] {
+    id: u64;
+    structural_param_count: u64;
+    scalar_param_count: u64;
+    result_is_unit: bool;
+    param0_position: u64;
+    param0_structural_type: u64;
+    param0_is_owned: bool;
+    param0_multiplicity: u64;
+    contract: MachineContractSummary;
+    has_blocks: bool;
+    has_unranked_cycle: bool;
+    has_abnormal_terminator: bool;
+    has_boundary_call: bool;
+    has_unsafe_callable: bool;
+    callee0: u64;
+    callee1: u64;
+}
+
+public data CleanupMachineTable [copy] {
+    len: u64;
+    m0: CleanupMachineSpec;
+    m1: CleanupMachineSpec;
+    m2: CleanupMachineSpec;
+    m3: CleanupMachineSpec;
+}
+
+public data CleanupDeclarationSpec [copy] {
+    type_id: u64;
+    identity: u64;
+    multiplicity: u64;
+    is_copyable: bool;
+    no_code_affine_cleanup: bool;
+    has_nominal_cleanup: bool;
+    selection_identity: u64;
+    selection_package: u64;
+    cleanup_machine: u64;
+}
+
+public machine machine_at(
+    table: CleanupMachineTable,
+    idx: u64
+) -> CleanupMachineSpec
+    requires idx < 4u64
+{
+    transition (idx) {
+        0u64 -> table.m0,
+        1u64 -> table.m1,
+        2u64 -> table.m2,
+        _ -> table.m3
+    }
+}
+
+public machine machines_strictly_sorted_loop(
+    table: CleanupMachineTable,
+    idx: u64
+) -> bool
+    requires table.len <= 4u64
+    requires idx <= table.len
+    terminates by table.len - idx
+{
+    transition (idx + 1u64 >= table.len) {
+        true -> true,
+        false -> {
+            let prev: CleanupMachineSpec = machine_at(table, idx);
+            let next: CleanupMachineSpec = machine_at(table, idx + 1u64);
+            transition (prev.id < next.id) {
+                true -> machines_strictly_sorted_loop(table, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine machines_strictly_sorted(
+    table: CleanupMachineTable
+) -> bool
+    requires table.len <= 4u64
+{
+    machines_strictly_sorted_loop(table, 0u64)
+}
+
+machine has_duplicate_with(
+    table: CleanupMachineTable,
+    idx: u64,
+    target_id: u64
+) -> bool
+    requires table.len <= 4u64
+    requires idx <= table.len
+    terminates by table.len - idx
+{
+    transition (idx >= table.len) {
+        true -> false,
+        false -> {
+            let current: CleanupMachineSpec = machine_at(table, idx);
+            transition (current.id == target_id) {
+                true -> true,
+                false -> has_duplicate_with(table, idx + 1u64, target_id)
+            }
+        }
+    }
+}
+
+machine machines_unique_unsorted_loop(
+    table: CleanupMachineTable,
+    idx: u64
+) -> bool
+    requires table.len <= 4u64
+    requires idx <= table.len
+    terminates by table.len - idx
+{
+    transition (idx >= table.len) {
+        true -> true,
+        false -> {
+            let current: CleanupMachineSpec = machine_at(table, idx);
+            transition (has_duplicate_with(table, idx + 1u64, current.id)) {
+                true -> false,
+                false -> machines_unique_unsorted_loop(table, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors MachineIndex::new fast-path: strictly sorted proves uniqueness in one pass.
+public machine machines_have_unique_ids(
+    table: CleanupMachineTable
+) -> bool
+    requires table.len <= 4u64
+{
+    transition (machines_strictly_sorted(table)) {
+        true -> true,
+        false -> machines_unique_unsorted_loop(table, 0u64)
+    }
+}
+
+machine find_machine_linear(
+    table: CleanupMachineTable,
+    idx: u64,
+    target_id: u64
+) -> u64
+    requires table.len <= 4u64
+    requires idx <= table.len
+    terminates by table.len - idx
+{
+    transition (idx >= table.len) {
+        true -> 999u64,
+        false -> {
+            let current: CleanupMachineSpec = machine_at(table, idx);
+            transition (current.id == target_id) {
+                true -> idx,
+                false -> find_machine_linear(table, idx + 1u64, target_id)
+            }
+        }
+    }
+}
+
+public machine find_machine_slot(
+    table: CleanupMachineTable,
+    target_id: u64
+) -> u64
+    requires table.len <= 4u64
+{
+    find_machine_linear(table, 0u64, target_id)
+}
+
+public machine validate_owned_target(
+    decl: CleanupDeclarationSpec,
+    target: CleanupMachineSpec
+) -> CleanupStatus {
+    transition (target.structural_param_count != 1u64) {
+        true -> status_bad_target_signature(),
+        false -> {
+            let valid: bool = target.result_is_unit && target.scalar_param_count == 0u64 && target.param0_position == 0u64 && target.param0_structural_type == decl.type_id
+                && target.param0_is_owned && target.param0_multiplicity == decl.multiplicity;
+            transition (valid) {
+                true -> status_ok(),
+                false -> status_bad_target_signature()
+            }
+        }
+    }
+}
+
+public machine validate_selection(
+    table: CleanupMachineTable,
+    decl: CleanupDeclarationSpec
+) -> CleanupStatus
+    requires table.len <= 4u64
+{
+    transition (!machines_have_unique_ids(table)) {
+        true -> status_duplicate_machine(),
+        false -> {
+            transition (!decl.has_nominal_cleanup) {
+                true -> status_ok(),
+                false -> {
+                    let bad_decl: bool = decl.selection_identity != decl.identity || decl.is_copyable || decl.no_code_affine_cleanup || decl.selection_package == 0u64;
+                    transition (bad_decl) {
+                        true -> status_bad_selection(),
+                        false -> {
+                            let slot: u64 = find_machine_slot(table, decl.cleanup_machine);
+                            transition (slot >= table.len) {
+                                true -> status_missing_target(),
+                                false -> validate_owned_target(decl, machine_at(table, slot))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only the selected cleanup machine or the carrier's declaring package may
+// decompose it. Generic helper authority follows the template's package.
+public machine decomposition_authorized(
+    cleanup_machine: u64,
+    carrier_owner_package: u64,
+    current_machine: u64,
+    has_machine_decl: bool,
+    machine_package: u64,
+    has_specialization: bool,
+    template_package: u64
+) -> CleanupStatus {
+    transition (current_machine == cleanup_machine) {
+        true -> status_ok(),
+        false -> {
+            transition (!has_machine_decl) {
+                true -> status_unauthorized_decomposition(),
+                false -> {
+                    let owner: u64 = transition_owner_package(has_specialization, machine_package, template_package);
+                    transition (carrier_owner_package != 0u64 && carrier_owner_package == owner) {
+                        true -> status_ok(),
+                        false -> status_unauthorized_decomposition()
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transition_owner_package(
+    has_specialization: bool,
+    machine_package: u64,
+    template_package: u64
+) -> u64 {
+    transition (has_specialization) {
+        true -> template_package,
+        false -> machine_package
+    }
+}
+
+public machine contract_is_safe_for_cleanup(
+    contract: MachineContractSummary
+) -> bool {
+    !contract.may_block && !contract.may_suspend && !contract.has_crash_routes && !contract.has_service_ceiling && !contract.has_sync_entries
+}
+
+// Iterative 3-color DFS work stack (up to 8 entries) for tail-recursive
+// validation of automatic cleanup normal returns.
+data DfsStack [copy] {
+    len: u64;
+    s0: u64;
+    r0: bool;
+    s1: u64;
+    r1: bool;
+    s2: u64;
+    r2: bool;
+    s3: u64;
+    r3: bool;
+    s4: u64;
+    r4: bool;
+    s5: u64;
+    r5: bool;
+    s6: u64;
+    r6: bool;
+    s7: u64;
+    r7: bool;
+}
+
+data ColorMarks [copy] {
+    c0: u64;
+    c1: u64;
+    c2: u64;
+    c3: u64;
+}
+
+machine color_at(
+    marks: ColorMarks,
+    slot: u64
+) -> u64
+    requires slot < 4u64
+{
+    transition (slot) {
+        0u64 -> marks.c0,
+        1u64 -> marks.c1,
+        2u64 -> marks.c2,
+        _ -> marks.c3
+    }
+}
+
+machine set_color(
+    marks: ColorMarks,
+    slot: u64,
+    color: u64
+) -> ColorMarks
+    requires slot < 4u64
+{
+    transition (slot) {
+        0u64 -> ColorMarks { c0: color, c1: marks.c1, c2: marks.c2, c3: marks.c3 },
+        1u64 -> ColorMarks { c0: marks.c0, c1: color, c2: marks.c2, c3: marks.c3 },
+        2u64 -> ColorMarks { c0: marks.c0, c1: marks.c1, c2: color, c3: marks.c3 },
+        _ -> ColorMarks { c0: marks.c0, c1: marks.c1, c2: marks.c2, c3: color }
+    }
+}
+
+machine stack_slot_at(
+    stack: DfsStack,
+    idx: u64
+) -> u64
+    requires idx < 8u64
+{
+    transition (idx) {
+        0u64 -> stack.s0,
+        1u64 -> stack.s1,
+        2u64 -> stack.s2,
+        3u64 -> stack.s3,
+        4u64 -> stack.s4,
+        5u64 -> stack.s5,
+        6u64 -> stack.s6,
+        _ -> stack.s7
+    }
+}
+
+machine stack_ret_at(
+    stack: DfsStack,
+    idx: u64
+) -> bool
+    requires idx < 8u64
+{
+    transition (idx) {
+        0u64 -> stack.r0,
+        1u64 -> stack.r1,
+        2u64 -> stack.r2,
+        3u64 -> stack.r3,
+        4u64 -> stack.r4,
+        5u64 -> stack.r5,
+        6u64 -> stack.r6,
+        _ -> stack.r7
+    }
+}
+
+machine stack_push(
+    stack: DfsStack,
+    slot: u64,
+    returning: bool
+) -> DfsStack
+    requires stack.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (stack.len) {
+        0u64 ->
+            DfsStack {
+                len: 1u64,
+                s0: slot,
+                r0: returning,
+                s1: stack.s1,
+                r1: stack.r1,
+                s2: stack.s2,
+                r2: stack.r2,
+                s3: stack.s3,
+                r3: stack.r3,
+                s4: stack.s4,
+                r4: stack.r4,
+                s5: stack.s5,
+                r5: stack.r5,
+                s6: stack.s6,
+                r6: stack.r6,
+                s7: stack.s7,
+                r7: stack.r7
+            },
+        1u64 ->
+            DfsStack {
+                len: 2u64,
+                s0: stack.s0,
+                r0: stack.r0,
+                s1: slot,
+                r1: returning,
+                s2: stack.s2,
+                r2: stack.r2,
+                s3: stack.s3,
+                r3: stack.r3,
+                s4: stack.s4,
+                r4: stack.r4,
+                s5: stack.s5,
+                r5: stack.r5,
+                s6: stack.s6,
+                r6: stack.r6,
+                s7: stack.s7,
+                r7: stack.r7
+            },
+        2u64 ->
+            DfsStack {
+                len: 3u64,
+                s0: stack.s0,
+                r0: stack.r0,
+                s1: stack.s1,
+                r1: stack.r1,
+                s2: slot,
+                r2: returning,
+                s3: stack.s3,
+                r3: stack.r3,
+                s4: stack.s4,
+                r4: stack.r4,
+                s5: stack.s5,
+                r5: stack.r5,
+                s6: stack.s6,
+                r6: stack.r6,
+                s7: stack.s7,
+                r7: stack.r7
+            },
+        3u64 ->
+            DfsStack {
+                len: 4u64,
+                s0: stack.s0,
+                r0: stack.r0,
+                s1: stack.s1,
+                r1: stack.r1,
+                s2: stack.s2,
+                r2: stack.r2,
+                s3: slot,
+                r3: returning,
+                s4: stack.s4,
+                r4: stack.r4,
+                s5: stack.s5,
+                r5: stack.r5,
+                s6: stack.s6,
+                r6: stack.r6,
+                s7: stack.s7,
+                r7: stack.r7
+            },
+        4u64 ->
+            DfsStack {
+                len: 5u64,
+                s0: stack.s0,
+                r0: stack.r0,
+                s1: stack.s1,
+                r1: stack.r1,
+                s2: stack.s2,
+                r2: stack.r2,
+                s3: stack.s3,
+                r3: stack.r3,
+                s4: slot,
+                r4: returning,
+                s5: stack.s5,
+                r5: stack.r5,
+                s6: stack.s6,
+                r6: stack.r6,
+                s7: stack.s7,
+                r7: stack.r7
+            },
+        5u64 ->
+            DfsStack {
+                len: 6u64,
+                s0: stack.s0,
+                r0: stack.r0,
+                s1: stack.s1,
+                r1: stack.r1,
+                s2: stack.s2,
+                r2: stack.r2,
+                s3: stack.s3,
+                r3: stack.r3,
+                s4: stack.s4,
+                r4: stack.r4,
+                s5: slot,
+                r5: returning,
+                s6: stack.s6,
+                r6: stack.r6,
+                s7: stack.s7,
+                r7: stack.r7
+            },
+        6u64 ->
+            DfsStack {
+                len: 7u64,
+                s0: stack.s0,
+                r0: stack.r0,
+                s1: stack.s1,
+                r1: stack.r1,
+                s2: stack.s2,
+                r2: stack.r2,
+                s3: stack.s3,
+                r3: stack.r3,
+                s4: stack.s4,
+                r4: stack.r4,
+                s5: stack.s5,
+                r5: stack.r5,
+                s6: slot,
+                r6: returning,
+                s7: stack.s7,
+                r7: stack.r7
+            },
+        7u64 ->
+            DfsStack {
+                len: 8u64,
+                s0: stack.s0,
+                r0: stack.r0,
+                s1: stack.s1,
+                r1: stack.r1,
+                s2: stack.s2,
+                r2: stack.r2,
+                s3: stack.s3,
+                r3: stack.r3,
+                s4: stack.s4,
+                r4: stack.r4,
+                s5: stack.s5,
+                r5: stack.r5,
+                s6: stack.s6,
+                r6: stack.r6,
+                s7: slot,
+                r7: returning
+            },
+        _ -> stack
+    }
+}
+
+machine stack_pop(
+    stack: DfsStack
+) -> DfsStack
+    requires stack.len >= 1u64
+    requires stack.len <= 8u64
+    ensures result.len <= 8u64
+{
+    DfsStack {
+        len: stack.len - 1u64,
+        s0: stack.s0,
+        r0: stack.r0,
+        s1: stack.s1,
+        r1: stack.r1,
+        s2: stack.s2,
+        r2: stack.r2,
+        s3: stack.s3,
+        r3: stack.r3,
+        s4: stack.s4,
+        r4: stack.r4,
+        s5: stack.s5,
+        r5: stack.r5,
+        s6: stack.s6,
+        r6: stack.r6,
+        s7: stack.s7,
+        r7: stack.r7
+    }
+}
+
+machine push_callee_if_present(
+    table: CleanupMachineTable,
+    stack: DfsStack,
+    callee_id: u64
+) -> DfsStack
+    requires table.len <= 4u64
+    requires stack.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (callee_id == 0u64) {
+        true -> stack,
+        false -> {
+            let slot: u64 = find_machine_slot(table, callee_id);
+            transition (slot < table.len) {
+                true -> stack_push(stack, slot, false),
+                false -> stack
+            }
+        }
+    }
+}
+
+machine callee_exists_or_none(
+    table: CleanupMachineTable,
+    callee_id: u64
+) -> bool
+    requires table.len <= 4u64
+{
+    transition (callee_id == 0u64) {
+        true -> true,
+        false -> {
+            let slot: u64 = find_machine_slot(table, callee_id);
+            slot < table.len
+        }
+    }
+}
+
+machine validate_normal_returns_dfs(
+    table: CleanupMachineTable,
+    stack: DfsStack,
+    marks: ColorMarks,
+    fuel: u64
+) -> CleanupStatus
+    requires table.len <= 4u64
+    requires stack.len <= 8u64
+    terminates by fuel
+{
+    transition (stack.len == 0u64 || fuel == 0u64) {
+        true -> status_ok(),
+        false -> {
+            let top: u64 = stack.len - 1u64;
+            let slot: u64 = stack_slot_at(stack, top);
+            let returning: bool = stack_ret_at(stack, top);
+            let popped: DfsStack = stack_pop(stack);
+            transition (slot >= table.len) {
+                true -> status_missing_target(),
+                false -> {
+                    transition (returning) {
+                        true -> validate_normal_returns_dfs(table, popped, set_color(marks, slot, 2u64), fuel - 1u64),
+                        false -> {
+                            let color: u64 = color_at(marks, slot);
+                            transition (color == 2u64) {
+                                true -> validate_normal_returns_dfs(table, popped, marks, fuel - 1u64),
+                                false -> {
+                                    transition (color == 1u64) {
+                                        true -> status_recursive_cleanup(),
+                                        false -> {
+                                            let m: CleanupMachineSpec = machine_at(table, slot);
+                                            transition (!contract_is_safe_for_cleanup(m.contract) || m.has_boundary_call || m.has_unsafe_callable) {
+                                                true -> status_unsafe_contract(),
+                                                false -> {
+                                                    transition (!m.has_blocks || m.has_unranked_cycle || m.has_abnormal_terminator) {
+                                                        true -> status_unranked_cycle_or_abnormal_exit(),
+                                                        false -> {
+                                                            transition (!callee_exists_or_none(table, m.callee0) || !callee_exists_or_none(table, m.callee1)) {
+                                                                true -> status_missing_target(),
+                                                                false -> {
+                                                                    let s1: DfsStack = stack_push(popped, slot, true);
+                                                                    let s2: DfsStack = push_callee_if_present(table, s1, m.callee1);
+                                                                    let s3: DfsStack = push_callee_if_present(table, s2, m.callee0);
+                                                                    validate_normal_returns_dfs(table, s3, set_color(marks, slot, 1u64), fuel - 1u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_normal_returns(
+    table: CleanupMachineTable,
+    cleanup_machine: u64
+) -> CleanupStatus
+    requires table.len <= 4u64
+{
+    transition (!machines_have_unique_ids(table)) {
+        true -> status_duplicate_machine(),
+        false -> {
+            transition (cleanup_machine == 0u64) {
+                true -> status_ok(),
+                false -> {
+                    let first: u64 = find_machine_slot(table, cleanup_machine);
+                    transition (first >= table.len) {
+                        true -> status_missing_target(),
+                        false -> {
+                            let init_stack: DfsStack = DfsStack {
+                                len: 1u64,
+                                s0: first,
+                                r0: false,
+                                s1: 0u64,
+                                r1: false,
+                                s2: 0u64,
+                                r2: false,
+                                s3: 0u64,
+                                r3: false,
+                                s4: 0u64,
+                                r4: false,
+                                s5: 0u64,
+                                r5: false,
+                                s6: 0u64,
+                                r6: false,
+                                s7: 0u64,
+                                r7: false
+                            };
+                            let init_marks: ColorMarks = ColorMarks { c0: 0u64, c1: 0u64, c2: 0u64, c3: 0u64 };
+                            validate_normal_returns_dfs(table, init_stack, init_marks, 32u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

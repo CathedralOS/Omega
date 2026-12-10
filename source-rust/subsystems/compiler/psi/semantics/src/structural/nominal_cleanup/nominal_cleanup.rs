@@ -1,17 +1,51 @@
 use terminal_psi::{StructuralTypeDeclaration, TerminalMachine, TerminalMachineResult};
 
+enum MachineIndex<'a> {
+    Sorted(&'a [TerminalMachine]),
+    Indexed(Vec<(semantic_vocabulary::MachineId, usize)>),
+}
+
+impl<'a> MachineIndex<'a> {
+    fn new(
+        machines: &'a [TerminalMachine],
+        duplicate_error: &'static str,
+    ) -> Result<Self, &'static str> {
+        if machines.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            return Ok(Self::Sorted(machines));
+        }
+        let mut positions: Vec<_> = machines
+            .iter()
+            .enumerate()
+            .map(|(slot, machine)| (machine.id, slot))
+            .collect();
+        positions.sort_unstable_by_key(|&(id, _)| id);
+        if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(duplicate_error);
+        }
+        Ok(Self::Indexed(positions))
+    }
+
+    fn slot(&self, id: semantic_vocabulary::MachineId) -> Option<usize> {
+        match self {
+            Self::Sorted(machines) => machines
+                .binary_search_by_key(&id, |machine| machine.id)
+                .ok(),
+            Self::Indexed(positions) => positions
+                .binary_search_by_key(&id, |&(machine_id, _)| machine_id)
+                .ok()
+                .map(|idx| positions[idx].1),
+        }
+    }
+}
+
 /// Authenticate declaration selections once before replaying operations.
 /// A claimed hook cannot make copyable or no-code storage acquire a new
 /// disposition, and an absent identity supplies no declaration evidence.
 pub fn validate_selections(module: &terminal_psi::TerminalModule) -> Result<(), &'static str> {
-    let machines = module
-        .machines
-        .iter()
-        .map(|machine| (machine.id, machine))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    if machines.len() != module.machines.len() {
-        return Err("nominal cleanup has duplicate machine identities");
-    }
+    let machines = MachineIndex::new(
+        &module.machines,
+        "nominal cleanup has duplicate machine identities",
+    )?;
     for declaration in &module.types.structural_types {
         let Some(selection) = &declaration.nominal_cleanup else {
             continue;
@@ -30,10 +64,10 @@ pub fn validate_selections(module: &terminal_psi::TerminalModule) -> Result<(), 
             &module.identities,
             selection.declaration.identity(),
         )?;
-        let target = machines
-            .get(&selection.cleanup_machine)
+        let target_slot = machines
+            .slot(selection.cleanup_machine)
             .ok_or("selected owned cleanup target is absent")?;
-        validate_owned_target(declaration, target)?;
+        validate_owned_target(declaration, &module.machines[target_slot])?;
     }
     Ok(())
 }
@@ -42,28 +76,29 @@ pub fn validate_selections(module: &terminal_psi::TerminalModule) -> Result<(), 
 /// actual closed bodies without publishing a stronger contract; calls
 /// through a requirement still need its public termination promise.
 pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<(), &'static str> {
-    use std::collections::BTreeMap;
     use terminal_psi::Terminator;
-    let positions: BTreeMap<_, _> = module
-        .machines
-        .iter()
-        .enumerate()
-        .map(|(slot, machine)| (machine.id, slot))
-        .collect();
-    if positions.len() != module.machines.len() {
-        return Err("cleanup completion has duplicate machine identities");
-    }
-    let mut visited = vec![0u8; module.machines.len()];
-    for selection in module
+    let positions = MachineIndex::new(
+        &module.machines,
+        "cleanup completion has duplicate machine identities",
+    )?;
+    let mut selections = module
         .types
         .structural_types
         .iter()
         .filter_map(|ty| ty.nominal_cleanup.as_ref())
-    {
-        let first = *positions
-            .get(&selection.cleanup_machine)
+        .peekable();
+    if selections.peek().is_none() {
+        return Ok(());
+    }
+    let mut visited = vec![0u8; module.machines.len()];
+    let mut pending = Vec::new();
+    let mut callees = Vec::new();
+    for selection in selections {
+        let first = positions
+            .slot(selection.cleanup_machine)
             .ok_or("cleanup completion target is absent")?;
-        let mut pending = vec![(first, false)];
+        pending.clear();
+        pending.push((first, false));
         while let Some((slot, returning)) = pending.pop() {
             if returning {
                 visited[slot] = 2;
@@ -100,7 +135,7 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
             if !cycles.is_empty() && machine.ranked_scc.is_none() {
                 return Err("automatic cleanup has an unranked control cycle");
             }
-            let mut callees = Vec::new();
+            callees.clear();
             for block in &machine.blocks {
                 if matches!(
                     block.terminator,
@@ -130,8 +165,8 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
                         }
                     }
                     callees.push(
-                        *positions
-                            .get(&callee)
+                        positions
+                            .slot(callee)
                             .ok_or("cleanup callee body is absent")?,
                     );
                 }
@@ -178,7 +213,7 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
             }
             visited[slot] = 1;
             pending.push((slot, true));
-            pending.extend(callees.into_iter().rev().map(|callee| (callee, false)));
+            pending.extend(callees.iter().rev().copied().map(|callee| (callee, false)));
         }
     }
     Ok(())
