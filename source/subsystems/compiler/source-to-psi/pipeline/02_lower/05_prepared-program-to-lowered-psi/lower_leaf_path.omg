@@ -596,7 +596,7 @@ public machine find_data_field(src: @[u8], prog: @|pops|::ProgramArena, data_dec
                 match raw_sub <= 64 { true -> raw_sub, _ -> 1 }
             }
         };
-        let next_leaf: u64 = match leaf_acc <= 255 - sub_leaves { true -> leaf_acc + sub_leaves, _ -> 255 };
+        let next_leaf: u64 = match sub_leaves <= 64 && leaf_acc <= 255 - sub_leaves { true -> leaf_acc + sub_leaves, _ -> 255 };
         walk(src, prog, owner_fid, fm, mc, is_mono, k + 1, next_leaf, f_pos, f_len, f_hash)
     }
 }
