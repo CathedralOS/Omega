@@ -1,0 +1,132 @@
+// Integer arithmetic policy bridge (formation conditions, trap predicates, shift count laws).
+// Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/integer_policy.rs` 1:1.
+
+use numerics/arithmetic.omg as arith;
+
+public const PRIM_ADD: u8 = 0u8;
+public const PRIM_SUBTRACT: u8 = 1u8;
+public const PRIM_MULTIPLY: u8 = 2u8;
+public const PRIM_DIVIDE: u8 = 3u8;
+public const PRIM_REMAINDER: u8 = 4u8;
+public const PRIM_SHIFT_LEFT: u8 = 5u8;
+public const PRIM_SHIFT_RIGHT: u8 = 6u8;
+
+public const RESULT_LAW_MATHEMATICAL: u8 = 0u8;
+public const RESULT_LAW_WRAP_TO_CARRIER: u8 = 1u8;
+public const RESULT_LAW_CLAMP_TO_CARRIER: u8 = 2u8;
+
+// Formation condition bitflags.
+public const FORM_NONE: u8 = 0u8;
+public const FORM_NONZERO_DIVISOR: u8 = 1u8;
+public const FORM_SHIFT_COUNT_WITHIN_WIDTH: u8 = 2u8;
+public const FORM_RESULT_REPRESENTABLE: u8 = 4u8;
+public const FORM_EXACT_DIVIDE: u8 = 5u8; // NONZERO_DIVISOR | RESULT_REPRESENTABLE
+public const FORM_EXACT_SHIFT: u8 = 6u8; // SHIFT_COUNT_WITHIN_WIDTH | RESULT_REPRESENTABLE
+
+// Trap predicate bitflags.
+public const TRAP_NONE: u8 = 0u8;
+public const TRAP_RESULT_OUTSIDE_CARRIER: u8 = 1u8;
+public const TRAP_ZERO_DIVISOR: u8 = 2u8;
+public const TRAP_SIGNED_MIN_DIV_NEG_ONE: u8 = 4u8;
+public const TRAP_SHIFT_COUNT_OUT_OF_RANGE: u8 = 8u8;
+public const TRAP_DIVIDE: u8 = 6u8; // ZERO_DIVISOR | SIGNED_MIN_DIV_NEG_ONE
+public const TRAP_SHIFT: u8 = 9u8; // SHIFT_COUNT_OUT_OF_RANGE | RESULT_OUTSIDE_CARRIER
+
+public const SHIFT_LAW_NOT_APPLICABLE: u8 = 0u8;
+public const SHIFT_LAW_MUST_BE_WITHIN_WIDTH: u8 = 1u8;
+public const SHIFT_LAW_EUCLIDEAN_MODULO_WIDTH: u8 = 2u8;
+public const SHIFT_LAW_TRAPS_WHEN_OUT_OF_RANGE: u8 = 3u8;
+
+public data IntegerPolicyBridge [copy] {
+    result_law: u8;
+    formation_mask: u8;
+    trap_mask: u8;
+    shift_count_law: u8;
+}
+
+public machine integer_policy_bridge(
+    primitive: u8,
+    policy: u8
+) -> IntegerPolicyBridge {
+    let result_law: u8 = match policy {
+        2u8 -> RESULT_LAW_WRAP_TO_CARRIER,
+        3u8 -> RESULT_LAW_CLAMP_TO_CARRIER,
+        _ -> RESULT_LAW_MATHEMATICAL
+    };
+    let is_add_sub_mul: bool = primitive == PRIM_ADD || primitive == PRIM_SUBTRACT || primitive == PRIM_MULTIPLY;
+    let is_div_rem: bool = primitive == PRIM_DIVIDE || primitive == PRIM_REMAINDER;
+    let is_shift: bool = primitive == PRIM_SHIFT_LEFT || primitive == PRIM_SHIFT_RIGHT;
+
+    let formation_mask: u8 = match policy == |arith|::ARITH_EXACT {
+        true ->
+            match is_add_sub_mul {
+                true -> FORM_RESULT_REPRESENTABLE,
+                _ ->
+                    match is_div_rem {
+                        true -> FORM_EXACT_DIVIDE,
+                        _ ->
+                            match primitive == PRIM_SHIFT_LEFT {
+                                true -> FORM_EXACT_SHIFT,
+                                _ ->
+                                    match primitive == PRIM_SHIFT_RIGHT {
+                                        true -> FORM_SHIFT_COUNT_WITHIN_WIDTH,
+                                        _ -> FORM_NONE
+                                    }
+                            }
+                    }
+            },
+        _ ->
+            match policy == |arith|::ARITH_WRAPPING || policy == |arith|::ARITH_SATURATING {
+                true ->
+                    match is_div_rem {
+                        true -> FORM_NONZERO_DIVISOR,
+                        _ ->
+                            match policy == |arith|::ARITH_SATURATING && is_shift {
+                                true -> FORM_SHIFT_COUNT_WITHIN_WIDTH,
+                                _ -> FORM_NONE
+                            }
+                    },
+                _ -> FORM_NONE
+            }
+    };
+
+    let trap_mask: u8 = match policy == |arith|::ARITH_TRAPPING {
+        true ->
+            match is_add_sub_mul {
+                true -> TRAP_RESULT_OUTSIDE_CARRIER,
+                _ ->
+                    match is_div_rem {
+                        true -> TRAP_DIVIDE,
+                        _ ->
+                            match primitive == PRIM_SHIFT_LEFT {
+                                true -> TRAP_SHIFT,
+                                _ ->
+                                    match primitive == PRIM_SHIFT_RIGHT {
+                                        true -> TRAP_SHIFT_COUNT_OUT_OF_RANGE,
+                                        _ -> TRAP_NONE
+                                    }
+                            }
+                    }
+            },
+        _ -> TRAP_NONE
+    };
+
+    let shift_count_law: u8 = match is_shift {
+        true ->
+            match policy {
+                1u8 -> SHIFT_LAW_MUST_BE_WITHIN_WIDTH,
+                3u8 -> SHIFT_LAW_MUST_BE_WITHIN_WIDTH,
+                2u8 -> SHIFT_LAW_EUCLIDEAN_MODULO_WIDTH,
+                4u8 -> SHIFT_LAW_TRAPS_WHEN_OUT_OF_RANGE,
+                _ -> SHIFT_LAW_NOT_APPLICABLE
+            },
+        _ -> SHIFT_LAW_NOT_APPLICABLE
+    };
+
+    IntegerPolicyBridge {
+        result_law: result_law,
+        formation_mask: formation_mask,
+        trap_mask: trap_mask,
+        shift_count_law: shift_count_law
+    }
+}

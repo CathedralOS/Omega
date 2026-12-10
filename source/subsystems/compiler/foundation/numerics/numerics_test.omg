@@ -1,0 +1,316 @@
+// Unit tests for `source/subsystems/compiler/foundation/numerics/`.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use numerics/arithmetic.omg as arith;
+use numerics/integer_carrier.omg as ic;
+use numerics/integer_policy.omg as ip;
+use numerics/integer_bounds.omg as ib;
+use numerics/scalar_predicates.omg as sp;
+use numerics/float_projection.omg as fp;
+
+public data NumericsTestBufs {
+    dde: |dde|::DomainDigestEncoder;
+    fmt_buf: [u8; 32];
+}
+
+public trait NumericsTests {
+    machine run(
+        bufs: @mutable NumericsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data NumericsTestFn = machine(bufs: @mutable NumericsTestBufs) crashes? Trap terminates?;
+
+public machine with_numerics_bufs<const Test: NumericsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: NumericsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> loop_eq(a, b, 0u64),
+        _ -> false
+    }
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine digest_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_arithmetic_and_integer_carriers(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap
+    terminates?
+{
+    let w_name: [u8; 8] = "Wrapping";
+    let s_name: [u8; 10] = "Saturating";
+    let t_name: [u8; 8] = "Trapping";
+    let e_name: [u8; 5] = "Exact";
+    require_true(|arith|::arith_from_name(@w_name[..]) == |arith|::ARITH_WRAPPING);
+    require_true(|arith|::arith_from_name(@s_name[..]) == |arith|::ARITH_SATURATING);
+    require_true(|arith|::arith_from_name(@t_name[..]) == |arith|::ARITH_TRAPPING);
+    require_true(|arith|::arith_from_name(@e_name[..]) == |arith|::ARITH_NONE);
+    require_true(|arith|::arith_operator_suffix_byte(|arith|::ARITH_WRAPPING) == 37u8);
+    require_true(|arith|::arith_combine(|arith|::ARITH_EXACT, |arith|::ARITH_TRAPPING) == |arith|::ARITH_TRAPPING);
+
+    // Decimal shorthand parsing & formatting.
+    let s_u8: [u8; 2] = "u8";
+    let s_i257: [u8; 4] = "i257";
+    let s_umax: [u8; 21] = "u18446744073709551615";
+    let s_ovf: [u8; 21] = "u18446744073709551616";
+    let s_lead0: [u8; 3] = "u08";
+    let s_bare: [u8; 1] = "u";
+
+    let c_u8: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling(@s_u8[..]);
+    require_true(c_u8.some && !|ic|::fixed_int_is_signed(c_u8.carrier) && c_u8.carrier.width == 8u64);
+    let c_i257: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling(@s_i257[..]);
+    require_true(c_i257.some && |ic|::fixed_int_is_signed(c_i257.carrier) && c_i257.carrier.width == 257u64);
+    let c_umax: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling(@s_umax[..]);
+    require_true(c_umax.some && c_umax.carrier.width == 18446744073709551615u64);
+    require_true(!|ic|::fixed_int_from_decimal_spelling(@s_ovf[..]).some);
+    require_true(!|ic|::fixed_int_from_decimal_spelling(@s_lead0[..]).some);
+    require_true(!|ic|::fixed_int_from_decimal_spelling(@s_bare[..]).some);
+
+    let wr: |cb|::WriteResult = |ic|::fixed_int_format(c_i257.carrier, @mutable bufs.fmt_buf[..]);
+    require_true(wr.ok && wr.next_pos == 4u64 && bytes_eq(@bufs.fmt_buf[..4u64], @s_i257[..]));
+
+    // Zero-alloc bit-length membership for signed & unsigned carriers (including i1, i8, i64, i257).
+    let i1: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_SIGNED, width: 1u64 };
+    require_true(|ic|::fixed_int_admits_i64(i1, -1i64));
+    require_true(|ic|::fixed_int_admits_i64(i1, 0i64));
+    require_true(!|ic|::fixed_int_admits_i64(i1, 1i64));
+    require_true(!|ic|::fixed_int_admits_i64(i1, -2i64));
+
+    let i8c: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_SIGNED, width: 8u64 };
+    require_true(|ic|::fixed_int_admits_i64(i8c, -128i64));
+    require_true(!|ic|::fixed_int_admits_i64(i8c, -129i64));
+    require_true(|ic|::fixed_int_admits_i64(i8c, 127i64));
+    require_true(!|ic|::fixed_int_admits_i64(i8c, 128i64));
+
+    // Wide i257 admits -2^256 (257 bits, pow2) but rejects -(2^256 + 1) (257 bits, not pow2) and +2^256.
+    require_true(|ic|::fixed_int_admits_bits(c_i257.carrier, true, 257u64, true));
+    require_true(!|ic|::fixed_int_admits_bits(c_i257.carrier, true, 257u64, false));
+    require_true(!|ic|::fixed_int_admits_bits(c_i257.carrier, false, 257u64, true));
+    require_true(|ic|::fixed_int_admits_bits(c_i257.carrier, false, 256u64, false));
+
+    // Native scalar bytes.
+    require_true(|ic|::fixed_int_native_scalar_bytes(c_u8.carrier).some && |ic|::fixed_int_native_scalar_bytes(c_u8.carrier).bytes == 1u64);
+    require_true(!|ic|::fixed_int_native_scalar_bytes(c_i257.carrier).some);
+}
+
+public machine test_integer_policy_bridge(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap
+    terminates?
+{
+    let add_exact: |ip|::IntegerPolicyBridge = |ip|::integer_policy_bridge(|ip|::PRIM_ADD, |arith|::ARITH_EXACT);
+    require_true(add_exact.result_law == |ip|::RESULT_LAW_MATHEMATICAL && add_exact.formation_mask == |ip|::FORM_RESULT_REPRESENTABLE && add_exact.trap_mask == |ip|::TRAP_NONE);
+
+    let add_wrap: |ip|::IntegerPolicyBridge = |ip|::integer_policy_bridge(|ip|::PRIM_ADD, |arith|::ARITH_WRAPPING);
+    require_true(add_wrap.result_law == |ip|::RESULT_LAW_WRAP_TO_CARRIER && add_wrap.formation_mask == |ip|::FORM_NONE);
+
+    let div_trap: |ip|::IntegerPolicyBridge = |ip|::integer_policy_bridge(|ip|::PRIM_DIVIDE, |arith|::ARITH_TRAPPING);
+    require_true(div_trap.formation_mask == |ip|::FORM_NONE && div_trap.trap_mask == |ip|::TRAP_DIVIDE);
+
+    let shl_exact: |ip|::IntegerPolicyBridge = |ip|::integer_policy_bridge(|ip|::PRIM_SHIFT_LEFT, |arith|::ARITH_EXACT);
+    require_true(shl_exact.formation_mask == |ip|::FORM_EXACT_SHIFT && shl_exact.shift_count_law == |ip|::SHIFT_LAW_MUST_BE_WITHIN_WIDTH);
+
+    let shr_trap: |ip|::IntegerPolicyBridge = |ip|::integer_policy_bridge(|ip|::PRIM_SHIFT_RIGHT, |arith|::ARITH_TRAPPING);
+    require_true(shr_trap.trap_mask == |ip|::TRAP_SHIFT_COUNT_OUT_OF_RANGE && shr_trap.shift_count_law == |ip|::SHIFT_LAW_TRAPS_WHEN_OUT_OF_RANGE);
+
+    // Float projection contract identities.
+    let ns: [u8; 5] = "Float";
+    let m32: [u8; 9] = "meaning32";
+    let m64: [u8; 9] = "meaning64";
+    require_true(|fp|::float_proj_from_source_identity(@ns[..], @m32[..]) == |fp|::FLOAT_PROJ_MEANING32);
+    require_true(|fp|::float_proj_from_source_identity(@ns[..], @m64[..]) == |fp|::FLOAT_PROJ_MEANING64);
+    let id32: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
+    let id64: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING64);
+    require_true(id32.format == 32u16 && id32.operation == 1u8 && id32.catalog_version == 1u16);
+    require_true(id64.format == 64u16 && id64.operation == 2u8 && id64.catalog_version == 1u16);
+    require_true(!digest_eq(id32.commitment, id64.commitment));
+}
+
+public machine test_integer_bounds_and_scalar_predicates(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Signed interval multiply: [-3, 2] * [-4, 5] = [-15, 12], intersected with [-10, 20] = [-10, 12].
+    let steps: [|ib|::IntegerBoundStep; 5] = [
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_BOUNDS,
+            low: -3i64,
+            high: 2i64,
+            obs_index: 0u32
+        },
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_BOUNDS,
+            low: -4i64,
+            high: 5i64,
+            obs_index: 0u32
+        },
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_MULTIPLY,
+            low: 0i64,
+            high: 0i64,
+            obs_index: 0u32
+        },
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_BOUNDS,
+            low: -10i64,
+            high: 20i64,
+            obs_index: 0u32
+        },
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_INTERSECT,
+            low: 0i64,
+            high: 0i64,
+            obs_index: 0u32
+        }
+    ];
+    let obs_p: [bool; 0] = [];
+    let obs_v: [i64; 0] = [];
+    let r1: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@steps[..], @obs_p[..], @obs_v[..]);
+    require_true(r1.status == |ib|::BOUNDS_OK && r1.low == -10i64 && r1.high == 12i64);
+
+    // Comparison indicators: [1, 2] < [5, 6] => always=1, possible=1.
+    let cmp_steps: [|ib|::IntegerBoundStep; 3] = [
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_BOUNDS,
+            low: 1i64,
+            high: 2i64,
+            obs_index: 0u32
+        },
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_BOUNDS,
+            low: 5i64,
+            high: 6i64,
+            obs_index: 0u32
+        },
+        |ib|::IntegerBoundStep {
+            kind: |ib|::STEP_LESS_THAN,
+            low: 0i64,
+            high: 0i64,
+            obs_index: 0u32
+        }
+    ];
+    let r2: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@cmp_steps[..], @obs_p[..], @obs_v[..]);
+    require_true(r2.status == |ib|::BOUNDS_OK && r2.low == 1i64 && r2.high == 1i64);
+
+    // Scalar predicate short-circuit: `false && <missing leaf>` succeeds as `false` without reading leaf 0.
+    let nodes: [|sp|::PredicateNode; 3] = [
+        |sp|::PredicateNode {
+            kind: |sp|::PNODE_VALUE,
+            value: |sp|::scalar_bool(false),
+            leaf_id: 0u32,
+            operator: 0u8,
+            left: 0u32,
+            right: 0u32
+        },
+        |sp|::PredicateNode {
+            kind: |sp|::PNODE_LEAF,
+            value: |sp|::scalar_unknown(),
+            leaf_id: 0u32,
+            operator: 0u8,
+            left: 0u32,
+            right: 0u32
+        },
+        |sp|::PredicateNode {
+            kind: |sp|::PNODE_BINARY,
+            value: |sp|::scalar_unknown(),
+            leaf_id: 0u32,
+            operator: |sp|::PRED_OP_AND,
+            left: 0u32,
+            right: 1u32
+        }
+    ];
+    let lp: [bool; 1] = [false];
+    let lv: [|sp|::ScalarValue; 1] = [|sp|::scalar_unknown()];
+    let sc: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes(2u32, @nodes[..], @lp[..], @lv[..], false);
+    require_true(sc.some && sc.value.kind == |sp|::SCALAR_BOOLEAN && !sc.value.bool_val);
+
+    // Cyclic predicate rejects cleanly.
+    let cyc: [|sp|::PredicateNode; 1] = [|sp|::PredicateNode { kind: |sp|::PNODE_FORWARD, value: |sp|::scalar_unknown(), leaf_id: 0u32, operator: 0u8, left: 0u32, right: 0u32 }];
+    let cyc_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes(0u32, @cyc[..], @lp[..], @lv[..], false);
+    require_true(!cyc_res.some);
+
+    // Silence unused bufs.
+    let _id: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
+}

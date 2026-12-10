@@ -1,0 +1,304 @@
+// Width-indexed fixed integer carriers (`FixedInteger`, `IntegerSign`).
+// Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/integer_carrier.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const SIGN_SIGNED: u8 = 0u8;
+public const SIGN_UNSIGNED: u8 = 1u8;
+
+public data FixedInteger [copy] {
+    sign: u8;
+    width: u64;
+}
+
+public data OptFixedInteger [copy] {
+    some: bool;
+    carrier: FixedInteger;
+}
+
+public data OptScalarBytes [copy] {
+    some: bool;
+    bytes: u64;
+}
+
+public machine fixed_int_u8(
+) -> FixedInteger {
+    FixedInteger { sign: SIGN_UNSIGNED, width: 8u64 }
+}
+
+public machine fixed_int_u64(
+) -> FixedInteger {
+    FixedInteger { sign: SIGN_UNSIGNED, width: 64u64 }
+}
+
+public machine fixed_int_new(
+    sign: u8,
+    width: u64
+) -> OptFixedInteger {
+    match (sign == SIGN_SIGNED || sign == SIGN_UNSIGNED) && width > 0u64 {
+        true -> OptFixedInteger {
+                some: true,
+                carrier: FixedInteger { sign: sign, width: width }
+            },
+        _ -> OptFixedInteger {
+                some: false,
+                carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
+            }
+    }
+}
+
+public machine fixed_int_is_signed(
+    carrier: FixedInteger
+) -> bool {
+    carrier.sign == SIGN_SIGNED
+}
+
+public machine fixed_int_eq(
+    a: FixedInteger,
+    b: FixedInteger
+) -> bool {
+    a.sign == b.sign && a.width == b.width
+}
+
+public machine fixed_int_from_decimal_digits(
+    sign: u8,
+    digits: @[u8]
+) -> OptFixedInteger
+    terminates?
+{
+    match digits.length == 0u64 {
+        true -> OptFixedInteger {
+                some: false,
+                carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
+            },
+        _ ->
+            match digits[0u64] == 48u8 {
+                true -> OptFixedInteger {
+                        some: false,
+                        carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
+                    },
+                _ -> parse_loop(sign, digits, 0u64, 0u64)
+            }
+    }
+
+    machine parse_loop(
+        sign: u8,
+        digits: @[u8],
+        i: u64,
+        acc: u64
+    ) -> OptFixedInteger
+        requires i <= digits.length
+        terminates?
+    {
+        transition i < digits.length {
+            true -> {
+                let b: u8 = digits[i];
+                match b >= 48u8 && b <= 57u8 {
+                    true -> {
+                        let d: u64 = (b - 48u8) as u64;
+                        // Max u64 is 18446744073709551615; guard acc * 10 + d <= u64::MAX.
+                        match acc <= 1844674407370955160u64 || (acc == 1844674407370955161u64 && d <= 5u64) {
+                            true -> parse_loop(sign, digits, i + 1u64, acc * 10u64 + d),
+                            _ -> OptFixedInteger {
+                                    some: false,
+                                    carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
+                                }
+                        }
+                    },
+                    _ -> OptFixedInteger {
+                            some: false,
+                            carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
+                        }
+                }
+            },
+            _ -> fixed_int_new(sign, acc)
+        }
+    }
+}
+
+public machine fixed_int_from_decimal_spelling(
+    name: @[u8]
+) -> OptFixedInteger
+    terminates?
+{
+    match name.length < 2u64 {
+        true -> OptFixedInteger {
+                some: false,
+                carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
+            },
+        _ -> {
+            let lead: u8 = name[0u64];
+            match lead == 117u8 {
+                true -> fixed_int_from_decimal_digits(SIGN_UNSIGNED, @name[1u64..name.length]),
+                _ ->
+                    match lead == 105u8 {
+                        true -> fixed_int_from_decimal_digits(SIGN_SIGNED, @name[1u64..name.length]),
+                        _ -> OptFixedInteger {
+                                some: false,
+                                carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Arbitrary-width membership decided purely from magnitude bit-length and power-of-two flag
+// (mirrors the zero-allocation Rust `FixedInteger::admits` identity).
+public machine fixed_int_admits_bits(
+    carrier: FixedInteger,
+    negative: bool,
+    mag_bits: u64,
+    mag_is_pow2: bool
+) -> bool {
+    match carrier.width == 0u64 {
+        true -> false,
+        _ ->
+            match carrier.sign == SIGN_UNSIGNED {
+                true -> !negative && mag_bits <= carrier.width,
+                _ ->
+                    match !negative {
+                        true -> mag_bits < carrier.width,
+                        _ -> mag_bits < carrier.width || (mag_bits == carrier.width && mag_is_pow2)
+                    }
+            }
+    }
+}
+
+machine u64_bit_len(
+    v: u64
+) -> u64
+    terminates?
+{
+    loop_bits(v, 0u64)
+
+    machine loop_bits(
+        x: u64,
+        acc: u64
+    ) -> u64
+        requires acc <= 64u64
+        terminates?
+    {
+        transition x > 0u64 && acc < 64u64 {
+            true -> loop_bits(x >> 1u64, acc + 1u64),
+            _ -> acc
+        }
+    }
+}
+
+machine u64_is_pow2(
+    v: u64
+) -> bool {
+    match v == 0u64 {
+        true -> false,
+        _ -> (v & (v - 1u64)) == 0u64
+    }
+}
+
+public machine fixed_int_admits_u64(
+    carrier: FixedInteger,
+    value: u64
+) -> bool
+    terminates?
+{
+    fixed_int_admits_bits(carrier, false, u64_bit_len(value), u64_is_pow2(value))
+}
+
+public machine fixed_int_admits_i64(
+    carrier: FixedInteger,
+    value: i64
+) -> bool
+    terminates?
+{
+    match value >= 0i64 {
+        true -> fixed_int_admits_u64(carrier, value as u64),
+        _ ->
+            match value == -9223372036854775808i64 {
+                true -> fixed_int_admits_bits(carrier, true, 64u64, true),
+                _ -> {
+                    let mag: u64 = (-value) as u64;
+                    fixed_int_admits_bits(carrier, true, u64_bit_len(mag), u64_is_pow2(mag))
+                }
+            }
+    }
+}
+
+public machine fixed_int_native_scalar_bytes(
+    carrier: FixedInteger
+) -> OptScalarBytes {
+    match carrier.width {
+        8u64 -> OptScalarBytes { some: true, bytes: 1u64 },
+        16u64 -> OptScalarBytes { some: true, bytes: 2u64 },
+        32u64 -> OptScalarBytes { some: true, bytes: 4u64 },
+        64u64 -> OptScalarBytes { some: true, bytes: 8u64 },
+        _ -> OptScalarBytes { some: false, bytes: 0u64 }
+    }
+}
+
+public machine fixed_int_format(
+    carrier: FixedInteger,
+    out: @mutable [u8]
+) -> |cb|::WriteResult
+    terminates?
+{
+    let prefix: u8 = match carrier.sign == SIGN_SIGNED {
+        true -> 105u8,
+        _ -> 117u8
+    };
+    let r0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, prefix);
+    match !r0.ok {
+        true -> r0,
+        _ -> {
+            mutable tmp: [u8; 20];
+            let n: u64 = format_dec_rev(carrier.width, @mutable tmp, 0u64);
+            emit_rev(out, r0.next_pos, @tmp, n)
+        }
+    }
+
+    machine format_dec_rev(
+        v: u64,
+        buf: @mutable [u8; 20],
+        pos: u64
+    ) -> u64
+        requires pos <= 20u64
+        ensures result <= 20u64
+        terminates?
+    {
+        transition v > 0u64 && pos < 20u64 {
+            true -> {
+                let d: u8 = (v % 10u64) as u8;
+                buf[pos] = 48u8 + d;
+                format_dec_rev(v / 10u64, buf, pos + 1u64)
+            },
+            _ ->
+                match pos == 0u64 {
+                    true -> {
+                        buf[0u64] = 48u8;
+                        1u64
+                    },
+                    _ -> pos
+                }
+        }
+    }
+
+    machine emit_rev(
+        out: @mutable [u8],
+        pos: u64,
+        buf: @[u8; 20],
+        rem: u64
+    ) -> |cb|::WriteResult
+        requires rem <= 20u64
+        terminates?
+    {
+        transition rem > 0u64 {
+            true -> {
+                let r: |cb|::WriteResult = |cb|::write_byte(out, pos, buf[rem - 1u64]);
+                match r.ok {
+                    true -> emit_rev(out, r.next_pos, buf, rem - 1u64),
+                    _ -> r
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
