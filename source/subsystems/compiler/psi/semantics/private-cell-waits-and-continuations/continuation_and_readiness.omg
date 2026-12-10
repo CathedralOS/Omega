@@ -1,0 +1,294 @@
+// 1:1 port of continuation shared-place propagation, fixed-point visit merging,
+// whole-parent closure, atomic cycle obligations, and readiness pause validation
+// (source-rust/.../storage/synchronization/private_cells/{continuation,readiness}.rs).
+
+public const CYCLE_NONE: u64 = 0u64;
+public const CYCLE_PRIVATE_OR_UNRESOLVED: u64 = 1u64;
+public const CYCLE_SHARED_PARAMS: u64 = 2u64;
+
+public const CONT_OK: u64 = 0u64;
+public const CONT_UNPROVED_CONTINUATION: u64 = 1u64;
+public const CONT_UNPROVED_IMPORT: u64 = 2u64;
+
+public data VisitedState [copy] {
+    seen: bool;
+    first_pos: u64;
+    shared_mask: u64;
+}
+
+public data VisitMergeResult [copy] {
+    should_skip: bool;
+    merged_first: u64;
+    merged_shared_mask: u64;
+}
+
+public data ParentEdge [copy] {
+    child_place: u64;
+    parent_place: u64;
+}
+
+public data BlockOpShare [copy] {
+    has_structural_res: bool;
+    res_place: u64;
+    used_places_mask: u64;
+}
+
+public data CompletedCallSpec [copy] {
+    has_suspension: bool;
+    has_required_contract: bool;
+    has_transfers_or_receipts: bool;
+    is_local_machine: bool;
+    local_declared: bool;
+    local_may_suspend_or_block: bool;
+    local_has_service_or_sync: bool;
+    local_writes_empty: bool;
+    scalar_arity_match: bool;
+    boundary_returns_without_authority: bool;
+    boundary_normal_return: bool;
+    structural_arity_and_access_match: bool;
+}
+
+public data PausedSiteSpec [copy] {
+    machine_matches: bool;
+    is_parked: bool;
+    callee_matches_boundary: bool;
+    has_suspension: bool;
+    unit_result: bool;
+    normal_return: bool;
+    crash_routes_empty: bool;
+    returns_without_authority: bool;
+    caller_is_local_machine: bool;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine bit_get(
+    mask: u64,
+    slot: u64
+) -> bool
+    requires slot < 32u64
+{
+    ((mask >> slot) & 1u64) != 0u64
+}
+
+machine bit_set(
+    mask: u64,
+    slot: u64
+) -> u64
+    requires slot < 32u64
+{
+    mask | (1u64 << slot)
+}
+
+/// 1:1 port of the visited-state skip & monotonic intersection in `continuation::unproved`.
+public machine continuation_visit_merge(
+    prev: VisitedState,
+    incoming_first: u64,
+    incoming_shared_mask: u64
+) -> VisitMergeResult {
+    transition (!prev.seen) {
+        true -> VisitMergeResult {
+                should_skip: false,
+                merged_first: incoming_first,
+                merged_shared_mask: incoming_shared_mask
+            },
+        false -> {
+            let prev_subset: bool = (prev.shared_mask & incoming_shared_mask) == prev.shared_mask;
+            transition (prev.first_pos <= incoming_first && prev_subset) {
+                true -> VisitMergeResult {
+                        should_skip: true,
+                        merged_first: prev.first_pos,
+                        merged_shared_mask: prev.shared_mask
+                    },
+                false ->
+                    VisitMergeResult {
+                        should_skip: false,
+                        merged_first: min_u64(prev.first_pos, incoming_first),
+                        merged_shared_mask: prev.shared_mask & incoming_shared_mask
+                    }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `propagate_block_shared` with empty-mask fast path.
+public machine propagate_block_shared(
+    ops: @[BlockOpShare],
+    shared_mask: u64
+) -> u64 {
+    transition (shared_mask == 0u64) {
+        true -> 0u64,
+        false -> propagate_block_loop(ops, 0u64, shared_mask)
+    }
+}
+
+machine propagate_block_loop(
+    ops: @[BlockOpShare],
+    idx: u64,
+    shared_mask: u64
+) -> u64
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    transition (idx < ops.length) {
+        false -> shared_mask,
+        true -> {
+            let op: BlockOpShare = ops[idx];
+            let res: u64 = op.res_place;
+            transition (op.has_structural_res && res < 32u64) {
+                false -> propagate_block_loop(ops, idx + 1u64, shared_mask),
+                true -> {
+                    transition ((op.used_places_mask & shared_mask) != 0u64) {
+                        true -> propagate_block_loop(ops, idx + 1u64, bit_set(shared_mask, res)),
+                        false -> propagate_block_loop(ops, idx + 1u64, shared_mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `mark_with_whole_parents` closure over whole-value parent edges.
+public machine mark_with_whole_parents(
+    root_place: u64,
+    edges: @[ParentEdge],
+    shared_mask: u64
+) -> u64 {
+    transition (root_place < 32u64) {
+        false -> shared_mask,
+        true -> {
+            let seed: u64 = bit_set(shared_mask, root_place);
+            parent_closure_fixpoint(edges, seed, 32u64)
+        }
+    }
+}
+
+machine parent_closure_step(
+    edges: @[ParentEdge],
+    idx: u64,
+    mask: u64
+) -> u64
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition (idx < edges.length) {
+        false -> mask,
+        true -> {
+            let e: ParentEdge = edges[idx];
+            let child: u64 = e.child_place;
+            let parent: u64 = e.parent_place;
+            transition (child < 32u64 && parent < 32u64) {
+                false -> parent_closure_step(edges, idx + 1u64, mask),
+                true -> {
+                    transition (bit_get(mask, child)) {
+                        true -> parent_closure_step(edges, idx + 1u64, bit_set(mask, parent)),
+                        false -> parent_closure_step(edges, idx + 1u64, mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parent_closure_fixpoint(
+    edges: @[ParentEdge],
+    mask: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> mask,
+        false -> {
+            let nxt: u64 = parent_closure_step(edges, 0u64, mask);
+            transition (nxt == mask) {
+                true -> mask,
+                false -> parent_closure_fixpoint(edges, nxt, fuel - 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `AtomicCycleStatus` check in `continuation::unproved`.
+public machine check_callee_cycle_obligation(
+    cycle_status: u64,
+    required_params_mask: u64,
+    shared_args_mask: u64
+) -> u64 {
+    transition (cycle_status == CYCLE_NONE) {
+        true -> CONT_OK,
+        false -> {
+            transition (cycle_status == CYCLE_PRIVATE_OR_UNRESOLVED) {
+                true -> CONT_UNPROVED_CONTINUATION,
+                false -> {
+                    transition ((required_params_mask & shared_args_mask) == required_params_mask) {
+                        true -> CONT_OK,
+                        false -> CONT_UNPROVED_CONTINUATION
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of dynamic callable import obligation check in `continuation::unproved`.
+public machine check_callable_import_obligation(
+    imported_obligations: bool,
+    from_readiness: bool,
+    targets_resolved: bool,
+    has_envelope_invocations_or_reach: bool
+) -> u64 {
+    transition ((imported_obligations || from_readiness) && !targets_resolved) {
+        false -> CONT_OK,
+        true -> {
+            transition (from_readiness || has_envelope_invocations_or_reach) {
+                true -> CONT_UNPROVED_IMPORT,
+                false -> CONT_OK
+            }
+        }
+    }
+}
+
+/// 1:1 port of `readiness::forget_completed_call_inputs` eligibility predicate.
+public machine can_forget_completed_call_inputs(
+    spec: CompletedCallSpec
+) -> bool {
+    transition (spec.has_suspension || spec.has_required_contract || spec.has_transfers_or_receipts || !spec.structural_arity_and_access_match) {
+        true -> false,
+        false -> {
+            transition (spec.is_local_machine) {
+                true -> {
+                    spec.local_declared && !spec.local_may_suspend_or_block && !spec.local_has_service_or_sync && spec.local_writes_empty && spec.scalar_arity_match
+                },
+                false -> {
+                    spec.boundary_returns_without_authority && spec.boundary_normal_return
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `readiness::continuation` paused frame validation.
+public machine validate_paused_call_site(
+    spec: PausedSiteSpec
+) -> bool {
+    transition (!spec.machine_matches || !spec.has_suspension) {
+        true -> false,
+        false -> {
+            transition (spec.is_parked) {
+                true -> {
+                    spec.callee_matches_boundary && spec.unit_result && spec.normal_return && spec.crash_routes_empty && spec.returns_without_authority
+                },
+                false -> spec.caller_is_local_machine
+            }
+        }
+    }
+}

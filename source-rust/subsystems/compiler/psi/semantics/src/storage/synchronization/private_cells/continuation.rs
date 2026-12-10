@@ -57,35 +57,20 @@ pub(super) fn unproved(
     let mut whole_parents_by_machine: Facts<MachineId, Facts<PlaceId, Vec<PlaceId>>> =
         Facts::default();
     while let Some((machine_id, block_id, first, mut shared_places)) = pending.pop() {
-        let should_skip =
-            if let Some((prev_first, prev_shared)) = visited.get(&(machine_id, block_id)) {
-                *prev_first <= first
-                    && prev_shared
-                        .entries()
-                        .all(|(place, _)| shared_places.get(place).is_some())
-            } else {
-                false
-            };
-        if should_skip {
-            continue;
+        if let Some((prev_first, prev_shared)) = visited.get_mut(&(machine_id, block_id)) {
+            if *prev_first <= first
+                && prev_shared
+                    .entries()
+                    .all(|(place, _)| shared_places.get(place).is_some())
+            {
+                continue;
+            }
+            *prev_first = (*prev_first).min(first);
+            prev_shared.retain(|place, _| shared_places.get(place).is_some());
+            shared_places = prev_shared.clone();
+        } else {
+            visited.insert((machine_id, block_id), (first, shared_places.clone()));
         }
-        let next_shared =
-            if let Some((prev_first, prev_shared)) = visited.get(&(machine_id, block_id)) {
-                let merged_first = (*prev_first).min(first);
-                let mut intersected = Facts::default();
-                for (place, _) in prev_shared.entries() {
-                    if shared_places.get(place).is_some() {
-                        intersected.insert(*place, ());
-                    }
-                }
-                shared_places = intersected.clone();
-                visited.insert((machine_id, block_id), (merged_first, intersected));
-                shared_places
-            } else {
-                visited.insert((machine_id, block_id), (first, shared_places.clone()));
-                shared_places
-            };
-        let mut shared_places = next_shared;
         let machine = module.machine(machine_id)?;
         let block = machine.block(&block_id)?;
         // Propagate shared-root status across intra-block derived places (borrows/projections).
@@ -339,6 +324,10 @@ pub(super) fn unproved(
             }
         }
         let mut queue_edge = |target, structural_arguments: &[StructuralArgument]| {
+            if shared_places.entries().next().is_none() {
+                pending.push((machine_id, target, 0, Facts::default()));
+                return;
+            }
             let mut target_shared = shared_places.clone();
             if let Some(dest) = machine.block(&target) {
                 for formal in &dest.structural_parameters {
@@ -382,8 +371,14 @@ pub(super) fn unproved(
 }
 
 fn propagate_block_shared(block: &terminal_psi::Block, shared_places: &mut Facts<PlaceId, ()>) {
+    if shared_places.entries().next().is_none() {
+        return;
+    }
     for op in &block.operations {
         if let Some(res) = op.result.as_structural() {
+            if shared_places.get(&res.place).is_some() {
+                continue;
+            }
             let mut from_shared = false;
             op.kind.clone().map_structural_uses(&mut |p| {
                 if shared_places.get(&p).is_some() {
