@@ -144,6 +144,52 @@ impl RuntimeProviderStorage {
         true
     }
 
+    pub(crate) fn live_binding_and_allocation(
+        &self,
+        binding: ProviderStorageBinding,
+    ) -> Result<
+        Option<(&ProviderByteAllocation, &AdmittedResourceProfile, u64)>,
+        TerminalInterpretError,
+    > {
+        let ProviderStorageSlot::Live {
+            allocation,
+            profile,
+            ..
+        } = self.allocations.get(binding.allocation)
+        else {
+            return Ok(None);
+        };
+        if binding
+            .offset
+            .checked_add(binding.length)
+            .is_none_or(|end| end > allocation.extent.length())
+        {
+            return Ok(None);
+        }
+        if binding.resident != arena::Handle::default() {
+            let (ResidentStorageSlot::Live { window, .. }
+            | ResidentStorageSlot::PlainElements { window, .. }) =
+                self.residents.get(binding.resident)
+            else {
+                return Ok(None);
+            };
+            if *window
+                != (ProviderStorageBinding {
+                    resident: arena::Handle::default(),
+                    ..binding
+                })
+            {
+                return Ok(None);
+            }
+        }
+        let base = allocation
+            .extent
+            .base()
+            .checked_add(binding.offset)
+            .ok_or(malformed())?;
+        Ok(Some((allocation, profile, base)))
+    }
+
     pub(crate) fn live_provider_allocation(
         &self,
         binding: &ProviderStorageBinding,

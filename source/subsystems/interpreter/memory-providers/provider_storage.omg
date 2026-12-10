@@ -1,0 +1,147 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/providers/providers.rs and view.rs.
+
+public const MAX_SLOTS: u64 = 8u64;
+public const U64_MAX_PS: u64 = 18446744073709551615u64;
+
+public const VIEW_OK: u8 = 0u8;
+public const VIEW_ERR_NOT_LIVE: u8 = 1u8;
+public const VIEW_ERR_RANGE_TOO_SMALL: u8 = 2u8;
+public const VIEW_ERR_INCOMPATIBLE_SUPPLY: u8 = 3u8;
+public const VIEW_ERR_MISALIGNED: u8 = 4u8;
+
+public data ProviderStorageBinding [copy] {
+    allocation_slot: u64;
+    offset: u64;
+    length: u64;
+    has_resident: bool;
+    resident_slot: u64;
+}
+
+public data AllocationSlotMeta [copy] {
+    live: bool;
+    extent_base: u64;
+    extent_length: u64;
+}
+
+public data ResidentSlotMeta [copy] {
+    live: bool;
+    window_alloc_slot: u64;
+    window_offset: u64;
+    window_length: u64;
+    cell_count: u64;
+}
+
+public data LiveBindingCheck [copy] {
+    live: bool;
+    base_address: u64;
+}
+
+public data PrepareViewResult [copy] {
+    status: u8;
+    base_address: u64;
+}
+
+public machine empty_alloc_slot(
+) -> AllocationSlotMeta {
+    AllocationSlotMeta { live: false, extent_base: 0u64, extent_length: 0u64 }
+}
+
+public machine empty_resident_slot(
+) -> ResidentSlotMeta {
+    ResidentSlotMeta {
+        live: false,
+        window_alloc_slot: 0u64,
+        window_offset: 0u64,
+        window_length: 0u64,
+        cell_count: 0u64
+    }
+}
+
+// Single-lookup combined check mirroring `binding_is_live` + `live_provider_allocation`.
+public machine live_binding_and_base(
+    allocs: [AllocationSlotMeta; 8],
+    residents: [ResidentSlotMeta; 8],
+    binding: ProviderStorageBinding
+) -> LiveBindingCheck {
+    let aslot: u64 = binding.allocation_slot;
+    let off: u64 = binding.offset;
+    let len: u64 = binding.length;
+    transition (aslot >= MAX_SLOTS || off > U64_MAX_PS - len) {
+        true -> LiveBindingCheck { live: false, base_address: 0u64 },
+        false -> {
+            let alloc: AllocationSlotMeta = allocs[aslot];
+            let eb: u64 = alloc.extent_base;
+            let el: u64 = alloc.extent_length;
+            transition (!alloc.live || off + len > el || eb > U64_MAX_PS - off) {
+                true -> LiveBindingCheck { live: false, base_address: 0u64 },
+                false -> {
+                    transition (!binding.has_resident) {
+                        true -> LiveBindingCheck { live: true, base_address: eb + off },
+                        false -> {
+                            let rslot: u64 = binding.resident_slot;
+                            transition (rslot >= MAX_SLOTS) {
+                                true -> LiveBindingCheck { live: false, base_address: 0u64 },
+                                false -> {
+                                    let res: ResidentSlotMeta = residents[rslot];
+                                    transition (!res.live || res.window_alloc_slot != aslot || res.window_offset != off || res.window_length != len) {
+                                        true -> LiveBindingCheck { live: false, base_address: 0u64 },
+                                        false -> LiveBindingCheck { live: true, base_address: eb + off }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RuntimeProviderStorage::prepare_view` validation order:
+// liveness -> required size <= binding.length -> supplied & admitted profile
+// compatibility and base congruence (`base % modulus == residue`).
+public machine prepare_view_admission(
+    allocs: [AllocationSlotMeta; 8],
+    residents: [ResidentSlotMeta; 8],
+    binding: ProviderStorageBinding,
+    required_size: u64,
+    supplied_compatible: bool,
+    supplied_modulus: u64,
+    supplied_residue: u64,
+    admitted_compatible: bool,
+    admitted_modulus: u64,
+    admitted_residue: u64
+) -> PrepareViewResult {
+    let check: LiveBindingCheck = live_binding_and_base(allocs, residents, binding);
+    transition (!check.live) {
+        true -> PrepareViewResult { status: VIEW_ERR_NOT_LIVE, base_address: 0u64 },
+        false -> {
+            transition (required_size > binding.length) {
+                true -> PrepareViewResult { status: VIEW_ERR_RANGE_TOO_SMALL, base_address: 0u64 },
+                false -> {
+                    transition (!supplied_compatible) {
+                        true -> PrepareViewResult { status: VIEW_ERR_INCOMPATIBLE_SUPPLY, base_address: 0u64 },
+                        false -> {
+                            let base: u64 = check.base_address;
+                            transition (supplied_modulus == 0u64 || base % supplied_modulus != supplied_residue) {
+                                true -> PrepareViewResult { status: VIEW_ERR_MISALIGNED, base_address: 0u64 },
+                                false -> {
+                                    transition (!admitted_compatible) {
+                                        true -> PrepareViewResult { status: VIEW_ERR_INCOMPATIBLE_SUPPLY, base_address: 0u64 },
+                                        false -> {
+                                            transition (admitted_modulus == 0u64 || base % admitted_modulus != admitted_residue) {
+                                                true -> PrepareViewResult { status: VIEW_ERR_MISALIGNED, base_address: 0u64 },
+                                                false -> PrepareViewResult { status: VIEW_OK, base_address: base }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

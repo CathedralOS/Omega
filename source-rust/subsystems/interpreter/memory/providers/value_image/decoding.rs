@@ -59,16 +59,30 @@ pub(crate) fn restore(
             entry.field(),
             layout_entry.member_identity,
         )?;
-        let mut bytes = zeroed(schema.byte_size, execution.account.as_ref())?;
-        crate::storage_materialization::decode_aggregate_field_into(
-            plan.placement.layout(),
-            &schema,
-            decoder.byte_order,
-            image,
-            bytes.bytes_mut(),
-        )
-        .map_err(TerminalInterpretError::ValueImage)?;
-        decoder.field(field, bytes.bytes(), None)?;
+        if schema.byte_size <= 16 {
+            let len = schema.byte_size as usize;
+            let mut stack_buf = [0_u8; 16];
+            crate::storage_materialization::decode_aggregate_field_into(
+                plan.placement.layout(),
+                &schema,
+                decoder.byte_order,
+                image,
+                &mut stack_buf[..len],
+            )
+            .map_err(TerminalInterpretError::ValueImage)?;
+            decoder.field(field, &stack_buf[..len], None)?;
+        } else {
+            let mut bytes = zeroed(schema.byte_size, execution.account.as_ref())?;
+            crate::storage_materialization::decode_aggregate_field_into(
+                plan.placement.layout(),
+                &schema,
+                decoder.byte_order,
+                image,
+                bytes.bytes_mut(),
+            )
+            .map_err(TerminalInterpretError::ValueImage)?;
+            decoder.field(field, bytes.bytes(), None)?;
+        }
     }
     Ok(decoder.storage)
 }
@@ -199,10 +213,10 @@ impl ValueImageDecoder<'_, '_> {
                 if let Some(StructuralTypeShape::PrimitiveScalar(carrier)) =
                     types.get(element).map(|row| &row.shape)
                 {
-                    let values = bytes
-                        .chunks_exact(stride)
-                        .map(|bytes| decode_scalar(*carrier, bytes, self.byte_order))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut values = Vec::with_capacity(bytes.len() / stride);
+                    for chunk in bytes.chunks_exact(stride) {
+                        values.push(decode_scalar(*carrier, chunk, self.byte_order)?);
+                    }
                     self.storage
                         .stage_array(self.execution, root, &values, &self.home)?;
                 } else {
@@ -234,16 +248,31 @@ impl ValueImageDecoder<'_, '_> {
                 for field in fields {
                     let name = format!("field:{:?}", field.id);
                     let schema = field_schema(self.execution, &self.geometry, field, &name, None)?;
-                    let mut contents = zeroed(schema.byte_size, self.execution.account.as_ref())?;
-                    crate::storage_materialization::decode_aggregate_field_into(
-                        &layout,
-                        &schema,
-                        self.byte_order,
-                        bytes,
-                        contents.bytes_mut(),
-                    )
-                    .map_err(TerminalInterpretError::ValueImage)?;
-                    self.field(field, contents.bytes(), None)?;
+                    if schema.byte_size <= 16 {
+                        let len = schema.byte_size as usize;
+                        let mut stack_buf = [0_u8; 16];
+                        crate::storage_materialization::decode_aggregate_field_into(
+                            &layout,
+                            &schema,
+                            self.byte_order,
+                            bytes,
+                            &mut stack_buf[..len],
+                        )
+                        .map_err(TerminalInterpretError::ValueImage)?;
+                        self.field(field, &stack_buf[..len], None)?;
+                    } else {
+                        let mut contents =
+                            zeroed(schema.byte_size, self.execution.account.as_ref())?;
+                        crate::storage_materialization::decode_aggregate_field_into(
+                            &layout,
+                            &schema,
+                            self.byte_order,
+                            bytes,
+                            contents.bytes_mut(),
+                        )
+                        .map_err(TerminalInterpretError::ValueImage)?;
+                        self.field(field, contents.bytes(), None)?;
+                    }
                 }
             }
             StructuralTypeShape::Sum { cases } => self.sum(root, &[], cases, bytes)?,

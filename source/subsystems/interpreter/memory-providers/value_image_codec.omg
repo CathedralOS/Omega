@@ -1,0 +1,232 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/providers/value_image/{geometry.rs, value_image.rs, decoding.rs}.
+
+public const U64_MAX_VI: u64 = 18446744073709551615u64;
+public const MAX_RECURSION_DEPTH: u64 = 128u64;
+
+public data TargetCarrierLayout [copy] {
+    ok: bool;
+    pointer_byte_size: u64;
+    pointer_byte_alignment: u64;
+    descriptor_byte_size: u64;
+    descriptor_byte_alignment: u64;
+    case_tag_byte_size: u64;
+    case_tag_byte_alignment: u64;
+}
+
+public data EncodedScalarBytes [copy] {
+    ok: bool;
+    width: u64;
+    bytes: [u8; 8];
+}
+
+public data DecodedScalarBits [copy] {
+    ok: bool;
+    bits: u64;
+}
+
+// Mirrors `ImageGeometry::carrier_layout`: computes `descriptor_byte_size = pointer_size * 2`
+// with overflow protection.
+public machine build_carrier_layout(
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64
+) -> TargetCarrierLayout {
+    transition (pointer_size > U64_MAX_VI - pointer_size) {
+        true ->
+            TargetCarrierLayout {
+                ok: false,
+                pointer_byte_size: 0u64,
+                pointer_byte_alignment: 0u64,
+                descriptor_byte_size: 0u64,
+                descriptor_byte_alignment: 0u64,
+                case_tag_byte_size: 0u64,
+                case_tag_byte_alignment: 0u64
+            },
+        false ->
+            TargetCarrierLayout {
+                ok: true,
+                pointer_byte_size: pointer_size,
+                pointer_byte_alignment: pointer_alignment,
+                descriptor_byte_size: pointer_size + pointer_size,
+                descriptor_byte_alignment: pointer_alignment,
+                case_tag_byte_size: case_tag_size,
+                case_tag_byte_alignment: case_tag_alignment
+            }
+    }
+}
+
+machine pick_b(
+    cond: bool,
+    a: u8,
+    b: u8
+) -> u8 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_b8(
+    buf: [u8; 8],
+    pos: u64,
+    val: u8
+) -> [u8; 8]
+    requires pos < 8u64
+{
+    [
+        pick_b(pos == 0u64, val, buf[0u64]),
+        pick_b(pos == 1u64, val, buf[1u64]),
+        pick_b(pos == 2u64, val, buf[2u64]),
+        pick_b(pos == 3u64, val, buf[3u64]),
+        pick_b(pos == 4u64, val, buf[4u64]),
+        pick_b(pos == 5u64, val, buf[5u64]),
+        pick_b(pos == 6u64, val, buf[6u64]),
+        pick_b(pos == 7u64, val, buf[7u64])
+    ]
+}
+
+machine encode_le_loop(
+    bits: u64,
+    width: u64,
+    idx: u64,
+    buf: [u8; 8]
+) -> [u8; 8]
+    requires width <= 8u64 && idx <= width
+    terminates?
+{
+    transition (idx == width) {
+        true -> buf,
+        false -> {
+            let b: u8 = (bits % 256u64) as u8;
+            let next: [u8; 8] = set_b8(buf, idx, b);
+            encode_le_loop(bits / 256u64, width, idx + 1u64, next)
+        }
+    }
+}
+
+machine encode_be_loop(
+    bits: u64,
+    width: u64,
+    idx: u64,
+    buf: [u8; 8]
+) -> [u8; 8]
+    requires width <= 8u64 && idx <= width
+    terminates?
+{
+    transition (idx == width) {
+        true -> buf,
+        false -> {
+            let b: u8 = (bits % 256u64) as u8;
+            let dst_idx: u64 = width - 1u64 - idx;
+            let next: [u8; 8] = set_b8(buf, dst_idx, b);
+            encode_be_loop(bits / 256u64, width, idx + 1u64, next)
+        }
+    }
+}
+
+// Mirrors scalar byte encoding in `ValueImageReader::scalar`.
+public machine encode_scalar_bytes(
+    bits: u64,
+    width: u64,
+    little_endian: bool
+) -> EncodedScalarBytes
+    terminates?
+{
+    let zeros: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    transition (width != 1u64 && width != 2u64 && width != 4u64 && width != 8u64) {
+        true -> EncodedScalarBytes { ok: false, width: 0u64, bytes: zeros },
+        false -> {
+            transition (little_endian) {
+                true -> EncodedScalarBytes {
+                        ok: true,
+                        width: width,
+                        bytes: encode_le_loop(bits, width, 0u64, zeros)
+                    },
+                false -> EncodedScalarBytes {
+                        ok: true,
+                        width: width,
+                        bytes: encode_be_loop(bits, width, 0u64, zeros)
+                    }
+            }
+        }
+    }
+}
+
+machine mul256_add(
+    acc: u64,
+    byte_val: u64
+) -> u64
+    requires acc <= 72057594037927935u64 && byte_val <= 255u64
+{
+    let a2: u64 = acc + acc;
+    let a4: u64 = a2 + a2;
+    let a8: u64 = a4 + a4;
+    let a16: u64 = a8 + a8;
+    let a32: u64 = a16 + a16;
+    let a64: u64 = a32 + a32;
+    let a128: u64 = a64 + a64;
+    let a256: u64 = a128 + a128;
+    a256 + byte_val
+}
+
+machine decode_le_loop(
+    buf: [u8; 8],
+    rem: u64,
+    acc: u64
+) -> u64
+    requires rem <= 8u64
+    terminates?
+{
+    transition (rem == 0u64) {
+        true -> acc,
+        false -> {
+            let b: u64 = buf[rem - 1u64] as u64;
+            transition (acc > 72057594037927935u64) {
+                true -> acc,
+                false -> decode_le_loop(buf, rem - 1u64, mul256_add(acc, b))
+            }
+        }
+    }
+}
+
+machine decode_be_loop(
+    buf: [u8; 8],
+    width: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires width <= 8u64 && idx <= width
+    terminates?
+{
+    transition (idx == width) {
+        true -> acc,
+        false -> {
+            let b: u64 = buf[idx] as u64;
+            transition (acc > 72057594037927935u64) {
+                true -> acc,
+                false -> decode_be_loop(buf, width, idx + 1u64, mul256_add(acc, b))
+            }
+        }
+    }
+}
+
+// Mirrors `decoding::decode_scalar` byte-order decoding.
+public machine decode_scalar_bytes(
+    buf: [u8; 8],
+    width: u64,
+    little_endian: bool
+) -> DecodedScalarBits
+    terminates?
+{
+    transition (width != 1u64 && width != 2u64 && width != 4u64 && width != 8u64) {
+        true -> DecodedScalarBits { ok: false, bits: 0u64 },
+        false -> {
+            transition (little_endian) {
+                true -> DecodedScalarBits { ok: true, bits: decode_le_loop(buf, width, 0u64) },
+                false -> DecodedScalarBits { ok: true, bits: decode_be_loop(buf, width, 0u64, 0u64) }
+            }
+        }
+    }
+}

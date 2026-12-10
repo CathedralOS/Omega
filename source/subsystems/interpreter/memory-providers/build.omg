@@ -1,0 +1,8 @@
+use memory_providers_test.omg as mptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_memory_providers" };
+    _ = builder.tests.group::<|mptest|::InterpreterMemoryProvidersTests::run>();
+}
