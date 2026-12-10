@@ -480,10 +480,7 @@ mod roots {
                     provenance,
                     era,
                     origin,
-                    lineage: Lineage {
-                        root: lineage,
-                        path: Vec::new(),
-                    },
+                    lineage: Lineage::root(lineage),
                     sharing,
                 }
             }

@@ -1,0 +1,494 @@
+// Linear conserved Extent carrier, bit-packed SplitPath lineage, split,
+// partition, attenuate, merge, and shared/exclusive borrow loans.
+// Mirrors `source-rust/subsystems/interpreter/memory/extents/{extent.rs, extents.rs}`.
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+public const HALF_U64_MOD: u64 = 9223372036854775808u64;
+
+public const SHARING_EXCLUSIVE: u8 = 0u8;
+public const SHARING_PEER_SHARED: u8 = 1u8;
+
+public const POLARITY_SHARED: u8 = 0u8;
+public const POLARITY_EXCLUSIVE: u8 = 1u8;
+
+public const BRANCH_LOWER: u64 = 0u64;
+public const BRANCH_UPPER: u64 = 1u64;
+
+public const EXT_OK: u8 = 0u8;
+public const EXT_ERR_EMPTY_OR_OVERFLOW: u8 = 1u8;
+public const EXT_ERR_OUT_OF_RANGE: u8 = 2u8;
+public const EXT_ERR_RIGHTS: u8 = 3u8;
+public const EXT_ERR_METADATA_MISMATCH: u8 = 4u8;
+public const EXT_ERR_LINEAGE_MISMATCH: u8 = 5u8;
+public const EXT_ERR_ROOT_NO_SIBLING: u8 = 6u8;
+public const EXT_ERR_NOT_SIBLINGS: u8 = 7u8;
+public const EXT_ERR_GEOMETRY: u8 = 8u8;
+public const EXT_ERR_PEER_EXCLUSIVE: u8 = 9u8;
+public const EXT_ERR_DEPTH_LIMIT: u8 = 10u8;
+
+// Inline stack-ordered bit-packed lineage path (up to 64 conserved splits).
+// Mirrors our zero-allocation `SplitPath` optimization in Rust.
+public data SplitPath [copy] {
+    bits: u64;
+    depth: u64;
+}
+
+public data Extent [copy] {
+    base: u64;
+    length: u64;
+    address_space: u64;
+    rights_mask: u64;
+    provenance: u64;
+    era: u64;
+    origin_id: u64;
+    lineage_root: u64;
+    lineage_path: SplitPath;
+    sharing: u8;
+}
+
+public data ExtentLoan [copy] {
+    base: u64;
+    length: u64;
+    polarity: u8;
+    address_space: u64;
+    rights_mask: u64;
+    provenance: u64;
+    era: u64;
+    origin_id: u64;
+    lineage_root: u64;
+}
+
+public data SplitResult [copy] {
+    status: u8;
+    lower: Extent;
+    upper: Extent;
+}
+
+public data PartitionResult [copy] {
+    status: u8;
+    has_before: bool;
+    before: Extent;
+    selected: Extent;
+    has_after: bool;
+    after: Extent;
+}
+
+public data ExtentResult [copy] {
+    status: u8;
+    extent: Extent;
+}
+
+public data LoanResult [copy] {
+    status: u8;
+    loan: ExtentLoan;
+}
+
+public machine empty_split_path(
+) -> SplitPath {
+    SplitPath { bits: 0u64, depth: 0u64 }
+}
+
+public machine split_path_push(
+    path: SplitPath,
+    branch: u64
+) -> SplitPath {
+    let low63: u64 = path.bits % HALF_U64_MOD;
+    let bit: u64 = branch % 2u64;
+    let next_depth: u64 = transition_inc_depth(path.depth);
+    SplitPath { bits: low63 * 2u64 + bit, depth: next_depth }
+}
+
+machine transition_inc_depth(
+    depth: u64
+) -> u64 {
+    transition (depth < 64u64) {
+        true -> {
+            depth + 1u64
+        },
+        false -> 64u64
+    }
+}
+
+public machine split_path_last(
+    path: SplitPath
+) -> u64 {
+    path.bits % 2u64
+}
+
+public machine split_path_pop(
+    path: SplitPath
+) -> SplitPath {
+    transition (path.depth == 0u64) {
+        true -> path,
+        false -> SplitPath { bits: path.bits / 2u64, depth: path.depth - 1u64 }
+    }
+}
+
+public machine split_path_are_ordered_siblings(
+    lower: SplitPath,
+    upper: SplitPath
+) -> bool {
+    lower.depth > 0u64 && lower.depth == upper.depth && (lower.bits % 2u64) == BRANCH_LOWER && (upper.bits % 2u64) == BRANCH_UPPER && (lower.bits / 2u64) == (upper.bits / 2u64)
+}
+
+public machine validate_range(
+    base: u64,
+    length: u64
+) -> bool {
+    length > 0u64 && base <= U64_MAX_VALUE - length
+}
+
+public machine rights_contains(
+    superset: u64,
+    subset: u64
+) -> bool {
+    (superset & subset) == subset
+}
+
+public machine empty_extent(
+) -> Extent {
+    Extent {
+        base: 0u64,
+        length: 0u64,
+        address_space: 0u64,
+        rights_mask: 0u64,
+        provenance: 0u64,
+        era: 0u64,
+        origin_id: 0u64,
+        lineage_root: 0u64,
+        lineage_path: empty_split_path(),
+        sharing: SHARING_EXCLUSIVE
+    }
+}
+
+public machine empty_loan(
+) -> ExtentLoan {
+    ExtentLoan {
+        base: 0u64,
+        length: 0u64,
+        polarity: POLARITY_SHARED,
+        address_space: 0u64,
+        rights_mask: 0u64,
+        provenance: 0u64,
+        era: 0u64,
+        origin_id: 0u64,
+        lineage_root: 0u64
+    }
+}
+
+// Mirrors `Extent::split_at`.
+public machine extent_split_at(
+    ext: Extent,
+    lower_length: u64
+) -> SplitResult {
+    transition (lower_length == 0u64 || lower_length >= ext.length) {
+        true -> SplitResult {
+                status: EXT_ERR_EMPTY_OR_OVERFLOW,
+                lower: ext,
+                upper: empty_extent()
+            },
+        false -> {
+            transition (ext.lineage_path.depth >= 64u64) {
+                true -> SplitResult {
+                        status: EXT_ERR_DEPTH_LIMIT,
+                        lower: ext,
+                        upper: empty_extent()
+                    },
+                false -> {
+                    transition (ext.base > U64_MAX_VALUE - lower_length) {
+                        true -> SplitResult {
+                                status: EXT_ERR_EMPTY_OR_OVERFLOW,
+                                lower: ext,
+                                upper: empty_extent()
+                            },
+                        false -> {
+                            let upper_base: u64 = ext.base + lower_length;
+                            let upper_length: u64 = ext.length - lower_length;
+                            let lower: Extent = Extent {
+                                base: ext.base,
+                                length: lower_length,
+                                address_space: ext.address_space,
+                                rights_mask: ext.rights_mask,
+                                provenance: ext.provenance,
+                                era: ext.era,
+                                origin_id: ext.origin_id,
+                                lineage_root: ext.lineage_root,
+                                lineage_path: split_path_push(ext.lineage_path, BRANCH_LOWER),
+                                sharing: ext.sharing
+                            };
+                            let upper: Extent = Extent {
+                                base: upper_base,
+                                length: upper_length,
+                                address_space: ext.address_space,
+                                rights_mask: ext.rights_mask,
+                                provenance: ext.provenance,
+                                era: ext.era,
+                                origin_id: ext.origin_id,
+                                lineage_root: ext.lineage_root,
+                                lineage_path: split_path_push(ext.lineage_path, BRANCH_UPPER),
+                                sharing: ext.sharing
+                            };
+                            SplitResult { status: EXT_OK, lower: lower, upper: upper }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Extent::partition_owned`.
+public machine extent_partition_owned(
+    ext: Extent,
+    offset: u64,
+    length: u64
+) -> PartitionResult {
+    transition (length == 0u64 || offset > U64_MAX_VALUE - length) {
+        true ->
+            PartitionResult {
+                status: EXT_ERR_EMPTY_OR_OVERFLOW,
+                has_before: false,
+                before: empty_extent(),
+                selected: ext,
+                has_after: false,
+                after: empty_extent()
+            },
+        false -> {
+            let end: u64 = offset + length;
+            transition (end > ext.length) {
+                true ->
+                    PartitionResult {
+                        status: EXT_ERR_OUT_OF_RANGE,
+                        has_before: false,
+                        before: empty_extent(),
+                        selected: ext,
+                        has_after: false,
+                        after: empty_extent()
+                    },
+                false -> {
+                    transition (offset == 0u64 && end == ext.length) {
+                        true ->
+                            PartitionResult {
+                                status: EXT_OK,
+                                has_before: false,
+                                before: empty_extent(),
+                                selected: ext,
+                                has_after: false,
+                                after: empty_extent()
+                            },
+                        false -> {
+                            transition (offset == 0u64) {
+                                true -> {
+                                    let sp: SplitResult = extent_split_at(ext, length);
+                                    transition (sp.status != EXT_OK) {
+                                        true ->
+                                            PartitionResult {
+                                                status: sp.status,
+                                                has_before: false,
+                                                before: empty_extent(),
+                                                selected: ext,
+                                                has_after: false,
+                                                after: empty_extent()
+                                            },
+                                        false ->
+                                            PartitionResult {
+                                                status: EXT_OK,
+                                                has_before: false,
+                                                before: empty_extent(),
+                                                selected: sp.lower,
+                                                has_after: true,
+                                                after: sp.upper
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    let sp1: SplitResult = extent_split_at(ext, offset);
+                                    transition (sp1.status != EXT_OK) {
+                                        true ->
+                                            PartitionResult {
+                                                status: sp1.status,
+                                                has_before: false,
+                                                before: empty_extent(),
+                                                selected: ext,
+                                                has_after: false,
+                                                after: empty_extent()
+                                            },
+                                        false -> {
+                                            transition (end == ext.length) {
+                                                true ->
+                                                    PartitionResult {
+                                                        status: EXT_OK,
+                                                        has_before: true,
+                                                        before: sp1.lower,
+                                                        selected: sp1.upper,
+                                                        has_after: false,
+                                                        after: empty_extent()
+                                                    },
+                                                false -> {
+                                                    let sp2: SplitResult = extent_split_at(sp1.upper, length);
+                                                    transition (sp2.status != EXT_OK) {
+                                                        true ->
+                                                            PartitionResult {
+                                                                status: sp2.status,
+                                                                has_before: false,
+                                                                before: empty_extent(),
+                                                                selected: ext,
+                                                                has_after: false,
+                                                                after: empty_extent()
+                                                            },
+                                                        false ->
+                                                            PartitionResult {
+                                                                status: EXT_OK,
+                                                                has_before: true,
+                                                                before: sp1.lower,
+                                                                selected: sp2.lower,
+                                                                has_after: true,
+                                                                after: sp2.upper
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Extent::attenuate`.
+public machine extent_attenuate(
+    ext: Extent,
+    new_rights_mask: u64
+) -> ExtentResult {
+    transition (!rights_contains(ext.rights_mask, new_rights_mask)) {
+        true -> ExtentResult { status: EXT_ERR_RIGHTS, extent: ext },
+        false ->
+            ExtentResult {
+                status: EXT_OK,
+                extent: Extent {
+                    base: ext.base,
+                    length: ext.length,
+                    address_space: ext.address_space,
+                    rights_mask: new_rights_mask,
+                    provenance: ext.provenance,
+                    era: ext.era,
+                    origin_id: ext.origin_id,
+                    lineage_root: ext.lineage_root,
+                    lineage_path: ext.lineage_path,
+                    sharing: ext.sharing
+                }
+            }
+    }
+}
+
+machine merge_ordered(
+    lower: Extent,
+    upper: Extent
+) -> ExtentResult {
+    transition (lower.base > U64_MAX_VALUE - lower.length) {
+        true -> ExtentResult { status: EXT_ERR_EMPTY_OR_OVERFLOW, extent: empty_extent() },
+        false -> {
+            let lower_end: u64 = lower.base + lower.length;
+            transition (lower_end != upper.base || !split_path_are_ordered_siblings(lower.lineage_path, upper.lineage_path)) {
+                true -> ExtentResult { status: EXT_ERR_GEOMETRY, extent: empty_extent() },
+                false -> {
+                    transition (lower.length > U64_MAX_VALUE - upper.length) {
+                        true -> ExtentResult { status: EXT_ERR_EMPTY_OR_OVERFLOW, extent: empty_extent() },
+                        false ->
+                            ExtentResult {
+                                status: EXT_OK,
+                                extent: Extent {
+                                    base: lower.base,
+                                    length: lower.length + upper.length,
+                                    address_space: lower.address_space,
+                                    rights_mask: lower.rights_mask,
+                                    provenance: lower.provenance,
+                                    era: lower.era,
+                                    origin_id: lower.origin_id,
+                                    lineage_root: lower.lineage_root,
+                                    lineage_path: split_path_pop(lower.lineage_path),
+                                    sharing: lower.sharing
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Extent::merge`.
+public machine extent_merge(
+    first: Extent,
+    second: Extent
+) -> ExtentResult {
+    transition (first.address_space != second.address_space || first.rights_mask != second.rights_mask || first.provenance != second.provenance
+            || first.era != second.era || first.sharing != second.sharing) {
+        true -> ExtentResult { status: EXT_ERR_METADATA_MISMATCH, extent: empty_extent() },
+        false -> {
+            transition (first.lineage_root != second.lineage_root || first.origin_id != second.origin_id) {
+                true -> ExtentResult { status: EXT_ERR_LINEAGE_MISMATCH, extent: empty_extent() },
+                false -> {
+                    transition (first.lineage_path.depth == 0u64 || second.lineage_path.depth == 0u64) {
+                        true -> ExtentResult { status: EXT_ERR_ROOT_NO_SIBLING, extent: empty_extent() },
+                        false -> {
+                            transition (first.lineage_path.depth != second.lineage_path.depth || (first.lineage_path.bits / 2u64) != (second.lineage_path.bits / 2u64)
+                                    || split_path_last(first.lineage_path) == split_path_last(second.lineage_path)) {
+                                true -> ExtentResult { status: EXT_ERR_NOT_SIBLINGS, extent: empty_extent() },
+                                false -> {
+                                    transition (first.base < second.base) {
+                                        true -> merge_ordered(first, second),
+                                        false -> merge_ordered(second, first)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Extent::loan` and `Extent::loan_mut`.
+public machine extent_loan(
+    ext: Extent,
+    offset: u64,
+    length: u64,
+    polarity: u8
+) -> LoanResult {
+    transition (polarity == POLARITY_EXCLUSIVE && ext.sharing == SHARING_PEER_SHARED) {
+        true -> LoanResult { status: EXT_ERR_PEER_EXCLUSIVE, loan: empty_loan() },
+        false -> {
+            transition (offset > U64_MAX_VALUE - length) {
+                true -> LoanResult { status: EXT_ERR_EMPTY_OR_OVERFLOW, loan: empty_loan() },
+                false -> {
+                    let end: u64 = offset + length;
+                    transition (end > ext.length || ext.base > U64_MAX_VALUE - offset) {
+                        true -> LoanResult { status: EXT_ERR_OUT_OF_RANGE, loan: empty_loan() },
+                        false ->
+                            LoanResult {
+                                status: EXT_OK,
+                                loan: ExtentLoan {
+                                    base: ext.base + offset,
+                                    length: length,
+                                    polarity: polarity,
+                                    address_space: ext.address_space,
+                                    rights_mask: ext.rights_mask,
+                                    provenance: ext.provenance,
+                                    era: ext.era,
+                                    origin_id: ext.origin_id,
+                                    lineage_root: ext.lineage_root
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

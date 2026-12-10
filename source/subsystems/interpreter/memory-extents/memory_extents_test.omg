@@ -1,0 +1,316 @@
+// Unit tests for interpreter memory extents: extent carrier, activation claims,
+// external loans, ordering events, and address-space mappings.
+
+use extent.omg as ext;
+use loans_and_claims.omg as lc;
+use mapping.omg as map;
+
+public trait InterpreterMemoryExtentsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_extent_split_partition_merge_and_loans()
+    satisfies InterpreterMemoryExtentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let root: |ext|::Extent = |ext|::Extent {
+        base: 4096u64,
+        length: 64u64,
+        address_space: 10u64,
+        rights_mask: 7u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 1u64,
+        lineage_root: 1u64,
+        lineage_path: |ext|::empty_split_path(),
+        sharing: |ext|::SHARING_EXCLUSIVE
+    };
+
+    // Split + merge conserves base, length, and restores root lineage path.
+    let sp: |ext|::SplitResult = |ext|::extent_split_at(root, 24u64);
+    assert_true(sp.status == |ext|::EXT_OK);
+    assert_true(sp.lower.base == 4096u64 && sp.lower.length == 24u64 && sp.lower.lineage_path.depth == 1u64);
+    assert_true(sp.upper.base == 4120u64 && sp.upper.length == 40u64 && sp.upper.lineage_path.depth == 1u64);
+    let merged: |ext|::ExtentResult = |ext|::extent_merge(sp.upper, sp.lower);
+    assert_true(merged.status == |ext|::EXT_OK);
+    assert_true(merged.extent.base == 4096u64 && merged.extent.length == 64u64 && merged.extent.lineage_path.depth == 0u64);
+
+    // Partition middle range [16..48] and rejoin after + before.
+    let part: |ext|::PartitionResult = |ext|::extent_partition_owned(root, 16u64, 32u64);
+    assert_true(part.status == |ext|::EXT_OK && part.has_before && part.has_after);
+    assert_true(part.selected.base == 4112u64 && part.selected.length == 32u64);
+    let r1: |ext|::ExtentResult = |ext|::extent_merge(part.selected, part.after);
+    assert_true(r1.status == |ext|::EXT_OK);
+    let r2: |ext|::ExtentResult = |ext|::extent_merge(part.before, r1.extent);
+    assert_true(r2.status == |ext|::EXT_OK && r2.extent.base == 4096u64 && r2.extent.length == 64u64);
+
+    // Attenuate succeeds on subset and rejects adding rights.
+    let att_ok: |ext|::ExtentResult = |ext|::extent_attenuate(root, 3u64);
+    assert_true(att_ok.status == |ext|::EXT_OK && att_ok.extent.rights_mask == 3u64);
+    let att_bad: |ext|::ExtentResult = |ext|::extent_attenuate(att_ok.extent, 7u64);
+    assert_true(att_bad.status == |ext|::EXT_ERR_RIGHTS);
+
+    // Peer-shared extent rejects exclusive loan, permits shared loan.
+    let peer: |ext|::Extent = |ext|::Extent {
+        base: 4096u64,
+        length: 64u64,
+        address_space: 10u64,
+        rights_mask: 7u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 2u64,
+        lineage_root: 2u64,
+        lineage_path: |ext|::empty_split_path(),
+        sharing: |ext|::SHARING_PEER_SHARED
+    };
+    assert_true(|ext|::extent_loan(peer, 0u64, 16u64, |ext|::POLARITY_EXCLUSIVE).status == |ext|::EXT_ERR_PEER_EXCLUSIVE);
+    let sh_loan: |ext|::LoanResult = |ext|::extent_loan(peer, 8u64, 16u64, |ext|::POLARITY_SHARED);
+    assert_true(sh_loan.status == |ext|::EXT_OK && sh_loan.loan.base == 4104u64 && sh_loan.loan.length == 16u64);
+}
+
+machine test_activation_claims_external_loans_and_ordering_events()
+    satisfies InterpreterMemoryExtentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_claim: |lc|::ActivationClaim = |lc|::ActivationClaim {
+        id: 0u64,
+        site_id: 0u64,
+        branch_id: 0u64,
+        bound: 0u64,
+        alignment: 1u64,
+        committed: 0u64,
+        lineage_root: 0u64,
+        lineage_path: |ext|::empty_split_path()
+    };
+    mutable live: [|lc|::ActivationClaim; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
+
+    // Establish rejects non-power-of-two alignment and committed > bound.
+    let bad_align: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 3u64, 40u64);
+    assert_true(bad_align.status == |lc|::LC_ERR_INVALID_ALIGN);
+    let bad_bound: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 8u64, 65u64);
+    assert_true(bad_bound.status == |lc|::LC_ERR_COMMITTED_EXCEEDS_BOUND);
+
+    // Establish parent, split, merge, and LIFO release.
+    let est: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], 0u64, 0u64, 1u64, 0u64, 64u64, 8u64, 40u64);
+    assert_true(est.status == |lc|::LC_OK && est.new_len == 1u64 && est.id_a == 1u64);
+    let spl: |lc|::ClaimLedgerOpResult = |lc|::ledger_split_claim(@mutable live[..], est.new_len, est.next_id, est.id_a, 16u64, 24u64);
+    assert_true(spl.status == |lc|::LC_OK && spl.new_len == 2u64 && spl.id_a == 2u64 && spl.id_b == 3u64);
+    assert_true(live[0u64].bound == 24u64 && live[1u64].bound == 40u64);
+    assert_true(live[0u64].committed == 16u64 && live[1u64].committed == 24u64);
+
+    // Releasing lower before upper fails LIFO.
+    assert_true(|lc|::ledger_release(@live[..], spl.new_len, spl.next_id, spl.id_a).status == |lc|::LC_ERR_NOT_NEWEST);
+
+    // Merging the two newest split siblings restores bound=64, committed=40.
+    let mrg: |lc|::ClaimLedgerOpResult = |lc|::ledger_merge_claims(@mutable live[..], spl.new_len, spl.next_id, spl.id_a, spl.id_b);
+    assert_true(mrg.status == |lc|::LC_OK && mrg.new_len == 1u64);
+    assert_true(live[0u64].bound == 64u64 && live[0u64].committed == 40u64);
+    let rel: |lc|::ClaimLedgerOpResult = |lc|::ledger_release(@live[..], mrg.new_len, mrg.next_id, mrg.id_a);
+    assert_true(rel.status == |lc|::LC_OK && rel.new_len == 0u64);
+
+    // External loan start + completion obligations.
+    let loan: |ext|::ExtentLoan = |ext|::ExtentLoan {
+        base: 4096u64,
+        length: 32u64,
+        polarity: |ext|::POLARITY_SHARED,
+        address_space: 10u64,
+        rights_mask: 5u64,
+        provenance: 20u64,
+        era: 30u64,
+        origin_id: 1u64,
+        lineage_root: 1u64
+    };
+    let egrant: |lc|::ExternalLoanGrant = |lc|::ExternalLoanGrant {
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        address_space: 10u64,
+        provenance: 20u64,
+        required_rights: 1u64,
+        completion_mask: 3u64
+    };
+    let reach: |lc|::ExternalReachReceipt = |lc|::ExternalReachReceipt {
+        identity: 800u64,
+        loan_id: 600u64,
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        lineage_root: 1u64,
+        rights_mask: 5u64,
+        base: 4096u64,
+        length: 32u64,
+        confined_to_range: true
+    };
+    assert_true(|lc|::validate_begin_external_loan(loan, 600u64, egrant, true, reach) == |lc|::LC_OK);
+    let inc_comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+        loan_id: 600u64,
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        reach_receipt: 800u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        lineage_root: 1u64,
+        rights_mask: 5u64,
+        base: 4096u64,
+        length: 32u64,
+        borrow_released: true,
+        established_mask: 1u64
+    };
+    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, egrant, 800u64, inc_comp) == |lc|::LC_ERR_OBLIGATIONS_MISSING);
+    let ok_comp: |lc|::ExternalCompletionReceipt = |lc|::ExternalCompletionReceipt {
+        loan_id: 600u64,
+        borrower: 500u64,
+        direction: |lc|::DIR_DEVICE_READS,
+        reach_receipt: 800u64,
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        lineage_root: 1u64,
+        rights_mask: 5u64,
+        base: 4096u64,
+        length: 32u64,
+        borrow_released: true,
+        established_mask: 3u64
+    };
+    assert_true(|lc|::validate_complete_external_loan(loan, 600u64, egrant, 800u64, ok_comp) == |lc|::LC_OK);
+
+    // Ordering event flat 6-slot coordinates + 5-bit role coverage.
+    let empty_slot: |lc|::OrderingCoordSlot = |lc|::OrderingCoordSlot { present: false, mapping_id: 0u64, base: 0u64, length: 0u64 };
+    mutable coords: [|lc|::OrderingCoordSlot; 6] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|lc|::bind_ordering_coordinate(@mutable coords[..], |lc|::COORD_DATA, 1u64, 4096u64, 64u64) == |lc|::LC_OK);
+    assert_true(|lc|::bind_ordering_coordinate(@mutable coords[..], |lc|::COORD_DATA, 1u64, 4096u64, 64u64) == |lc|::LC_ERR_DUPLICATE_COORD);
+
+    let auth: |lc|::OrderingAuthority = |lc|::OrderingAuthority {
+        address_space: 10u64,
+        provenance: 20u64,
+        era: 30u64,
+        lineage_root: 4u64
+    };
+    let ev_comp: |lc|::OrderingEvent = |lc|::OrderingEvent {
+        identity: 1u64,
+        role_bit: |lc|::ROLE_COMPLETION,
+        device: 7u64,
+        scope: 8u64,
+        request: 9u64,
+        authority: auth
+    };
+    let ev_acq: |lc|::OrderingEvent = |lc|::OrderingEvent {
+        identity: 2u64,
+        role_bit: |lc|::ROLE_ACQUISITION,
+        device: 7u64,
+        scope: 8u64,
+        request: 9u64,
+        authority: auth
+    };
+    let evs: [|lc|::OrderingEvent; 2] = [ev_comp, ev_acq];
+    let req_roles: u8 = |lc|::ROLE_COMPLETION | |lc|::ROLE_ACQUISITION;
+    assert_true(|lc|::admit_role_coverage(7u64, 8u64, 9u64, auth, req_roles, @evs[..], 2u64) == |lc|::LC_OK);
+    assert_true(|lc|::admit_role_coverage(7u64, 8u64, 9u64, auth, req_roles, @evs[..], 1u64) == |lc|::LC_ERR_MISSING_ROLE);
+    assert_true(|lc|::admit_acquisition_after_completion(ev_acq, ev_comp) == |lc|::LC_OK);
+}
+
+machine test_mapping_activation_revocation_and_unmap()
+    satisfies InterpreterMemoryExtentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let dest: |ext|::Extent = |ext|::Extent {
+        base: 8192u64,
+        length: 64u64,
+        address_space: 2u64,
+        rights_mask: 15u64,
+        provenance: 21u64,
+        era: 31u64,
+        origin_id: 2u64,
+        lineage_root: 2u64,
+        lineage_path: |ext|::empty_split_path(),
+        sharing: |ext|::SHARING_EXCLUSIVE
+    };
+    let mgrant: |map|::MappingGrant = |map|::MappingGrant {
+        identity: 90u64,
+        source_mode: |map|::SOURCE_BORROWED_SHARED,
+        source_space: 1u64,
+        destination_space: 2u64,
+        required_source_rights: 1u64,
+        required_destination_rights: 2u64,
+        mapped_rights: 3u64,
+        mapped_provenance: 91u64,
+        mapped_era: 92u64,
+        map_obligations: 1u64,
+        unmap_obligations: 4u64,
+        peer_revocation_obligations: 2u64
+    };
+    let started: |map|::MapStartResult = |map|::begin_mapping(|map|::SOURCE_BORROWED_SHARED, 4096u64, 64u64, 1u64, 5u64, dest, 100u64, mgrant);
+    assert_true(started.status == |map|::MAP_OK);
+
+    let act_receipt: |map|::MappingTransitionReceipt = |map|::MappingTransitionReceipt {
+        mapping_id: 100u64,
+        grant_id: 90u64,
+        source_base: 4096u64,
+        mapped_base: 8192u64,
+        length: 64u64,
+        established: true,
+        established_facts: 1u64
+    };
+    let active: |map|::MapTransitionResult = |map|::complete_map_activation(started.state, act_receipt);
+    assert_true(active.status == |map|::MAP_OK && active.state.activated);
+
+    // Shared-source mapping refuses mutable loan and refuses stable loan until peer-write revocation.
+    assert_true(|map|::mapped_loan_mut(active.state, 0u64, 16u64) == |map|::MAP_ERR_SHARED_MUTABLE);
+    assert_true(|map|::mapped_stable_loan(active.state, 0u64, 16u64) == |map|::MAP_ERR_STABLE_UNREVOKED);
+
+    let rev_receipt: |map|::MappingTransitionReceipt = |map|::MappingTransitionReceipt {
+        mapping_id: 100u64,
+        grant_id: 90u64,
+        source_base: 4096u64,
+        mapped_base: 8192u64,
+        length: 64u64,
+        established: true,
+        established_facts: 2u64
+    };
+    let revoked: |map|::MapTransitionResult = |map|::complete_peer_write_revocation(active.state, rev_receipt);
+    assert_true(revoked.status == |map|::MAP_OK && revoked.state.peer_write_revoked);
+    assert_true(|map|::mapped_stable_loan(revoked.state, 0u64, 16u64) == |map|::MAP_OK);
+
+    // Unmap restores original destination rights, provenance, and era.
+    let unmap_receipt: |map|::MappingTransitionReceipt = |map|::MappingTransitionReceipt {
+        mapping_id: 100u64,
+        grant_id: 90u64,
+        source_base: 4096u64,
+        mapped_base: 8192u64,
+        length: 64u64,
+        established: true,
+        established_facts: 4u64
+    };
+    let unmapped: |map|::UnmapResult = |map|::complete_unmap(revoked.state, unmap_receipt);
+    assert_true(unmapped.status == |map|::MAP_OK);
+    assert_true(unmapped.restored_destination.rights_mask == 15u64 && unmapped.restored_destination.provenance == 21u64 && unmapped.restored_destination.era == 31u64);
+}

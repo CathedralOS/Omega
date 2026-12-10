@@ -44,10 +44,130 @@ pub(crate) enum SplitBranch {
     Upper,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SplitPath {
+    bits: u64,
+    depth: u8,
+    overflow: Vec<SplitBranch>,
+}
+
+impl SplitPath {
+    pub(crate) const fn new() -> Self {
+        Self {
+            bits: 0,
+            depth: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, branch: SplitBranch) {
+        if self.depth < 64 {
+            let bit = u64::from(matches!(branch, SplitBranch::Upper));
+            self.bits = (self.bits << 1) | bit;
+            self.depth += 1;
+        } else {
+            self.overflow.push(branch);
+        }
+    }
+
+    pub(crate) fn last(&self) -> Option<SplitBranch> {
+        if let Some(&branch) = self.overflow.last() {
+            return Some(branch);
+        }
+        if self.depth == 0 {
+            return None;
+        }
+        Some(if self.bits & 1 == 0 {
+            SplitBranch::Lower
+        } else {
+            SplitBranch::Upper
+        })
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<SplitBranch> {
+        if let Some(branch) = self.overflow.pop() {
+            return Some(branch);
+        }
+        if self.depth == 0 {
+            return None;
+        }
+        let branch = if self.bits & 1 == 0 {
+            SplitBranch::Lower
+        } else {
+            SplitBranch::Upper
+        };
+        self.bits >>= 1;
+        self.depth -= 1;
+        Some(branch)
+    }
+
+    pub(crate) fn are_merge_siblings(&self, other: &Self) -> bool {
+        match (self.overflow.is_empty(), other.overflow.is_empty()) {
+            (true, true) => {
+                self.depth > 0
+                    && self.depth == other.depth
+                    && (self.bits >> 1) == (other.bits >> 1)
+                    && (self.bits & 1) != (other.bits & 1)
+            }
+            (false, false) => {
+                self.depth == 64
+                    && other.depth == 64
+                    && self.bits == other.bits
+                    && self
+                        .overflow
+                        .split_last()
+                        .zip(other.overflow.split_last())
+                        .is_some_and(|((ab, ap), (bb, bp))| ab != bb && ap == bp)
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Lineage {
     pub(crate) root: ExtentLineageId,
-    pub(crate) path: Vec<SplitBranch>,
+    pub(crate) path: SplitPath,
+}
+
+impl Lineage {
+    pub(crate) const fn root(root: ExtentLineageId) -> Self {
+        Self {
+            root,
+            path: SplitPath::new(),
+        }
+    }
+
+    pub(crate) fn split_children(self) -> (Self, Self) {
+        let mut lower_path = self.path.clone();
+        lower_path.push(SplitBranch::Lower);
+        let mut upper_path = self.path;
+        upper_path.push(SplitBranch::Upper);
+        (
+            Self {
+                root: self.root,
+                path: lower_path,
+            },
+            Self {
+                root: self.root,
+                path: upper_path,
+            },
+        )
+    }
+
+    pub(crate) fn into_parent(mut self) -> Self {
+        self.path.pop();
+        self
+    }
+
+    pub(crate) fn parent_clone(&self) -> Self {
+        let mut path = self.path.clone();
+        path.pop();
+        Self {
+            root: self.root,
+            path,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,27 +235,18 @@ impl Extent {
 
         let upper_base = self.base + lower_length;
         let upper_length = self.length - lower_length;
-        let mut lower_path = self.lineage.path.clone();
-        lower_path.push(SplitBranch::Lower);
-        let mut upper_path = self.lineage.path;
-        upper_path.push(SplitBranch::Upper);
+        let (lower_lineage, upper_lineage) = self.lineage.split_children();
 
         let lower = Self {
             length: lower_length,
             rights: self.rights.clone(),
-            lineage: Lineage {
-                root: self.lineage.root,
-                path: lower_path,
-            },
+            lineage: lower_lineage,
             ..self
         };
         let upper = Self {
             base: upper_base,
             length: upper_length,
-            lineage: Lineage {
-                root: self.lineage.root,
-                path: upper_path,
-            },
+            lineage: upper_lineage,
             ..self
         };
         (lower, upper)
@@ -217,14 +328,10 @@ impl Extent {
         } else {
             (other, self)
         };
-        let mut parent_path = lower.lineage.path;
-        parent_path.pop();
+        let parent_lineage = lower.lineage.into_parent();
         Ok(Self {
             length: lower.length + upper.length,
-            lineage: Lineage {
-                root: lower.lineage.root,
-                path: parent_path,
-            },
+            lineage: parent_lineage,
             ..lower
         })
     }
@@ -306,17 +413,12 @@ fn validate_merge(first: &Extent, second: &Extent) -> Result<(), ExtentDiagnosti
             "merge requires identical exact root-origin evidence".into(),
         ));
     }
-    let Some((first_branch, first_parent)) = first.lineage.path.split_last() else {
+    if first.lineage.path.last().is_none() || second.lineage.path.last().is_none() {
         return Err(ExtentDiagnostic(
             "root extents have no merge sibling".into(),
         ));
-    };
-    let Some((second_branch, second_parent)) = second.lineage.path.split_last() else {
-        return Err(ExtentDiagnostic(
-            "root extents have no merge sibling".into(),
-        ));
-    };
-    if first_parent != second_parent || first_branch == second_branch {
+    }
+    if !first.lineage.path.are_merge_siblings(&second.lineage.path) {
         return Err(ExtentDiagnostic(
             "merge requires the two children of one conserved split".into(),
         ));
