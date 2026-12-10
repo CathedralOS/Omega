@@ -1,0 +1,433 @@
+// Split `produced` / `observation_tail` value-row table with independent
+// section sharing across loop entries, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/machine_values.rs`.
+
+public const MV_MAX_SECTION_ROWS: u64 = 16u64;
+public const MV_MAX_POOL_SECTIONS: u64 = 16u64;
+public const MV_EMPTY_SECTION_ID: u64 = 0u64;
+
+public const VALUE_ORIGIN_PARAM: u8 = 0u8;
+public const VALUE_ORIGIN_STORAGE_CONTENT: u8 = 1u8;
+public const VALUE_ORIGIN_MACHINE_RESULT: u8 = 2u8;
+
+public data ValueRow [copy] {
+    scalar_type_tag: u16;
+    origin_kind: u8;
+    origin_payload: u32;
+}
+
+public data ValueSection {
+    len: u64;
+    ref_count: u32;
+    rows: [ValueRow; 16];
+}
+
+public data ValueSectionPool {
+    section_count: u64;
+    sections: [ValueSection; 16];
+    interned_count: u64;
+    interned_ids: [u64; 16];
+}
+
+public data MachineValues [copy] {
+    produced_section: u64;
+    observation_tail_section: u64;
+}
+
+public data ValueLookupResult [copy] {
+    found: bool;
+    row: ValueRow;
+}
+
+public machine value_row_is_storage_observation(
+    row: ValueRow
+) -> bool {
+    row.origin_kind == VALUE_ORIGIN_STORAGE_CONTENT
+}
+
+machine value_row_equals(
+    a: ValueRow,
+    b: ValueRow
+) -> bool {
+    a.scalar_type_tag == b.scalar_type_tag && a.origin_kind == b.origin_kind && a.origin_payload == b.origin_payload
+}
+
+public machine mv_pool_init(
+    pool: @mutable ValueSectionPool
+)
+    ensures pool.section_count == 1u64
+{
+    // Slot 0 is the shared immutable empty section singleton.
+    pool.section_count = 1u64;
+    pool.sections[0u64].len = 0u64;
+    pool.sections[0u64].ref_count = 1000000u32;
+    pool.interned_count = 0u64;
+}
+
+public machine mv_default(
+) -> MachineValues {
+    MachineValues {
+        produced_section: MV_EMPTY_SECTION_ID,
+        observation_tail_section: MV_EMPTY_SECTION_ID
+    }
+}
+
+public machine mv_len(
+    pool: @ValueSectionPool,
+    mv: MachineValues
+) -> u64
+    ensures result <= 32u64
+{
+    let pc: u64 = match mv.produced_section < MV_MAX_POOL_SECTIONS {
+        true -> {
+            let l: u64 = pool.sections[mv.produced_section].len;
+            match l <= MV_MAX_SECTION_ROWS {
+                true -> l,
+                _ -> MV_MAX_SECTION_ROWS
+            }
+        },
+        _ -> 0u64
+    };
+    let oc: u64 = match mv.observation_tail_section < MV_MAX_POOL_SECTIONS {
+        true -> {
+            let l: u64 = pool.sections[mv.observation_tail_section].len;
+            match l <= MV_MAX_SECTION_ROWS {
+                true -> l,
+                _ -> MV_MAX_SECTION_ROWS
+            }
+        },
+        _ -> 0u64
+    };
+    pc + oc
+}
+
+public machine mv_is_empty(
+    pool: @ValueSectionPool,
+    mv: MachineValues
+) -> bool {
+    mv_len(pool, mv) == 0u64
+}
+
+// 1-based dense `ValueId` at zero-based `index`, or `0` if out of bounds.
+public machine mv_identity_at(
+    pool: @ValueSectionPool,
+    mv: MachineValues,
+    index: u64
+) -> u64 {
+    let total: u64 = mv_len(pool, mv);
+    match index < total {
+        true -> index + 1u64,
+        _ -> 0u64
+    }
+}
+
+public machine mv_get(
+    pool: @ValueSectionPool,
+    mv: MachineValues,
+    value_id: u64
+) -> ValueLookupResult {
+    let empty: ValueRow = ValueRow {
+        scalar_type_tag: 0u16,
+        origin_kind: 0u8,
+        origin_payload: 0u32
+    };
+    match value_id == 0u64 || mv.produced_section >= MV_MAX_POOL_SECTIONS || mv.observation_tail_section >= MV_MAX_POOL_SECTIONS {
+        true -> ValueLookupResult { found: false, row: empty },
+        _ -> {
+            let offset: u64 = value_id - 1u64;
+            let plen: u64 = pool.sections[mv.produced_section].len;
+            let olen: u64 = pool.sections[mv.observation_tail_section].len;
+            match offset < plen && offset < MV_MAX_SECTION_ROWS {
+                true -> ValueLookupResult {
+                        found: true,
+                        row: pool.sections[mv.produced_section].rows[offset]
+                    },
+                _ ->
+                    match offset >= plen {
+                        true -> {
+                            let tail_idx: u64 = offset - plen;
+                            match tail_idx < olen && tail_idx < MV_MAX_SECTION_ROWS {
+                                true -> ValueLookupResult {
+                                        found: true,
+                                        row: pool.sections[mv.observation_tail_section].rows[tail_idx]
+                                    },
+                                _ -> ValueLookupResult { found: false, row: empty }
+                            }
+                        },
+                        _ -> ValueLookupResult { found: false, row: empty }
+                    }
+            }
+        }
+    }
+}
+
+machine copy_section_rows(
+    pool: @mutable ValueSectionPool,
+    src_id: u64,
+    dst_id: u64,
+    i: u64,
+    n: u64
+)
+    requires src_id < MV_MAX_POOL_SECTIONS && dst_id < MV_MAX_POOL_SECTIONS
+    requires i <= n && n <= MV_MAX_SECTION_ROWS
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let r: ValueRow = pool.sections[src_id].rows[i];
+            pool.sections[dst_id].rows[i] = r;
+            copy_section_rows(pool, src_id, dst_id, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Copy-on-write detach: returns `sec_id` unchanged if uniquely owned, or clones
+// into a fresh pool section when shared (including the empty slot 0 singleton).
+machine detach_section(
+    pool: @mutable ValueSectionPool,
+    sec_id: u64
+) -> u64
+    ensures result <= MV_MAX_POOL_SECTIONS
+    terminates?
+{
+    transition sec_id >= MV_MAX_POOL_SECTIONS {
+        true -> MV_MAX_POOL_SECTIONS,
+        _ -> {
+            transition sec_id != MV_EMPTY_SECTION_ID && pool.sections[sec_id].ref_count <= 1u32 {
+                true -> sec_id,
+                _ -> {
+                    let next_id: u64 = pool.section_count;
+                    let src_len: u64 = pool.sections[sec_id].len;
+                    transition next_id >= MV_MAX_POOL_SECTIONS || src_len > MV_MAX_SECTION_ROWS {
+                        true -> MV_MAX_POOL_SECTIONS,
+                        _ -> {
+                            copy_section_rows(pool, sec_id, next_id, 0u64, src_len);
+                            pool.sections[next_id].len = src_len;
+                            pool.sections[next_id].ref_count = 1u32;
+                            pool.section_count = next_id + 1u64;
+                            next_id
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Appends `row` to `produced` if `observation_tail` is empty and `row` is not
+// a storage observation; otherwise appends to `observation_tail`.
+// Returns the new 1-based dense `ValueId`, or `0` on capacity overflow.
+public machine mv_push(
+    pool: @mutable ValueSectionPool,
+    mv: @mutable MachineValues,
+    row: ValueRow
+) -> u64
+    terminates?
+{
+    let mv_copy: MachineValues = MachineValues {
+        produced_section: mv.produced_section,
+        observation_tail_section: mv.observation_tail_section
+    };
+    let cur_len: u64 = mv_len(pool, mv_copy);
+    let obs_empty: bool = mv.observation_tail_section < MV_MAX_POOL_SECTIONS && pool.sections[mv.observation_tail_section].len == 0u64;
+    let use_produced: bool = obs_empty && !value_row_is_storage_observation(row);
+    let target_sec: u64 = match use_produced {
+        true -> mv.produced_section,
+        _ -> mv.observation_tail_section
+    };
+    let owned: u64 = detach_section(pool, target_sec);
+    transition owned >= MV_MAX_POOL_SECTIONS {
+        true -> 0u64,
+        _ -> {
+            let slen: u64 = pool.sections[owned].len;
+            transition slen >= MV_MAX_SECTION_ROWS {
+                true -> 0u64,
+                _ -> {
+                    pool.sections[owned].rows[slen] = row;
+                    pool.sections[owned].len = slen + 1u64;
+                    match use_produced {
+                        true -> {
+                            mv.produced_section = owned;
+                        },
+                        _ -> {
+                            mv.observation_tail_section = owned;
+                        }
+                    };
+                    cur_len + 1u64
+                }
+            }
+        }
+    }
+}
+
+// Copy-on-write mutation of `value_id` leaving other machines sharing the
+// original section untouched.
+public machine mv_set(
+    pool: @mutable ValueSectionPool,
+    mv: @mutable MachineValues,
+    value_id: u64,
+    row: ValueRow
+) -> bool
+    terminates?
+{
+    transition value_id == 0u64 || mv.produced_section >= MV_MAX_POOL_SECTIONS || mv.observation_tail_section >= MV_MAX_POOL_SECTIONS {
+        true -> false,
+        _ -> {
+            let offset: u64 = value_id - 1u64;
+            let plen: u64 = pool.sections[mv.produced_section].len;
+            let olen: u64 = pool.sections[mv.observation_tail_section].len;
+            transition offset < plen && offset < MV_MAX_SECTION_ROWS {
+                true -> {
+                    let owned: u64 = detach_section(pool, mv.produced_section);
+                    transition owned < MV_MAX_POOL_SECTIONS {
+                        true -> {
+                            pool.sections[owned].rows[offset] = row;
+                            mv.produced_section = owned;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> {
+                    transition offset >= plen {
+                        true -> {
+                            let tail_idx: u64 = offset - plen;
+                            transition tail_idx < olen && tail_idx < MV_MAX_SECTION_ROWS {
+                                true -> {
+                                    let owned: u64 = detach_section(pool, mv.observation_tail_section);
+                                    transition owned < MV_MAX_POOL_SECTIONS {
+                                        true -> {
+                                            pool.sections[owned].rows[tail_idx] = row;
+                                            mv.observation_tail_section = owned;
+                                            true
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sections_equal(
+    pool: @ValueSectionPool,
+    a_id: u64,
+    b_id: u64
+) -> bool
+    requires a_id < MV_MAX_POOL_SECTIONS && b_id < MV_MAX_POOL_SECTIONS
+    terminates?
+{
+    let alen: u64 = pool.sections[a_id].len;
+    let blen: u64 = pool.sections[b_id].len;
+    transition alen != blen || alen > MV_MAX_SECTION_ROWS {
+        true -> false,
+        _ -> cmp_rows(pool, a_id, b_id, 0u64, alen)
+    }
+
+    machine cmp_rows(
+        pool: @ValueSectionPool,
+        a_id: u64,
+        b_id: u64,
+        i: u64,
+        n: u64
+    ) -> bool
+        requires a_id < MV_MAX_POOL_SECTIONS && b_id < MV_MAX_POOL_SECTIONS
+        requires i <= n && n <= MV_MAX_SECTION_ROWS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                transition !value_row_equals(pool.sections[a_id].rows[i], pool.sections[b_id].rows[i]) {
+                    true -> false,
+                    _ -> cmp_rows(pool, a_id, b_id, i + 1u64, n)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine share_one_section(
+    pool: @mutable ValueSectionPool,
+    sec_id: u64
+) -> u64
+    terminates?
+{
+    transition sec_id >= MV_MAX_POOL_SECTIONS {
+        true -> MV_EMPTY_SECTION_ID,
+        _ -> {
+            // Empty sections always collapse to the shared singleton without interning.
+            transition pool.sections[sec_id].len == 0u64 {
+                true -> MV_EMPTY_SECTION_ID,
+                _ -> {
+                    let ic: u64 = pool.interned_count;
+                    transition ic <= MV_MAX_POOL_SECTIONS {
+                        true -> {
+                            let existing: u64 = find_equal(pool, sec_id, 0u64, ic);
+                            transition existing < MV_MAX_POOL_SECTIONS {
+                                true -> {
+                                    pool.sections[existing].ref_count = pool.sections[existing].ref_count +% 1u32;
+                                    existing
+                                },
+                                _ -> {
+                                    transition ic < MV_MAX_POOL_SECTIONS {
+                                        true -> {
+                                            pool.interned_ids[ic] = sec_id;
+                                            pool.interned_count = ic + 1u64;
+                                            pool.sections[sec_id].ref_count = pool.sections[sec_id].ref_count +% 1u32;
+                                            sec_id
+                                        },
+                                        _ -> sec_id
+                                    }
+                                }
+                            }
+                        },
+                        _ -> sec_id
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_equal(
+        pool: @ValueSectionPool,
+        target_id: u64,
+        i: u64,
+        n: u64
+    ) -> u64
+        requires target_id < MV_MAX_POOL_SECTIONS
+        requires i <= n && n <= MV_MAX_POOL_SECTIONS
+        ensures result <= MV_MAX_POOL_SECTIONS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let cand: u64 = pool.interned_ids[i];
+                transition cand < MV_MAX_POOL_SECTIONS && sections_equal(pool, cand, target_id) {
+                    true -> cand,
+                    _ -> find_equal(pool, target_id, i + 1u64, n)
+                }
+            },
+            _ -> MV_MAX_POOL_SECTIONS
+        }
+    }
+}
+
+// Independently shares `produced` and `observation_tail` across loop entries.
+public machine mv_share(
+    pool: @mutable ValueSectionPool,
+    mv: @mutable MachineValues
+)
+    terminates?
+{
+    mv.produced_section = share_one_section(pool, mv.produced_section);
+    mv.observation_tail_section = share_one_section(pool, mv.observation_tail_section);
+}

@@ -1,0 +1,115 @@
+// Unit & parity tests for `machine_values.omg`.
+
+use machine_values.omg as mv;
+
+public data MachineValuesTestBufs {
+    pool: |mv|::ValueSectionPool;
+}
+
+public trait MachineValuesTests {
+    machine run(
+        bufs: @mutable MachineValuesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data MachineValuesTestFn = machine(bufs: @mutable MachineValuesTestBufs) crashes? Trap terminates?;
+
+public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: MachineValuesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_equal_observations_share_tail_and_isolate_writes(
+    bufs: @mutable MachineValuesTestBufs
+)
+    satisfies MachineValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    |mv|::mv_pool_init(@mutable bufs.pool);
+
+    // Default MachineValues share the empty singleton without interning
+    mutable empty_mv: |mv|::MachineValues = |mv|::mv_default();
+    require_true(|mv|::mv_is_empty(@bufs.pool, empty_mv));
+    |mv|::mv_share(@mutable bufs.pool, @mutable empty_mv);
+    require_true(empty_mv.produced_section == |mv|::MV_EMPTY_SECTION_ID);
+    require_true(empty_mv.observation_tail_section == |mv|::MV_EMPTY_SECTION_ID);
+    require_true(bufs.pool.interned_count == 0u64);
+
+    let first: |mv|::ValueRow = |mv|::ValueRow {
+        scalar_type_tag: 1u16,
+        origin_kind: |mv|::VALUE_ORIGIN_PARAM,
+        origin_payload: 0u32
+    };
+    let second: |mv|::ValueRow = |mv|::ValueRow {
+        scalar_type_tag: 1u16,
+        origin_kind: |mv|::VALUE_ORIGIN_PARAM,
+        origin_payload: 1u32
+    };
+    let observed: |mv|::ValueRow = |mv|::ValueRow {
+        scalar_type_tag: 1u16,
+        origin_kind: |mv|::VALUE_ORIGIN_STORAGE_CONTENT,
+        origin_payload: 1u32
+    };
+    let derived: |mv|::ValueRow = |mv|::ValueRow {
+        scalar_type_tag: 1u16,
+        origin_kind: |mv|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_payload: 0u32
+    };
+
+    mutable short: |mv|::MachineValues = |mv|::mv_default();
+    mutable long: |mv|::MachineValues = |mv|::mv_default();
+    require_true(|mv|::mv_push(@mutable bufs.pool, @mutable short, first) == 1u64);
+    require_true(|mv|::mv_push(@mutable bufs.pool, @mutable long, first) == 1u64);
+    require_true(|mv|::mv_push(@mutable bufs.pool, @mutable long, second) == 2u64);
+    let short_obs: u64 = |mv|::mv_push(@mutable bufs.pool, @mutable short, observed);
+    let long_obs: u64 = |mv|::mv_push(@mutable bufs.pool, @mutable long, observed);
+    require_true(short_obs == 2u64 && long_obs == 3u64);
+
+    // Sharing deduplicates observation_tail independently of produced
+    |mv|::mv_share(@mutable bufs.pool, @mutable short);
+    |mv|::mv_share(@mutable bufs.pool, @mutable long);
+    require_true(short.produced_section != long.produced_section);
+    require_true(short.observation_tail_section == long.observation_tail_section);
+
+    // Dense 1-based lookup preserves each machine's own ValueIds
+    let r_short: |mv|::ValueLookupResult = |mv|::mv_get(@bufs.pool, short, short_obs);
+    let r_long: |mv|::ValueLookupResult = |mv|::mv_get(@bufs.pool, long, long_obs);
+    let r_long_at_2: |mv|::ValueLookupResult = |mv|::mv_get(@bufs.pool, long, short_obs);
+    require_true(r_short.found && r_short.row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
+    require_true(r_long.found && r_long.row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
+    require_true(r_long_at_2.found && r_long_at_2.row.origin_payload == 1u32 && r_long_at_2.row.origin_kind == |mv|::VALUE_ORIGIN_PARAM);
+
+    // Post-observation derived value appends to tail and detaches CoW
+    let appended: u64 = |mv|::mv_push(@mutable bufs.pool, @mutable long, derived);
+    require_true(appended == 4u64 && |mv|::mv_identity_at(@bufs.pool, long, 3u64) == 4u64);
+    require_true(!|mv|::mv_get(@bufs.pool, short, appended).found);
+
+    // CoW write on `short` leaves `long`'s observation untouched
+    require_true(|mv|::mv_set(@mutable bufs.pool, @mutable short, short_obs, second));
+    require_true(|mv|::mv_get(@bufs.pool, long, long_obs).row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
+    require_true(|mv|::mv_get(@bufs.pool, short, short_obs).row.origin_kind == |mv|::VALUE_ORIGIN_PARAM);
+}
