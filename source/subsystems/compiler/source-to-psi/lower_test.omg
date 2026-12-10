@@ -1600,6 +1600,46 @@ machine lower_nested_record_actual(
     ));
 }
 
+machine lower_arithmetic_policy_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let signed_wrap: [u8; 465] = "use {omega}/language/core/numeric/numeric_policy.omg; machine valid(x: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping requires (x as - |numeric_policy|::Wrapping) == 7i64 ensures (result as - |numeric_policy|::Wrapping) == 7i64 { x } machine invalid(x: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping requires (x as - |numeric_policy|::Wrapping) == 7i64 ensures (result as - |numeric_policy|::Wrapping) == 8i64 { x }";
+    let signed_sat: [u8; 473] = "use {omega}/language/core/numeric/numeric_policy.omg; machine valid(x: i8 in |numeric_policy|::Saturating) -> i8 in |numeric_policy|::Saturating requires (x as - |numeric_policy|::Saturating) == 7i8 ensures (result as - |numeric_policy|::Saturating) == 7i8 { x } machine invalid(x: i8 in |numeric_policy|::Saturating) -> i8 in |numeric_policy|::Saturating requires (x as - |numeric_policy|::Saturating) == 7i8 ensures (result as - |numeric_policy|::Saturating) == 8i8 { x }";
+    let unsigned_wrap: [u8; 457] = "use {omega}/language/core/numeric/numeric_policy.omg; machine valid(x: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping requires (x as - |numeric_policy|::Wrapping) == 7u8 ensures (result as - |numeric_policy|::Wrapping) == 7u8 { x } machine invalid(x: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping requires (x as - |numeric_policy|::Wrapping) == 7u8 ensures (result as - |numeric_policy|::Wrapping) == 8u8 { x }";
+    require_true(check_twin(@signed_wrap[..], ts, prog, mono, ir));
+    require_true(check_twin(@signed_sat[..], ts, prog, mono, ir));
+    require_true(check_twin(@unsigned_wrap[..], ts, prog, mono, ir));
+
+    machine check_twin(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        terminates?
+    {
+        mutable cs: |cst|::CheckState;
+        let scanned: bool = |index|::scan_file(src, ts, prog);
+        let invalid: u64 = find_last_machine_did(prog);
+        scanned && invalid > 1 && lower_plain(src, prog, mono, invalid - 1, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs) && lower_plain(
+            src,
+            prog,
+            mono,
+            invalid,
+            ts,
+            ir
+        ) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs)
+    }
+}
+
 machine lower_signed_slice_length_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
