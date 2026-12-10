@@ -1,0 +1,347 @@
+// Parity and behavioral tests for `compiler_build_providers`.
+// Ports unit tests from `source-rust/subsystems/compiler/build/providers/`:
+// `acceptance/service_roles.rs`, `acceptance.rs`, `plans/evaluated_bindings.rs`,
+// and `plans/service_schemas.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+use acceptance.omg as acc;
+use evaluated_bindings.omg as eb;
+use service_schemas.omg as ss;
+
+const DECL_CONSOLE: [u8; 7] = "Console";
+const DECL_FS: [u8; 10] = "Filesystem";
+const REQ_CONSOLE_OP: [u8; 18] = "Console::operation";
+const REQ_CONSOLE_READ: [u8; 13] = "Console::read";
+const PRODUCER_BUILD_OP: [u8; 16] = "pkg::build::bind";
+const TARGET_X64_NAME: [u8; 12] = "linux_x86_64";
+
+public data BuildProvidersTestBufs {
+    binding: |acc|::AcceptedSemanticBinding;
+    identities: |acc|::IdentityTable;
+    receipt_a: |eb|::EvaluatedBindingReceipt;
+    receipt_b: |eb|::EvaluatedBindingReceipt;
+    enc: |dde|::DomainDigestEncoder;
+    schema_a: |ss|::ServiceSchemaCallingTable;
+    schema_b: |ss|::ServiceSchemaCallingTable;
+}
+
+public trait BuildProvidersTests {
+    machine run(
+        bufs: @mutable BuildProvidersTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data BuildProvidersTestFn = machine(bufs: @mutable BuildProvidersTestBufs) crashes? Trap terminates?;
+
+public machine with_build_providers_bufs<const Test: BuildProvidersTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BuildProvidersTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill32(
+    b: u8
+) -> [u8; 32]
+    terminates?
+{
+    mutable out: [u8; 32];
+    loop_f(@mutable out[..], b, 0u64);
+    out
+
+    machine loop_f(
+        out: @mutable [u8],
+        b: u8,
+        i: u64
+    )
+        requires out.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true -> {
+                out[i] = b;
+                loop_f(out, b, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_reviewed_binding_roles_keep_persisted_tags(
+    _bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    sweep(0u64)
+
+    machine sweep(
+        tag: u64
+    )
+        requires tag <= 256u64
+        crashes? Trap
+        terminates?
+    {
+        match tag < 256u64 {
+            true -> {
+                let t: u8 = tag as u8;
+                let expected: u8 = match t {
+                    1u8 -> |acc|::ROLE_PROCESS_EXIT,
+                    2u8 -> |acc|::ROLE_FILESYSTEM_HOST,
+                    3u8 -> |acc|::ROLE_TIME_HOST,
+                    10u8 -> |acc|::ROLE_CONSOLE_IO,
+                    _ -> |acc|::ROLE_INVALID
+                };
+                let got: u8 = |acc|::role_from_canonical_tag(t);
+                require_true(got == expected);
+                match got != |acc|::ROLE_INVALID {
+                    true -> require_true(|acc|::role_canonical_tag(got) == t),
+                    _ -> {
+                    }
+                };
+                sweep(tag + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let pkg: [u8; 32] = fill32(7u8);
+    let schema: [u8; 32] = fill32(3u8);
+    let other_schema: [u8; 32] = fill32(4u8);
+    let plan: [u8; 32] = fill32(5u8);
+
+    // ConsoleIo accepts ProcessInput/ProcessOutput, refuses ProcessTermination.
+    require_true(|acc|::accepted_binding_new(|acc|::ROLE_CONSOLE_IO, pkg, @DECL_CONSOLE[..], schema, plan, @mutable bufs.binding) == |acc|::ACC_BIND_OK);
+    bufs.identities.byte_len = 0u64;
+    bufs.identities.count = 0u64;
+    let op_id: u32 = |acc|::id_table_intern(@mutable bufs.identities, @REQ_CONSOLE_OP[..]);
+    let read_id: u32 = |acc|::id_table_intern(@mutable bufs.identities, @REQ_CONSOLE_READ[..]);
+
+    mutable perms: [|acc|::ServiceTerminalAuthorityPermission; 2];
+    perms[0u64] = |acc|::ServiceTerminalAuthorityPermission {
+        service_schema: schema,
+        requirement_identity: op_id,
+        permitted_mask: |acc|::AUTH_PROCESS_INPUT
+    };
+    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_OK);
+
+    perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_OUTPUT;
+    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_OK);
+
+    perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_TERMINATION;
+    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
+
+    // Schema digest mismatch is refused.
+    perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_INPUT;
+    perms[0u64].service_schema = other_schema;
+    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_ERR_SCHEMA_MISMATCH);
+
+    // Duplicate requirement identity is refused; distinct requirements succeed and sort.
+    perms[0u64].service_schema = schema;
+    perms[1u64] = perms[0u64];
+    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 2u64, @bufs.identities) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+
+    perms[0u64].requirement_identity = read_id;
+    perms[1u64].requirement_identity = op_id;
+    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 2u64, @bufs.identities) == |acc|::ACC_BIND_OK);
+    require_true(bufs.binding.permission_count == 2u64);
+    // "Console::operation" sorts before "Console::read".
+    require_true(|acc|::id_table_cmp(
+        @bufs.binding.identities,
+        bufs.binding.permissions[0u64].requirement_identity,
+        bufs.binding.permissions[1u64].requirement_identity
+    ) < 0i8);
+
+    // Host service role constructor accepts FilesystemHostService and refuses ConsoleIo.
+    require_true(|acc|::accepted_binding_new_service(|acc|::ROLE_CONSOLE_IO, pkg, @DECL_FS[..], schema, @mutable bufs.binding) == |acc|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH);
+    require_true(|acc|::accepted_binding_new_service(|acc|::ROLE_FILESYSTEM_HOST, pkg, @DECL_FS[..], schema, @mutable bufs.binding) == |acc|::ACC_BIND_OK);
+}
+
+public machine test_evaluated_binding_receipt_identity_and_build_origin(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.identities.byte_len = 0u64;
+    bufs.identities.count = 0u64;
+    let usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
+        usage_schema_version: 8u32,
+        step_schedule_marker: 1u32,
+        work_units: 12u64,
+        work_budget: 100u64,
+        build_log_bytes: 0u64,
+        filesystem_operation_attempts: 0u64,
+        peak_live_cells: 4u64,
+        peak_live_text_bytes: 32u64,
+        result_cells: 1u64,
+        result_text_bytes: 8u64
+    };
+    let pkg: [u8; 32] = fill32(1u8);
+    let closure_d: [u8; 32] = fill32(2u8);
+    let eval_d: [u8; 32] = fill32(3u8);
+    let mat_d: [u8; 32] = fill32(4u8);
+    let loc_d: [u8; 32] = fill32(5u8);
+
+    require_true(|eb|::evaluated_binding_receipt_new(
+        true,
+        pkg,
+        @PRODUCER_BUILD_OP[..],
+        @mutable bufs.identities,
+        closure_d,
+        1u32,
+        usage,
+        eval_d,
+        1u32,
+        mat_d,
+        loc_d,
+        @mutable bufs.enc,
+        @mutable bufs.receipt_a
+    ) == |eb|::EVAL_BIND_OK);
+    let base_id: [u8; 32] = bufs.receipt_a.identity;
+    require_true(!|acc|::digest32_is_zero(@base_id[..]));
+
+    // Changing locator digest changes receipt identity.
+    let loc_d2: [u8; 32] = fill32(6u8);
+    require_true(|eb|::evaluated_binding_receipt_new(
+        true,
+        pkg,
+        @PRODUCER_BUILD_OP[..],
+        @mutable bufs.identities,
+        closure_d,
+        1u32,
+        usage,
+        eval_d,
+        1u32,
+        mat_d,
+        loc_d2,
+        @mutable bufs.enc,
+        @mutable bufs.receipt_b
+    ) == |eb|::EVAL_BIND_OK);
+    require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_b.identity[..]));
+
+    // Attaching valid Build origin updates identity; attaching a second time fails.
+    let origin: |eb|::BuildNativeBindingOrigin = |eb|::BuildNativeBindingOrigin {
+        requirement_identity: 0u32,
+        source_occurrence_digest: fill32(10u8),
+        vocabulary_marker: 1u32,
+        program_fingerprint: fill32(11u8),
+        work_schedule: 1u32,
+        storage_schedule: 1u32,
+        observation_digest: fill32(12u8)
+    };
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_OK);
+    require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_a.identity[..]));
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN);
+
+    // Syscall validation rejects non-Linux targets, >u32 numbers, and mismatched digests.
+    require_true(|eb|::validate_evaluated_foreign_syscall(|eb|::TARGET_MACOS_ARM64, 60u64, loc_d, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_INVALID_SYSCALL_TARGET);
+    require_true(|eb|::validate_evaluated_foreign_syscall(|eb|::TARGET_LINUX_X64, 5000000000u64, loc_d, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_SYSCALL_NUMBER_RANGE);
+    require_true(|eb|::validate_evaluated_foreign_syscall(|eb|::TARGET_LINUX_X64, 60u64, loc_d, @bufs.receipt_a) == |eb|::EVAL_BIND_OK);
+    require_true(|eb|::validate_evaluated_foreign_import(loc_d2, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+}
+
+public machine test_service_schema_calling_applications_and_binding_digests(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty schemas agree immediately via empty fast-path.
+    bufs.schema_a.method_count = 1u64;
+    bufs.schema_a.method_requirements[0u64] = 10u32;
+    bufs.schema_a.calling_count = 0u64;
+    bufs.schema_b = bufs.schema_a;
+    require_true(|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_EXACT_APPLICATION));
+
+    // Populate calling applications with same promise but different owner commitment.
+    let plan_a: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan {
+        report_fingerprint: 100u64,
+        commitment: fill32(1u8),
+        promise: fill32(9u8)
+    };
+    let plan_b: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan {
+        report_fingerprint: 200u64,
+        commitment: fill32(2u8),
+        promise: fill32(9u8)
+    };
+    bufs.schema_a.calling_count = 1u64;
+    bufs.schema_a.calling_applications[0u64] = |ss|::ServiceCallingApplication {
+        requirement: 10u32,
+        abi_requirement: 10u32,
+        abi_key_hash: 777u64,
+        plan: plan_a
+    };
+    bufs.schema_b.calling_count = 1u64;
+    bufs.schema_b.calling_applications[0u64] = |ss|::ServiceCallingApplication {
+        requirement: 10u32,
+        abi_requirement: 10u32,
+        abi_key_hash: 777u64,
+        plan: plan_b
+    };
+    require_true(|ss|::schema_validate_calling_applications(@bufs.schema_a) == |ss|::SCHEMA_OK);
+    require_true(!|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_PLAN_PROMISE));
+
+    // Zero promise is rejected by schema validation.
+    bufs.schema_b.calling_applications[0u64].plan.promise = fill32(0u8);
+    require_true(|ss|::schema_validate_calling_applications(@bufs.schema_b) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
+
+    // Function field identity and provider binding encoding produce distinct nonzero digests.
+    let ff_d: [u8; 32] = |eb|::evaluated_function_field_identity(@TARGET_X64_NAME[..], fill32(5u8), @mutable bufs.enc);
+    require_true(!|acc|::digest32_is_zero(@ff_d[..]));
+
+    mutable b1: |ss|::ProviderBindingSummary = |ss|::ProviderBindingSummary {
+        kind: |ss|::BIND_SYSCALL,
+        number_or_slot: 60i64,
+        text_a_len: 0u64,
+        text_b_len: 0u64,
+        has_package: false,
+        ..
+    };
+    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
+    |ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1);
+    let d_sys60: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+
+    b1.number_or_slot = 61i64;
+    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
+    |ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1);
+    let d_sys61: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    require_true(!|acc|::digest32_eq(@d_sys60[..], @d_sys61[..]));
+}

@@ -51,14 +51,21 @@ pub struct SelectedProviderPlanFacts {
 
 impl Default for SelectedProviderPlanFacts {
     fn default() -> Self {
+        static EMPTY_DIGESTS: std::sync::OnceLock<(u64, SelectedProviderClosureDigest)> =
+            std::sync::OnceLock::new();
         let identities = terminal_psi::TerminalIdentityTable::default();
-        let closure_digest = selected_closure_identity_digest(&[], &[], &[], &[], &[], &identities);
+        let &(report_fingerprint, closure_digest) = EMPTY_DIGESTS.get_or_init(|| {
+            (
+                selected_plan_fingerprints_report_fingerprint(&[]),
+                selected_closure_identity_digest(&[], &[], &[], &[], &[], &identities),
+            )
+        });
         Self {
             plans: Vec::new(),
             plan_report_fingerprints: Vec::new(),
             plan_digests: Vec::new(),
             plan_schema_digests: Vec::new(),
-            report_fingerprint: selected_plan_fingerprints_report_fingerprint(&[]),
+            report_fingerprint,
             closure_digest,
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
@@ -96,6 +103,9 @@ impl SelectedProviderPlanFacts {
     }
 
     pub fn from_selected_plans(plans: Vec<ProviderPlan>) -> Result<Self, String> {
+        if plans.is_empty() {
+            return Ok(Self::default());
+        }
         let mut entries: Vec<(ProviderPlan, u64, ProviderPlanDigest, ServiceSchemaDigest)> = plans
             .into_iter()
             .map(|plan| {

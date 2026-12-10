@@ -1,0 +1,629 @@
+// Host acceptance of an exact service declaration, its persisted role tags,
+// and its allowed terminal authority permissions.
+// Mirrors `source-rust/subsystems/compiler/build/providers/acceptance.rs`,
+// `acceptance/service_roles.rs`, and `acceptance/permissions.rs` 1:1.
+
+public const MAX_TEXT_LEN: u64 = 64u64;
+public const MAX_IDENT_BYTES: u64 = 1024u64;
+public const MAX_IDENTS: u64 = 64u64;
+public const MAX_PERMISSIONS: u64 = 32u64;
+
+public const ROLE_INVALID: u8 = 0u8;
+public const ROLE_PROCESS_EXIT: u8 = 1u8;
+public const ROLE_FILESYSTEM_HOST: u8 = 2u8;
+public const ROLE_TIME_HOST: u8 = 3u8;
+public const ROLE_CONSOLE_IO: u8 = 10u8;
+
+public const AUTH_PROCESS_INPUT: u32 = 1u32;
+public const AUTH_PROCESS_OUTPUT: u32 = 2u32;
+public const AUTH_PROCESS_TERMINATION: u32 = 4u32;
+public const AUTH_FILESYSTEM: u32 = 8u32;
+public const AUTH_TIME: u32 = 16u32;
+public const AUTH_CONSOLE_ALLOWED_MASK: u32 = 3u32;
+
+public const ACC_BIND_OK: u8 = 0u8;
+public const ACC_BIND_ERR_ROLE_PLAN_MISMATCH: u8 = 1u8;
+public const ACC_BIND_ERR_INVALID_DECL_PATH: u8 = 2u8;
+public const ACC_BIND_ERR_CONSOLE_AUTHORITY: u8 = 3u8;
+public const ACC_BIND_ERR_SCHEMA_MISMATCH: u8 = 4u8;
+public const ACC_BIND_ERR_INVALID_REQ_IDENTITY: u8 = 5u8;
+public const ACC_BIND_ERR_DUPLICATE_REQ: u8 = 6u8;
+public const ACC_BIND_ERR_CAPACITY: u8 = 7u8;
+
+public data TextSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public data IdentityTable [copy] {
+    bytes: [u8; 1024];
+    byte_len: u64;
+    spans: [TextSpan; 64];
+    count: u64;
+}
+
+public data ServiceTerminalAuthorityPermission [copy] {
+    service_schema: [u8; 32];
+    requirement_identity: u32;
+    permitted_mask: u32;
+}
+
+public data AcceptedSemanticBinding [copy] {
+    role: u8;
+    package_digest: [u8; 32];
+    declaration_path: [u8; 64];
+    declaration_path_len: u64;
+    normalized_schema_digest: [u8; 32];
+    has_selected_plan_digest: bool;
+    selected_provider_plan_digest: [u8; 32];
+    permissions: [ServiceTerminalAuthorityPermission; 32];
+    permission_count: u64;
+    identities: IdentityTable;
+}
+
+public machine role_canonical_tag(
+    role: u8
+) -> u8 {
+    match role {
+        1u8 -> 1u8,
+        2u8 -> 2u8,
+        3u8 -> 3u8,
+        10u8 -> 10u8,
+        _ -> 0u8
+    }
+}
+
+public machine role_from_canonical_tag(
+    tag: u8
+) -> u8 {
+    match tag {
+        1u8 -> ROLE_PROCESS_EXIT,
+        2u8 -> ROLE_FILESYSTEM_HOST,
+        3u8 -> ROLE_TIME_HOST,
+        10u8 -> ROLE_CONSOLE_IO,
+        _ -> ROLE_INVALID
+    }
+}
+
+public machine digest32_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    requires a.length == 32u64 && b.length == 32u64
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine digest32_is_zero(
+    a: @[u8]
+) -> bool
+    requires a.length == 32u64
+    terminates?
+{
+    loop_z(a, 0u64)
+
+    machine loop_z(
+        a: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true ->
+                match a[i] == 0u8 {
+                    true -> loop_z(a, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine has_control_byte(
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> bool
+    requires start <= bytes.length && len <= bytes.length - start
+    terminates?
+{
+    scan(bytes, start, len, 0u64)
+
+    machine scan(
+        bytes: @[u8],
+        start: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires start <= bytes.length && len <= bytes.length - start && i <= len
+        terminates?
+    {
+        match i < len {
+            true -> {
+                let b: u8 = bytes[start + i];
+                match b < 32u8 || b == 127u8 {
+                    true -> true,
+                    _ -> scan(bytes, start, len, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine id_table_intern(
+    table: @mutable IdentityTable,
+    text: @[u8]
+) -> u32
+    terminates?
+{
+    let start: u64 = table.byte_len;
+    let len: u64 = text.length;
+    match table.count < MAX_IDENTS && start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - start {
+        true -> {
+            let idx: u64 = table.count;
+            copy_loop(table, start, text, len, 0u64);
+            table.spans[idx] = TextSpan { start: start as u32, len: len as u32 };
+            table.byte_len = start + len;
+            table.count = idx + 1u64;
+            idx as u32
+        },
+        _ -> MAX_IDENTS as u32
+    }
+
+    machine copy_loop(
+        table: @mutable IdentityTable,
+        start: u64,
+        text: @[u8],
+        len: u64,
+        i: u64
+    )
+        requires start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - start && len <= text.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true -> {
+                table.bytes[start + i] = text[i];
+                copy_loop(table, start, text, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine id_table_intern_from_slice(
+    dst: @mutable IdentityTable,
+    src: @IdentityTable,
+    src_id: u32
+) -> u32
+    terminates?
+{
+    let sidx: u64 = src_id as u64;
+    match sidx < src.count && sidx < MAX_IDENTS {
+        false -> MAX_IDENTS as u32,
+        _ -> {
+            let sp: TextSpan = src.spans[sidx];
+            let s_start: u64 = sp.start as u64;
+            let s_len: u64 = sp.len as u64;
+            let d_start: u64 = dst.byte_len;
+            match dst.count < MAX_IDENTS && s_start <= MAX_IDENT_BYTES && s_len <= MAX_IDENT_BYTES - s_start && d_start <= MAX_IDENT_BYTES && s_len <= MAX_IDENT_BYTES - d_start {
+                true -> {
+                    let didx: u64 = dst.count;
+                    copy_slice(dst, d_start, src, s_start, s_len, 0u64);
+                    dst.spans[didx] = TextSpan { start: d_start as u32, len: s_len as u32 };
+                    dst.byte_len = d_start + s_len;
+                    dst.count = didx + 1u64;
+                    didx as u32
+                },
+                _ -> MAX_IDENTS as u32
+            }
+        }
+    }
+
+    machine copy_slice(
+        dst: @mutable IdentityTable,
+        d_start: u64,
+        src: @IdentityTable,
+        s_start: u64,
+        len: u64,
+        i: u64
+    )
+        requires d_start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - d_start && s_start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - s_start && i <= len
+        terminates?
+    {
+        match i < len {
+            true -> {
+                dst.bytes[d_start + i] = src.bytes[s_start + i];
+                copy_slice(dst, d_start, src, s_start, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine id_table_text_valid(
+    table: @IdentityTable,
+    id: u32
+) -> bool
+    terminates?
+{
+    let idx: u64 = id as u64;
+    match idx < table.count && idx < MAX_IDENTS {
+        false -> false,
+        _ -> {
+            let sp: TextSpan = table.spans[idx];
+            let s: u64 = sp.start as u64;
+            let l: u64 = sp.len as u64;
+            match l > 0u64 && s <= MAX_IDENT_BYTES && l <= MAX_IDENT_BYTES - s {
+                true -> !has_control_byte(@table.bytes[..], s, l),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine id_table_cmp(
+    table: @IdentityTable,
+    a_id: u32,
+    b_id: u32
+) -> i8
+    terminates?
+{
+    let ai: u64 = a_id as u64;
+    let bi: u64 = b_id as u64;
+    match ai < table.count && ai < MAX_IDENTS && bi < table.count && bi < MAX_IDENTS {
+        false -> 0i8,
+        _ -> {
+            let asp: TextSpan = table.spans[ai];
+            let bsp: TextSpan = table.spans[bi];
+            let a_s: u64 = asp.start as u64;
+            let a_l: u64 = asp.len as u64;
+            let b_s: u64 = bsp.start as u64;
+            let b_l: u64 = bsp.len as u64;
+            match a_s <= MAX_IDENT_BYTES && a_l <= MAX_IDENT_BYTES - a_s && b_s <= MAX_IDENT_BYTES && b_l <= MAX_IDENT_BYTES - b_s {
+                false -> 0i8,
+                _ -> cmp_loop(table, a_s, a_l, b_s, b_l, 0u64)
+            }
+        }
+    }
+
+    machine cmp_loop(
+        table: @IdentityTable,
+        a_s: u64,
+        a_l: u64,
+        b_s: u64,
+        b_l: u64,
+        i: u64
+    ) -> i8
+        requires a_s <= MAX_IDENT_BYTES && a_l <= MAX_IDENT_BYTES - a_s && b_s <= MAX_IDENT_BYTES && b_l <= MAX_IDENT_BYTES - b_s && i <= a_l && i <= b_l
+        terminates?
+    {
+        match i < a_l && i < b_l {
+            true -> {
+                let ca: u8 = table.bytes[a_s + i];
+                let cb: u8 = table.bytes[b_s + i];
+                match ca < cb {
+                    true -> -1i8,
+                    _ ->
+                        match ca > cb {
+                            true -> 1i8,
+                            _ -> cmp_loop(table, a_s, a_l, b_s, b_l, i + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match a_l < b_l {
+                    true -> -1i8,
+                    _ ->
+                        match a_l > b_l {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine copy_decl_path(
+    dst: @mutable [u8],
+    src: @[u8]
+) -> u64
+    requires dst.length == MAX_TEXT_LEN && src.length <= MAX_TEXT_LEN
+    terminates?
+{
+    copy_loop(dst, src, src.length, 0u64);
+    src.length
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        src: @[u8],
+        len: u64,
+        i: u64
+    )
+        requires len <= dst.length && len <= src.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true -> {
+                dst[i] = src[i];
+                copy_loop(dst, src, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine accepted_binding_new(
+    role: u8,
+    package_digest: [u8; 32],
+    declaration_path: @[u8],
+    normalized_schema_digest: [u8; 32],
+    selected_provider_plan_digest: [u8; 32],
+    out: @mutable AcceptedSemanticBinding
+) -> u8
+    terminates?
+{
+    match role == ROLE_CONSOLE_IO || role == ROLE_PROCESS_EXIT {
+        false -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
+        _ ->
+            match declaration_path.length == 0u64 || declaration_path.length > MAX_TEXT_LEN || has_control_byte(declaration_path, 0u64, declaration_path.length) {
+                true -> ACC_BIND_ERR_INVALID_DECL_PATH,
+                _ -> {
+                    out.role = role;
+                    out.package_digest = package_digest;
+                    out.declaration_path_len = copy_decl_path(@mutable out.declaration_path[..], declaration_path);
+                    out.normalized_schema_digest = normalized_schema_digest;
+                    out.has_selected_plan_digest = true;
+                    out.selected_provider_plan_digest = selected_provider_plan_digest;
+                    out.permission_count = 0u64;
+                    out.identities.byte_len = 0u64;
+                    out.identities.count = 0u64;
+                    ACC_BIND_OK
+                }
+            }
+    }
+}
+
+public machine accepted_binding_new_service(
+    role: u8,
+    package_digest: [u8; 32],
+    declaration_path: @[u8],
+    normalized_schema_digest: [u8; 32],
+    out: @mutable AcceptedSemanticBinding
+) -> u8
+    terminates?
+{
+    match role == ROLE_FILESYSTEM_HOST || role == ROLE_TIME_HOST {
+        false -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
+        _ ->
+            match declaration_path.length == 0u64 || declaration_path.length > MAX_TEXT_LEN || has_control_byte(declaration_path, 0u64, declaration_path.length) {
+                true -> ACC_BIND_ERR_INVALID_DECL_PATH,
+                _ -> {
+                    out.role = role;
+                    out.package_digest = package_digest;
+                    out.declaration_path_len = copy_decl_path(@mutable out.declaration_path[..], declaration_path);
+                    out.normalized_schema_digest = normalized_schema_digest;
+                    out.has_selected_plan_digest = false;
+                    out.permission_count = 0u64;
+                    out.identities.byte_len = 0u64;
+                    out.identities.count = 0u64;
+                    ACC_BIND_OK
+                }
+            }
+    }
+}
+
+public machine accepted_binding_with_permissions(
+    binding: @mutable AcceptedSemanticBinding,
+    permissions: @[ServiceTerminalAuthorityPermission],
+    perm_count: u64,
+    perm_identities: @IdentityTable
+) -> u8
+    requires perm_count <= permissions.length
+    terminates?
+{
+    match perm_count > MAX_PERMISSIONS {
+        true -> ACC_BIND_ERR_CAPACITY,
+        _ -> {
+            let v_err: u8 = validate_single_pass(binding, permissions, perm_count, perm_identities, 0u64);
+            match v_err == ACC_BIND_OK {
+                false -> v_err,
+                _ -> sort_check_and_reintern(binding, permissions, perm_count, perm_identities)
+            }
+        }
+    }
+
+    machine validate_single_pass(
+        binding: @AcceptedSemanticBinding,
+        permissions: @[ServiceTerminalAuthorityPermission],
+        count: u64,
+        perm_identities: @IdentityTable,
+        i: u64
+    ) -> u8
+        requires count <= permissions.length && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let p: ServiceTerminalAuthorityPermission = permissions[i];
+                let console_bad: bool = binding.role == ROLE_CONSOLE_IO && (p.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
+                match console_bad {
+                    true -> ACC_BIND_ERR_CONSOLE_AUTHORITY,
+                    _ ->
+                        match !digest32_eq(@p.service_schema[..], @binding.normalized_schema_digest[..]) {
+                            true -> ACC_BIND_ERR_SCHEMA_MISMATCH,
+                            _ ->
+                                match !id_table_text_valid(perm_identities, p.requirement_identity) {
+                                    true -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
+                                    _ -> validate_single_pass(binding, permissions, count, perm_identities, i + 1u64)
+                                }
+                        }
+                }
+            },
+            _ -> ACC_BIND_OK
+        }
+    }
+
+    machine sort_check_and_reintern(
+        binding: @mutable AcceptedSemanticBinding,
+        permissions: @[ServiceTerminalAuthorityPermission],
+        count: u64,
+        perm_identities: @IdentityTable
+    ) -> u8
+        requires count <= permissions.length && count <= MAX_PERMISSIONS
+        terminates?
+    {
+        mutable sorted: [ServiceTerminalAuthorityPermission; 32];
+        copy_perms(@mutable sorted[..], permissions, count, 0u64);
+        match count > 1u64 {
+            true -> sort_perms(@mutable sorted[..], count, perm_identities, 1u64),
+            _ -> {
+            }
+        };
+        match has_dup_req(@sorted[..], count, perm_identities, 1u64) {
+            true -> ACC_BIND_ERR_DUPLICATE_REQ,
+            _ -> {
+                binding.identities.byte_len = 0u64;
+                binding.identities.count = 0u64;
+                binding.permission_count = 0u64;
+                reintern_loop(binding, @sorted[..], count, perm_identities, 0u64)
+            }
+        }
+    }
+
+    machine copy_perms(
+        dst: @mutable [ServiceTerminalAuthorityPermission],
+        src: @[ServiceTerminalAuthorityPermission],
+        count: u64,
+        i: u64
+    )
+        requires count <= dst.length && count <= src.length && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                dst[i] = src[i];
+                copy_perms(dst, src, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine sort_perms(
+        arr: @mutable [ServiceTerminalAuthorityPermission],
+        count: u64,
+        identities: @IdentityTable,
+        i: u64
+    )
+        requires count <= arr.length && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let key: ServiceTerminalAuthorityPermission = arr[i];
+                let pos: u64 = shift(arr, key.requirement_identity, identities, i);
+                arr[pos] = key;
+                sort_perms(arr, count, identities, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        arr: @mutable [ServiceTerminalAuthorityPermission],
+        key_id: u32,
+        identities: @IdentityTable,
+        j: u64
+    ) -> u64
+        requires j < arr.length
+        ensures result <= j
+        terminates?
+    {
+        match j > 0u64 {
+            true ->
+                match id_table_cmp(identities, arr[j - 1u64].requirement_identity, key_id) > 0i8 {
+                    true -> {
+                        arr[j] = arr[j - 1u64];
+                        shift(arr, key_id, identities, j - 1u64)
+                    },
+                    _ -> j
+                },
+            _ -> 0u64
+        }
+    }
+
+    machine has_dup_req(
+        arr: @[ServiceTerminalAuthorityPermission],
+        count: u64,
+        identities: @IdentityTable,
+        i: u64
+    ) -> bool
+        requires count <= arr.length && i >= 1u64
+        terminates?
+    {
+        match i < count {
+            true ->
+                match id_table_cmp(identities, arr[i - 1u64].requirement_identity, arr[i].requirement_identity) == 0i8 {
+                    true -> true,
+                    _ -> has_dup_req(arr, count, identities, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine reintern_loop(
+        binding: @mutable AcceptedSemanticBinding,
+        sorted: @[ServiceTerminalAuthorityPermission],
+        count: u64,
+        src_identities: @IdentityTable,
+        i: u64
+    ) -> u8
+        requires count <= sorted.length && count <= MAX_PERMISSIONS && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let p: ServiceTerminalAuthorityPermission = sorted[i];
+                let new_id: u32 = id_table_intern_from_slice(@mutable binding.identities, src_identities, p.requirement_identity);
+                match (new_id as u64) >= MAX_IDENTS {
+                    true -> ACC_BIND_ERR_CAPACITY,
+                    _ -> {
+                        binding.permissions[i] = ServiceTerminalAuthorityPermission {
+                            service_schema: p.service_schema,
+                            requirement_identity: new_id,
+                            permitted_mask: p.permitted_mask
+                        };
+                        binding.permission_count = i + 1u64;
+                        reintern_loop(binding, sorted, count, src_identities, i + 1u64)
+                    }
+                }
+            },
+            _ -> ACC_BIND_OK
+        }
+    }
+}
