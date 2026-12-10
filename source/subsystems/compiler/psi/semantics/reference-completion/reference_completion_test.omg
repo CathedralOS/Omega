@@ -1,0 +1,243 @@
+use reference_completion.omg as rc;
+
+public trait ReferenceCompletionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_completion_graph_and_cleanup_disposal()
+    satisfies ReferenceCompletionTests::run
+    crashes? Trap
+{
+    // Occurrences:
+    // 0: caller storage root (id 10)
+    // 1: intermediate disposed parent (id 20, parent=10)
+    // 2: returned child (id 30, parent=20)
+    let occs_ok: [|rc|::OccurrenceRow; 3] = [
+        |rc|::OccurrenceRow {
+            identity: 10u64,
+            parent_start: 0u64,
+            parent_len: 0u64,
+            returned: false,
+            in_caller_storage: true,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 20u64,
+            parent_start: 0u64,
+            parent_len: 1u64,
+            returned: false,
+            in_caller_storage: false,
+            disposed: true
+        },
+        |rc|::OccurrenceRow {
+            identity: 30u64,
+            parent_start: 1u64,
+            parent_len: 1u64,
+            returned: true,
+            in_caller_storage: false,
+            disposed: false
+        }
+    ];
+    let parents_ok: [u64; 2] = [10u64, 20u64];
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable closing: [bool; 4] = [false, false, false, false];
+    let zero_frame: |rc|::DfsFrame = |rc|::DfsFrame { position: 0u64, completed: false };
+    mutable stack: [|rc|::DfsFrame; 8] = [
+        zero_frame,
+        zero_frame,
+        zero_frame,
+        zero_frame,
+        zero_frame,
+        zero_frame,
+        zero_frame,
+        zero_frame
+    ];
+    require_true(|rc|::validate_reference_result_completion(
+        @occs_ok[..],
+        @parents_ok[..],
+        @mutable visited[..],
+        @mutable closing[..],
+        @mutable stack[..],
+        32u64
+    ) == |rc|::ERR_OK);
+
+    // Surviving child (id 40) of closing parent (id 20) is rejected.
+    let occs_surviving: [|rc|::OccurrenceRow; 4] = [
+        |rc|::OccurrenceRow {
+            identity: 10u64,
+            parent_start: 0u64,
+            parent_len: 0u64,
+            returned: false,
+            in_caller_storage: true,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 20u64,
+            parent_start: 0u64,
+            parent_len: 1u64,
+            returned: false,
+            in_caller_storage: false,
+            disposed: true
+        },
+        |rc|::OccurrenceRow {
+            identity: 30u64,
+            parent_start: 1u64,
+            parent_len: 1u64,
+            returned: true,
+            in_caller_storage: false,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 40u64,
+            parent_start: 1u64,
+            parent_len: 1u64,
+            returned: false,
+            in_caller_storage: false,
+            disposed: false
+        }
+    ];
+    mutable visited2: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable closing2: [bool; 4] = [false, false, false, false];
+    require_true(|rc|::validate_reference_result_completion(
+        @occs_surviving[..],
+        @parents_ok[..],
+        @mutable visited2[..],
+        @mutable closing2[..],
+        @mutable stack[..],
+        32u64
+    ) == |rc|::ERR_SURVIVING_CHILD);
+
+    // Cyclic ancestry is rejected.
+    let occs_cycle: [|rc|::OccurrenceRow; 2] = [
+        |rc|::OccurrenceRow {
+            identity: 10u64,
+            parent_start: 0u64,
+            parent_len: 1u64,
+            returned: false,
+            in_caller_storage: false,
+            disposed: true
+        },
+        |rc|::OccurrenceRow {
+            identity: 20u64,
+            parent_start: 1u64,
+            parent_len: 1u64,
+            returned: true,
+            in_caller_storage: false,
+            disposed: false
+        }
+    ];
+    let parents_cycle: [u64; 2] = [10u64, 10u64];
+    mutable visited3: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable closing3: [bool; 4] = [false, false, false, false];
+    require_true(|rc|::validate_reference_result_completion(
+        @occs_cycle[..],
+        @parents_cycle[..],
+        @mutable visited3[..],
+        @mutable closing3[..],
+        @mutable stack[..],
+        32u64
+    ) == |rc|::ERR_CYCLIC_ANCESTRY);
+
+    // cleanup_disposes_reference: InvokeOwned on carrier 1, path [Field(1)]
+    let segs: [|rc|::PathSeg; 3] = [
+        |rc|::PathSeg { kind: |rc|::SEG_FIELD, id: 1u64 },
+        |rc|::PathSeg { kind: |rc|::SEG_FIELD, id: 2u64 },
+        |rc|::PathSeg { kind: |rc|::SEG_REFERENT, id: 0u64 }
+    ];
+    let actions: [|rc|::CleanupActionRow; 1] = [|rc|::CleanupActionRow { kind: |rc|::CLEANUP_INVOKE_OWNED, carrier: 1u64, access: |rc|::ACCESS_OWNED, path_start: 0u64, path_len: 1u64 }];
+    require_true(|rc|::cleanup_disposes_reference(@actions[..], @segs[..], 1u64, 0u64, 1u64));
+    require_true(|rc|::cleanup_disposes_reference(@actions[..], @segs[..], 1u64, 0u64, 2u64));
+    require_true(!|rc|::cleanup_disposes_reference(@actions[..], @segs[..], 1u64, 0u64, 0u64));
+    require_true(!|rc|::cleanup_disposes_reference(@actions[..], @segs[..], 2u64, 0u64, 1u64));
+    require_true(!|rc|::cleanup_disposes_reference(@actions[..], @segs[..], 1u64, 0u64, 3u64));
+}
+
+public machine test_return_disposal_and_call_lifetime_helpers()
+    satisfies ReferenceCompletionTests::run
+    crashes? Trap
+{
+    // CFG: block 0 -> edge 0 (closes on edge to block 1), edge 1 (goes to block 2 where ended_at_return = true).
+    let blocks: [|rc|::BlockDisposalRow; 3] = [
+        |rc|::BlockDisposalRow { ended_at_terminator: false, edge_start: 0u64, edge_len: 2u64 },
+        |rc|::BlockDisposalRow { ended_at_terminator: false, edge_start: 0u64, edge_len: 0u64 },
+        |rc|::BlockDisposalRow { ended_at_terminator: false, edge_start: 0u64, edge_len: 0u64 }
+    ];
+    let edges: [|rc|::EdgeDisposalRow; 2] = [
+        |rc|::EdgeDisposalRow {
+            target_block: 1u64,
+            has_flow_edge: true,
+            closes_all_and_clears_transport: true
+        },
+        |rc|::EdgeDisposalRow {
+            target_block: 2u64,
+            has_flow_edge: true,
+            closes_all_and_clears_transport: false
+        }
+    ];
+    mutable vis1: [bool; 4] = [false, false, false, false];
+    mutable pend: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|rc|::disposed_reference_on_return(false, false, true, 0u64, 2u64, true, @blocks[..], @edges[..], @mutable vis1[..], @mutable pend[..], 16u64));
+
+    // If block 2 has NOT ended at return, disposal fails.
+    mutable vis2: [bool; 4] = [false, false, false, false];
+    require_true(!|rc|::disposed_reference_on_return(
+        false,
+        false,
+        true,
+        0u64,
+        2u64,
+        false,
+        @blocks[..],
+        @edges[..],
+        @mutable vis2[..],
+        @mutable pend[..],
+        16u64
+    ));
+
+    // retained_call_path_len stops at RuntimeIndex / Referent.
+    let segs: [|rc|::PathSeg; 4] = [
+        |rc|::PathSeg { kind: |rc|::SEG_FIELD, id: 1u64 },
+        |rc|::PathSeg { kind: |rc|::SEG_FIXED_INDEX, id: 2u64 },
+        |rc|::PathSeg { kind: |rc|::SEG_RUNTIME_INDEX, id: 0u64 },
+        |rc|::PathSeg { kind: |rc|::SEG_FIELD, id: 3u64 }
+    ];
+    require_true(|rc|::retained_call_path_len(@segs[..], 1u64, 0u64, 4u64) == 2u64);
+
+    // parameter_accepts_stored_references
+    let mut_elem_view: |rc|::ParamShapeRow = |rc|::ParamShapeRow {
+        shape: |rc|::SHAPE_ELEMENT_VIEW,
+        has_access: true,
+        inner_access: |rc|::ACCESS_MUTABLE,
+        inner_has_borrowed_storage: true,
+        self_has_borrowed_storage: true
+    };
+    let shared_elem_view: |rc|::ParamShapeRow = |rc|::ParamShapeRow {
+        shape: |rc|::SHAPE_ELEMENT_VIEW,
+        has_access: true,
+        inner_access: |rc|::ACCESS_SHARED,
+        inner_has_borrowed_storage: true,
+        self_has_borrowed_storage: true
+    };
+    require_true(|rc|::parameter_accepts_stored_references(|rc|::ACCESS_OWNED, mut_elem_view));
+    require_true(!|rc|::parameter_accepts_stored_references(|rc|::ACCESS_MUTABLE, shared_elem_view));
+}

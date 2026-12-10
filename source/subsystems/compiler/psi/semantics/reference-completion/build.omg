@@ -1,0 +1,8 @@
+use reference_completion_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "reference_completion" };
+    _ = builder.tests.group::<|test|::ReferenceCompletionTests::run>();
+}
