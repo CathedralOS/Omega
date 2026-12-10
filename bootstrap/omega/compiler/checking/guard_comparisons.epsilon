@@ -22,7 +22,8 @@ data OmegaGuardGoal {
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
     let active: i32 = (expression >= 0) && (expression == self.value_guard.condition) && (truth == self.value_guard.truth);
-    transition self.predicate_implies_in_scope(goal, expression, truth, expression, truth, 1, active, 0) {
+    let stable: i32 = (expression >= 0) && (self.pure_value(expression) == 0);
+    transition self.predicate_implies_in_scope(goal, expression, truth, expression, truth, 1, active, stable) {
         1 -> return 1
         _ -> check_active(active)
     }
@@ -36,14 +37,16 @@ machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, 
         transition count > self.first_operand_fact { true -> fact(count - 1, self.operand_facts[count - 1]) _ -> return 0 }
     }
     machine fact(index: i32, row: OmegaBranchFact) {
-        transition self.predicate_implies_in_scope(goal, row.condition, row.truth, row.condition, row.truth, 1, 1, 0) {
+        let row_stable: i32 = (row.condition >= 0) && (self.pure_value(row.condition) == 0);
+        transition self.predicate_implies_in_scope(goal, row.condition, row.truth, row.condition, row.truth, 1, 1, row_stable) {
             1 -> return 1 _ -> next(index)
         }
     }
 }
 
 machine OmegaScalarCompiler::guard_implies_direct(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
-    transition self.predicate_implies_in_scope(goal, expression, truth, -1, 0, 0, 0, 0) {
+    let stable: i32 = (expression >= 0) && (self.pure_value(expression) == 0);
+    transition self.predicate_implies_in_scope(goal, expression, truth, -1, 0, 0, 0, stable) {
         1 -> return 1
         _ -> active()
     }
@@ -57,14 +60,16 @@ machine OmegaScalarCompiler::guard_implies_direct(@mutable self, goal: OmegaGuar
         transition count > self.first_operand_fact { true -> fact(count - 1, self.operand_facts[count - 1]) _ -> return 0 }
     }
     machine fact(index: i32, row: OmegaBranchFact) {
-        transition self.predicate_implies_in_scope(goal, row.condition, row.truth, -1, 0, 0, 0, 0) {
+        let row_stable: i32 = (row.condition >= 0) && (self.pure_value(row.condition) == 0);
+        transition self.predicate_implies_in_scope(goal, row.condition, row.truth, -1, 0, 0, 0, row_stable) {
             1 -> return 1 _ -> next(index)
         }
     }
 }
 
 machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
-    return self.predicate_implies_in_scope(goal, expression, truth, expression, truth, 1, 0, 0);
+    let stable: i32 = (expression >= 0) && (self.pure_value(expression) == 0);
+    return self.predicate_implies_in_scope(goal, expression, truth, expression, truth, 1, 0, stable);
 }
 
 machine OmegaScalarCompiler::predicate_implies_in_scope(

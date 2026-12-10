@@ -471,10 +471,7 @@ machine OmegaScalarCompiler::check_call_bounds(
         }
     }
     machine condition() {
-        transition (guard >= 0) && (self.pure_value(guard) == 0) {
-            true -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 0, site)
-            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 0, site)
-        }
+        return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 0, site);
     }
 }
 
