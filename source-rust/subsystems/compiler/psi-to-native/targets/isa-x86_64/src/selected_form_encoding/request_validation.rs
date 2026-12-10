@@ -25,9 +25,13 @@ pub(super) fn byte_loop_registers<const N: usize>(
     if requested != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::EncodedFormMismatch);
     }
-    let regs: [u8; N] = resolve_registers(physical, operands)?
-        .try_into()
-        .map_err(|_| Error::OperandCountMismatch)?;
+    if operands.len() != N {
+        return Err(Error::OperandCountMismatch);
+    }
+    let mut regs = [0u8; N];
+    for (slot, &id) in regs.iter_mut().zip(operands) {
+        *slot = resolve_gpr64_code(physical, id)?;
+    }
     for pos in preserved..N {
         if regs[..pos].contains(&regs[pos]) {
             return Err(Error::EncodedFormMismatch);
@@ -211,24 +215,47 @@ pub(crate) fn validate_return_home(kind: Kind, regs: &[u8]) -> Result<(), Error>
     Ok(())
 }
 
+pub(crate) fn resolve_gpr64_code(
+    physical: &ValidatedPhysicalRegisterModel,
+    id: RegisterViewId,
+) -> Result<u8, Error> {
+    let view = physical
+        .model()
+        .view(id)
+        .ok_or(Error::UnknownOrNonGpr64View(id))?;
+    if view.bits != 64 || !view.allocatable {
+        return Err(Error::UnknownOrNonGpr64View(id));
+    }
+    match view.name.as_str() {
+        "rax" => Ok(0),
+        "rcx" => Ok(1),
+        "rdx" => Ok(2),
+        "rbx" => Ok(3),
+        "rbp" => Ok(5),
+        "rsi" => Ok(6),
+        "rdi" => Ok(7),
+        "r8" => Ok(8),
+        "r9" => Ok(9),
+        "r10" => Ok(10),
+        "r11" => Ok(11),
+        "r12" => Ok(12),
+        "r13" => Ok(13),
+        "r14" => Ok(14),
+        "r15" => Ok(15),
+        _ => Err(Error::UnknownOrNonGpr64View(id)),
+    }
+}
+
 pub(crate) fn resolve_scalar_registers(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     operands: &[RegisterViewId],
 ) -> Result<Vec<u8>, Error> {
-    if kind == Kind::ReturnScalar
-        && physical
-            .model()
-            .view_named("xmm0")
-            .is_some_and(|v| operands == [v.id])
-    {
-        return Ok(vec![0]);
-    }
-    if kind == (Kind::ReturnAggregate { fragment_count: 1 })
-        && physical
-            .model()
-            .view_named("xmm0")
-            .is_some_and(|v| operands == [v.id])
+    if matches!(
+        kind,
+        Kind::ReturnScalar | Kind::ReturnAggregate { fragment_count: 1 }
+    ) && let &[id] = operands
+        && physical.model().view(id).is_some_and(|v| v.name == "xmm0")
     {
         return Ok(vec![0]);
     }
@@ -239,29 +266,9 @@ pub(crate) fn resolve_registers(
     physical: &ValidatedPhysicalRegisterModel,
     operands: &[RegisterViewId],
 ) -> Result<Vec<u8>, Error> {
-    const NAMES: [&str; 16] = [
-        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
-        "r13", "r14", "r15",
-    ];
     operands
         .iter()
-        .map(|&id| {
-            let (code, view) = NAMES
-                .iter()
-                .enumerate()
-                .find_map(|(code, name)| {
-                    physical
-                        .model()
-                        .view_named(name)
-                        .filter(|v| v.id == id)
-                        .map(|v| (code as u8, v))
-                })
-                .ok_or(Error::UnknownOrNonGpr64View(id))?;
-            if code == 4 || view.bits != 64 || !view.allocatable {
-                return Err(Error::UnknownOrNonGpr64View(id));
-            }
-            Ok(code)
-        })
+        .map(|&id| resolve_gpr64_code(physical, id))
         .collect()
 }
 
