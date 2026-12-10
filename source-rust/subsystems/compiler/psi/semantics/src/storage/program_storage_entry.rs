@@ -13,6 +13,7 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, PlaceId, Proposition, ScalarTerm, ScalarType,
     StructuralDomainId, StructuralFieldId, StructuralTypeId,
 };
+use std::sync::OnceLock;
 use terminal_psi::{
     NominalDeclarationIdentity, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
     StructuralMultiplicity, StructuralParameterDeclaration, StructuralTypeDeclaration,
@@ -102,25 +103,54 @@ pub struct ProgramStorageGrant {
     length: StructuralFieldId,
 }
 
+struct ProgramStorageGrantKeys {
+    carrier_key: String,
+    domain_key: String,
+    owner_key: String,
+    checked_key: String,
+}
+
+fn program_storage_grant_keys() -> &'static ProgramStorageGrantKeys {
+    static KEYS: OnceLock<ProgramStorageGrantKeys> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let carrier_key = carrier();
+        let owned = compound(
+            CoordinateTag::Declaration,
+            [
+                atom(CoordinateTag::Path, GRANTED),
+                compound(CoordinateTag::Owner, [carrier_key.clone()]),
+            ],
+        );
+        let domain_key = bundled_extent_declaration(&owned);
+        let owner_key = bundled_extent_declaration("ProgramStorageEntry::enter");
+        let checked_key = compound(
+            TypeForm::Constrained,
+            [
+                carrier_key.clone(),
+                self::domain(&self::domain(&nominal(GRANTED))),
+            ],
+        );
+        ProgramStorageGrantKeys {
+            carrier_key,
+            domain_key,
+            owner_key,
+            checked_key,
+        }
+    })
+}
+
 impl ProgramStorageGrant {
     pub fn from_module(
         module: &TerminalModule,
         requirement: TerminalIdentityIndex,
     ) -> Result<Self, &'static str> {
         let identities = &module.identities;
-        let name = carrier();
-        let owned = compound(
-            CoordinateTag::Declaration,
-            [
-                atom(CoordinateTag::Path, GRANTED),
-                compound(CoordinateTag::Owner, [name.clone()]),
-            ],
-        );
+        let keys = program_storage_grant_keys();
         let domain_identity = identities
-            .index_of(&bundled_extent_declaration(&owned))
+            .index_of(&keys.domain_key)
             .ok_or("storage entry lost its bundled grant domain")?;
         let owner = identities
-            .index_of(&bundled_extent_declaration("ProgramStorageEntry::enter"))
+            .index_of(&keys.owner_key)
             .map(NominalDeclarationIdentity::new)
             .ok_or("storage entry lost the bundled requirement owner")?;
         let mut domains = module
@@ -137,18 +167,14 @@ impl ProgramStorageGrant {
         if !carrier.owns_linear_claim
             || carrier.multiplicity != StructuralMultiplicity::Linear
             || identities.text(carrier.declaration_identity) != Some("toolchain::Extent")
-            || identities.text(carrier.identity) != Some(name.as_str())
+            || identities.text(carrier.identity) != Some(keys.carrier_key.as_str())
             || domain.subject_identity != carrier.identity
             || !domain.authorizes_boundary_requirement(requirement, Some(&owner))
         {
             return Err("storage entry grant has a substituted carrier or issuer");
         }
-        let checked = compound(
-            TypeForm::Constrained,
-            [name, self::domain(&self::domain(&nominal(GRANTED)))],
-        );
         let declared_type = identities
-            .index_of(&checked)
+            .index_of(&keys.checked_key)
             .ok_or("storage entry lost its declared granted parameter type")?;
         let (base, length) = extent_fields(module, carrier)?;
         let grant = Self {

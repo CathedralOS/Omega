@@ -1,0 +1,217 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/program_storage_entry.rs`.
+
+public const GRANT_OK: u8 = 0u8;
+public const GRANT_ERR_MISSING_DOMAIN_ID: u8 = 1u8;
+public const GRANT_ERR_NON_UNIQUE_DOMAIN: u8 = 2u8;
+public const GRANT_ERR_CARRIER_OR_ISSUER: u8 = 3u8;
+public const GRANT_ERR_EXTENT_LAYOUT: u8 = 4u8;
+public const GRANT_ERR_PREDICATE: u8 = 5u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public data ExtentFieldSpec [copy] {
+    field_id: u32;
+    is_erased: bool;
+    name_id: u32;
+    is_addr64: bool;
+    is_u64: bool;
+}
+
+public data ExtentCarrierRow [copy] {
+    type_id: u32;
+    owns_linear_claim: bool;
+    multiplicity: u8;
+    decl_identity_matches_extent: bool;
+    identity_matches_carrier: bool;
+    identity_id: u32;
+    is_record: bool;
+    field_count: u8;
+    base_field: ExtentFieldSpec;
+    length_field: ExtentFieldSpec;
+}
+
+public data GrantDomainRow [copy] {
+    domain_id: u32;
+    identity_id: u32;
+    carrier_type_id: u32;
+    subject_identity_id: u32;
+    authorizes_requirement: bool;
+    complete_predicate_theory: bool;
+    has_matching_no_wrap: bool;
+}
+
+public data ProgramStorageGrantRow [copy] {
+    status: u8;
+    carrier_type_id: u32;
+    domain_id: u32;
+    base_field_id: u32;
+    length_field_id: u32;
+}
+
+public data FormalStructuralParamRow [copy] {
+    position: u32;
+    structural_type_id: u32;
+    multiplicity: u8;
+    access: u8;
+    qual_count: u8;
+    first_qual_id: u32;
+    has_projected_quals: bool;
+    has_additional_input_quals: bool;
+}
+
+data DomainLookup [copy] {
+    unique: bool;
+    index: u64;
+}
+
+machine find_unique_domain_step(
+    domains: @[GrantDomainRow],
+    idx: u64,
+    len: u64,
+    target_identity: u32,
+    found_count: u64,
+    first_idx: u64
+) -> DomainLookup
+    requires idx <= len
+    requires len <= domains.length
+    terminates?
+{
+    transition idx == len {
+        true -> DomainLookup { unique: found_count == 1u64, index: first_idx },
+        false -> {
+            transition domains[idx].identity_id != target_identity {
+                true -> find_unique_domain_step(domains, idx + 1u64, len, target_identity, found_count, first_idx),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> find_unique_domain_step(domains, idx + 1u64, len, target_identity, 1u64, idx),
+                        false -> DomainLookup { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_carrier_step(
+    carriers: @[ExtentCarrierRow],
+    idx: u64,
+    len: u64,
+    target_type_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= carriers.length
+    terminates?
+{
+    transition idx == len {
+        true -> carriers.length,
+        false -> {
+            transition carriers[idx].type_id == target_type_id {
+                true -> idx,
+                false -> find_carrier_step(carriers, idx + 1u64, len, target_type_id)
+            }
+        }
+    }
+}
+
+machine grant_err(
+    status: u8
+) -> ProgramStorageGrantRow
+    terminates?
+{
+    ProgramStorageGrantRow {
+        status: status,
+        carrier_type_id: 0u32,
+        domain_id: 0u32,
+        base_field_id: 0u32,
+        length_field_id: 0u32
+    }
+}
+
+// Mirrors `extent_fields(module, carrier)`.
+public machine extent_fields_valid(
+    carrier: ExtentCarrierRow,
+    base_name_id: u32,
+    length_name_id: u32
+) -> bool
+    terminates?
+{
+    carrier.is_record && carrier.field_count == 2u8 && !carrier.base_field.is_erased && carrier.base_field.name_id == base_name_id && carrier.base_field.is_addr64
+        && !carrier.length_field.is_erased && carrier.length_field.name_id == length_name_id && carrier.length_field.is_u64
+}
+
+// Mirrors `ProgramStorageGrant::from_module`.
+public machine resolve_program_storage_grant(
+    domains: @[GrantDomainRow],
+    domains_len: u64,
+    carriers: @[ExtentCarrierRow],
+    carriers_len: u64,
+    expected_domain_identity: u32,
+    base_name_id: u32,
+    length_name_id: u32
+) -> ProgramStorageGrantRow
+    requires domains_len <= domains.length
+    requires carriers_len <= carriers.length
+    terminates?
+{
+    transition expected_domain_identity == 0u32 {
+        true -> grant_err(GRANT_ERR_MISSING_DOMAIN_ID),
+        false -> {
+            let dlu: DomainLookup = find_unique_domain_step(domains, 0u64, domains_len, expected_domain_identity, 0u64, 0u64);
+            transition dlu.unique && dlu.index < domains_len {
+                false -> grant_err(GRANT_ERR_NON_UNIQUE_DOMAIN),
+                true -> {
+                    let dom: GrantDomainRow = domains[dlu.index];
+                    let cpos: u64 = find_carrier_step(carriers, 0u64, carriers_len, dom.carrier_type_id);
+                    transition cpos < carriers.length {
+                        false -> grant_err(GRANT_ERR_CARRIER_OR_ISSUER),
+                        true -> {
+                            let c: ExtentCarrierRow = carriers[cpos];
+                            let carrier_ok: bool = c.owns_linear_claim && c.multiplicity == MULT_LINEAR && c.decl_identity_matches_extent && c.identity_matches_carrier
+                                && dom.subject_identity_id == c.identity_id && dom.authorizes_requirement;
+                            transition !carrier_ok {
+                                true -> grant_err(GRANT_ERR_CARRIER_OR_ISSUER),
+                                false -> {
+                                    transition !extent_fields_valid(c, base_name_id, length_name_id) {
+                                        true -> grant_err(GRANT_ERR_EXTENT_LAYOUT),
+                                        false -> {
+                                            transition !dom.complete_predicate_theory || !dom.has_matching_no_wrap {
+                                                true -> grant_err(GRANT_ERR_PREDICATE),
+                                                false ->
+                                                    ProgramStorageGrantRow {
+                                                        status: GRANT_OK,
+                                                        carrier_type_id: c.type_id,
+                                                        domain_id: dom.domain_id,
+                                                        base_field_id: c.base_field.field_id,
+                                                        length_field_id: c.length_field.field_id
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ProgramStorageGrant::accepts(ordinal, formal)`.
+public machine grant_accepts_formal(
+    grant: ProgramStorageGrantRow,
+    ordinal: u32,
+    formal: FormalStructuralParamRow
+) -> bool
+    terminates?
+{
+    grant.status == GRANT_OK && formal.position == ordinal && formal.structural_type_id == grant.carrier_type_id && formal.multiplicity == MULT_LINEAR
+        && formal.access == ACCESS_OWNED && formal.qual_count == 1u8 && formal.first_qual_id == grant.domain_id && !formal.has_projected_quals
+        && !formal.has_additional_input_quals
+}

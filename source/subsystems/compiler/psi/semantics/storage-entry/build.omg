@@ -1,0 +1,8 @@
+use storage_entry_test.omg as setest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_storage_entry" };
+    _ = builder.tests.group::<|setest|::PsiSemanticsStorageEntryTests::run>();
+}

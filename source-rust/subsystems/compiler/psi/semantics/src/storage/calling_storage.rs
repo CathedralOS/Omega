@@ -19,6 +19,10 @@ pub(crate) fn foreign_storage_extent_dependencies(
         Enter(StructuralTypeId),
         Finish(StructuralTypeId),
     }
+    let mut roots = roots.into_iter();
+    let Some(first_root) = roots.next() else {
+        return Ok(Vec::new());
+    };
     let catalog = &module.types.structural_types;
     let dense_slot = |id: StructuralTypeId| -> Option<usize> {
         let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
@@ -31,7 +35,7 @@ pub(crate) fn foreign_storage_extent_dependencies(
     let mut sparse_state: Vec<(StructuralTypeId, Visit)> = Vec::new();
     let mut applications = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
-    for root in roots {
+    for root in std::iter::once(first_root).chain(roots) {
         stack.push(Frame::Enter(root));
         while let Some(frame) = stack.pop() {
             match frame {
@@ -132,8 +136,10 @@ pub(crate) fn foreign_storage_extent_dependencies(
             }
         }
     }
-    applications.sort_unstable();
-    applications.dedup();
+    if applications.len() > 1 {
+        applications.sort_unstable();
+        applications.dedup();
+    }
     Ok(applications)
 }
 
@@ -168,9 +174,46 @@ pub fn callback_storage_has_slots(
     target: &str,
     record: StructuralTypeId,
 ) -> Result<bool, String> {
-    let mut active = Vec::new();
+    let declaration = module
+        .structural_type(record)
+        .ok_or("callback backing root has no retained storage declaration")?;
+    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+        return Ok(false);
+    };
+    let native = module
+        .layouts
+        .native_layouts
+        .record(record)
+        .ok_or("callback backing record lost its native layout association")?;
+    if module
+        .layouts
+        .native_layouts
+        .for_target(native, target)?
+        .is_some_and(|row| !row.report.private_callback_demands.is_empty())
+    {
+        return Ok(true);
+    }
+    if !fields
+        .iter()
+        .any(|field| !field.relevance.is_erased() && field.field_type.as_structural().is_some())
+    {
+        return Ok(false);
+    }
+    let mut active = vec![record];
     let mut clear_records = Vec::new();
-    storage_has_slots(module, target, record, &mut active, &mut clear_records)
+    for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+        if let Some(child) = field.field_type.as_structural() {
+            let child_declaration = module
+                .structural_type(child)
+                .ok_or("callback inline field has no retained storage declaration")?;
+            if matches!(child_declaration.shape, StructuralTypeShape::Record { .. })
+                && storage_has_slots(module, target, child, &mut active, &mut clear_records)?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn storage_has_slots(

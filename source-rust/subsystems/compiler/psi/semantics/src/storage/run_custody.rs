@@ -356,9 +356,19 @@ pub fn validate_zero_initializable_type(
         {
             return Err("zeroed-run element must be plain, non-linear, and unrestricted");
         }
+        if let StructuralTypeShape::PrimitiveScalar(scalar) = &declaration.shape {
+            return visit_scalar(*scalar);
+        }
+        if !matches!(
+            declaration.shape,
+            StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+        ) {
+            return Err("zeroed-run element type cannot be zero-initialized");
+        }
         active.push(identity);
         let outcome = match &declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => visit_scalar(*scalar),
             StructuralTypeShape::FixedArray { element, .. } => visit(types, *element, active),
             StructuralTypeShape::Record { fields, .. } => fields
                 .iter()
@@ -374,7 +384,7 @@ pub fn validate_zero_initializable_type(
                     .filter(|field| !field.relevance.is_erased())
                     .try_for_each(|field| visit_field(types, &field.field_type, active))
             }
-            _ => Err("zeroed-run element type cannot be zero-initialized"),
+            _ => unreachable!("leaf shapes handled above"),
         };
         active.pop();
         outcome
