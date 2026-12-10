@@ -1,6 +1,7 @@
 use {wire}/digest_encoder.omg as de;
 use dominance.omg as dom;
 use proof_and_graph.omg as pg;
+use graph_queries.omg as gq;
 
 public data OuTestBufs {
     sets: |dom|::DominatorSets;
@@ -422,4 +423,152 @@ public machine test_seed_order_unoptimized_and_structural_descent(
     ];
     let res_wo: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @wo_path[..], @types[..], @fields[..], @cases[..]);
     require_ok(!res_wo.found);
+}
+
+public machine test_graph_queries_and_producers(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    // Dense + fallback lookups for functions, boundary machines, blocks, and places.
+    let funcs: [|gq|::FunctionIndexRow; 3] = [
+        |gq|::FunctionIndexRow { machine_id: 1u64, entry_block_id: 1u64 },
+        |gq|::FunctionIndexRow { machine_id: 2u64, entry_block_id: 1u64 },
+        |gq|::FunctionIndexRow { machine_id: 7u64, entry_block_id: 1u64 }
+    ];
+    require_ok(|gq|::function_index(@funcs[..], 2u64).found && |gq|::function_index(@funcs[..], 2u64).index == 1u64);
+    require_ok(|gq|::function_index(@funcs[..], 7u64).found && |gq|::function_index(@funcs[..], 7u64).index == 2u64);
+    require_ok(!|gq|::function_index(@funcs[..], 4u64).found);
+
+    let bms: [|gq|::BoundaryMachineRow; 2] = [
+        |gq|::BoundaryMachineRow { boundary_id: 1u64 },
+        |gq|::BoundaryMachineRow { boundary_id: 5u64 }
+    ];
+    require_ok(|gq|::boundary_machine_index(@bms[..], 1u64).found && |gq|::boundary_machine_index(@bms[..], 1u64).index == 0u64);
+    require_ok(|gq|::boundary_machine_index(@bms[..], 5u64).found && |gq|::boundary_machine_index(@bms[..], 5u64).index == 1u64);
+    require_ok(!|gq|::boundary_machine_index(@bms[..], 2u64).found);
+
+    let blocks: [|gq|::BlockIndexRow; 3] = [
+        |gq|::BlockIndexRow {
+            block_id: 1u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64
+        },
+        |gq|::BlockIndexRow {
+            block_id: 2u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64
+        },
+        |gq|::BlockIndexRow {
+            block_id: 9u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64
+        }
+    ];
+    require_ok(|gq|::block_index(@blocks[..], 1u64).found && |gq|::block_index(@blocks[..], 1u64).index == 0u64);
+    require_ok(|gq|::block_index(@blocks[..], 9u64).found && |gq|::block_index(@blocks[..], 9u64).index == 2u64);
+    require_ok(!|gq|::block_index(@blocks[..], 3u64).found);
+
+    let places: [|gq|::StructuralPlaceRow; 3] = [
+        |gq|::StructuralPlaceRow {
+            place_id: 1u64,
+            kind: |gq|::PLACE_PARAMETER,
+            structural_type: 0u64,
+            producer_op: 0u64,
+            block_id: 0u64,
+            position: 0u32
+        },
+        |gq|::StructuralPlaceRow {
+            place_id: 2u64,
+            kind: |gq|::PLACE_OP_RESULT,
+            structural_type: 11u64,
+            producer_op: 40u64,
+            block_id: 0u64,
+            position: 0u32
+        },
+        |gq|::StructuralPlaceRow {
+            place_id: 6u64,
+            kind: |gq|::PLACE_RESULT,
+            structural_type: 0u64,
+            producer_op: 0u64,
+            block_id: 0u64,
+            position: 0u32
+        }
+    ];
+    require_ok(|gq|::structural_place_index(@places[..], 2u64).found && |gq|::structural_place_index(@places[..], 2u64).index == 1u64);
+    require_ok(|gq|::structural_place_index(@places[..], 6u64).found && |gq|::structural_place_index(@places[..], 6u64).index == 2u64);
+    require_ok(!|gq|::structural_place_index(@places[..], 3u64).found);
+
+    let edges: [|gq|::EdgeRow; 2] = [
+        |gq|::EdgeRow { psi_edge: 10u64, target_block: 2u64 },
+        |gq|::EdgeRow { psi_edge: 20u64, target_block: 9u64 }
+    ];
+    require_ok(|gq|::find_edge(@edges[..], 20u64).found && |gq|::find_edge(@edges[..], 20u64).index == 1u64);
+    let binds: [|gq|::BindingRow; 2] = [
+        |gq|::BindingRow { parameter_id: 3u64, argument_id: 8u64 },
+        |gq|::BindingRow { parameter_id: 4u64, argument_id: 9u64 }
+    ];
+    require_ok(|gq|::find_binding(@binds[..], 4u64).found && |gq|::find_binding(@binds[..], 4u64).index == 1u64);
+
+    // RootProducer and declared_structural_type.
+    let nodes: [|gq|::ProducerNodeRow; 4] = [
+        |gq|::ProducerNodeRow {
+            op_kind: |gq|::NODE_OP_ESTABLISH_CASE,
+            psi_operation: 40u64,
+            result_place: 2u64,
+            result_case: 3u64,
+            callee_or_machine: 0u64,
+            callable_contract: 0u64,
+            descriptor_index: 0u64
+        },
+        |gq|::ProducerNodeRow {
+            op_kind: |gq|::NODE_OP_DIRECT_CALL,
+            psi_operation: 41u64,
+            result_place: 0u64,
+            result_case: 0u64,
+            callee_or_machine: 7u64,
+            callable_contract: 0u64,
+            descriptor_index: 0u64
+        },
+        |gq|::ProducerNodeRow {
+            op_kind: |gq|::NODE_OP_CALLABLE_CALL,
+            psi_operation: 42u64,
+            result_place: 0u64,
+            result_case: 0u64,
+            callee_or_machine: 15u64,
+            callable_contract: 99u64,
+            descriptor_index: 0u64
+        },
+        |gq|::ProducerNodeRow {
+            op_kind: |gq|::NODE_OP_SELECT_MACHINE,
+            psi_operation: 43u64,
+            result_place: 0u64,
+            result_case: 0u64,
+            callee_or_machine: 0u64,
+            callable_contract: 0u64,
+            descriptor_index: 1u64
+        }
+    ];
+    let prod: |gq|::RootProducer = |gq|::find_root_producer(places[1u64], @nodes[..]);
+    require_ok(prod.kind == |gq|::ROOT_PROD_VARIANT && prod.operation == 40u64 && prod.variant_case == 3u64);
+    require_ok(|gq|::root_producer_operation(prod).some && |gq|::root_producer_operation(prod).value == 40u64);
+    let no_prod: |gq|::RootProducer = |gq|::find_root_producer(places[0u64], @nodes[..]);
+    require_ok(!|gq|::root_producer_operation(no_prod).some);
+
+    let fn_params: [|gq|::StructuralParamDecl; 1] = [|gq|::StructuralParamDecl { place_id: 1u64, position: 0u32, structural_type: 10u64 }];
+    let blk_params: [|gq|::StructuralParamDecl; 0] = [];
+    require_ok(|gq|::declared_structural_type(places[0u64], @fn_params[..], @blk_params[..], true, 6u64, 12u64).value == 10u64);
+    require_ok(|gq|::declared_structural_type(places[1u64], @fn_params[..], @blk_params[..], true, 6u64, 12u64).value == 11u64);
+    require_ok(|gq|::declared_structural_type(places[2u64], @fn_params[..], @blk_params[..], true, 6u64, 12u64).value == 12u64);
+
+    // Call & operation machine references.
+    let cref_direct: |gq|::CallMachineReference = |gq|::call_machine_reference(nodes[1u64]);
+    require_ok(cref_direct.kind == |gq|::CALL_REF_DECLARATION && cref_direct.machine_or_callee == 7u64);
+    let cref_call: |gq|::CallMachineReference = |gq|::call_machine_reference(nodes[2u64]);
+    require_ok(cref_call.kind == |gq|::CALL_REF_CALLABLE && cref_call.machine_or_callee == 15u64 && cref_call.contract == 99u64);
+    let descs: [u64; 2] = [100u64, 200u64];
+    let oref_sel: |gq|::OptU64 = |gq|::operation_machine_reference(nodes[3u64], @descs[..]);
+    require_ok(oref_sel.some && oref_sel.value == 200u64);
 }
