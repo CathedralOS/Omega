@@ -276,6 +276,8 @@ data OmegaScalarCompiler {
     result_bound_min: [i32; 16384];
     result_bound_max: [i32; 16384];
     result_bound_flags: [i32; 16384];
+    result_param_upper: [i32; 16384];
+    result_param_strict: [i32; 16384];
     parameter_types: [i32; 16384];
     transition_targets: [i32; 16384];
     terminal_loans: OmegaTerminalLoanUses;
@@ -1381,6 +1383,7 @@ machine OmegaScalarCompiler::retain_state_invocation(
         self.state_invocations[edge].ordinary_call = 0;
         self.state_invocations[edge].rank_change = OmegaRankChange::Unknown;
         self.state_invocations[edge].retains_caller = 0;
+        self.state_invocations[edge].transition_row = -1;
         self.state_invocations[edge].before = -1;
         self.state_invocations[edge].first_argument = -1;
         self.state_invocations[edge].argument_count = -1;
@@ -4107,7 +4110,7 @@ machine OmegaScalarCompiler::check_case_transition(
         // effects already incurred by the subject and preceding statements.
         let entry_effects: i32 = self.call_effects.count;
         let checked: i32 = self.check_transition_target(source, owner, state_index, first, row_index);
-        self.call_effects.rewind(entry_effects);
+        self.call_effects.rewind_arm(entry_effects);
         self.pattern_scope = 0;
         transition checked {
             1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
@@ -4977,6 +4980,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.result_bound_min[index] = -1;
         self.result_bound_max[index] = -1;
         self.result_bound_flags[index] = 0;
+        self.result_param_upper[index] = -1;
+        self.result_param_strict[index] = 0;
         self.reset_param_writes(index);
         self.state_effects[index] = 0;
         transition self.state_block_bound(index) {

@@ -186,7 +186,11 @@ machine OmegaScalarCompiler::checked_place_order(@mutable self, state: i32, befo
             self.place_roots[b], self.place_offsets[b], self.place_fields[b],
             strict);
         return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
-            (self.statement_arm_stable_goal(state, before, goal) == 1);
+            (self.statement_arm_stable_goal(state, before, goal) == 1) ||
+            (self.statement_arm_place_pair_goal(state, before,
+                self.place_roots[a], self.place_offsets[a], self.place_fields[a], self.place_types[a],
+                self.place_roots[b], self.place_offsets[b], self.place_fields[b], self.place_types[b],
+                goal) == 1);
     }
 }
 

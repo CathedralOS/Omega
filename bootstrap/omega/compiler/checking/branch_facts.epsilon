@@ -595,6 +595,42 @@ machine OmegaScalarCompiler::statement_arm_goal(
         before, root, offset, goal);
 }
 
+// Retain an enclosing statement-match order between two scalar places while
+// each mutable or borrowed side has no intervening overlapping write or call.
+machine OmegaScalarCompiler::statement_arm_place_pair_goal(
+    @mutable self, state: i32, before: i32,
+    root_a: i32, offset_a: i32, field_a: i32, kind_a: i32,
+    root_b: i32, offset_b: i32, field_b: i32, kind_b: i32,
+    goal: OmegaGuardGoal
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    let imm_a: i32 = (field_a < 0) && (offset_a == 0) && (self.immutable_integer_cell(state, root_a, kind_a) == 1);
+    let imm_b: i32 = (field_b < 0) && (offset_b == 0) && (self.immutable_integer_cell(state, root_b, kind_b) == 1);
+    transition (root_a >= 0) && (offset_a >= 0) && (root_b >= 0) && (offset_b >= 0) &&
+        (before >= 0) && (before < body.statement_count) {
+        true -> next(body.first_statement, imm_a, imm_b, self.enclosing_match_edges[body.first_statement + before])
+        _ -> return 0
+    }
+    machine next(first_statement: i32, imm_a: i32, imm_b: i32, edge: i32) {
+        transition edge > 0 { true -> inspect(first_statement, imm_a, imm_b, edge - 1, 1) _ -> fallback(first_statement, imm_a, imm_b, edge) }
+    }
+    machine fallback(first_statement: i32, imm_a: i32, imm_b: i32, edge: i32) {
+        transition edge < 0 { true -> inspect(first_statement, imm_a, imm_b, -1 - edge, 0) _ -> return 0 }
+    }
+    machine inspect(first_statement: i32, imm_a: i32, imm_b: i32, test: i32, truth: i32) {
+        let condition: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(condition) == 1) &&
+            ((imm_a == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
+                test - first_statement, truth, before, root_a, offset_a) == 1)) &&
+            ((imm_b == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
+                test - first_statement, truth, before, root_b, offset_b) == 1)) &&
+            (self.predicate_implies(goal, condition, truth) == 1) {
+            true -> return 1
+            _ -> next(first_statement, imm_a, imm_b, self.enclosing_match_edges[test])
+        }
+    }
+}
+
 machine OmegaScalarCompiler::statement_arm_walk(
     @mutable self, state: i32, first_statement: i32, statement_count: i32, immutable: i32,
     before: i32, root: i32, offset: i32, goal: OmegaGuardGoal

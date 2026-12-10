@@ -6082,6 +6082,260 @@ machine main() -> u8 { mutable w: Work; let b: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; l
     )
 
 
+def case_arm_rewind_transition_row_stmt_places_and_param_exit_cases():
+    pos_src = rb"""
+data Tag [copy] { case A; case B; }
+data State { a: u64; b: u64; depth: u64; max_depth: u64; rem: u64; }
+
+// Ensure transition_statements[0] has a non-borrow first argument to exercise
+// retain_state_invocation initializing transition_row = -1 for ordinary calls.
+machine earlier_non_borrow_transition(x: u64) -> u64
+    terminates?
+{
+    loop(x)
+    machine loop(k: u64) -> u64 terminates? {
+        transition k > 0u64 {
+            true -> loop(k - 1u64),
+            _ -> k
+        }
+    }
+}
+
+machine write_b(s: @mutable State) -> u64
+    terminates?
+{
+    s.b = 7u64;
+    0u64
+}
+
+machine maybe_write_b(s: @mutable State, t: Tag) -> u64
+    terminates?
+{
+    transition t {
+        Tag::A -> {
+            let _: u64 = write_b(s);
+            0u64
+        },
+        Tag::B -> 0u64
+    }
+}
+
+machine spill_like(s: @mutable State)
+    terminates?
+{
+    touch_b(s);
+    s.b = 9u64;
+    machine touch_b(s: @mutable State) terminates? {
+        s.b = 3u64;
+    }
+}
+
+machine preserve_a_across_calls(s: @mutable State, t: Tag) -> u64
+    requires s.a <= 10u64
+    terminates?
+{
+    let _: u64 = maybe_write_b(s, t);
+    spill_like(s);
+    s.a + 1u64
+}
+
+machine leave_and_charge(s: @mutable State, amount: u64) -> u64
+    terminates?
+{
+    match s.depth < s.max_depth {
+        true -> {
+            s.depth = s.depth + 1u64;
+        },
+        _ -> {}
+    };
+    match amount <= s.rem {
+        true -> {
+            s.rem = s.rem - amount;
+            s.rem
+        },
+        _ -> 0u64
+    }
+}
+
+machine compact_count(flags: @[bool], i: u64, w: u64, n: u64) -> u64
+    requires w <= i && i <= n && n <= flags.length
+    ensures result <= n
+    terminates?
+{
+    transition i < n {
+        true ->
+            match flags[i] {
+                true -> {
+                    let next_w: u64 = w + 1u64;
+                    compact_count(flags, i + 1u64, next_w, n)
+                },
+                _ -> compact_count(flags, i + 1u64, w, n)
+            },
+        _ -> w
+    }
+}
+
+machine strict_below(n: u64) -> u64
+    requires n >= 1u64
+    ensures result < n
+    terminates?
+{
+    0u64
+}
+
+machine main() -> u8
+    terminates?
+{
+    let z: u64 = earlier_non_borrow_transition(3u64);
+    mutable s: State;
+    s.a = 9u64;
+    s.depth = 2u64;
+    s.max_depth = 5u64;
+    s.rem = 30u64;
+    let a1: u64 = match s.a <= 10u64 { true -> preserve_a_across_calls(@mutable s, Tag::A), _ -> 0u64 };
+    let r1: u64 = leave_and_charge(@mutable s, 12u64);
+    let fl: [bool; 4] = [true, false, true, true];
+    let kept: u64 = compact_count(@fl[0..4], 0u64, 0u64, 4u64);
+    let sb: u64 = strict_below(4u64);
+    match z == 0u64 && a1 == 10u64 && s.b == 9u64 && s.depth == 3u64 && r1 == 18u64 && kept == 3u64 && sb == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_case_arm_clobber = rb"""
+data Tag [copy] { case A; case B; }
+data Ws { a: u64; b: u64; }
+machine clobber(ws: @mutable Ws) -> u64 {
+    ws.a = 18446744073709551615u64;
+    0u64
+}
+machine maybe_clobber(ws: @mutable Ws, t: Tag) -> u64 {
+    transition t {
+        Tag::A -> {
+            let _: u64 = clobber(ws);
+            0u64
+        },
+        Tag::B -> 0u64
+    }
+}
+machine bad(ws: @mutable Ws, t: Tag) -> u64 requires ws.a <= 10u64 {
+    let _: u64 = maybe_clobber(ws, t);
+    ws.a + 1u64
+}
+machine main() -> u8 {
+    mutable w: Ws;
+    w.a = 5u64;
+    let _: u64 = match w.a <= 10u64 { true -> bad(@mutable w, Tag::A), _ -> 0u64 };
+    0
+}
+"""
+
+    neg_stmt_u64_write_clobber = rb"""
+data S { depth: u64; max_depth: u64; }
+machine bad(s: @mutable S) {
+    match s.depth < s.max_depth {
+        true -> {
+            s.depth = 18446744073709551615u64;
+            s.depth = s.depth + 1u64;
+        },
+        _ -> {}
+    };
+}
+machine main() -> u8 { mutable s: S; bad(@mutable s); 0 }
+"""
+
+    neg_stmt_u64_call_clobber = rb"""
+data S { depth: u64; max_depth: u64; }
+machine clobber(s: @mutable S) { s.depth = 18446744073709551615u64; }
+machine bad(s: @mutable S) {
+    match s.depth < s.max_depth {
+        true -> {
+            clobber(s);
+            s.depth = s.depth + 1u64;
+        },
+        _ -> {}
+    };
+}
+machine main() -> u8 { mutable s: S; bad(@mutable s); 0 }
+"""
+
+    neg_stmt_place_order_clobber = rb"""
+data S { rem: u64; }
+machine bad(s: @mutable S, amount: u64) -> u64 {
+    match amount <= s.rem {
+        true -> {
+            s.rem = 0u64;
+            s.rem = s.rem - amount;
+            s.rem
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable s: S; let _: u64 = bad(@mutable s, 5u64); 0 }
+"""
+
+    neg_param_upper_bad_rec = rb"""
+machine helper(k: u64) -> u64
+    ensures result <= k
+{
+    k
+}
+machine bad(n: u64, m: u64) -> u64
+    requires n <= m
+    ensures result <= n
+{
+    helper(m)
+}
+machine main() -> u8 { let _: u64 = bad(1u64, 5u64); 0 }
+"""
+
+    neg_param_upper_strict_mismatch = rb"""
+machine bad(w: u64, n: u64) -> u64
+    requires w <= n
+    ensures result < n
+{
+    w
+}
+machine main() -> u8 { let _: u64 = bad(5u64, 5u64); 0 }
+"""
+
+    neg_param_upper_unproven_return = rb"""
+machine bad(n: u64) -> u64
+    requires n < 100u64
+    ensures result <= n
+{
+    let next: u64 = n + 1u64;
+    next
+}
+machine main() -> u8 { let _: u64 = bad(5u64); 0 }
+"""
+
+    return (
+        [
+            ("case-arm-rewind-transition-row-stmt-places-and-param-exit",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("case-transition-arm-call-clobber-refused",
+             encode([("app", 0)], [], [(0, neg_case_arm_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-arm-mut-place-u64-below-max-write-clobber-refused",
+             encode([("app", 0)], [], [(0, neg_stmt_u64_write_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-arm-mut-place-u64-below-max-call-clobber-refused",
+             encode([("app", 0)], [], [(0, neg_stmt_u64_call_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-arm-mut-place-order-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_stmt_place_order_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("result-param-upper-callee-arg-too-large-refused",
+             encode([("app", 0)], [], [(0, neg_param_upper_bad_rec)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("result-param-upper-strict-mismatch-refused",
+             encode([("app", 0)], [], [(0, neg_param_upper_strict_mismatch)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("result-param-upper-unproven-successor-refused",
+             encode([("app", 0)], [], [(0, neg_param_upper_unproven_return)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -6232,4 +6486,7 @@ if __name__ == "__main__":
     il_pos, il_neg = inner_let_match_indexed_arm_and_mut_index_at_length_cases()
     programs.extend(il_pos)
     refusals.extend(il_neg)
+    ca_pos, ca_neg = case_arm_rewind_transition_row_stmt_places_and_param_exit_cases()
+    programs.extend(ca_pos)
+    refusals.extend(ca_neg)
     run_cases(__doc__, programs, refusals)
