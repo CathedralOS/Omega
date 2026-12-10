@@ -5,12 +5,11 @@
 
 use arena::IdTable;
 use semantic_vocabulary::ValueId;
-use std::{
-    collections::HashSet,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
-use super::{Checked, Construct, MachineId, checked_row, values::ValueRow};
+use super::{
+    Checked, Construct, MachineId, checked_row, shared_rows::SharedRowSet, values::ValueRow,
+};
 
 fn empty_value_rows() -> Arc<Vec<ValueRow>> {
     static EMPTY: OnceLock<Arc<Vec<ValueRow>>> = OnceLock::new();
@@ -115,20 +114,13 @@ impl MachineValues {
         }
     }
 
-    pub(super) fn share(
-        &mut self,
-        sections: &mut HashSet<Arc<Vec<ValueRow>>, arena::BuildIndexHasher>,
-    ) {
+    pub(super) fn share(&mut self, sections: &mut SharedRowSet<Vec<ValueRow>>) {
         for section in [&mut self.produced, &mut self.observation_tail] {
             if section.is_empty() {
                 *section = empty_value_rows();
                 continue;
             }
-            if let Some(existing) = sections.get(section.as_ref()) {
-                *section = Arc::clone(existing);
-            } else {
-                sections.insert(Arc::clone(section));
-            }
+            sections.share(section);
         }
     }
 }
@@ -154,7 +146,7 @@ mod tests {
         assert!(Arc::ptr_eq(&a.produced, &b.produced));
         assert!(Arc::ptr_eq(&a.produced, &a.observation_tail));
         assert!(Arc::ptr_eq(&a.observation_tail, &b.observation_tail));
-        let mut sections = HashSet::default();
+        let mut sections = SharedRowSet::default();
         a.share(&mut sections);
         assert!(sections.is_empty());
         assert!(Arc::ptr_eq(&a.produced, &b.produced));
@@ -175,7 +167,7 @@ mod tests {
         long.push(second);
         let short_observation = short.push(observed);
         let long_observation = long.push(observed);
-        let mut sections = HashSet::default();
+        let mut sections = SharedRowSet::default();
         short.share(&mut sections);
         long.share(&mut sections);
         assert!(!Arc::ptr_eq(&short.produced, &long.produced));

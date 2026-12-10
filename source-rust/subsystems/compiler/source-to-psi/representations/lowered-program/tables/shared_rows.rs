@@ -2,8 +2,7 @@
 //! tables of places and scalar values. Keep one copy of each distinct table.
 //! Row identities are still local to the machine that reads them.
 
-use std::collections::HashSet;
-use std::hash::Hash;
+use std::hash::{BuildHasher, Hash};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
@@ -16,6 +15,79 @@ use super::{ExactPlaceId, MachineTables, bindings::PlaceRow, values::ValueRow};
 fn empty_places_arc() -> Arc<IdTable<ExactPlaceId, PlaceRow>> {
     static EMPTY: OnceLock<Arc<IdTable<ExactPlaceId, PlaceRow>>> = OnceLock::new();
     Arc::clone(EMPTY.get_or_init(|| Arc::new(IdTable::default())))
+}
+
+/// Flat open-addressed interning set for shared immutable row tables.
+/// Caches each table's 64-bit hash alongside its `Arc` so probes short-circuit
+/// before deep equality and resizes never re-hash existing tables.
+pub(super) struct SharedRowSet<T> {
+    entries: Vec<(u64, Arc<T>)>,
+    // 0 = empty, non-zero = 1-based index into `entries`.
+    buckets: Vec<u32>,
+}
+
+impl<T> Default for SharedRowSet<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+}
+
+impl<T: Eq + Hash> SharedRowSet<T> {
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn insert_bucket(buckets: &mut [u32], hash: u64, raw: u32) {
+        let mask = buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        while buckets[slot] != 0 {
+            slot = (slot + 1) & mask;
+        }
+        buckets[slot] = raw;
+    }
+
+    fn ensure_capacity(&mut self, next_len: usize) {
+        if self.buckets.len() * 7 >= next_len * 10 {
+            return;
+        }
+        let capacity = (next_len * 2).next_power_of_two().max(16);
+        let mut buckets = vec![0u32; capacity];
+        for (index, &(hash, _)) in self.entries.iter().enumerate() {
+            Self::insert_bucket(&mut buckets, hash, index as u32 + 1);
+        }
+        self.buckets = buckets;
+    }
+
+    pub(super) fn share(&mut self, table: &mut Arc<T>) {
+        let hash = arena::BuildIndexHasher.hash_one(table.as_ref());
+        if let Some(mask) = self.buckets.len().checked_sub(1) {
+            let mut slot = (hash as usize) & mask;
+            loop {
+                let raw = self.buckets[slot];
+                if raw == 0 {
+                    break;
+                }
+                let (existing_hash, existing) = &self.entries[raw as usize - 1];
+                if *existing_hash == hash && existing.as_ref() == table.as_ref() {
+                    *table = Arc::clone(existing);
+                    return;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        let raw = u32::try_from(self.entries.len() + 1)
+            .expect("shared row interner overflowed u32 entries");
+        self.entries.push((hash, Arc::clone(table)));
+        let previous_capacity = self.buckets.len();
+        self.ensure_capacity(self.entries.len());
+        if self.buckets.len() == previous_capacity {
+            Self::insert_bucket(&mut self.buckets, hash, raw);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -71,19 +143,15 @@ impl<Id: Clone, T: Clone> DerefMut for CheckingRows<Id, T> {
 }
 
 impl<Id: Eq + Hash, T: Eq + Hash> CheckingRows<Id, T> {
-    fn share(&mut self, tables: &mut HashSet<Arc<IdTable<Id, T>>, arena::BuildIndexHasher>) {
-        if let Some(existing) = tables.get(self.0.as_ref()) {
-            self.0 = Arc::clone(existing);
-        } else {
-            tables.insert(Arc::clone(&self.0));
-        }
+    fn share(&mut self, tables: &mut SharedRowSet<IdTable<Id, T>>) {
+        tables.share(&mut self.0);
     }
 }
 
 #[derive(Default)]
 pub struct LoopCheckingRows {
-    values: HashSet<Arc<Vec<ValueRow>>, arena::BuildIndexHasher>,
-    places: HashSet<Arc<IdTable<ExactPlaceId, PlaceRow>>, arena::BuildIndexHasher>,
+    values: SharedRowSet<Vec<ValueRow>>,
+    places: SharedRowSet<IdTable<ExactPlaceId, PlaceRow>>,
 }
 
 impl LoopCheckingRows {
