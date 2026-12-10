@@ -22,7 +22,7 @@ pub(crate) fn verify_preserved(
     })?;
 
     // 1. Verify exact comment preservation in order without intermediate Vecs.
-    let mut original_comments = original_tokens
+    let mut original_comment_iter = original_tokens
         .iter()
         .filter(|comment_token| matches!(comment_token.kind, TokenKind::Comment(_)))
         .map(|comment_token| {
@@ -31,7 +31,7 @@ pub(crate) fn verify_preserved(
                 &original_source[comment_token.span.start..comment_token.span.end],
             )
         });
-    let mut formatted_comments = reparsed_source
+    let mut formatted_comment_iter = reparsed_source
         .tokens
         .iter()
         .filter(|comment_token| matches!(comment_token.kind, TokenKind::Comment(_)))
@@ -41,31 +41,33 @@ pub(crate) fn verify_preserved(
                 &formatted_source[comment_token.span.start..comment_token.span.end],
             )
         });
-    let mut original_comment_count = 0usize;
-    let mut formatted_comment_count = 0usize;
+    let mut original_comments_consumed = 0usize;
+    let mut formatted_comments_consumed = 0usize;
     loop {
-        match (original_comments.next(), formatted_comments.next()) {
+        match (original_comment_iter.next(), formatted_comment_iter.next()) {
             (Some(original_comment), Some(formatted_comment)) => {
-                original_comment_count += 1;
-                formatted_comment_count += 1;
+                original_comments_consumed += 1;
+                formatted_comments_consumed += 1;
                 if original_comment != formatted_comment {
-                    let original_total = original_comment_count + original_comments.count();
-                    let formatted_total = formatted_comment_count + formatted_comments.count();
+                    let original_comment_total =
+                        original_comments_consumed + original_comment_iter.count();
+                    let formatted_comment_total =
+                        formatted_comments_consumed + formatted_comment_iter.count();
                     return Err(format!(
-                        "internal formatter error: comment mismatch (original {original_total}, formatted {formatted_total})"
+                        "internal formatter error: comment mismatch (original {original_comment_total}, formatted {formatted_comment_total})"
                     ));
                 }
             }
             (None, None) => break,
             (original_comment, formatted_comment) => {
-                let original_total = original_comment_count
+                let original_comment_total = original_comments_consumed
                     + usize::from(original_comment.is_some())
-                    + original_comments.count();
-                let formatted_total = formatted_comment_count
+                    + original_comment_iter.count();
+                let formatted_comment_total = formatted_comments_consumed
                     + usize::from(formatted_comment.is_some())
-                    + formatted_comments.count();
+                    + formatted_comment_iter.count();
                 return Err(format!(
-                    "internal formatter error: comment mismatch (original {original_total}, formatted {formatted_total})"
+                    "internal formatter error: comment mismatch (original {original_comment_total}, formatted {formatted_comment_total})"
                 ));
             }
         }
