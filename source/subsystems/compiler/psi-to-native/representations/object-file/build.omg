@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use object_file_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "object_file" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|test|::ObjectFileTests::run>();
+}

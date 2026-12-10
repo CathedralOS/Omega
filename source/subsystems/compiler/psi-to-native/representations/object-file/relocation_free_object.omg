@@ -1,0 +1,614 @@
+// Relocation-free object plan validation rules.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/object-file/src/relocation_free_object.rs` 1:1.
+
+use target_matrix.omg as tm;
+use names.omg as nm;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+// RelocationFreeObjectSymbolRole.
+public const ROLE_SEMANTIC_ENTRY_V1: u8 = 0u8;
+public const ROLE_PRIVATE_FUNCTION_V1: u8 = 1u8;
+
+// RelocationFreeObjectRelocationRequirements.
+public const REQ_PROVEN_NONE_V1: u8 = 0u8;
+public const REQ_UNRESOLVED_FOREIGN_IMPORTS_V1: u8 = 1u8;
+public const REQ_UNRESOLVED_OBJECT_SYMBOLS_V1: u8 = 2u8;
+
+// NormalizedForeignCallResolutionKind.
+public const RES_KIND_X86_REL32: u8 = 0u8;
+public const RES_KIND_AARCH64_BL26: u8 = 1u8;
+
+// NormalizedForeignCallResolutionState.
+public const RES_STATE_FOREIGN_IMPORT: u8 = 0u8;
+public const RES_STATE_FIXED_ACTIVATION: u8 = 1u8;
+
+// RelocationFreeObjectError codes (0 = Ok).
+public const ERR_OK: u8 = 0u8;
+public const ERR_NON_CANONICAL_TARGET: u8 = 1u8;
+public const ERR_WRONG_TEXT_SECTION_NAME: u8 = 2u8;
+public const ERR_WRONG_TEXT_SECTION_ALIGNMENT: u8 = 3u8;
+public const ERR_TEXT_SECTION_LENGTH_MISMATCH: u8 = 4u8;
+public const ERR_EMPTY_SYMBOL_TABLE: u8 = 5u8;
+public const ERR_NON_CANONICAL_SYMBOL_ID: u8 = 6u8;
+public const ERR_NON_CANONICAL_SOURCE_FUNCTION_INDEX: u8 = 7u8;
+public const ERR_DUPLICATE_MACHINE: u8 = 8u8;
+public const ERR_DUPLICATE_SYMBOL_NAME: u8 = 9u8;
+public const ERR_NON_CANONICAL_SYMBOL_NAME: u8 = 10u8;
+public const ERR_RESERVED_PROCESS_ENTRY_NAME: u8 = 11u8;
+public const ERR_SYMBOL_INTERVAL_OVERFLOW: u8 = 12u8;
+public const ERR_NON_DENSE_SYMBOL_INTERVAL: u8 = 13u8;
+public const ERR_SYMBOL_OUTSIDE_TEXT_SECTION: u8 = 14u8;
+public const ERR_WRONG_SEMANTIC_ENTRY_ROLE: u8 = 15u8;
+public const ERR_MISSING_SEMANTIC_ENTRY: u8 = 16u8;
+public const ERR_MULTIPLE_SEMANTIC_ENTRIES: u8 = 17u8;
+public const ERR_WRONG_SEMANTIC_ENTRY_SYMBOL: u8 = 18u8;
+public const ERR_RELOCATIONS_PRESENT: u8 = 19u8;
+public const ERR_UNRESOLVED_FOREIGN_CALLS_MISSING: u8 = 20u8;
+public const ERR_RELOCATION_COUNT_MISMATCH: u8 = 21u8;
+public const ERR_INVALID_FIXED_ACTIVATION_FIELD: u8 = 22u8;
+public const ERR_NON_CANONICAL_FOREIGN_IMPORT_ID: u8 = 23u8;
+public const ERR_NON_CANONICAL_FOREIGN_IMPORT_ORDER: u8 = 24u8;
+public const ERR_NON_CANONICAL_FOREIGN_IMPORT_NAME: u8 = 25u8;
+public const ERR_UNKNOWN_FOREIGN_IMPORT_SYMBOL: u8 = 26u8;
+public const ERR_FOREIGN_IMPORT_COORDINATE_MISMATCH: u8 = 27u8;
+public const ERR_UNUSED_FOREIGN_IMPORT: u8 = 28u8;
+public const ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION: u8 = 29u8;
+public const ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH: u8 = 30u8;
+public const ERR_IMAGE_ADDRESSES_MISSING: u8 = 31u8;
+public const ERR_IMAGE_FIELD_OUTSIDE_TEXT_SECTION: u8 = 32u8;
+public const ERR_LENGTH_OVERFLOW: u8 = 33u8;
+
+public data RelocationFreeObjectHeader [copy] {
+    arch: u8;
+    object_format: u8;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    text_alignment: u64;
+    text_byte_count: u64;
+    actual_text_bytes_len: u64;
+    semantic_entry: u64;
+    semantic_entry_symbol: u64;
+    relocation_record_count: u64;
+    relocation_requirements: u8;
+}
+
+public data RelocationFreeFunctionSymbolView [copy] {
+    symbol_id: u64;
+    source_function_index: u64;
+    machine_id: u64;
+    name_start: u64;
+    name_len: u64;
+    section_offset: u64;
+    byte_count: u64;
+    role: u8;
+}
+
+public data RelocationFreeImportView [copy] {
+    symbol_id: u64;
+    boundary_id: u64;
+    ordinal: u32;
+    name_start: u64;
+    name_len: u64;
+}
+
+public data RelocationFreeForeignCallView [copy] {
+    symbol_id: u64;
+    boundary_id: u64;
+    ordinal: u32;
+    kind: u8;
+    field_byte_width: u8;
+    field_section_offset: u64;
+}
+
+public data RelocationFreeFixedActivationView [copy] {
+    state: u8;
+    kind: u8;
+    field_byte_width: u8;
+    addend: i64;
+    callback_count: u64;
+    field_section_offset: u64;
+}
+
+public data RelocationFreeImageAddressView [copy] {
+    max_patch_offset: u64;
+}
+
+machine is_reserved_entry_name(
+    name: @[u8]
+) -> bool
+    terminates?
+{
+    let m1: [u8; 4] = "main";
+    let m2: [u8; 5] = "_main";
+    |tm|::bytes_eq(name, @m1[..]) || |tm|::bytes_eq(name, @m2[..])
+}
+
+machine foreign_field_byte_width(
+    kind: u8
+) -> u8 {
+    match kind {
+        0u8 -> 4u8,
+        1u8 -> 4u8,
+        _ -> 0u8
+    }
+}
+
+machine check_requirements_and_images(
+    hdr: RelocationFreeObjectHeader,
+    imports_len: u64,
+    foreign_calls_len: u64,
+    fixed_activations_len: u64,
+    image_addrs: @[RelocationFreeImageAddressView]
+) -> u8
+    terminates?
+{
+    match hdr.relocation_requirements {
+        0u8 ->
+            match hdr.relocation_record_count != 0u64 || imports_len != 0u64 || foreign_calls_len != 0u64 || fixed_activations_len != 0u64 || image_addrs.length != 0u64 {
+                true -> ERR_RELOCATIONS_PRESENT,
+                _ -> ERR_OK
+            },
+        1u8 ->
+            match foreign_calls_len == 0u64 || imports_len == 0u64 {
+                true -> ERR_UNRESOLVED_FOREIGN_CALLS_MISSING,
+                _ ->
+                    match image_addrs.length != 0u64 || fixed_activations_len != 0u64 {
+                        true -> ERR_RELOCATIONS_PRESENT,
+                        _ ->
+                            match hdr.relocation_record_count != foreign_calls_len {
+                                true -> ERR_RELOCATION_COUNT_MISMATCH,
+                                _ -> ERR_OK
+                            }
+                    }
+            },
+        _ ->
+            match image_addrs.length == 0u64 && fixed_activations_len == 0u64 {
+                true -> ERR_IMAGE_ADDRESSES_MISSING,
+                _ ->
+                    match (foreign_calls_len == 0u64) != (imports_len == 0u64) {
+                        true -> ERR_UNRESOLVED_FOREIGN_CALLS_MISSING,
+                        _ -> {
+                            match foreign_calls_len <= U64_MAX - image_addrs.length && (foreign_calls_len + image_addrs.length) <= U64_MAX - fixed_activations_len {
+                                false -> ERR_LENGTH_OVERFLOW,
+                                true -> {
+                                    let expected_count: u64 = foreign_calls_len + image_addrs.length + fixed_activations_len;
+                                    match hdr.relocation_record_count != expected_count {
+                                        true -> ERR_RELOCATION_COUNT_MISMATCH,
+                                        _ -> check_images(image_addrs, hdr.text_byte_count, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine check_images(
+        addrs: @[RelocationFreeImageAddressView],
+        text_len: u64,
+        i: u64
+    ) -> u8
+        requires i <= addrs.length
+        terminates?
+    {
+        transition i < addrs.length {
+            true -> {
+                let off: u64 = addrs[i].max_patch_offset;
+                match off <= U64_MAX - 4u64 && (off + 4u64) <= text_len {
+                    true -> check_images(addrs, text_len, i + 1u64),
+                    _ -> ERR_IMAGE_FIELD_OUTSIDE_TEXT_SECTION
+                }
+            },
+            _ -> ERR_OK
+        }
+    }
+}
+
+machine check_symbols(
+    hdr: RelocationFreeObjectHeader,
+    symbols: @[RelocationFreeFunctionSymbolView],
+    name_pool: @[u8]
+) -> u8
+    terminates?
+{
+    scan(hdr, symbols, name_pool, 0u64, 0u64, 0u64)
+
+    machine has_dup_machine(
+        syms: @[RelocationFreeFunctionSymbolView],
+        target_m: u64,
+        j: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= syms.length
+        requires j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true ->
+                match syms[j].machine_id == target_m {
+                    true -> true,
+                    _ -> has_dup_machine(syms, target_m, j + 1u64, limit)
+                },
+            _ -> false
+        }
+    }
+
+    machine has_dup_name(
+        syms: @[RelocationFreeFunctionSymbolView],
+        pool: @[u8],
+        cur_name: @[u8],
+        j: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= syms.length
+        requires j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true -> {
+                let s: RelocationFreeFunctionSymbolView = syms[j];
+                match s.name_start <= pool.length && s.name_len <= pool.length - s.name_start && s.name_start <= U64_MAX - s.name_len {
+                    true ->
+                        match |tm|::bytes_eq(@pool[s.name_start..s.name_start + s.name_len], cur_name) {
+                            true -> true,
+                            _ -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
+                        },
+                    _ -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine scan(
+        hdr: RelocationFreeObjectHeader,
+        syms: @[RelocationFreeFunctionSymbolView],
+        pool: @[u8],
+        i: u64,
+        cursor: u64,
+        entry_count: u64
+    ) -> u8
+        requires i <= syms.length
+        terminates?
+    {
+        transition i < syms.length {
+            true -> {
+                let sym: RelocationFreeFunctionSymbolView = syms[i];
+                let ordinal: u64 = i + 1u64;
+                match sym.symbol_id != ordinal {
+                    true -> ERR_NON_CANONICAL_SYMBOL_ID,
+                    _ ->
+                        match sym.source_function_index != i {
+                            true -> ERR_NON_CANONICAL_SOURCE_FUNCTION_INDEX,
+                            _ ->
+                                match has_dup_machine(syms, sym.machine_id, 0u64, i) {
+                                    true -> ERR_DUPLICATE_MACHINE,
+                                    _ ->
+                                        match sym.name_start <= pool.length && sym.name_len <= pool.length - sym.name_start && sym.name_start <= U64_MAX - sym.name_len {
+                                            false -> ERR_NON_CANONICAL_SYMBOL_NAME,
+                                            true -> {
+                                                let sym_name: @[u8] = @pool[sym.name_start..sym.name_start + sym.name_len];
+                                                match has_dup_name(syms, pool, sym_name, 0u64, i) {
+                                                    true -> ERR_DUPLICATE_SYMBOL_NAME,
+                                                    _ ->
+                                                        match !|nm|::matches_canonical_private_machine_symbol_name(sym_name, sym.machine_id) {
+                                                            true -> ERR_NON_CANONICAL_SYMBOL_NAME,
+                                                            _ ->
+                                                                match is_reserved_entry_name(sym_name) {
+                                                                    true -> ERR_RESERVED_PROCESS_ENTRY_NAME,
+                                                                    _ ->
+                                                                        match sym.section_offset != cursor {
+                                                                            true -> ERR_NON_DENSE_SYMBOL_INTERVAL,
+                                                                            _ ->
+                                                                                match sym.byte_count > U64_MAX - cursor {
+                                                                                    true -> ERR_SYMBOL_INTERVAL_OVERFLOW,
+                                                                                    _ -> {
+                                                                                        let next_cursor: u64 = cursor + sym.byte_count;
+                                                                                        match next_cursor > hdr.text_byte_count {
+                                                                                            true -> ERR_SYMBOL_OUTSIDE_TEXT_SECTION,
+                                                                                            _ -> {
+                                                                                                let is_entry: bool = sym.machine_id == hdr.semantic_entry;
+                                                                                                let expected_role: u8 = match is_entry {
+                                                                                                    true -> ROLE_SEMANTIC_ENTRY_V1,
+                                                                                                    _ -> ROLE_PRIVATE_FUNCTION_V1
+                                                                                                };
+                                                                                                match sym.role != expected_role {
+                                                                                                    true -> ERR_WRONG_SEMANTIC_ENTRY_ROLE,
+                                                                                                    _ ->
+                                                                                                        match is_entry && sym.symbol_id != hdr.semantic_entry_symbol {
+                                                                                                            true -> ERR_WRONG_SEMANTIC_ENTRY_SYMBOL,
+                                                                                                            _ -> {
+                                                                                                                let next_entries: u64 = match is_entry
+                                                                                                                        && entry_count < U64_MAX {
+                                                                                                                    true -> entry_count + 1u64,
+                                                                                                                    _ -> entry_count
+                                                                                                                };
+                                                                                                                scan(
+                                                                                                                    hdr,
+                                                                                                                    syms,
+                                                                                                                    pool,
+                                                                                                                    i + 1u64,
+                                                                                                                    next_cursor,
+                                                                                                                    next_entries
+                                                                                                                )
+                                                                                                            }
+                                                                                                        }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            },
+            _ ->
+                match cursor != hdr.text_byte_count {
+                    true -> ERR_NON_DENSE_SYMBOL_INTERVAL,
+                    _ ->
+                        match entry_count {
+                            0u64 -> ERR_MISSING_SEMANTIC_ENTRY,
+                            1u64 -> ERR_OK,
+                            _ -> ERR_MULTIPLE_SEMANTIC_ENTRIES
+                        }
+                }
+        }
+    }
+}
+
+machine check_imports_and_calls(
+    hdr: RelocationFreeObjectHeader,
+    symbols_len: u64,
+    imports: @[RelocationFreeImportView],
+    foreign_calls: @[RelocationFreeForeignCallView],
+    fixed_activations: @[RelocationFreeFixedActivationView],
+    name_pool: @[u8],
+    used_scratch: @mutable [bool]
+) -> u8
+    requires imports.length <= used_scratch.length
+    terminates?
+{
+    let imp_err: u8 = scan_imports(symbols_len, imports, name_pool, 0u64, false, 0u64, 0u32);
+    match imp_err != ERR_OK {
+        true -> imp_err,
+        _ -> {
+            let fix_err: u8 = check_fixed(hdr, fixed_activations, 0u64);
+            match fix_err != ERR_OK {
+                true -> fix_err,
+                _ -> {
+                    clear_used(used_scratch, imports.length, 0u64);
+                    scan_calls(hdr.text_byte_count, symbols_len, imports, foreign_calls, used_scratch, 0u64, 0u64)
+                }
+            }
+        }
+    }
+
+    machine scan_imports(
+        base_len: u64,
+        imps: @[RelocationFreeImportView],
+        pool: @[u8],
+        i: u64,
+        has_last: bool,
+        last_b: u64,
+        last_o: u32
+    ) -> u8
+        requires i <= imps.length
+        terminates?
+    {
+        transition i < imps.length {
+            true -> {
+                match base_len <= U64_MAX - i && (base_len + i) < U64_MAX {
+                    false -> ERR_LENGTH_OVERFLOW,
+                    true -> {
+                        let expected_id: u64 = base_len + i + 1u64;
+                        let imp: RelocationFreeImportView = imps[i];
+                        match imp.symbol_id != expected_id {
+                            true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_ID,
+                            _ -> {
+                                let ordered_ok: bool = !has_last || imp.boundary_id > last_b || (imp.boundary_id == last_b && imp.ordinal > last_o);
+                                match !ordered_ok {
+                                    true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_ORDER,
+                                    _ ->
+                                        match imp.name_start <= pool.length && imp.name_len <= pool.length - imp.name_start && imp.name_start <= U64_MAX - imp.name_len {
+                                            false -> ERR_NON_CANONICAL_FOREIGN_IMPORT_NAME,
+                                            true -> {
+                                                let imp_name: @[u8] = @pool[imp.name_start..imp.name_start + imp.name_len];
+                                                match !|nm|::matches_canonical_foreign_import_symbol_name(imp_name, imp.boundary_id, imp.ordinal) {
+                                                    true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_NAME,
+                                                    _ -> scan_imports(base_len, imps, pool, i + 1u64, true, imp.boundary_id, imp.ordinal)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> ERR_OK
+        }
+    }
+
+    machine check_fixed(
+        hdr: RelocationFreeObjectHeader,
+        fixed: @[RelocationFreeFixedActivationView],
+        i: u64
+    ) -> u8
+        requires i <= fixed.length
+        terminates?
+    {
+        transition i < fixed.length {
+            true -> {
+                let expected_kind: u8 = match hdr.arch {
+                    1u8 -> RES_KIND_X86_REL32,
+                    0u8 -> RES_KIND_AARCH64_BL26,
+                    _ -> 255u8
+                };
+                let f: RelocationFreeFixedActivationView = fixed[i];
+                let ok: bool = expected_kind != 255u8 && f.state == RES_STATE_FIXED_ACTIVATION && f.kind == expected_kind && f.field_byte_width == 4u8
+                    && f.addend == 0i64 && f.callback_count == 0u64 && f.field_section_offset <= U64_MAX - 4u64 && (f.field_section_offset + 4u64) <= hdr.text_byte_count;
+                match ok {
+                    true -> check_fixed(hdr, fixed, i + 1u64),
+                    _ -> ERR_INVALID_FIXED_ACTIVATION_FIELD
+                }
+            },
+            _ -> ERR_OK
+        }
+    }
+
+    machine clear_used(
+        buf: @mutable [bool],
+        len: u64,
+        i: u64
+    )
+        requires len <= buf.length
+        requires i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                buf[i] = false;
+                clear_used(buf, len, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine scan_calls(
+        text_len: u64,
+        base_len: u64,
+        imps: @[RelocationFreeImportView],
+        calls: @[RelocationFreeForeignCallView],
+        used: @mutable [bool],
+        i: u64,
+        used_count: u64
+    ) -> u8
+        requires imps.length <= used.length
+        requires i <= calls.length
+        terminates?
+    {
+        transition i < calls.length {
+            true -> {
+                let c: RelocationFreeForeignCallView = calls[i];
+                // O(1) direct index lookup into dense sequential import IDs `[base_len + 1 .. base_len + imps.length]`.
+                match base_len < U64_MAX && c.symbol_id >= base_len + 1u64 {
+                    false -> ERR_UNKNOWN_FOREIGN_IMPORT_SYMBOL,
+                    true -> {
+                        let idx: u64 = c.symbol_id - (base_len + 1u64);
+                        match idx < imps.length && idx < used.length {
+                            false -> ERR_UNKNOWN_FOREIGN_IMPORT_SYMBOL,
+                            true -> {
+                                let imp: RelocationFreeImportView = imps[idx];
+                                match imp.boundary_id != c.boundary_id || imp.ordinal != c.ordinal {
+                                    true -> ERR_FOREIGN_IMPORT_COORDINATE_MISMATCH,
+                                    _ -> {
+                                        let next_used: u64 = match used[idx] {
+                                            true -> used_count,
+                                            _ -> {
+                                                used[idx] = true;
+                                                match used_count < U64_MAX {
+                                                    true -> used_count + 1u64,
+                                                    _ -> used_count
+                                                }
+                                            }
+                                        };
+                                        match c.field_byte_width != foreign_field_byte_width(c.kind) {
+                                            true -> ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH,
+                                            _ -> {
+                                                let w: u64 = c.field_byte_width as u64;
+                                                match c.field_section_offset <= U64_MAX - w && (c.field_section_offset + w) <= text_len {
+                                                    true -> scan_calls(text_len, base_len, imps, calls, used, i + 1u64, next_used),
+                                                    _ -> ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ ->
+                match used_count != imps.length {
+                    true -> ERR_UNUSED_FOREIGN_IMPORT,
+                    _ -> ERR_OK
+                }
+        }
+    }
+
+    machine done() {
+    }
+}
+
+// Mirrors `validate_relocation_free_object`.
+public machine validate_relocation_free_object(
+    hdr: RelocationFreeObjectHeader,
+    text_section_name: @[u8],
+    symbols: @[RelocationFreeFunctionSymbolView],
+    imports: @[RelocationFreeImportView],
+    foreign_calls: @[RelocationFreeForeignCallView],
+    fixed_activations: @[RelocationFreeFixedActivationView],
+    image_addrs: @[RelocationFreeImageAddressView],
+    name_pool: @[u8],
+    used_scratch: @mutable [bool]
+) -> u8
+    requires imports.length <= used_scratch.length
+    terminates?
+{
+    let policy: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(hdr.arch, hdr.object_format);
+    match hdr.pointer_size != 8u64 || hdr.pointer_alignment != 8u64 {
+        true -> ERR_NON_CANONICAL_TARGET,
+        _ ->
+            match !|tm|::text_section_name_matches_policy(hdr.arch, hdr.object_format, text_section_name) {
+                true -> ERR_WRONG_TEXT_SECTION_NAME,
+                _ ->
+                    match hdr.text_alignment != policy.text_section_alignment {
+                        true -> ERR_WRONG_TEXT_SECTION_ALIGNMENT,
+                        _ ->
+                            match hdr.actual_text_bytes_len != hdr.text_byte_count {
+                                true -> ERR_TEXT_SECTION_LENGTH_MISMATCH,
+                                _ ->
+                                    match symbols.length == 0u64 {
+                                        true -> ERR_EMPTY_SYMBOL_TABLE,
+                                        _ -> {
+                                            let req_err: u8 = check_requirements_and_images(
+                                                hdr,
+                                                imports.length,
+                                                foreign_calls.length,
+                                                fixed_activations.length,
+                                                image_addrs
+                                            );
+                                            match req_err != ERR_OK {
+                                                true -> req_err,
+                                                _ -> {
+                                                    let sym_err: u8 = check_symbols(hdr, symbols, name_pool);
+                                                    match sym_err != ERR_OK {
+                                                        true -> sym_err,
+                                                        _ ->
+                                                            check_imports_and_calls(
+                                                                hdr,
+                                                                symbols.length,
+                                                                imports,
+                                                                foreign_calls,
+                                                                fixed_activations,
+                                                                name_pool,
+                                                                used_scratch
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}

@@ -198,7 +198,40 @@ pub fn canonical_normalized_foreign_import_symbol_name(
     )
 }
 
-fn foreign_field_byte_width(kind: NormalizedForeignCallResolutionKind) -> u8 {
+fn matches_decimal_u64(text: &str, value: u64) -> bool {
+    let mut buf = [0u8; 20];
+    let mut v = value;
+    let mut pos = 20;
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    text.as_bytes() == &buf[pos..]
+}
+
+fn matches_canonical_private_machine_symbol_name(name: &str, machine: MachineId) -> bool {
+    name.strip_prefix("__omega_terminal_machine_")
+        .is_some_and(|rest| matches_decimal_u64(rest, machine.get()))
+}
+
+fn matches_canonical_normalized_foreign_import_symbol_name(
+    name: &str,
+    boundary: BoundaryMachineId,
+    ordinal: u32,
+) -> bool {
+    name.strip_prefix("__omega_terminal_normalized_foreign_import_")
+        .and_then(|rest| rest.split_once('_'))
+        .is_some_and(|(b, o)| {
+            matches_decimal_u64(b, boundary.get()) && matches_decimal_u64(o, u64::from(ordinal))
+        })
+}
+
+#[inline]
+const fn foreign_field_byte_width(kind: NormalizedForeignCallResolutionKind) -> u8 {
     match kind {
         NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => 4,
         NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1 => 4,
@@ -321,7 +354,7 @@ pub fn validate_relocation_free_object(
         if !names.insert(symbol.name.as_str()) {
             return Err(RelocationFreeObjectError::DuplicateSymbolName);
         }
-        if symbol.name != canonical_private_machine_symbol_name(symbol.machine) {
+        if !matches_canonical_private_machine_symbol_name(&symbol.name, symbol.machine) {
             return Err(RelocationFreeObjectError::NonCanonicalSymbolName);
         }
         if symbol.name == "main" || symbol.name == "_main" {
@@ -363,7 +396,6 @@ pub fn validate_relocation_free_object(
         _ => return Err(RelocationFreeObjectError::MultipleSemanticEntries),
     }
 
-    let mut import_symbols = std::collections::BTreeMap::new();
     let mut last_coordinate = None;
     for (index, import) in object.normalized_imports.iter().enumerate() {
         let expected = ObjectLocalSymbolId::at(object.symbols.len(), index)
@@ -378,15 +410,16 @@ pub fn validate_relocation_free_object(
             return Err(RelocationFreeObjectError::NonCanonicalForeignImportOrder);
         }
         last_coordinate = Some(coordinate);
-        if import.name
-            != canonical_normalized_foreign_import_symbol_name(import.boundary, import.ordinal)
-        {
+        if !matches_canonical_normalized_foreign_import_symbol_name(
+            &import.name,
+            import.boundary,
+            import.ordinal,
+        ) {
             return Err(RelocationFreeObjectError::NonCanonicalForeignImportName);
         }
         if !names.insert(import.name.as_str()) {
             return Err(RelocationFreeObjectError::DuplicateSymbolName);
         }
-        import_symbols.insert(import.symbol, coordinate);
     }
     if !object.unresolved_fixed_activation_calls.is_empty() {
         let expected_fixed_kind = match object.target.architecture {
@@ -416,15 +449,29 @@ pub fn validate_relocation_free_object(
             }
         }
     }
-    let mut used_imports = BTreeSet::new();
+    let import_base = u64::try_from(object.symbols.len())
+        .ok()
+        .and_then(|count| count.checked_add(1));
+    let mut used_imports = vec![false; object.normalized_imports.len()];
+    let mut used_count = 0usize;
     for field in &object.unresolved_normalized_foreign_calls {
-        let Some(coordinate) = import_symbols.get(&field.symbol) else {
+        let Some(index) = import_base
+            .and_then(|base| field.symbol.get().checked_sub(base))
+            .and_then(|offset| usize::try_from(offset).ok())
+            .filter(|&index| index < object.normalized_imports.len())
+        else {
             return Err(RelocationFreeObjectError::UnknownForeignImportSymbol);
         };
-        if *coordinate != (field.resolution.boundary.get(), field.resolution.ordinal) {
+        let import = &object.normalized_imports[index];
+        if (import.boundary.get(), import.ordinal)
+            != (field.resolution.boundary.get(), field.resolution.ordinal)
+        {
             return Err(RelocationFreeObjectError::ForeignImportCoordinateMismatch);
         }
-        used_imports.insert(field.symbol);
+        if !used_imports[index] {
+            used_imports[index] = true;
+            used_count += 1;
+        }
         if field.resolution.field_byte_width != foreign_field_byte_width(field.resolution.kind) {
             return Err(RelocationFreeObjectError::ForeignFieldByteWidthMismatch);
         }
@@ -437,7 +484,7 @@ pub fn validate_relocation_free_object(
             return Err(RelocationFreeObjectError::ForeignFieldOutsideTextSection);
         }
     }
-    if used_imports.len() != object.normalized_imports.len() {
+    if used_count != object.normalized_imports.len() {
         return Err(RelocationFreeObjectError::UnusedForeignImport);
     }
     Ok(())

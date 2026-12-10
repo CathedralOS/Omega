@@ -33,7 +33,8 @@ const fn row(
     }
 }
 
-pub fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
+#[inline]
+pub const fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
     match (target.architecture, target.object_format) {
         (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => {
             row("main", ".text", ".data", ".bss", 4)
