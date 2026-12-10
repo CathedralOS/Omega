@@ -61,9 +61,12 @@ pub struct NativeBuildSupply {
 }
 
 impl NativeBuildSupply {
-    pub fn materialization(&self) -> build_model::receipts::NativeBindingMaterialization {
+    fn materialization_with_identity(
+        &self,
+        requirement_identity: String,
+    ) -> build_model::receipts::NativeBindingMaterialization {
         build_model::receipts::NativeBindingMaterialization {
-            requirement_identity: self.selection.requirement_identity.clone(),
+            requirement_identity,
             service_declaration: self.selection.service_declaration,
             target: self.selection.target.canonical_name().to_owned(),
             locator: self.selection.locator.clone(),
@@ -72,6 +75,10 @@ impl NativeBuildSupply {
             source_occurrence_digest: self.selection.source_occurrence_digest,
             evaluation: std::sync::Arc::clone(&self.evaluation),
         }
+    }
+
+    pub fn materialization(&self) -> build_model::receipts::NativeBindingMaterialization {
+        self.materialization_with_identity(self.selection.requirement_identity.clone())
     }
 
     pub fn materialization_for(
@@ -85,9 +92,7 @@ impl NativeBuildSupply {
         else {
             return Ok(None);
         };
-        let mut materialization = self.materialization();
-        materialization.requirement_identity = identity;
-        Ok(Some(materialization))
+        Ok(Some(self.materialization_with_identity(identity)))
     }
 }
 
@@ -191,13 +196,14 @@ impl ProviderOperatorFamilySelection {
         authored_path: String,
         mut coordinates: Vec<ProviderOperatorFamilyCoordinate>,
     ) -> Result<Self, String> {
-        coordinates
-            .sort_by(|left, right| left.requirement_identity.cmp(&right.requirement_identity));
         if coordinates.is_empty() {
             return Err(format!(
                 "boundary-operator family `{authored_path}` contains no applicable coordinates"
             ));
         }
+        coordinates.sort_unstable_by(|left, right| {
+            left.requirement_identity.cmp(&right.requirement_identity)
+        });
         for pair in coordinates.windows(2) {
             if pair[0].requirement_identity == pair[1].requirement_identity {
                 return Err(format!(
@@ -315,4 +321,140 @@ pub fn requirement_owner(
         return Err("native binding needs its complete declaring trait application".into());
     }
     Ok((owner.symbol, symbol))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sym(raw: u32) -> SymbolHandle {
+        SymbolHandle::from_parts(raw, 1)
+    }
+
+    fn pkg(tag: u8) -> PackageKeyIdentity {
+        let mut digest = [0u8; 32];
+        digest[0] = tag;
+        PackageKeyIdentity::from_digest(digest).expect("non-zero package key")
+    }
+
+    #[test]
+    fn provider_application_id_round_trips_and_validates() {
+        let default = ProviderApplicationId::default();
+        assert!(!default.is_valid());
+        assert_eq!(default.arena_index(), 0);
+        assert_eq!(default.generation(), 0);
+
+        let id = ProviderApplicationId::from_parts(7, 3);
+        assert!(id.is_valid());
+        assert_eq!(id.arena_index(), 7);
+        assert_eq!(id.generation(), 3);
+    }
+
+    #[test]
+    fn operator_family_selection_sorts_and_rejects_empty_or_ambiguous() {
+        assert!(
+            ProviderOperatorFamilySelection::new(
+                None,
+                "pkg::Ops".into(),
+                "Ops".into(),
+                Vec::new(),
+            )
+            .is_err()
+        );
+
+        let family = ProviderOperatorFamilySelection::new(
+            Some(pkg(1)),
+            "pkg::Ops".into(),
+            "Ops".into(),
+            vec![
+                ProviderOperatorFamilyCoordinate {
+                    symbol: sym(3),
+                    requirement_identity: "op::c".into(),
+                    static_parameter_count: 1,
+                },
+                ProviderOperatorFamilyCoordinate {
+                    symbol: sym(1),
+                    requirement_identity: "op::a".into(),
+                    static_parameter_count: 2,
+                },
+                ProviderOperatorFamilyCoordinate {
+                    symbol: sym(2),
+                    requirement_identity: "op::b".into(),
+                    static_parameter_count: 0,
+                },
+            ],
+        )
+        .expect("sorted unique coordinates");
+        let ordered: Vec<_> = family
+            .coordinates()
+            .iter()
+            .map(|c| c.requirement_identity.as_str())
+            .collect();
+        assert_eq!(ordered, ["op::a", "op::b", "op::c"]);
+
+        // Duplicate requirement_identity rejected as ambiguous.
+        assert!(
+            ProviderOperatorFamilySelection::new(
+                Some(pkg(1)),
+                "pkg::Ops".into(),
+                "Ops".into(),
+                vec![
+                    ProviderOperatorFamilyCoordinate {
+                        symbol: sym(1),
+                        requirement_identity: "op::b".into(),
+                        static_parameter_count: 0,
+                    },
+                    ProviderOperatorFamilyCoordinate {
+                        symbol: sym(2),
+                        requirement_identity: "op::b".into(),
+                        static_parameter_count: 0,
+                    },
+                ],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn provider_selection_subject_compares_declarations_by_kind() {
+        let id = ProviderSelectionIdentity {
+            symbol: sym(50),
+            application: ProviderApplicationId::from_parts(1, 1),
+            applied: true,
+            application_identity: Some("<u64>".into()),
+            package: Some(pkg(9)),
+            canonical_path: "pkg::Clock".into(),
+            authored_path: "Clock".into(),
+        };
+        let t1 = ProviderSelectionSubject::BoundaryTrait(id.clone());
+        let mut id_diff = id.clone();
+        id_diff.application_identity = Some("<u32>".into());
+        let t2 = ProviderSelectionSubject::BoundaryTrait(id_diff);
+        let req = ProviderSelectionSubject::BoundaryRequirement(id.clone());
+
+        assert!(t1.same_declaration_as(&ProviderSelectionSubject::BoundaryTrait(id)));
+        assert!(!t1.same_declaration_as(&t2));
+        assert!(!t1.same_declaration_as(&req));
+        assert_eq!(t1.package(), Some(pkg(9)));
+        assert_eq!(t1.canonical_path(), "pkg::Clock");
+        assert_eq!(t1.authored_path(), "Clock");
+
+        let mk_fam = |tag| {
+            ProviderSelectionSubject::BoundaryOperatorFamily(
+                ProviderOperatorFamilySelection::new(
+                    Some(pkg(tag)),
+                    "pkg::Clock".into(),
+                    "Clock".into(),
+                    vec![ProviderOperatorFamilyCoordinate {
+                        symbol: sym(1),
+                        requirement_identity: "op::a".into(),
+                        static_parameter_count: 0,
+                    }],
+                )
+                .unwrap(),
+            )
+        };
+        assert!(mk_fam(5).same_declaration_as(&mk_fam(5)));
+        assert!(!mk_fam(5).same_declaration_as(&mk_fam(6)));
+    }
 }

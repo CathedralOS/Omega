@@ -1,0 +1,567 @@
+// Source-owned provider selection inputs retaining exact authored origins.
+// Native planning receives the closed canonical selections instead.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs/provider_choice_inputs.rs` 1:1.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {source_admission}/custody.omg as cu;
+use {source_declarations}/declaration_selection.omg as ds;
+
+const MAX_POOL_LEN: u64 = 1048576u64;
+
+// --- ProviderApplicationId --------------------------------------------------
+
+public data ProviderApplicationId [copy] {
+    index: u32;
+    generation: u32;
+}
+
+public machine provider_application_id_from_parts(
+    index: u32,
+    generation: u32
+) -> ProviderApplicationId
+    reaches none
+{
+    ProviderApplicationId { index: index, generation: generation }
+}
+
+public machine provider_application_id_default(
+) -> ProviderApplicationId
+    reaches none
+{
+    ProviderApplicationId { index: 0u32, generation: 0u32 }
+}
+
+public machine provider_application_id_is_valid(
+    id: ProviderApplicationId
+) -> bool
+    reaches none
+{
+    id.index != 0u32
+}
+
+public machine provider_application_id_eq(
+    a: ProviderApplicationId,
+    b: ProviderApplicationId
+) -> bool
+    reaches none
+{
+    a.index == b.index && a.generation == b.generation
+}
+
+// --- NativeBindingSelection & NativeBuildSupply -----------------------------
+
+public data NativeBindingSelection [copy] {
+    has_application: bool;
+    application: ProviderApplicationId;
+    subject: |sym|::SymbolHandle;
+    requirement: |sym|::SymbolHandle;
+    requirement_identity: |cu|::TextSpan;
+    service_declaration: [u8; 32];
+    target: u8;
+    locator_kind: u8;
+    locator_ref: u64;
+    producer_callable_identity: |cu|::TextSpan;
+    source_occurrence_digest: [u8; 32];
+    supplier_package: |sp|::PackageKeyIdentity;
+    source_span: |st|::SourceSpan;
+}
+
+public data NativeBuildSupply [copy] {
+    selection: NativeBindingSelection;
+    evaluation_id: u64;
+}
+
+public data NativeBindingMaterializationView [copy] {
+    requirement_identity: |cu|::TextSpan;
+    service_declaration: [u8; 32];
+    target: u8;
+    locator_kind: u8;
+    locator_ref: u64;
+    producer_identity: |cu|::TextSpan;
+    supplier_package: |sp|::PackageKeyIdentity;
+    source_occurrence_digest: [u8; 32];
+    evaluation_id: u64;
+}
+
+public machine supply_materialization_with_identity(
+    supply: NativeBuildSupply,
+    requirement_identity: |cu|::TextSpan
+) -> NativeBindingMaterializationView
+    reaches none
+{
+    NativeBindingMaterializationView {
+        requirement_identity: requirement_identity,
+        service_declaration: supply.selection.service_declaration,
+        target: supply.selection.target,
+        locator_kind: supply.selection.locator_kind,
+        locator_ref: supply.selection.locator_ref,
+        producer_identity: supply.selection.producer_callable_identity,
+        supplier_package: supply.selection.supplier_package,
+        source_occurrence_digest: supply.selection.source_occurrence_digest,
+        evaluation_id: supply.evaluation_id
+    }
+}
+
+public machine supply_materialization(
+    supply: NativeBuildSupply
+) -> NativeBindingMaterializationView
+    reaches none
+{
+    supply_materialization_with_identity(supply, supply.selection.requirement_identity)
+}
+
+// --- ProviderSelectionIdentity / OperatorFamily / Subject -------------------
+
+public const SUBJ_BOUNDARY_TRAIT: u8 = 0u8;
+public const SUBJ_BOUNDARY_REQUIREMENT: u8 = 1u8;
+public const SUBJ_BOUNDARY_OPERATOR_FAMILY: u8 = 2u8;
+
+public const OP_FAM_OK: u8 = 0u8;
+public const OP_FAM_ERR_EMPTY: u8 = 1u8;
+public const OP_FAM_ERR_INVALID_ID: u8 = 2u8;
+public const OP_FAM_ERR_AMBIGUOUS_COORDINATE: u8 = 3u8;
+
+public data ProviderSelectionIdentity [copy] {
+    symbol: |sym|::SymbolHandle;
+    application: ProviderApplicationId;
+    applied: bool;
+    has_application_identity: bool;
+    application_identity: |cu|::TextSpan;
+    has_package: bool;
+    package: |sp|::PackageKeyIdentity;
+    canonical_path: |cu|::TextSpan;
+    authored_path: |cu|::TextSpan;
+}
+
+public data ProviderOperatorFamilyCoordinate [copy] {
+    symbol: |sym|::SymbolHandle;
+    requirement_identity: |cu|::TextSpan;
+    static_parameter_count: u64;
+}
+
+public data ProviderOperatorFamilySelection [copy] {
+    has_package: bool;
+    package: |sp|::PackageKeyIdentity;
+    canonical_path: |cu|::TextSpan;
+    authored_path: |cu|::TextSpan;
+    coord_start: u64;
+    coord_len: u64;
+}
+
+public data ProviderSelectionSubject [copy] {
+    kind: u8;
+    identity: ProviderSelectionIdentity;
+    family: ProviderOperatorFamilySelection;
+}
+
+public data ProviderSelection [copy] {
+    has_target: bool;
+    target: u8;
+    subject: ProviderSelectionSubject;
+    provider_type: ProviderSelectionIdentity;
+    record_const_start: u64;
+    record_const_len: u64;
+    composition_mode: u8;
+    origin: |ds|::BuildSelectionOrigin;
+}
+
+public data TargetProviderDefaults [copy] {
+    has_target: bool;
+    target: |cu|::TextSpan;
+    machine_start: u64;
+    machine_len: u64;
+    selection_start: u64;
+    selection_len: u64;
+}
+
+// --- Byte comparison helpers ------------------------------------------------
+
+// Returns 0u8 if a == b, 1u8 if a < b, 2u8 if a > b.
+machine bytes_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> u8
+    reaches none
+    terminates?
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= a.length && idx <= b.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length ->
+                match a.length < b.length {
+                    true -> 1u8,
+                    _ -> 0u8
+                },
+            idx >= b.length -> 2u8,
+            a[idx] < b[idx] -> 1u8,
+            a[idx] > b[idx] -> 2u8,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+machine span_cmp_in_pool(
+    pool: @[u8],
+    a: |cu|::TextSpan,
+    b: |cu|::TextSpan
+) -> u8
+    requires a.start <= MAX_POOL_LEN
+        && a.len <= MAX_POOL_LEN
+        && a.start + a.len <= pool.length
+        && b.start <= MAX_POOL_LEN
+        && b.len <= MAX_POOL_LEN
+        && b.start + b.len <= pool.length
+    reaches none
+    terminates?
+{
+    let a_end: u64 = a.start + a.len;
+    let b_end: u64 = b.start + b.len;
+    bytes_cmp(@pool[a.start..a_end], @pool[b.start..b_end])
+}
+
+machine span_eq_in_pool(
+    pool: @[u8],
+    a: |cu|::TextSpan,
+    b: |cu|::TextSpan
+) -> bool
+    reaches none
+    terminates?
+{
+    match a.len == b.len && a.start <= MAX_POOL_LEN && a.len <= MAX_POOL_LEN && a.start + a.len <= pool.length && b.start <= MAX_POOL_LEN && b.len <= MAX_POOL_LEN
+            && b.start + b.len <= pool.length {
+        true -> span_cmp_in_pool(pool, a, b) == 0u8,
+        _ -> false
+    }
+}
+
+// --- ProviderOperatorFamilySelection::new -----------------------------------
+
+// Validates, sorts in-place by `requirement_identity`, and rejects empty or
+// ambiguous duplicate coordinates (zero heap allocation).
+public machine build_provider_operator_family_coordinates(
+    coords: @mutable [ProviderOperatorFamilyCoordinate],
+    text_pool: @[u8]
+) -> u8
+    reaches none
+    terminates?
+{
+    match coords.length == 0u64 {
+        true -> OP_FAM_ERR_EMPTY,
+        false ->
+            match validate_spans(coords, text_pool, 0u64) {
+                false -> OP_FAM_ERR_INVALID_ID,
+                true -> {
+                    insertion_sort(coords, text_pool, 1u64);
+                    check_unique(coords, text_pool, 1u64)
+                }
+            }
+    }
+
+    machine validate_spans(
+        coords: @[ProviderOperatorFamilyCoordinate],
+        pool: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= coords.length
+        reaches none
+        terminates by coords.length - idx
+    {
+        transition idx < coords.length {
+            true -> {
+                let s: |cu|::TextSpan = coords[idx].requirement_identity;
+                match s.start <= MAX_POOL_LEN && s.len <= MAX_POOL_LEN && s.start + s.len <= pool.length {
+                    true -> validate_spans(coords, pool, idx + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine shift_down(
+        coords: @mutable [ProviderOperatorFamilyCoordinate],
+        pool: @[u8],
+        j: u64
+    )
+        requires j < coords.length
+        reaches none
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev_idx: u64 = j - 1u64;
+                let left: ProviderOperatorFamilyCoordinate = coords[prev_idx];
+                let right: ProviderOperatorFamilyCoordinate = coords[j];
+                let ls: |cu|::TextSpan = left.requirement_identity;
+                let rs: |cu|::TextSpan = right.requirement_identity;
+                match ls.start <= MAX_POOL_LEN && ls.len <= MAX_POOL_LEN && ls.start + ls.len <= pool.length && rs.start <= MAX_POOL_LEN && rs.len <= MAX_POOL_LEN
+                        && rs.start + rs.len <= pool.length {
+                    true ->
+                        match span_cmp_in_pool(pool, ls, rs) == 2u8 {
+                            true -> {
+                                coords[prev_idx] = right;
+                                coords[j] = left;
+                                shift_down(coords, pool, prev_idx)
+                            },
+                            _ -> {
+                            }
+                        },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insertion_sort(
+        coords: @mutable [ProviderOperatorFamilyCoordinate],
+        pool: @[u8],
+        i: u64
+    )
+        requires i <= coords.length
+        reaches none
+        terminates by coords.length - i
+    {
+        transition i < coords.length {
+            true -> {
+                shift_down(coords, pool, i);
+                insertion_sort(coords, pool, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_unique(
+        coords: @[ProviderOperatorFamilyCoordinate],
+        pool: @[u8],
+        i: u64
+    ) -> u8
+        requires i >= 1u64 && i <= coords.length
+        reaches none
+        terminates by coords.length - i
+    {
+        transition i < coords.length {
+            true -> {
+                let prev: |cu|::TextSpan = coords[i - 1u64].requirement_identity;
+                let curr: |cu|::TextSpan = coords[i].requirement_identity;
+                match span_eq_in_pool(pool, prev, curr) {
+                    true -> OP_FAM_ERR_AMBIGUOUS_COORDINATE,
+                    _ -> check_unique(coords, pool, i + 1u64)
+                }
+            },
+            _ -> OP_FAM_OK
+        }
+    }
+}
+
+// --- ProviderSelectionSubject accessors & equivalence -----------------------
+
+public machine subject_has_package(
+    subject: ProviderSelectionSubject
+) -> bool
+    reaches none
+{
+    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+        true -> subject.family.has_package,
+        _ -> subject.identity.has_package
+    }
+}
+
+public machine subject_package(
+    subject: ProviderSelectionSubject
+) -> |sp|::PackageKeyIdentity
+    reaches none
+{
+    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+        true -> subject.family.package,
+        _ -> subject.identity.package
+    }
+}
+
+public machine subject_canonical_path(
+    subject: ProviderSelectionSubject
+) -> |cu|::TextSpan
+    reaches none
+{
+    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+        true -> subject.family.canonical_path,
+        _ -> subject.identity.canonical_path
+    }
+}
+
+public machine subject_authored_path(
+    subject: ProviderSelectionSubject
+) -> |cu|::TextSpan
+    reaches none
+{
+    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+        true -> subject.family.authored_path,
+        _ -> subject.identity.authored_path
+    }
+}
+
+machine opt_span_eq(
+    pool: @[u8],
+    has_a: bool,
+    a: |cu|::TextSpan,
+    has_b: bool,
+    b: |cu|::TextSpan
+) -> bool
+    reaches none
+    terminates?
+{
+    match has_a == has_b {
+        false -> false,
+        true ->
+            match has_a {
+                false -> true,
+                true -> span_eq_in_pool(pool, a, b)
+            }
+    }
+}
+
+machine opt_package_eq(
+    has_a: bool,
+    a: |sp|::PackageKeyIdentity,
+    has_b: bool,
+    b: |sp|::PackageKeyIdentity
+) -> bool
+    reaches none
+    terminates?
+{
+    match has_a == has_b {
+        false -> false,
+        true ->
+            match has_a {
+                false -> true,
+                true -> |sp|::package_key_eq(a, b)
+            }
+    }
+}
+
+public machine subject_same_declaration_as(
+    left: ProviderSelectionSubject,
+    right: ProviderSelectionSubject,
+    text_pool: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    match left.kind == right.kind {
+        false -> false,
+        true ->
+            match left.kind {
+                0u8 ->
+                    left.identity.symbol.raw == right.identity.symbol.raw && opt_span_eq(
+                        text_pool,
+                        left.identity.has_application_identity,
+                        left.identity.application_identity,
+                        right.identity.has_application_identity,
+                        right.identity.application_identity
+                    ),
+                1u8 ->
+                    left.identity.symbol.raw == right.identity.symbol.raw && opt_span_eq(
+                        text_pool,
+                        left.identity.has_application_identity,
+                        left.identity.application_identity,
+                        right.identity.has_application_identity,
+                        right.identity.application_identity
+                    ),
+                2u8 ->
+                    opt_package_eq(left.family.has_package, left.family.package, right.family.has_package, right.family.package) && span_eq_in_pool(
+                        text_pool,
+                        left.family.canonical_path,
+                        right.family.canonical_path
+                    ),
+                _ -> false
+            }
+    }
+}
+
+// --- Canonical requirement & owner validation -------------------------------
+
+public const REQ_OK: u8 = 0u8;
+public const REQ_ERR_LOST_BOUNDARY_DECL: u8 = 1u8;
+public const REQ_ERR_NO_DECLARING_REQ: u8 = 2u8;
+public const REQ_ERR_INCOMPLETE_TRAIT_APP: u8 = 3u8;
+public const REQ_ERR_CHANGES_BOUNDARY_TRAIT: u8 = 4u8;
+public const REQ_ERR_OTHER_CLOSED_REQ: u8 = 5u8;
+public const REQ_ERR_LOST_COMPLETE_APP: u8 = 6u8;
+
+public data RequirementOwnerFacts [copy] {
+    found: bool;
+    owner_symbol: |sym|::SymbolHandle;
+    owner_is_boundary: bool;
+    signature_symbol: |sym|::SymbolHandle;
+    has_closed_template: bool;
+    closed_template: |sym|::SymbolHandle;
+    declaration_in_owner_sigs: bool;
+    owner_type_param_count: u64;
+    owner_lifetime_param_count: u64;
+    has_closed_app: bool;
+    closed_app_declaring_trait: |sym|::SymbolHandle;
+    closed_app_signature_symbol: |sym|::SymbolHandle;
+}
+
+public machine validate_requirement_owner(
+    symbol: |sym|::SymbolHandle,
+    facts: RequirementOwnerFacts
+) -> u8
+    reaches none
+{
+    match facts.found && facts.owner_is_boundary && facts.signature_symbol.raw == symbol.raw {
+        false -> REQ_ERR_LOST_BOUNDARY_DECL,
+        true ->
+            match facts.declaration_in_owner_sigs {
+                false -> REQ_ERR_NO_DECLARING_REQ,
+                true ->
+                    match facts.owner_type_param_count == 0u64 && facts.owner_lifetime_param_count == 0u64 {
+                        false -> REQ_ERR_INCOMPLETE_TRAIT_APP,
+                        true -> REQ_OK
+                    }
+            }
+    }
+}
+
+public machine validate_canonical_requirement(
+    selection: NativeBindingSelection,
+    facts: RequirementOwnerFacts
+) -> u8
+    reaches none
+{
+    let owner_status: u8 = validate_requirement_owner(selection.requirement, facts);
+    match owner_status != REQ_OK {
+        true -> owner_status,
+        false ->
+            match facts.owner_symbol.raw != selection.subject.raw {
+                true -> REQ_ERR_CHANGES_BOUNDARY_TRAIT,
+                false ->
+                    match selection.has_application {
+                        true ->
+                            match facts.has_closed_app && facts.closed_app_declaring_trait.raw == facts.owner_symbol.raw && facts.closed_app_signature_symbol.raw == selection.requirement.raw {
+                                true -> REQ_OK,
+                                _ -> REQ_ERR_OTHER_CLOSED_REQ
+                            },
+                        false ->
+                            match facts.has_closed_template {
+                                true -> REQ_ERR_LOST_COMPLETE_APP,
+                                false -> REQ_OK
+                            }
+                    }
+            }
+    }
+}
