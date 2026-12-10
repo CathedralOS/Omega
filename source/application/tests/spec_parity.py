@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path, PurePath, PureWindowsPath
@@ -1212,7 +1213,7 @@ def evaluate_sample(
                 if o_rej_err is None:
                     omega_res.update(status="reject_exact", stage=stage, err_code=code, detail=msg)
                 else:
-                    omega_res.update(status="reject_semantic", stage=stage, err_code=code, detail=msg)
+                    omega_res.update(status="reject_semantic", stage=stage, err_code=code, detail=msg, oracle_mismatch=o_rej_err)
 
         o_ok = omega_res["status"] in {"reject_exact", "reject_semantic"}
         if r_ok and o_ok:
@@ -1597,7 +1598,11 @@ def evaluate_native_rejection(
                     elif all(f in omega_reasons for f in fragments):
                         omega_res.update(status="native_reject_exact", stage=st, err_code=cd, detail=msg)
                     else:
-                        omega_res.update(status="native_reject_semantic", stage=st, err_code=cd, detail=msg)
+                        missing = next(f for f in fragments if f not in omega_reasons)
+                        omega_res.update(
+                            status="native_reject_semantic", stage=st, err_code=cd, detail=msg,
+                            oracle_mismatch=f"missing native rejection fragment {missing!r}",
+                        )
     return finalize_positive_verdict(base_res, rust_only=rust_only)
 
 
@@ -1974,6 +1979,14 @@ def finalize_positive_verdict(base_res: dict, rust_only: bool = False) -> dict:
     return base_res
 
 
+def compiler_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def get_git_commit(repo: Path) -> str:
     res = subprocess.run(
         ["git", "rev-parse", "--short=12", "HEAD"],
@@ -2030,7 +2043,7 @@ def build_report(
     inv_breakdown = Counter()
     rust_inv_breakdown = Counter()
     by_category: dict[str, dict[str, int]] = defaultdict(
-        lambda: {"total": 0, "executed": 0, "rust_pass": 0, "parity_agree": 0, "omega_fail": 0, "rust_fail": 0}
+        lambda: {"total": 0, "executed": 0, "rust_pass": 0, "parity_agree": 0, "oracle_agree": 0, "omega_fail": 0, "rust_fail": 0}
     )
     plumbing_counts = Counter()
 
@@ -2044,6 +2057,9 @@ def build_report(
             cat["executed"] += 1
         if r["rust"]["status"] in {"pass", "checked", "no-oracle", "rejected", "native-rejected"}:
             cat["rust_pass"] += 1
+        if (r["parity_status"] in {"agree", "reject_exact"}
+                and "no-oracle" not in (r["rust"]["status"], r["omega"]["status"])):
+            cat["oracle_agree"] += 1
         if r["parity_status"] in {"agree", "reject_exact", "reject_semantic"}:
             cat["parity_agree"] += 1
         elif r["parity_status"] == "omega_fail":
@@ -2131,6 +2147,7 @@ def build_report(
             "rust_pass": rust_pass,
             "omega_pass": omega_pass,
             "parity_agree": parity_agree,
+            "oracle_agree": sum(cat["oracle_agree"] for cat in by_category.values()),
             "rust_only_pass": rust_only_pass,
             "omega_only_fail": omega_only_fail,
             "rust_only_fail": rust_only_fail,
@@ -2172,6 +2189,7 @@ def render_markdown(report: dict, top_k: int) -> str:
         lines.extend(
             [
                 f"- Omega pass/reject OK: **{s['omega_pass']}** / {s['executed']}",
+                f"- Both compilers matched the sample oracle: **{s['oracle_agree']}** / {s['executed']}",
                 f"- Parity agree (incl. semantic rejections): **{s['parity_agree']}** / {s['executed']}",
                 f"- Failures: `omega_only_fail={s['omega_only_fail']}`, `rust_only_fail={s['rust_only_fail']}`, `both_fail={s['both_fail']}`",
             ]
@@ -2181,13 +2199,13 @@ def render_markdown(report: dict, top_k: int) -> str:
             "",
             "## Category Breakdown",
             "",
-            "| Category | Total | Executed | Rust Pass | Parity Agree | Omega Fail | Rust Fail |",
-            "|---|---:|---:|---:|---:|---:|---:|",
+            "| Category | Total | Executed | Rust Pass | Parity Agree | Oracle Agree | Omega Fail | Rust Fail |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
     for cat, stats in s["by_category"].items():
         lines.append(
-            f"| `{cat}` | {stats['total']} | {stats['executed']} | {stats['rust_pass']} | {stats['parity_agree']} | {stats['omega_fail']} | {stats['rust_fail']} |"
+            f"| `{cat}` | {stats['total']} | {stats['executed']} | {stats['rust_pass']} | {stats['parity_agree']} | {stats['oracle_agree']} | {stats['omega_fail']} | {stats['rust_fail']} |"
         )
 
     inv = s["rust_intended_invalid_breakdown"] if rust_only else s["intended_invalid_breakdown"]
@@ -2417,6 +2435,8 @@ def main() -> int:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
 
+        rust_hash = compiler_sha256(rust_cli)
+        omega_hash = compiler_sha256(omega_cli) if omega_cli is not None else None
         t0 = time.monotonic()
         results_by_idx: list[dict | None] = [None] * len(projects)
         workers = max(1, args.jobs)
@@ -2465,6 +2485,8 @@ def main() -> int:
             rust_only=args.rust_only,
         )
 
+        report["rust_cli_sha256"] = rust_hash
+        report["omega_cli_sha256"] = omega_hash
         if args.json_out:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -2477,7 +2499,7 @@ def main() -> int:
             f"spec_parity ({report['repo_commit']}, {args.target}, mode={args.mode}, rust_only={args.rust_only}, {elapsed:.1f}s): "
             f"discovered={s['total_discovered']} executed={s['executed']} "
             f"rust_ok={s['rust_pass']} omega_ok={s['omega_pass']} "
-            f"agree={s['parity_agree']} omega_fail={s['omega_only_fail']} "
+            f"agree={s['parity_agree']} oracle_agree={s['oracle_agree']} omega_fail={s['omega_only_fail']} "
             f"rust_fail={s['rust_only_fail']} both_fail={s['both_fail']}"
         )
         inv = s["rust_intended_invalid_breakdown"] if args.rust_only else s["intended_invalid_breakdown"]
