@@ -1,0 +1,393 @@
+// Stage 03 atomic cell call selection, memory-ordering lattice validation,
+// and in-place authored-selection publication over flat zero-allocation tables.
+// MemoryOrdering codes:
+// 0 = NoOrdering, 1 = Receive, 2 = Publish, 3 = ReceivePublish, 4 = GlobalOrder, 255 = Invalid
+//
+// AtomicCellMember (Operation) codes:
+// 0 = None, 1 = Load, 2 = Store, 3 = FetchAdd, 4 = FetchSub, 5 = FetchXor,
+// 6 = FetchOr, 7 = FetchAnd, 8 = Swap, 9 = CompareExchange, 10 = CompareExchangeOnce
+//
+// AtomicOrderingPlan kind codes:
+// 0 = None, 1 = Load, 2 = Store, 3 = ReadModifyWrite, 4 = Swap,
+// 5 = CompareExchange, 6 = CompareExchangeOnce
+//
+// Selection status codes:
+// 0 = NotAtomic, 1 = Selected, 2 = OperationInvalid, 3 = OrderingInvalid
+
+public data AtomicCallInput [copy] {
+    operation: u8;
+    receiver_handle: u32;
+    receiver_is_atomic: bool;
+    has_machine_arguments: bool;
+    has_evidence_arguments: bool;
+    has_operational_ack: bool;
+    discards_result: bool;
+    arg_start: u32;
+    arg_count: u32;
+    call_span: u32;
+}
+
+public data AtomicArgRow [copy] {
+    expr_handle: u32;
+    ordering_code: u8;
+}
+
+public data AtomicSelectionResult [copy] {
+    status: u8;
+    operation: u8;
+    plan_kind: u8;
+    receiver_handle: u32;
+    operand_0: u32;
+    operand_1: u32;
+    operand_count: u8;
+    success_ordering: u8;
+    failure_ordering: u8;
+    call_span: u32;
+}
+
+// Authored declaration selection row for in-place atomic call publication.
+// kind: 0 = Other, 1 = Call
+// target_kind: 0 = Other, 1 = LateBoundCheckedCall, 2 = IntrinsicAtomic
+public data AtomicSelectionRow [copy] {
+    kind: u8;
+    span: u32;
+    target_kind: u8;
+    intrinsic_op: u8;
+    attached_event: u32;
+}
+
+public data AtomicPublishOutcome [copy] {
+    status: u8;
+    finalized_count: u32;
+    attached_count: u32;
+}
+
+public machine ordering_valid_for_load(
+    order: u8
+) -> bool {
+    match order {
+        0u8 -> true,
+        1u8 -> true,
+        4u8 -> true,
+        _ -> false
+    }
+}
+
+public machine ordering_valid_for_store(
+    order: u8
+) -> bool {
+    match order {
+        0u8 -> true,
+        2u8 -> true,
+        4u8 -> true,
+        _ -> false
+    }
+}
+
+public machine ordering_valid_compare_exchange_failure(
+    success: u8,
+    failure: u8
+) -> bool {
+    match success {
+        0u8 -> failure == 0u8,
+        1u8 -> failure == 0u8 || failure == 1u8,
+        2u8 -> failure == 0u8,
+        3u8 -> failure == 0u8 || failure == 1u8,
+        4u8 -> failure == 0u8 || failure == 1u8 || failure == 4u8,
+        _ -> false
+    }
+}
+
+machine is_known_ordering(
+    order: u8
+) -> bool {
+    order <= 4u8
+}
+
+machine empty_selection(
+    status: u8
+) -> AtomicSelectionResult {
+    AtomicSelectionResult {
+        status: status,
+        operation: 0u8,
+        plan_kind: 0u8,
+        receiver_handle: 0u32,
+        operand_0: 0u32,
+        operand_1: 0u32,
+        operand_count: 0u8,
+        success_ordering: 255u8,
+        failure_ordering: 255u8,
+        call_span: 0u32
+    }
+}
+
+machine select_args_and_ordering(
+    input: AtomicCallInput,
+    args: @[AtomicArgRow]
+) -> AtomicSelectionResult {
+    let start: u64 = input.arg_start as u64;
+    let count: u64 = input.arg_count as u64;
+    let end: u64 = start + count;
+    match end <= args.length {
+        false -> empty_selection(2u8),
+        true -> {
+            let call_args: @[AtomicArgRow] = @args[start..end];
+            match input.operation {
+                1u8 ->
+                    match call_args.length == 1u64 {
+                        false -> empty_selection(2u8),
+                        true -> {
+                            let ord: u8 = call_args[0u64].ordering_code;
+                            match is_known_ordering(ord) && ordering_valid_for_load(ord) {
+                                false -> empty_selection(3u8),
+                                true ->
+                                    AtomicSelectionResult {
+                                        status: 1u8,
+                                        operation: 1u8,
+                                        plan_kind: 1u8,
+                                        receiver_handle: input.receiver_handle,
+                                        operand_0: 0u32,
+                                        operand_1: 0u32,
+                                        operand_count: 0u8,
+                                        success_ordering: ord,
+                                        failure_ordering: 255u8,
+                                        call_span: input.call_span
+                                    }
+                            }
+                        }
+                    },
+                2u8 ->
+                    match call_args.length == 2u64 {
+                        false -> empty_selection(2u8),
+                        true -> {
+                            let val_expr: u32 = call_args[0u64].expr_handle;
+                            let ord: u8 = call_args[1u64].ordering_code;
+                            match is_known_ordering(ord) && ordering_valid_for_store(ord) {
+                                false -> empty_selection(3u8),
+                                true ->
+                                    AtomicSelectionResult {
+                                        status: 1u8,
+                                        operation: 2u8,
+                                        plan_kind: 2u8,
+                                        receiver_handle: input.receiver_handle,
+                                        operand_0: val_expr,
+                                        operand_1: 0u32,
+                                        operand_count: 1u8,
+                                        success_ordering: ord,
+                                        failure_ordering: 255u8,
+                                        call_span: input.call_span
+                                    }
+                            }
+                        }
+                    },
+                3u8 -> select_rmw_or_swap(input, call_args, 3u8),
+                4u8 -> select_rmw_or_swap(input, call_args, 3u8),
+                5u8 -> select_rmw_or_swap(input, call_args, 3u8),
+                6u8 -> select_rmw_or_swap(input, call_args, 3u8),
+                7u8 -> select_rmw_or_swap(input, call_args, 3u8),
+                8u8 -> select_rmw_or_swap(input, call_args, 4u8),
+                9u8 -> select_compare_exchange(input, call_args, 5u8),
+                10u8 -> select_compare_exchange(input, call_args, 6u8),
+                _ -> empty_selection(0u8)
+            }
+        }
+    }
+}
+
+machine select_rmw_or_swap(
+    input: AtomicCallInput,
+    call_args: @[AtomicArgRow],
+    plan_kind: u8
+) -> AtomicSelectionResult {
+    match call_args.length == 2u64 {
+        false -> empty_selection(2u8),
+        true -> {
+            let val_expr: u32 = call_args[0u64].expr_handle;
+            let ord: u8 = call_args[1u64].ordering_code;
+            match is_known_ordering(ord) {
+                false -> empty_selection(3u8),
+                true ->
+                    AtomicSelectionResult {
+                        status: 1u8,
+                        operation: input.operation,
+                        plan_kind: plan_kind,
+                        receiver_handle: input.receiver_handle,
+                        operand_0: val_expr,
+                        operand_1: 0u32,
+                        operand_count: 1u8,
+                        success_ordering: ord,
+                        failure_ordering: 255u8,
+                        call_span: input.call_span
+                    }
+            }
+        }
+    }
+}
+
+machine select_compare_exchange(
+    input: AtomicCallInput,
+    call_args: @[AtomicArgRow],
+    plan_kind: u8
+) -> AtomicSelectionResult {
+    match call_args.length == 4u64 {
+        false -> empty_selection(2u8),
+        true -> {
+            let expected: u32 = call_args[0u64].expr_handle;
+            let replacement: u32 = call_args[1u64].expr_handle;
+            let success: u8 = call_args[2u64].ordering_code;
+            let failure: u8 = call_args[3u64].ordering_code;
+            match is_known_ordering(success) && is_known_ordering(failure) && ordering_valid_compare_exchange_failure(success, failure) {
+                false -> empty_selection(3u8),
+                true ->
+                    AtomicSelectionResult {
+                        status: 1u8,
+                        operation: input.operation,
+                        plan_kind: plan_kind,
+                        receiver_handle: input.receiver_handle,
+                        operand_0: expected,
+                        operand_1: replacement,
+                        operand_count: 2u8,
+                        success_ordering: success,
+                        failure_ordering: failure,
+                        call_span: input.call_span
+                    }
+            }
+        }
+    }
+}
+
+public machine select_parsed_atomic_call(
+    input: AtomicCallInput,
+    args: @[AtomicArgRow]
+) -> AtomicSelectionResult {
+    match input.operation >= 1u8 && input.operation <= 10u8 && input.receiver_is_atomic {
+        false -> empty_selection(0u8),
+        true ->
+            match input.has_machine_arguments || input.has_evidence_arguments || input.has_operational_ack {
+                true -> empty_selection(2u8),
+                false -> select_args_and_ordering(input, args)
+            }
+    }
+}
+
+public machine select_update_initializer(
+    input: AtomicCallInput,
+    args: @[AtomicArgRow]
+) -> AtomicSelectionResult {
+    match input.operation >= 3u8 && input.operation <= 8u8 {
+        false -> empty_selection(0u8),
+        true -> select_parsed_atomic_call(input, args)
+    }
+}
+
+public machine select_atomic_store_statement(
+    input: AtomicCallInput,
+    args: @[AtomicArgRow]
+) -> AtomicSelectionResult {
+    match input.operation == 2u8 && input.receiver_is_atomic {
+        false -> empty_selection(0u8),
+        true ->
+            match input.discards_result || input.has_machine_arguments || input.has_evidence_arguments || input.has_operational_ack {
+                true -> empty_selection(2u8),
+                false -> select_args_and_ordering(input, args)
+            }
+    }
+}
+
+public machine publish_atomic_call_selection(
+    operation: u8,
+    call_span: u32,
+    event_handle: u32,
+    occurrences: @[u32],
+    selections: @mutable [AtomicSelectionRow]
+) -> AtomicPublishOutcome
+    terminates?
+{
+    walk(operation, call_span, event_handle, occurrences, selections, 0u64, 0u32, 0u32)
+
+    machine walk(
+        operation: u8,
+        call_span: u32,
+        event_handle: u32,
+        occurrences: @[u32],
+        selections: @mutable [AtomicSelectionRow],
+        pos: u64,
+        finalized: u32,
+        attached: u32
+    ) -> AtomicPublishOutcome
+        requires pos <= occurrences.length
+        terminates?
+    {
+        transition pos < occurrences.length {
+            true -> {
+                let occ: u64 = occurrences[pos] as u64;
+                match occ < selections.length {
+                    false -> AtomicPublishOutcome {
+                            status: 1u8,
+                            finalized_count: finalized,
+                            attached_count: attached
+                        },
+                    true -> {
+                        let row: AtomicSelectionRow = selections[occ];
+                        match row.kind == 1u8 && row.span == call_span {
+                            false -> walk(operation, call_span, event_handle, occurrences, selections, pos + 1u64, finalized, attached),
+                            true ->
+                                match row.target_kind {
+                                    2u8 ->
+                                        match row.intrinsic_op == operation {
+                                            true -> {
+                                                selections[occ] = AtomicSelectionRow {
+                                                    kind: row.kind,
+                                                    span: row.span,
+                                                    target_kind: row.target_kind,
+                                                    intrinsic_op: row.intrinsic_op,
+                                                    attached_event: event_handle
+                                                };
+                                                let next_att: u32 = match attached < 4294967295u32 {
+                                                    true -> attached + 1u32,
+                                                    false -> attached
+                                                };
+                                                walk(operation, call_span, event_handle, occurrences, selections, pos + 1u64, finalized, next_att)
+                                            },
+                                            false -> AtomicPublishOutcome {
+                                                    status: 2u8,
+                                                    finalized_count: finalized,
+                                                    attached_count: attached
+                                                }
+                                        },
+                                    1u8 -> {
+                                        selections[occ] = AtomicSelectionRow {
+                                            kind: row.kind,
+                                            span: row.span,
+                                            target_kind: 2u8,
+                                            intrinsic_op: operation,
+                                            attached_event: event_handle
+                                        };
+                                        let next_fin: u32 = match finalized < 4294967295u32 {
+                                            true -> finalized + 1u32,
+                                            false -> finalized
+                                        };
+                                        let next_att: u32 = match attached < 4294967295u32 {
+                                            true -> attached + 1u32,
+                                            false -> attached
+                                        };
+                                        walk(operation, call_span, event_handle, occurrences, selections, pos + 1u64, next_fin, next_att)
+                                    },
+                                    _ -> AtomicPublishOutcome {
+                                            status: 2u8,
+                                            finalized_count: finalized,
+                                            attached_count: attached
+                                        }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> AtomicPublishOutcome {
+                    status: 0u8,
+                    finalized_count: finalized,
+                    attached_count: attached
+                }
+        }
+    }
+}

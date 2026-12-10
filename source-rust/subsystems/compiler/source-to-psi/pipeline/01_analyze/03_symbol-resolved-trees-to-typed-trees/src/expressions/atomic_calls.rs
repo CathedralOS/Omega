@@ -73,6 +73,15 @@ pub(crate) fn select_expression<'a>(
     let Some(operation) = Operation::from_name(call.target.as_str()) else {
         return Ok(None);
     };
+    select_parsed_expression(program, expressions, call, operation)
+}
+
+fn select_parsed_expression<'a>(
+    program: &resolved::SymbolResolvedTrees,
+    expressions: &'a ExpressionTable,
+    call: &TableCallExpression,
+    operation: Operation,
+) -> Result<Option<AtomicCall<'a>>, Diagnostic> {
     let Some(receiver) = receiver(program, expressions, call.callee) else {
         return Ok(None);
     };
@@ -248,12 +257,12 @@ impl AtomicCall<'_> {
         &self,
         table: &mut TypedExpressions,
         receiver: TypedHandle,
-        operands: Vec<TypedHandle>,
+        operands: &[TypedHandle],
     ) -> Result<TypedHandle, Diagnostic> {
         let (exchange_operands, result_custody) = match self.operation {
             Operation::Load => (None, AtomicExpressionResultCustody::Scalar),
             Operation::Exchange(identity) => {
-                let [expected, replacement] = operands.as_slice() else {
+                let [expected, replacement] = operands else {
                     return Err(
                         Diagnostic::error("an atomic exchange requires two operands")
                             .with_source_span(self.span)
@@ -340,17 +349,17 @@ pub(crate) fn update_initializer(
         return Ok(None);
     };
     let Some(
-        Operation::Swap
+        operation @ (Operation::Swap
         | Operation::FetchAdd
         | Operation::FetchSub
         | Operation::FetchXor
         | Operation::FetchOr
-        | Operation::FetchAnd,
+        | Operation::FetchAnd),
     ) = Operation::from_name(call.target.as_str())
     else {
         return Ok(None);
     };
-    select_expression(program, expressions, call)
+    select_parsed_expression(program, expressions, call, operation)
 }
 
 pub(crate) fn store(

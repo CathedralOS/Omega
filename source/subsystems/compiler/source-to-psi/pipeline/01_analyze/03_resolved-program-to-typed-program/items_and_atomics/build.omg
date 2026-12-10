@@ -1,0 +1,8 @@
+use items_and_atomics_test.omg as itest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_items_and_atomics" };
+    _ = builder.tests.group::<|itest|::Stage03ItemsAndAtomicsTests::run>();
+}
