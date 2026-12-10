@@ -122,10 +122,22 @@ public data BuildConfig {
     nat_target: [u8; 32];
     nat_owner_m: [u8; 32];
     nat_sym_kind: [u8; 32];
+    nat_elf: [ElfLiteralImport; 32];
     owner_pkg_id: u16;
     err_code: u8;
     err_pos: u64;
     ok: bool;
+}
+
+public data ElfLiteralImport [copy] {
+    complete: bool;
+    duplicate_field: bool;
+    object_start: u64;
+    object_len: u64;
+    symbol_start: u64;
+    symbol_len: u64;
+    version_start: u64;
+    version_len: u64;
 }
 
 public const NAT_SYM_NONE: u8 = 0;

@@ -1,12 +1,14 @@
 // Focused positive and negative unit tests for LayoutStorage aggregate carrier
 // sizing, sret planning, and x86_64/ARM64 emission in `psi-to-native`.
 
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/regalloc_plan.omg as ra;
 use representations/output_buffer.omg as obuf;
+use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -247,4 +249,28 @@ machine g3_console_write_byte_x64_emit(
     let ok_sysv: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
     let ok_win: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.ok && out.len > 0 && out.has_dll_import != 0;
     require_true(i1 == 1 && i2 == 2 && i3 == 3 && bid == 1 && ok_sysv && ok_win);
+}
+
+machine versioned_elf_tail_call(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |obuf|::reset_output(out);
+    mutable imports: |elf64|::ElfImportBindings;
+    |elf64|::elf_link_spec_init(false, false, @mutable imports.spec);
+    let bound: bool = |elf64|::bind_versioned_import(@mutable imports, 2, "libc.so.6", "strlen", "GLIBC_2.2.5");
+    let wrong_version: bool = |elf64|::bind_versioned_import(@mutable imports, 3, "libc.so.6", "write", "GLIBC_2.17");
+    let wrote_branch: bool = |xops|::push_u8(out, 233) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, 1, 2);
+    let collected: bool = wrote_branch && |elf64|::collect_elf_import_patches(out, @mutable imports, 0) && |xops|::patch_call_fixups(out);
+    mutable bytes: [u8; 16384];
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384, 0);
+    let layout: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@imports.spec, @out.bytes[..], out.len, 0, @mutable view, @mutable bytes[..]);
+    require_true(bound && !wrong_version && collected && !|elf64|::static_code_has_no_external_relocs(out) && layout.ok && layout.user_code_off < 16384
+        && bytes[layout.user_code_off] == 233);
 }

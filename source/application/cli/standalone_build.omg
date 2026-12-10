@@ -721,10 +721,11 @@ machine parse_build_call_with_scan(
     {
         let ttok: |lex|::Token = ts.tokens[ti];
         let tgt: u8 = |sa_cor|::parse_target_name(src, ttok.start, ttok.len);
-        let sym: u8 = scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0);
+        mutable elf: |sa_cor|::ElfLiteralImport;
+        let sym: u8 = scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0, @mutable elf);
         transition tgt == |sa_cor|::TGT_NONE {
             true -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
-            _ -> ok_nat(cfg, st, r_slot, op_s, op_l, tgt, sym, ti + 1)
+            _ -> ok_nat(cfg, st, r_slot, op_s, op_l, tgt, sym, elf, ti + 1)
         }
     }
     machine scan_nat_sym(
@@ -734,13 +735,18 @@ machine parse_build_call_with_scan(
         k: u64,
         depth: u64,
         selected: u8,
-        locator_parts: u8
+        locator_parts: u8,
+        elf: @mutable |sa_cor|::ElfLiteralImport
     ) -> u8
         terminates?
     {
         transition k < 4093 && k + 2 <= ts.count {
-            true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts),
-            _ -> |sa_cor|::NAT_SYM_NONE
+            true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts, elf),
+            _ ->
+                match selected != |sa_cor|::NAT_SYM_LLDIV {
+                    true -> selected,
+                    _ -> |sa_cor|::NAT_SYM_NONE
+                }
         }
         machine step_ns(
             src: @[u8],
@@ -749,7 +755,8 @@ machine parse_build_call_with_scan(
             k: u64,
             depth: u64,
             selected: u8,
-            locator_parts: u8
+            locator_parts: u8,
+            elf: @mutable |sa_cor|::ElfLiteralImport
         ) -> u8
             requires k < 4093
             terminates?
@@ -794,8 +801,20 @@ machine parse_build_call_with_scan(
             };
             let locator: u8 = match {
                 depth == 0 && |sa_cor|::span_eq(src, token.start, token.len, "DllImport") -> 8,
+                depth == 1 && |sa_cor|::span_eq(src, token.start, token.len, "import") && ts.tokens[k + 1].kind == |lex|::TOK_COLON -> 32,
                 depth == 1 && ((linux && |sa_cor|::span_eq(src, token.start, token.len, "ElfVersioned")) || (macos && |sa_cor|::span_eq(src, token.start, token.len, "MachODylibSymbol")) || (windows && |sa_cor|::span_eq(src, token.start, token.len, "PeByName"))) ->
                     16,
+                _ -> 0
+            };
+            let declared_import_types: u8 = match k >= 2 && ts.tokens[k - 1].kind == |lex|::TOK_COLON2 {
+                true -> {
+                    let ty: |lex|::Token = ts.tokens[k - 2];
+                    match {
+                        locator == 8 && |sa_cor|::span_eq(src, ty.start, ty.len, "ForeignBinding") -> 64,
+                        locator == 16 && |sa_cor|::span_eq(src, ty.start, ty.len, "DllImport") -> 128,
+                        _ -> 0
+                    }
+                },
                 _ -> 0
             };
             let expected: u8 = match linux {
@@ -807,14 +826,20 @@ machine parse_build_call_with_scan(
                 is_close && depth > 0 -> depth - 1,
                 _ -> depth
             };
+            match tgt == |sa_cor|::TGT_LINUX_X86_64 && (locator_parts & 248) == 248 && locator_field && value.len > 2 {
+                true -> record_elf_field(src, token, value, elf),
+                _ -> {
+                }
+            };
             transition {
-                depth == 0 && (token.kind == |lex|::TOK_RPAREN || token.kind == |lex|::TOK_SEMI) ->
-                    match selected == |sa_cor|::NAT_SYM_LLDIV && locator_parts == expected {
+                depth == 0 && (token.kind == |lex|::TOK_RPAREN || token.kind == |lex|::TOK_SEMI) -> {
+                    elf.complete = (locator_parts & 248) == 248 && elf.object_len > 0 && elf.symbol_len > 0 && elf.version_len > 0;
+                    match selected != |sa_cor|::NAT_SYM_LLDIV || (locator_parts & 31) == expected {
                         true -> selected,
                         _ -> |sa_cor|::NAT_SYM_NONE
-                    },
-                is_symbol && symbol != |sa_cor|::NAT_SYM_LLDIV -> symbol,
-                _ -> scan_nat_sym(src, ts, tgt, k + 1, next_depth, symbol, locator_parts | field | locator)
+                    }
+                },
+                _ -> scan_nat_sym(src, ts, tgt, k + 1, next_depth, symbol, locator_parts | field | locator | declared_import_types, elf)
             }
         }
         machine classify_nat_sym(
@@ -865,6 +890,7 @@ machine parse_build_call_with_scan(
         op_l: u64,
         tgt: u8,
         sym: u8,
+        elf: |sa_cor|::ElfLiteralImport,
         next_i: u64
     ) -> u64
         terminates?
@@ -880,7 +906,7 @@ machine parse_build_call_with_scan(
         };
         let cn: u64 = cfg.nat_bind_count;
         match r_slot.ok && op_l > 0 && cn < 32 {
-            true -> write_nat_cfg(cfg, cn, r_slot, op_s, op_l, tgt, sym, st.cur_m),
+            true -> write_nat_cfg(cfg, cn, r_slot, op_s, op_l, tgt, sym, elf, st.cur_m),
             _ -> {
             }
         };
@@ -894,6 +920,7 @@ machine parse_build_call_with_scan(
         op_l: u64,
         tgt: u8,
         sym: u8,
+        elf: |sa_cor|::ElfLiteralImport,
         owner_m: u8
     )
         requires idx < 32
@@ -908,7 +935,45 @@ machine parse_build_call_with_scan(
         cfg.nat_target[idx] = tgt;
         cfg.nat_owner_m[idx] = owner_m;
         cfg.nat_sym_kind[idx] = sym;
+        cfg.nat_elf[idx] = elf;
         cfg.nat_bind_count = idx + 1;
+    }
+    machine record_elf_field(
+        src: @[u8],
+        token: |lex|::Token,
+        value: |lex|::Token,
+        elf: @mutable |sa_cor|::ElfLiteralImport
+    )
+        requires value.len > 2
+        terminates?
+    {
+        transition value.start < src.length && value.len <= src.length - value.start {
+            true -> {
+                let start: u64 = value.start + 1;
+                let len: u64 = value.len - 2;
+                match {
+                    |sa_cor|::span_eq(src, token.start, token.len, "object") -> {
+                        elf.duplicate_field = elf.duplicate_field || elf.object_len > 0;
+                        elf.object_start = start;
+                        elf.object_len = len;
+                    },
+                    |sa_cor|::span_eq(src, token.start, token.len, "symbol") -> {
+                        elf.duplicate_field = elf.duplicate_field || elf.symbol_len > 0;
+                        elf.symbol_start = start;
+                        elf.symbol_len = len;
+                    },
+                    |sa_cor|::span_eq(src, token.start, token.len, "version") -> {
+                        elf.duplicate_field = elf.duplicate_field || elf.version_len > 0;
+                        elf.version_start = start;
+                        elf.version_len = len;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        }
     }
     machine find_lparen(
         ts: @|lex|::TokenStream,
