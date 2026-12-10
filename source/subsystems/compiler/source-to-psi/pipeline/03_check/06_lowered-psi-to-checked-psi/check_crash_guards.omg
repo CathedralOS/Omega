@@ -1,0 +1,384 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
+
+// These bits qualify the current branch's comparison of an immutable entry read.
+const ENTRY_FLOAT_ORDERED: u8 = 64;
+const ENTRY_FLOAT_NE_ZERO: u8 = 128;
+
+// Only declarations whose bodies are checked against this contract may lend a guard to a caller.
+public machine guarded_causes(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> u8
+    terminates?
+{
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> (checked_causes(prog.decls[did], prog.effects.crash_guards[did]) & prog.effects.decl_crashes[did]),
+        _ -> 0
+    }
+}
+
+machine checked_causes(
+    d: |ptab|::Decl,
+    guards: |ptab|::CrashGuardSpans
+) -> u8
+    terminates?
+{
+    transition d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && d.body_len > 0 && d.parent_decl == 0 && d.gparam_count == 0
+            && d.mono_origin_decl == 0 {
+        true ->
+            (
+                (
+                    match guards.trap.operation != 0 {
+                        true -> |arena|::CRASH_TRAP,
+                        _ -> 0
+                    }
+                ) | (
+                    match guards.abort.operation != 0 {
+                        true -> |arena|::CRASH_ABORT,
+                        _ -> 0
+                    }
+                )
+            ),
+        _ -> 0
+    }
+}
+
+public machine invocation_crashes(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    callee: u64,
+    contract: u64,
+    first_arg: u64,
+    argc: u64,
+    cs: @|cst|::CheckState
+) -> u8
+    requires contract < |arena|::MAX_DECLS
+    terminates?
+{
+    let declared: u8 = prog.effects.decl_crashes[contract];
+    let guarded: u8 = match callee == contract && argc == prog.decls[contract].param_count {
+        true -> guarded_causes(prog, contract),
+        _ -> 0
+    };
+    let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[contract];
+    let drop_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && call_proves_false(ir, first_arg, argc, guards.trap, cs) {
+        true -> |arena|::CRASH_TRAP,
+        _ -> 0
+    };
+    let drop_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && call_proves_false(ir, first_arg, argc, guards.abort, cs) {
+        true -> |arena|::CRASH_ABORT,
+        _ -> 0
+    };
+    declared & (~(drop_trap | drop_abort))
+}
+
+machine call_proves_false(
+    ir: @|fir|::FlatIR,
+    first_arg: u64,
+    argc: u64,
+    guard: |ptab|::CrashGuardSpan,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    let p: u64 = guard.parameter as u64;
+    transition p > 0 && p <= argc && first_arg > 0 && first_arg < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) <= ir.call_arg_count {
+        true -> value_proves_false(ir, ir.call_args[first_arg + (p - 1)], guard, cs),
+        _ -> false
+    }
+}
+
+machine value_proves_false(
+    ir: @|fir|::FlatIR,
+    v: u64,
+    guard: |ptab|::CrashGuardSpan,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && ir.vals[v].type_id == guard.carrier {
+        true ->
+            match |fir|::is_float_type(guard.carrier) {
+                true -> float_proves(guard, v, false, false, cs),
+                _ -> range_proves(guard, |cint|::sm_make(cs.val_lo_neg[v], cs.val_lo[v]), |cint|::sm_make(cs.val_hi_neg[v], cs.val_hi[v]), false)
+            },
+        _ -> false
+    }
+}
+
+public machine covered_causes(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    guarded: u8,
+    cs: @|cst|::CheckState
+) -> u8
+    terminates?
+{
+    let did: u64 = ir.decl_id;
+    transition guarded != 0 && did > 0 && did < |arena|::MAX_DECLS {
+        true -> cover(prog, ir, did, guarded, cs),
+        _ -> 0
+    }
+}
+
+machine cover(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    did: u64,
+    guarded: u8,
+    cs: @|cst|::CheckState
+) -> u8
+    requires did < |arena|::MAX_DECLS
+    terminates?
+{
+    let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[did];
+    let d: |ptab|::Decl = prog.decls[did];
+    let covers_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && entry_proves_true(prog, ir, d, guards.trap, cs) {
+        true -> |arena|::CRASH_TRAP,
+        _ -> 0
+    };
+    let covers_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && entry_proves_true(prog, ir, d, guards.abort, cs) {
+        true -> |arena|::CRASH_ABORT,
+        _ -> 0
+    };
+    covers_trap | covers_abort
+}
+
+machine entry_proves_true(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    d: |ptab|::Decl,
+    guard: |ptab|::CrashGuardSpan,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    let pid: u64 = guard.parameter as u64;
+    transition pid > 0 && pid <= d.param_count && pid <= ir.place_count && pid < |fir|::MAX_PLACES && d.first_param < |arena|::MAX_PARAMS && d.first_param + (pid - 1) < |arena|::MAX_PARAMS {
+        true -> entry_place_proves_true(ir, pid, prog.params[d.first_param + (pid - 1)], guard, cs),
+        _ -> false
+    }
+}
+
+machine entry_place_proves_true(
+    ir: @|fir|::FlatIR,
+    pid: u64,
+    formal: |ptab|::Param,
+    guard: |ptab|::CrashGuardSpan,
+    cs: @|cst|::CheckState
+) -> bool
+    requires pid < |fir|::MAX_PLACES
+    terminates?
+{
+    let place: |fir|::Place = ir.places[pid];
+    let s: u64 = |cint|::place_slot(ir, pid);
+    transition place.kind == |fir|::PLACE_PARAM && place.mutable_flag == 0 && cs.place_ver[pid] == 0 && place.type_id == guard.carrier && place.name_start == formal.name_start
+            && place.name_len == formal.name_len && s > 0 && s < |fir|::MAX_PLACES && cs.place_live[s] == 1 {
+        true ->
+            match |fir|::is_float_type(guard.carrier) {
+                true -> float_entry_proves(ir, pid, cs.place_val[s], guard, cs),
+                _ -> range_proves(guard, |cint|::sm_make(cs.place_lo_neg[s], cs.place_lo[s]), |cint|::sm_make(cs.place_hi_neg[s], cs.place_hi[s]), true)
+            },
+        _ -> false
+    }
+}
+
+machine float_entry_proves(
+    ir: @|fir|::FlatIR,
+    pid: u64,
+    v: u64,
+    guard: |ptab|::CrashGuardSpan,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && ir.vals[v].type_id == guard.carrier && direct_read_place(ir, v) == pid {
+        true -> float_proves(guard, v, true, true, cs),
+        _ -> false
+    }
+}
+
+machine float_proves(
+    guard: |ptab|::CrashGuardSpan,
+    v: u64,
+    expected: bool,
+    entry: bool,
+    cs: @|cst|::CheckState
+) -> bool
+    requires v < |fir|::MAX_VALS
+    terminates?
+{
+    let flags: u8 = cs.val_flt_flags[v];
+    let is_f64: bool = guard.carrier == |fir|::TY_F64;
+    let has_lo: bool = |cint|::val_has_flt_lo(cs, v);
+    let has_hi: bool = |cint|::val_has_flt_hi(cs, v);
+    let nan: bool = (flags & |cst|::FLT_KNOWN_NAN) != 0;
+    let equal: bool = !nan && match guard.literal {
+        |ptab|::CRASH_GUARD_FLOAT_SELF ->
+            has_lo || has_hi || (flags & (|cst|::FLT_KNOWN_FINITE | |cst|::FLT_KNOWN_INF)) != 0 || (entry && (flags & ENTRY_FLOAT_ORDERED) != 0),
+        |ptab|::CRASH_GUARD_FLOAT_ZERO ->
+            (flags & |cst|::FLT_KNOWN_ZERO) != 0 || (has_lo && has_hi && |cint|::flt_is_zero(cs.val_lo[v], is_f64) && |cint|::flt_is_zero(cs.val_hi[v], is_f64)),
+        _ -> false
+    };
+    let unequal: bool = match guard.literal {
+        |ptab|::CRASH_GUARD_FLOAT_SELF -> nan,
+        |ptab|::CRASH_GUARD_FLOAT_ZERO -> nan || (flags & |cst|::FLT_KNOWN_NONZERO) != 0 || (entry && (flags & ENTRY_FLOAT_NE_ZERO) != 0),
+        _ -> false
+    };
+    comparison_proves(guard.operation, equal, unequal, expected)
+}
+
+public machine record_float_branch(
+    ir: @|fir|::FlatIR,
+    op: u64,
+    a: u64,
+    b: u64,
+    truth: bool,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
+    let equal: bool = (op == |fir|::FCMP_EQ && truth) || (op == |fir|::FCMP_NEQ && !truth);
+    let unequal: bool = (op == |fir|::FCMP_NEQ && truth) || (op == |fir|::FCMP_EQ && !truth);
+    match {
+        equal -> {
+            mark_float_entry(ir, a, ENTRY_FLOAT_ORDERED, cs);
+            mark_float_entry(ir, b, ENTRY_FLOAT_ORDERED, cs);
+        },
+        unequal -> {
+            match known_float_zero(ir, b, cs) {
+                true -> mark_float_entry(ir, a, ENTRY_FLOAT_NE_ZERO, cs),
+                _ -> {
+                }
+            };
+            match known_float_zero(ir, a, cs) {
+                true -> mark_float_entry(ir, b, ENTRY_FLOAT_NE_ZERO, cs),
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
+machine known_float_zero(
+    ir: @|fir|::FlatIR,
+    v: u64,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && |fir|::is_float_type(ir.vals[v].type_id) && (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_ZERO) != 0
+}
+
+machine direct_read_place(
+    ir: @|fir|::FlatIR,
+    v: u64
+) -> u64
+    terminates?
+{
+    let i: u64 = match v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS {
+        true -> ir.vals[v].def_inst,
+        _ -> 0
+    };
+    transition i > 0 && i <= ir.inst_count && i < |fir|::MAX_INSTS && ir.insts[i].op == |fir|::OP_READ {
+        true -> ir.insts[i].arg0,
+        _ -> 0
+    }
+}
+
+machine mark_float_entry(
+    ir: @|fir|::FlatIR,
+    v: u64,
+    flag: u8,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
+    let pid: u64 = direct_read_place(ir, v);
+    transition pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && ir.places[pid].kind == |fir|::PLACE_PARAM
+            && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[v].type_id && |fir|::is_float_type(ir.vals[v].type_id)
+            && cs.val_known[v] == 1 {
+        true -> mark_float_entry_slot(ir, v, pid, flag, cs),
+        _ -> {
+        }
+    }
+}
+
+machine mark_float_entry_slot(
+    ir: @|fir|::FlatIR,
+    v: u64,
+    pid: u64,
+    flag: u8,
+    cs: @mutable |cst|::CheckState
+)
+    requires pid < |fir|::MAX_PLACES, v < |fir|::MAX_VALS
+    terminates?
+{
+    let s: u64 = |cint|::place_slot(ir, pid);
+    match s > 0 && s < |fir|::MAX_PLACES && cs.place_live[s] == 1 {
+        true -> {
+            let prior: u64 = cs.place_val[s];
+            let dst: u64 = match prior > 0 && prior < |fir|::MAX_VALS && ir.vals[prior].type_id == ir.vals[v].type_id && direct_read_place(ir, prior) == pid
+                    && cs.val_known[prior] == 1 {
+                true -> prior,
+                _ -> v
+            };
+            match dst < |fir|::MAX_VALS {
+                true -> {
+                    |cint|::tb_log_place(cs, s);
+                    |cint|::tb_log_val(cs, dst);
+                    cs.place_val[s] = dst;
+                    cs.val_flt_flags[dst] = cs.val_flt_flags[dst] | flag;
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
+machine range_proves(
+    guard: |ptab|::CrashGuardSpan,
+    lo: |cint|::SmInt,
+    hi: |cint|::SmInt,
+    expected: bool
+) -> bool
+    terminates?
+{
+    let n: |cint|::SmInt = |cint|::sm_make(0, guard.literal);
+    let equal: bool = |cint|::sm_eq(lo, n) && |cint|::sm_eq(hi, n);
+    let unequal: bool = |cint|::sm_lt(hi, n) || |cint|::sm_lt(n, lo);
+    |cint|::sm_le(lo, hi) && comparison_proves(guard.operation, equal, unequal, expected)
+}
+
+machine comparison_proves(
+    operation: u8,
+    equal: bool,
+    unequal: bool,
+    expected: bool
+) -> bool
+    terminates?
+{
+    match operation {
+        |ptab|::CRASH_GUARD_EQ ->
+            match expected {
+                true -> equal,
+                _ -> unequal
+            },
+        |ptab|::CRASH_GUARD_NE ->
+            match expected {
+                true -> unequal,
+                _ -> equal
+            },
+        _ -> false
+    }
+}

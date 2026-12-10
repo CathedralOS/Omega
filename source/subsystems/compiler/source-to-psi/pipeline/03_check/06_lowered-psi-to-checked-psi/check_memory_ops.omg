@@ -2235,8 +2235,10 @@ public machine check_float_bin_inst(
         let pol: u64 = ins.imm;
         let is_div: bool = ins.op == |fir|::OP_FDIV;
         let need_fin: bool = (out_m & |arena|::DOM_MASK_FINITE) != 0;
+        let lhs_zero: bool = (cs.val_flt_flags[a0] & |cst|::FLT_KNOWN_ZERO) != 0;
         let rhs_zero: bool = (cs.val_flt_flags[a1] & |cst|::FLT_KNOWN_ZERO) != 0;
         let rhs_nz: bool = (cs.val_flt_flags[a1] & |cst|::FLT_KNOWN_NONZERO) != 0;
+        let nan_result: bool = pol == |fir|::ARITH_EXACT && ((is_div && lhs_zero && rhs_zero) || ((cs.val_flt_flags[a0] | cs.val_flt_flags[a1]) & |cst|::FLT_KNOWN_NAN) != 0);
         let trap_ok: bool = pol != |fir|::ARITH_TRAP || (cs.ceil_crashes & |arena|::CRASH_TRAP) != 0;
         transition {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
@@ -2244,13 +2246,14 @@ public machine check_float_bin_inst(
             !|fir|::is_float_type(lt) || lt != rt -> |cint|::reject(cs, |cst|::CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
             !trap_ok -> |cint|::reject(cs, |cst|::CHK_EFFECT_CRASHES, idx, ins.src_tok),
             is_div && need_fin && (rhs_zero || !rhs_nz) -> |cint|::reject(cs, |cst|::CHK_FLOAT_DIV_ZERO, idx, ins.src_tok),
-            _ -> commit(dst, pol, need_fin, cs)
+            _ -> commit(dst, pol, need_fin, nan_result, cs)
         }
     }
     machine commit(
         dst: u64,
         pol: u64,
         need_fin: bool,
+        nan_result: bool,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires dst < |fir|::MAX_VALS
@@ -2267,8 +2270,9 @@ public machine check_float_bin_inst(
         cs.val_hi[dst] = 0;
         cs.val_lo_neg[dst] = 0;
         cs.val_hi_neg[dst] = 0;
-        cs.val_flt_flags[dst] = match need_fin || pol == |fir|::ARITH_TRAP {
-            true -> |cst|::FLT_KNOWN_FINITE,
+        cs.val_flt_flags[dst] = match {
+            need_fin || pol == |fir|::ARITH_TRAP -> |cst|::FLT_KNOWN_FINITE,
+            nan_result -> |cst|::FLT_KNOWN_NAN,
             _ -> 0
         };
         cs.val_known[dst] = 1;

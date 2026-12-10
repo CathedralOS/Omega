@@ -250,6 +250,33 @@ machine pair_status(
     }
 }
 
+machine indexed_crash_guard_matches(
+    src: @[u8],
+    trap_guard: @[u8],
+    abort_guard: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    let did: u64 = match |index|::scan_file(src, ts, prog) {
+        true -> find_decl_lit(src, prog, |arena|::DECL_MACHINE, "route"),
+        _ -> 0
+    };
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[did];
+            prog.effects.decl_crashes[did] == (|arena|::CRASH_TRAP | |arena|::CRASH_ABORT) && |ptab|::canon_span_eq_lit(
+                src,
+                guards.trap.start,
+                guards.trap.len,
+                trap_guard
+            ) && |ptab|::canon_span_eq_lit(src, guards.abort.start, guards.abort.len, abort_guard)
+        },
+        _ -> false
+    }
+}
+
 public machine check_soundness_case(
     idx: u64,
     ts: @mutable |lex|::TokenStream,
@@ -903,4 +930,157 @@ machine soundness_all_cases(
     terminates?
 {
     require_zero(run_all_soundness_diag(ts, prog, ir, cs));
+}
+
+machine soundness_indexed_crash_guards(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let guarded: bool = indexed_crash_guard_matches(
+        "machine route(value: u64) crashes? Trap value == 0u64 crashes? Abort value > 12u64 {}",
+        "value == 0u64",
+        "value > 12u64",
+        ts,
+        prog
+    );
+    let mixed: bool = indexed_crash_guard_matches(
+        "machine route(value: u64) crashes? Trap value == 0u64 crashes? Abort value > 12u64 crashes? Trap {}",
+        "",
+        "value > 12u64",
+        ts,
+        prog
+    );
+    require_zero(
+        match {
+            !guarded -> 1u64,
+            !mixed -> 2u64,
+            _ -> 0u64
+        }
+    );
+}
+
+machine uncovered_crash_rejected(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    |fir|::reset_flat_ir(ir);
+    |chk|::reset_check_state(cs);
+    !|drv|::check_source(src, ts, prog, ir, cs) && ir.ok && cs.err_kind == |cst|::CHK_EFFECT_CRASHES
+}
+
+public machine crash_guard_twin_status(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> u64
+    terminates?
+{
+    let safe_integer: bool = |drv|::check_source(
+        "machine guarded(n: u64) -> u64 crashes? Trap n == 0u64 { transition n == 0u64 { true -> bad(), false -> n } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() -> u64 { guarded(7u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let forbidden_integer: bool = uncovered_crash_rejected(
+        "machine guarded(n: u64) -> u64 crashes? Trap n == 0u64 { transition n == 0u64 { true -> bad(), false -> n } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() -> u64 { guarded(0u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let uncovered_call: bool = uncovered_crash_rejected(
+        "machine guarded(n: u64) -> u64 crashes? Trap n == 1u64 { transition n == 0u64 { true -> bad(), false -> n } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() -> u64 { guarded(0u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let uncovered_crash: bool = uncovered_crash_rejected(
+        "machine guarded(n: u64) -> u64 crashes? Trap n != 0u64 { crash Trap; } machine main() -> u64 { guarded(0u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let safe_bool: bool = |drv|::check_source(
+        "machine guarded(n: bool) -> bool crashes? Trap n == false { transition n == false { true -> bad(), false -> n } machine bad() -> bool crashes Trap { crash Trap; } } machine main() -> bool { guarded(true) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let forbidden_bool: bool = uncovered_crash_rejected(
+        "machine guarded(n: bool) -> bool crashes? Trap n == false { transition n == false { true -> bad(), false -> n } machine bad() -> bool crashes Trap { crash Trap; } } machine main() -> bool { guarded(false) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let safe_nan: bool = |drv|::check_source(
+        "machine guarded(n: f32) -> f32 crashes? Trap n == n { transition n == n { true -> bad(), false -> n } machine bad() -> f32 crashes Trap { crash Trap; } } machine main() -> f32 { let n: f32 = 0.0f32 / 0.0f32; guarded(n) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let forbidden_finite: bool = uncovered_crash_rejected(
+        "machine guarded(n: f32) -> f32 crashes? Trap n == n { transition n == n { true -> bad(), false -> n } machine bad() -> f32 crashes Trap { crash Trap; } } machine main() -> f32 { let n: f32 = 1.0f32; guarded(n) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let safe_signed_zero: bool = |drv|::check_source(
+        "machine guarded(n: f32) -> f32 crashes? Trap n != 0.0 { transition n != 0.0 { true -> bad(), false -> n } machine bad() -> f32 crashes Trap { crash Trap; } } machine main() -> f32 { let n: f32 = -0.0f32; guarded(n) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let forbidden_nonzero: bool = uncovered_crash_rejected(
+        "machine guarded(n: f32) -> f32 crashes? Trap n != 0.0 { transition n != 0.0 { true -> bad(), false -> n } machine bad() -> f32 crashes Trap { crash Trap; } } machine main() -> f32 { let n: f32 = -1.0f32; guarded(n) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    transition {
+        !safe_integer -> 1u64,
+        !forbidden_integer -> 2u64,
+        !uncovered_call -> 3u64,
+        !uncovered_crash -> 4u64,
+        !safe_bool -> 5u64,
+        !forbidden_bool -> 6u64,
+        !safe_nan -> 7u64,
+        !forbidden_finite -> 8u64,
+        !safe_signed_zero -> 9u64,
+        !forbidden_nonzero -> 10u64,
+        _ -> 0u64
+    }
+}
+
+public machine soundness_crash_guard_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    require_zero(crash_guard_twin_status(ts, prog, ir, cs));
 }
