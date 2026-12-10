@@ -22,6 +22,7 @@ use {system}/time_host.omg as time_host;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/live_runner_policy.omg as lr_pol;
 use cli/live_runner_stream.omg as lr_stm;
+use cli/source_format_cmd.omg as sfmt_cmd;
 
 public machine run_cli_loop(
     first_line: @[u8],
@@ -929,7 +930,10 @@ reaches |process_exit|::ProcessExit
         _ -> |cli_spec|::parse_spec_cli(av, @mutable plan)
     };
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
-        true -> fail_usage(parse_rc as i32, "usage: omega [--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse] ..."),
+        true -> match plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT {
+            true -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
+            _ -> fail_usage(parse_rc as i32, "usage: omega [--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse | source format] ...")
+        },
         _ -> blocks? dispatch_plan(av, @plan)
     }
 
@@ -966,6 +970,7 @@ reaches |process_exit|::ProcessExit
         transition {
             plan.cmd == |cli_spec|::SCMD_HELP -> show_help(),
             plan.cmd == |cli_spec|::SCMD_VERSION -> show_version(),
+            plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT -> blocks? finish(blocks? |sfmt_cmd|::os_handle_source_format(av, plan)),
             is_pkg_cmd -> blocks? finish(blocks? |lr_hlp|::os_handle_packages(av, plan)),
             _ -> blocks? dispatch_plan_ext(av, plan)
         }
@@ -1048,6 +1053,7 @@ reaches |process_exit|::ProcessExit
         |console|::Console::write_line("  omega batch-check | scan-list <manifest.txt>");
         |console|::Console::write_line("  omega psi inspect (--artifact <file.psi> | --machine <name> <root.omg>)");
         |console|::Console::write_line("  omega source parse [--] <file.omg>");
+        |console|::Console::write_line("  omega source format [--check] [--] <path>...");
         |console|::Console::write_line("  omega packages <install|update|audit|help> [options]");
         |console|::Console::write_line("  omega --help (-h) | --version (-V)");
         |console|::Console::write_line("");

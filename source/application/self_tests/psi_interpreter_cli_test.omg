@@ -527,11 +527,78 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
     mutable conf_plan: |cspec|::SpecCliPlan;
     let neg_conf: u8 = |cspec|::parse_spec_cli(av, @mutable conf_plan);
 
+    // `omega source format [--check] [--] <path>...` positive and negative CLI parsing
+    let s_fmt: [u8; 6] = "format";
+    let f_chk: [u8; 7] = "--check";
+    let f_dd: [u8; 2]  = "--";
+    let f_hlp: [u8; 6] = "--help";
+    let f_bog: [u8; 7] = "--bogus";
+    let path_a: [u8; 5] = "a.omg";
+    let path_b: [u8; 5] = "b.omg";
+    let path_d: [u8; 6] = "-x.omg";
+
+    // Positive: `source format --check a.omg -- -x.omg b.omg`
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @s0[..]);
+    _ = |cspec|::argv_push(av, @s_fmt[..]);
+    _ = |cspec|::argv_push(av, @f_chk[..]);
+    _ = |cspec|::argv_push(av, @path_a[..]);
+    _ = |cspec|::argv_push(av, @f_dd[..]);
+    _ = |cspec|::argv_push(av, @path_d[..]);
+    _ = |cspec|::argv_push(av, @path_b[..]);
+    mutable fmt_plan: |cspec|::SpecCliPlan;
+    let fmt_ok_rc: u8 = |cspec|::parse_spec_cli(av, @mutable fmt_plan);
+
+    // Positive: `source format --help`
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @s0[..]);
+    _ = |cspec|::argv_push(av, @s_fmt[..]);
+    _ = |cspec|::argv_push(av, @f_hlp[..]);
+    mutable fmt_hlp_plan: |cspec|::SpecCliPlan;
+    let fmt_hlp_rc: u8 = |cspec|::parse_spec_cli(av, @mutable fmt_hlp_plan);
+
+    // Negative: missing paths (`source format --check`) -> exit 2
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @s0[..]);
+    _ = |cspec|::argv_push(av, @s_fmt[..]);
+    _ = |cspec|::argv_push(av, @f_chk[..]);
+    mutable fmt_miss_plan: |cspec|::SpecCliPlan;
+    let fmt_miss_rc: u8 = |cspec|::parse_spec_cli(av, @mutable fmt_miss_plan);
+
+    // Negative: duplicate `--check` -> exit 2
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @s0[..]);
+    _ = |cspec|::argv_push(av, @s_fmt[..]);
+    _ = |cspec|::argv_push(av, @f_chk[..]);
+    _ = |cspec|::argv_push(av, @f_chk[..]);
+    _ = |cspec|::argv_push(av, @path_a[..]);
+    mutable fmt_dup_plan: |cspec|::SpecCliPlan;
+    let fmt_dup_rc: u8 = |cspec|::parse_spec_cli(av, @mutable fmt_dup_plan);
+
+    // Negative: unknown flag `--bogus` -> exit 2
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @s0[..]);
+    _ = |cspec|::argv_push(av, @s_fmt[..]);
+    _ = |cspec|::argv_push(av, @f_bog[..]);
+    _ = |cspec|::argv_push(av, @path_a[..]);
+    mutable fmt_unk_plan: |cspec|::SpecCliPlan;
+    let fmt_unk_rc: u8 = |cspec|::parse_spec_cli(av, @mutable fmt_unk_plan);
+
+    let fmt_cli_ok: bool = fmt_ok_rc == |cspec|::EXIT_COMPLETE
+        && fmt_plan.cmd == |cspec|::SCMD_SOURCE_FORMAT
+        && fmt_plan.source_format_check && !fmt_plan.source_format_help
+        && fmt_plan.source_format_paths_mask == (8u32 | 32u32 | 64u32)
+        && fmt_hlp_rc == |cspec|::EXIT_COMPLETE && fmt_hlp_plan.source_format_help
+        && fmt_miss_rc == |cspec|::EXIT_INCOMPLETE
+        && fmt_dup_rc == |cspec|::EXIT_INCOMPLETE
+        && fmt_unk_rc == |cspec|::EXIT_INCOMPLETE;
+
     sp_ok == |cspec|::EXIT_COMPLETE && sp_bad == |cspec|::EXIT_REJECT && sp_inc == |cspec|::EXIT_INCOMPLETE
         && rw_rc == |cspec|::EXIT_USAGE_ERROR && rw_exec == |cspec|::EXIT_USAGE_ERROR
         && pkg_parse_rc == |cspec|::EXIT_COMPLETE && pkg_plan.pkg_offline && pkg_plan.pkg_details
         && neg_unacc == |cspec|::EXIT_REJECT && neg_http == |cspec|::EXIT_REJECT && ok_pkg == |cspec|::EXIT_COMPLETE
         && neg_flat == |cspec|::EXIT_USAGE_ERROR && neg_conf == |cspec|::EXIT_USAGE_ERROR
+        && fmt_cli_ok
 }
 
 // --- G9: Saved `.psi` Trust/Containment & `omega run` Batch Case Runner ---

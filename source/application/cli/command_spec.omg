@@ -69,6 +69,7 @@ public const SCMD_HELP: u8             = 13;
 public const SCMD_VERSION: u8          = 14;
 public const SCMD_PKG_HELP: u8         = 15;
 public const SCMD_BATCH_CHECK: u8      = 16;
+public const SCMD_SOURCE_FORMAT: u8    = 17;
 
 public const PKG_KIND_NONE: u8  = 0;
 public const PKG_KIND_LOCAL: u8 = 1;
@@ -154,6 +155,11 @@ public data SpecCliPlan [copy] {
     batch_inputs_len: u16;
     batch_outputs_start: u16;
     batch_outputs_len: u16;
+
+    // `omega source format`
+    source_format_check: bool;
+    source_format_help: bool;
+    source_format_paths_mask: u32;
 
     // Build grants
     grants: u8;
@@ -392,6 +398,9 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.pkg_dangerously_accept_all = false;
     p.batch_inputs_start = 0; p.batch_inputs_len = 0;
     p.batch_outputs_start = 0; p.batch_outputs_len = 0;
+    p.source_format_check = false;
+    p.source_format_help = false;
+    p.source_format_paths_mask = 0;
     p.grants = GRANT_NONE;
     p.has_network_peer = false;
     p.network_max_datagram = 0;
@@ -840,9 +849,11 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
     }
     machine route_source(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? {
         let s_p: [u8; 5] = "parse";
+        let s_f: [u8; 6] = "format";
         let s_r: [u8; 7] = "rewrite";
         transition {
             av.argc >= 2 && arg_eq(av, 1, @s_p[..]) -> { p.cmd = SCMD_SOURCE_PARSE; 2 },
+            av.argc >= 2 && arg_eq(av, 1, @s_f[..]) -> { p.cmd = SCMD_SOURCE_FORMAT; 2 },
             av.argc >= 2 && arg_eq(av, 1, @s_r[..]) -> { p.cmd = SCMD_SOURCE_REWRITE; p.exit_code = EXIT_USAGE_ERROR; 2 },
             _ -> { p.exit_code = EXIT_USAGE_ERROR; 0 }
         }
@@ -910,9 +921,61 @@ machine validate_plan_constraints(av: @CliArgv, p: @mutable SpecCliPlan) termina
 public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 terminates? {
     reset_spec_cli_plan(p);
     let start_i: u64 = route_command(av, p);
-    transition p.exit_code != EXIT_COMPLETE {
-        true -> p.exit_code,
+    transition {
+        p.exit_code != EXIT_COMPLETE -> p.exit_code,
+        p.cmd == SCMD_SOURCE_FORMAT -> parse_source_format(av, start_i, false, p),
         _ -> walk(av, start_i, false, p)
+    }
+    machine parse_source_format(av: @CliArgv, i: u64, after_dd: bool, p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition i < av.argc && i < 32 {
+            true -> sf_step(av, i, after_dd, p),
+            _ -> sf_done(p)
+        }
+    }
+    machine sf_step(av: @CliArgv, i: u64, after_dd: bool, p: @mutable SpecCliPlan) -> u8
+    requires i < 32 terminates? {
+        let dd: [u8; 2]    = "--";
+        let f_chk: [u8; 7] = "--check";
+        let f_hlp: [u8; 6] = "--help";
+        let f_h: [u8; 2]   = "-h";
+        transition {
+            !after_dd && arg_eq(av, i, @dd[..]) -> parse_source_format(av, i + 1, true, p),
+            !after_dd && (arg_eq(av, i, @f_hlp[..]) || arg_eq(av, i, @f_h[..])) -> sf_help(av, i, p),
+            !after_dd && arg_eq(av, i, @f_chk[..]) -> sf_check(av, i, p),
+            !after_dd && arg_starts_with_dash(av, i) -> { p.exit_code = EXIT_INCOMPLETE; EXIT_INCOMPLETE },
+            _ -> sf_add_path(av, i, after_dd, p)
+        }
+    }
+    machine sf_help(av: @CliArgv, i: u64, p: @mutable SpecCliPlan) -> u8
+    requires i < 32 terminates? {
+        let only_arg: bool = !p.source_format_check && p.source_format_paths_mask == 0 && i + 1 == av.argc;
+        transition only_arg {
+            true -> { p.source_format_help = true; EXIT_COMPLETE },
+            _ -> { p.exit_code = EXIT_INCOMPLETE; EXIT_INCOMPLETE }
+        }
+    }
+    machine sf_check(av: @CliArgv, i: u64, p: @mutable SpecCliPlan) -> u8
+    requires i < 32 terminates? {
+        transition p.source_format_check {
+            true -> { p.exit_code = EXIT_INCOMPLETE; EXIT_INCOMPLETE },
+            _ -> { p.source_format_check = true; parse_source_format(av, i + 1, false, p) }
+        }
+    }
+    machine sf_add_path(av: @CliArgv, i: u64, after_dd: bool, p: @mutable SpecCliPlan) -> u8
+    requires i < 32 terminates? {
+        let bit: u32 = 1u32 << (i as u32);
+        match p.source_format_paths_mask == 0 {
+            true -> { p.input_start = av.arg_start[i]; p.input_len = av.arg_len[i]; },
+            _ -> {}
+        };
+        p.source_format_paths_mask = p.source_format_paths_mask | bit;
+        transition { _ -> parse_source_format(av, i + 1, after_dd, p) }
+    }
+    machine sf_done(p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition p.source_format_help || p.source_format_paths_mask != 0 {
+            true -> EXIT_COMPLETE,
+            _ -> { p.exit_code = EXIT_INCOMPLETE; EXIT_INCOMPLETE }
+        }
     }
     machine walk(av: @CliArgv, i: u64, after_dd: bool, p: @mutable SpecCliPlan) -> u8 terminates? {
         transition i < av.argc && i < 32 {
