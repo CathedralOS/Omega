@@ -1,0 +1,187 @@
+// Pure Omega port of package-manager transaction proposal target validation,
+// strictly increasing key ordering checks, and resume update matching.
+// Mirrors: `source-rust/subsystems/package-manager/transaction/proposal.rs`.
+
+public data TargetValidationStatus [copy] {
+    case Valid;
+    case OutOfBounds;
+    case NotStrictlyOrdered;
+    case SourceTargetMismatch;
+}
+
+public data ResumeMatchStatus [copy] {
+    case RefreshAll;
+    case SelectedMatched;
+    case MissingAcceptedGraph;
+    case SelectionDiffers;
+}
+
+public data ResumeMatchResult [copy] {
+    status: ResumeMatchStatus;
+    matched_count: u64;
+}
+
+machine strictly_increasing_step(
+    keys: @[u64],
+    bound: u64,
+    index: u64
+) -> bool
+    requires index <= bound
+    terminates by bound - index
+{
+    match index >= bound || index >= keys.length {
+        true -> true,
+        false ->
+            match index == 0u64 {
+                true -> strictly_increasing_step(keys, bound, 1u64),
+                false ->
+                    match keys[index - 1u64] >= keys[index] {
+                        true -> false,
+                        false -> strictly_increasing_step(keys, bound, index + 1u64)
+                    }
+            }
+    }
+}
+
+public machine validate_strictly_increasing_keys(
+    keys: @[u64],
+    count: u64
+) -> bool {
+    let bound: u64 = match count <= keys.length {
+        true -> count,
+        false -> keys.length
+    };
+    strictly_increasing_step(keys, bound, 0u64)
+}
+
+public machine validate_targets(
+    targets: @[u64],
+    count: u64,
+    source_target: u64
+) -> TargetValidationStatus {
+    match count == 0u64 || count > 32u64 || count > targets.length {
+        true -> TargetValidationStatus::OutOfBounds,
+        false ->
+            match !validate_strictly_increasing_keys(targets, count) {
+                true -> TargetValidationStatus::NotStrictlyOrdered,
+                false ->
+                    match targets[0u64] != source_target {
+                        true -> TargetValidationStatus::SourceTargetMismatch,
+                        false -> TargetValidationStatus::Valid
+                    }
+            }
+    }
+}
+
+machine binary_search_u64_step(
+    sorted: @[u64],
+    lo: u64,
+    hi: u64,
+    needle: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid < lo || mid >= hi || mid >= sorted.length {
+                true -> false,
+                false -> {
+                    let cur: u64 = sorted[mid];
+                    match cur == needle {
+                        true -> true,
+                        false ->
+                            match cur < needle {
+                                true -> binary_search_u64_step(sorted, mid + 1u64, hi, needle, fuel - 1u64),
+                                false -> binary_search_u64_step(sorted, lo, mid, needle, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_resume_step(
+    requested_keys: @[u64],
+    requested_bound: u64,
+    accepted_pkgs: @[u64],
+    accepted_bound: u64,
+    index: u64,
+    out_matched: @mutable [u64],
+    matched_len: u64
+) -> u64
+    requires index <= accepted_bound
+    terminates by accepted_bound - index
+{
+    match index >= accepted_bound || index >= accepted_pkgs.length {
+        true -> matched_len,
+        false -> {
+            let pkg: u64 = accepted_pkgs[index];
+            let next_len: u64 = match binary_search_u64_step(requested_keys, 0u64, requested_bound, pkg, 65u64) {
+                true ->
+                    match matched_len >= out_matched.length {
+                        true -> matched_len,
+                        false -> {
+                            out_matched[matched_len] = pkg;
+                            matched_len + 1u64
+                        }
+                    },
+                false -> matched_len
+            };
+            match_resume_step(requested_keys, requested_bound, accepted_pkgs, accepted_bound, index + 1u64, out_matched, next_len)
+        }
+    }
+}
+
+public machine match_resume_updates(
+    has_refresh: bool,
+    requested_keys: @[u64],
+    requested_count: u64,
+    has_accepted: bool,
+    accepted_pkgs: @[u64],
+    accepted_count: u64,
+    out_matched: @mutable [u64]
+) -> ResumeMatchResult {
+    match !has_refresh {
+        true -> ResumeMatchResult { status: ResumeMatchStatus::RefreshAll, matched_count: 0u64 },
+        false ->
+            match requested_count == 0u64 {
+                true -> ResumeMatchResult {
+                        status: ResumeMatchStatus::SelectedMatched,
+                        matched_count: 0u64
+                    },
+                false ->
+                    match !has_accepted {
+                        true -> ResumeMatchResult {
+                                status: ResumeMatchStatus::MissingAcceptedGraph,
+                                matched_count: 0u64
+                            },
+                        false -> {
+                            let req_bound: u64 = match requested_count <= requested_keys.length {
+                                true -> requested_count,
+                                false -> requested_keys.length
+                            };
+                            let acc_bound: u64 = match accepted_count <= accepted_pkgs.length {
+                                true -> accepted_count,
+                                false -> accepted_pkgs.length
+                            };
+                            let matched: u64 = match_resume_step(requested_keys, req_bound, accepted_pkgs, acc_bound, 0u64, out_matched, 0u64);
+                            match matched == requested_count {
+                                true -> ResumeMatchResult {
+                                        status: ResumeMatchStatus::SelectedMatched,
+                                        matched_count: matched
+                                    },
+                                false -> ResumeMatchResult {
+                                        status: ResumeMatchStatus::SelectionDiffers,
+                                        matched_count: matched
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}

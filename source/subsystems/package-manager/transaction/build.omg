@@ -1,0 +1,8 @@
+use transaction_test.omg as txtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_transaction_primitives" };
+    _ = builder.tests.group::<|txtest|::TransactionPrimitivesTests::run>();
+}

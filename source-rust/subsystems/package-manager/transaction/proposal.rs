@@ -34,10 +34,6 @@ static PROPOSAL: crate::framing::Framing<&'static str> = crate::framing::Framing
     section_terminator: true,
 };
 
-fn write_digest(digest: &[u8; 32]) -> String {
-    crate::Hex(digest).to_string()
-}
-
 fn read_digest(text: &str) -> Result<[u8; 32], String> {
     hex_digest(text).ok_or("package proposal digest must be 64 lowercase hexadecimal digits".into())
 }
@@ -75,14 +71,13 @@ impl PendingPackageChange {
             return Ok(Some(Vec::new()));
         }
         let accepted = accepted.ok_or("selected package update has no accepted source graph")?;
-        let keys = accepted.targets()[0]
-            .source()
-            .packages()
-            .iter()
-            .map(|package| package.key())
-            .filter(|key| requested.binary_search(&key.identity().digest()).is_ok())
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut keys = Vec::with_capacity(requested.len());
+        for package in accepted.targets()[0].source().packages() {
+            let key = package.key();
+            if requested.binary_search(&key.identity().digest()).is_ok() {
+                keys.push(key.clone());
+            }
+        }
         if keys.len() != requested.len() {
             return Err("package update selection differs from the accepted source graph".into());
         }
@@ -125,12 +120,12 @@ impl PendingPackageChange {
                 PackageCommandKind::Update => "update",
             },
         )?;
-        writer.row("before-build", write_digest(&self.before_build))?;
+        writer.row("before-build", crate::Hex(&self.before_build))?;
         match self.before_lock {
-            Some(digest) => writer.row("before-lock", write_digest(&digest))?,
+            Some(digest) => writer.row("before-lock", crate::Hex(&digest))?,
             None => writer.row("before-lock", "absent")?,
         }
-        writer.row("original-content", write_digest(&self.original_content))?;
+        writer.row("original-content", crate::Hex(&self.original_content))?;
         writer.row("targets", self.targets.len())?;
         for target in &self.targets {
             writer.row("target", target.identity().as_str())?;
@@ -144,7 +139,7 @@ impl PendingPackageChange {
                 writer.row("refresh", "selected")?;
                 writer.row("refresh-count", keys.len())?;
                 for key in keys {
-                    writer.row("refresh-key", write_digest(key))?;
+                    writer.row("refresh-key", crate::Hex(key))?;
                 }
             }
         }
@@ -155,7 +150,7 @@ impl PendingPackageChange {
         }
         writer.row("build-requests", self.build_requests.len())?;
         for (key, description) in &self.build_requests {
-            writer.row("build-request", write_digest(key))?;
+            writer.row("build-request", crate::Hex(key))?;
             writer.section("description", description)?;
         }
         writer.section("source", source.as_deref().unwrap_or(""))?;

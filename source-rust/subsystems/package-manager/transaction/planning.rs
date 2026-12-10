@@ -131,17 +131,20 @@ fn proposed(edit: BuildDependencyEditPlan, before: &str) -> Result<String, Packa
     }
 }
 
+fn is_network_source(source: &str) -> bool {
+    (source.contains("://") && !source.starts_with("file://"))
+        || source
+            .split_once('@')
+            .is_some_and(|(_, tail)| tail.contains(':'))
+}
+
 fn source_request(
     source: String,
     revision: Option<String>,
     alias: Option<AliasName>,
     package: Option<String>,
 ) -> Result<DependencySourceRequest, PackageCommandError> {
-    let network = source.contains("://") && !source.starts_with("file://")
-        || source
-            .split_once('@')
-            .is_some_and(|(_, tail)| tail.contains(':'));
-    if network {
+    if is_network_source(&source) {
         let selection = package
             .map(PackageName::parse)
             .transpose()
@@ -180,23 +183,23 @@ fn select_packages(
     subject: &CanonicalSourceClosureSubject,
     names: &[String],
 ) -> Result<Vec<PackageKey>, PackageCommandError> {
-    let mut selected = Vec::new();
+    let root_key = subject.root().selected().key();
+    let mut selected = Vec::with_capacity(names.len());
+    let mut aliased = Vec::new();
     for name in names {
-        let mut aliased = subject
-            .dependency_requests()
-            .iter()
-            .filter(|edge| {
-                edge.requester() == subject.root().selected().key() && edge.alias().as_str() == name
-            })
-            .map(|edge| edge.selected().key().clone())
-            .collect::<Vec<_>>();
-        aliased.sort();
-        aliased.dedup();
-        let packages = if aliased.is_empty() {
-            let mut candidates = subject.packages().iter().filter(|source| {
-                source.key() != subject.root().selected().key()
-                    && source.key().name().as_str() == name
-            });
+        aliased.clear();
+        aliased.extend(
+            subject
+                .dependency_requests()
+                .iter()
+                .filter(|edge| edge.requester() == root_key && edge.alias().as_str() == name)
+                .map(|edge| edge.selected().key()),
+        );
+        if aliased.is_empty() {
+            let mut candidates = subject
+                .packages()
+                .iter()
+                .filter(|source| source.key() != root_key && source.key().name().as_str() == name);
             let candidate = candidates
                 .next()
                 .ok_or_else(|| failure(format!("no accepted dependency matches {name:?}")))?;
@@ -205,17 +208,24 @@ fn select_packages(
                     "package name {name:?} occurs in multiple sources; use a root dependency alias"
                 )));
             }
-            vec![candidate.key().clone()]
-        } else {
-            aliased
-        };
-        for package in packages {
-            if selected.contains(&package) {
+            let package = candidate.key();
+            if selected.contains(package) {
                 return Err(failure(format!(
                     "dependency {name:?} was selected more than once"
                 )));
             }
-            selected.push(package);
+            selected.push(package.clone());
+        } else {
+            aliased.sort_unstable();
+            aliased.dedup();
+            for &package in &aliased {
+                if selected.contains(package) {
+                    return Err(failure(format!(
+                        "dependency {name:?} was selected more than once"
+                    )));
+                }
+                selected.push(package.clone());
+            }
         }
     }
     Ok(selected)
