@@ -101,8 +101,13 @@ impl ScalarCaptureAnalysis {
             .positions
             .get(&observation)
             .ok_or(ScalarCaptureFailure::UnknownPosition(observation))?;
+        if values.len() <= 1 {
+            return self.solve(source, observation, values, includes_edge);
+        }
         let mut values = values.to_vec();
-        values.sort();
+        if !values.is_sorted() {
+            values.sort_unstable();
+        }
         values.dedup();
         self.solve(source, observation, &values, includes_edge)
     }
@@ -114,6 +119,11 @@ impl ScalarCaptureAnalysis {
         values: &[ValueId],
         includes_edge: impl Fn(DescriptorPosition, usize) -> bool,
     ) -> Result<bool, ScalarCaptureFailure> {
+        let contains_value = |value: &ValueId| match values {
+            [] => false,
+            [only] => value == only,
+            _ => values.binary_search(value).is_ok(),
+        };
         self.versions.fill(None);
         self.queued.fill(false);
         self.pending.clear();
@@ -127,21 +137,14 @@ impl ScalarCaptureAnalysis {
             let after = if current == source {
                 true
             } else {
-                before
-                    && !step
-                        .definitions
-                        .iter()
-                        .any(|value| values.binary_search(value).is_ok())
+                before && (values.is_empty() || !step.definitions.iter().any(contains_value))
             };
             for (ordinal, edge) in step.successors.iter().enumerate() {
                 if !includes_edge(self.coordinates[current], ordinal) {
                     continue;
                 }
-                let arrival = after
-                    && !edge
-                        .parameters
-                        .iter()
-                        .any(|value| values.binary_search(value).is_ok());
+                let arrival =
+                    after && (values.is_empty() || !edge.parameters.iter().any(contains_value));
                 let joined = self.versions[edge.target].map_or(arrival, |old| old && arrival);
                 if self.versions[edge.target] != Some(joined) {
                     self.versions[edge.target] = Some(joined);
@@ -565,10 +568,13 @@ fn version_flow_from(
     mut modifies: impl FnMut(DescriptorPosition, &DescriptorFlowStep) -> Result<bool, &'static str>,
     replaces_on_arrival: impl Fn(&crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge) -> bool,
 ) -> Result<bool, &'static str> {
-    let positions = flow.keys().copied().collect::<Vec<_>>();
+    let steps = flow
+        .iter()
+        .map(|(&pos, step)| (pos, step))
+        .collect::<Vec<_>>();
     let position_index = |position| {
-        positions
-            .binary_search(&position)
+        steps
+            .binary_search_by_key(&position, |(pos, _)| *pos)
             .map_err(|_| "payload version flow names an absent position")
     };
     let entry_index = position_index(entry)?;
@@ -576,15 +582,15 @@ fn version_flow_from(
     if let VersionStart::Completed(producer) | VersionStart::Before(producer) = start {
         position_index(producer)?;
     }
-    let mut versions = vec![None; positions.len()];
-    let mut writes = vec![None; positions.len()];
+    let mut versions = vec![None; steps.len()];
+    let mut writes = vec![None; steps.len()];
+    let mut queued = vec![false; steps.len()];
     versions[entry_index] = Some(matches!(start, VersionStart::Entry));
+    queued[entry_index] = true;
     let mut pending = VecDeque::from([entry_index]);
     while let Some(current_index) = pending.pop_front() {
-        let current = positions[current_index];
-        let step = flow
-            .get(&current)
-            .ok_or("payload version flow lost its step")?;
+        queued[current_index] = false;
+        let (current, step) = steps[current_index];
         let before = versions[current_index].ok_or("payload version arrival is absent")?;
         let after = if matches!(start, VersionStart::Completed(producer) if current == producer) {
             true
@@ -610,7 +616,8 @@ fn version_flow_from(
             let joined = versions[target_index].map_or(arrival, |old| old && arrival);
             if versions[target_index] != Some(joined) {
                 versions[target_index] = Some(joined);
-                if !pending.contains(&target_index) {
+                if !queued[target_index] {
+                    queued[target_index] = true;
                     pending.push_back(target_index);
                 }
             }
@@ -707,23 +714,21 @@ pub fn projected_stored_sources_in<'rows, Source: Ord>(
     let home = direct_owned_storage(types, machine, observed)
         .or_else(|| analysis.location(identity, observation, observed))?;
     let mut sources = Vec::new();
+    let mut target = None;
     for &producer in machine.flow.keys() {
         if producer == observation {
             continue;
         }
         for (written, id) in actual_writes(producer) {
-            let destinations = if machine.payload_producers.get(&producer) == Some(&written.root) {
-                vec![written.clone()]
+            let destination = if machine.payload_producers.get(&producer) == Some(&written.root) {
+                written
             } else {
                 let Some(destination) = direct_owned_storage(types, machine, &written)
                     .or_else(|| analysis.location(identity, producer, &written))
                 else {
                     continue;
                 };
-                vec![destination]
-            };
-            let [destination] = destinations.as_slice() else {
-                continue;
+                destination
             };
             if destination.root != home.root || !home.path.starts_with(&destination.path) {
                 continue;
@@ -731,21 +736,19 @@ pub fn projected_stored_sources_in<'rows, Source: Ord>(
             let Some(id) = project(id, &home.path[destination.path.len()..]) else {
                 continue;
             };
-            if require_unchanged_between(
-                machine,
-                analysis,
-                producer,
-                observation,
-                &DescriptorPayloadTarget::current(home.clone()),
-            )
-            .is_ok()
+            let current_target =
+                target.get_or_insert_with(|| DescriptorPayloadTarget::current(home.clone()));
+            if require_unchanged_between(machine, analysis, producer, observation, current_target)
+                .is_ok()
             {
                 sources.push(id);
             }
         }
     }
-    sources.sort();
-    sources.dedup();
+    if sources.len() > 1 {
+        sources.sort();
+        sources.dedup();
+    }
     (!sources.is_empty()).then_some(sources)
 }
 

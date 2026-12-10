@@ -1,0 +1,147 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/scalar_captures.rs`.
+// Validates scalar arrival bindings (direct argument values vs structural case payload storage
+// captures) and resident value transfer capture classification (complete vs escaped/address).
+
+public const CAP_OK: u8 = 0u8;
+public const CAP_ERR_ARITY: u8 = 1u8;
+public const CAP_ERR_MISSING_BINDER: u8 = 2u8;
+public const CAP_ERR_TYPE_MISMATCH: u8 = 3u8;
+public const CAP_ERR_CAPACITY: u8 = 4u8;
+
+public const OPERAND_VALUE: u8 = 0u8;
+public const OPERAND_STORAGE: u8 = 1u8;
+
+public const TRANSFER_NONE: u8 = 0u8;
+public const TRANSFER_COMPLETE: u8 = 1u8;
+public const TRANSFER_UNRESOLVED_ESCAPE: u8 = 2u8;
+public const TRANSFER_UNRESOLVED_ADDR: u8 = 3u8;
+
+public data ValueTypeEntry [copy] {
+    value_id: u64;
+    scalar_type_tag: u64;
+}
+
+public data CapturedOperandRow [copy] {
+    formal_id: u64;
+    kind: u8;
+    actual_or_location_id: u64;
+    scalar_type_tag: u64;
+}
+
+public data CaptureBuildResult [copy] {
+    error: u8;
+    count: u64;
+}
+
+machine find_value_type_loop(
+    types: @[ValueTypeEntry],
+    value_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    ensures result <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> types.length,
+        false -> {
+            transition (types[idx].value_id == value_id) {
+                true -> idx,
+                false -> find_value_type_loop(types, value_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine bind_direct_arrivals_loop(
+    types: @[ValueTypeEntry],
+    formals: @[ValueTypeEntry],
+    actuals: @[u64],
+    idx: u64,
+    out: @mutable [CapturedOperandRow]
+) -> CaptureBuildResult
+    requires formals.length == actuals.length
+    requires idx <= formals.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == formals.length) {
+        true -> {
+            transition (idx <= out.length) {
+                true -> CaptureBuildResult { error: CAP_OK, count: idx },
+                false -> CaptureBuildResult { error: CAP_ERR_CAPACITY, count: out.length }
+            }
+        },
+        false -> {
+            let formal: ValueTypeEntry = formals[idx];
+            let actual_id: u64 = actuals[idx];
+            let tidx: u64 = find_value_type_loop(types, actual_id, 0u64);
+            transition (tidx == types.length) {
+                true -> CaptureBuildResult { error: CAP_ERR_MISSING_BINDER, count: 0u64 },
+                false -> {
+                    let actual_ty: u64 = types[tidx].scalar_type_tag;
+                    transition (actual_ty != formal.scalar_type_tag) {
+                        true -> CaptureBuildResult { error: CAP_ERR_TYPE_MISMATCH, count: 0u64 },
+                        false -> {
+                            transition (idx >= out.length) {
+                                true -> CaptureBuildResult { error: CAP_ERR_CAPACITY, count: 0u64 },
+                                false -> {
+                                    out[idx] = CapturedOperandRow {
+                                        formal_id: formal.value_id,
+                                        kind: OPERAND_VALUE,
+                                        actual_or_location_id: actual_id,
+                                        scalar_type_tag: actual_ty
+                                    };
+                                    bind_direct_arrivals_loop(types, formals, actuals, idx + 1u64, out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind_direct_scalar_arrivals(
+    types: @[ValueTypeEntry],
+    formals: @[ValueTypeEntry],
+    actuals: @[u64],
+    out: @mutable [CapturedOperandRow]
+) -> CaptureBuildResult
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (actuals.length != formals.length) {
+        true -> CaptureBuildResult { error: CAP_ERR_ARITY, count: 0u64 },
+        false -> {
+            transition (formals.length == 0u64) {
+                true -> CaptureBuildResult { error: CAP_OK, count: 0u64 },
+                false -> bind_direct_arrivals_loop(types, formals, actuals, 0u64, out)
+            }
+        }
+    }
+}
+
+public machine classify_resident_value_transfer(
+    is_transfer_op: bool,
+    step_may_escape: bool,
+    has_storage_derivation_hit: bool
+) -> u8
+    terminates?
+{
+    transition (!is_transfer_op) {
+        true -> TRANSFER_NONE,
+        false -> {
+            transition (step_may_escape) {
+                true -> TRANSFER_UNRESOLVED_ESCAPE,
+                false -> {
+                    transition (has_storage_derivation_hit) {
+                        true -> TRANSFER_UNRESOLVED_ADDR,
+                        false -> TRANSFER_COMPLETE
+                    }
+                }
+            }
+        }
+    }
+}
