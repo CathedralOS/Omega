@@ -1,0 +1,395 @@
+use orbit.omg as orb;
+use masked_cycles.omg as mc;
+
+public trait SynchronizationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+/// Direct brute-force execution of a 3-bit RMW retry loop from `seed` to verify
+/// `orbit_trip` against exact operational semantics (mirrors `spin/orbit/tests.rs`).
+machine sim_3bit_from_seed(
+    op: u32,
+    step: u64,
+    is_signed: bool,
+    cond: |orb|::OrbitCondition,
+    seed: u64
+) -> |orb|::TripResult {
+    let word: u64 = 7u64;
+    let sign: u64 = |orb|::sign_bit(3u64, is_signed);
+    run_steps(op, step & word, cond, word, sign, seed & word, 0u64)
+
+    machine run_steps(
+        op: u32,
+        step: u64,
+        cond: |orb|::OrbitCondition,
+        word: u64,
+        sign: u64,
+        cur: u64,
+        steps: u64
+    ) -> |orb|::TripResult
+        requires steps <= 8u64
+        terminates by 8u64 - steps
+    {
+        let next: u64 = |orb|::rmw_step(op, cur, step, word);
+        let exited: bool = !|orb|::condition_matches(cond, cur, word, sign);
+        transition !exited && steps < 8u64 {
+            true -> run_steps(op, step, cond, word, sign, next, steps + 1u64),
+            _ ->
+                match exited {
+                    true -> |orb|::TripResult { kind: |orb|::TRIP_RETURNS, has_post: true, post: next },
+                    _ -> |orb|::TripResult { kind: |orb|::TRIP_STUCK, has_post: false, post: 0u64 }
+                }
+        }
+    }
+}
+
+public machine test_orbit_3bit_exhaustive_differential()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // Test all combinations of: op in {ADD, SUB, XOR}, is_signed in {false, true},
+    // order in {LESS, EQUAL, GREATER}, positive in {false, true}, step in 0..8,
+    // pivot in 0..8, mask in {7, 5, 6, 0}, both with concrete seed and unknown seed!
+    check_ops(1u32);
+
+    machine check_case(
+        op: u32,
+        is_signed: bool,
+        order: u32,
+        positive: bool,
+        step: u64,
+        pivot: u64,
+        mask: u64
+    )
+        crashes? Trap
+    {
+        let cond: |orb|::OrbitCondition = |orb|::OrbitCondition { order: order, positive: positive, pivot: pivot, mask: mask };
+        // Check all 8 concrete seeds AND aggregate behavior for unknown seed.
+        check_seeds(op, is_signed, cond, step, 0u64, true, true, true, 0u64);
+
+        machine check_seeds(
+            op: u32,
+            is_signed: bool,
+            cond: |orb|::OrbitCondition,
+            step: u64,
+            seed: u64,
+            all_stuck: bool,
+            all_ret: bool,
+            same_post: bool,
+            first_post: u64
+        )
+            crashes? Trap
+            requires seed <= 8u64
+            terminates by 8u64 - seed
+        {
+            transition seed < 8u64 {
+                true -> {
+                    let sim: |orb|::TripResult = sim_3bit_from_seed(op, step, is_signed, cond, seed);
+                    let got: |orb|::TripResult = |orb|::orbit_trip(op, step, 3u64, is_signed, cond, true, seed);
+                    require_true(got.kind == sim.kind);
+                    match got.has_post {
+                        true -> require_true(sim.has_post && got.post == sim.post),
+                        _ -> {
+                        }
+                    };
+                    let is_stuck: bool = sim.kind == |orb|::TRIP_STUCK;
+                    let is_ret: bool = sim.kind == |orb|::TRIP_RETURNS;
+                    let next_first: u64 = match seed == 0u64 {
+                        true -> sim.post,
+                        _ -> first_post
+                    };
+                    let next_same: bool = same_post && is_ret && (seed == 0u64 || sim.post == first_post);
+                    check_seeds(op, is_signed, cond, step, seed + 1u64, all_stuck && is_stuck, all_ret && is_ret, next_same, next_first)
+                },
+                _ -> {
+                    // Verify unknown-seed decision agrees with the universal behavior across all 8 seeds.
+                    let unk: |orb|::TripResult = |orb|::orbit_trip(op, step, 3u64, is_signed, cond, false, 0u64);
+                    match unk.kind == |orb|::TRIP_STUCK {
+                        true -> require_true(all_stuck),
+                        _ ->
+                            match unk.kind == |orb|::TRIP_RETURNS {
+                                true -> {
+                                    require_true(all_ret);
+                                    match unk.has_post {
+                                        true -> require_true(same_post && unk.post == first_post),
+                                        _ -> {
+                                        }
+                                    };
+                                },
+                                _ -> {
+                                }
+                            }
+                    };
+                }
+            }
+        }
+    }
+
+    machine check_pivots(
+        op: u32,
+        is_signed: bool,
+        order: u32,
+        positive: bool,
+        step: u64,
+        mask: u64,
+        pivot: u64
+    )
+        crashes? Trap
+        requires pivot <= 8u64
+        terminates by 8u64 - pivot
+    {
+        transition pivot < 8u64 {
+            true -> {
+                check_case(op, is_signed, order, positive, step, pivot, mask);
+                check_pivots(op, is_signed, order, positive, step, mask, pivot + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_steps(
+        op: u32,
+        is_signed: bool,
+        order: u32,
+        positive: bool,
+        step: u64
+    )
+        crashes? Trap
+        requires step <= 8u64
+        terminates by 8u64 - step
+    {
+        transition step < 8u64 {
+            true -> {
+                check_pivots(op, is_signed, order, positive, step, 7u64, 0u64);
+                check_pivots(op, is_signed, order, positive, step, 5u64, 0u64);
+                check_pivots(op, is_signed, order, positive, step, 0u64, 0u64);
+                check_steps(op, is_signed, order, positive, step + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_orders(
+        op: u32,
+        is_signed: bool,
+        order: u32
+    )
+        crashes? Trap
+        requires order <= 3u32
+        terminates by 3u32 - order
+    {
+        transition order < 3u32 {
+            true -> {
+                check_steps(op, is_signed, order, true, 0u64);
+                check_steps(op, is_signed, order, false, 0u64);
+                check_orders(op, is_signed, order + 1u32)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_ops(
+        op: u32
+    )
+        crashes? Trap
+        requires op >= 1u32 && op <= 4u32
+        terminates by 4u32 - op
+    {
+        transition op <= 3u32 {
+            true -> {
+                check_orders(op, false, 0u32);
+                check_orders(op, true, 0u32);
+                check_ops(op + 1u32)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_masked_cycles_all_five_cases()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // 1. Valid interrupt wait loop with consumed claim self-edge -> acyclic.
+    let e1: [|mc|::MaskedCfgEdge; 4] = [
+        |mc|::MaskedCfgEdge {
+            from: 0u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 1u64,
+            to: 2u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 1u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: true
+        },
+        |mc|::MaskedCfgEdge {
+            from: 2u64,
+            to: 1u64,
+            must_unmask: true,
+            consumed_wake_edge: false
+        }
+    ];
+    require_true(|mc|::masked_subgraph_is_acyclic(3u64, 7u64, @e1[..], 4u64));
+
+    // 2. R11_02 masked inner sub-cycle -> rejected.
+    let e2: [|mc|::MaskedCfgEdge; 6] = [
+        |mc|::MaskedCfgEdge {
+            from: 0u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 1u64,
+            to: 2u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 2u64,
+            to: 3u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 3u64,
+            to: 1u64,
+            must_unmask: true,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 2u64,
+            to: 4u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 4u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        }
+    ];
+    require_true(!|mc|::masked_subgraph_is_acyclic(5u64, 31u64, @e2[..], 6u64));
+
+    // 3. Unconsumed masked self-edge -> rejected.
+    let e3: [|mc|::MaskedCfgEdge; 2] = [
+        |mc|::MaskedCfgEdge {
+            from: 0u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 1u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        }
+    ];
+    require_true(!|mc|::masked_subgraph_is_acyclic(2u64, 3u64, @e3[..], 2u64));
+
+    // 4. Multi-hop masked cycle inside unmasked SCC -> rejected.
+    let e4: [|mc|::MaskedCfgEdge; 6] = [
+        |mc|::MaskedCfgEdge {
+            from: 0u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 1u64,
+            to: 2u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 2u64,
+            to: 3u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 3u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 1u64,
+            to: 4u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 4u64,
+            to: 1u64,
+            must_unmask: true,
+            consumed_wake_edge: false
+        }
+    ];
+    require_true(!|mc|::masked_subgraph_is_acyclic(5u64, 31u64, @e4[..], 6u64));
+
+    // 5. Unreachable masked cycle does not reject acyclic reachable graph.
+    let e5: [|mc|::MaskedCfgEdge; 4] = [
+        |mc|::MaskedCfgEdge {
+            from: 0u64,
+            to: 1u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 1u64,
+            to: 0u64,
+            must_unmask: true,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 2u64,
+            to: 3u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 3u64,
+            to: 2u64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        }
+    ];
+    require_true(|mc|::masked_subgraph_is_acyclic(4u64, 3u64, @e5[..], 4u64));
+}

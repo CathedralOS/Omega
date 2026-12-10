@@ -28,7 +28,8 @@ pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
     reachable: &[bool],
     edges: &[MaskedCfgEdge],
 ) -> bool {
-    let mut adj = vec![Vec::<usize>::new(); block_count];
+    let mut offsets = vec![0usize; block_count + 1];
+    let mut edge_total = 0usize;
     for edge in edges {
         if edge.from >= block_count || edge.to >= block_count {
             continue;
@@ -39,7 +40,26 @@ pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
         if edge.must_unmask || edge.consumed_wake_edge {
             continue;
         }
-        adj[edge.from].push(edge.to);
+        offsets[edge.from + 1] += 1;
+        edge_total += 1;
+    }
+    for i in 0..block_count {
+        offsets[i + 1] += offsets[i];
+    }
+    let mut cursor = offsets[..block_count].to_vec();
+    let mut targets = vec![0usize; edge_total];
+    for edge in edges {
+        if edge.from >= block_count || edge.to >= block_count {
+            continue;
+        }
+        if !reachable[edge.from] || !reachable[edge.to] {
+            continue;
+        }
+        if edge.must_unmask || edge.consumed_wake_edge {
+            continue;
+        }
+        targets[cursor[edge.from]] = edge.to;
+        cursor[edge.from] += 1;
     }
 
     // Standard 3-color iterative DFS: 0 = unvisited, 1 = on stack, 2 = done.
@@ -50,16 +70,16 @@ pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
             continue;
         }
         color[start] = 1;
-        stack.push((start, 0));
+        stack.push((start, offsets[start]));
         while let Some((node, next_idx)) = stack.last_mut() {
             let u = *node;
-            if *next_idx < adj[u].len() {
-                let v = adj[u][*next_idx];
+            if *next_idx < offsets[u + 1] {
+                let v = targets[*next_idx];
                 *next_idx += 1;
                 match color[v] {
                     0 => {
                         color[v] = 1;
-                        stack.push((v, 0));
+                        stack.push((v, offsets[v]));
                     }
                     1 => return false,
                     _ => {}

@@ -1,0 +1,209 @@
+// 1:1 Omega port of universal masked-subgraph acyclicity checking from
+// `psi/semantics/src/storage/synchronization/sync_model/masked_cycles.rs`.
+
+public const MAX_BLOCKS: u64 = 64u64;
+
+public data MaskedCfgEdge [copy] {
+    from: u64;
+    to: u64;
+    must_unmask: bool;
+    consumed_wake_edge: bool;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `masked_cycles::masked_subgraph_is_acyclic`.
+/// Deletes all `must_unmask` and `consumed_wake_edge` edges and returns `true`
+/// iff the remaining reachable subgraph has no directed cycle.
+public machine masked_subgraph_is_acyclic(
+    block_count: u64,
+    reachable_mask: u64,
+    edges: @[MaskedCfgEdge],
+    edge_count: u64
+) -> bool
+    requires block_count <= MAX_BLOCKS && edge_count <= edges.length
+{
+    mutable adj_masks: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    build_adj(block_count, reachable_mask, edges, edge_count, @mutable adj_masks[..], 0u64);
+    check_acyclic(block_count, reachable_mask, @adj_masks[..], 0u64)
+
+    machine build_adj(
+        block_count: u64,
+        reachable_mask: u64,
+        edges: @[MaskedCfgEdge],
+        edge_count: u64,
+        adj_masks: @mutable [u64],
+        i: u64
+    )
+        requires block_count <= MAX_BLOCKS && edge_count <= edges.length && adj_masks.length == MAX_BLOCKS && i <= edge_count
+        terminates by edge_count - i
+    {
+        transition i < edge_count {
+            true -> {
+                let e: MaskedCfgEdge = edges[i];
+                let keep: bool = e.from < block_count && e.to < block_count && (reachable_mask & bit_u64(e.from)) != 0u64 && (reachable_mask & bit_u64(e.to)) != 0u64
+                    && !e.must_unmask && !e.consumed_wake_edge;
+                match keep {
+                    true -> {
+                        adj_masks[e.from] = adj_masks[e.from] | bit_u64(e.to);
+                    },
+                    _ -> {
+                    }
+                };
+                build_adj(block_count, reachable_mask, edges, edge_count, adj_masks, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine reach_from(
+        adj_masks: @[u64],
+        block_count: u64,
+        start_mask: u64
+    ) -> u64
+        requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS
+    {
+        rounds(adj_masks, block_count, start_mask, 0u64)
+
+        machine expand(
+            adj_masks: @[u64],
+            block_count: u64,
+            visited: u64,
+            i: u64,
+            acc: u64
+        ) -> u64
+            requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS && i <= block_count
+            terminates by block_count - i
+        {
+            transition i < block_count {
+                true -> {
+                    let next_acc: u64 = match (visited & bit_u64(i)) != 0u64 {
+                        true -> acc | adj_masks[i],
+                        _ -> acc
+                    };
+                    expand(adj_masks, block_count, visited, i + 1u64, next_acc)
+                },
+                _ -> acc
+            }
+        }
+
+        machine rounds(
+            adj_masks: @[u64],
+            block_count: u64,
+            visited: u64,
+            iter: u64
+        ) -> u64
+            requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS && iter <= block_count
+            terminates by block_count - iter
+        {
+            transition iter < block_count {
+                true -> {
+                    let next: u64 = visited | expand(adj_masks, block_count, visited, 0u64, 0u64);
+                    match next == visited {
+                        true -> visited,
+                        _ -> rounds(adj_masks, block_count, next, iter + 1u64)
+                    }
+                },
+                _ -> visited
+            }
+        }
+    }
+
+    machine check_acyclic(
+        block_count: u64,
+        reachable_mask: u64,
+        adj_masks: @[u64],
+        b: u64
+    ) -> bool
+        requires block_count <= MAX_BLOCKS && adj_masks.length == MAX_BLOCKS && b <= block_count
+        terminates by block_count - b
+    {
+        transition b < block_count {
+            true ->
+                match (reachable_mask & bit_u64(b)) == 0u64 {
+                    true -> check_acyclic(block_count, reachable_mask, adj_masks, b + 1u64),
+                    _ -> {
+                        let fwd: u64 = reach_from(adj_masks, block_count, adj_masks[b]);
+                        match (fwd & bit_u64(b)) != 0u64 {
+                            true -> false,
+                            _ -> check_acyclic(block_count, reachable_mask, adj_masks, b + 1u64)
+                        }
+                    }
+                },
+            _ -> true
+        }
+    }
+}
