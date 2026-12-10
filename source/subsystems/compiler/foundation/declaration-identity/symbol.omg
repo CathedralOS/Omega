@@ -1,0 +1,337 @@
+// Symbol handles, kinds, retained spellings, paths, parameter occurrences,
+// trust-declaration commitments, and authored root-grant descriptors.
+// Mirrors `source-rust/subsystems/compiler/foundation/declaration-identity/src/{lib,symbol,trust_declarations,root_grants}.rs` 1:1.
+
+public const HANDLE_INVALID: u32 = 0xffffffffu32;
+
+// --- SymbolKind (exact declaration order from `symbol.rs`) ------------------
+
+public const SYM_UNKNOWN: u8 = 0u8;
+public const SYM_ROOT: u8 = 1u8;
+public const SYM_MODULE: u8 = 2u8;
+public const SYM_BUILTIN_TYPE: u8 = 3u8;
+public const SYM_BUILTIN_FUNCTION: u8 = 4u8;
+public const SYM_DATA: u8 = 5u8;
+public const SYM_DOMAIN: u8 = 6u8;
+public const SYM_FIELD: u8 = 7u8;
+public const SYM_VARIANT: u8 = 8u8;
+public const SYM_MACHINE: u8 = 9u8;
+public const SYM_OPERATOR: u8 = 10u8;
+public const SYM_MEASURE: u8 = 11u8;
+public const SYM_PROPOSITION: u8 = 12u8;
+public const SYM_MATHEMATICAL_DEFINITION: u8 = 13u8;
+public const SYM_STATE: u8 = 14u8;
+public const SYM_TRAIT: u8 = 15u8;
+public const SYM_CONFORMANCE: u8 = 16u8;
+public const SYM_CONST: u8 = 17u8;
+public const SYM_CONFORMANCE_PARAMETER: u8 = 18u8;
+public const SYM_WIRE_SCHEMA: u8 = 19u8;
+public const SYM_PARAMETER: u8 = 20u8;
+public const SYM_TYPE_PARAMETER: u8 = 21u8;
+public const SYM_MACHINE_PARAMETER: u8 = 22u8;
+public const SYM_CALLABLE_CONTRACT: u8 = 23u8;
+public const SYM_PROPOSITION_PARAMETER: u8 = 24u8;
+public const SYM_PROPOSITION_MACHINE_PARAMETER: u8 = 25u8;
+public const SYM_LOCAL: u8 = 26u8;
+public const SYM_HOST_CAPABILITY: u8 = 27u8;
+public const SYM_OBJECT: u8 = 28u8;
+public const SYM_FUNCTION: u8 = 29u8;
+public const SYM_SECTION: u8 = 30u8;
+public const SYM_IMPORT: u8 = 31u8;
+public const SYM_TYPE_ALIAS: u8 = 32u8;
+
+// --- Handles, Spans, Paths, Symbols, ParameterOccurrence --------------------
+
+public data SymbolHandle [copy] {
+    raw: u32;
+}
+
+public data SymbolSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public data SymbolNameHandle [copy] {
+    raw: u32;
+}
+
+public data SourceSpan [copy] {
+    source_id: u32;
+    start: u32;
+    end: u32;
+}
+
+public data SymbolPath [copy] {
+    root: SymbolHandle;
+    members: SymbolSpan;
+}
+
+public data ParameterOccurrence [copy] {
+    ordinal: u64;
+    symbol: SymbolHandle;
+}
+
+public data Symbol [copy] {
+    parent: SymbolHandle;
+    declaration_owner: SymbolHandle;
+    children: SymbolSpan;
+    kind: u8;
+    name: SymbolNameHandle;
+    generated_from: SymbolHandle;
+}
+
+public machine symbol_handle_invalid(
+) -> SymbolHandle
+    reaches none
+{
+    SymbolHandle { raw: HANDLE_INVALID }
+}
+
+public machine symbol_handle_is_valid(
+    h: SymbolHandle
+) -> bool
+    reaches none
+{
+    h.raw != HANDLE_INVALID
+}
+
+public machine symbol_name_handle_invalid(
+) -> SymbolNameHandle
+    reaches none
+{
+    SymbolNameHandle { raw: HANDLE_INVALID }
+}
+
+public machine source_span_eq(
+    a: SourceSpan,
+    b: SourceSpan
+) -> bool
+    reaches none
+{
+    a.source_id == b.source_id && a.start == b.start && a.end == b.end
+}
+
+public machine symbol_default(
+) -> Symbol
+    reaches none
+{
+    Symbol {
+        parent: symbol_handle_invalid(),
+        declaration_owner: symbol_handle_invalid(),
+        children: SymbolSpan { start: 0u32, len: 0u32 },
+        kind: SYM_UNKNOWN,
+        name: symbol_name_handle_invalid(),
+        generated_from: symbol_handle_invalid()
+    }
+}
+
+// --- Retained SymbolName (`symbol::name`) -----------------------------------
+
+public const NAME_MISSING: u8 = 0u8;
+public const NAME_SOURCE: u8 = 1u8;
+public const NAME_SOURCE_SLICE: u8 = 2u8;
+public const NAME_OWNED_SOURCE: u8 = 3u8;
+public const NAME_STATIC: u8 = 4u8;
+public const NAME_OWNED: u8 = 5u8;
+
+public data SymbolName [copy] {
+    storage_kind: u8;
+    text_start: u32;
+    text_len: u32;
+    source_span: SourceSpan;
+}
+
+public machine symbol_name_missing(
+) -> SymbolName
+    reaches none
+{
+    SymbolName {
+        storage_kind: NAME_MISSING,
+        text_start: 0u32,
+        text_len: 0u32,
+        source_span: SourceSpan { source_id: 0u32, start: 0u32, end: 0u32 }
+    }
+}
+
+public machine symbol_name_source(
+    span: SourceSpan
+) -> SymbolName
+    reaches none
+{
+    SymbolName {
+        storage_kind: NAME_SOURCE,
+        text_start: 0u32,
+        text_len: 0u32,
+        source_span: span
+    }
+}
+
+public machine symbol_name_source_slice(
+    text_start: u32,
+    text_len: u32,
+    span: SourceSpan
+) -> SymbolName
+    reaches none
+{
+    SymbolName {
+        storage_kind: NAME_SOURCE_SLICE,
+        text_start: text_start,
+        text_len: text_len,
+        source_span: span
+    }
+}
+
+public machine symbol_name_owned_source(
+    text_start: u32,
+    text_len: u32,
+    span: SourceSpan
+) -> SymbolName
+    reaches none
+{
+    SymbolName {
+        storage_kind: NAME_OWNED_SOURCE,
+        text_start: text_start,
+        text_len: text_len,
+        source_span: span
+    }
+}
+
+public machine symbol_name_owned(
+    text_start: u32,
+    text_len: u32
+) -> SymbolName
+    reaches none
+{
+    SymbolName {
+        storage_kind: NAME_OWNED,
+        text_start: text_start,
+        text_len: text_len,
+        source_span: SourceSpan { source_id: 0u32, start: 0u32, end: 0u32 }
+    }
+}
+
+public machine symbol_name_has_spelling(
+    name: SymbolName
+) -> bool
+    reaches none
+{
+    name.storage_kind != NAME_SOURCE
+}
+
+public machine symbol_name_has_source_span(
+    name: SymbolName
+) -> bool
+    reaches none
+{
+    name.storage_kind == NAME_SOURCE || name.storage_kind == NAME_SOURCE_SLICE || name.storage_kind == NAME_OWNED_SOURCE
+}
+
+machine is_retained_source_spelling(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind == NAME_SOURCE_SLICE || kind == NAME_OWNED_SOURCE
+}
+
+machine text_spans_eq(
+    buf_a: @[u8],
+    sa: u64,
+    la: u64,
+    buf_b: @[u8],
+    sb: u64,
+    lb: u64
+) -> bool
+    reaches none
+    terminates?
+{
+    transition la == lb && sa <= buf_a.length && la <= buf_a.length - sa && sb <= buf_b.length && lb <= buf_b.length - sb {
+        true -> walk(buf_a, sa, buf_b, sb, la, 0u64),
+        _ -> false
+    }
+    machine walk(
+        buf_a: @[u8],
+        sa: u64,
+        buf_b: @[u8],
+        sb: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb
+        reaches none
+        terminates?
+    {
+        transition i < len {
+            true -> step(buf_a, sa, buf_b, sb, len, i),
+            _ -> true
+        }
+    }
+    machine step(
+        buf_a: @[u8],
+        sa: u64,
+        buf_b: @[u8],
+        sb: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb, i < len
+        reaches none
+        terminates?
+    {
+        transition buf_a[sa + i] == buf_b[sb + i] {
+            true -> walk(buf_a, sa, buf_b, sb, len, i + 1u64),
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `SymbolNameStorage::eq`: `SourceSlice` and `OwnedSource` compare
+// equal whenever their retained spelling slice and `source_span` agree.
+public machine symbol_name_eq(
+    a: SymbolName,
+    buf_a: @[u8],
+    b: SymbolName,
+    buf_b: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    transition {
+        is_retained_source_spelling(a.storage_kind) && is_retained_source_spelling(b.storage_kind) ->
+            (source_span_eq(a.source_span, b.source_span) && text_spans_eq(
+                buf_a,
+                a.text_start as u64,
+                a.text_len as u64,
+                buf_b,
+                b.text_start as u64,
+                b.text_len as u64
+            )),
+        a.storage_kind == NAME_MISSING && b.storage_kind == NAME_MISSING -> true,
+        a.storage_kind == NAME_SOURCE && b.storage_kind == NAME_SOURCE -> source_span_eq(a.source_span, b.source_span),
+        a.storage_kind == NAME_STATIC && b.storage_kind == NAME_STATIC ->
+            text_spans_eq(buf_a, a.text_start as u64, a.text_len as u64, buf_b, b.text_start as u64, b.text_len as u64),
+        a.storage_kind == NAME_OWNED && b.storage_kind == NAME_OWNED ->
+            text_spans_eq(buf_a, a.text_start as u64, a.text_len as u64, buf_b, b.text_start as u64, b.text_len as u64),
+        _ -> false
+    }
+}
+
+// --- TrustDeclarations & AuthoredRootGrant vocabulary -----------------------
+
+public const TRUST_CARD_OK: u8 = 0u8;
+public const TRUST_CARD_MISSING: u8 = 1u8;
+public const TRUST_CARD_DUPLICATE: u8 = 2u8;
+
+public data AcceptedTemplateDeclaration [copy] {
+    report_fingerprint: u64;
+    commitment: [u8; 32];
+}
+
+public data AcceptedContractDeclaration [copy] {
+    report_fingerprint: u64;
+    commitment: [u8; 32];
+}
+
+public const ROOT_GRANT_PROVIDER: u8 = 0u8;
+public const ROOT_GRANT_BOUNDARY_REQ: u8 = 1u8;
+public const ROOT_GRANT_ACCEPTED_MACHINE: u8 = 2u8;

@@ -1,0 +1,253 @@
+// Requirement-based unit tests for `declaration-identity/` mirroring
+// `source-rust/subsystems/compiler/foundation/declaration-identity/` tests 1:1.
+
+use declaration-identity/builtin.omg as bi;
+use declaration-identity/primitive.omg as pr;
+use declaration-identity/symbol.omg as sym;
+
+public trait DeclIdTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition ok {
+        true -> {
+        },
+        _ -> {
+            let zero: u64 = 0u64;
+            let _trap: u64 = 1u64 /! zero;
+        }
+    }
+}
+
+machine slice_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    transition a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length, i < a.length
+        terminates?
+    {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1u64),
+            _ -> false
+        }
+    }
+}
+
+// 1:1 port of `tests/builtin_contracts.rs::integer_atoms_are_carriers_and_only_roster_spellings_have_slots`
+machine decl_id_builtin_roster_and_integer_carriers()
+    satisfies DeclIdTests::run
+    crashes? Trap
+    terminates?
+{
+    let installed_ints: u64 = walk_roster(0u64, 0u64);
+
+    mutable s_buf: [u8; 32];
+    let u64_len: u64 = |bi|::atom_symbol_name(|bi|::atom_u64(), @mutable s_buf[..]);
+    let u64_ok: bool = u64_len == 3u64 && slice_eq(@s_buf[0..3], "u64");
+    let u8_len: u64 = |bi|::atom_symbol_name(|bi|::atom_u8(), @mutable s_buf[..]);
+    let u8_ok: bool = u8_len == 2u64 && slice_eq(@s_buf[0..2], "u8");
+
+    // Odd width `u13` is a fixed integer outside the 27-entry root roster.
+    let odd: |bi|::BuiltinTypeAtom = |bi|::atom_integer(|bi|::fixed_int_unsigned(13u16));
+    let odd_ord: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(odd);
+    let odd_sym_len: u64 = |bi|::atom_symbol_name(odd, @mutable s_buf[..]);
+    let odd_sym_ok: bool = odd_sym_len == 3u64 && slice_eq(@s_buf[0..3], "u13");
+    let odd_id_len: u64 = |bi|::atom_identity(odd, @mutable s_buf[..]);
+    let odd_id_ok: bool = odd_id_len == 3u64 && slice_eq(@s_buf[0..3], "u13");
+
+    let ord_i32: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(|bi|::atom_integer(|bi|::fixed_int_signed(32u16)));
+    let ord_u32: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(|bi|::atom_integer(|bi|::fixed_int_unsigned(32u16)));
+
+    // Address, UInt, Int are NOT fixed integers.
+    let non_fixed_ok: bool = !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_ADDRESS)).found && !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_UINT)).found
+        && !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_INT)).found;
+
+    // Spelling recognition positive and negative twins.
+    let spell_ok: bool = |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("u64") && |bi|::atom_is_builtin_type_spelling("i13")
+        && |bi|::atom_is_builtin_type_spelling("u") && |bi|::atom_is_builtin_type_spelling("AtomicU32") && |bi|::atom_is_builtin_type_spelling("Atomic")
+        && |bi|::atom_is_builtin_type_spelling("SyscallResult") && !|bi|::atom_is_builtin_type_spelling("") && !|bi|::atom_is_builtin_type_spelling("AtomicCustom")
+        && !|bi|::atom_is_builtin_type_spelling("u64x") && !|bi|::atom_is_builtin_type_spelling("Result");
+
+    // Atomic shorthand resident checks.
+    let res_au32: |bi|::AtomResult = |bi|::atom_atomic_shorthand_resident(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U32));
+    let res_abool: |bi|::AtomResult = |bi|::atom_atomic_shorthand_resident(|bi|::atom_simple(|bi|::ATOM_ATOMIC_BOOL));
+    let res_atomic_param: |bi|::AtomResult = |bi|::atom_atomic_shorthand_resident(|bi|::atom_simple(|bi|::ATOM_ATOMIC));
+    let atomic_ok: bool = |bi|::atom_is_atomic(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U32)) && |bi|::atom_is_atomic(|bi|::atom_simple(|bi|::ATOM_ATOMIC))
+        && !|bi|::atom_is_atomic(|bi|::atom_u64()) && res_au32.found && |bi|::atom_same(res_au32.atom, |bi|::atom_integer(|bi|::fixed_int_unsigned(32u16)))
+        && res_abool.found && |bi|::atom_same(res_abool.atom, |bi|::atom_simple(|bi|::ATOM_BOOL)) && !res_atomic_param.found;
+
+    // Out-of-bounds ordinal returns not found, and `atom_same` distinguishes unbounded signedness.
+    let oob: |bi|::AtomResult = |bi|::atom_from_ordinal(|bi|::BUILTIN_TYPE_COUNT);
+    let same_ok: bool = |bi|::atom_same(|bi|::atom_unbounded_integer(true), |bi|::atom_unbounded_integer(true)) && !|bi|::atom_same(
+        |bi|::atom_unbounded_integer(true),
+        |bi|::atom_unbounded_integer(false)
+    ) && |bi|::atom_same(|bi|::atom_simple(|bi|::ATOM_BOOL), |bi|::atom_simple(|bi|::ATOM_BOOL)) && !|bi|::atom_same(
+        |bi|::atom_simple(|bi|::ATOM_BOOL),
+        |bi|::atom_simple(|bi|::ATOM_F64)
+    );
+
+    require_true(installed_ints == 8u64 && u64_ok && u8_ok && |bi|::atom_is_fixed_integer(odd) && !odd_ord.found && odd_sym_ok && odd_id_ok && ord_i32.found
+        && ord_u32.found && ord_i32.ordinal != ord_u32.ordinal && non_fixed_ok && spell_ok && atomic_ok && !oob.found && same_ok);
+
+    machine walk_roster(
+        ord: u64,
+        int_cnt: u64
+    ) -> u64
+        requires int_cnt <= ord
+        crashes? Trap
+        terminates?
+    {
+        transition ord < |bi|::BUILTIN_TYPE_COUNT {
+            true -> step_roster(ord, int_cnt),
+            _ -> int_cnt
+        }
+    }
+    machine step_roster(
+        ord: u64,
+        int_cnt: u64
+    ) -> u64
+        requires ord < |bi|::BUILTIN_TYPE_COUNT, int_cnt <= ord
+        crashes? Trap
+        terminates?
+    {
+        let ar: |bi|::AtomResult = |bi|::atom_from_ordinal(ord);
+        let back: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(ar.atom);
+        require_true(ar.found && back.found && back.ordinal == ord);
+        let fi: |bi|::ParseFixedInt = |bi|::atom_fixed_integer(ar.atom);
+        transition fi.found {
+            true -> {
+                mutable b1: [u8; 32];
+                mutable b2: [u8; 32];
+                let l1: u64 = |bi|::atom_symbol_name(ar.atom, @mutable b1[..]);
+                let l2: u64 = |bi|::atom_identity(ar.atom, @mutable b2[..]);
+                require_true(|bi|::atom_is_fixed_integer(ar.atom) && |bi|::atom_is_canonical_const_scalar(ar.atom) && l1 > 0u64 && l1 <= 32u64 && l2 == l1);
+                match l1 > 0u64 && l1 <= 32u64 {
+                    true -> {
+                        let parsed: |bi|::ParseFixedInt = |bi|::fixed_int_from_decimal_spelling(@b1[0..l1]);
+                        require_true(parsed.found && parsed.carrier.width == fi.carrier.width && parsed.carrier.signed == fi.carrier.signed);
+                    },
+                    _ -> {
+                    }
+                };
+                walk_roster(ord + 1u64, int_cnt + 1u64)
+            },
+            _ -> {
+                require_true(!|bi|::atom_is_fixed_integer(ar.atom));
+                walk_roster(ord + 1u64, int_cnt)
+            }
+        }
+    }
+}
+
+// 1:1 port of `primitive.rs::tests::only_signed_integer_carriers_are_signed_integers` + predicates
+machine decl_id_primitive_projections_and_sizes()
+    satisfies DeclIdTests::run
+    crashes? Trap
+    terminates?
+{
+    let pi8: |pr|::PrimitiveType = |pr|::prim_integer(|bi|::fixed_int_signed(8u16));
+    let pu8: |pr|::PrimitiveType = |pr|::prim_u8();
+    let pbool: |pr|::PrimitiveType = |pr|::prim_simple(|pr|::PRIM_BOOL);
+    let pf32: |pr|::PrimitiveType = |pr|::prim_simple(|pr|::PRIM_F32);
+    let pf64: |pr|::PrimitiveType = |pr|::prim_simple(|pr|::PRIM_F64);
+    let paddr: |pr|::PrimitiveType = |pr|::prim_simple(|pr|::PRIM_ADDR);
+    let psel: |pr|::PrimitiveType = |pr|::prim_simple(|pr|::PRIM_SELECTOR);
+    let punb_s: |pr|::PrimitiveType = |pr|::prim_unbounded_integer(true);
+    let punb_u: |pr|::PrimitiveType = |pr|::prim_unbounded_integer(false);
+
+    // Atom projection: scalars project, atomic/composite atoms return not found.
+    let from_u64: |pr|::PrimResult = |pr|::prim_from_builtin_atom(|bi|::atom_u64());
+    let from_au64: |pr|::PrimResult = |pr|::prim_from_builtin_atom(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U64));
+    let from_slice: |pr|::PrimResult = |pr|::prim_from_builtin_atom(|bi|::atom_simple(|bi|::ATOM_SLICE));
+
+    mutable nbuf: [u8; 16];
+    let sel_len: u64 = |pr|::prim_format_name(psel, @mutable nbuf[..]);
+    let sel_ok: bool = sel_len == 8u64 && slice_eq(@nbuf[0..8], "selector");
+
+    require_true(|pr|::prim_is_signed_integer(pi8) && |pr|::prim_is_signed_integer(punb_s) && !|pr|::prim_is_signed_integer(pu8) && !|pr|::prim_is_signed_integer(pbool)
+        && !|pr|::prim_is_signed_integer(pf32) && !|pr|::prim_is_signed_integer(pf64) && !|pr|::prim_is_signed_integer(paddr) && !|pr|::prim_is_signed_integer(psel)
+        && |pr|::prim_is_unsigned_integer(pu8) && |pr|::prim_is_unsigned_integer(punb_u) && |pr|::prim_scalar_byte_size(pbool) == 1u64 && |pr|::prim_scalar_byte_size(pf32) == 4u64
+        && |pr|::prim_scalar_byte_size(pf64) == 8u64 && |pr|::prim_scalar_byte_size(paddr) == 8u64 && |pr|::prim_scalar_byte_size(psel) == 8u64
+        && |pr|::prim_scalar_byte_size(punb_s) == 0u64 && |pr|::prim_accepts_integer_literal(paddr) && |pr|::prim_accepts_float_literal(pf32)
+        && !|pr|::prim_accepts_integer_literal(pf64) && from_u64.found && from_u64.prim.int_width == 64u16 && !from_au64.found && !from_slice.found
+        && sel_ok);
+}
+
+// 1:1 port of `FixedCoreDeclaration`, `BuiltinType`, `BuiltinTypeMember`, and `symbol::name::tests`
+machine decl_id_core_decls_and_retained_symbol_names()
+    satisfies DeclIdTests::run
+    crashes? Trap
+    terminates?
+{
+    // BuiltinType UInt/Int ordinals couple directly to BuiltinTypeAtom roster.
+    let bt_u: u8 = |bi|::builtin_type_from_name("UInt");
+    let bt_i: u8 = |bi|::builtin_type_from_name("Int");
+    let bt_bad: u8 = |bi|::builtin_type_from_name("u64");
+    let ord_u: |bi|::OrdinalResult = |bi|::builtin_type_ordinal(bt_u);
+    let ord_i: |bi|::OrdinalResult = |bi|::builtin_type_ordinal(bt_i);
+
+    // FixedCoreDeclaration roundtrips.
+    let core_ok: bool = |bi|::core_decl_from_foundation_member("Level") == |bi|::CORE_LEVEL && |bi|::core_decl_from_foundation_member("Type") == |bi|::CORE_TYPE
+        && |bi|::core_decl_from_foundation_member("Strict") == |bi|::CORE_STRICT && |bi|::core_decl_from_foundation_member("Squash") == |bi|::CORE_SQUASH
+        && |bi|::core_decl_from_foundation_member("Identity") == |bi|::CORE_IDENTITY && |bi|::core_decl_from_foundation_member("Box") == |bi|::CORE_BOX
+        && |bi|::core_decl_from_foundation_member("Missing") == |bi|::CORE_DECL_NONE && |bi|::core_decl_from_ordinal(4u64) == |bi|::CORE_IDENTITY
+        && |bi|::core_decl_from_ordinal(6u64) == |bi|::CORE_DECL_NONE && slice_eq(|bi|::core_decl_identity(|bi|::CORE_IDENTITY), "proof-identity")
+        && slice_eq(|bi|::core_decl_name(|bi|::CORE_BOX), "core::Box") && |bi|::atom_same(
+        |bi|::builtin_member_owner(|bi|::MEMBER_ADDRESS_BOUND),
+        |bi|::atom_simple(|bi|::ATOM_ADDRESS)
+    ) && |bi|::builtin_member_ordinal(|bi|::MEMBER_ADDRESS_BOUND) == 0u64;
+
+    // 1:1 port of `symbol.rs::name::tests::retained_names_compare_and_format_only_the_selected_spelling`
+    let sp: |sym|::SourceSpan = |sym|::SourceSpan { source_id: 0u32, start: 0u32, end: 5u32 };
+    let owned_buf: [u8; 5] = "Ready";
+    let src1_buf: [u8; 11] = "Ready first";
+    let src2_buf: [u8; 11] = "Ready other";
+    let wrong_buf: [u8; 5] = "Other";
+    let n_owned: |sym|::SymbolName = |sym|::symbol_name_owned_source(0u32, 5u32, sp);
+    let n_slice1: |sym|::SymbolName = |sym|::symbol_name_source_slice(0u32, 5u32, sp);
+    let n_slice2: |sym|::SymbolName = |sym|::symbol_name_source_slice(0u32, 5u32, sp);
+    let n_diff: |sym|::SymbolName = |sym|::symbol_name_owned_source(0u32, 5u32, sp);
+
+    let sym_def: |sym|::Symbol = |sym|::symbol_default();
+
+    require_true(bt_u == |bi|::BUILTIN_TYPE_UINT && bt_i == |bi|::BUILTIN_TYPE_INT && bt_bad == |bi|::BUILTIN_TYPE_NONE && ord_u.found && ord_u.ordinal == 15u64
+        && ord_i.found && ord_i.ordinal == 16u64 && core_ok && |sym|::symbol_name_eq(n_slice1, @src1_buf[..], n_owned, @owned_buf[..]) && |sym|::symbol_name_eq(
+        n_slice2,
+        @src2_buf[..],
+        n_owned,
+        @owned_buf[..]
+    ) && !|sym|::symbol_name_eq(n_diff, @wrong_buf[..], n_owned, @owned_buf[..]) && |sym|::symbol_name_has_spelling(n_owned) && |sym|::symbol_name_has_source_span(n_owned)
+        && !|sym|::symbol_name_has_spelling(|sym|::symbol_name_source(sp)) && !|sym|::symbol_handle_is_valid(sym_def.parent) && sym_def.kind == |sym|::SYM_UNKNOWN);
+}

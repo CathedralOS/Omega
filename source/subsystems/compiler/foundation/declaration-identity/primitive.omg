@@ -1,0 +1,234 @@
+// Scalar primitive type projection from compiler-installed builtin atoms.
+// Mirrors `source-rust/subsystems/compiler/foundation/declaration-identity/src/primitive.rs` 1:1.
+
+use declaration-identity/builtin.omg as bi;
+
+public const PRIM_BOOL: u8 = 0u8;
+public const PRIM_F32: u8 = 1u8;
+public const PRIM_F64: u8 = 2u8;
+public const PRIM_INTEGER: u8 = 3u8;
+public const PRIM_ADDR: u8 = 4u8;
+public const PRIM_SELECTOR: u8 = 5u8;
+public const PRIM_UNBOUNDED_INTEGER: u8 = 6u8;
+
+public data PrimitiveType [copy] {
+    tag: u8;
+    int_width: u16;
+    int_signed: bool;
+}
+
+public data PrimResult [copy] {
+    found: bool;
+    prim: PrimitiveType;
+}
+
+public machine prim_simple(
+    tag: u8
+) -> PrimitiveType
+    reaches none
+{
+    PrimitiveType { tag: tag, int_width: 0u16, int_signed: false }
+}
+
+public machine prim_integer(
+    carrier: |bi|::FixedInteger
+) -> PrimitiveType
+    reaches none
+{
+    PrimitiveType {
+        tag: PRIM_INTEGER,
+        int_width: carrier.width,
+        int_signed: carrier.signed
+    }
+}
+
+public machine prim_unbounded_integer(
+    signed: bool
+) -> PrimitiveType
+    reaches none
+{
+    PrimitiveType {
+        tag: PRIM_UNBOUNDED_INTEGER,
+        int_width: 0u16,
+        int_signed: signed
+    }
+}
+
+public machine prim_u8(
+) -> PrimitiveType
+    reaches none
+{
+    PrimitiveType { tag: PRIM_INTEGER, int_width: 8u16, int_signed: false }
+}
+
+public machine prim_u64(
+) -> PrimitiveType
+    reaches none
+{
+    PrimitiveType { tag: PRIM_INTEGER, int_width: 64u16, int_signed: false }
+}
+
+public machine prim_from_builtin_atom(
+    atom: |bi|::BuiltinTypeAtom
+) -> PrimResult
+    reaches none
+{
+    transition {
+        atom.tag == |bi|::ATOM_BOOL -> PrimResult { found: true, prim: prim_simple(PRIM_BOOL) },
+        atom.tag == |bi|::ATOM_INTEGER ->
+            PrimResult {
+                found: true,
+                prim: PrimitiveType {
+                    tag: PRIM_INTEGER,
+                    int_width: atom.int_width,
+                    int_signed: atom.int_signed
+                }
+            },
+        atom.tag == |bi|::ATOM_UNBOUNDED_INTEGER -> PrimResult { found: true, prim: prim_unbounded_integer(atom.int_signed) },
+        atom.tag == |bi|::ATOM_ADDRESS -> PrimResult { found: true, prim: prim_simple(PRIM_ADDR) },
+        atom.tag == |bi|::ATOM_F32 -> PrimResult { found: true, prim: prim_simple(PRIM_F32) },
+        atom.tag == |bi|::ATOM_F64 -> PrimResult { found: true, prim: prim_simple(PRIM_F64) },
+        _ -> PrimResult { found: false, prim: prim_simple(PRIM_BOOL) }
+    }
+}
+
+public machine prim_fixed_integer(
+    ty: PrimitiveType
+) -> |bi|::ParseFixedInt
+    reaches none
+{
+    transition ty.tag == PRIM_INTEGER {
+        true -> |bi|::ParseFixedInt {
+                found: true,
+                carrier: |bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }
+            },
+        _ -> |bi|::ParseFixedInt {
+                found: false,
+                carrier: |bi|::FixedInteger { width: 0u16, signed: false }
+            }
+    }
+}
+
+public machine prim_is_integer(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER
+}
+
+public machine prim_is_fixed_integer(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    ty.tag == PRIM_INTEGER
+}
+
+public machine prim_is_signed_integer(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    (ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER) && ty.int_signed
+}
+
+public machine prim_is_unsigned_integer(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    (ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER) && !ty.int_signed
+}
+
+public machine prim_accepts_range_constraint(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    ty.tag == PRIM_F32 || ty.tag == PRIM_F64 || ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER || ty.tag == PRIM_ADDR
+}
+
+public machine prim_accepts_finite_constraint(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    ty.tag == PRIM_F32 || ty.tag == PRIM_F64
+}
+
+public machine prim_accepts_integer_literal(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    prim_accepts_range_constraint(ty) && !prim_accepts_finite_constraint(ty)
+}
+
+public machine prim_accepts_float_literal(
+    ty: PrimitiveType
+) -> bool
+    reaches none
+{
+    ty.tag == PRIM_F32 || ty.tag == PRIM_F64
+}
+
+// Native scalar byte width (1, 2, 4, 8), or 0 when width has no native scalar.
+public machine prim_scalar_byte_size(
+    ty: PrimitiveType
+) -> u64
+    reaches none
+{
+    transition {
+        ty.tag == PRIM_BOOL -> 1u64,
+        ty.tag == PRIM_INTEGER -> |bi|::fixed_int_native_scalar_bytes(|bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }),
+        ty.tag == PRIM_F32 -> 4u64,
+        ty.tag == PRIM_F64 || ty.tag == PRIM_ADDR || ty.tag == PRIM_SELECTOR -> 8u64,
+        _ -> 0u64
+    }
+}
+
+public machine prim_format_name(
+    ty: PrimitiveType,
+    out: @mutable [u8]
+) -> u64
+    reaches none
+    terminates?
+{
+    transition {
+        ty.tag == PRIM_BOOL -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_BOOL), out),
+        ty.tag == PRIM_F32 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_F32), out),
+        ty.tag == PRIM_F64 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_F64), out),
+        ty.tag == PRIM_INTEGER -> |bi|::fixed_int_format_spelling(|bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }, out),
+        ty.tag == PRIM_ADDR -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_ADDRESS), out),
+        ty.tag == PRIM_UNBOUNDED_INTEGER -> |bi|::atom_identity(|bi|::atom_unbounded_integer(ty.int_signed), out),
+        ty.tag == PRIM_SELECTOR -> copy_sel(out),
+        _ -> 0u64
+    }
+    machine copy_sel(
+        out: @mutable [u8]
+    ) -> u64
+        reaches none
+    {
+        transition out.length >= 8u64 {
+            true -> wr_sel(out),
+            _ -> 0u64
+        }
+    }
+    machine wr_sel(
+        out: @mutable [u8]
+    ) -> u64
+        requires out.length >= 8u64
+        reaches none
+    {
+        out[0] = 115u8;
+        out[1] = 101u8;
+        out[2] = 108u8;
+        out[3] = 101u8;
+        out[4] = 99u8;
+        out[5] = 116u8;
+        out[6] = 111u8;
+        out[7] = 114u8;
+        8u64
+    }
+}
