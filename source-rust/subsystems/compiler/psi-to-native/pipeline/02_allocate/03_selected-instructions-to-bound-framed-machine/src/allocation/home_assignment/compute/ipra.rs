@@ -13,7 +13,6 @@
 //! set.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use register_environment::{ValidatedTargetRegisterEnvironment, selected_abi_preservation};
@@ -33,6 +32,93 @@ use selected_instructions::{
 };
 use semantic_vocabulary::MachineId;
 use target::Architecture;
+
+/// Compact dense bitset indexed by `RegisterUnitId(u16)`.
+///
+/// Covers units `0..128` inline on the stack with zero heap allocations
+/// (sufficient for all x86-64 and AArch64 register files), spilling into
+/// `overflow` only if a register model defines unit IDs `>= 128`.
+#[derive(Debug, Clone, Default)]
+struct UnitBitSet {
+    inline: [u64; 2],
+    overflow: Vec<u64>,
+}
+
+impl UnitBitSet {
+    #[inline]
+    fn insert(&mut self, unit: RegisterUnitId) {
+        let idx = usize::from(unit.0);
+        let word = idx >> 6;
+        let bit = 1u64 << (idx & 63);
+        if word < 2 {
+            self.inline[word] |= bit;
+        } else {
+            let overflow_idx = word - 2;
+            if self.overflow.len() <= overflow_idx {
+                self.overflow.resize(overflow_idx + 1, 0);
+            }
+            self.overflow[overflow_idx] |= bit;
+        }
+    }
+
+    #[inline]
+    fn contains(&self, unit: RegisterUnitId) -> bool {
+        let idx = usize::from(unit.0);
+        let word = idx >> 6;
+        let bit = 1u64 << (idx & 63);
+        if word < 2 {
+            (self.inline[word] & bit) != 0
+        } else {
+            self.overflow.get(word - 2).is_some_and(|&w| (w & bit) != 0)
+        }
+    }
+
+    #[inline]
+    fn extend_slice(&mut self, units: &[RegisterUnitId]) {
+        for &unit in units {
+            self.insert(unit);
+        }
+    }
+
+    #[inline]
+    fn union_with(&mut self, other: &Self) {
+        self.inline[0] |= other.inline[0];
+        self.inline[1] |= other.inline[1];
+        if other.overflow.len() > self.overflow.len() {
+            self.overflow.resize(other.overflow.len(), 0);
+        }
+        for (dst, &src) in self.overflow.iter_mut().zip(&other.overflow) {
+            *dst |= src;
+        }
+    }
+
+    #[inline]
+    fn subtract(&mut self, other: &Self) {
+        self.inline[0] &= !other.inline[0];
+        self.inline[1] &= !other.inline[1];
+        for (dst, &src) in self.overflow.iter_mut().zip(&other.overflow) {
+            *dst &= !src;
+        }
+    }
+
+    fn to_sorted_vec(&self) -> Vec<RegisterUnitId> {
+        let mut count = self.inline[0].count_ones() + self.inline[1].count_ones();
+        for &w in &self.overflow {
+            count += w.count_ones();
+        }
+        let mut out = Vec::with_capacity(count as usize);
+        for (word_idx, &word_val) in self.inline.iter().chain(&self.overflow).enumerate() {
+            let mut bits = word_val;
+            let base = (word_idx * 64) as u16;
+            while bits != 0 {
+                let tz = bits.trailing_zeros() as u16;
+                out.push(RegisterUnitId(base + tz));
+                bits &= bits - 1;
+            }
+        }
+        out
+    }
+}
 
 /// Bottom-up (callee-before-caller) allocation order over `SelectedInstructionPlan`.
 #[derive(Debug, Clone)]
@@ -177,9 +263,9 @@ impl CallGraphOrder {
 /// Target-specific metadata precomputed once per allocation pass for IPRA.
 #[derive(Debug, Clone)]
 pub(crate) struct IpraContext {
-    callee_saved: BTreeSet<RegisterUnitId>,
-    allocatable_units: BTreeSet<RegisterUnitId>,
-    frame_scratch_units: Vec<RegisterUnitId>,
+    callee_saved: UnitBitSet,
+    allocatable_units: UnitBitSet,
+    frame_scratch_units: UnitBitSet,
     available_by_class: Vec<Vec<RegisterViewId>>,
     arg_views_mask: u128,
     arg_views: Vec<bool>,
@@ -216,16 +302,12 @@ impl IpraContext {
         availability: &ValidatedAllocatorAvailability,
     ) -> Option<Self> {
         let preservation = selected_abi_preservation(environment).ok()?;
-        let callee_saved: BTreeSet<RegisterUnitId> = preservation
-            .convention
-            .callee_saved
-            .iter()
-            .copied()
-            .collect();
+        let mut callee_saved = UnitBitSet::default();
+        callee_saved.extend_slice(&preservation.convention.callee_saved);
         let model = environment.physical().model();
         let reserved = environment.reservations().reserved_units();
 
-        let mut allocatable_units = BTreeSet::new();
+        let mut allocatable_units = UnitBitSet::default();
         for view in &model.views {
             if view.allocatable {
                 for &unit in view.units.iter().chain(&view.write_units) {
@@ -240,15 +322,13 @@ impl IpraContext {
         // as frame-address scratch registers for large frames, and AAPCS64 linker
         // veneers are also permitted to clobber `x16`/`x17`. Always keep `x16`
         // and `x17` conservatively clobbered across AArch64 calls.
-        let mut frame_scratch_units = Vec::new();
+        let mut frame_scratch_units = UnitBitSet::default();
         if environment.target().architecture == Architecture::Aarch64 {
             for view in &model.views {
                 if matches!(view.name.as_str(), "x16" | "x17") {
-                    frame_scratch_units.extend(view.units.iter().copied());
+                    frame_scratch_units.extend_slice(&view.units);
                 }
             }
-            frame_scratch_units.sort_unstable();
-            frame_scratch_units.dedup();
         }
 
         let max_class_id = model
@@ -318,7 +398,7 @@ impl IpraContext {
 
     #[inline]
     fn is_allocatable_unit(&self, unit: RegisterUnitId) -> bool {
-        self.allocatable_units.contains(&unit)
+        self.allocatable_units.contains(unit)
     }
 }
 
@@ -486,7 +566,7 @@ impl IpraClobberTable {
             }
         }
 
-        let mut clobbered = BTreeSet::new();
+        let mut clobbered = UnitBitSet::default();
         for block in &func.blocks {
             let term = terminator_instruction(&block.terminator);
             for inst in block.instructions.iter().chain(std::iter::once(term)) {
@@ -504,42 +584,40 @@ impl IpraClobberTable {
                         .flatten()
                         && let Some(view) = model.views.get(usize::from(view_id.0))
                     {
-                        clobbered.extend(view.units.iter().copied());
-                        clobbered.extend(view.write_units.iter().copied());
+                        clobbered.extend_slice(&view.units);
+                        clobbered.extend_slice(&view.write_units);
                     }
                 }
                 // 2. Implicit definitions of the instruction.
-                clobbered.extend(inst.implicit_defs.iter().copied());
+                clobbered.extend_slice(&inst.implicit_defs);
                 // 3. Instruction clobbers: narrow direct internal calls to finalized
                 //    callees; keep all other clobbers (FFI, indirect, recursive, ALU) intact.
                 if let Some(callee_id) = inst.kind.machine_callee()
                     && let Some(callee_clobbers) = self.get(callee_id)
                 {
-                    clobbered.extend(callee_clobbers.iter().copied());
+                    clobbered.extend_slice(callee_clobbers);
                     for &unit in &inst.clobbers {
                         if !ctx.is_allocatable_unit(unit) {
                             clobbered.insert(unit);
                         }
                     }
                 } else {
-                    clobbered.extend(inst.clobbers.iter().copied());
+                    clobbered.extend_slice(&inst.clobbers);
                 }
             }
         }
 
         // 4. Target frame-protocol / veneer scratch registers (AArch64 x16/x17).
-        clobbered.extend(ctx.frame_scratch_units.iter().copied());
+        clobbered.union_with(&ctx.frame_scratch_units);
 
         // 5. Subtract ABI callee-saved units: any callee-saved unit written by
         //    `func` is saved in its prologue and restored in its epilogue.
         //    (On AArch64, `d8..d15` low 64-bit units are in `callee_saved`, while
         //    the high 64-bit units of `q8..q15` are NOT, so writing `q8` remains
         //    clobbered for 128-bit callers while `d8` stays preserved.)
-        for unit in &ctx.callee_saved {
-            clobbered.remove(unit);
-        }
+        clobbered.subtract(&ctx.callee_saved);
 
-        self.insert(func.machine, clobbered.into_iter().collect());
+        self.insert(func.machine, clobbered.to_sorted_vec());
     }
 }
 
@@ -562,8 +640,7 @@ pub(crate) fn refine_caller_legality<'a>(
     }
 
     // 1. Collect all IPRA-narrowed direct internal call sites in `caller`.
-    let mut narrowed_sites: BTreeMap<(SelectedBlockId, LiveRangePoint), BTreeSet<RegisterUnitId>> =
-        BTreeMap::new();
+    let mut narrowed_sites: Vec<((SelectedBlockId, LiveRangePoint), UnitBitSet)> = Vec::new();
     for (block_idx, sb) in caller.blocks.iter().enumerate() {
         let Some(domain) = ranges.block_domains.get(block_idx) else {
             continue;
@@ -591,31 +668,56 @@ pub(crate) fn refine_caller_legality<'a>(
                 continue;
             };
             let after_point = LiveRangePoint(domain.start.0 + (inst_idx as u32) * 2 + 1);
-            let mut effective = BTreeSet::new();
-            effective.extend(callee_clobbers.iter().copied());
-            effective.extend(inst.implicit_defs.iter().copied());
+            let mut effective = UnitBitSet::default();
+            effective.extend_slice(callee_clobbers);
+            effective.extend_slice(&inst.implicit_defs);
             for &unit in &inst.clobbers {
                 if !ctx.is_allocatable_unit(unit) {
                     effective.insert(unit);
                 }
             }
-            narrowed_sites.insert((sb.id, after_point), effective);
+            narrowed_sites.push(((sb.id, after_point), effective));
         }
     }
 
     if narrowed_sites.is_empty() {
         return Cow::Borrowed(legality);
     }
+    narrowed_sites.sort_by_key(|&(site, _)| site);
+    // Keep the last entry if duplicate keys ever appeared (matching BTreeMap::insert).
+    let mut write = 0usize;
+    for read in 0..narrowed_sites.len() {
+        if write > 0 && narrowed_sites[write - 1].0 == narrowed_sites[read].0 {
+            narrowed_sites.swap(write - 1, read);
+        } else {
+            if write != read {
+                narrowed_sites.swap(write, read);
+            }
+            write += 1;
+        }
+    }
+    narrowed_sites.truncate(write);
 
-    // 2. For each narrowed call site, precompute the exact set of active
+    // 2. Check if any virtual register actually has a span at a narrowed call
+    //    site before scanning architectural units across all sites.
+    let any_affected = legality.virtual_registers.iter().any(|vreg| {
+        vreg.spans.iter().any(|span| {
+            span.end.0 == span.start.0 + 1
+                && narrowed_sites
+                    .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
+                    .is_ok()
+        })
+    });
+    if !any_affected {
+        return Cow::Borrowed(legality);
+    }
+
+    // 3. For each narrowed call site, precompute the exact set of active
     //    architectural units at `(block, point)` after dropping spurious call
     //    clobbers.
-    let mut blocked_units_at_site: BTreeMap<
-        (SelectedBlockId, LiveRangePoint),
-        BTreeSet<RegisterUnitId>,
-    > = BTreeMap::new();
-    for (&(block, point), effective_clobbers) in &narrowed_sites {
-        let mut blocked = BTreeSet::new();
+    let mut blocked_units_by_site: Vec<UnitBitSet> = Vec::with_capacity(narrowed_sites.len());
+    for &((block, point), ref effective_clobbers) in &narrowed_sites {
+        let mut blocked = UnitBitSet::default();
         for arch_unit in &ranges.architectural_units {
             let live_fragment = arch_unit
                 .fragments
@@ -629,32 +731,18 @@ pub(crate) fn refine_caller_legality<'a>(
                 action.block == block
                     && action.point == point
                     && (action.kind != ArchitecturalUnitActionKind::Clobber
-                        || effective_clobbers.contains(&arch_unit.unit))
+                        || effective_clobbers.contains(arch_unit.unit))
             });
             if active_action {
                 blocked.insert(arch_unit.unit);
             }
         }
-        blocked_units_at_site.insert((block, point), blocked);
+        blocked_units_by_site.push(blocked);
     }
 
-    // 3. Deduplicate refined candidate slices per `(class_id, block, point, is_write)`.
+    // 4. Deduplicate refined candidate slices per `(class_id, site_idx, is_write)`.
     let model = physical.model();
-    let mut site_candidates: BTreeMap<
-        (u16, SelectedBlockId, LiveRangePoint, bool),
-        Arc<[RegisterViewId]>,
-    > = BTreeMap::new();
-
-    // 4. Check if any virtual register actually has a span at a narrowed call site.
-    let any_affected = legality.virtual_registers.iter().any(|vreg| {
-        vreg.spans.iter().any(|span| {
-            span.end.0 == span.start.0 + 1
-                && blocked_units_at_site.contains_key(&(span.block, span.start))
-        })
-    });
-    if !any_affected {
-        return Cow::Borrowed(legality);
-    }
+    let mut site_candidates: Vec<((u16, usize, bool), Arc<[RegisterViewId]>)> = Vec::new();
 
     let mut refined_vregs = Vec::with_capacity(legality.virtual_registers.len());
     for (v_legality, v_range) in legality
@@ -664,7 +752,9 @@ pub(crate) fn refine_caller_legality<'a>(
     {
         let has_narrowed_span = v_legality.spans.iter().any(|span| {
             span.end.0 == span.start.0 + 1
-                && blocked_units_at_site.contains_key(&(span.block, span.start))
+                && narrowed_sites
+                    .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
+                    .is_ok()
         });
         if !has_narrowed_span {
             refined_vregs.push(v_legality.clone());
@@ -673,45 +763,52 @@ pub(crate) fn refine_caller_legality<'a>(
         let mut new_spans = Vec::with_capacity(v_legality.spans.len());
         for span in &v_legality.spans {
             if span.end.0 == span.start.0 + 1
-                && let Some(blocked) = blocked_units_at_site.get(&(span.block, span.start))
+                && let Ok(site_idx) = narrowed_sites
+                    .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
             {
+                let blocked = &blocked_units_by_site[site_idx];
                 // Preserve fixed-constraint spans untouched so exact fixed-view
                 // rules (including non-allocatable fixed views) stay intact.
                 let has_fixed_at_point = v_range.fixed_constraints.iter().any(|fc| match fc.site {
                     selected_instructions::VirtualFixedConstraintSite::Entry => true,
-                    selected_instructions::VirtualFixedConstraintSite::Operand { point, .. } => {
-                        point == span.start
-                    }
+                    selected_instructions::VirtualFixedConstraintSite::Operand {
+                        point, ..
+                    } => point == span.start,
                 });
                 if has_fixed_at_point {
                     new_spans.push(span.clone());
                     continue;
                 }
-                let is_write = v_range.occurrences.iter().any(|occ| {
-                    occ.point == span.start && occ.access != RegisterOperandAccess::Use
-                });
-                let key = (v_legality.class.0, span.block, span.start, is_write);
-                let refined_cands = site_candidates.entry(key).or_insert_with(|| {
-                    let base = ctx
-                        .available_by_class
-                        .get(usize::from(v_legality.class.0))
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
-                    let filtered: Vec<RegisterViewId> = base
-                        .iter()
-                        .copied()
-                        .filter(|&view_id| {
-                            let Some(view) = model.views.get(usize::from(view_id.0)) else {
-                                return false;
-                            };
-                            let read_ok = view.units.iter().all(|u| !blocked.contains(u));
-                            let write_ok = !is_write
-                                || view.write_units.iter().all(|u| !blocked.contains(u));
-                            read_ok && write_ok
-                        })
-                        .collect();
-                    Arc::from(filtered)
-                });
+                let is_write = v_range
+                    .occurrences
+                    .iter()
+                    .any(|occ| occ.point == span.start && occ.access != RegisterOperandAccess::Use);
+                let key = (v_legality.class.0, site_idx, is_write);
+                let refined_cands = match site_candidates.binary_search_by_key(&key, |&(k, _)| k) {
+                    Ok(pos) => &site_candidates[pos].1,
+                    Err(pos) => {
+                        let base = ctx
+                            .available_by_class
+                            .get(usize::from(v_legality.class.0))
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let filtered: Vec<RegisterViewId> = base
+                            .iter()
+                            .copied()
+                            .filter(|&view_id| {
+                                let Some(view) = model.views.get(usize::from(view_id.0)) else {
+                                    return false;
+                                };
+                                let read_ok = view.units.iter().all(|&u| !blocked.contains(u));
+                                let write_ok = !is_write
+                                    || view.write_units.iter().all(|&u| !blocked.contains(u));
+                                read_ok && write_ok
+                            })
+                            .collect();
+                        site_candidates.insert(pos, (key, Arc::from(filtered)));
+                        &site_candidates[pos].1
+                    }
+                };
                 // Soundness guard: refined candidates must be non-empty; if
                 // anything unexpected produced an empty set, keep original.
                 if refined_cands.is_empty() {
@@ -745,6 +842,8 @@ pub(crate) fn refine_caller_legality<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::allocation::analyses::{
         analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
@@ -780,11 +879,7 @@ mod tests {
         crate::allocation::rewrites::instruction(SelectedInstructionId(id), kind, row, vregs)
     }
 
-    fn make_vreg(
-        id: u32,
-        class: register_model::RegisterClassId,
-        inst: u32,
-    ) -> VirtualRegister {
+    fn make_vreg(id: u32, class: register_model::RegisterClassId, inst: u32) -> VirtualRegister {
         VirtualRegister {
             id: VirtualRegisterId(id),
             class,
@@ -830,10 +925,7 @@ mod tests {
         }
     }
 
-    fn make_program(
-        target: NativeTarget,
-        functions: Vec<SelectedFunction>,
-    ) -> SelectedProgram {
+    fn make_program(target: NativeTarget, functions: Vec<SelectedFunction>) -> SelectedProgram {
         let entry = functions[0].machine;
         SelectedProgram {
             plan: Arc::new(SelectedInstructionPlan {
@@ -898,7 +990,13 @@ mod tests {
             },
             &[v0.id],
         );
-        let ret = make_inst(1, env, keys.return_unit, SelectedInstructionKind::ReturnUnit, &[]);
+        let ret = make_inst(
+            1,
+            env,
+            keys.return_unit,
+            SelectedInstructionKind::ReturnUnit,
+            &[],
+        );
         make_function(
             machine,
             vec![v0],
@@ -950,7 +1048,13 @@ mod tests {
             SelectedInstructionKind::WrappingAddI64,
             &[v2.id, v0.id, v1.id],
         );
-        let ret = make_inst(4, env, keys.return_unit, SelectedInstructionKind::ReturnUnit, &[]);
+        let ret = make_inst(
+            4,
+            env,
+            keys.return_unit,
+            SelectedInstructionKind::ReturnUnit,
+            &[],
+        );
         make_function(
             machine,
             vec![v0, v1, v2],
@@ -979,7 +1083,7 @@ mod tests {
 
     #[test]
     fn leaf_internal_callee_narrows_clobbers_and_keeps_caller_in_caller_saved_regs_on_arm64_and_x86_64()
-    {
+     {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let env = baseline_target_register_environment(target).unwrap();
             let call_unit_key = env.selected_keys().call_unit[0];
@@ -1197,7 +1301,7 @@ mod tests {
 
     #[test]
     fn private_internal_callee_preserves_arg_registers_and_eliminates_caller_shuffles_on_arm64_and_x86_64()
-    {
+     {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let env = baseline_target_register_environment(target).unwrap();
             let keys = env.selected_keys();
@@ -1472,7 +1576,9 @@ mod tests {
             let caller = make_function(
                 caller_id,
                 vec![a0, a1, c1_arg0, c1_arg1, c2_arg0, c2_arg1],
-                vec![inst0, inst1, copy1_0, copy1_1, call1, copy2_0, copy2_1, call2],
+                vec![
+                    inst0, inst1, copy1_0, copy1_1, call1, copy2_0, copy2_1, call2,
+                ],
                 SelectedTerminator::Return {
                     instruction: caller_ret,
                     psi_return_edge: EdgeId::new(1).unwrap(),

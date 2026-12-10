@@ -1,0 +1,146 @@
+use ipra.omg;
+
+public trait AllocateIpraTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_call_graph_tarjan_order_and_eligibility()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nodes:
+    // 0: caller -> 1
+    // 1: leaf (called directly by 0)
+    // 2: self-recursive (2 -> 2)
+    // 3 <-> 4: mutual recursion cycle
+    // 5: hardware entry (leaf, but hw_entry => ineligible)
+    let edges: [|ipra|::CallEdge; 4] = [
+        |ipra|::CallEdge { caller: 0u32, callee: 1u32 },
+        |ipra|::CallEdge { caller: 2u32, callee: 2u32 },
+        |ipra|::CallEdge { caller: 3u32, callee: 4u32 },
+        |ipra|::CallEdge { caller: 4u32, callee: 3u32 }
+    ];
+    let hw: [bool; 6] = [false, false, false, false, false, true];
+    let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
+    mutable out: [|ipra|::CallGraphOrderEntry; 6] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let n: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @hw[..], @mutable out[..]);
+    require_ok(n == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && out[0u64].preserve_arg_regs && out[1u64].index == 0u32 && out[1u64].ipra_eligible
+        && !out[1u64].preserve_arg_regs && out[2u64].index == 2u32 && !out[2u64].ipra_eligible && out[3u64].index == 3u32 && !out[3u64].ipra_eligible
+        && out[4u64].index == 4u32 && !out[4u64].ipra_eligible && out[5u64].index == 5u32 && !out[5u64].ipra_eligible);
+}
+
+public machine test_record_function_exact_clobbers_and_callee_saved_subtraction()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+    terminates?
+{
+    // Allocatable units: 0, 1, 2, 3, 16, 17, 64; Flags (non-allocatable): 70.
+    // Callee-saved: 3 and 64. Frame scratch (e.g. AArch64 x16/x17): 16, 17.
+    let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(
+        |ipra|::unit_mask_insert(
+            |ipra|::unit_mask_insert(
+                |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16), 3u16),
+                16u16
+            ),
+            17u16
+        ),
+        64u16
+    );
+    let scratch: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_single(16u16), 17u16);
+    let callee_saved: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_single(3u16), 64u16);
+
+    // Leaf writes unit 0 and callee-saved unit 3.
+    let leaf_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 3u16), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: |ipra|::unit_mask_empty(), direct_callee: |ipra|::NO_CALLEE }];
+    let empty_table: [|ipra|::CalleeClobberRow; 0] = [];
+    let leaf_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@leaf_insts[..], @empty_table[..], alloc, scratch, callee_saved);
+
+    // Caller calls leaf (callee_id = 1) with full raw ABI clobbers {0,1,2,70}, plus writes callee-saved 64.
+    let table: [|ipra|::CalleeClobberRow; 1] = [|ipra|::CalleeClobberRow { callee_id: 1u32, clobbers: leaf_clobbers }];
+    let full_abi_raw: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(
+        |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16),
+        70u16
+    );
+    let caller_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_single(64u16), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: full_abi_raw, direct_callee: 1u32 }];
+    let caller_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@caller_insts[..], @table[..], alloc, scratch, callee_saved);
+
+    require_ok(|ipra|::unit_mask_contains(leaf_clobbers, 0u16) && |ipra|::unit_mask_contains(leaf_clobbers, 16u16) && |ipra|::unit_mask_contains(
+        leaf_clobbers,
+        17u16
+    ) && !|ipra|::unit_mask_contains(leaf_clobbers, 3u16) && |ipra|::unit_mask_contains(caller_clobbers, 0u16) && |ipra|::unit_mask_contains(
+        caller_clobbers,
+        70u16
+    ) && !|ipra|::unit_mask_contains(caller_clobbers, 1u16) && !|ipra|::unit_mask_contains(caller_clobbers, 2u16) && !|ipra|::unit_mask_contains(
+        caller_clobbers,
+        64u16
+    ));
+}
+
+public machine test_refine_caller_legality_filters_candidates_with_soundness_guard()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+    terminates?
+{
+    let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16);
+    let eff: |ipra|::UnitMask128 = |ipra|::effective_call_site_clobbers(
+        |ipra|::unit_mask_single(0u16),
+        |ipra|::unit_mask_empty(),
+        |ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16),
+        alloc
+    );
+    let blocked: |ipra|::UnitMask128 = |ipra|::compute_blocked_units_at_site(
+        |ipra|::unit_mask_single(2u16),
+        |ipra|::unit_mask_empty(),
+        |ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16),
+        eff
+    );
+    let views: [|ipra|::ViewUnitDesc; 3] = [
+        |ipra|::ViewUnitDesc {
+            view_id: 10u16,
+            read_units: |ipra|::unit_mask_single(0u16),
+            write_units: |ipra|::unit_mask_single(0u16)
+        },
+        |ipra|::ViewUnitDesc {
+            view_id: 11u16,
+            read_units: |ipra|::unit_mask_single(1u16),
+            write_units: |ipra|::unit_mask_single(1u16)
+        },
+        |ipra|::ViewUnitDesc {
+            view_id: 12u16,
+            read_units: |ipra|::unit_mask_single(2u16),
+            write_units: |ipra|::unit_mask_single(2u16)
+        }
+    ];
+    let orig: [u16; 1] = [99u16];
+    mutable out: [u16; 3] = [0u16, 0u16, 0u16];
+    let n1: u64 = |ipra|::refine_span_candidates(@views[..], blocked, false, @orig[..], @mutable out[..]);
+
+    let all_blocked: |ipra|::UnitMask128 = alloc;
+    mutable out_fb: [u16; 3] = [0u16, 0u16, 0u16];
+    let n2: u64 = |ipra|::refine_span_candidates(@views[..], all_blocked, true, @orig[..], @mutable out_fb[..]);
+
+    require_ok(n1 == 1u64 && out[0u64] == 11u16 && n2 == 1u64 && out_fb[0u64] == 99u16);
+}
