@@ -153,7 +153,7 @@ impl TypedTrees {
                 {
                     let wider =
                         self.refinement_service_keys(&base, requirement.service_reach_row)?;
-                    if !narrowed.is_subset(&wider) {
+                    if !narrowed.iter().all(|id| wider.binary_search(id).is_ok()) {
                         return Err(format!(
                             "refinement clause adds a service outside the declared ceiling of `{}::{}`",
                             base.declaration.name, requirement.name
@@ -169,8 +169,8 @@ impl TypedTrees {
         &self,
         scope: &AppliedTraitScope<'_>,
         row: semantic_vocabulary::ServiceReachRowId,
-    ) -> Result<std::collections::BTreeSet<String>, &'static str> {
-        let mut services = std::collections::BTreeSet::new();
+    ) -> Result<Vec<crate::type_identity::TypeIdentityId>, &'static str> {
+        let mut services = Vec::new();
         for &id in self.service_reach_rows.services(row) {
             let member = self
                 .service_reach_scope(id)
@@ -180,13 +180,15 @@ impl TypedTrees {
                 if parent.declaration.is_boundary {
                     let identity = parent
                         .portable_application_identity(self)
-                        .and_then(|identity| self.type_identity_text(identity))
+                        .filter(|&identity| self.type_identities.text(identity).is_some())
                         .ok_or("refined service has no checked application identity")?;
-                    services.insert(identity);
+                    services.push(identity);
                 }
                 Ok(())
             })?;
         }
+        services.sort_unstable();
+        services.dedup();
         Ok(services)
     }
 
