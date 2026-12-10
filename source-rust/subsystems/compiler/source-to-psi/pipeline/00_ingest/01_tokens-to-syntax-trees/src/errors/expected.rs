@@ -4,23 +4,41 @@ use diagnostics::ParseRefusalKind;
 use tokens::{CommentKind, Token, TokenKind};
 
 fn expected_at(input: Input<'_, '_>, token: Option<&Token>, expected: &[&str]) -> ParseError {
-    let expected = match expected {
-        [] => "unexpected token".to_owned(),
-        [only] => format!("expected {only}"),
-        _ => format!("expected one of {}", expected.join(", ")),
-    };
+    let mut message = String::with_capacity(48);
+    match expected {
+        [] => message.push_str("unexpected token"),
+        [only] => {
+            message.push_str("expected ");
+            message.push_str(only);
+        }
+        [first, rest @ ..] => {
+            message.push_str("expected one of ");
+            message.push_str(first);
+            for item in rest {
+                message.push_str(", ");
+                message.push_str(item);
+            }
+        }
+    }
 
     match token {
-        Some(token) => ParseError::with_kind(
-            ParseRefusalKind::UnexpectedToken,
-            format!("{expected}, found {}", describe_token(input, token)),
-            input.source_span(token),
-        ),
-        None => ParseError::with_kind(
-            ParseRefusalKind::UnexpectedEnd,
-            format!("{expected}, found EOF"),
-            input.end_of_source_span(),
-        ),
+        Some(token) => {
+            message.push_str(", found ");
+            push_token_description(&mut message, input, token);
+            ParseError::with_kind(
+                ParseRefusalKind::UnexpectedToken,
+                message,
+                input.source_span(token),
+            )
+        }
+        None => {
+            message.push_str(", found EOF");
+            ParseError::with_kind(
+                ParseRefusalKind::UnexpectedEnd,
+                message,
+                input.end_of_source_span(),
+            )
+        }
     }
 }
 
@@ -42,19 +60,31 @@ pub(crate) fn expected_one_of_here(input: Input<'_, '_>, expected: &[&str]) -> P
     expected_at(input, input.tokens.first(), expected)
 }
 
-fn describe_token(input: Input<'_, '_>, token: &Token) -> String {
+fn push_token_description(out: &mut String, input: Input<'_, '_>, token: &Token) {
     match token.kind {
-        TokenKind::Identifier => format!("identifier `{}`", input.spelling(token)),
+        TokenKind::Identifier => {
+            out.push_str("identifier `");
+            out.push_str(input.spelling(token));
+            out.push('`');
+        }
         TokenKind::NumericLiteral(_) => {
-            format!("numeric literal `{}`", input.spelling(token))
+            out.push_str("numeric literal `");
+            out.push_str(input.spelling(token));
+            out.push('`');
         }
-        TokenKind::StringLiteral => "string literal".to_owned(),
-        TokenKind::Keyword(keyword) => format!("keyword `{}`", keyword.lexeme()),
+        TokenKind::StringLiteral => out.push_str("string literal"),
+        TokenKind::Keyword(keyword) => {
+            out.push_str("keyword `");
+            out.push_str(keyword.lexeme());
+            out.push('`');
+        }
         TokenKind::Punctuation(punctuation) => {
-            format!("punctuation `{}`", punctuation.lexeme())
+            out.push_str("punctuation `");
+            out.push_str(punctuation.lexeme());
+            out.push('`');
         }
-        TokenKind::Whitespace => "whitespace".to_owned(),
-        TokenKind::Comment(CommentKind::Line) => "line comment".to_owned(),
-        TokenKind::Comment(CommentKind::Block) => "block comment".to_owned(),
+        TokenKind::Whitespace => out.push_str("whitespace"),
+        TokenKind::Comment(CommentKind::Line) => out.push_str("line comment"),
+        TokenKind::Comment(CommentKind::Block) => out.push_str("block comment"),
     }
 }
