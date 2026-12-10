@@ -75,8 +75,6 @@ pub(crate) mod replay {
         }
     }
 
-    use std::collections::BTreeSet;
-
     use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 
     use super::AllocationOriginals;
@@ -111,17 +109,14 @@ pub(crate) mod replay {
         let environment = &source.environment;
         let preservation = selected_abi_preservation(environment)
             .map_err(|_| AllocatedCalleeSavedRequirementError::UnsupportedTargetConvention)?;
-        let callee_saved = preservation
-            .convention
-            .callee_saved
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>();
         let ordinary_homes = keyed_homes(&source.homes.functions)?;
         if ordinary_homes.len() != selected.functions.len() {
             return Err(AllocatedCalleeSavedRequirementError::FunctionRosterMismatch);
         }
-        let mut traversal = ReplayTraversal::new(environment.physical(), &callee_saved);
+        let mut traversal = ReplayTraversal::new(
+            environment.physical(),
+            &preservation.convention.callee_saved,
+        );
         for function in &selected.functions {
             let index = ordinary_homes
                 .binary_search_by_key(&function.machine, |(machine, _)| *machine)
