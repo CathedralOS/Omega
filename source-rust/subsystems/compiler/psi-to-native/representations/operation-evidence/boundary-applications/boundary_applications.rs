@@ -56,7 +56,10 @@ impl TerminalBoundaryApplicationCoverage {
     ) -> Result<(), &'static str> {
         self.demands.validate_for_terminal(terminal)?;
         self.realizations.validate_for_demands(&self.demands)?;
-        if self.references != self.realizations.coverage_references(&self.demands)? {
+        if !self
+            .realizations
+            .matches_coverage_references_validated(&self.demands, &self.references)
+        {
             return Err("boundary application coverage references do not replay");
         }
         Ok(())

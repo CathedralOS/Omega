@@ -1,0 +1,375 @@
+// Strong selected-application custody for by-value opaque boundary edges.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence/boundary-applications/opaque_applications.rs` 1:1.
+
+public const OPAQUE_MAX_ROWS: u64 = 32u64;
+public const OPAQUE_MAX_POOL: u64 = 2048u64;
+
+public const OPAQUE_OK: u8 = 0u8;
+public const OPAQUE_ERR_INVALID_ABI: u8 = 1u8;
+public const OPAQUE_ERR_CONFLICT: u8 = 2u8;
+public const OPAQUE_ERR_CAPACITY: u8 = 3u8;
+
+public data TextSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public data BoundaryOpaqueRepresentationApplication [copy] {
+    abi_requirement: TextSpan;
+    abi_declaring_app: TextSpan;
+    requirement_identity: u32;
+    shape_root: u16;
+    application_report_fingerprint: u64;
+    selected_application_commitment: [u8; 32];
+}
+
+public data BoundaryOpaqueRepresentationApplications {
+    count: u64;
+    rows: [BoundaryOpaqueRepresentationApplication; 32];
+    pool_len: u64;
+    pool: [u8; 2048];
+}
+
+public machine opaque_apps_init(
+    a: @mutable BoundaryOpaqueRepresentationApplications
+) {
+    a.count = 0u64;
+    a.pool_len = 0u64;
+}
+
+public machine opaque_apps_push_text(
+    a: @mutable BoundaryOpaqueRepresentationApplications,
+    bytes: @[u8]
+) -> TextSpan
+    terminates?
+{
+    let pl: u64 = a.pool_len;
+    match pl <= OPAQUE_MAX_POOL && bytes.length <= OPAQUE_MAX_POOL - pl {
+        true -> {
+            copy_t(a, pl, bytes, 0u64);
+            a.pool_len = pl + bytes.length;
+            TextSpan { start: pl as u32, len: bytes.length as u32 }
+        },
+        _ -> TextSpan { start: 0u32, len: 0u32 }
+    }
+
+    machine copy_t(
+        a: @mutable BoundaryOpaqueRepresentationApplications,
+        base: u64,
+        bytes: @[u8],
+        i: u64
+    )
+        requires i <= bytes.length && base <= OPAQUE_MAX_POOL && bytes.length <= OPAQUE_MAX_POOL - base
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                a.pool[base + i] = bytes[i];
+                copy_t(a, base, bytes, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine cmp_text(
+    pool: @[u8; 2048],
+    a: TextSpan,
+    b: TextSpan
+) -> i8
+    terminates?
+{
+    let sa: u64 = a.start as u64;
+    let la: u64 = a.len as u64;
+    let sb: u64 = b.start as u64;
+    let lb: u64 = b.len as u64;
+    match sa <= OPAQUE_MAX_POOL && la <= OPAQUE_MAX_POOL - sa && sb <= OPAQUE_MAX_POOL && lb <= OPAQUE_MAX_POOL - sb {
+        true -> scan(pool, sa, la, sb, lb, 0u64),
+        _ -> 0i8
+    }
+
+    machine scan(
+        pool: @[u8; 2048],
+        sa: u64,
+        la: u64,
+        sb: u64,
+        lb: u64,
+        i: u64
+    ) -> i8
+        requires i <= la && i <= lb && sa <= OPAQUE_MAX_POOL && la <= OPAQUE_MAX_POOL - sa && sb <= OPAQUE_MAX_POOL && lb <= OPAQUE_MAX_POOL - sb
+        terminates?
+    {
+        transition i < la && i < lb {
+            true -> {
+                let ba: u8 = pool[sa + i];
+                let bb: u8 = pool[sb + i];
+                match ba < bb {
+                    true -> -1i8,
+                    _ ->
+                        match ba > bb {
+                            true -> 1i8,
+                            _ -> scan(pool, sa, la, sb, lb, i + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match la < lb {
+                    true -> -1i8,
+                    _ ->
+                        match la > lb {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine cmp_digest32(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8
+    terminates?
+{
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> i8
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> scan(a, b, i + 1u64)
+                        }
+                },
+            _ -> 0i8
+        }
+    }
+}
+
+machine cmp_abi(
+    pool: @[u8; 2048],
+    a: BoundaryOpaqueRepresentationApplication,
+    b: BoundaryOpaqueRepresentationApplication
+) -> i8
+    terminates?
+{
+    let c0: i8 = cmp_text(pool, a.abi_requirement, b.abi_requirement);
+    match c0 != 0i8 {
+        true -> c0,
+        _ -> cmp_text(pool, a.abi_declaring_app, b.abi_declaring_app)
+    }
+}
+
+machine cmp_row(
+    pool: @[u8; 2048],
+    a: BoundaryOpaqueRepresentationApplication,
+    b: BoundaryOpaqueRepresentationApplication
+) -> i8
+    terminates?
+{
+    let ca: i8 = cmp_abi(pool, a, b);
+    match ca != 0i8 {
+        true -> ca,
+        _ ->
+            match a.requirement_identity < b.requirement_identity {
+                true -> -1i8,
+                _ ->
+                    match a.requirement_identity > b.requirement_identity {
+                        true -> 1i8,
+                        _ ->
+                            match a.shape_root < b.shape_root {
+                                true -> -1i8,
+                                _ ->
+                                    match a.shape_root > b.shape_root {
+                                        true -> 1i8,
+                                        _ ->
+                                            match a.application_report_fingerprint < b.application_report_fingerprint {
+                                                true -> -1i8,
+                                                _ ->
+                                                    match a.application_report_fingerprint > b.application_report_fingerprint {
+                                                        true -> 1i8,
+                                                        _ -> cmp_digest32(@a.selected_application_commitment, @b.selected_application_commitment)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Validate ABI fields, canonicalize/deduplicate rows, and reject conflicting
+// commitments for the same `(abi, shape_root)` even across different requirement indices.
+public machine opaque_apps_canonicalize(
+    a: @mutable BoundaryOpaqueRepresentationApplications,
+    input: @[BoundaryOpaqueRepresentationApplication]
+) -> u8
+    terminates?
+{
+    a.count = 0u64;
+    match input.length <= OPAQUE_MAX_ROWS {
+        true -> {
+            let vst: u8 = copy_and_validate(a, input, 0u64);
+            match vst != OPAQUE_OK {
+                true -> vst,
+                _ -> {
+                    a.count = input.length;
+                    match input.length > 1u64 {
+                        true -> {
+                            sort_rows(a, input.length, 1u64);
+                            let dedup_n: u64 = dedup_rows(a, input.length, 1u64, 1u64);
+                            a.count = dedup_n;
+                            match dedup_n <= OPAQUE_MAX_ROWS && has_edge_conflict(a, dedup_n, 0u64) {
+                                true -> {
+                                    a.count = 0u64;
+                                    OPAQUE_ERR_CONFLICT
+                                },
+                                _ -> OPAQUE_OK
+                            }
+                        },
+                        _ -> OPAQUE_OK
+                    }
+                }
+            }
+        },
+        _ -> OPAQUE_ERR_CAPACITY
+    }
+
+    machine copy_and_validate(
+        a: @mutable BoundaryOpaqueRepresentationApplications,
+        input: @[BoundaryOpaqueRepresentationApplication],
+        i: u64
+    ) -> u8
+        requires i <= input.length && input.length <= OPAQUE_MAX_ROWS
+        terminates?
+    {
+        transition i < input.length {
+            true -> {
+                let row: BoundaryOpaqueRepresentationApplication = input[i];
+                match row.abi_requirement.len == 0u32 || row.abi_declaring_app.len == 0u32 {
+                    true -> OPAQUE_ERR_INVALID_ABI,
+                    _ -> {
+                        a.rows[i] = row;
+                        copy_and_validate(a, input, i + 1u64)
+                    }
+                }
+            },
+            _ -> OPAQUE_OK
+        }
+    }
+
+    machine sort_rows(
+        a: @mutable BoundaryOpaqueRepresentationApplications,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= OPAQUE_MAX_ROWS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: BoundaryOpaqueRepresentationApplication = a.rows[i];
+                ins_row(a, i, key);
+                sort_rows(a, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine ins_row(
+        a: @mutable BoundaryOpaqueRepresentationApplications,
+        j: u64,
+        key: BoundaryOpaqueRepresentationApplication
+    )
+        requires j < OPAQUE_MAX_ROWS
+        terminates?
+    {
+        transition j > 0u64 && cmp_row(@a.pool, a.rows[j - 1u64], key) > 0i8 {
+            true -> {
+                a.rows[j] = a.rows[j - 1u64];
+                ins_row(a, j - 1u64, key)
+            },
+            _ -> {
+                a.rows[j] = key;
+            }
+        }
+    }
+
+    machine dedup_rows(
+        a: @mutable BoundaryOpaqueRepresentationApplications,
+        n: u64,
+        i: u64,
+        w: u64
+    ) -> u64
+        requires i <= n && w <= i && w >= 1u64 && n <= OPAQUE_MAX_ROWS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let cur: BoundaryOpaqueRepresentationApplication = a.rows[i];
+                match cmp_row(@a.pool, a.rows[w - 1u64], cur) != 0i8 {
+                    true -> {
+                        a.rows[w] = cur;
+                        dedup_rows(a, n, i + 1u64, w + 1u64)
+                    },
+                    _ -> dedup_rows(a, n, i + 1u64, w)
+                }
+            },
+            _ -> w
+        }
+    }
+
+    machine has_edge_conflict(
+        a: @BoundaryOpaqueRepresentationApplications,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= OPAQUE_MAX_ROWS
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match scan_j(a, n, i, i + 1u64) {
+                    true -> true,
+                    _ -> has_edge_conflict(a, n, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine scan_j(
+        a: @BoundaryOpaqueRepresentationApplications,
+        n: u64,
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < n && j <= n && n <= OPAQUE_MAX_ROWS
+        terminates?
+    {
+        transition j < n {
+            true ->
+                match cmp_abi(@a.pool, a.rows[i], a.rows[j]) == 0i8 {
+                    true ->
+                        match a.rows[i].shape_root == a.rows[j].shape_root {
+                            true -> true,
+                            _ -> scan_j(a, n, i, j + 1u64)
+                        },
+                    // Rows are sorted by `abi`, so once `abi` differs no later row can match `i`.
+                    _ -> false
+                },
+            _ -> false
+        }
+    }
+}

@@ -66,6 +66,24 @@ impl TerminalBoundaryApplicationRealizations {
             })
             .collect())
     }
+
+    pub(crate) fn matches_coverage_references_validated(
+        &self,
+        demands: &TerminalBoundaryApplicationDemands,
+        expected: &[OperatorApplicationCoverageRef],
+    ) -> bool {
+        if expected.len() != demands.rows().len() {
+            return false;
+        }
+        let terminal = demands.terminal_psi();
+        demands.rows().iter().zip(self.rows()).zip(expected).all(
+            |((demand, realization), actual)| {
+                actual.terminal == terminal
+                    && actual.terminal_operation == demand.terminal_operation()
+                    && actual.coverage == coverage_identity(terminal, demand, realization)
+            },
+        )
+    }
 }
 
 fn coverage_identity(
