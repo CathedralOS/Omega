@@ -3268,7 +3268,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         terminates?
     {
         emitted[nd] = true;
-        let ok: bool = lower_opt_append(src, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, psi_mod);
+        let ok: bool = check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs);
         transition ok {
             true ->
                 drain_needed(
@@ -3366,7 +3366,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
             }
         };
         let ok: bool = match is_m {
-            true -> lower_opt_append(src, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, psi_mod),
+            true -> check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs),
             _ -> true
         };
         transition ok {
@@ -3375,9 +3375,11 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
             _ -> false
         }
     }
-    machine lower_opt_append(
+    // Use the same lowered-form proof as --check while finding the bodies to
+    // emit, including calls inserted by cleanup. Optimize each checked body
+    // when it is appended in declaration order.
+    machine check_and_discover_callees(
         src: @[u8],
-        disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -3387,29 +3389,18 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         needed: @mutable [bool; 4096],
         did: u64,
         ir: @mutable |fir|::FlatIR,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |pw_cod|::PsiModule
+        cs: @mutable |cst|::CheckState
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let ok: bool = optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask);
-        let unb: bool = ok && mt.used_unbound_bnd;
-        match unb {
-            true -> {
-                ef.unbound_reach[did] = true;
-                ef.unbound_pos[did] = mt.unbound_pos;
-                ef.any_unbound = true;
-                ef.dirty = 1;
-            },
-            _ ->
-                match ok {
-                    true -> cli_mark_needed_callees(prog, ir, emitted, needed),
-                    _ -> {
-                    }
-                }
+        let ok: bool = check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs) && |cln_ir|::fixup_cleanup_ir(prog, ir);
+        match ok && !mt.used_unbound_bnd {
+            true -> cli_mark_needed_callees(prog, ir, emitted, needed),
+            _ -> {
+            }
         };
-        ok && (unb || true)
+        ok
     }
     machine finish_encode(
         prog: @|pops|::ProgramArena,
