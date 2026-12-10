@@ -4161,7 +4161,7 @@ machine is_nested_call_start(
         transition {
             |lcor|::is_field_name_tok(k2) && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN -> true,
             i < 4090 && k2 == |lex|::TOK_LT && angle_has_call(ts, i + 2, base) -> true,
-            i < 4090 && k2 == |lex|::TOK_LT ->
+            i < 4090 && (k2 == |lex|::TOK_LT || (i < 4088 && |lcor|::is_field_name_tok(k2) && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_LT)) ->
                 |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i)) > 0,
             _ -> false
         }
@@ -4184,7 +4184,7 @@ machine classify_nested_call(
 ) -> u8
     terminates?
 {
-    // 0 = direct ident(, 1 = |a|::f(, 2 = |a|::T::m(, 3 = |a|::T::<...>, 4 = T::m(, 5 = T::<...>
+    // 0 = direct ident(, 1 = |a|::f(, 2 = |a|::T::m(, 3 = |a|::T::<...>, 4 = T::m(, 5 = T::<...>, 6 = T::m::<...>
     let k0: u16 = |lcor|::tok_kind(ts, i);
     transition {
         i < 4089 && k0 == |lex|::TOK_PIPE -> cls_q(ts, i),
@@ -4236,6 +4236,7 @@ machine classify_nested_call(
         transition {
             |lcor|::is_field_name_tok(k2) && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN -> 4,
             i < 4090 && k2 == |lex|::TOK_LT -> 5,
+            i < 4088 && |lcor|::is_field_name_tok(k2) && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_LT -> 6,
             _ -> 0
         }
     }
@@ -4245,6 +4246,7 @@ data SlotTfRes [copy] {
     callee_id: u64;
     contract_id: u64;
     arg_i: u64;
+    invoke_bit: u8;
 }
 
 machine resolve_slot_tf_target(
@@ -4263,15 +4265,82 @@ machine resolve_slot_tf_target(
     requires i < 4091
     terminates?
 {
-    let lt_i: u64 = match is_q {
-        true -> i + 6,
-        _ -> i + 2
-    };
-    let ac: |lcor|::AngleCloseRes = |llfp|::scan_angle_close(ts, lt_i, base);
-    let lt_b: u64 = |lcor|::tok_abs_start(ts, lt_i, base);
-    transition ac.next_tok > lt_i && ac.next_tok < 4091 && lt_b < 1000000000 {
-        true -> chk_toks(src, prog, mono, prov, ts, i, is_q, caller, cur_fid, ac.next_tok, lt_b + 1, ac.end_byte, pos, base),
-        _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+    transition {
+        !is_q && i < 4088 && |lcor|::tok_kind(ts, i + 2) != |lex|::TOK_LT -> resolve_method_target(src, prog, mono, prov, ts, i, pos, base),
+        _ -> {
+            let lt_i: u64 = match is_q {
+                true -> i + 6,
+                _ -> i + 2
+            };
+            let ac: |lcor|::AngleCloseRes = |llfp|::scan_angle_close(ts, lt_i, base);
+            let lt_b: u64 = |lcor|::tok_abs_start(ts, lt_i, base);
+            match ac.next_tok > lt_i && ac.next_tok < 4091 && lt_b < 1000000000 {
+                true -> chk_toks(src, prog, mono, prov, ts, i, is_q, caller, cur_fid, ac.next_tok, lt_b + 1, ac.end_byte, pos, base),
+                _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 }
+            }
+        }
+    }
+
+    machine resolve_method_target(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        pos: u64,
+        base: u64
+    ) -> SlotTfRes
+        requires i < 4088
+        terminates?
+    {
+        let tgt: |lcor|::PathCallTarget = |llfp|::resolve_path_call(
+            src,
+            prog,
+            mono,
+            prov,
+            0,
+            pos,
+            |lcor|::tok_len(ts, i),
+            |lcor|::tok_abs_start(ts, i + 2, base),
+            |lcor|::tok_len(ts, i + 2),
+            0,
+            pos
+        );
+        transition tgt.kind == 1 && tgt.allow_bnd && tgt.callee_id > 0 && tgt.callee_id < |arena|::MAX_DECLS && tgt.callee_id != tgt.contract_id
+                && prog.decls[tgt.callee_id].body_len > 0 && method_binders_have_checked_carriers(prog, tgt.callee_id) {
+            true -> instantiate_method(src, prog, mono, ts, tgt, i + 4, base),
+            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 }
+        }
+    }
+
+    // Explicit value arguments lose their carrier type during generic parsing.
+    machine method_binders_have_checked_carriers(
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS {
+            true -> check_binders(prog, d.first_gparam, d.first_gparam + d.gparam_count),
+            _ -> false
+        }
+    }
+    machine check_binders(
+        prog: @|pops|::ProgramArena,
+        idx: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            idx == end -> true,
+            idx < end && idx < |arena|::MAX_GPARAMS && prog.gparams[idx].kind != |arena|::GPARAM_CONST && prog.gparams[idx].kind != |arena|::GPARAM_RUNTIME_VAL ->
+                check_binders(prog, idx + 1, end),
+            _ -> false
+        }
     }
     machine chk_toks(
         src: @[u8],
@@ -4299,7 +4368,7 @@ machine resolve_slot_tf_target(
             valid && |lcor|::tok_kind(ts, nt) == |lex|::TOK_LPAREN -> find_direct(src, prog, mono, ts, i, is_q, caller, cur_fid, args_s, end_b, nt + 1, base),
             valid && |lcor|::tok_kind(ts, nt) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, nt + 1)) && call_tail ->
                 find_bnd(src, prog, mono, prov, ts, i, is_q, cur_fid, nt, args_s, end_b, pos, base),
-            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 }
         }
     }
     machine find_direct(
@@ -4351,7 +4420,7 @@ machine resolve_slot_tf_target(
                     args_e,
                     arg_i
                 ),
-            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 }
         }
     }
     machine find_bnd(
@@ -4388,7 +4457,7 @@ machine resolve_slot_tf_target(
         };
         transition bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {
             true -> resolve_op(src, prog, mono, prov, ts, bnd_did, nt, args_s, end_b, pos, base),
-            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 }
         }
     }
     machine resolve_op(
@@ -4423,15 +4492,17 @@ machine resolve_slot_tf_target(
             pos
         );
         transition {
-            tgt.kind != 1 || tgt.callee_id == 0 || tgt.callee_id >= |arena|::MAX_DECLS -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 },
-            |lcor|::tok_kind(ts, nt + 2) == |lex|::TOK_LPAREN -> SlotTfRes {
+            tgt.kind != 1 || tgt.callee_id == 0 || tgt.callee_id >= |arena|::MAX_DECLS -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 },
+            |lcor|::tok_kind(ts, nt + 2) == |lex|::TOK_LPAREN ->
+                SlotTfRes {
                     callee_id: tgt.callee_id,
                     contract_id: tgt.contract_id,
-                    arg_i: nt + 3
+                    arg_i: nt + 3,
+                    invoke_bit: tgt.invoke_bit
                 },
             nt < 4089 && tgt.callee_id != tgt.contract_id && tgt.callee_id < |arena|::MAX_DECLS && prog.decls[tgt.callee_id].body_len > 0 ->
                 instantiate_method(src, prog, mono, ts, tgt, nt + 3, base),
-            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 }
         }
     }
 
@@ -4452,7 +4523,7 @@ machine resolve_slot_tf_target(
         transition {
             close.next_tok > lt && close.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, close.next_tok) == |lex|::TOK_LPAREN && open < close.end_byte && close.end_byte <= src.length ->
                 specialize_method(src, prog, mono, target, open + 1, close.end_byte, close.next_tok + 1),
-            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0, invoke_bit: 0 }
         }
     }
 
@@ -4487,7 +4558,8 @@ machine resolve_slot_tf_target(
         SlotTfRes {
             callee_id: callee,
             contract_id: target.contract_id,
-            arg_i: arg_i
+            arg_i: arg_i,
+            invoke_bit: target.invoke_bit
         }
     }
 }
@@ -4524,7 +4596,7 @@ public machine lower_nested_arg_call(
         is_ref_q ->
             |lcac|::lower_reflect_call(src, prog, ts, arg_start, cur_fid, |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), pos, base, ir),
         ck == 3 && i < 4086 -> dispatch_slot_tf(src, prog, mono, prov, ts, i, true, cur_fid, pos, base, expected_ty, ir),
-        ck == 5 && i < 4090 -> dispatch_slot_tf(src, prog, mono, prov, ts, i, false, cur_fid, pos, base, expected_ty, ir),
+        (ck == 5 || ck == 6) && i < 4090 -> dispatch_slot_tf(src, prog, mono, prov, ts, i, false, cur_fid, pos, base, expected_ty, ir),
         ck == 2 && i < 4086 ->
             dispatch_path(
                 src,
@@ -4663,7 +4735,24 @@ public machine lower_nested_arg_call(
     {
         let r: SlotTfRes = resolve_slot_tf_target(src, prog, mono, prov, ts, i, is_q, ir.decl_id, cur_fid, pos, base);
         transition r.callee_id > 0 && r.callee_id < |arena|::MAX_DECLS {
-            true -> lower_nested_callee_args(src, prog, mono, prov, ts, r.arg_i, r.callee_id, r.contract_id, pos, base, expected_ty, ir),
+            true -> {
+                let out: |lcor|::ExprResult = lower_nested_callee_args(
+                    src,
+                    prog,
+                    mono,
+                    prov,
+                    ts,
+                    r.arg_i,
+                    r.callee_id,
+                    r.contract_id,
+                    pos,
+                    base,
+                    expected_ty,
+                    ir
+                );
+                |lcor|::stamp_inst_invoke(ir, out.val_id, r.invoke_bit);
+                out
+            },
             _ -> |lcor|::err_expr_d(ir, 140, pos)
         }
     }
