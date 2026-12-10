@@ -176,6 +176,45 @@ label layout. At exactly 128 MiB and 256 MiB, respectively, the stock and
 wide publishers produced ELF images that ran and wrote byte 42. One extra
 byte made each publisher exit 254 with zero output.
 
+### Packed Delta literals on the compiled construction route
+
+Of the 7,946 top-level definitions in the historical 116,084,761-byte Gamma
+program above, the construction entry alone occupied 65,291,222 bytes.
+The embedded Product lowered into a tree with a singleton call for every byte.
+An optional profile-2 Delta compiler groups up to seven admitted literal bytes
+in a positive Gamma integer. A private support function reconstructs ordinary
+immutable bytes, including the last short group. The sealed Product and
+constructor source retain their independent identities.
+
+Build the peer with the same seed-derived Gamma and Delta executables. Pass a
+canonical profile-2 request from `whole_request.py --frame-result` to compile
+the exact Delta source with the selected support. The driver reproduces the
+supplied stock Delta executable from the checked source before selecting its
+lowerer and support member.
+
+```sh
+python3 tests/bootstrap/independent/delta_literal_compiler.py "$work/compiled" "$work/literal-profile" \
+  --controls --request "$work/omega.dcreq"
+"$work/compiled/gamma-compiler" < "$work/literal-profile/product.gamma" > "$work/literal-profile/omega"
+chmod +x "$work/literal-profile/omega"
+python3 tests/bootstrap/independent/whole_rebuild.py "$work/product.bin" "$work/literal-profile/omega" \
+  "$work/literal-profile/rebuild" --deployment-revision "$revision"
+```
+
+On Linux x86-64 the packed Delta compiler (SHA-256
+`d13a759ce1633c38f9c39bece6fb99045a5bcbd0d11ccaed641aa763ffb482a9`)
+compiled the unchanged 41,504,271-byte Delta source (SHA-256
+`3ed85ecea4740ac3d1930d3e7c24f172ad47888a87f0cd8eb2bf769cc5c6eb95`).
+The new request adds 200 bytes to the final construction support member. It
+produced 71,419,375 bytes of Gamma (SHA-256
+`22dbff55c0cbac489e3346bc8c306b4d7b7b7b226524df2fca77d97266c8319f`)
+in 258.63 wall seconds / 170.40 CPU seconds with 3.99 GiB peak RSS. The
+stock producer took 368.77 wall seconds and 8.51 GiB for its 116,084,761
+bytes. At 4,097 mixed literal bytes, stock and packed Linux applications
+returned the same escaped literal and binary input; the ELF images measured
+171,114 and 58,648 bytes respectively. Altering the final support byte
+refused the whole request before even a malformed source could be checked.
+
 ## Build from the seed
 
 The same complete Epsilon source can run in the evaluator or go through the
