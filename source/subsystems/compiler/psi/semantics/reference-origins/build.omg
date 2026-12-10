@@ -1,0 +1,8 @@
+use reference_origins_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "reference_origins" };
+    _ = builder.tests.group::<|test|::ReferenceOriginsTests::run>();
+}

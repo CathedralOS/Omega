@@ -5,10 +5,12 @@ use crate::descriptors::descriptor_results::{
 };
 use crate::descriptors::row_source::DescriptorRowSource;
 use semantic_vocabulary::{MachineId, PlaceId, ReferenceOriginExtent};
+#[cfg(test)]
+use terminal_psi::StructuralTypeDeclaration;
 use terminal_psi::{
     Operation, ReferenceOriginProjection, StructuralAccess, StructuralOperationResult,
     StructuralPathQualification, StructuralPathSegment, StructuralResultDeclaration,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine, TerminalModule,
+    StructuralTypeShape, TerminalMachine, TerminalModule,
 };
 
 pub struct ReferenceResultMemberships<'module, 'r> {
@@ -112,8 +114,8 @@ impl<'module, 'r> ReferenceResultMemberships<'module, 'r> {
                 structural_arguments,
             )?
         };
-        preserve_call_memberships(
-            &self.module.types.structural_types,
+        preserve_call_memberships_indexed(
+            types,
             &self.module.types.structural_domains,
             || {
                 self.graph
@@ -134,6 +136,7 @@ impl<'module, 'r> ReferenceResultMemberships<'module, 'r> {
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn preserve_call_memberships<'input>(
     types: &'input [StructuralTypeDeclaration],
@@ -146,6 +149,33 @@ fn preserve_call_memberships<'input>(
     mappings: &[ReferenceCallResult],
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Result<Vec<StructuralPathQualification>, &'static str> {
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    preserve_call_memberships_indexed(
+        &type_index,
+        domains,
+        graph,
+        identity,
+        position,
+        result,
+        declaration,
+        mappings,
+        source,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn preserve_call_memberships_indexed<'input>(
+    type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'input>,
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    graph: impl Fn() -> &'input [DescriptorMachine],
+    identity: MachineId,
+    position: DescriptorPosition,
+    result: &StructuralOperationResult,
+    declaration: &StructuralResultDeclaration,
+    mappings: &[ReferenceCallResult],
+    source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
+) -> Result<Vec<StructuralPathQualification>, &'static str> {
+    let types = type_index.types();
     if result.structural_type != declaration.structural_type
         || result.multiplicity != declaration.multiplicity
     {
@@ -174,7 +204,7 @@ fn preserve_call_memberships<'input>(
             return Err("returned reference membership repeats an output leaf");
         }
         let Some(leaf) =
-            crate::runtime_structural_path_tip(types.iter(), result.structural_type, &mapping.path)
+            crate::runtime_structural_path_tip(type_index, result.structural_type, &mapping.path)
         else {
             return Err("returned reference membership has no typed leaf");
         };
@@ -197,14 +227,15 @@ fn preserve_call_memberships<'input>(
                     return None;
                 };
                 let root = replay_source(actual.place)?;
-                let mut path = actual.path.clone();
+                let mut path = Vec::with_capacity(actual.path.len() + candidate.suffix.len());
+                path.extend_from_slice(&actual.path);
                 path.extend(candidate.suffix.iter().map(|projection| match projection {
                     ReferenceOriginProjection::Exact(segment) => segment.clone(),
                     ReferenceOriginProjection::Element => StructuralPathSegment::AllElements,
                 }));
                 if let Some((StructuralPathSegment::Referent, prefix)) = path.split_last()
-                    && crate::qualification_path_carrier(types.iter(), root.carrier, prefix)
-                        .and_then(|carrier| terminal_psi::find_structural_type(types, carrier))
+                    && crate::qualification_path_carrier(type_index, root.carrier, prefix)
+                        .and_then(|carrier| type_index.find(carrier))
                         .is_some_and(|row| {
                             !matches!(row.shape, StructuralTypeShape::Reference { .. })
                         })
@@ -256,7 +287,8 @@ fn preserve_call_memberships<'input>(
             }
         }
         if complete && let Some(common) = common {
-            let mut destination = mapping.path.clone();
+            let mut destination = Vec::with_capacity(mapping.path.len() + 1);
+            destination.extend_from_slice(&mapping.path);
             destination.push(StructuralPathSegment::Referent);
             StructuralPathQualification::append_under(
                 &common.qualifications,
@@ -266,7 +298,7 @@ fn preserve_call_memberships<'input>(
             );
         }
     }
-    retained.sort();
+    retained.sort_unstable();
     retained.dedup();
     Ok(retained)
 }

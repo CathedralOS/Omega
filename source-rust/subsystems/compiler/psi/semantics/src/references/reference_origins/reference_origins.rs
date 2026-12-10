@@ -63,18 +63,30 @@ pub fn bind_reference_origin<'types, 'origin>(
     use StructuralPathSegment::{FixedIndex, Referent};
     let endpoint = reference_origin_type(types.clone(), root, &origin.path)
         .ok_or("returned origin has no typed endpoint")?;
-    let selection = origin
-        .path
-        .iter()
-        .position(|projection| matches!(projection, Element | Exact(FixedIndex(_))));
-    let first_element = origin
-        .path
-        .iter()
-        .position(|projection| matches!(projection, Element));
-    let last_crossing = origin
-        .path
-        .iter()
-        .rposition(|projection| *projection == Exact(Referent));
+    let mut selection = None;
+    let mut first_element = None;
+    let mut last_crossing = None;
+    for (idx, projection) in origin.path.iter().enumerate() {
+        match projection {
+            Element => {
+                if selection.is_none() {
+                    selection = Some(idx);
+                }
+                if first_element.is_none() {
+                    first_element = Some(idx);
+                }
+            }
+            Exact(FixedIndex(_)) => {
+                if selection.is_none() {
+                    selection = Some(idx);
+                }
+            }
+            Exact(Referent) => {
+                last_crossing = Some(idx);
+            }
+            _ => {}
+        }
+    }
     let split = selection.map_or(origin.path.len(), |selection| {
         last_crossing.map_or(selection, |crossing| selection.max(crossing + 1))
     });
@@ -109,13 +121,10 @@ fn reference_origin_refines<'types>(
     use semantic_vocabulary::ReferenceOriginExtent::{Projected, WithinRegion};
     if actual.place != allowed.place
         || actual.access != allowed.access
-        || captured_reference_origin_type(types.clone(), root, &actual.path).is_none()
-        || reference_origin_type(types.clone(), root, &allowed.path).is_none()
-    {
-        return false;
-    }
-    let prefix_matches = actual.path.len() >= allowed.path.len()
-        && allowed
+        || actual.path.len() < allowed.path.len()
+        || (allowed.extent == Projected
+            && (actual.extent != Projected || actual.path.len() != allowed.path.len()))
+        || !allowed
             .path
             .iter()
             .zip(&actual.path)
@@ -125,12 +134,14 @@ fn reference_origin_refines<'types>(
                         (expected, observed),
                         (Element, Exact(StructuralPathSegment::FixedIndex(_)))
                     )
-            });
-    if !prefix_matches {
+            })
+        || captured_reference_origin_type(types.clone(), root, &actual.path).is_none()
+        || reference_origin_type(types.clone(), root, &allowed.path).is_none()
+    {
         return false;
     }
     match allowed.extent {
-        Projected => actual.extent == Projected && actual.path.len() == allowed.path.len(),
+        Projected => true,
         WithinRegion => {
             for (position, projection) in actual.path.iter().enumerate().skip(allowed.path.len()) {
                 if !matches!(
@@ -255,15 +266,17 @@ pub fn reference_result_refines_regions<'types>(
                     terminal_psi::StructuralReferenceOrigin::Parameter(source)
                     | terminal_psi::StructuralReferenceOrigin::UpgradedParameter(source) => source,
                     terminal_psi::StructuralReferenceOrigin::Invocation { carrier_type, path, extent, access } => {
+                        if *extent != semantic_vocabulary::ReferenceOriginExtent::Projected {
+                            return false;
+                        }
                         let Some(endpoint) = reference_origin_type(types.clone(), *carrier_type, path) else {
                             return false;
                         };
-                        return *extent == semantic_vocabulary::ReferenceOriginExtent::Projected
-                            && regions.iter().any(|region| {
-                                let terminal_psi::TerminalDynamicReferenceOrigin::Invocation { carrier_type: allowed } = region.origin else { return false; };
-                                region.path == mapping.path && region.access == *access
-                                    && reference_origin_type(types.clone(), allowed, &region.source_path.iter().cloned().map(ReferenceOriginProjection::Exact).collect::<Vec<_>>()) == Some(endpoint)
-                            });
+                        return regions.iter().any(|region| {
+                            let terminal_psi::TerminalDynamicReferenceOrigin::Invocation { carrier_type: allowed } = region.origin else { return false; };
+                            region.path == mapping.path && region.access == *access
+                                && reference_origin_type(types.clone(), allowed, &region.source_path.iter().cloned().map(ReferenceOriginProjection::Exact).collect::<Vec<_>>()) == Some(endpoint)
+                        });
                     }
                 };
                 let Some((argument_index, parameter)) = parameters
@@ -306,6 +319,14 @@ pub(crate) fn captured_reference_origin_type<'types>(
     root: StructuralTypeId,
     path: &[ReferenceOriginProjection],
 ) -> Option<StructuralTypeId> {
+    if !path.iter().any(|projection| {
+        matches!(
+            projection,
+            ReferenceOriginProjection::Exact(StructuralPathSegment::RuntimeIndex { .. })
+        )
+    }) {
+        return resolve_reference_origin_type(types, root, path).ok();
+    }
     let geometry = path
         .iter()
         .map(|projection| match projection {
@@ -355,7 +376,8 @@ fn resolve_reference_origin_type<'types>(
                 {
                     return Err("reference result storage index is outside its fixed array bounds");
                 }
-                root = collection_element_type(types.clone(), root).ok_or(NO_ENDPOINT)?;
+                root =
+                    collection_element_type_from(types.clone(), collection).ok_or(NO_ENDPOINT)?;
             }
             ReferenceOriginProjection::Exact(segment) => {
                 exact.push(segment.clone());
@@ -386,6 +408,13 @@ pub fn collection_element_type<'types>(
     collection: StructuralTypeId,
 ) -> Option<StructuralTypeId> {
     let declaration = crate::structural_declaration(types.clone(), collection)?;
+    collection_element_type_from(types, declaration)
+}
+
+fn collection_element_type_from<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    declaration: &terminal_psi::StructuralTypeDeclaration,
+) -> Option<StructuralTypeId> {
     match declaration.shape {
         StructuralTypeShape::FixedArray { element, .. }
         | StructuralTypeShape::ElementView { element, .. } => Some(element),
