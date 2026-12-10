@@ -87,7 +87,9 @@ where
             &mut Vec::new(),
             &mut output,
         )?;
-        output.sort_by(|left, right| left.geometry.destination.cmp(&right.geometry.destination));
+        output.sort_unstable_by(|left, right| {
+            left.geometry.destination.cmp(&right.geometry.destination)
+        });
         if output
             .windows(2)
             .any(|pair| pair[0].geometry.destination == pair[1].geometry.destination)
@@ -114,7 +116,11 @@ where
             .filter(|identity| !identity.is_empty())
             .ok_or("callback record has no complete nominal data identity")?;
         let nominal_fields = self.module.layouts.native_layouts.fields(native)?;
-        let authored = native_binding_admission::layout::terminal_layout_identity(self.module, record, self.target)?;
+        let authored = native_binding_admission::layout::terminal_layout_identity(
+            self.module,
+            record,
+            self.target,
+        )?;
         let mut storage = ReferenceStorageGeometry::new(
             self.module.types.structural_types.iter(),
             &mut self.extents,

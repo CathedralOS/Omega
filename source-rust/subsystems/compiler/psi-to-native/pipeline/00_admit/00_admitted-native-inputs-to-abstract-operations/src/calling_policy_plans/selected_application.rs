@@ -105,8 +105,7 @@ pub(crate) fn callback_inbound_calling_application(
 pub(crate) struct NativeCallingResults {
     target: target::TargetProfile,
     artifact: [u8; 32],
-    by_binding:
-        std::collections::BTreeMap<(semantic_vocabulary::BoundaryMachineId, [u8; 32]), usize>,
+    by_binding: Vec<((semantic_vocabulary::BoundaryMachineId, [u8; 32]), usize)>,
     pub(crate) applications: Vec<calling_conventions::BoundaryCallingApplication>,
 }
 
@@ -133,7 +132,7 @@ pub(crate) fn native_calling_results(
     let mut result = NativeCallingResults {
         target: profile,
         artifact,
-        by_binding: Default::default(),
+        by_binding: Vec::with_capacity(bindings.len()),
         applications: Vec::with_capacity(bindings.len()),
     };
     for supplied in bindings {
@@ -144,8 +143,9 @@ pub(crate) fn native_calling_results(
         if let Some(application) = retained.and_then(|prior| {
             prior
                 .by_binding
-                .get(&origin)
-                .map(|&index| &prior.applications[index])
+                .binary_search_by_key(&origin, |&(key, _)| key)
+                .ok()
+                .map(|pos| &prior.applications[prior.by_binding[pos].1])
         }) {
             result.retain(origin, application.clone());
             continue;
@@ -311,8 +311,9 @@ impl NativeCallingResults {
             .map(|supply| {
                 let origin = (supply.boundary, supply.binding.receipt().identity_digest());
                 self.by_binding
-                    .get(&origin)
-                    .and_then(|&index| self.applications.get(index))
+                    .binary_search_by_key(&origin, |&(key, _)| key)
+                    .ok()
+                    .and_then(|pos| self.applications.get(self.by_binding[pos].1))
                     .cloned()
                     .ok_or_else(|| {
                         vec![
@@ -341,7 +342,21 @@ impl NativeCallingResults {
                 self.applications.push(application);
                 self.applications.len() - 1
             });
-        self.by_binding.insert(origin, index);
+        if self
+            .by_binding
+            .last()
+            .is_some_and(|&(last, _)| last < origin)
+        {
+            self.by_binding.push((origin, index));
+            return;
+        }
+        match self
+            .by_binding
+            .binary_search_by_key(&origin, |&(key, _)| key)
+        {
+            Ok(pos) => self.by_binding[pos].1 = index,
+            Err(pos) => self.by_binding.insert(pos, (origin, index)),
+        }
     }
 }
 

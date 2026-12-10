@@ -7,7 +7,6 @@ use calling_conventions::BoundaryCallingApplication;
 use declaration_scope::DeclarationSelectionAuthority;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::CallingSignatureId;
-use std::collections::BTreeMap;
 use target::TargetProfile;
 use terminal_psi::{CallingPolicyInstance, TerminalIdentityIndex};
 
@@ -195,7 +194,7 @@ pub(crate) struct SelectedPolicies<'program, 'artifact, 'analyses> {
     requests: Vec<(TerminalIdentityIndex, &'artifact CallingPolicyInstance)>,
     provider_reach: psi_provider_selections::logical_reach::ProviderReach<'artifact>,
     empty_providers: Option<psi_provider_selections::AdmittedProviderSelections>,
-    evaluated: BTreeMap<(usize, CallingSignatureId), BoundaryCallingApplication>,
+    evaluated: Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>,
 }
 
 impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'analyses> {
@@ -231,7 +230,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 artifact.view().identity(),
             ),
             empty_providers: None,
-            evaluated: BTreeMap::new(),
+            evaluated: Vec::new(),
         })
     }
 
@@ -240,8 +239,12 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         index: usize,
         signature: CallingSignatureId,
     ) -> Result<BoundaryCallingApplication, Vec<Diagnostic>> {
-        if let Some(application) = self.evaluated.get(&(index, signature)) {
-            return Ok(application.clone());
+        let cache_key = (index, signature);
+        if let Ok(pos) = self
+            .evaluated
+            .binary_search_by_key(&cache_key, |&(key, _)| key)
+        {
+            return Ok(self.evaluated[pos].1.clone());
         }
         let (declaration, instance) = self.requests[index];
         let artifact = &self.calling.artifact;
@@ -293,8 +296,13 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             .calling
             .evaluate(analysis, instance, self.profile, signature, &[], admission)
             .map_err(refuse_policy)?;
-        self.evaluated
-            .insert((index, signature), application.clone());
+        match self
+            .evaluated
+            .binary_search_by_key(&cache_key, |&(key, _)| key)
+        {
+            Ok(pos) => self.evaluated[pos].1 = application.clone(),
+            Err(pos) => self.evaluated.insert(pos, (cache_key, application.clone())),
+        }
         Ok(application)
     }
 
