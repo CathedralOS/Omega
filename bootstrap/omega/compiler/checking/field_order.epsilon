@@ -6,7 +6,14 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
     transition self.value_kinds[right] {
         OmegaCheckedValueKind::ForwardedReference -> base(self.value_payloads[right], bound.right_offset)
         OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
+        OmegaCheckedValueKind::Place -> direct_place()
         _ -> return 0
+    }
+    machine direct_place() {
+        transition (self.place_indirect[right] == 0) && (self.place_offsets[right] >= 0) {
+            true -> base(self.place_roots[right], self.place_offsets[right] + bound.right_offset)
+            _ -> return 0
+        }
     }
     machine borrowed(place: i32) {
         transition self.place_offsets[place] >= 0 {
@@ -202,7 +209,8 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
         }
     }
     machine carrier(kind: i32) {
-        transition (kind >= 400000) && (kind < 404096) &&
+        transition (((kind >= 400000) && (kind < 404096)) ||
+            ((kind >= 100000) && (kind < 400000))) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
             true -> snapshot(self.immutable_value_source(value))
             _ -> return -1

@@ -93,6 +93,7 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
             OmegaCheckedValueKind::Literal -> return self.interval_literal(expression)
             OmegaCheckedValueKind::RepresentationCast -> cast()
             OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::MatchExpr -> match_ceiling(self.parser.expressions[expression])
             OmegaCheckedValueKind::ExactAddition -> binary()
             OmegaCheckedValueKind::ExactWordArithmetic -> binary()
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary()
@@ -129,7 +130,91 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         }
     }
     machine formal(slot: i32) {
-        transition (slot >= 0) && (slot < 16384) { true -> bounds(slot, 0, -1, 0, -1) _ -> return -1 }
+        transition (slot >= 0) && (slot < 16384) {
+            true -> bounds(slot, 0, -1, 0, -1)
+            _ -> local_place(self.place_roots[expression])
+        }
+    }
+    machine local_place(root: i32) {
+        transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
+            true -> local_init(root - 16384, self.parser.local_data_statements[root - 16384])
+            _ -> return -1
+        }
+    }
+    machine local_init(index: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> return self.checked_unsigned_ceiling(state, self.local_befores[index], row.initial_value, depth + 1)
+            _ -> return -1
+        }
+    }
+    machine match_ceiling(row: OmegaExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[49152 + expression]) > 0) && (row.payload1 >= 0) {
+            true -> match_arm(row, row.payload0, -1)
+            _ -> return -1
+        }
+    }
+    machine match_arm(row: OmegaExpressionSyntax, arm_idx: i32, best: i32) {
+        transition arm_idx >= 0 {
+            true -> match_arm_val(row, arm_idx, self.parser.match_arms[arm_idx], best)
+            _ -> match_fallback(row, best)
+        }
+    }
+    machine match_arm_val(row: OmegaExpressionSyntax, arm_idx: i32, arm: OmegaValueMatchArm, best: i32) {
+        let cap: i32 = self.checked_unsigned_ceiling(state, before, arm.value, depth + 1);
+        transition cap >= 0 {
+            true -> match_arm_merge(row, arm.next_arm, best, cap)
+            _ -> match_arm_guard(row, arm, best)
+        }
+    }
+    machine match_arm_guard(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, best: i32) {
+        transition (self.pure_value(arm.condition) == 1) && (self.pure_value(arm.value) == 1) {
+            true -> match_arm_guarded(row, arm.next_arm, best, self.guard_expr_small_ceiling(arm.value, arm.condition, 1))
+            _ -> return -1
+        }
+    }
+    machine match_arm_guarded(row: OmegaExpressionSyntax, next_idx: i32, best: i32, cap: i32) {
+        transition cap >= 0 {
+            true -> match_arm_merge(row, next_idx, best, cap)
+            _ -> return -1
+        }
+    }
+    machine match_arm_merge(row: OmegaExpressionSyntax, next_idx: i32, best: i32, cap: i32) {
+        transition (best < 0) || (cap > best) {
+            true -> match_arm(row, next_idx, cap)
+            _ -> match_arm(row, next_idx, best)
+        }
+    }
+    machine match_fallback(row: OmegaExpressionSyntax, best: i32) {
+        let cap: i32 = self.checked_unsigned_ceiling(state, before, row.payload1, depth + 1);
+        transition cap >= 0 {
+            true -> match_done(best, cap)
+            _ -> match_fallback_single(row, best)
+        }
+    }
+    machine match_fallback_single(row: OmegaExpressionSyntax, best: i32) {
+        transition (row.payload0 >= 0) && (self.parser.match_arms[row.payload0].next_arm < 0) {
+            true -> match_fallback_guard(row, self.parser.match_arms[row.payload0].condition, best)
+            _ -> return -1
+        }
+    }
+    machine match_fallback_guard(row: OmegaExpressionSyntax, cond: i32, best: i32) {
+        transition (self.pure_value(cond) == 1) && (self.pure_value(row.payload1) == 1) {
+            true -> match_fallback_guarded(best, self.guard_expr_small_ceiling(row.payload1, cond, 0))
+            _ -> return -1
+        }
+    }
+    machine match_fallback_guarded(best: i32, cap: i32) {
+        transition cap >= 0 {
+            true -> match_done(best, cap)
+            _ -> return -1
+        }
+    }
+    machine match_done(best: i32, cap: i32) {
+        transition (best < 0) || (cap > best) {
+            true -> return cap
+            _ -> return best
+        }
     }
     machine bounds(slot: i32, offset: i32, field: i32, index: i32, best: i32) {
         transition index < self.bound_count[state] {
@@ -155,6 +240,94 @@ machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32,
         transition bound.ceiling_high == 0 {
             true -> bounds(slot, offset, field, index + 1, bound.maximum)
             _ -> bounds(slot, offset, field, index + 1, best)
+        }
+    }
+}
+
+// Extract a tight small non-negative upper bound on an unsigned Place from a
+// pure Boolean comparison guard, or -1 if none is directly implied.
+machine OmegaScalarCompiler::guard_expr_small_ceiling(@mutable self, value: i32, guard: i32, truth: i32) -> i32 {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::Place -> check_place()
+        _ -> return -1
+    }
+    machine check_place() {
+        transition (self.place_extent[value] == 8) && (omega_unsigned_width(self.place_types[value]) > 0) {
+            true -> return self.guard_place_small_ceiling(self.place_roots[value], self.place_offsets[value], guard, truth)
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_place_small_ceiling(
+    @mutable self, root: i32, offset: i32, guard: i32, truth: i32
+) -> i32 {
+    transition guard >= 0 { true -> kind() _ -> return -1 }
+    machine kind() {
+        transition self.value_kinds[guard] {
+            OmegaCheckedValueKind::LogicalNot -> return self.guard_place_small_ceiling(root, offset, self.value_payloads[guard], 1 - truth)
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[guard]])
+            _ -> return -1
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> combine(row, truth == 1)
+            OmegaBinaryOperatorKind::Or -> combine(row, truth == 0)
+            OmegaBinaryOperatorKind::Less -> cmp_pair(row.left, row.right, 1, truth)
+            OmegaBinaryOperatorKind::LessEqual -> cmp_pair(row.left, row.right, 0, truth)
+            OmegaBinaryOperatorKind::Greater -> cmp_pair(row.right, row.left, 1, truth)
+            OmegaBinaryOperatorKind::GreaterEqual -> cmp_pair(row.right, row.left, 0, truth)
+            OmegaBinaryOperatorKind::Equal -> eq_pair(row)
+            _ -> return -1
+        }
+    }
+    machine combine(row: OmegaBinaryExpressionSyntax, active: i32) {
+        transition active {
+            1 -> pick_min(self.guard_place_small_ceiling(root, offset, row.left, truth),
+                self.guard_place_small_ceiling(root, offset, row.right, truth))
+            _ -> return -1
+        }
+    }
+    machine pick_min(a: i32, b: i32) {
+        transition (a >= 0) && ((b < 0) || (a <= b)) {
+            true -> return a
+            _ -> return b
+        }
+    }
+    // Normalized: a < b (strict=1) or a <= b (strict=0). When truth == 0,
+    // !(a < b) is b <= a (strict=0) and !(a <= b) is b < a (strict=1).
+    machine cmp_pair(a: i32, b: i32, strict: i32, pos: i32) {
+        transition pos {
+            1 -> check_upper(a, b, strict)
+            _ -> check_upper(b, a, 1 - strict)
+        }
+    }
+    machine check_upper(subject: i32, bound: i32, strict: i32) {
+        let k: i32 = self.interval_literal(bound);
+        transition (self.guard_place(subject, root, offset) == 1) && (k >= strict) {
+            true -> return k - strict
+            _ -> return -1
+        }
+    }
+    machine eq_pair(row: OmegaBinaryExpressionSyntax) {
+        transition truth {
+            1 -> eq_left(row)
+            _ -> return -1
+        }
+    }
+    machine eq_left(row: OmegaBinaryExpressionSyntax) {
+        let kr: i32 = self.interval_literal(row.right);
+        transition (self.guard_place(row.left, root, offset) == 1) && (kr >= 0) {
+            true -> return kr
+            _ -> eq_right(row)
+        }
+    }
+    machine eq_right(row: OmegaBinaryExpressionSyntax) {
+        let kl: i32 = self.interval_literal(row.left);
+        transition (self.guard_place(row.right, root, offset) == 1) && (kl >= 0) {
+            true -> return kl
+            _ -> return -1
         }
     }
 }
