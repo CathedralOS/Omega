@@ -1,0 +1,316 @@
+// Host producer-trust decisions and artifact admission wrappers.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/authorization/authorization.rs`
+// 1:1 in the self-host Omega subset with zero heap allocations.
+
+public const TRUST_OK: u8 = 0u8;
+public const TRUST_ERR_PRODUCER_REQUIRED: u8 = 1u8;
+public const TRUST_ERR_EXEC_PREP: u8 = 2u8;
+public const TRUST_ERR_LOAD_WORK_EXHAUSTED: u8 = 3u8;
+public const TRUST_ERR_ARTIFACT_MISMATCH: u8 = 4u8;
+
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_VALIDATION: u8 = 1u8;
+public const PREP_ERR_LOAD_WORK_EXHAUSTED: u8 = 2u8;
+
+public const ADMIT_AUTHORIZED: u8 = 1u8;
+public const ADMIT_CONTAINED: u8 = 2u8;
+
+public const TRUST_MAX_DESC: u64 = 128u64;
+
+public data TerminalArtifactIdentity [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+    artifact_digest: [u8; 32];
+}
+
+// Monotonic issuer of distinct host trust decisions.
+// Separate calls to `host_trust_accept` stay distinct even with identical descriptions,
+// matching Rust's `Arc::ptr_eq(&self.identity, &other.identity)` semantics.
+public data HostTrustIssuer [copy] {
+    next_token: u64;
+}
+
+public data HostProducerTrust [copy] {
+    token: u64;
+    desc_len: u64;
+    desc: [u8; 128];
+}
+
+// Canonical received artifact descriptor: holds immutable artifact identity and
+// preparation outcome, without carrying any ambient producer trust.
+public data ReceivedArtifactHandle [copy] {
+    identity: TerminalArtifactIdentity;
+    prep_status: u8;
+}
+
+public data AuthorizedTerminalArtifact [copy] {
+    identity: TerminalArtifactIdentity;
+    producer: HostProducerTrust;
+}
+
+public data ContainedTerminalArtifact [copy] {
+    identity: TerminalArtifactIdentity;
+}
+
+public data AdmittedTerminalArtifact [copy] {
+    kind: u8;
+    identity: TerminalArtifactIdentity;
+    producer: HostProducerTrust;
+}
+
+public data AuthorizeResult [copy] {
+    status: u8;
+    artifact: AuthorizedTerminalArtifact;
+}
+
+public data ContainedResult [copy] {
+    status: u8;
+    artifact: ContainedTerminalArtifact;
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine artifact_identity_eq(
+    a: @TerminalArtifactIdentity,
+    b: @TerminalArtifactIdentity
+) -> bool
+    terminates?
+{
+    a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint) && digest32_eq(
+        @a.artifact_digest,
+        @b.artifact_digest
+    )
+}
+
+public machine trust_issuer_init(
+    issuer: @mutable HostTrustIssuer
+) {
+    issuer.next_token = 1u64;
+}
+
+public machine host_trust_accept(
+    issuer: @mutable HostTrustIssuer,
+    description: @[u8],
+    out: @mutable HostProducerTrust
+) -> bool
+    terminates?
+{
+    let tok: u64 = issuer.next_token;
+    match tok < 18446744073709551615u64 && description.length <= TRUST_MAX_DESC {
+        true -> {
+            issuer.next_token = tok + 1u64;
+            out.token = tok;
+            out.desc_len = description.length;
+            copy_desc(out, description, 0u64);
+            true
+        },
+        _ -> false
+    }
+
+    machine copy_desc(
+        out: @mutable HostProducerTrust,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && src.length <= TRUST_MAX_DESC
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                out.desc[i] = src[i];
+                copy_desc(out, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine host_trust_eq(
+    a: @HostProducerTrust,
+    b: @HostProducerTrust
+) -> bool {
+    a.token != 0u64 && a.token == b.token
+}
+
+machine empty_authorized(
+) -> AuthorizedTerminalArtifact {
+    mutable z: AuthorizedTerminalArtifact;
+    z
+}
+
+machine empty_contained(
+) -> ContainedTerminalArtifact {
+    mutable z: ContainedTerminalArtifact;
+    z
+}
+
+public machine authorize_terminal_artifact(
+    artifact: ReceivedArtifactHandle,
+    has_producer: bool,
+    producer: @HostProducerTrust
+) -> AuthorizeResult {
+    match !has_producer || producer.token == 0u64 {
+        true -> AuthorizeResult {
+                status: TRUST_ERR_PRODUCER_REQUIRED,
+                artifact: empty_authorized()
+            },
+        _ ->
+            match artifact.prep_status {
+                0u8 ->
+                    AuthorizeResult {
+                        status: TRUST_OK,
+                        artifact: AuthorizedTerminalArtifact {
+                            identity: artifact.identity,
+                            producer: HostProducerTrust {
+                                token: producer.token,
+                                desc_len: producer.desc_len,
+                                desc: producer.desc
+                            }
+                        }
+                    },
+                2u8 -> AuthorizeResult {
+                        status: TRUST_ERR_LOAD_WORK_EXHAUSTED,
+                        artifact: empty_authorized()
+                    },
+                _ -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() }
+            }
+    }
+}
+
+public machine admit_contained_interpretation(
+    artifact: ReceivedArtifactHandle
+) -> ContainedResult {
+    match artifact.prep_status {
+        0u8 -> ContainedResult {
+                status: TRUST_OK,
+                artifact: ContainedTerminalArtifact { identity: artifact.identity }
+            },
+        2u8 -> ContainedResult {
+                status: TRUST_ERR_LOAD_WORK_EXHAUSTED,
+                artifact: empty_contained()
+            },
+        _ -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() }
+    }
+}
+
+public machine authorized_by(
+    auth: @AuthorizedTerminalArtifact,
+    producer: @HostProducerTrust
+) -> bool {
+    host_trust_eq(@auth.producer, producer)
+}
+
+public machine authorized_eq(
+    a: @AuthorizedTerminalArtifact,
+    b: @AuthorizedTerminalArtifact
+) -> bool
+    terminates?
+{
+    host_trust_eq(@a.producer, @b.producer) && artifact_identity_eq(@a.identity, @b.identity)
+}
+
+public machine authorized_require_artifact(
+    auth: @AuthorizedTerminalArtifact,
+    requested: @TerminalArtifactIdentity
+) -> u8
+    terminates?
+{
+    match artifact_identity_eq(@auth.identity, requested) {
+        true -> TRUST_OK,
+        _ -> TRUST_ERR_ARTIFACT_MISMATCH
+    }
+}
+
+public machine contained_require_artifact(
+    cont: @ContainedTerminalArtifact,
+    requested: @TerminalArtifactIdentity
+) -> u8
+    terminates?
+{
+    match artifact_identity_eq(@cont.identity, requested) {
+        true -> TRUST_OK,
+        _ -> TRUST_ERR_ARTIFACT_MISMATCH
+    }
+}
+
+public machine admitted_from_authorized(
+    auth: AuthorizedTerminalArtifact
+) -> AdmittedTerminalArtifact {
+    AdmittedTerminalArtifact {
+        kind: ADMIT_AUTHORIZED,
+        identity: auth.identity,
+        producer: auth.producer
+    }
+}
+
+public machine admitted_from_contained(
+    cont: ContainedTerminalArtifact
+) -> AdmittedTerminalArtifact {
+    mutable empty_prod: HostProducerTrust;
+    AdmittedTerminalArtifact {
+        kind: ADMIT_CONTAINED,
+        identity: cont.identity,
+        producer: empty_prod
+    }
+}
+
+public machine admitted_is_contained(
+    admitted: @AdmittedTerminalArtifact
+) -> bool {
+    admitted.kind == ADMIT_CONTAINED
+}
+
+public machine admitted_require_artifact(
+    admitted: @AdmittedTerminalArtifact,
+    requested: @TerminalArtifactIdentity
+) -> u8
+    terminates?
+{
+    match artifact_identity_eq(@admitted.identity, requested) {
+        true -> TRUST_OK,
+        _ -> TRUST_ERR_ARTIFACT_MISMATCH
+    }
+}
+
+// Returns the host-authorized wrapper required by native lowering and optimization;
+// refuses contained artifacts with `TRUST_ERR_PRODUCER_REQUIRED`.
+public machine admitted_authorized(
+    admitted: @AdmittedTerminalArtifact
+) -> AuthorizeResult {
+    match admitted.kind == ADMIT_AUTHORIZED && admitted.producer.token != 0u64 {
+        true -> AuthorizeResult {
+                status: TRUST_OK,
+                artifact: AuthorizedTerminalArtifact { identity: admitted.identity, producer: admitted.producer }
+            },
+        _ -> AuthorizeResult {
+                status: TRUST_ERR_PRODUCER_REQUIRED,
+                artifact: empty_authorized()
+            }
+    }
+}

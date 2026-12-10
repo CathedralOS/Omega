@@ -1,0 +1,354 @@
+// Unit & parity tests for `source/subsystems/compiler/psi/artifact/authorization/`.
+// Covers HostProducerTrust token distinctness, Authorized/Contained/Admitted
+// admission wrappers, ProductSchemaCustody conflict detection, and full
+// selection-question physical coverage and Build/Product custody admission.
+
+use {compiler_foundation}/declaration-scope/declaration_scope.omg as ds;
+use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
+use authorization.omg as auth;
+use selection_questions.omg as sq;
+
+public data AuthTestBufs {
+    issuer: |auth|::HostTrustIssuer;
+    trust_a: |auth|::HostProducerTrust;
+    trust_b: |auth|::HostProducerTrust;
+    module_view: |sq|::SelectionModuleView;
+    packet: |sq|::SelectionPacket;
+    custody: |sq|::ProductSchemaCustody;
+    scratch: |sq|::ValidateScratch;
+    build_scope: |ds|::PackageDeclarationScope;
+    product_scope: |ds|::PackageDeclarationScope;
+    consent: |sq|::InvocationConsentTable;
+}
+
+public trait AuthorizationTests {
+    machine run(
+        bufs: @mutable AuthTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data AuthTestFn = machine(bufs: @mutable AuthTestBufs) crashes? Trap terminates?;
+
+public machine with_authorization_bufs<const Test: AuthTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: AuthTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_id32(
+    v: u8
+) -> [u8; 32]
+    terminates?
+{
+    mutable d: [u8; 32];
+    fill(@mutable d, v, 0u64);
+    d
+
+    machine fill(
+        d: @mutable [u8; 32],
+        v: u8,
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                d[i] = v;
+                fill(d, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_host_trust_and_contained_admission(
+    bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+    terminates?
+{
+    |auth|::trust_issuer_init(@mutable bufs.issuer);
+    let desc: [u8; 16] = "trusted-compiler";
+    require_true(|auth|::host_trust_accept(@mutable bufs.issuer, @desc[..], @mutable bufs.trust_a));
+    require_true(|auth|::host_trust_accept(@mutable bufs.issuer, @desc[..], @mutable bufs.trust_b));
+
+    // Separate accept calls with identical descriptions stay distinct (Arc::ptr_eq semantics).
+    require_true(|auth|::host_trust_eq(@bufs.trust_a, @bufs.trust_a));
+    require_true(!|auth|::host_trust_eq(@bufs.trust_a, @bufs.trust_b));
+
+    let id1: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: make_id32(1u8),
+        artifact_digest: make_id32(2u8)
+    };
+    let id2: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: make_id32(1u8),
+        artifact_digest: make_id32(9u8)
+    };
+    let h_ok: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: id1, prep_status: |auth|::PREP_OK };
+    let h_work: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle {
+        identity: id1,
+        prep_status: |auth|::PREP_ERR_LOAD_WORK_EXHAUSTED
+    };
+    let h_bad: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: id1, prep_status: |auth|::PREP_ERR_VALIDATION };
+
+    // Missing producer trust is refused.
+    let no_trust: |auth|::AuthorizeResult = |auth|::authorize_terminal_artifact(h_ok, false, @bufs.trust_a);
+    require_true(no_trust.status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+
+    // Preparation failures map to exact trust error categories.
+    require_true(|auth|::authorize_terminal_artifact(h_work, true, @bufs.trust_a).status == |auth|::TRUST_ERR_LOAD_WORK_EXHAUSTED);
+    require_true(|auth|::authorize_terminal_artifact(h_bad, true, @bufs.trust_a).status == |auth|::TRUST_ERR_EXEC_PREP);
+
+    // Authorized artifact matches its own identity and producer only.
+    let res_auth: |auth|::AuthorizeResult = |auth|::authorize_terminal_artifact(h_ok, true, @bufs.trust_a);
+    require_true(res_auth.status == |auth|::TRUST_OK);
+    require_true(|auth|::authorized_by(@res_auth.artifact, @bufs.trust_a));
+    require_true(!|auth|::authorized_by(@res_auth.artifact, @bufs.trust_b));
+    require_true(|auth|::authorized_require_artifact(@res_auth.artifact, @id1) == |auth|::TRUST_OK);
+    require_true(|auth|::authorized_require_artifact(@res_auth.artifact, @id2) == |auth|::TRUST_ERR_ARTIFACT_MISMATCH);
+
+    // Contained admission succeeds without producer trust, but `admitted_authorized` refuses it.
+    let res_cont: |auth|::ContainedResult = |auth|::admit_contained_interpretation(h_ok);
+    require_true(res_cont.status == |auth|::TRUST_OK);
+    let adm_cont: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_contained(res_cont.artifact);
+    require_true(|auth|::admitted_is_contained(@adm_cont));
+    require_true(|auth|::admitted_authorized(@adm_cont).status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+
+    let adm_auth: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_authorized(res_auth.artifact);
+    require_true(!|auth|::admitted_is_contained(@adm_auth));
+    require_true(|auth|::admitted_authorized(@adm_auth).status == |auth|::TRUST_OK);
+}
+
+public machine test_product_schema_custody_and_conflicts(
+    bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+    terminates?
+{
+    let id1: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: make_id32(4u8),
+        artifact_digest: make_id32(5u8)
+    };
+    let id_other: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: make_id32(4u8),
+        artifact_digest: make_id32(6u8)
+    };
+    let pkg_a: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(10u8) };
+    let pkg_b: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(20u8) };
+
+    |sq|::module_view_init(@mutable bufs.module_view, false);
+    |sq|::packet_init(@mutable bufs.packet);
+
+    let s_name: [u8; 10] = "pkg::Entry";
+    let m_ts: |sq|::TextSpan = |sq|::module_push_bytes(@mutable bufs.module_view, @s_name[..]);
+    let p_ts: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @s_name[..]);
+
+    bufs.module_view.schema_reqs[0] = |sq|::SchemaRequestInfo {
+        identity_index: 7u32,
+        identity_text: m_ts,
+        is_calling_policy: true,
+        is_entry: true
+    };
+    bufs.module_view.schema_req_count = 1u64;
+
+    bufs.packet.decls[0] = |sq|::SelectionDeclaration {
+        id: 1u64,
+        identity: p_ts,
+        has_callable_identity: false,
+        callable_identity: |sq|::text_span_empty(),
+        purpose: |sq|::PURPOSE_PRODUCT,
+        custody: |ds|::custody_package(pkg_a)
+    };
+    bufs.packet.decl_count = 1u64;
+
+    |sq|::product_schema_custody_build(id1, @bufs.module_view, @bufs.packet, @mutable bufs.custody);
+    let ok_lu: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup(@bufs.custody, @id1, 7u32, true);
+    require_true(ok_lu.status == |sq|::SQ_OK && ok_lu.custody.kind == |ds|::CUSTODY_PACKAGE);
+    require_true(|sq|::product_schema_custody_lookup(@bufs.custody, @id_other, 7u32, true).status == |sq|::SQ_ERR_ARTIFACT_MISMATCH);
+
+    // Adding a second Product declaration with a conflicting package owner must be flagged.
+    bufs.packet.decls[1] = |sq|::SelectionDeclaration {
+        id: 2u64,
+        identity: p_ts,
+        has_callable_identity: false,
+        callable_identity: |sq|::text_span_empty(),
+        purpose: |sq|::PURPOSE_PRODUCT,
+        custody: |ds|::custody_package(pkg_b)
+    };
+    bufs.packet.decl_count = 2u64;
+    |sq|::product_schema_custody_build(id1, @bufs.module_view, @bufs.packet, @mutable bufs.custody);
+    require_true(|sq|::product_schema_custody_lookup(@bufs.custody, @id1, 7u32, false).status == |sq|::SQ_ERR_CONFLICTING_CUSTODY);
+}
+
+public machine test_selection_questions_validation_and_admission(
+    bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+    terminates?
+{
+    let pkg_app: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(11u8) };
+    let pkg_dep: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(22u8) };
+
+    |sq|::module_view_init(@mutable bufs.module_view, true);
+    |sq|::packet_init(@mutable bufs.packet);
+    |ds|::scope_clear(@mutable bufs.build_scope);
+    |ds|::scope_clear(@mutable bufs.product_scope);
+
+    // Wire direct dependency app -> dep in product_scope.
+    let owners: [|prov|::PackageKeyIdentity; 2] = [pkg_app, pkg_dep];
+    let deps_from: [|prov|::PackageKeyIdentity; 1] = [pkg_app];
+    let deps_to: [|prov|::PackageKeyIdentity; 1] = [pkg_dep];
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.product_scope, @owners[..], @deps_from[..], @deps_to[..]));
+
+    let d1_s: [u8; 9] = "app::main";
+    let d2_s: [u8; 11] = "dep::helper";
+    let m_d1: |sq|::TextSpan = |sq|::module_push_bytes(@mutable bufs.module_view, @d1_s[..]);
+    let m_d2: |sq|::TextSpan = |sq|::module_push_bytes(@mutable bufs.module_view, @d2_s[..]);
+    let p_d1: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @d1_s[..]);
+    let p_d2: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @d2_s[..]);
+
+    // Emitted machines 1 (app::main) and 2 (dep::helper), plus call 1 -> 2 and one generated accessor boundary.
+    bufs.module_view.machines[0] = |sq|::EmittedMachineInfo { id: 1u64, entry: 10u64, semantic_declaration: m_d1 };
+    bufs.module_view.machines[1] = |sq|::EmittedMachineInfo { id: 2u64, entry: 20u64, semantic_declaration: m_d2 };
+    bufs.module_view.machine_count = 2u64;
+    bufs.module_view.boundaries[0] = |sq|::EmittedBoundaryInfo {
+        id: 77u64,
+        semantic_declaration: m_d1,
+        is_generated_accessor: true
+    };
+    bufs.module_view.boundary_count = 1u64;
+    bufs.module_view.calls[0] = |sq|::EmittedCallInfo {
+        machine: 1u64,
+        site_kind: |sq|::SITE_INVOCATION,
+        site_id: 100u64,
+        site_ordinal: 0u32,
+        target_kind: |sq|::CALL_TARGET_MACHINE,
+        target_id: 2u64,
+        contract_identity: |sq|::text_span_empty()
+    };
+    bufs.module_view.call_count = 1u64;
+
+    bufs.packet.decls[0] = |sq|::SelectionDeclaration {
+        id: 1u64,
+        identity: p_d1,
+        has_callable_identity: false,
+        callable_identity: |sq|::text_span_empty(),
+        purpose: |sq|::PURPOSE_PRODUCT,
+        custody: |ds|::custody_package(pkg_app)
+    };
+    bufs.packet.decls[1] = |sq|::SelectionDeclaration {
+        id: 2u64,
+        identity: p_d2,
+        has_callable_identity: false,
+        callable_identity: |sq|::text_span_empty(),
+        purpose: |sq|::PURPOSE_PRODUCT,
+        custody: |ds|::custody_package(pkg_dep)
+    };
+    bufs.packet.decl_count = 2u64;
+
+    mutable q1: |sq|::SelectionQuestion;
+    q1.id = 1u64;
+    q1.lexical_owner = 1u64;
+    q1.node_kind = |sq|::NODE_EXPRESSION;
+    q1.node_index = 1u32;
+    q1.node_generation = 1u32;
+    q1.purpose = |sq|::PURPOSE_PRODUCT;
+    q1.form = |sq|::FORM_PUBLISHED;
+    q1.role = |sq|::ROLE_EXECUTABLE;
+    q1.ref_kind = |sq|::REF_DECLARATION;
+    q1.ref_decl = 2u64;
+    bufs.packet.questions[0] = q1;
+    bufs.packet.question_count = 1u64;
+
+    mutable j_m1: |sq|::SelectionJoin;
+    j_m1.kind = |sq|::JOIN_MACHINE;
+    j_m1.declaration = 1u64;
+    j_m1.
+    machine = 1u64;
+    j_m1.block_or_head = 10u64;
+
+    mutable j_m2: |sq|::SelectionJoin;
+    j_m2.kind = |sq|::JOIN_MACHINE;
+    j_m2.declaration = 2u64;
+    j_m2.
+    machine = 2u64;
+    j_m2.block_or_head = 20u64;
+
+    mutable j_call: |sq|::SelectionJoin;
+    j_call.kind = |sq|::JOIN_INVOCATION;
+    j_call.question = 1u64;
+    j_call.declaration = 1u64;
+    j_call.
+    machine = 1u64;
+    j_call.site_kind = |sq|::SITE_INVOCATION;
+    j_call.site_id = 100u64;
+    j_call.target_kind = |sq|::CALL_TARGET_MACHINE;
+    j_call.target_id = 2u64;
+
+    bufs.packet.joins[0] = j_m1;
+    bufs.packet.joins[1] = j_m2;
+    bufs.packet.joins[2] = j_call;
+    bufs.packet.join_count = 3u64;
+
+    // Passes validation and Product admission with direct dependency edge app -> dep.
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_OK);
+    require_true(|sq|::admit_selection_questions_with_consent(
+        @bufs.module_view,
+        @bufs.packet,
+        false,
+        @bufs.build_scope,
+        true,
+        @bufs.product_scope,
+        false,
+        @bufs.consent,
+        @mutable bufs.scratch
+    ) == |sq|::SQ_OK);
+
+    // Without product_scope authority, cross-package selection must be refused.
+    require_true(|sq|::admit_selection_questions_with_consent(
+        @bufs.module_view,
+        @bufs.packet,
+        false,
+        @bufs.build_scope,
+        false,
+        @bufs.product_scope,
+        false,
+        @bufs.consent,
+        @mutable bufs.scratch
+    ) == |sq|::SQ_ERR_CUSTODY_REFUSED);
+
+    // Dropping the call join leaves an uncovered emitted call and must fail validation.
+    bufs.packet.join_count = 2u64;
+    require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_UNCOVERED_EMITTED);
+}
