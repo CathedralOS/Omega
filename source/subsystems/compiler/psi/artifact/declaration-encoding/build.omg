@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use declaration_encoding_test.omg as detest;
+use integer_types_crash_routes_test.omg as ictest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "psi_declaration_encoding" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = builder.tests.group::<|detest|::PsiDeclarationEncodingTests::run>();
+    _ = builder.tests.group::<|ictest|::IntCrashTests::run, |ictest|::with_int_crash_bufs>();
 }
