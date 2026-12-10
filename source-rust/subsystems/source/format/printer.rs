@@ -1569,7 +1569,7 @@ impl<'a> Printer<'a> {
                     indent,
                     token_index == start_token_index,
                 );
-                self.format_paren_expr(token_index, close_paren_index, indent);
+                self.format_parenthesized_expression(token_index, close_paren_index, indent);
                 previous_token_index = Some(close_paren_index);
                 token_index = close_paren_index + 1;
                 continue;
@@ -1817,7 +1817,7 @@ impl<'a> Printer<'a> {
         self.scratch_items.truncate(first_item_index);
     }
 
-    fn format_paren_expr(
+    fn format_parenthesized_expression(
         &mut self,
         open_paren_index: usize,
         close_paren_index: usize,
@@ -1826,22 +1826,24 @@ impl<'a> Printer<'a> {
         let first_item_index = self.scratch_items.len();
         self.collect_comma_separated_item_ranges(open_paren_index + 1, close_paren_index);
         let end_item_index = self.scratch_items.len();
-        let inline_width = self.measure_inline_width(open_paren_index, close_paren_index + 1);
-        let has_comments =
+        let inline_width_bytes = self.measure_inline_width(open_paren_index, close_paren_index + 1);
+        let has_internal_comments =
             self.range_has_internal_comments(open_paren_index, close_paren_index + 1);
-        let has_multiline = self.expr_wants_multiline(open_paren_index + 1, close_paren_index);
-        if !has_comments
-            && !has_multiline
-            && self.output_byte_column() + inline_width <= self.rules.max_width
+        let has_multiline_items =
+            self.expr_wants_multiline(open_paren_index + 1, close_paren_index);
+        if !has_internal_comments
+            && !has_multiline_items
+            && self.output_byte_column() + inline_width_bytes <= self.rules.max_width
         {
             self.emit_token_text(open_paren_index);
             for item_index in first_item_index..end_item_index {
-                let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
+                let (item_start_index, item_end_index, following_comma_index) =
+                    self.scratch_items[item_index];
                 if item_index > first_item_index {
                     self.output.push(' ');
                 }
                 self.format_inline_tokens(item_start_index, item_end_index, indent);
-                if let Some(comma_index) = comma
+                if let Some(comma_index) = following_comma_index
                     && (item_index + 1 < end_item_index
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
@@ -1853,7 +1855,8 @@ impl<'a> Printer<'a> {
             return;
         }
 
-        if end_item_index - first_item_index <= 1 && !has_comments && !has_multiline {
+        if end_item_index - first_item_index <= 1 && !has_internal_comments && !has_multiline_items
+        {
             self.scratch_items.truncate(first_item_index);
             // Single parenthesized expression (like `((a + b))`) — keep compact.
             self.emit_token_text(open_paren_index);
@@ -1868,8 +1871,9 @@ impl<'a> Printer<'a> {
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
         for item_index in first_item_index..end_item_index {
-            let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
-            let is_last = item_index + 1 == end_item_index;
+            let (item_start_index, item_end_index, following_comma_index) =
+                self.scratch_items[item_index];
+            let is_last_item = item_index + 1 == end_item_index;
             self.emit_leading_comments_and_blank_lines(
                 item_start_index,
                 item_indent,
@@ -1880,8 +1884,8 @@ impl<'a> Printer<'a> {
             self.emit_list_item_comma_and_trailing(
                 item_start_index,
                 item_end_index,
-                comma,
-                is_last,
+                following_comma_index,
+                is_last_item,
                 item_indent,
             );
             self.push_newline();
