@@ -128,14 +128,13 @@ pub(super) fn serve(
         && let Some(contract) = program.retained_static_machine_contract(applied.target)
     {
         let declaration = contract.signature().symbol;
-        let parameters = program
-            .state_signature_type_parameters(contract.signature())
-            .to_vec();
-        let arguments = program
+        let param_slice = program.state_signature_type_parameters(contract.signature());
+        let arg_slice = program
             .expression_table
-            .static_machine_application_arguments(applied.application)
-            .to_vec();
-        if !parameters.is_empty() || !arguments.is_empty() {
+            .static_machine_application_arguments(applied.application);
+        if !param_slice.is_empty() || !arg_slice.is_empty() {
+            let parameters = param_slice.to_vec();
+            let arguments = arg_slice.to_vec();
             return bind_callable_parameter(
                 program,
                 &applied,
@@ -227,15 +226,17 @@ pub(super) fn serve(
             let entry = program
                 .expression_table
                 .static_machine_application_mut(applied.application);
-            let shifted = entry
-                .forwarded_machine_binders
-                .iter()
-                .filter_map(|&(pos, sym)| {
-                    pos.checked_sub(u32::try_from(dropped).ok()?)
-                        .map(|new_pos| (new_pos, sym))
-                })
-                .collect::<Vec<_>>();
-            entry.forwarded_machine_binders = shifted.into_boxed_slice();
+            if !entry.forwarded_machine_binders.is_empty() {
+                let shifted = entry
+                    .forwarded_machine_binders
+                    .iter()
+                    .filter_map(|&(pos, sym)| {
+                        pos.checked_sub(u32::try_from(dropped).ok()?)
+                            .map(|new_pos| (new_pos, sym))
+                    })
+                    .collect::<Vec<_>>();
+                entry.forwarded_machine_binders = shifted.into_boxed_slice();
+            }
         }
         program
             .expression_table
@@ -368,8 +369,11 @@ pub(super) fn specialize_application_with_mode(
         .map(std::borrow::Cow::into_owned)
         .unwrap_or_default();
     let mut operands = Vec::with_capacity(parameters.len());
+    let mut has_proof_parameter = false;
+    let mut has_runtime_value = false;
     for (parameter, argument) in parameters.iter().zip(arguments.iter()) {
         if matches!(parameter.kind, TypeParameterKind::Proof { .. }) {
+            has_proof_parameter = true;
             continue;
         }
         let operand = match Operand::read_after_with_lifetimes(
@@ -391,36 +395,34 @@ pub(super) fn specialize_application_with_mode(
             }
             Err(stop) => return Err(stop),
         };
-        if !allow_runtime_values
-            && let StaticMachineBindingValue::RuntimeValue {
-                subject,
-                expression,
-                ..
-            } = operand.value
+        if let StaticMachineBindingValue::RuntimeValue {
+            subject,
+            expression,
+            ..
+        } = operand.value
         {
-            let value = if subject.is_valid() {
-                program.symbols.name(subject).to_owned()
-            } else {
-                program
-                    .expression_table
-                    .expression(expression)
-                    .display_name(&program.expression_table)
-            };
-            return Err(Stop::Rejected(format!(
-                "runtime value `{value}` cannot be bound to `{}` in a static-only application",
-                program.symbols.name(parameter.symbol),
-            )));
+            if !allow_runtime_values {
+                let value = if subject.is_valid() {
+                    program.symbols.name(subject).to_owned()
+                } else {
+                    program
+                        .expression_table
+                        .expression(expression)
+                        .display_name(&program.expression_table)
+                };
+                return Err(Stop::Rejected(format!(
+                    "runtime value `{value}` cannot be bound to `{}` in a static-only application",
+                    program.symbols.name(parameter.symbol),
+                )));
+            }
+            has_runtime_value = true;
         }
         operands.push(operand);
     }
-    if operands.iter().any(|operand| {
-        matches!(
-            operand.value,
-            StaticMachineBindingValue::RuntimeValue { .. }
-        )
-    }) && program
-        .machine_by_symbol(callee)
-        .is_some_and(|machine| is_erased_proof_machine(program, machine))
+    if has_runtime_value
+        && program
+            .machine_by_symbol(callee)
+            .is_some_and(|machine| is_erased_proof_machine(program, machine))
     {
         return Ok(None);
     }
@@ -441,10 +443,7 @@ pub(super) fn specialize_application_with_mode(
         .expression_table
         .static_machine_application_mut(application)
         .binding_declaration = callee;
-    if parameters
-        .iter()
-        .any(|parameter| matches!(parameter.kind, TypeParameterKind::Proof { .. }))
-    {
+    if has_proof_parameter {
         // Evidence keeps its declared position and actual citation. It never
         // chooses a generated executable body or enters a specialization key.
         let mut computational = operands.iter();

@@ -59,6 +59,7 @@ pub(crate) fn prepare(
             required.name.clone(),
         ));
     };
+    let mut conformance_roots = Vec::new();
     for (position, conformance) in program.conformances().iter().enumerate() {
         if position < original_conformances
             && demanded.is_some_and(|d| {
@@ -71,23 +72,30 @@ pub(crate) fn prepare(
         {
             continue;
         }
-        if !conformance.type_parameters.is_empty() || !conformance.lifetime_parameters.is_empty() {
-            continue;
-        }
         let Some(root) = AppliedTraitScope::from_conformance(program, conformance) else {
             continue;
         };
-        for row in &conformance.rows {
-            let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
-                continue;
-            };
-            if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
-                && owner.symbol == receiver.declaration.symbol
+        if conformance.type_parameters.is_empty() && conformance.lifetime_parameters.is_empty() {
+            for row in &conformance.rows {
+                let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
+                    continue;
+                };
+                if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
+                    && owner.symbol == receiver.declaration.symbol
+                {
+                    request(receiver, required);
+                }
+            }
+        }
+        for parameter in program.trait_type_parameters(root.declaration) {
+            if let Some(bound) = root.bound_scope(program, parameter.symbol)
+                && bound.declaration.refines.is_some()
             {
-                request(receiver, required);
+                conformance_roots.push(bound);
             }
         }
     }
+    let mut roots = Vec::new();
     for (position, machine) in program.machines().iter().enumerate() {
         if position < original_machines && demanded.is_some_and(|d| !d.contains(machine.symbol)) {
             continue;
@@ -105,12 +113,6 @@ pub(crate) fn prepare(
                 request(receiver, required);
             }
         }
-    }
-    let mut roots = Vec::new();
-    for (position, machine) in program.machines().iter().enumerate() {
-        if position < original_machines && demanded.is_some_and(|d| !d.contains(machine.symbol)) {
-            continue;
-        }
         for formal in program.machine_type_parameters(machine) {
             if let crate::source_state::data::TypeParameterKind::Const { type_reference } =
                 formal.kind
@@ -122,29 +124,7 @@ pub(crate) fn prepare(
             }
         }
     }
-    for (position, declaration) in program.conformances().iter().enumerate() {
-        if position < original_conformances
-            && demanded.is_some_and(|d| {
-                !d.contains(declaration.symbol)
-                    && !declaration
-                        .rows
-                        .iter()
-                        .any(|row| d.contains(row.realization_machine))
-            })
-        {
-            continue;
-        }
-        let Some(application) = AppliedTraitScope::from_conformance(program, declaration) else {
-            continue;
-        };
-        for parameter in program.trait_type_parameters(application.declaration) {
-            if let Some(bound) = application.bound_scope(program, parameter.symbol)
-                && bound.declaration.refines.is_some()
-            {
-                roots.push(bound);
-            }
-        }
-    }
+    roots.extend(conformance_roots);
     for receipt in program.machine_specializations.iter() {
         for (_, bound) in program.refined_record_arguments(receipt)? {
             roots.push(bound);

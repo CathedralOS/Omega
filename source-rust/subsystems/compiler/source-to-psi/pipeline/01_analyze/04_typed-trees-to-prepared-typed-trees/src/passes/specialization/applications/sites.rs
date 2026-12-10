@@ -164,9 +164,19 @@ impl Site {
         target: SymbolHandle,
         application: StaticMachineApplicationHandle,
     ) {
-        let runtime_arguments = program
+        let bindings = program
             .expression_table
-            .static_machine_application_bindings(application)
+            .static_machine_application_bindings(application);
+        if !bindings.iter().any(|binding| {
+            matches!(
+                binding.value,
+                StaticMachineBindingValue::RuntimeValue { .. }
+            )
+        }) {
+            self.enter(program, target);
+            return;
+        }
+        let runtime_arguments = bindings
             .iter()
             .filter_map(|binding| match binding.value {
                 StaticMachineBindingValue::RuntimeValue {
@@ -177,10 +187,6 @@ impl Site {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        if runtime_arguments.is_empty() {
-            self.enter(program, target);
-            return;
-        }
         let mut prefix = Vec::with_capacity(runtime_arguments.len());
         for (subject, expression) in runtime_arguments {
             if expression.is_valid() {
@@ -285,6 +291,25 @@ pub(super) fn const_finite_family_sites(program: &TypedTrees) -> Vec<(SymbolHand
 pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
     let machine = &program.machines()[position];
     let mut sites = Vec::new();
+    let visit_root = |root: ExpressionHandle, sites: &mut Vec<Site>| {
+        if !root.is_valid() {
+            return;
+        }
+        program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| match node {
+            ExpressionNode::Call(_) => sites.push(Site::Expression(handle)),
+            ExpressionNode::MachineValue(value)
+                if (value.application.is_valid()
+                    && !program
+                        .expression_table
+                        .static_machine_application_arguments(value.application)
+                        .is_empty())
+                    || is_finite_family_machine_value(program, value.type_reference) =>
+            {
+                sites.push(Site::MachineValue(handle));
+            }
+            _ => {}
+        });
+    };
     for state in program.machine_states(machine) {
         // A statement call inside a block value is a site of its own. The
         // subtree walk below reaches a block's expressions from the
@@ -301,51 +326,21 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
         }
         for handle in state.statement_nodes.handles() {
             let statement = program.statement_table.statement(handle);
-            let mut roots: Vec<ExpressionHandle> = program
-                .tables
-                .expression_roots(statement)
-                .into_iter()
-                .map(|(_, root)| root)
-                .collect();
+            for (_, root) in program.tables.expression_roots(statement) {
+                visit_root(root, &mut sites);
+            }
             // A scalar value pattern (`transition count { 1 -> ... }`) owns
             // its own equality test, separate from the combined guard. Over
             // a qualified subject that test calls a generic domain operator
             // such as `Wrapping::eq_plain_right<T>`, which must be applied
             // here like the same comparison written in a guard.
             if let StatementNode::Transition(transition) = statement {
-                roots.extend(
-                    program
-                        .statement_table
-                        .transition_patterns(transition.patterns)
-                        .iter()
-                        .map(|pattern| pattern.pattern.condition),
-                );
-            }
-            for root in roots {
-                if !root.is_valid() {
-                    continue;
+                for pattern in program
+                    .statement_table
+                    .transition_patterns(transition.patterns)
+                {
+                    visit_root(pattern.pattern.condition, &mut sites);
                 }
-                program.subtree_for_each(
-                    root,
-                    SubtreeEdges::default(),
-                    |handle, node| match node {
-                        ExpressionNode::Call(_) => sites.push(Site::Expression(handle)),
-                        ExpressionNode::MachineValue(value)
-                            if (value.application.is_valid()
-                                && !program
-                                    .expression_table
-                                    .static_machine_application_arguments(value.application)
-                                    .is_empty())
-                                || is_finite_family_machine_value(
-                                    program,
-                                    value.type_reference,
-                                ) =>
-                        {
-                            sites.push(Site::MachineValue(handle));
-                        }
-                        _ => {}
-                    },
-                );
             }
         }
         // A clause names the closed application of a machine generic over
@@ -354,17 +349,27 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
         // clause applying a machine generic over machines keeps naming the
         // template, which the mathematical signature reads as one term.
         for fact in program
-            .machine_contracts(machine)
+            .state_contracts(state)
             .iter()
-            .chain(program.state_contracts(state))
             .flat_map(|contract| program.proof_facts.span_or_empty(contract.facts))
         {
             let ProofFact::Expression(root) = fact else {
                 continue;
             };
-            if !root.is_valid() {
-                continue;
+            if root.is_valid() {
+                clause_sites(program, *root, &mut sites);
             }
+        }
+    }
+    for fact in program
+        .machine_contracts(machine)
+        .iter()
+        .flat_map(|contract| program.proof_facts.span_or_empty(contract.facts))
+    {
+        let ProofFact::Expression(root) = fact else {
+            continue;
+        };
+        if root.is_valid() {
             clause_sites(program, *root, &mut sites);
         }
     }
@@ -404,24 +409,61 @@ pub(super) fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: 
 /// The machine a call target enters, and whether the call named the
 /// machine's state (as an authored call does) rather than the machine.
 fn is_finite_family_machine_value(program: &TypedTrees, mut carrier: TypeReferenceHandle) -> bool {
-    let mut seen = Vec::new();
-    while program
+    if !program
         .type_reference_table
         .contains_type_reference(carrier)
-        && !seen.contains(&carrier)
     {
-        seen.push(carrier);
-        match program.type_reference_table.type_reference(carrier) {
-            crate::source_state::types::TypeReferenceNode::Constrained { base_type, .. } => {
-                carrier = *base_type;
-            }
-            crate::source_state::types::TypeReferenceNode::Callable { contract } => {
-                return matches!(program.finite_callable_family(*contract), Ok(Some(_)));
-            }
-            _ => return false,
-        }
+        return false;
     }
-    false
+    match program.type_reference_table.type_reference(carrier) {
+        crate::source_state::types::TypeReferenceNode::Callable { contract } => {
+            matches!(program.finite_callable_family(*contract), Ok(Some(_)))
+        }
+        crate::source_state::types::TypeReferenceNode::Constrained { base_type, .. } => {
+            let first = carrier;
+            carrier = *base_type;
+            let mut seen_inline = [first; 8];
+            let mut seen_inline_len = 1usize;
+            let mut seen_overflow: Option<Vec<TypeReferenceHandle>> = None;
+            while program
+                .type_reference_table
+                .contains_type_reference(carrier)
+            {
+                let already_seen = match &seen_overflow {
+                    Some(vec) => vec.contains(&carrier),
+                    None => seen_inline[..seen_inline_len].contains(&carrier),
+                };
+                if already_seen {
+                    return false;
+                }
+                if let Some(vec) = &mut seen_overflow {
+                    vec.push(carrier);
+                } else if seen_inline_len < seen_inline.len() {
+                    seen_inline[seen_inline_len] = carrier;
+                    seen_inline_len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(16);
+                    vec.extend_from_slice(&seen_inline);
+                    vec.push(carrier);
+                    seen_overflow = Some(vec);
+                }
+                match program.type_reference_table.type_reference(carrier) {
+                    crate::source_state::types::TypeReferenceNode::Constrained {
+                        base_type,
+                        ..
+                    } => {
+                        carrier = *base_type;
+                    }
+                    crate::source_state::types::TypeReferenceNode::Callable { contract } => {
+                        return matches!(program.finite_callable_family(*contract), Ok(Some(_)));
+                    }
+                    _ => return false,
+                }
+            }
+            false
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn entered_machine(

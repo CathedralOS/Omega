@@ -9,8 +9,8 @@ use crate::source_state::data::{
     DataField, DataMember, MachineParameterContract, TypeParameterKind,
 };
 use crate::source_state::expression::{
-    ExpressionHandle, ExpressionNode, MemberSelection, NamePath, StaticMachineArgument,
-    TableBorrowExpression, TableCallExpression, TableMemberExpression,
+    ExpressionHandle, ExpressionNode, MemberSelection, StaticMachineArgument,
+    TableBorrowExpression, TableCallExpression, TableMemberExpression, TableNamePath,
 };
 use crate::source_state::machine::Machine;
 use crate::source_state::name::Identifier;
@@ -312,10 +312,10 @@ fn close(
         call,
     };
     for field in record.fields.iter().filter(included) {
-        let operand = name(
+        let operand = name_array(
             program,
-            vec![record.name.clone(), field.name.clone()],
-            vec![record.symbol, field.symbol],
+            [record.name.clone(), field.name.clone()],
+            [record.symbol, field.symbol],
             span,
         );
         let value = subject_local
@@ -473,7 +473,7 @@ fn binding_name(
     span: source_text::SourceSpan,
 ) -> ExpressionHandle {
     let spelling = Identifier::generated(program.symbols.name(symbol));
-    name(program, vec![spelling], vec![symbol], span)
+    name_array(program, [spelling], [symbol], span)
 }
 
 fn field_borrow(
@@ -752,14 +752,50 @@ fn name(
 ) -> ExpressionHandle {
     let head = symbols[0];
     let symbol = *symbols.last().expect("a name has a member");
-    let handle =
+    let mut member_span = arena::HandleSpan::empty();
+    for member in members {
         program
             .expression_table
-            .insert_name_path(&NamePath::resolved_with_member_symbols(
-                members, symbols, head, symbol,
-            ));
-    program.expression_table.set_source_span(handle, span);
-    handle
+            .push_name_path_member(&mut member_span, member);
+    }
+    let mut symbol_span = arena::HandleSpan::empty();
+    for member_symbol in symbols {
+        program
+            .expression_table
+            .push_name_path_member_symbol(&mut symbol_span, member_symbol);
+    }
+    expression(
+        program,
+        ExpressionNode::Name(TableNamePath::new(member_span, symbol_span, head, symbol)),
+        span,
+    )
+}
+
+fn name_array<const N: usize>(
+    program: &mut TypedTrees,
+    members: [Identifier; N],
+    symbols: [SymbolHandle; N],
+    span: source_text::SourceSpan,
+) -> ExpressionHandle {
+    let head = symbols[0];
+    let symbol = symbols[N - 1];
+    let mut member_span = arena::HandleSpan::empty();
+    for member in members {
+        program
+            .expression_table
+            .push_name_path_member(&mut member_span, member);
+    }
+    let mut symbol_span = arena::HandleSpan::empty();
+    for member_symbol in symbols {
+        program
+            .expression_table
+            .push_name_path_member_symbol(&mut symbol_span, member_symbol);
+    }
+    expression(
+        program,
+        ExpressionNode::Name(TableNamePath::new(member_span, symbol_span, head, symbol)),
+        span,
+    )
 }
 
 /// A generated immutable local of the state, derived from the query
