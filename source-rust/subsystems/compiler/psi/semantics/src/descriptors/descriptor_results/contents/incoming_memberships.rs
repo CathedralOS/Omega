@@ -10,14 +10,18 @@ pub(crate) fn select(
         .iter()
         .position(|step| matches!(step, DescriptorContentsStep::Element { .. }))
         .unwrap_or(steps.len());
-    let address = steps[..count]
-        .iter()
-        .map(|step| match step {
-            DescriptorContentsStep::Address(step) => Some(*step),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut contract = super::select_payload_memberships(types, domains, &contract, &address)?;
+    let mut contract = if count == 0 {
+        super::select_payload_memberships(types, domains, &contract, &[])?
+    } else {
+        let address = steps[..count]
+            .iter()
+            .map(|step| match step {
+                DescriptorContentsStep::Address(step) => Some(*step),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        super::select_payload_memberships(types, domains, &contract, &address)?
+    };
     let carrier = contract.carrier;
     let Some(DescriptorContentsStep::Element { element, .. }) = steps.get(count) else {
         super::close_predicate_memberships(types, domains, &mut contract);
@@ -83,12 +87,16 @@ pub(crate) fn select(
                     if common.carrier != selected.carrier {
                         return None;
                     }
-                    common
-                        .qualifications
-                        .retain(|domain| selected.qualifications.contains(domain));
-                    common
-                        .projected_qualifications
-                        .retain(|row| selected.projected_qualifications.contains(row));
+                    if !common.qualifications.is_empty() {
+                        common
+                            .qualifications
+                            .retain(|domain| selected.qualifications.contains(domain));
+                    }
+                    if !common.projected_qualifications.is_empty() {
+                        common
+                            .projected_qualifications
+                            .retain(|row| selected.projected_qualifications.contains(row));
+                    }
                 } else {
                     common = Some(selected);
                 }

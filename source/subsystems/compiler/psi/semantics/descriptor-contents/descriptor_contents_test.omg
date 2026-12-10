@@ -1,0 +1,143 @@
+use contents.omg as ct;
+use incoming_memberships.omg as im;
+
+public trait PsiSemanticsDescriptorContentsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine contents_query_and_symbolic_selection_test()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let sym_steps: [|ct|::ContentsStep; 2] = [
+        |ct|::ContentsStep {
+            kind: |ct|::STEP_ELEMENT_SELECT,
+            seg_kind: |ct|::SEG_FIXED_INDEX,
+            id_or_element: 10u64,
+            selector_id: 7u64,
+            is_inline: true,
+            container_is_nonzero_fixed_array: true
+        },
+        |ct|::ContentsStep {
+            kind: |ct|::STEP_ADDRESS,
+            seg_kind: |ct|::SEG_FIELD,
+            id_or_element: 3u64,
+            selector_id: 0u64,
+            is_inline: true,
+            container_is_nonzero_fixed_array: false
+        }
+    ];
+    let slot_path: [|ct|::PathSegment; 2] = [
+        |ct|::PathSegment { seg_kind: |ct|::SEG_FIXED_INDEX, id: 1u64 },
+        |ct|::PathSegment { seg_kind: |ct|::SEG_FIELD, id: 3u64 }
+    ];
+    let wrong_path: [|ct|::PathSegment; 2] = [
+        |ct|::PathSegment { seg_kind: |ct|::SEG_FIXED_INDEX, id: 1u64 },
+        |ct|::PathSegment { seg_kind: |ct|::SEG_FIELD, id: 4u64 }
+    ];
+
+    assert_true(!|ct|::is_exact_location(@sym_steps[..]));
+    assert_true(|ct|::is_symbolic_location(@sym_steps[..]));
+    assert_true(|ct|::selects_inline_slot(1u64, @sym_steps[..], 1u64, @slot_path[..]));
+    assert_true(!|ct|::selects_inline_slot(1u64, @sym_steps[..], 1u64, @wrong_path[..]));
+    assert_true(!|ct|::selects_inline_slot(1u64, @sym_steps[..], 2u64, @slot_path[..]));
+
+    // Stripping selectors converts STEP_ELEMENT_SELECT -> STEP_ELEMENT_ANY
+    mutable stripped: [|ct|::ContentsStep; 2] = [sym_steps[0u64], sym_steps[1u64]];
+    |ct|::without_selectors(@sym_steps[..], @mutable stripped[..]);
+    assert_true(!|ct|::is_symbolic_location(@stripped[..]));
+    assert_true(|ct|::can_identify_packet_storage(@stripped[..]));
+}
+
+machine contents_unknown_transfer_plan_test()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Indexed copy of opaque value packet succeeds and adds unknown_count to transfer_count
+    let copy_ok: |ct|::TransferPlanResult = |ct|::plan_descriptor_contents_transfers(|ct|::TransferCheckInput {
+        slot_count: 0u64,
+        unknown_count: 1u64,
+        unknown_all_value_packets: true,
+        source_selected_matches: true,
+        dest_selected_matches: true,
+        source_is_exact: true,
+        dest_is_exact: false,
+        source_can_identify: true,
+        dest_can_identify: true,
+        removes_source: false
+    });
+    assert_true(copy_ok.valid && copy_ok.transfer_count == 1u64);
+
+    // Moving an indexed opaque value packet is refused (removes_source = true)
+    let move_bad: |ct|::TransferPlanResult = |ct|::plan_descriptor_contents_transfers(|ct|::TransferCheckInput {
+        slot_count: 0u64,
+        unknown_count: 1u64,
+        unknown_all_value_packets: true,
+        source_selected_matches: true,
+        dest_selected_matches: true,
+        source_is_exact: true,
+        dest_is_exact: false,
+        source_can_identify: true,
+        dest_can_identify: true,
+        removes_source: true
+    });
+    assert_true(!move_bad.valid);
+}
+
+machine incoming_memberships_select_test()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Large fixed array (10000 > 4096) with uniform AllElements qualification succeeds via fast path!
+    let uniform_rows: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 77u64 }];
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let ures: |im|::IncomingSelectResult = |im|::select_element_memberships(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        10000u64,
+        @uniform_rows[..],
+        @mutable out[..]
+    );
+    assert_true(ures.valid && ures.used_uniform_fast_path && ures.qual_count == 1u64 && out[0u64] == 77u64);
+
+    // Non-uniform 2-element fixed array: domain 10 on both indices, domain 20 only on index 0 -> meet keeps only 10!
+    let mixed_rows: [|im|::ProjectedQualRow; 3] = [
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 10u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 20u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 1u64, domain_id: 10u64 }
+    ];
+    let mres: |im|::IncomingSelectResult = |im|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 5u64, 5u64, 2u64, @mixed_rows[..], @mutable out[..]);
+    assert_true(mres.valid && !mres.used_uniform_fast_path && mres.qual_count == 1u64 && out[0u64] == 10u64);
+
+    // Non-uniform array exceeding 4096 elements is rejected
+    let too_big: |im|::IncomingSelectResult = |im|::select_element_memberships(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        5000u64,
+        @mixed_rows[..],
+        @mutable out[..]
+    );
+    assert_true(!too_big.valid);
+}

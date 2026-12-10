@@ -1,0 +1,243 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/incoming_memberships.rs`.
+// Selects incoming payload membership qualifications across address prefixes, ElementView
+// `AllElements` steps, and FixedArray elements (uniform fast path or bounded per-index meet).
+
+public const INC_SHAPE_OTHER: u8 = 0u8;
+public const INC_SHAPE_ELEMENT_VIEW: u8 = 1u8;
+public const INC_SHAPE_FIXED_ARRAY: u8 = 2u8;
+
+public const QUAL_ALL_ELEMENTS: u8 = 0u8;
+public const QUAL_FIXED_INDEX: u8 = 1u8;
+
+public data ProjectedQualRow [copy] {
+    kind: u8;
+    index: u64;
+    domain_id: u64;
+}
+
+public data IncomingSelectResult [copy] {
+    valid: bool;
+    carrier_id: u64;
+    qual_count: u64;
+    used_uniform_fast_path: bool;
+}
+
+machine has_fixed_index_qual_loop(
+    rows: @[ProjectedQualRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates?
+{
+    transition (idx == rows.length) {
+        true -> false,
+        false -> {
+            transition (rows[idx].kind == QUAL_FIXED_INDEX) {
+                true -> true,
+                false -> has_fixed_index_qual_loop(rows, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine qual_exists_at_index_loop(
+    rows: @[ProjectedQualRow],
+    index: u64,
+    domain_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates?
+{
+    transition (idx == rows.length) {
+        true -> false,
+        false -> {
+            let r: ProjectedQualRow = rows[idx];
+            transition (r.domain_id == domain_id && (r.kind == QUAL_ALL_ELEMENTS || r.index == index)) {
+                true -> true,
+                false -> qual_exists_at_index_loop(rows, index, domain_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_for_index_loop(
+    rows: @[ProjectedQualRow],
+    index: u64,
+    idx: u64,
+    out: @mutable [u64],
+    count: u64
+) -> u64
+    requires idx <= rows.length
+    requires count <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (idx == rows.length) {
+        true -> count,
+        false -> {
+            let r: ProjectedQualRow = rows[idx];
+            transition ((r.kind == QUAL_ALL_ELEMENTS || r.index == index) && count < out.length) {
+                true -> {
+                    out[count] = r.domain_id;
+                    collect_for_index_loop(rows, index, idx + 1u64, out, count + 1u64)
+                },
+                false -> collect_for_index_loop(rows, index, idx + 1u64, out, count)
+            }
+        }
+    }
+}
+
+machine retain_common_for_index_loop(
+    rows: @[ProjectedQualRow],
+    index: u64,
+    out: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= out.length
+    requires read_idx <= count
+    requires write_idx <= count
+    ensures result <= out.length
+    terminates?
+{
+    transition (read_idx >= count || write_idx >= count) {
+        true -> write_idx,
+        false -> {
+            let dom: u64 = out[read_idx];
+            transition (qual_exists_at_index_loop(rows, index, dom, 0u64)) {
+                true -> {
+                    out[write_idx] = dom;
+                    retain_common_for_index_loop(rows, index, out, count, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> retain_common_for_index_loop(rows, index, out, count, read_idx + 1u64, write_idx)
+            }
+        }
+    }
+}
+
+machine intersect_indices_loop(
+    rows: @[ProjectedQualRow],
+    length: u64,
+    index: u64,
+    out: @mutable [u64],
+    count: u64
+) -> u64
+    requires index <= length
+    requires count <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (index == length || count == 0u64) {
+        true -> count,
+        false -> {
+            let kept: u64 = retain_common_for_index_loop(rows, index, out, count, 0u64, 0u64);
+            intersect_indices_loop(rows, length, index + 1u64, out, kept)
+        }
+    }
+}
+
+machine collect_all_elements_loop(
+    rows: @[ProjectedQualRow],
+    idx: u64,
+    out: @mutable [u64],
+    count: u64
+) -> u64
+    requires idx <= rows.length
+    requires count <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (idx == rows.length) {
+        true -> count,
+        false -> {
+            let r: ProjectedQualRow = rows[idx];
+            transition (r.kind == QUAL_ALL_ELEMENTS && count < out.length) {
+                true -> {
+                    out[count] = r.domain_id;
+                    collect_all_elements_loop(rows, idx + 1u64, out, count + 1u64)
+                },
+                false -> collect_all_elements_loop(rows, idx + 1u64, out, count)
+            }
+        }
+    }
+}
+
+public machine select_element_memberships(
+    carrier_shape: u8,
+    actual_element: u64,
+    requested_element: u64,
+    array_length: u64,
+    projected: @[ProjectedQualRow],
+    out: @mutable [u64]
+) -> IncomingSelectResult
+    ensures result.qual_count <= out.length
+    terminates?
+{
+    transition (actual_element != requested_element) {
+        true -> IncomingSelectResult {
+                valid: false,
+                carrier_id: 0u64,
+                qual_count: 0u64,
+                used_uniform_fast_path: false
+            },
+        false -> {
+            transition (carrier_shape == INC_SHAPE_ELEMENT_VIEW) {
+                true -> {
+                    let cnt: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                    IncomingSelectResult {
+                        valid: true,
+                        carrier_id: requested_element,
+                        qual_count: cnt,
+                        used_uniform_fast_path: true
+                    }
+                },
+                false -> {
+                    transition (carrier_shape != INC_SHAPE_FIXED_ARRAY || array_length == 0u64) {
+                        true -> IncomingSelectResult {
+                                valid: false,
+                                carrier_id: 0u64,
+                                qual_count: 0u64,
+                                used_uniform_fast_path: false
+                            },
+                        false -> {
+                            let uniform: bool = !has_fixed_index_qual_loop(projected, 0u64);
+                            transition (array_length > 4096u64 && !uniform) {
+                                true -> IncomingSelectResult {
+                                        valid: false,
+                                        carrier_id: 0u64,
+                                        qual_count: 0u64,
+                                        used_uniform_fast_path: false
+                                    },
+                                false -> {
+                                    transition (uniform) {
+                                        true -> {
+                                            let cnt: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                                            IncomingSelectResult {
+                                                valid: true,
+                                                carrier_id: requested_element,
+                                                qual_count: cnt,
+                                                used_uniform_fast_path: true
+                                            }
+                                        },
+                                        false -> {
+                                            let initial: u64 = collect_for_index_loop(projected, 0u64, 0u64, out, 0u64);
+                                            let common: u64 = intersect_indices_loop(projected, array_length, 1u64, out, initial);
+                                            IncomingSelectResult {
+                                                valid: true,
+                                                carrier_id: requested_element,
+                                                qual_count: common,
+                                                used_uniform_fast_path: false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
