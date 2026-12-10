@@ -1,0 +1,186 @@
+// Unit tests for interpreter/structural-establish-mutate: local/literal
+// establishment, nested-resident rejection, scalar field lookup fallback,
+// field/value move guards, and enclosing-membership repair.
+
+use field_mutations.omg as fm;
+use structural_establishment.omg as est;
+
+public trait StructuralEstablishMutateTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_establishment_and_host_reference_tree()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |est|::PlaceOccupancy = |est|::empty_occupancy();
+    let lin: |est|::EstablishOutcome = |est|::establish_structural_local(s0, 1u64, |est|::MULT_LINEAR);
+    assert_true(lin.status == |est|::EST_OK && lin.routed_to_linear_home);
+    assert_true(|est|::result_place_in_use(lin.state, 1u64));
+    let dup: |est|::EstablishOutcome = |est|::establish_structural_local(lin.state, 1u64, |est|::MULT_AFFINE);
+    assert_true(dup.status == |est|::EST_MALFORMED);
+
+    let aff: |est|::EstablishOutcome = |est|::establish_structural_local(lin.state, 2u64, |est|::MULT_AFFINE);
+    assert_true(aff.status == |est|::EST_OK && !aff.routed_to_linear_home);
+    assert_true(aff.state.affine_frontier[2u64]);
+
+    // Idempotent byte literal re-establishment succeeds for identical digest/type, fails on mismatch.
+    let lit1: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(aff.state, 3u64, 10u64, 999u64, true);
+    assert_true(lit1.status == |est|::EST_OK);
+    let lit_same: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(lit1.state, 3u64, 10u64, 999u64, true);
+    assert_true(lit_same.status == |est|::EST_OK);
+    let lit_diff: |est|::EstablishOutcome = |est|::establish_byte_sequence_literal(lit1.state, 3u64, 10u64, 1000u64, true);
+    assert_true(lit_diff.status == |est|::EST_MALFORMED);
+
+    // Root Resident with Aggregate child is admitted; nested Resident is refused.
+    let res_node: |est|::HostReferenceNode = |est|::HostReferenceNode {
+        payload_kind: |est|::PAYLOAD_RESIDENT,
+        first_child: 1u64,
+        child_count: 1u64
+    };
+    let agg_node: |est|::HostReferenceNode = |est|::HostReferenceNode {
+        payload_kind: |est|::PAYLOAD_AGGREGATE,
+        first_child: 0u64,
+        child_count: 0u64
+    };
+    let ok_tree: [|est|::HostReferenceNode; 8] = [
+        res_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node
+    ];
+    let bad_tree: [|est|::HostReferenceNode; 8] = [
+        agg_node,
+        res_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node,
+        agg_node
+    ];
+    assert_true(|est|::validate_host_reference_tree(ok_tree, 2u64) == |est|::EST_OK);
+    assert_true(|est|::validate_host_reference_tree(bad_tree, 2u64) == |est|::EST_MALFORMED);
+
+    // Direct scalar lookup vs zeroed-array fallback.
+    let stored_p: [bool; 8] = [true, false, false, false, false, false, false, false];
+    let stored_v: [u64; 8] = [77u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_p: [bool; 8] = [false, true, false, false, false, false, false, false];
+    let hit: |est|::ScalarCellLookup = |est|::lookup_scalar_field_contents(stored_p, stored_v, zero_p, 0u64);
+    let zhit: |est|::ScalarCellLookup = |est|::lookup_scalar_field_contents(stored_p, stored_v, zero_p, 1u64);
+    let miss: |est|::ScalarCellLookup = |est|::lookup_scalar_field_contents(stored_p, stored_v, zero_p, 2u64);
+    assert_true(hit.found && hit.value == 77u64 && !hit.from_zero_fallback);
+    assert_true(zhit.found && zhit.value == 0u64 && zhit.from_zero_fallback);
+    assert_true(!miss.found);
+}
+
+machine test_scalar_store_and_move_validation()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|fm|::scalar_store_projection_access(|fm|::ACCESS_OWNED) == |fm|::ACCESS_WRITE_ONLY);
+    assert_true(|fm|::scalar_store_projection_access(|fm|::ACCESS_MUTABLE) == |fm|::ACCESS_MUTABLE);
+
+    assert_true(|fm|::select_scalar_store_route(false, false, false) == |fm|::STORE_ROUTE_DIRECT_FIELD);
+    assert_true(|fm|::select_scalar_store_route(false, true, false) == |fm|::STORE_ROUTE_BYTE_REGION);
+    assert_true(|fm|::select_scalar_store_route(true, true, true) == |fm|::STORE_ROUTE_AGGREGATE_VIEW);
+
+    assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, |fm|::MULT_LINEAR, |fm|::MULT_LINEAR, true, false, false) == |fm|::MUT_OK);
+    assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_SHARED, false, |fm|::MULT_LINEAR, |fm|::MULT_LINEAR, true, false, false) == |fm|::MUT_MALFORMED);
+    assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, |fm|::MULT_AFFINE, |fm|::MULT_LINEAR, false, true, false) == |fm|::MUT_MALFORMED);
+
+    assert_true(|fm|::validate_move_field_qualifications(false, true, 3u64, 7u64, 0u64, 0u64) == |fm|::MUT_OK);
+    assert_true(|fm|::validate_move_field_qualifications(true, true, 0u64, 0u64, 0u64, 0u64) == |fm|::MUT_UNSUPPORTED_AGGREGATE_VIEW);
+    assert_true(|fm|::validate_move_field_qualifications(false, true, 3u64, 1u64, 0u64, 0u64) == |fm|::MUT_MALFORMED);
+    assert_true(|fm|::validate_move_field_qualifications(false, true, 1u64, 1u64, 4u64, 2u64) == |fm|::MUT_MALFORMED);
+}
+
+machine test_enclosing_membership_repair()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: |fm|::EnclosingOwner = |fm|::EnclosingOwner {
+        present: false,
+        opaque_identity: 0u64,
+        is_prefix_of_hole: false,
+        is_exact_hole: false,
+        restorable: true,
+        whole_qual_mask: 0u64,
+        proj_qual_mask: 0u64
+    };
+    let parent_owner: |fm|::EnclosingOwner = |fm|::EnclosingOwner {
+        present: true,
+        opaque_identity: 50u64,
+        is_prefix_of_hole: true,
+        is_exact_hole: false,
+        restorable: true,
+        whole_qual_mask: 1u64,
+        proj_qual_mask: 2u64
+    };
+    let exact_owner: |fm|::EnclosingOwner = |fm|::EnclosingOwner {
+        present: true,
+        opaque_identity: 50u64,
+        is_prefix_of_hole: true,
+        is_exact_hole: true,
+        restorable: true,
+        whole_qual_mask: 1u64,
+        proj_qual_mask: 2u64
+    };
+    let other_owner: |fm|::EnclosingOwner = |fm|::EnclosingOwner {
+        present: true,
+        opaque_identity: 99u64,
+        is_prefix_of_hole: true,
+        is_exact_hole: true,
+        restorable: false,
+        whole_qual_mask: 0u64,
+        proj_qual_mask: 0u64
+    };
+    let owners: [|fm|::EnclosingOwner; 8] = [
+        parent_owner,
+        exact_owner,
+        other_owner,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+
+    // Aggregate view skips the entire scan without inspecting owners.
+    let skipped: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(owners, 3u64, 50u64, true, 8u64, 16u64);
+    assert_true(skipped.status == |fm|::MUT_OK && skipped.skipped_aggregate_scan && skipped.repaired_count == 0u64);
+
+    // Concrete store repairs both matching owners (parent merges into proj, exact replaces both).
+    let repaired: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(owners, 3u64, 50u64, false, 8u64, 16u64);
+    assert_true(repaired.status == |fm|::MUT_OK && !repaired.skipped_aggregate_scan && repaired.repaired_count == 2u64);
+    assert_true(repaired.owners[0u64].whole_qual_mask == 1u64 && repaired.owners[0u64].proj_qual_mask == 26u64);
+    assert_true(repaired.owners[1u64].whole_qual_mask == 8u64 && repaired.owners[1u64].proj_qual_mask == 16u64);
+
+    // Non-restorable matching owner rejects the store.
+    let bad: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(owners, 3u64, 99u64, false, 8u64, 16u64);
+    assert_true(bad.status == |fm|::MUT_MEMBERSHIP_MISMATCH);
+}

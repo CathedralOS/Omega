@@ -1,0 +1,8 @@
+use structural_establish_mutate_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_structural_establish_mutate" };
+    _ = builder.tests.group::<|tests|::StructuralEstablishMutateTests::run>();
+}
