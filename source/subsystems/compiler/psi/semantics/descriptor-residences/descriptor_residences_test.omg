@@ -1,0 +1,209 @@
+// Tests for `arrivals.omg` and `residences.omg`.
+
+use arrivals.omg;
+use residences.omg;
+
+public trait PsiSemanticsDescriptorResidencesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine arrivals_step_matching_and_bindings_test()
+    satisfies PsiSemanticsDescriptorResidencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let elem1: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
+    let elem1_b: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
+    let elem2: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 20u64 };
+    let idx0: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ADDR_FIXED_INDEX, id_or_index: 0u64 };
+    let field0: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ADDR_FIELD, id_or_index: 0u64 };
+
+    assert_true(|arrivals|::contents_step_may_match(elem1, elem1_b));
+    assert_true(!|arrivals|::contents_step_may_match(elem1, elem2));
+    assert_true(|arrivals|::contents_step_may_match(elem1, idx0));
+    assert_true(|arrivals|::contents_step_may_match(idx0, elem1));
+    assert_true(!|arrivals|::contents_step_may_match(elem1, field0));
+    assert_true(|arrivals|::contents_step_may_match(field0, field0));
+    assert_true(!|arrivals|::contents_step_may_match(idx0, field0));
+
+    assert_true(|arrivals|::flow_source_has_exact_location(|arrivals|::SRC_LOCATION));
+    assert_true(!|arrivals|::flow_source_has_exact_location(|arrivals|::SRC_CONTENTS));
+    assert_true(|arrivals|::flow_binding_accepts(|arrivals|::ACCESS_SHARED_BORROW, |arrivals|::ACCESS_SHARED_BORROW));
+    assert_true(!|arrivals|::flow_binding_accepts(|arrivals|::ACCESS_MUTABLE_BORROW, |arrivals|::ACCESS_SHARED_BORROW));
+
+    assert_true(|arrivals|::binding_is_indexed_borrow_source(
+        |arrivals|::SRC_CONTENTS,
+        |arrivals|::ACCESS_SHARED_BORROW,
+        |arrivals|::ACCESS_SHARED_BORROW,
+        true,
+        true
+    ));
+    assert_true(!|arrivals|::binding_is_indexed_borrow_source(|arrivals|::SRC_CONTENTS, |arrivals|::ACCESS_OWNED, |arrivals|::ACCESS_OWNED, true, true));
+    assert_true(!|arrivals|::binding_is_indexed_borrow_source(
+        |arrivals|::SRC_LOCATION,
+        |arrivals|::ACCESS_SHARED_BORROW,
+        |arrivals|::ACCESS_SHARED_BORROW,
+        true,
+        true
+    ));
+}
+
+machine residence_storage_capture_and_liveness_test()
+    satisfies PsiSemanticsDescriptorResidencesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Flow: pos 0 -> pos 1 (captures loc 0 into AddressContents loc 1) -> pos 2 (observes loc 1).
+    let derivs: [|residences|::ResidenceDerivRow; 1] = [|residences|::ResidenceDerivRow { source_loc: 0u64, dest_loc: 1u64, is_capture: true }];
+    let edges: [|residences|::ResidenceEdgeRow; 2] = [
+        |residences|::ResidenceEdgeRow {
+            target_pos: 1u64,
+            killed_loc_mask: 0u64,
+            has_binding: false,
+            binding_access: 0u8,
+            binding_src_loc: 0u64,
+            binding_dst_loc: 0u64,
+            binding_is_indexed_borrow: false
+        },
+        |residences|::ResidenceEdgeRow {
+            target_pos: 2u64,
+            killed_loc_mask: 0u64,
+            has_binding: false,
+            binding_access: 0u8,
+            binding_src_loc: 0u64,
+            binding_dst_loc: 0u64,
+            binding_is_indexed_borrow: false
+        }
+    ];
+    let steps: [|residences|::ResidenceStepRow; 3] = [
+        |residences|::ResidenceStepRow {
+            observed_loc_mask: 0u64,
+            defined_loc_mask: 0u64,
+            may_escape: false,
+            derivs_start: 0u64,
+            derivs_len: 0u64,
+            edges_start: 0u64,
+            edges_len: 1u64
+        },
+        |residences|::ResidenceStepRow {
+            observed_loc_mask: 0u64,
+            defined_loc_mask: 0u64,
+            may_escape: false,
+            derivs_start: 0u64,
+            derivs_len: 1u64,
+            edges_start: 1u64,
+            edges_len: 1u64
+        },
+        |residences|::ResidenceStepRow {
+            observed_loc_mask: 2u64,
+            defined_loc_mask: 0u64,
+            may_escape: false,
+            derivs_start: 0u64,
+            derivs_len: 0u64,
+            edges_start: 0u64,
+            edges_len: 0u64
+        }
+    ];
+    // Birth at pos 0 (at_entry=false) starts at successor pos 1 -> pos 2: live mask = {1, 2} = 6.
+    let live_post: u64 = |residences|::compute_residence_live_mask(@steps[..], @derivs[..], @edges[..], 0u64, 0u64, false);
+    assert_true(live_post == 6u64);
+    // Birth at pos 0 (at_entry=true) starts at pos 0 -> pos 1 -> pos 2: live mask = {0, 1, 2} = 7.
+    let live_entry: u64 = |residences|::compute_residence_live_mask(@steps[..], @derivs[..], @edges[..], 0u64, 0u64, true);
+    assert_true(live_entry == 7u64);
+    // Unobserved loc 3 returns 0.
+    assert_true(|residences|::compute_residence_live_mask(@steps[..], @derivs[..], @edges[..], 0u64, 3u64, true) == 0u64);
+}
+
+machine residence_edge_transport_kill_and_escape_test()
+    satisfies PsiSemanticsDescriptorResidencesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Flow:
+    // pos 0 (entry, loc 0) --edge with borrow binding 0->2 (kills 0)--> pos 1 (observes loc 2, may_escape=true) --> pos 2 (unobserved)
+    let derivs: [|residences|::ResidenceDerivRow; 1] = [|residences|::ResidenceDerivRow { source_loc: 0u64, dest_loc: 0u64, is_capture: false }];
+    let edges: [|residences|::ResidenceEdgeRow; 2] = [
+        |residences|::ResidenceEdgeRow {
+            target_pos: 1u64,
+            killed_loc_mask: 1u64,
+            has_binding: true,
+            binding_access: |residences|::EDGE_ACCESS_BORROW,
+            binding_src_loc: 0u64,
+            binding_dst_loc: 2u64,
+            binding_is_indexed_borrow: false
+        },
+        |residences|::ResidenceEdgeRow {
+            target_pos: 2u64,
+            killed_loc_mask: 0u64,
+            has_binding: false,
+            binding_access: 0u8,
+            binding_src_loc: 0u64,
+            binding_dst_loc: 0u64,
+            binding_is_indexed_borrow: false
+        }
+    ];
+    let steps: [|residences|::ResidenceStepRow; 3] = [
+        |residences|::ResidenceStepRow {
+            observed_loc_mask: 0u64,
+            defined_loc_mask: 0u64,
+            may_escape: false,
+            derivs_start: 0u64,
+            derivs_len: 0u64,
+            edges_start: 0u64,
+            edges_len: 1u64
+        },
+        |residences|::ResidenceStepRow {
+            observed_loc_mask: 4u64,
+            defined_loc_mask: 0u64,
+            may_escape: true,
+            derivs_start: 0u64,
+            derivs_len: 0u64,
+            edges_start: 1u64,
+            edges_len: 1u64
+        },
+        |residences|::ResidenceStepRow {
+            observed_loc_mask: 0u64,
+            defined_loc_mask: 0u64,
+            may_escape: false,
+            derivs_start: 0u64,
+            derivs_len: 0u64,
+            edges_start: 0u64,
+            edges_len: 0u64
+        }
+    ];
+    // Escape at pos 1 propagates live to pos 2 as well -> {0, 1, 2} = 7.
+    let live: u64 = |residences|::compute_residence_live_mask(@steps[..], @derivs[..], @edges[..], 0u64, 0u64, true);
+    assert_true(live == 7u64);
+
+    // If binding is Owned instead of Borrow, Storage does NOT transport to loc 2 (and loc 0 is killed) -> live = 0.
+    let owned_edges: [|residences|::ResidenceEdgeRow; 2] = [
+        |residences|::ResidenceEdgeRow {
+            target_pos: 1u64,
+            killed_loc_mask: 1u64,
+            has_binding: true,
+            binding_access: |residences|::EDGE_ACCESS_OWNED,
+            binding_src_loc: 0u64,
+            binding_dst_loc: 2u64,
+            binding_is_indexed_borrow: false
+        },
+        edges[1u64]
+    ];
+    assert_true(|residences|::compute_residence_live_mask(@steps[..], @derivs[..], @owned_edges[..], 0u64, 0u64, true) == 0u64);
+}

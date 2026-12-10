@@ -1,0 +1,788 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/residences.rs`.
+
+public const RES_STORAGE: u8 = 0u8;
+public const RES_ADDRESS_CONTENTS: u8 = 1u8;
+
+public const EDGE_ACCESS_OWNED: u8 = 0u8;
+public const EDGE_ACCESS_BORROW: u8 = 1u8;
+
+// Compact flow-step descriptor over positions 0..8 and locations 0..4 (64 occurrences in a u64 bitmask).
+public data ResidenceStepRow [copy] {
+    observed_loc_mask: u64;
+    defined_loc_mask: u64;
+    may_escape: bool;
+    derivs_start: u64;
+    derivs_len: u64;
+    edges_start: u64;
+    edges_len: u64;
+}
+
+public data ResidenceDerivRow [copy] {
+    source_loc: u64;
+    dest_loc: u64;
+    is_capture: bool;
+}
+
+public data ResidenceEdgeRow [copy] {
+    target_pos: u64;
+    killed_loc_mask: u64;
+    has_binding: bool;
+    binding_access: u8;
+    binding_src_loc: u64;
+    binding_dst_loc: u64;
+    binding_is_indexed_borrow: bool;
+}
+
+machine occ_index(
+    pos: u64,
+    kind: u8,
+    loc: u64
+) -> u64
+    requires pos < 8u64
+    requires loc < 4u64
+    ensures result < 64u64
+    terminates?
+{
+    transition kind == RES_ADDRESS_CONTENTS {
+        true -> {
+            pos * 8u64 + 4u64 + loc
+        },
+        false -> {
+            pos * 8u64 + loc
+        }
+    }
+}
+
+machine occ_kind(
+    rem: u64
+) -> u8
+    terminates?
+{
+    transition rem >= 4u64 {
+        true -> RES_ADDRESS_CONTENTS,
+        false -> RES_STORAGE
+    }
+}
+
+machine bit_u64(
+    idx: u64
+) -> u64
+    requires idx < 64u64
+    terminates?
+{
+    1u64 << idx
+}
+
+machine has_bit(
+    mask: u64,
+    idx: u64
+) -> bool
+    requires idx < 64u64
+    terminates?
+{
+    ((mask >> idx) & 1u64) == 1u64
+}
+
+machine or_if(
+    cond: bool,
+    mask: u64,
+    bit: u64
+) -> u64
+    terminates?
+{
+    transition cond {
+        true -> {
+            mask | bit
+        },
+        false -> mask
+    }
+}
+
+machine keep_self_flag(
+    kind: u8,
+    at_entry: bool,
+    pos: u64,
+    birth_pos: u64,
+    loc: u64,
+    residence_loc: u64,
+    defined_loc_mask: u64
+) -> bool
+    requires loc < 4u64
+    terminates?
+{
+    transition kind == RES_STORAGE {
+        true -> {
+            at_entry || pos != birth_pos || loc != residence_loc
+        },
+        false -> {
+            !has_bit(defined_loc_mask, loc)
+        }
+    }
+}
+
+machine apply_derivs_step(
+    derivs: @[ResidenceDerivRow],
+    idx: u64,
+    end: u64,
+    kind: u8,
+    loc: u64,
+    out_storage_mask: u64,
+    out_addr_mask: u64
+) -> u64
+    requires idx <= end
+    requires end <= derivs.length
+    requires loc < 4u64
+    terminates?
+{
+    // Returns packed (out_addr_mask << 4) | out_storage_mask (each 4 bits for locs 0..4).
+    transition idx == end {
+        true -> {
+            ((out_addr_mask & 15u64) << 4u64) | (out_storage_mask & 15u64)
+        },
+        false -> {
+            let d: ResidenceDerivRow = derivs[idx];
+            transition d.source_loc == loc {
+                false -> apply_derivs_step(derivs, idx + 1u64, end, kind, loc, out_storage_mask, out_addr_mask),
+                true -> {
+                    transition d.dest_loc < 4u64 {
+                        false -> apply_derivs_step(derivs, idx + 1u64, end, kind, loc, out_storage_mask, out_addr_mask),
+                        true -> {
+                            let dst_bit: u64 = 1u64 << d.dest_loc;
+                            transition kind == RES_STORAGE {
+                                true -> {
+                                    transition d.is_capture {
+                                        true -> apply_derivs_step(derivs, idx + 1u64, end, kind, loc, out_storage_mask, out_addr_mask | dst_bit),
+                                        false -> apply_derivs_step(derivs, idx + 1u64, end, kind, loc, out_storage_mask, out_addr_mask)
+                                    }
+                                },
+                                false -> {
+                                    transition !d.is_capture {
+                                        true -> apply_derivs_step(derivs, idx + 1u64, end, kind, loc, out_storage_mask, out_addr_mask | dst_bit),
+                                        false -> apply_derivs_step(derivs, idx + 1u64, end, kind, loc, out_storage_mask, out_addr_mask)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_step_outputs(
+    st: ResidenceStepRow,
+    derivs: @[ResidenceDerivRow],
+    kind: u8,
+    loc: u64,
+    init_st: u64,
+    init_ad: u64
+) -> u64
+    requires loc < 4u64
+    terminates?
+{
+    transition st.derivs_start <= derivs.length {
+        false -> {
+            ((init_ad & 15u64) << 4u64) | (init_st & 15u64)
+        },
+        true -> {
+            transition st.derivs_len <= derivs.length - st.derivs_start {
+                false -> {
+                    ((init_ad & 15u64) << 4u64) | (init_st & 15u64)
+                },
+                true -> apply_derivs_step(derivs, st.derivs_start, st.derivs_start + st.derivs_len, kind, loc, init_st, init_ad)
+            }
+        }
+    }
+}
+
+machine record_transition(
+    dst_occ: u64,
+    src_bit: u64,
+    visited_mask: u64,
+    preds: @mutable [u64],
+    pending_mask: u64
+) -> u64
+    requires dst_occ < 64u64
+    requires preds.length == 64u64
+    terminates?
+{
+    preds[dst_occ] = preds[dst_occ] | src_bit;
+    or_if(!has_bit(visited_mask, dst_occ), pending_mask, bit_u64(dst_occ))
+}
+
+machine push_edge_binding(
+    edge: ResidenceEdgeRow,
+    src_bit: u64,
+    kind: u8,
+    loc: u64,
+    visited_mask: u64,
+    preds: @mutable [u64],
+    pending_mask: u64
+) -> u64
+    requires edge.target_pos < 8u64
+    requires preds.length == 64u64
+    terminates?
+{
+    transition edge.has_binding && edge.binding_src_loc == loc {
+        false -> pending_mask,
+        true -> {
+            transition edge.binding_dst_loc < 4u64 {
+                false -> pending_mask,
+                true -> {
+                    transition edge.binding_is_indexed_borrow {
+                        true -> record_transition(occ_index(edge.target_pos, RES_STORAGE, edge.binding_dst_loc), src_bit, visited_mask, preds, pending_mask),
+                        false -> {
+                            transition kind == RES_STORAGE {
+                                true -> {
+                                    transition edge.binding_access != EDGE_ACCESS_OWNED {
+                                        true ->
+                                            record_transition(
+                                                occ_index(edge.target_pos, RES_STORAGE, edge.binding_dst_loc),
+                                                src_bit,
+                                                visited_mask,
+                                                preds,
+                                                pending_mask
+                                            ),
+                                        false -> pending_mask
+                                    }
+                                },
+                                false ->
+                                    record_transition(
+                                        occ_index(edge.target_pos, RES_ADDRESS_CONTENTS, edge.binding_dst_loc),
+                                        src_bit,
+                                        visited_mask,
+                                        preds,
+                                        pending_mask
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_edge_outputs_for_kind(
+    edge: ResidenceEdgeRow,
+    src_occ: u64,
+    kind: u8,
+    loc: u64,
+    loc_mask: u64,
+    visited_mask: u64,
+    preds: @mutable [u64],
+    pending_mask: u64
+) -> u64
+    requires src_occ < 64u64
+    requires loc <= 4u64
+    requires preds.length == 64u64
+    terminates?
+{
+    transition loc == 4u64 {
+        true -> pending_mask,
+        false -> {
+            transition !has_bit(loc_mask, loc) {
+                true -> push_edge_outputs_for_kind(edge, src_occ, kind, loc + 1u64, loc_mask, visited_mask, preds, pending_mask),
+                false -> {
+                    transition edge.target_pos < 8u64 {
+                        false -> pending_mask,
+                        true -> {
+                            let src_bit: u64 = bit_u64(src_occ);
+                            let p1: u64 = push_edge_survival(edge, src_bit, kind, loc, visited_mask, preds, pending_mask);
+                            let p2: u64 = push_edge_binding(edge, src_bit, kind, loc, visited_mask, preds, p1);
+                            push_edge_outputs_for_kind(edge, src_occ, kind, loc + 1u64, loc_mask, visited_mask, preds, p2)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_edge_survival(
+    edge: ResidenceEdgeRow,
+    src_bit: u64,
+    kind: u8,
+    loc: u64,
+    visited_mask: u64,
+    preds: @mutable [u64],
+    pending_mask: u64
+) -> u64
+    requires edge.target_pos < 8u64
+    requires loc < 4u64
+    requires preds.length == 64u64
+    terminates?
+{
+    transition has_bit(edge.killed_loc_mask, loc) {
+        true -> pending_mask,
+        false -> record_transition(occ_index(edge.target_pos, kind, loc), src_bit, visited_mask, preds, pending_mask)
+    }
+}
+
+machine apply_edges_step(
+    edges: @[ResidenceEdgeRow],
+    idx: u64,
+    end: u64,
+    src_occ: u64,
+    out_storage_mask: u64,
+    out_addr_mask: u64,
+    visited_mask: u64,
+    preds: @mutable [u64],
+    pending_mask: u64
+) -> u64
+    requires idx <= end
+    requires end <= edges.length
+    requires src_occ < 64u64
+    requires preds.length == 64u64
+    terminates?
+{
+    transition idx == end {
+        true -> pending_mask,
+        false -> {
+            let e: ResidenceEdgeRow = edges[idx];
+            let p1: u64 = push_edge_outputs_for_kind(e, src_occ, RES_STORAGE, 0u64, out_storage_mask, visited_mask, preds, pending_mask);
+            let p2: u64 = push_edge_outputs_for_kind(e, src_occ, RES_ADDRESS_CONTENTS, 0u64, out_addr_mask, visited_mask, preds, p1);
+            apply_edges_step(edges, idx + 1u64, end, src_occ, out_storage_mask, out_addr_mask, visited_mask, preds, p2)
+        }
+    }
+}
+
+machine dispatch_step_edges(
+    st: ResidenceStepRow,
+    edges: @[ResidenceEdgeRow],
+    occ: u64,
+    out_st: u64,
+    out_ad: u64,
+    visited_mask: u64,
+    preds: @mutable [u64],
+    rest_pending: u64
+) -> u64
+    requires occ < 64u64
+    requires preds.length == 64u64
+    terminates?
+{
+    transition (out_st | out_ad) == 0u64 {
+        true -> rest_pending,
+        false -> {
+            transition st.edges_start <= edges.length {
+                false -> rest_pending,
+                true -> {
+                    transition st.edges_len <= edges.length - st.edges_start {
+                        false -> rest_pending,
+                        true -> apply_edges_step(edges, st.edges_start, st.edges_start + st.edges_len, occ, out_st, out_ad, visited_mask, preds, rest_pending)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lowest_set_bit(
+    mask: u64,
+    idx: u64
+) -> u64
+    requires idx <= 64u64
+    terminates?
+{
+    transition idx == 64u64 {
+        true -> 64u64,
+        false -> {
+            transition has_bit(mask, idx) {
+                true -> idx,
+                false -> lowest_set_bit(mask, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine backward_live_step(
+    pending_occ: u64,
+    observed_occ: u64,
+    live_pos: u64,
+    preds: @[u64],
+    budget: u64
+) -> u64
+    requires preds.length == 64u64
+    terminates?
+{
+    transition budget == 0u64 || pending_occ == 0u64 {
+        true -> live_pos,
+        false -> {
+            let occ: u64 = lowest_set_bit(pending_occ, 0u64);
+            transition occ < 64u64 {
+                false -> live_pos,
+                true -> {
+                    let bit: u64 = bit_u64(occ);
+                    let rest: u64 = pending_occ & (18446744073709551615u64 ^ bit);
+                    transition has_bit(observed_occ, occ) {
+                        true -> backward_live_step(rest, observed_occ, live_pos, preds, budget - 1u64),
+                        false -> {
+                            let pos: u64 = occ / 8u64;
+                            let next_live: u64 = live_pos | bit_u64(pos);
+                            let next_pending: u64 = rest | preds[occ];
+                            backward_live_step(next_pending, observed_occ | bit, next_live, preds, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_edge_targets(
+    edges: @[ResidenceEdgeRow],
+    idx: u64,
+    end: u64,
+    acc: u64
+) -> u64
+    requires idx <= end
+    requires end <= edges.length
+    terminates?
+{
+    transition idx == end {
+        true -> acc,
+        false -> {
+            let t: u64 = edges[idx].target_pos;
+            transition t < 8u64 {
+                true -> collect_edge_targets(edges, idx + 1u64, end, acc | bit_u64(t)),
+                false -> collect_edge_targets(edges, idx + 1u64, end, acc)
+            }
+        }
+    }
+}
+
+machine step_escape_targets(
+    steps: @[ResidenceStepRow],
+    edges: @[ResidenceEdgeRow],
+    pos: u64
+) -> u64
+    terminates?
+{
+    transition pos < steps.length {
+        false -> 0u64,
+        true -> {
+            let st: ResidenceStepRow = steps[pos];
+            transition st.edges_start <= edges.length {
+                false -> 0u64,
+                true -> {
+                    transition st.edges_len <= edges.length - st.edges_start {
+                        false -> 0u64,
+                        true -> collect_edge_targets(edges, st.edges_start, st.edges_start + st.edges_len, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine escape_live_step(
+    steps: @[ResidenceStepRow],
+    edges: @[ResidenceEdgeRow],
+    pending_pos: u64,
+    visited_pos: u64,
+    live_pos: u64,
+    budget: u64
+) -> u64
+    terminates?
+{
+    transition budget == 0u64 || pending_pos == 0u64 {
+        true -> live_pos,
+        false -> {
+            let pos: u64 = lowest_set_bit(pending_pos, 0u64);
+            transition pos < 8u64 {
+                false -> live_pos,
+                true -> {
+                    let bit: u64 = bit_u64(pos);
+                    let rest: u64 = pending_pos & (18446744073709551615u64 ^ bit);
+                    transition has_bit(visited_pos, pos) {
+                        true -> escape_live_step(steps, edges, rest, visited_pos, live_pos, budget - 1u64),
+                        false -> {
+                            let next_live: u64 = live_pos | bit;
+                            let succs: u64 = step_escape_targets(steps, edges, pos);
+                            escape_live_step(steps, edges, rest | succs, visited_pos | bit, next_live, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine forward_step(
+    steps: @[ResidenceStepRow],
+    derivs: @[ResidenceDerivRow],
+    edges: @[ResidenceEdgeRow],
+    birth_pos: u64,
+    residence_loc: u64,
+    at_entry: bool,
+    pending_mask: u64,
+    visited_mask: u64,
+    obs_mask: u64,
+    escaped_pos_mask: u64,
+    preds: @mutable [u64],
+    budget: u64
+) -> u64
+    requires preds.length == 64u64
+    terminates?
+{
+    transition budget == 0u64 || pending_mask == 0u64 {
+        true -> {
+            transition obs_mask == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let back_live: u64 = backward_live_step(obs_mask, 0u64, 0u64, preds, 64u64);
+                    transition escaped_pos_mask == 0u64 {
+                        true -> back_live,
+                        false -> escape_live_step(steps, edges, escaped_pos_mask, 0u64, back_live, 16u64)
+                    }
+                }
+            }
+        },
+        false -> {
+            let occ: u64 = lowest_set_bit(pending_mask, 0u64);
+            transition occ < 64u64 {
+                false -> 0u64,
+                true -> {
+                    let bit: u64 = bit_u64(occ);
+                    let rest_pending: u64 = pending_mask & (18446744073709551615u64 ^ bit);
+                    transition has_bit(visited_mask, occ) {
+                        true ->
+                            forward_step(
+                                steps,
+                                derivs,
+                                edges,
+                                birth_pos,
+                                residence_loc,
+                                at_entry,
+                                rest_pending,
+                                visited_mask,
+                                obs_mask,
+                                escaped_pos_mask,
+                                preds,
+                                budget - 1u64
+                            ),
+                        false -> {
+                            let next_visited: u64 = visited_mask | bit;
+                            let pos: u64 = occ / 8u64;
+                            let rem: u64 = occ % 8u64;
+                            let kind: u8 = occ_kind(rem);
+                            let loc: u64 = rem % 4u64;
+                            transition pos < steps.length {
+                                false ->
+                                    forward_step(
+                                        steps,
+                                        derivs,
+                                        edges,
+                                        birth_pos,
+                                        residence_loc,
+                                        at_entry,
+                                        rest_pending,
+                                        next_visited,
+                                        obs_mask,
+                                        escaped_pos_mask,
+                                        preds,
+                                        budget - 1u64
+                                    ),
+                                true -> {
+                                    let st: ResidenceStepRow = steps[pos];
+                                    let is_obs: bool = has_bit(st.observed_loc_mask, loc);
+                                    let next_obs: u64 = or_if(is_obs, obs_mask, bit);
+                                    let next_esc: u64 = or_if(is_obs && st.may_escape, escaped_pos_mask, bit_u64(pos));
+                                    let keep_self: bool = keep_self_flag(kind, at_entry, pos, birth_pos, loc, residence_loc, st.defined_loc_mask);
+                                    let loc_bit: u64 = 1u64 << loc;
+                                    let init_st: u64 = or_if(keep_self && kind == RES_STORAGE, 0u64, loc_bit);
+                                    let init_ad: u64 = or_if(keep_self && kind == RES_ADDRESS_CONTENTS, 0u64, loc_bit);
+                                    let packed_out: u64 = compute_step_outputs(st, derivs, kind, loc, init_st, init_ad);
+                                    let out_st: u64 = packed_out & 15u64;
+                                    let out_ad: u64 = (packed_out >> 4u64) & 15u64;
+                                    let next_pending: u64 = dispatch_step_edges(st, edges, occ, out_st, out_ad, next_visited, preds, rest_pending);
+                                    forward_step(
+                                        steps,
+                                        derivs,
+                                        edges,
+                                        birth_pos,
+                                        residence_loc,
+                                        at_entry,
+                                        next_pending,
+                                        next_visited,
+                                        next_obs,
+                                        next_esc,
+                                        preds,
+                                        budget - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine init_pending_from_birth_edges(
+    edges: @[ResidenceEdgeRow],
+    idx: u64,
+    end: u64,
+    residence_loc: u64,
+    acc: u64
+) -> u64
+    requires idx <= end
+    requires end <= edges.length
+    requires residence_loc < 4u64
+    terminates?
+{
+    transition idx == end {
+        true -> acc,
+        false -> {
+            let t: u64 = edges[idx].target_pos;
+            transition t < 8u64 {
+                true -> init_pending_from_birth_edges(edges, idx + 1u64, end, residence_loc, acc | bit_u64(occ_index(t, RES_STORAGE, residence_loc))),
+                false -> init_pending_from_birth_edges(edges, idx + 1u64, end, residence_loc, acc)
+            }
+        }
+    }
+}
+
+machine compute_initial_pending(
+    steps: @[ResidenceStepRow],
+    edges: @[ResidenceEdgeRow],
+    birth_pos: u64,
+    residence_loc: u64,
+    at_entry: bool
+) -> u64
+    requires birth_pos < 8u64
+    requires residence_loc < 4u64
+    terminates?
+{
+    transition at_entry {
+        true -> bit_u64(occ_index(birth_pos, RES_STORAGE, residence_loc)),
+        false -> {
+            transition birth_pos < steps.length {
+                false -> 0u64,
+                true -> {
+                    let st: ResidenceStepRow = steps[birth_pos];
+                    transition st.edges_start <= edges.length {
+                        false -> 0u64,
+                        true -> {
+                            transition st.edges_len <= edges.length - st.edges_start {
+                                false -> 0u64,
+                                true -> init_pending_from_birth_edges(edges, st.edges_start, st.edges_start + st.edges_len, residence_loc, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `descriptor_residence_live_positions` over up to 8 positions and 4 locations.
+public machine compute_residence_live_mask(
+    steps: @[ResidenceStepRow],
+    derivs: @[ResidenceDerivRow],
+    edges: @[ResidenceEdgeRow],
+    birth_pos: u64,
+    residence_loc: u64,
+    at_entry: bool
+) -> u64
+    terminates?
+{
+    transition birth_pos < 8u64 {
+        false -> 0u64,
+        true -> {
+            transition residence_loc < 4u64 {
+                false -> 0u64,
+                true -> {
+                    let initial_pending: u64 = compute_initial_pending(steps, edges, birth_pos, residence_loc, at_entry);
+                    transition initial_pending == 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            mutable preds: [u64; 64] = [
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            ];
+                            forward_step(
+                                steps,
+                                derivs,
+                                edges,
+                                birth_pos,
+                                residence_loc,
+                                at_entry,
+                                initial_pending,
+                                0u64,
+                                0u64,
+                                0u64,
+                                @mutable preds[..],
+                                128u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

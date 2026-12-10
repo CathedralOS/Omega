@@ -16,22 +16,15 @@ pub enum DescriptorContentsStep {
 
 impl DescriptorContentsStep {
     pub(crate) fn may_match(&self, other: &Self) -> bool {
-        self == other
-            || matches!(
-                (self, other),
-                (
-                    Self::Element { .. },
-                    Self::Address(DescriptorPathSegment::FixedIndex(_))
-                ) | (
-                    Self::Address(DescriptorPathSegment::FixedIndex(_)),
-                    Self::Element { .. }
-                )
-            )
-            || matches!(
-                (self, other),
-                (Self::Element { element: left, .. }, Self::Element { element: right, .. })
-                    if left == right
-            )
+        match (self, other) {
+            (Self::Address(left), Self::Address(right)) => left == right,
+            (Self::Element { element: left, .. }, Self::Element { element: right, .. }) => {
+                left == right
+            }
+            (Self::Element { .. }, Self::Address(DescriptorPathSegment::FixedIndex(_)))
+            | (Self::Address(DescriptorPathSegment::FixedIndex(_)), Self::Element { .. }) => true,
+            _ => false,
+        }
     }
     pub fn any_element(element: StructuralTypeId) -> Self {
         Self::Element {

@@ -1,0 +1,82 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/arrivals.rs`.
+
+public const STEP_ADDR_FIELD: u8 = 0u8;
+public const STEP_ADDR_FIXED_INDEX: u8 = 1u8;
+public const STEP_ADDR_OTHER: u8 = 2u8;
+public const STEP_ELEMENT: u8 = 3u8;
+
+public const SRC_LOCATION: u8 = 0u8;
+public const SRC_CONTENTS: u8 = 1u8;
+public const SRC_UNAVAILABLE: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public data ContentsStepRow [copy] {
+    kind: u8;
+    id_or_index: u64;
+}
+
+// Mirrors O(1) `DescriptorContentsStep::may_match`.
+public machine contents_step_may_match(
+    a: ContentsStepRow,
+    b: ContentsStepRow
+) -> bool
+    terminates?
+{
+    transition a.kind == STEP_ELEMENT {
+        true -> {
+            transition b.kind == STEP_ELEMENT {
+                true -> {
+                    a.id_or_index == b.id_or_index
+                },
+                false -> {
+                    b.kind == STEP_ADDR_FIXED_INDEX
+                }
+            }
+        },
+        false -> {
+            transition b.kind == STEP_ELEMENT {
+                true -> {
+                    a.kind == STEP_ADDR_FIXED_INDEX
+                },
+                false -> {
+                    a.kind == b.kind && a.id_or_index == b.id_or_index
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DescriptorFlowSource::exact_location`.
+public machine flow_source_has_exact_location(
+    src_kind: u8
+) -> bool
+    terminates?
+{
+    src_kind == SRC_LOCATION
+}
+
+// Mirrors `DescriptorFlowBinding::new` access equality guard.
+public machine flow_binding_accepts(
+    actual_access: u8,
+    parameter_access: u8
+) -> bool
+    terminates?
+{
+    actual_access == parameter_access
+}
+
+// Mirrors `DescriptorFlowBinding::indexed_borrow_source`.
+public machine binding_is_indexed_borrow_source(
+    src_kind: u8,
+    access: u8,
+    source_access: u8,
+    has_captured: bool,
+    is_captured_element: bool
+) -> bool
+    terminates?
+{
+    src_kind == SRC_CONTENTS && access != ACCESS_OWNED && source_access == access && has_captured && is_captured_element
+}

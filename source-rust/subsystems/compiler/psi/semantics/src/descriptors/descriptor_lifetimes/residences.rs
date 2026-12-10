@@ -40,9 +40,14 @@ pub(crate) fn descriptor_residence_live_positions(
     if at_entry {
         pending.push((birth, ResidenceName::Storage(residence.clone())));
     } else if let Some(step) = steps.get(&birth) {
+        if step.successors.is_empty() {
+            return BTreeSet::new();
+        }
         for edge in &step.successors {
             pending.push((edge.target, ResidenceName::Storage(residence.clone())));
         }
+    } else {
+        return BTreeSet::new();
     }
     let mut visited = BTreeSet::new();
     let mut predecessors = BTreeMap::<Occurrence, BTreeSet<Occurrence>>::new();
@@ -72,15 +77,17 @@ pub(crate) fn descriptor_residence_live_positions(
                 if at_entry || *position != birth || location != residence {
                     outputs.push(name.clone());
                 }
-                for (source, destination) in &step.derivations {
-                    if source.overlaps(location)
-                        && rules.captures.contains(&(
-                            *position,
-                            source.clone(),
-                            destination.clone(),
-                        ))
-                    {
-                        outputs.push(ResidenceName::AddressContents(destination.clone()));
+                if !rules.captures.is_empty() {
+                    for (source, destination) in &step.derivations {
+                        if source.overlaps(location)
+                            && rules.captures.contains(&(
+                                *position,
+                                source.clone(),
+                                destination.clone(),
+                            ))
+                        {
+                            outputs.push(ResidenceName::AddressContents(destination.clone()));
+                        }
                     }
                 }
             }
@@ -93,15 +100,21 @@ pub(crate) fn descriptor_residence_live_positions(
                     outputs.push(name.clone());
                 }
                 for (source, destination) in &step.derivations {
-                    if !rules
-                        .captures
-                        .contains(&(*position, source.clone(), destination.clone()))
-                        && let Some(target) = location.transported(source, destination)
+                    if let Some(target) = location.transported(source, destination)
+                        && (rules.captures.is_empty()
+                            || !rules.captures.contains(&(
+                                *position,
+                                source.clone(),
+                                destination.clone(),
+                            )))
                     {
                         outputs.push(ResidenceName::AddressContents(target));
                     }
                 }
             }
+        }
+        if outputs.is_empty() {
+            continue;
         }
         for edge in &step.successors {
             for output in &outputs {
@@ -142,14 +155,24 @@ pub(crate) fn descriptor_residence_live_positions(
                 }
                 for destination in destinations {
                     let next = (edge.target, destination);
-                    predecessors
-                        .entry(next.clone())
-                        .or_default()
-                        .insert(occurrence.clone());
-                    pending.push(next);
+                    if visited.contains(&next) {
+                        predecessors
+                            .entry(next)
+                            .or_default()
+                            .insert(occurrence.clone());
+                    } else {
+                        predecessors
+                            .entry(next.clone())
+                            .or_default()
+                            .insert(occurrence.clone());
+                        pending.push(next);
+                    }
                 }
             }
         }
+    }
+    if observations.is_empty() {
+        return BTreeSet::new();
     }
     let mut observed = BTreeSet::new();
     let mut live = BTreeSet::new();
@@ -159,12 +182,14 @@ pub(crate) fn descriptor_residence_live_positions(
             observations.extend(predecessors.get(&occurrence).into_iter().flatten().cloned());
         }
     }
-    let mut escaped_positions = BTreeSet::new();
-    while let Some(position) = escaped.pop() {
-        if escaped_positions.insert(position) {
-            live.insert(position);
-            if let Some(step) = steps.get(&position) {
-                escaped.extend(step.successors.iter().map(|edge| edge.target));
+    if !escaped.is_empty() {
+        let mut escaped_positions = BTreeSet::new();
+        while let Some(position) = escaped.pop() {
+            if escaped_positions.insert(position) {
+                live.insert(position);
+                if let Some(step) = steps.get(&position) {
+                    escaped.extend(step.successors.iter().map(|edge| edge.target));
+                }
             }
         }
     }
