@@ -1,0 +1,424 @@
+// In-place multidimensional fixed-array coordinate expansion and active case
+// overlay checking over canonical structural paths.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/borrowed_storage/geometry.rs` 1:1.
+
+public const GEOM_OK: u8 = 0u8;
+public const GEOM_ERR_INVALID_OPERANDS: u8 = 1u8;
+public const GEOM_ERR_CAPACITY: u8 = 2u8;
+
+// CanonicalStructuralPathSegment tags.
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data StorageRepetition [copy] {
+    path_position: u64;
+    length: u64;
+    byte_stride: u32;
+}
+
+public data ExpandedCell [copy] {
+    byte_offset: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data ExpandResult [copy] {
+    err: u8;
+    cell_count: u64;
+    path_pool_len: u64;
+}
+
+public data DiscriminatorRecord [copy] {
+    path_start: u64;
+    path_len: u64;
+    is_case: bool;
+    active_case: u64;
+}
+
+public data ActiveCheckResult [copy] {
+    err: u8;
+    active: bool;
+}
+
+machine copy_segments_loop(
+    dst: @mutable [PathSegment],
+    src: @[PathSegment],
+    idx: u64
+)
+    terminates?
+{
+    transition idx < src.length && idx < dst.length {
+        false -> {
+        },
+        true -> {
+            dst[idx] = src[idx];
+            copy_segments_loop(dst, src, idx + 1u64)
+        }
+    }
+}
+
+public const MAX_REPETITION_DIMS: u64 = 16u64;
+
+data ValidateDimsResult [copy] {
+    err: u8;
+    has_zero_dim: bool;
+}
+
+machine validate_dims(
+    path: @[PathSegment],
+    dims: @[StorageRepetition],
+    idx: u64
+) -> ValidateDimsResult
+    terminates?
+{
+    transition idx < dims.length {
+        false -> ValidateDimsResult { err: GEOM_OK, has_zero_dim: false },
+        true -> {
+            let dim: StorageRepetition = dims[idx];
+            transition dim.length == 0u64 {
+                true -> ValidateDimsResult { err: GEOM_OK, has_zero_dim: true },
+                false -> {
+                    transition dim.path_position < path.length {
+                        false -> ValidateDimsResult { err: GEOM_ERR_INVALID_OPERANDS, has_zero_dim: false },
+                        true -> {
+                            let cur: PathSegment = path[dim.path_position];
+                            transition cur.kind == SEG_FIXED_INDEX && cur.value == 0u64 {
+                                false -> ValidateDimsResult { err: GEOM_ERR_INVALID_OPERANDS, has_zero_dim: false },
+                                true -> validate_dims(path, dims, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data OffsetCalcResult [copy] {
+    err: u8;
+    offset: u64;
+}
+
+machine checked_add_offset(
+    a: u64,
+    b: u64
+) -> OffsetCalcResult {
+    transition a <= 1099511627775u64 {
+        false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
+        true -> {
+            transition b <= 1099511627775u64 {
+                false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
+                true -> OffsetCalcResult { err: GEOM_OK, offset: a + b }
+            }
+        }
+    }
+}
+
+machine compute_odometer_offset(
+    base_offset: u64,
+    dims: @[StorageRepetition],
+    indices: @[u64],
+    idx: u64,
+    acc: u64
+) -> OffsetCalcResult
+    terminates?
+{
+    transition idx < MAX_REPETITION_DIMS {
+        false -> OffsetCalcResult { err: GEOM_OK, offset: acc },
+        true -> {
+            transition idx < dims.length && idx < indices.length {
+                false -> OffsetCalcResult { err: GEOM_OK, offset: acc },
+                true -> {
+                    let elem: u64 = indices[idx];
+                    let stride: u64 = dims[idx].byte_stride as u64;
+                    transition elem <= 4294967295u64 && stride <= 4294967295u64 {
+                        false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
+                        true -> {
+                            let disp: u64 = elem * stride;
+                            let sum: OffsetCalcResult = checked_add_offset(acc, disp);
+                            transition sum.err != GEOM_OK {
+                                true -> sum,
+                                false -> compute_odometer_offset(base_offset, dims, indices, idx + 1u64, sum.offset)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Advances the multidimensional odometer in place, resetting carried dimensions
+// back to 0 in both `indices` and `path`. Returns true if another cell remains.
+machine advance_odometer(
+    path: @mutable [PathSegment],
+    dims: @[StorageRepetition],
+    indices: @mutable [u64],
+    dim_plus_one: u64
+) -> bool
+    terminates?
+{
+    transition dim_plus_one == 0u64 {
+        true -> false,
+        false -> {
+            let d: u64 = dim_plus_one - 1u64;
+            transition d < dims.length && d < indices.length {
+                false -> false,
+                true -> {
+                    let dim: StorageRepetition = dims[d];
+                    let ppos: u64 = dim.path_position;
+                    let cur: u64 = indices[d];
+                    transition cur < dim.length {
+                        false -> false,
+                        true -> {
+                            transition ppos < path.length {
+                                false -> false,
+                                true -> {
+                                    let next_val: u64 = cur + 1u64;
+                                    transition next_val < dim.length {
+                                        true -> {
+                                            indices[d] = next_val;
+                                            path[ppos] = PathSegment { kind: SEG_FIXED_INDEX, value: next_val };
+                                            true
+                                        },
+                                        false -> {
+                                            indices[d] = 0u64;
+                                            path[ppos] = PathSegment { kind: SEG_FIXED_INDEX, value: 0u64 };
+                                            advance_odometer(path, dims, indices, d)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine odometer_expand_loop(
+    path: @mutable [PathSegment],
+    base_offset: u64,
+    dims: @[StorageRepetition],
+    indices: @mutable [u64],
+    out_cells: @mutable [ExpandedCell],
+    out_paths: @mutable [PathSegment],
+    cell_count: u64,
+    pool_len: u64
+) -> ExpandResult
+    terminates?
+{
+    let off_res: OffsetCalcResult = compute_odometer_offset(base_offset, dims, @indices[..], 0u64, base_offset);
+    transition off_res.err != GEOM_OK {
+        true -> ExpandResult {
+                err: off_res.err,
+                cell_count: cell_count,
+                path_pool_len: pool_len
+            },
+        false -> {
+            transition cell_count < out_cells.length && cell_count < 1048576u64 && path.length <= out_paths.length && pool_len <= out_paths.length - path.length {
+                false -> ExpandResult {
+                        err: GEOM_ERR_CAPACITY,
+                        cell_count: cell_count,
+                        path_pool_len: pool_len
+                    },
+                true -> {
+                    copy_segments_loop(@mutable out_paths[pool_len..pool_len + path.length], @path[..], 0u64);
+                    out_cells[cell_count] = ExpandedCell {
+                        byte_offset: off_res.offset,
+                        path_start: pool_len,
+                        path_len: path.length
+                    };
+                    let next_cells: u64 = cell_count + 1u64;
+                    let next_pool: u64 = pool_len + path.length;
+                    let has_more: bool = advance_odometer(path, dims, indices, dims.length);
+                    transition has_more {
+                        false -> ExpandResult {
+                                err: GEOM_OK,
+                                cell_count: next_cells,
+                                path_pool_len: next_pool
+                            },
+                        true -> odometer_expand_loop(path, base_offset, dims, indices, out_cells, out_paths, next_cells, next_pool)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `geometry.rs::expand_coordinates_in_place`: mutates `path` in place
+// across up to 16 dimensions via a tail-recursive odometer and restores each
+// index to 0 on exit.
+public machine expand_coordinates(
+    path: @mutable [PathSegment],
+    byte_offset: u64,
+    dims: @[StorageRepetition],
+    out_cells: @mutable [ExpandedCell],
+    out_paths: @mutable [PathSegment]
+) -> ExpandResult
+    terminates?
+{
+    transition dims.length > MAX_REPETITION_DIMS {
+        true -> ExpandResult {
+                err: GEOM_ERR_CAPACITY,
+                cell_count: 0u64,
+                path_pool_len: 0u64
+            },
+        false -> {
+            let v: ValidateDimsResult = validate_dims(@path[..], dims, 0u64);
+            transition v.err != GEOM_OK {
+                true -> ExpandResult { err: v.err, cell_count: 0u64, path_pool_len: 0u64 },
+                false -> {
+                    transition v.has_zero_dim {
+                        true -> ExpandResult { err: GEOM_OK, cell_count: 0u64, path_pool_len: 0u64 },
+                        false -> {
+                            mutable indices: [u64; 16];
+                            odometer_expand_loop(path, byte_offset, dims, @mutable indices[..], out_cells, out_paths, 0u64, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine path_cmp_at(
+    a: @[PathSegment],
+    b: @[PathSegment],
+    idx: u64
+) -> i8
+    terminates?
+{
+    transition idx < a.length && idx < b.length {
+        false -> {
+            transition a.length < b.length {
+                true -> -1i8,
+                false -> {
+                    transition a.length > b.length {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+                }
+            }
+        },
+        true -> {
+            let sa: PathSegment = a[idx];
+            let sb: PathSegment = b[idx];
+            transition sa.kind < sb.kind {
+                true -> -1i8,
+                false -> {
+                    transition sa.kind > sb.kind {
+                        true -> 1i8,
+                        false -> {
+                            transition sa.value < sb.value {
+                                true -> -1i8,
+                                false -> {
+                                    transition sa.value > sb.value {
+                                        true -> 1i8,
+                                        false -> path_cmp_at(a, b, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_discriminator_range(
+    records: @[DiscriminatorRecord],
+    pool: @[PathSegment],
+    target: @[PathSegment],
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    transition lo < hi && hi <= records.length {
+        false -> records.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let rec: DiscriminatorRecord = records[mid];
+            let rstart: u64 = rec.path_start;
+            let rlen: u64 = rec.path_len;
+            transition rlen <= pool.length {
+                false -> records.length,
+                true -> {
+                    transition rstart <= pool.length - rlen {
+                        false -> records.length,
+                        true -> {
+                            let cmp: i8 = path_cmp_at(@pool[rstart..rstart + rlen], target, 0u64);
+                            transition cmp == 0i8 {
+                                true -> mid,
+                                false -> {
+                                    transition cmp < 0i8 {
+                                        true -> find_discriminator_range(records, pool, target, mid + 1u64, hi),
+                                        false -> find_discriminator_range(records, pool, target, lo, mid)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_active_from(
+    path: @[PathSegment],
+    records: @[DiscriminatorRecord],
+    record_pool: @[PathSegment],
+    pos: u64
+) -> ActiveCheckResult
+    terminates?
+{
+    transition pos < path.length {
+        false -> ActiveCheckResult { err: GEOM_OK, active: true },
+        true -> {
+            let seg: PathSegment = path[pos];
+            transition seg.kind != SEG_CASE {
+                true -> check_active_from(path, records, record_pool, pos + 1u64),
+                false -> {
+                    let found: u64 = find_discriminator_range(records, record_pool, @path[0..pos], 0u64, records.length);
+                    transition found >= records.length {
+                        true -> ActiveCheckResult { err: GEOM_ERR_INVALID_OPERANDS, active: false },
+                        false -> {
+                            let disc: DiscriminatorRecord = records[found];
+                            transition !disc.is_case {
+                                true -> ActiveCheckResult { err: GEOM_ERR_INVALID_OPERANDS, active: false },
+                                false -> {
+                                    transition disc.active_case != seg.value {
+                                        true -> ActiveCheckResult { err: GEOM_OK, active: false },
+                                        false -> check_active_from(path, records, record_pool, pos + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `geometry.rs::is_active`: verifies every ancestor `Case` segment in
+// `path` matches the active case recorded in sorted `records` without cloning.
+public machine is_active(
+    path: @[PathSegment],
+    records: @[DiscriminatorRecord],
+    record_pool: @[PathSegment]
+) -> ActiveCheckResult
+    terminates?
+{
+    check_active_from(path, records, record_pool, 0u64)
+}

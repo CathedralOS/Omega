@@ -1,0 +1,496 @@
+// Invocation-owned virtual allocation ledger (`AllocationValues`), Wasm linear
+// memory page reservations, sorted opaque host-address tracking, and O(log N)
+// range resolution.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/allocation/allocation.rs` 1:1.
+
+public const LEDGER_OK: u8 = 0u8;
+public const LEDGER_ERR_OVERFLOW: u8 = 1u8;
+public const LEDGER_ERR_HOST_OVERLAP: u8 = 2u8;
+public const LEDGER_ERR_CAPACITY: u8 = 3u8;
+public const LEDGER_ERR_UNKNOWN_FREE: u8 = 4u8;
+public const LEDGER_ERR_DOUBLE_FREE: u8 = 5u8;
+public const LEDGER_ERR_IN_EMULATED_SPAN: u8 = 6u8;
+public const LEDGER_ERR_PAGE_LIMIT: u8 = 7u8;
+
+public const WASM_PAGE_BYTES: u64 = 65536u64;
+public const WASM32_MAX_PAGES: u64 = 4096u64;
+public const WASM64_MAX_PAGES: u64 = 65536u64;
+
+public data AllocationEntry [copy] {
+    address: u64;
+    length: u64;
+    issuer: u64;
+    retired: bool;
+}
+
+public data LedgerState [copy] {
+    alloc_count: u64;
+    host_count: u64;
+    next_address: u64;
+    wasm_next_page: u64;
+}
+
+public data AllocateResult [copy] {
+    err: u8;
+    address: u64;
+    state: LedgerState;
+}
+
+public data WasmGrowResult [copy] {
+    err: u8;
+    old_pages: i64;
+    state: LedgerState;
+}
+
+public data RangeLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data HostAdmitResult [copy] {
+    err: u8;
+    state: LedgerState;
+}
+
+public machine ledger_new(
+) -> LedgerState {
+    LedgerState {
+        alloc_count: 0u64,
+        host_count: 0u64,
+        next_address: 0u64,
+        wasm_next_page: 0u64
+    }
+}
+
+// Binary search returning the first index in `0..count` where `hosts[idx] >= key`.
+machine host_lower_bound(
+    hosts: @[u64],
+    count: u64,
+    key: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    transition lo < hi && hi <= count && hi <= hosts.length {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition hosts[mid] < key {
+                true -> host_lower_bound(hosts, count, key, mid + 1u64, hi),
+                false -> host_lower_bound(hosts, count, key, lo, mid)
+            }
+        }
+    }
+}
+
+// O(log H) check whether any recorded opaque host address falls in `[start, end)`.
+public machine host_range_overlaps(
+    hosts: @[u64],
+    host_count: u64,
+    start: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    let pos: u64 = host_lower_bound(hosts, host_count, start, 0u64, host_count);
+    transition pos < host_count && pos < hosts.length {
+        false -> false,
+        true -> {
+            hosts[pos] < end
+        }
+    }
+}
+
+// O(log H) membership test matching `AllocationValues::is_host_address`.
+public machine is_host_address(
+    hosts: @[u64],
+    host_count: u64,
+    address: u64
+) -> bool
+    terminates?
+{
+    transition address == 0u64 {
+        true -> true,
+        false -> {
+            let pos: u64 = host_lower_bound(hosts, host_count, address, 0u64, host_count);
+            transition pos < host_count && pos < hosts.length {
+                false -> false,
+                true -> {
+                    hosts[pos] == address
+                }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    buf: @mutable [u64],
+    from: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition idx > from && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = buf[idx - 1u64];
+            shift_u64_right(buf, from, idx - 1u64)
+        }
+    }
+}
+
+// O(log H) search + sorted insertion matching `AllocationValues::admit_host_address`.
+public machine admit_host_address(
+    state: LedgerState,
+    hosts: @mutable [u64],
+    address: u64
+) -> HostAdmitResult
+    terminates?
+{
+    transition address == 0u64 {
+        true -> HostAdmitResult { err: LEDGER_OK, state: state },
+        false -> {
+            let pos: u64 = host_lower_bound(@hosts[..], state.host_count, address, 0u64, state.host_count);
+            transition pos < state.host_count && pos < hosts.length {
+                true -> {
+                    transition hosts[pos] == address {
+                        true -> HostAdmitResult { err: LEDGER_OK, state: state },
+                        false -> insert_host_address(state, hosts, pos, address)
+                    }
+                },
+                false -> insert_host_address(state, hosts, pos, address)
+            }
+        }
+    }
+}
+
+machine insert_host_address(
+    state: LedgerState,
+    hosts: @mutable [u64],
+    pos: u64,
+    address: u64
+) -> HostAdmitResult
+    terminates?
+{
+    transition address >= 16u64 && address < state.next_address {
+        true -> HostAdmitResult { err: LEDGER_ERR_IN_EMULATED_SPAN, state: state },
+        false -> {
+            transition state.host_count < hosts.length && state.host_count < 1048576u64 && pos <= state.host_count {
+                false -> HostAdmitResult { err: LEDGER_ERR_CAPACITY, state: state },
+                true -> {
+                    shift_u64_right(hosts, pos, state.host_count);
+                    hosts[pos] = address;
+                    HostAdmitResult {
+                        err: LEDGER_OK,
+                        state: LedgerState {
+                            alloc_count: state.alloc_count,
+                            host_count: state.host_count + 1u64,
+                            next_address: state.next_address,
+                            wasm_next_page: state.wasm_next_page
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Partition point: first index in `0..count` where `allocs[idx].address > base`.
+machine alloc_upper_bound(
+    allocs: @[AllocationEntry],
+    count: u64,
+    base: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    transition lo < hi && hi <= count && hi <= allocs.length {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition allocs[mid].address <= base {
+                true -> alloc_upper_bound(allocs, count, base, mid + 1u64, hi),
+                false -> alloc_upper_bound(allocs, count, base, lo, mid)
+            }
+        }
+    }
+}
+
+// Exact-address binary search for `release` / `wasm_grow_pages` sorted insert.
+machine alloc_lower_bound(
+    allocs: @[AllocationEntry],
+    count: u64,
+    address: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    transition lo < hi && hi <= count && hi <= allocs.length {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition allocs[mid].address < address {
+                true -> alloc_lower_bound(allocs, count, address, mid + 1u64, hi),
+                false -> alloc_lower_bound(allocs, count, address, lo, mid)
+            }
+        }
+    }
+}
+
+// Mirrors `AllocationValues::backing_for_range`:
+// chooses the last allocation starting at or below `base`, so an empty range at
+// a shared endpoint belongs to an exact-base allocation rather than the prior end.
+public machine backing_for_range(
+    allocs: @[AllocationEntry],
+    alloc_count: u64,
+    base: u64,
+    length: u64
+) -> RangeLookupResult
+    terminates?
+{
+    let miss: RangeLookupResult = RangeLookupResult { found: false, index: 0u64 };
+    transition base <= 18446744073709551615u64 - length {
+        false -> miss,
+        true -> {
+            let end: u64 = base + length;
+            let following: u64 = alloc_upper_bound(allocs, alloc_count, base, 0u64, alloc_count);
+            transition following == 0u64 {
+                true -> miss,
+                false -> {
+                    let idx: u64 = following - 1u64;
+                    transition idx < alloc_count && idx < allocs.length {
+                        false -> miss,
+                        true -> {
+                            let a: AllocationEntry = allocs[idx];
+                            transition a.address <= 18446744073709551615u64 - a.length {
+                                false -> miss,
+                                true -> {
+                                    let a_end: u64 = a.address + a.length;
+                                    let fits: bool = (a.address == base && length <= a.length) || (base < a_end && end <= a_end);
+                                    match fits {
+                                        true -> RangeLookupResult { found: true, index: idx },
+                                        false -> miss
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_alloc_right(
+    buf: @mutable [AllocationEntry],
+    from: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition idx > from && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = buf[idx - 1u64];
+            shift_alloc_right(buf, from, idx - 1u64)
+        }
+    }
+}
+
+// Mirrors `AllocationValues::allocate`: places non-recycling 16-byte aligned
+// allocations monotonically, refusing overlap with any recorded host address.
+public machine allocate(
+    state: LedgerState,
+    allocs: @mutable [AllocationEntry],
+    hosts: @[u64],
+    count: u64,
+    width: u64,
+    issuer: u64
+) -> AllocateResult
+    terminates?
+{
+    transition count > 1073741824u64 || width > 1073741824u64 {
+        true -> AllocateResult { err: LEDGER_ERR_OVERFLOW, address: 0u64, state: state },
+        false -> {
+            let length: u64 = count * width;
+            let address: u64 = match
+            state.next_address < 16u64 {
+                true -> 16u64, false -> state.next_address
+            }
+            ;
+            let span: u64 = match length == 0u64 {
+                true -> 1u64,
+                false -> length
+            };
+            transition address <= 18446744073709551600u64 && span <= 18446744073709551600u64 - address {
+                false -> AllocateResult { err: LEDGER_ERR_OVERFLOW, address: 0u64, state: state },
+                true -> {
+                    let next_addr: u64 = (address + span + 15u64) & 18446744073709551600u64;
+                    transition host_range_overlaps(hosts, state.host_count, address, next_addr) {
+                        true -> AllocateResult { err: LEDGER_ERR_HOST_OVERLAP, address: 0u64, state: state },
+                        false -> {
+                            transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
+                                false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
+                                true -> {
+                                    let pos: u64 = alloc_lower_bound(@allocs[..], state.alloc_count, address, 0u64, state.alloc_count);
+                                    transition pos <= state.alloc_count {
+                                        false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
+                                        true -> {
+                                            shift_alloc_right(allocs, pos, state.alloc_count);
+                                            allocs[pos] = AllocationEntry {
+                                                address: address,
+                                                length: length,
+                                                issuer: issuer,
+                                                retired: false
+                                            };
+                                            AllocateResult {
+                                                err: LEDGER_OK,
+                                                address: address,
+                                                state: LedgerState {
+                                                    alloc_count: state.alloc_count + 1u64,
+                                                    host_count: state.host_count,
+                                                    next_address: next_addr,
+                                                    wasm_next_page: state.wasm_next_page
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AllocationValues::wasm_grow_pages`: reserves 64 KiB pages starting
+// at page 1, respecting 32-bit (4096) / 64-bit (65536) caps and host overlap.
+public machine wasm_grow_pages(
+    state: LedgerState,
+    allocs: @mutable [AllocationEntry],
+    hosts: @[u64],
+    delta_pages: u64,
+    is_32bit: bool,
+    issuer: u64
+) -> WasmGrowResult
+    terminates?
+{
+    let old_pages: u64 = match
+    state.wasm_next_page < 1u64 {
+        true -> 1u64, false -> state.wasm_next_page
+    }
+    ;
+    let max_pages: u64 = match is_32bit {
+        true -> WASM32_MAX_PAGES,
+        false -> WASM64_MAX_PAGES
+    };
+    transition old_pages > max_pages {
+        true -> WasmGrowResult { err: LEDGER_ERR_PAGE_LIMIT, old_pages: -1i64, state: state },
+        false -> {
+            transition delta_pages == 0u64 {
+                true ->
+                    WasmGrowResult {
+                        err: LEDGER_OK,
+                        old_pages: old_pages as i64,
+                        state: LedgerState {
+                            alloc_count: state.alloc_count,
+                            host_count: state.host_count,
+                            next_address: state.next_address,
+                            wasm_next_page: old_pages
+                        }
+                    },
+                false -> {
+                    transition delta_pages > max_pages - old_pages {
+                        true -> WasmGrowResult { err: LEDGER_ERR_PAGE_LIMIT, old_pages: -1i64, state: state },
+                        false -> {
+                            let new_pages: u64 = old_pages + delta_pages;
+                            let address: u64 = old_pages * WASM_PAGE_BYTES;
+                            let length: u64 = delta_pages * WASM_PAGE_BYTES;
+                            let end: u64 = address + length;
+                            transition host_range_overlaps(hosts, state.host_count, address, end) {
+                                true -> WasmGrowResult { err: LEDGER_ERR_HOST_OVERLAP, old_pages: -1i64, state: state },
+                                false -> {
+                                    transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
+                                        false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
+                                        true -> {
+                                            let pos: u64 = alloc_lower_bound(@allocs[..], state.alloc_count, address, 0u64, state.alloc_count);
+                                            transition pos <= state.alloc_count {
+                                                false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
+                                                true -> {
+                                                    shift_alloc_right(allocs, pos, state.alloc_count);
+                                                    allocs[pos] = AllocationEntry {
+                                                        address: address,
+                                                        length: length,
+                                                        issuer: issuer,
+                                                        retired: false
+                                                    };
+                                                    WasmGrowResult {
+                                                        err: LEDGER_OK,
+                                                        old_pages: old_pages as i64,
+                                                        state: LedgerState {
+                                                            alloc_count: state.alloc_count + 1u64,
+                                                            host_count: state.host_count,
+                                                            next_address: state.next_address,
+                                                            wasm_next_page: new_pages
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AllocationValues::release`: retires the exact allocation without
+// recycling its address, refusing unknown addresses and double frees.
+public machine release(
+    allocs: @mutable [AllocationEntry],
+    alloc_count: u64,
+    address: u64
+) -> u8
+    terminates?
+{
+    transition address == 0u64 {
+        true -> LEDGER_OK,
+        false -> {
+            let pos: u64 = alloc_lower_bound(@allocs[..], alloc_count, address, 0u64, alloc_count);
+            transition pos < alloc_count && pos < allocs.length {
+                false -> LEDGER_ERR_UNKNOWN_FREE,
+                true -> {
+                    let entry: AllocationEntry = allocs[pos];
+                    transition entry.address != address {
+                        true -> LEDGER_ERR_UNKNOWN_FREE,
+                        false -> {
+                            transition entry.retired {
+                                true -> LEDGER_ERR_DOUBLE_FREE,
+                                false -> {
+                                    allocs[pos] = AllocationEntry {
+                                        address: entry.address,
+                                        length: entry.length,
+                                        issuer: entry.issuer,
+                                        retired: true
+                                    };
+                                    LEDGER_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
