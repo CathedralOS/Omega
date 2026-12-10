@@ -1,0 +1,353 @@
+// ELF64 `ET_DYN` shared-component procedure stub emission, header/program-header
+// encoding, and independent `ET_DYN` container header/segment validation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/shared_component/contents.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use static_executable.omg as se;
+
+public const SHARED_OK: u8 = 0u8;
+public const SHARED_ERR_INVALID: u8 = 1u8;
+public const SHARED_ERR_RANGE: u8 = 2u8;
+public const SHARED_ERR_ALIGNMENT: u8 = 3u8;
+
+public const PT_GNU_STACK: u32 = 1685382481u32; // 0x6474_e551
+public const SHARED_SECTION_COUNT: u64 = 14u64;
+public const SHARED_HEADER_PREFIX_BYTES: u64 = 344u64;
+
+public machine shared_section_names(
+) -> @[u8]
+    reaches none
+{
+    "\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0"
+}
+
+machine read_le_u16(
+    buf: @[u8],
+    off: u64
+) -> u16
+    requires buf.length >= 2u64 && off <= buf.length - 2u64
+    reaches none
+{
+    |cb|::u16_from_le_bytes(buf[off], buf[off + 1u64])
+}
+
+machine read_le_u32(
+    buf: @[u8],
+    off: u64
+) -> u32
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+    reaches none
+{
+    |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64])
+}
+
+machine read_le_u64(
+    buf: @[u8],
+    off: u64
+) -> u64
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+    reaches none
+{
+    |cb|::u64_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64], buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64])
+}
+
+machine put_le_u16(
+    dst: @mutable [u8],
+    off: u64,
+    v: u16
+)
+    requires dst.length >= 2u64 && off <= dst.length - 2u64
+    reaches none
+{
+    let b: [u8; 2] = |cb|::u16_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+}
+
+machine put_le_u32(
+    dst: @mutable [u8],
+    off: u64,
+    v: u32
+)
+    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    reaches none
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+}
+
+machine put_le_u64(
+    dst: @mutable [u8],
+    off: u64,
+    v: u64
+)
+    requires dst.length >= 8u64 && off <= dst.length - 8u64
+    reaches none
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+    dst[off + 4u64] = b[4];
+    dst[off + 5u64] = b[5];
+    dst[off + 6u64] = b[6];
+    dst[off + 7u64] = b[7];
+}
+
+// Emits a 16-byte PIC import thunk targeting `got` from `address` into `out[0..16]`:
+// - x86-64: `ff 25 <rel32>` (`JMP qword ptr [rip + disp32]`) padded with `0x90`.
+// - AArch64: `ADRP x16, page; LDR x17, [x16, off]; BR x17; NOP`.
+// Mirrors `emit_procedure` in `shared_component/contents.rs`.
+public machine emit_component_procedure(
+    out: @mutable [u8],
+    arch: u8,
+    address: u64,
+    got: u64
+) -> u8
+    reaches none
+{
+    match out.length < 16u64 {
+        true -> SHARED_ERR_INVALID,
+        false ->
+            match arch == |tp|::ARCH_X86_64 {
+                true ->
+                    match address > 18446744073709551609u64 {
+                        true -> SHARED_ERR_RANGE,
+                        false -> {
+                            let next_pc: u64 = address + 6u64;
+                            let disp_ok: bool = match got >= next_pc {
+                                true -> (got - next_pc) <= 2147483647u64,
+                                false -> (next_pc - got) <= 2147483648u64
+                            };
+                            match !disp_ok {
+                                true -> SHARED_ERR_RANGE,
+                                false -> {
+                                    let disp32: u32 = match got >= next_pc {
+                                        true -> (got - next_pc) as u32,
+                                        false -> ((4294967296u64 - (next_pc - got)) & 0xffffffffu64) as u32
+                                    };
+                                    fill_nops(out, 0u64);
+                                    out[0] = 0xffu8;
+                                    out[1] = 0x25u8;
+                                    put_le_u32(out, 2u64, disp32);
+                                    SHARED_OK
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match arch == |tp|::ARCH_AARCH64 {
+                        false -> SHARED_ERR_INVALID,
+                        true ->
+                            match (got & 7u64) != 0u64 {
+                                true -> SHARED_ERR_ALIGNMENT,
+                                false -> {
+                                    let src_pg: u64 = address >> 12u64;
+                                    let dst_pg: u64 = got >> 12u64;
+                                    let pg_ok: bool = match dst_pg >= src_pg {
+                                        true -> (dst_pg - src_pg) < 1048576u64,
+                                        false -> (src_pg - dst_pg) <= 1048576u64
+                                    };
+                                    match !pg_ok {
+                                        true -> SHARED_ERR_RANGE,
+                                        false -> {
+                                            let imm: u32 = match dst_pg >= src_pg {
+                                                true -> (dst_pg - src_pg) as u32,
+                                                false -> ((2097152u64 - (src_pg - dst_pg)) & 0x1fffffu64) as u32
+                                            };
+                                            let adrp: u32 = 0x90000010u32 | ((imm & 3u32) << 29u32) | (((imm >> 2u32) & 0x7ffffu32) << 5u32);
+                                            let off_scaled: u32 = ((got & 0xfffu64) >> 3u64) as u32;
+                                            let load: u32 = 0xf9400211u32 | (off_scaled << 10u32);
+                                            put_le_u32(out, 0u64, adrp);
+                                            put_le_u32(out, 4u64, load);
+                                            put_le_u32(out, 8u64, 0xd61f0220u32);
+                                            put_le_u32(out, 12u64, 0xd503201fu32);
+                                            SHARED_OK
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine fill_nops(
+        out: @mutable [u8],
+        i: u64
+    )
+        requires out.length >= 16u64 && i <= 16u64
+        reaches none
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            false -> {
+            },
+            true -> {
+                out[i] = 0x90u8;
+                fill_nops(out, i + 1u64)
+            }
+        }
+    }
+}
+
+// Writes the 64-byte ELF64 `ET_DYN` header and 5 program headers (RO PT_LOAD,
+// RX PT_LOAD, RW PT_LOAD, PT_DYNAMIC, PT_GNU_STACK) into `out[0..344]`.
+// Mirrors `encode_header` + `encode_program` in `shared_component/contents.rs`.
+public machine encode_shared_elf_headers(
+    out: @mutable [u8],
+    machine_id: u16,
+    page_size: u64,
+    read_only_end: u64,
+    text_offset: u64,
+    text_size: u64,
+    data_offset: u64,
+    data_file_size: u64,
+    data_mem_size: u64,
+    dynamic_offset: u64,
+    dynamic_size: u64,
+    section_offset: u64
+) -> u8
+    reaches none
+{
+    match out.length < 344u64 {
+        true -> SHARED_ERR_INVALID,
+        false -> {
+            zero_head(out, 0u64);
+            out[0] = 127u8;
+            out[1] = 69u8;
+            out[2] = 76u8;
+            out[3] = 70u8;
+            out[4] = 2u8;
+            out[5] = 1u8;
+            out[6] = 1u8;
+            put_le_u16(out, 16u64, |se|::ET_DYN);
+            put_le_u16(out, 18u64, machine_id);
+            put_le_u32(out, 20u64, 1u32);
+            put_le_u64(out, 24u64, 0u64);
+            put_le_u64(out, 32u64, 64u64);
+            put_le_u64(out, 40u64, section_offset);
+            put_le_u32(out, 48u64, 0u32);
+            put_le_u16(out, 52u64, 64u16);
+            put_le_u16(out, 54u64, 56u16);
+            put_le_u16(out, 56u64, 5u16);
+            put_le_u16(out, 58u64, 64u16);
+            put_le_u16(out, 60u64, 14u16);
+            put_le_u16(out, 62u64, 13u16);
+
+            encode_phdr(out, 64u64, |se|::PT_LOAD, 4u32, 0u64, read_only_end, read_only_end, page_size);
+            encode_phdr(out, 120u64, |se|::PT_LOAD, 5u32, text_offset, text_size, text_size, page_size);
+            encode_phdr(out, 176u64, |se|::PT_LOAD, 6u32, data_offset, data_file_size, data_mem_size, page_size);
+            encode_phdr(out, 232u64, |se|::PT_DYNAMIC, 6u32, dynamic_offset, dynamic_size, dynamic_size, 8u64);
+            encode_phdr(out, 288u64, PT_GNU_STACK, 6u32, 0u64, 0u64, 0u64, 16u64);
+            SHARED_OK
+        }
+    }
+
+    machine zero_head(
+        out: @mutable [u8],
+        i: u64
+    )
+        requires out.length >= 344u64 && i <= 344u64
+        reaches none
+        terminates by 344u64 - i
+    {
+        transition i < 344u64 {
+            false -> {
+            },
+            true -> {
+                out[i] = 0u8;
+                zero_head(out, i + 1u64)
+            }
+        }
+    }
+
+    machine encode_phdr(
+        out: @mutable [u8],
+        pos: u64,
+        kind: u32,
+        flags: u32,
+        offset: u64,
+        file_size: u64,
+        mem_size: u64,
+        align: u64
+    )
+        requires out.length >= 56u64 && pos <= out.length - 56u64
+        reaches none
+    {
+        put_le_u32(out, pos, kind);
+        put_le_u32(out, pos + 4u64, flags);
+        put_le_u64(out, pos + 8u64, offset);
+        put_le_u64(out, pos + 16u64, offset);
+        put_le_u64(out, pos + 24u64, offset);
+        put_le_u64(out, pos + 32u64, file_size);
+        put_le_u64(out, pos + 40u64, mem_size);
+        put_le_u64(out, pos + 48u64, align);
+    }
+}
+
+// Independently validates an emitted `ET_DYN` shared-component ELF64 header
+// and all 5 program headers (no `PT_INTERP`, `p_offset == p_vaddr`, W^X,
+// bounded file extents, aligned non-overlapping `PT_LOAD` segments).
+// Mirrors `validate_header` in `shared_component/contents.rs`.
+public machine validate_shared_elf_header(
+    bytes: @[u8],
+    machine_id: u16,
+    page_size: u64,
+    section_offset: u64
+) -> u8
+    reaches none
+{
+    match bytes.length < 344u64 {
+        true -> SHARED_ERR_INVALID,
+        false ->
+            match bytes[0] != 127u8 || bytes[1] != 69u8 || bytes[2] != 76u8 || bytes[3] != 70u8 || bytes[4] != 2u8 || bytes[5] != 1u8 || bytes[6] != 1u8
+                    || read_le_u16(bytes, 16u64) != |se|::ET_DYN || read_le_u16(bytes, 18u64) != machine_id || read_le_u64(bytes, 24u64) != 0u64
+                    || read_le_u64(bytes, 32u64) != 64u64 || read_le_u64(bytes, 40u64) != section_offset || read_le_u16(bytes, 56u64) != 5u16
+                    || read_le_u16(bytes, 60u64) != 14u16 || read_le_u16(bytes, 62u64) != 13u16 {
+                true -> SHARED_ERR_INVALID,
+                false -> check_phdrs(bytes, page_size, 0u64, 64u64, 0u64)
+            }
+    }
+
+    machine check_phdrs(
+        bytes: @[u8],
+        page_size: u64,
+        idx: u64,
+        pos: u64,
+        last_load_end: u64
+    ) -> u8
+        requires bytes.length >= 344u64 && idx <= 5u64 && pos == 64u64 + idx * 56u64
+        reaches none
+        terminates by 5u64 - idx
+    {
+        transition idx < 5u64 {
+            false -> SHARED_OK,
+            true -> {
+                let kind: u32 = read_le_u32(bytes, pos);
+                let flags: u32 = read_le_u32(bytes, pos + 4u64);
+                let file_off: u64 = read_le_u64(bytes, pos + 8u64);
+                let addr: u64 = read_le_u64(bytes, pos + 16u64);
+                let file_sz: u64 = read_le_u64(bytes, pos + 32u64);
+                let mem_sz: u64 = read_le_u64(bytes, pos + 40u64);
+                let align: u64 = read_le_u64(bytes, pos + 48u64);
+                match kind == |se|::PT_INTERP || file_off != addr || file_sz > mem_sz || (flags & 3u32) == 3u32 || file_sz > bytes.length || file_off > bytes.length - file_sz {
+                    true -> SHARED_ERR_INVALID,
+                    false ->
+                        match kind == |se|::PT_LOAD {
+                            false -> check_phdrs(bytes, page_size, idx + 1u64, pos + 56u64, last_load_end),
+                            true ->
+                                match align != page_size || addr < last_load_end || mem_sz > 18446744073709551615u64 - addr {
+                                    true -> SHARED_ERR_INVALID,
+                                    false -> check_phdrs(bytes, page_size, idx + 1u64, pos + 56u64, addr + mem_sz)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

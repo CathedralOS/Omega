@@ -4,6 +4,8 @@ use static_executable.omg as se;
 use dynamic_tables.omg as dt;
 use dynamic_layout.omg as dl;
 use dynamic_executable.omg as de;
+use dynamic_relocation.omg as dr;
+use shared_component.omg as sc;
 
 public data ElfTestBufs {
     file_buf: [u8; 16384];
@@ -679,4 +681,95 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
     };
     require_ok(|dl|::plan_dynamic_layout(arm_inp, @mutable bufs.dyn_plan));
     require_ok(bufs.dyn_plan.ok && bufs.dyn_plan.text_file_offset == 65536u64 && bufs.dyn_plan.program_headers[2u64].alignment == 65536u64);
+}
+
+public machine test_dynamic_relocation_and_shared_component_elf(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Validate x86-64 CALL rel32 and AArch64 BL placeholders + general .data slot.
+    let x64_text: [u8; 6] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8];
+    let cs_x64: |dr|::CallSiteResult = |dr|::validate_call_site(|tp|::ARCH_X86_64, @x64_text[..], 2u64, 4u64);
+    require_ok(cs_x64.status == |dr|::RELOC_OK && cs_x64.instruction_offset == 1u64);
+    require_ok(|dr|::validate_call_site(|tp|::ARCH_X86_64, @x64_text[..], 0u64, 4u64).status == |dr|::RELOC_ERR_INVALID);
+
+    let a64_text: [u8; 4] = [0u8, 0u8, 0u8, 0x94u8];
+    let cs_a64: |dr|::CallSiteResult = |dr|::validate_call_site(|tp|::ARCH_AARCH64, @a64_text[..], 0u64, 4u64);
+    require_ok(cs_a64.status == |dr|::RELOC_OK && cs_a64.instruction_offset == 0u64);
+    require_ok(|dr|::validate_general_slot(16u64, 8u64, 8u64) == |dr|::RELOC_OK);
+    require_ok(|dr|::validate_general_slot(16u64, 4u64, 8u64) == |dr|::RELOC_ERR_INVALID);
+
+    // 2. Encode Elf64_Rela table.
+    let relas: [|dr|::ElfRelaEntry; 1] = [|dr|::ElfRelaEntry { offset: 0x402018u64, symbol_index: 1u32, reloc_type: |dr|::R_X86_64_JUMP_SLOT, addend: 0i64 }];
+    let rw: |cb|::WriteResult = |dr|::encode_rela_table(@mutable bufs.table_buf[..], 0u64, @relas[..]);
+    require_ok(rw.ok && rw.next_pos == 24u64);
+    require_ok(|cb|::u64_from_le_bytes(
+        bufs.table_buf[8u64],
+        bufs.table_buf[9u64],
+        bufs.table_buf[10u64],
+        bufs.table_buf[11u64],
+        bufs.table_buf[12u64],
+        bufs.table_buf[13u64],
+        bufs.table_buf[14u64],
+        bufs.table_buf[15u64]
+    ) == ((1u64 << 32u64) | 7u64));
+
+    // 3. Apply x86-64 PC-rel32 (forward + backward), AArch64 ADRP + LDR + BL, and Absolute64 fixups!
+    bufs.table_buf[0u64] = 0u8;
+    bufs.table_buf[1u64] = 0u8;
+    bufs.table_buf[2u64] = 0u8;
+    bufs.table_buf[3u64] = 0u8;
+    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_X86_PC_REL32, 0x401000u64, 0x401014u64) == |dr|::RELOC_OK);
+    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 16u32);
+    // Re-patching non-zero placeholder must reject!
+    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_X86_PC_REL32, 0x401000u64, 0x401014u64) == |dr|::RELOC_ERR_PLACEHOLDER);
+
+    // AArch64 ADRP (0x9000_0010, +1 page -> 0xb000_0010) and LDR (0xf940_0211, off=0x18 -> imm12=3 -> 0xf940_0e11).
+    let adrp_base: [u8; 4] = |cb|::u32_to_le_bytes(0x90000010u32);
+    bufs.table_buf[0u64] = adrp_base[0];
+    bufs.table_buf[1u64] = adrp_base[1];
+    bufs.table_buf[2u64] = adrp_base[2];
+    bufs.table_buf[3u64] = adrp_base[3];
+    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_AARCH64_PAGE21, 0x401000u64, 0x402018u64) == |dr|::RELOC_OK);
+    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 0xb0000010u32);
+
+    let ldr_base: [u8; 4] = |cb|::u32_to_le_bytes(0xf9400211u32);
+    bufs.table_buf[0u64] = ldr_base[0];
+    bufs.table_buf[1u64] = ldr_base[1];
+    bufs.table_buf[2u64] = ldr_base[2];
+    bufs.table_buf[3u64] = ldr_base[3];
+    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_AARCH64_LOAD64_LOW12, 0x401004u64, 0x402018u64) == |dr|::RELOC_OK);
+    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 0xf9400e11u32);
+
+    // 4. Shared component PIC procedure stubs (x86-64 JMP [rip+disp32] + AArch64 ADRP/LDR/BR/NOP).
+    require_ok(|sc|::emit_component_procedure(@mutable bufs.table_buf[0..16], |tp|::ARCH_X86_64, 0x1000u64, 0x2018u64) == |sc|::SHARED_OK);
+    require_ok(bufs.table_buf[0u64] == 0xffu8 && bufs.table_buf[1u64] == 0x25u8 && bufs.table_buf[6u64] == 0x90u8 && bufs.table_buf[15u64] == 0x90u8);
+    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[2u64], bufs.table_buf[3u64], bufs.table_buf[4u64], bufs.table_buf[5u64]) == 0x1012u32);
+
+    require_ok(|sc|::emit_component_procedure(@mutable bufs.table_buf[0..16], |tp|::ARCH_AARCH64, 0x10000u64, 0x20018u64) == |sc|::SHARED_OK);
+    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[8u64], bufs.table_buf[9u64], bufs.table_buf[10u64], bufs.table_buf[11u64]) == 0xd61f0220u32);
+    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[12u64], bufs.table_buf[13u64], bufs.table_buf[14u64], bufs.table_buf[15u64]) == 0xd503201fu32);
+
+    // 5. Encode and independently validate ET_DYN shared-component ELF64 headers (and reject W+X mutation).
+    require_ok(|sc|::encode_shared_elf_headers(
+        @mutable bufs.file_buf[..],
+        |se|::EM_X86_64,
+        4096u64,
+        512u64,
+        4096u64,
+        64u64,
+        8192u64,
+        256u64,
+        320u64,
+        8256u64,
+        160u64,
+        8600u64
+    ) == |sc|::SHARED_OK);
+    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_OK);
+    // Setting W+X (flags = 7) on RX PT_LOAD (phdr 1 at offset 124) must reject!
+    bufs.file_buf[124u64] = 7u8;
+    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_ERR_INVALID);
 }

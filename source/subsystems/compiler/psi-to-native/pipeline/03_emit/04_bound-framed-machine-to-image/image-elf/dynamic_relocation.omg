@@ -1,0 +1,405 @@
+// Step 2 of the dynamic ELF pipeline: call-site and general relocation slot
+// validation, `.rela.plt`/`.rela.dyn` encoding, and exact zero-placeholder
+// instruction/pointer fixup patching for x86-64 and AArch64.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/dynamic_relocation.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+
+public const R_X86_64_JUMP_SLOT: u32 = 7u32;
+public const R_AARCH64_JUMP_SLOT: u32 = 1026u32;
+public const R_X86_64_64: u32 = 1u32;
+public const R_AARCH64_ABS64: u32 = 257u32;
+public const X86_PLT_LAZY_TAIL_OFFSET: u64 = 6u64;
+
+public const FIXUP_X86_PC_REL32: u8 = 0u8;
+public const FIXUP_AARCH64_PAGE21: u8 = 1u8;
+public const FIXUP_AARCH64_LOAD64_LOW12: u8 = 2u8;
+public const FIXUP_AARCH64_ADD_LOW12: u8 = 3u8;
+public const FIXUP_AARCH64_BRANCH26: u8 = 4u8;
+public const FIXUP_ABSOLUTE64: u8 = 5u8;
+
+public const RELOC_OK: u8 = 0u8;
+public const RELOC_ERR_INVALID: u8 = 1u8;
+public const RELOC_ERR_PLACEHOLDER: u8 = 2u8;
+public const RELOC_ERR_RANGE: u8 = 3u8;
+public const RELOC_ERR_ALIGNMENT: u8 = 4u8;
+
+public data CallSiteResult [copy] {
+    status: u8;
+    instruction_offset: u64;
+    relocation_offset: u64;
+}
+
+public data ElfRelaEntry [copy] {
+    offset: u64;
+    symbol_index: u32;
+    reloc_type: u32;
+    addend: i64;
+}
+
+machine read_le_u32(
+    buf: @[u8],
+    off: u64
+) -> u32
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+    reaches none
+{
+    |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64])
+}
+
+machine read_le_u64(
+    buf: @[u8],
+    off: u64
+) -> u64
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+    reaches none
+{
+    |cb|::u64_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64], buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64])
+}
+
+machine put_le_u32(
+    dst: @mutable [u8],
+    off: u64,
+    v: u32
+)
+    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    reaches none
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+}
+
+machine put_le_u64(
+    dst: @mutable [u8],
+    off: u64,
+    v: u64
+)
+    requires dst.length >= 8u64 && off <= dst.length - 8u64
+    reaches none
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+    dst[off + 4u64] = b[4];
+    dst[off + 5u64] = b[5];
+    dst[off + 6u64] = b[6];
+    dst[off + 7u64] = b[7];
+}
+
+// Validates that an import call relocation in `.text` retains its exact
+// unresolved placeholder (`e8 00 00 00 00` on x86-64; `00 00 00 94` on AArch64).
+// Mirrors `validate_call_site` in `dynamic_relocation.rs`.
+public machine validate_call_site(
+    arch: u8,
+    text: @[u8],
+    reloc_offset: u64,
+    byte_width: u64
+) -> CallSiteResult
+    reaches none
+{
+    match byte_width != 4u64 || text.length < 4u64 || reloc_offset > text.length - 4u64 {
+        true -> CallSiteResult {
+                status: RELOC_ERR_INVALID,
+                instruction_offset: 0u64,
+                relocation_offset: 0u64
+            },
+        false ->
+            match arch == |tp|::ARCH_X86_64 {
+                true ->
+                    match reloc_offset == 0u64 {
+                        true -> CallSiteResult {
+                                status: RELOC_ERR_INVALID,
+                                instruction_offset: 0u64,
+                                relocation_offset: 0u64
+                            },
+                        false -> {
+                            let instr_off: u64 = reloc_offset - 1u64;
+                            match text[instr_off] == 0xe8u8 && text[reloc_offset] == 0u8 && text[reloc_offset + 1u64] == 0u8 && text[reloc_offset + 2u64] == 0u8
+                                    && text[reloc_offset + 3u64] == 0u8 {
+                                true -> CallSiteResult {
+                                        status: RELOC_OK,
+                                        instruction_offset: instr_off,
+                                        relocation_offset: reloc_offset
+                                    },
+                                false -> CallSiteResult {
+                                        status: RELOC_ERR_PLACEHOLDER,
+                                        instruction_offset: 0u64,
+                                        relocation_offset: 0u64
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match arch == |tp|::ARCH_AARCH64 {
+                        false -> CallSiteResult {
+                                status: RELOC_ERR_INVALID,
+                                instruction_offset: 0u64,
+                                relocation_offset: 0u64
+                            },
+                        true ->
+                            match (reloc_offset & 3u64) == 0u64 && text[reloc_offset] == 0u8 && text[reloc_offset + 1u64] == 0u8 && text[reloc_offset + 2u64] == 0u8
+                                    && text[reloc_offset + 3u64] == 0x94u8 {
+                                true -> CallSiteResult {
+                                        status: RELOC_OK,
+                                        instruction_offset: reloc_offset,
+                                        relocation_offset: reloc_offset
+                                    },
+                                false -> CallSiteResult {
+                                        status: RELOC_ERR_PLACEHOLDER,
+                                        instruction_offset: 0u64,
+                                        relocation_offset: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Validates an 8-byte-aligned general dynamic relocation slot in `.data`.
+// Mirrors `validate_general_slot` in `dynamic_relocation.rs`.
+public machine validate_general_slot(
+    data_len: u64,
+    offset: u64,
+    byte_width: u64
+) -> u8
+    reaches none
+{
+    match byte_width != 8u64 || (offset & 7u64) != 0u64 || data_len < 8u64 || offset > data_len - 8u64 {
+        true -> RELOC_ERR_INVALID,
+        false -> RELOC_OK
+    }
+}
+
+// Encodes `Elf64_Rela` 24-byte records into `out` starting at `pos`.
+public machine encode_rela_table(
+    out: @mutable [u8],
+    pos: u64,
+    entries: @[ElfRelaEntry]
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    reaches none
+{
+    loop (out, pos, entries, 0u64)
+
+    machine loop(
+        out: @mutable [u8],
+        pos: u64,
+        entries: @[ElfRelaEntry],
+        idx: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length && idx <= entries.length
+        reaches none
+        terminates by entries.length - idx
+    {
+        transition idx < entries.length {
+            false -> |cb|::WriteResult { ok: true, next_pos: pos },
+            true ->
+                match out.length < 24u64 || pos > out.length - 24u64 {
+                    true -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    false -> {
+                        let e: ElfRelaEntry = entries[idx];
+                        let info: u64 = ((e.symbol_index as u64) << 32u64) | (e.reloc_type as u64);
+                        put_le_u64(out, pos, e.offset);
+                        put_le_u64(out, pos + 8u64, info);
+                        let add_bytes: [u8; 8] = |cb|::i64_to_le_bytes(e.addend);
+                        out[pos + 16u64] = add_bytes[0];
+                        out[pos + 17u64] = add_bytes[1];
+                        out[pos + 18u64] = add_bytes[2];
+                        out[pos + 19u64] = add_bytes[3];
+                        out[pos + 20u64] = add_bytes[4];
+                        out[pos + 21u64] = add_bytes[5];
+                        out[pos + 22u64] = add_bytes[6];
+                        out[pos + 23u64] = add_bytes[7];
+                        loop (out, pos + 24u64, entries, idx + 1u64)
+                    }
+                }
+        }
+    }
+}
+
+// Applies a single ELF procedure-linkage or absolute fixup to `buf[offset..]`
+// after proving the field holds an exact zero placeholder under its mutable mask.
+// Mirrors `apply_fixup` in `dynamic_relocation.rs`.
+public machine apply_elf_fixup(
+    buf: @mutable [u8],
+    offset: u64,
+    kind: u8,
+    source_address: u64,
+    target_address: u64
+) -> u8
+    reaches none
+{
+    match kind == FIXUP_ABSOLUTE64 {
+        true ->
+            match buf.length < 8u64 || offset > buf.length - 8u64 {
+                true -> RELOC_ERR_INVALID,
+                false -> {
+                    let orig: u64 = read_le_u64(buf, offset);
+                    match orig != 0u64 {
+                        true -> RELOC_ERR_PLACEHOLDER,
+                        false -> {
+                            put_le_u64(buf, offset, target_address);
+                            RELOC_OK
+                        }
+                    }
+                }
+            },
+        false ->
+            match buf.length < 4u64 || offset > buf.length - 4u64 {
+                true -> RELOC_ERR_INVALID,
+                false -> {
+                    let orig: u32 = read_le_u32(buf, offset);
+                    let mask: u32 = match kind {
+                        0u8 -> 0xffffffffu32,
+                        1u8 -> 0x60ffffe0u32,
+                        2u8 -> 0x003ffc00u32,
+                        3u8 -> 0x003ffc00u32,
+                        4u8 -> 0x03ffffffu32,
+                        _ -> 0u32
+                    };
+                    match mask == 0u32 || (orig & mask) != 0u32 {
+                        true -> RELOC_ERR_PLACEHOLDER,
+                        false -> patch_word32(buf, offset, kind, orig, mask, source_address, target_address)
+                    }
+                }
+            }
+    }
+
+    machine patch_word32(
+        buf: @mutable [u8],
+        offset: u64,
+        kind: u8,
+        orig: u32,
+        mask: u32,
+        source_address: u64,
+        target_address: u64
+    ) -> u8
+        requires buf.length >= 4u64 && offset <= buf.length - 4u64
+        reaches none
+    {
+        match kind {
+            0u8 ->
+                match source_address > 18446744073709551611u64 {
+                    true -> RELOC_ERR_RANGE,
+                    false -> {
+                        let next_pc: u64 = source_address + 4u64;
+                        match target_address >= next_pc {
+                            true -> {
+                                let diff: u64 = target_address - next_pc;
+                                match diff > 2147483647u64 {
+                                    true -> RELOC_ERR_RANGE,
+                                    false -> {
+                                        put_le_u32(buf, offset, diff as u32);
+                                        RELOC_OK
+                                    }
+                                }
+                            },
+                            false -> {
+                                let back: u64 = next_pc - target_address;
+                                match back > 2147483648u64 {
+                                    true -> RELOC_ERR_RANGE,
+                                    false -> {
+                                        let enc: u32 = ((4294967296u64 - back) & 0xffffffffu64) as u32;
+                                        put_le_u32(buf, offset, enc);
+                                        RELOC_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            1u8 -> {
+                let src_pg: u64 = source_address >> 12u64;
+                let dst_pg: u64 = target_address >> 12u64;
+                match dst_pg >= src_pg {
+                    true -> {
+                        let dp: u64 = dst_pg - src_pg;
+                        match dp >= 1048576u64 {
+                            true -> RELOC_ERR_RANGE,
+                            false -> {
+                                let imm: u32 = dp as u32;
+                                let bits: u32 = ((imm & 3u32) << 29u32) | (((imm >> 2u32) & 0x7ffffu32) << 5u32);
+                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                RELOC_OK
+                            }
+                        }
+                    },
+                    false -> {
+                        let bp: u64 = src_pg - dst_pg;
+                        match bp > 1048576u64 {
+                            true -> RELOC_ERR_RANGE,
+                            false -> {
+                                let imm: u32 = ((2097152u64 - bp) & 0x1fffffu64) as u32;
+                                let bits: u32 = ((imm & 3u32) << 29u32) | (((imm >> 2u32) & 0x7ffffu32) << 5u32);
+                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                RELOC_OK
+                            }
+                        }
+                    }
+                }
+            },
+            2u8 -> {
+                let page_off: u64 = target_address & 0xfffu64;
+                match (page_off & 7u64) != 0u64 {
+                    true -> RELOC_ERR_ALIGNMENT,
+                    false -> {
+                        let imm12: u32 = (page_off >> 3u64) as u32;
+                        let bits: u32 = (imm12 & 0xfffu32) << 10u32;
+                        put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                        RELOC_OK
+                    }
+                }
+            },
+            3u8 -> {
+                let imm12: u32 = (target_address & 0xfffu64) as u32;
+                let bits: u32 = imm12 << 10u32;
+                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                RELOC_OK
+            },
+            4u8 ->
+                match target_address >= source_address {
+                    true -> {
+                        let diff: u64 = target_address - source_address;
+                        match (diff & 3u64) != 0u64 {
+                            true -> RELOC_ERR_ALIGNMENT,
+                            false -> {
+                                let words: u64 = diff >> 2u64;
+                                match words >= 33554432u64 {
+                                    true -> RELOC_ERR_RANGE,
+                                    false -> {
+                                        let bits: u32 = (words as u32) & 0x03ffffffu32;
+                                        put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                        RELOC_OK
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let back: u64 = source_address - target_address;
+                        match (back & 3u64) != 0u64 {
+                            true -> RELOC_ERR_ALIGNMENT,
+                            false -> {
+                                let words: u64 = back >> 2u64;
+                                match words > 33554432u64 {
+                                    true -> RELOC_ERR_RANGE,
+                                    false -> {
+                                        let bits: u32 = ((67108864u64 - words) & 0x03ffffffu64) as u32;
+                                        put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                        RELOC_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            _ -> RELOC_ERR_INVALID
+        }
+    }
+}
