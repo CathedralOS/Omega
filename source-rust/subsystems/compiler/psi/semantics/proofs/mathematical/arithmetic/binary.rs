@@ -192,21 +192,29 @@ fn two_disc(b: &Builder<'_>, left_is_one: bool, goal: TermHandle, eq: TermHandle
 /// Build a closed `BinPos` literal term for `n >= 1`.
 pub fn bin_pos_literal(arena: &mut TermArena, ops: BinaryOps, n: u128) -> TermHandle {
     assert!(n >= 1, "BinPos requires n >= 1");
-    let mut bits = Vec::new();
-    let mut cur = n;
-    while cur > 1 {
-        bits.push((cur & 1) == 1);
-        cur >>= 1;
-    }
     let mut term = arena.insert(Term::Constant {
         declaration: ops.pos_one,
         levels: Vec::new(),
     });
-    for bit in bits.into_iter().rev() {
-        let ctor = arena.insert(Term::Constant {
-            declaration: if bit { ops.pos_x1 } else { ops.pos_x0 },
-            levels: Vec::new(),
-        });
+    let top_bit = 127 - n.leading_zeros();
+    let mut x0 = None;
+    let mut x1 = None;
+    for shift in (0..top_bit).rev() {
+        let ctor = if ((n >> shift) & 1) != 0 {
+            *x1.get_or_insert_with(|| {
+                arena.insert(Term::Constant {
+                    declaration: ops.pos_x1,
+                    levels: Vec::new(),
+                })
+            })
+        } else {
+            *x0.get_or_insert_with(|| {
+                arena.insert(Term::Constant {
+                    declaration: ops.pos_x0,
+                    levels: Vec::new(),
+                })
+            })
+        };
         term = arena.insert(Term::Apply {
             function: ctor,
             argument: term,

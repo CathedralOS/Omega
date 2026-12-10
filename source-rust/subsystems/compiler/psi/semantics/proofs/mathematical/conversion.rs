@@ -1,7 +1,57 @@
 use super::signature::Signature;
 use super::substitution::{instantiate_levels, substitute};
-use super::term::{Term, TermArena, TermHandle};
+use super::term::{Level, Term, TermArena, TermHandle};
 use super::typing::{Context, CoreError};
+
+const INLINE_LEVELS: usize = 4;
+
+struct InlineLevels {
+    inline: [Level; INLINE_LEVELS],
+    len: usize,
+    spill: Vec<Level>,
+}
+
+impl InlineLevels {
+    #[inline]
+    fn from_slice(levels: &[Level]) -> Self {
+        if levels.len() <= INLINE_LEVELS {
+            let mut inline = [
+                Level::Constant(0),
+                Level::Constant(0),
+                Level::Constant(0),
+                Level::Constant(0),
+            ];
+            for (slot, level) in inline.iter_mut().zip(levels.iter()) {
+                *slot = level.clone();
+            }
+            Self {
+                inline,
+                len: levels.len(),
+                spill: Vec::new(),
+            }
+        } else {
+            Self {
+                inline: [
+                    Level::Constant(0),
+                    Level::Constant(0),
+                    Level::Constant(0),
+                    Level::Constant(0),
+                ],
+                len: 0,
+                spill: levels.to_vec(),
+            }
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[Level] {
+        if self.spill.is_empty() {
+            &self.inline[..self.len]
+        } else {
+            &self.spill
+        }
+    }
+}
 
 macro_rules! row {
     (Apply => $function:expr => $argument:expr) => {
@@ -153,13 +203,11 @@ pub fn weak_head_normalize_retaining(
                             if levels.is_empty() || arena.has_level_params(body) == Some(false) {
                                 current = body;
                             } else {
-                                let levels = levels.clone();
-                                current =
-                                    instantiate_levels(arena, body, &levels).map_err(|index| {
-                                        CoreError::UnboundLevelParameter {
-                                            index,
-                                            arity: declaration.level_arity,
-                                        }
+                                let levels = InlineLevels::from_slice(levels);
+                                current = instantiate_levels(arena, body, levels.as_slice())
+                                    .map_err(|index| CoreError::UnboundLevelParameter {
+                                        index,
+                                        arity: declaration.level_arity,
                                     })?;
                             }
                         } else if let Some(recursor) = signature.get_recursor(index) {
@@ -289,7 +337,7 @@ pub fn weak_head_normalize_retaining(
                     chain_ok.then_some(frames.get(start).0)
                 };
                 let rec_levels = match arena.node(current) {
-                    Term::Constant { levels, .. } => levels.clone(),
+                    Term::Constant { levels, .. } => InlineLevels::from_slice(levels),
                     _ => unreachable!("pending recursor term is a constant"),
                 };
                 const INLINE_REC_ARGS: usize = 16;
@@ -324,7 +372,7 @@ pub fn weak_head_normalize_retaining(
                 current = super::inductive::reduce_recursor(
                     arena,
                     index,
-                    &rec_levels,
+                    rec_levels.as_slice(),
                     recursor,
                     rec_prefix,
                     rec_args,
