@@ -3412,149 +3412,6 @@ machine lower_let_array(
             _ -> 0
         }
     }
-    machine walk_lit(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pid: u64,
-        ety: u16,
-        arr_len: u64,
-        stride: u64,
-        k: u64,
-        pos: u64,
-        base: u64,
-        ir: @mutable |fir|::FlatIR
-    ) -> u64
-        requires arr_len <= 128
-        terminates?
-    {
-        transition {
-            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACKET && k == arr_len && cur < 4094 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI -> (cur + 2),
-            k < arr_len && cur < 4093 -> step_lit(src, prog, mono, prov, ts, cur, pid, ety, arr_len, stride, k, pos, base, ir),
-            _ -> |lcor|::fail_zero_d(ir, 186, pos)
-        }
-    }
-    machine step_lit(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        pid: u64,
-        ety: u16,
-        arr_len: u64,
-        stride: u64,
-        k: u64,
-        pos: u64,
-        base: u64,
-        ir: @mutable |fir|::FlatIR
-    ) -> u64
-        requires arr_len <= 128, k < arr_len, cur < 4093
-        terminates?
-    {
-        let e: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, ety, ir);
-        let is_rep: bool = k == 0 && e.val_id > 0 && e.next_tok < 4091 && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_SEMI;
-        transition is_rep {
-            true -> rep_lit(src, prog, mono, ts, e.next_tok + 1, e.val_id, pid, ety, arr_len, stride, pos, base, ir),
-            _ -> {
-                let iid: u64 = match e.val_id > 0 && stride <= 1048576 {
-                    true ->
-                        |fir|::push_inst(
-                            ir,
-                            |fir|::Inst {
-                                op: |fir|::OP_FIELD_WRITE,
-                                type_id: ety,
-                                dst: pid,
-                                arg0: e.val_id,
-                                arg1: k,
-                                imm: k * stride,
-                                src_tok: pos
-                            },
-                            pos
-                        ),
-                    _ -> 0
-                };
-                let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
-                    true -> e.next_tok + 1,
-                    _ -> e.next_tok
-                };
-                transition iid > 0 && next_i > cur {
-                    true -> walk_lit(src, prog, mono, prov, ts, next_i, pid, ety, arr_len, stride, k + 1, pos, base, ir),
-                    _ -> |lcor|::fail_zero_d(ir, 186, pos)
-                }
-            }
-        }
-        machine rep_lit(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            mono: @|mcor|::MonoTable,
-            ts: @|lex|::TokenStream,
-            cnt_i: u64,
-            val_id: u64,
-            pid: u64,
-            ety: u16,
-            arr_len: u64,
-            stride: u64,
-            pos: u64,
-            base: u64,
-            ir: @mutable |fir|::FlatIR
-        ) -> u64
-            requires arr_len <= 128
-            terminates?
-        {
-            let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-            let n_ev: |mcor|::ConstEvalRes = match cnt_i < 4092 {
-                true -> |mono|::eval_const_u64(src, prog, |lcor|::tok_abs_start(ts, cnt_i, base), |lcor|::tok_len(ts, cnt_i), @cur_s),
-                _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
-            };
-            let ok_hdr: bool = n_ev.ok && n_ev.val == arr_len && cnt_i < 4092 && stride <= 1048576 && |lcor|::tok_kind(ts, cnt_i + 1) == |lex|::TOK_RBRACKET
-                && |lcor|::tok_kind(ts, cnt_i + 2) == |lex|::TOK_SEMI;
-            transition ok_hdr && stride <= 1048576 && write_rl(val_id, 0, arr_len, stride, pid, ety, pos, ir) {
-                true -> (cnt_i + 3),
-                _ -> |lcor|::fail_zero_d(ir, 186, pos)
-            }
-            machine write_rl(
-                val_id: u64,
-                k: u64,
-                arr_len: u64,
-                stride: u64,
-                pid: u64,
-                ety: u16,
-                pos: u64,
-                ir: @mutable |fir|::FlatIR
-            ) -> bool
-                requires arr_len <= 128, stride <= 1048576
-                terminates?
-            {
-                transition k < arr_len && k < 128 {
-                    true -> {
-                        let iid: u64 = |fir|::push_inst(
-                            ir,
-                            |fir|::Inst {
-                                op: |fir|::OP_FIELD_WRITE,
-                                type_id: ety,
-                                dst: pid,
-                                arg0: val_id,
-                                arg1: k,
-                                imm: k * stride,
-                                src_tok: pos
-                            },
-                            pos
-                        );
-                        match iid > 0 {
-                            true -> write_rl(val_id, k + 1, arr_len, stride, pid, ety, pos, ir),
-                            _ -> false
-                        }
-                    },
-                    _ -> true
-                }
-            }
-        }
-    }
     machine alloc_arr(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -7168,6 +7025,150 @@ public machine lower_index_assign(
     }
 }
 
+machine walk_lit(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    pid: u64,
+    ety: u16,
+    arr_len: u64,
+    stride: u64,
+    k: u64,
+    pos: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> u64
+    requires arr_len <= 128
+    terminates?
+{
+    transition {
+        |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACKET && k == arr_len && cur < 4094 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI -> (cur + 2),
+        k < arr_len && cur < 4093 -> step_lit(src, prog, mono, prov, ts, cur, pid, ety, arr_len, stride, k, pos, base, ir),
+        _ -> |lcor|::fail_zero_d(ir, 186, pos)
+    }
+}
+machine step_lit(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    pid: u64,
+    ety: u16,
+    arr_len: u64,
+    stride: u64,
+    k: u64,
+    pos: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> u64
+    requires arr_len <= 128, k < arr_len, cur < 4093
+    terminates?
+{
+    let e: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, ety, ir);
+    let is_rep: bool = k == 0 && e.val_id > 0 && e.next_tok < 4091 && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_SEMI;
+    transition is_rep {
+        true -> rep_lit(src, prog, mono, ts, e.next_tok + 1, e.val_id, pid, ety, arr_len, stride, pos, base, ir),
+        _ -> {
+            let iid: u64 = match e.val_id > 0 && stride <= 1048576 {
+                true ->
+                    |fir|::push_inst(
+                        ir,
+                        |fir|::Inst {
+                            op: |fir|::OP_FIELD_WRITE,
+                            type_id: ety,
+                            dst: pid,
+                            arg0: e.val_id,
+                            arg1: k,
+                            imm: k * stride,
+                            src_tok: pos
+                        },
+                        pos
+                    ),
+                _ -> 0
+            };
+            let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA {
+                true -> e.next_tok + 1,
+                _ -> e.next_tok
+            };
+            transition iid > 0 && next_i > cur {
+                true -> walk_lit(src, prog, mono, prov, ts, next_i, pid, ety, arr_len, stride, k + 1, pos, base, ir),
+                _ -> |lcor|::fail_zero_d(ir, 186, pos)
+            }
+        }
+    }
+    machine rep_lit(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        cnt_i: u64,
+        val_id: u64,
+        pid: u64,
+        ety: u16,
+        arr_len: u64,
+        stride: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> u64
+        requires arr_len <= 128
+        terminates?
+    {
+        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+        let n_ev: |mcor|::ConstEvalRes = match cnt_i < 4092 {
+            true -> |mono|::eval_const_u64(src, prog, |lcor|::tok_abs_start(ts, cnt_i, base), |lcor|::tok_len(ts, cnt_i), @cur_s),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        let ok_hdr: bool = n_ev.ok && n_ev.val == arr_len && cnt_i < 4092 && stride <= 1048576 && |lcor|::tok_kind(ts, cnt_i + 1) == |lex|::TOK_RBRACKET
+            && |lcor|::tok_kind(ts, cnt_i + 2) == |lex|::TOK_SEMI;
+        transition ok_hdr && stride <= 1048576 && write_rl(val_id, 0, arr_len, stride, pid, ety, pos, ir) {
+            true -> (cnt_i + 3),
+            _ -> |lcor|::fail_zero_d(ir, 186, pos)
+        }
+        machine write_rl(
+            val_id: u64,
+            k: u64,
+            arr_len: u64,
+            stride: u64,
+            pid: u64,
+            ety: u16,
+            pos: u64,
+            ir: @mutable |fir|::FlatIR
+        ) -> bool
+            requires arr_len <= 128, stride <= 1048576
+            terminates?
+        {
+            transition k < arr_len && k < 128 {
+                true -> {
+                    let iid: u64 = |fir|::push_inst(
+                        ir,
+                        |fir|::Inst {
+                            op: |fir|::OP_FIELD_WRITE,
+                            type_id: ety,
+                            dst: pid,
+                            arg0: val_id,
+                            arg1: k,
+                            imm: k * stride,
+                            src_tok: pos
+                        },
+                        pos
+                    );
+                    match iid > 0 {
+                        true -> write_rl(val_id, k + 1, arr_len, stride, pid, ety, pos, ir),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
 public machine lower_assign(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -7186,11 +7187,67 @@ public machine lower_assign(
     let pid: u64 = |lcor|::lookup_assignment_place(src, ir, n_pos, n_len);
     transition pid > 0 && pid < |fir|::MAX_PLACES {
         true -> {
-            let ty: u16 = ir.places[pid].type_id;
-            let rhs: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, name_i + 2, base, ty, ir);
+            let place: |fir|::Place = ir.places[pid];
+            let rhs_i: u64 = name_i + 2;
+            let ety: u16 = place.elem_type;
+            let scalar: bool = |fir|::int_bit_width(ety) > 0 || |fir|::is_float_type(ety) || ety == |fir|::TY_BOOL;
+            let rhs: |lcor|::ExprResult = match place.type_id == |fir|::TY_ARRAY && place.mutable_flag == 1 && scalar && |fir|::scalar_byte_size(ety) <= 8
+                    && place.field_count > 0 && place.field_count <= 128 && |lcor|::tok_kind(ts, rhs_i) == |lex|::TOK_LBRACKET {
+                true -> lower_array_assignment_rhs(src, prog, mono, prov, ts, rhs_i + 1, base, ety, place.field_count, n_pos, ir),
+                _ -> lower_expr(src, prog, mono, prov, ts, rhs_i, base, place.type_id, ir)
+            };
             |llfp|::finish_assignment(prog, ts, pid, rhs, n_pos, ir)
         },
         _ -> 0
+    }
+}
+
+// Evaluate the whole literal in a separate place before writing the destination.
+machine lower_array_assignment_rhs(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    first: u64,
+    base: u64,
+    ety: u16,
+    len: u64,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires len <= 128
+    terminates?
+{
+    let stride: u64 = |fir|::scalar_byte_size(ety);
+    let tmp: u64 = |fir|::push_place(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: |fir|::TY_ARRAY,
+            elem_type: ety,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: len
+        },
+        pos
+    );
+    let after: u64 = match tmp > 0 {
+        true -> walk_lit(src, prog, mono, prov, ts, first, tmp, ety, len, stride, 0, pos, base, ir),
+        _ -> 0
+    };
+    let value: u64 = match after > 0 {
+        true -> |lcor|::emit_val_inst(|fir|::OP_READ, |fir|::TY_ARRAY, tmp, 0, 0, pos, ir),
+        _ -> 0
+    };
+    transition after > 0 && value > 0 {
+        true -> |lcor|::ExprResult { val_id: value, type_id: |fir|::TY_ARRAY, next_tok: after - 1 },
+        _ -> |lcor|::err_expr_d(ir, 196, pos)
     }
 }
 
