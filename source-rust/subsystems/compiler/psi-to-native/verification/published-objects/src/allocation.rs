@@ -63,7 +63,9 @@ pub(crate) mod replay {
                 .iter()
                 .map(|function| (function.machine, function))
                 .collect();
-            keyed.sort_unstable_by_key(|(machine, _)| *machine);
+            if !keyed.is_sorted_by_key(|(machine, _)| *machine) {
+                keyed.sort_unstable_by_key(|(machine, _)| *machine);
+            }
             if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err(
                     super::super::AllocatedCalleeSavedRequirementError::FunctionRosterMismatch,

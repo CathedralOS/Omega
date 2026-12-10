@@ -1,0 +1,172 @@
+// Tests for `published_object_verification`: replay archive indexing,
+// allocation custody checks, and unique source-site binary search.
+
+use replay_archive.omg as ra;
+use allocation.omg as al;
+use source_sites.omg as ss;
+
+public trait PublishedObjectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine key32(
+    b0: u8
+) -> [u8; 32]
+    terminates?
+{
+    [
+        b0,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine test_replay_archive_and_opt_policy()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let k1: [u8; 32] = key32(1u8);
+    let k2: [u8; 32] = key32(2u8);
+    let k3: [u8; 32] = key32(3u8);
+    let priv_ok: [|ra|::PrivateBodyEntry; 2] = [
+        |ra|::PrivateBodyEntry { identity: k1, physical_id: 10, encoding_id: 100 },
+        |ra|::PrivateBodyEntry { identity: k3, physical_id: 30, encoding_id: 300 }
+    ];
+    let priv_dup: [|ra|::PrivateBodyEntry; 2] = [priv_ok[0], priv_ok[0]];
+    require_true(|ra|::validate_sorted_private_bodies(@priv_ok[..]) == |ra|::REPLAY_OK);
+    require_true(|ra|::validate_sorted_private_bodies(@priv_dup[..]) == |ra|::REPLAY_DUPLICATE_PRIVATE);
+
+    let lk_p1: |ra|::LookupResult = |ra|::lookup_private_body(@priv_ok[..], @k3);
+    require_true(lk_p1.found && lk_p1.index == 1);
+    let lk_p2: |ra|::LookupResult = |ra|::lookup_private_body(@priv_ok[..], @k2);
+    require_true(!lk_p2.found);
+
+    // Same slot k1 reached through two receivers with distinct encoding_ids is valid
+    let comps_ok: [|ra|::ComponentBodyEntry; 3] = [
+        |ra|::ComponentBodyEntry { slot: k1, physical_id: 11, encoding_id: 101 },
+        |ra|::ComponentBodyEntry { slot: k1, physical_id: 12, encoding_id: 102 },
+        |ra|::ComponentBodyEntry { slot: k2, physical_id: 21, encoding_id: 201 }
+    ];
+    let comps_dup: [|ra|::ComponentBodyEntry; 2] = [
+        |ra|::ComponentBodyEntry { slot: k1, physical_id: 11, encoding_id: 101 },
+        |ra|::ComponentBodyEntry { slot: k1, physical_id: 12, encoding_id: 101 }
+    ];
+    require_true(|ra|::validate_sorted_components(@comps_ok[..]) == |ra|::REPLAY_OK);
+    require_true(|ra|::validate_sorted_components(@comps_dup[..]) == |ra|::REPLAY_DUPLICATE_COMPONENT);
+
+    let lk_c: |ra|::LookupResult = |ra|::lookup_component_body(@comps_ok[..], @k1, 12, 102);
+    require_true(lk_c.found && lk_c.index == 1);
+    let lk_c_miss: |ra|::LookupResult = |ra|::lookup_component_body(@comps_ok[..], @k1, 12, 999);
+    require_true(!lk_c_miss.found);
+
+    // Selected optimization replay 4-way policy
+    require_true(|ra|::check_selected_optimization_replay(true, true, true) == |ra|::OPT_VERIFIED);
+    require_true(|ra|::check_selected_optimization_replay(true, true, false) == |ra|::OPT_REPLAY_INVALID);
+    require_true(|ra|::check_selected_optimization_replay(false, true, false) == |ra|::OPT_REPLAY_UNAVAILABLE);
+    require_true(|ra|::check_selected_optimization_replay(false, false, false) == |ra|::OPT_NOT_REWRITTEN);
+}
+
+public machine test_allocation_and_source_sites()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_roots: |al|::AllocationRootsCheck = |al|::AllocationRootsCheck {
+        selected_matches: true,
+        homes_matches: true,
+        manifest_matches: true,
+        register_env_matches: true,
+        physical_model_matches: true,
+        target_matches: true
+    };
+    require_true(|al|::validate_preservation_replay(good_roots, |al|::POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1, true, true, true, true) == |al|::ALLOC_OK);
+    require_true(|al|::validate_preservation_replay(good_roots, 99u8, true, true, true, true) == |al|::ALLOC_UNSUPPORTED_POLICY);
+    require_true(|al|::validate_preservation_replay(good_roots, |al|::POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1, false, true, true, true) == |al|::ALLOC_USAGE_MISMATCH);
+    require_true(|al|::validate_preservation_replay(good_roots, |al|::POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1, true, true, false, true) == |al|::ALLOC_NON_CANONICAL_REQUIREMENTS);
+
+    let homes: [u32; 3] = [1u32, 4u32, 9u32];
+    let dup_homes: [u32; 2] = [4u32, 4u32];
+    require_true(|al|::validate_keyed_homes_roster(@homes[..], 3) == |al|::ALLOC_OK);
+    require_true(|al|::validate_keyed_homes_roster(@homes[..], 2) == |al|::ALLOC_ROSTER_MISMATCH);
+    require_true(|al|::validate_keyed_homes_roster(@dup_homes[..], 2) == |al|::ALLOC_ROSTER_MISMATCH);
+    let hl: |al|::HomeLookupResult = |al|::lookup_keyed_home(@homes[..], 4u32);
+    require_true(hl.found && hl.index == 1);
+
+    let s1: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
+        caller_machine: 1u32,
+        site_kind: |ss|::SITE_KIND_INVOKE_NO_NORMAL,
+        edge_id: 100,
+        action_ordinal: 0u32
+    };
+    let s2: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
+        caller_machine: 1u32,
+        site_kind: |ss|::SITE_KIND_CLEANUP,
+        edge_id: 100,
+        action_ordinal: 0u32
+    };
+    let s_missing: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
+        caller_machine: 2u32,
+        site_kind: |ss|::SITE_KIND_INVOKE_NO_NORMAL,
+        edge_id: 100,
+        action_ordinal: 0u32
+    };
+    let sites_ok: [|ss|::SourceSiteKey; 2] = [s1, s2];
+    let sites_dup: [|ss|::SourceSiteKey; 2] = [s1, s1];
+
+    let sl1: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_ok[..], s2);
+    require_true(sl1.status == |ss|::SITE_OK && sl1.index == 1);
+    let sl2: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_ok[..], s_missing);
+    require_true(sl2.status == |ss|::SITE_ABSENT);
+    let sl3: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_dup[..], s1);
+    require_true(sl3.status == |ss|::SITE_AMBIGUOUS);
+}

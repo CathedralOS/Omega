@@ -107,7 +107,9 @@ impl NativeStageReplay {
             Box<RetainedPhysicalInputs>,
         )>,
     ) -> Result<Self, diagnostics::Diagnostic> {
-        private.sort_unstable_by_key(|(key, _)| key.to_bytes());
+        if !private.is_sorted_by_key(|(key, _)| key.to_bytes()) {
+            private.sort_unstable_by_key(|(key, _)| key.to_bytes());
+        }
         if private.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(diagnostics::Diagnostic::error(
                 "duplicate private body in native stage replay",
@@ -129,7 +131,9 @@ impl NativeStageReplay {
         mut self,
         mut components: Vec<([u8; 32], Box<RetainedPhysicalInputs>)>,
     ) -> Result<Self, diagnostics::Diagnostic> {
-        components.sort_unstable_by_key(|(slot, _)| *slot);
+        if !components.is_sorted_by_key(|(slot, _)| *slot) {
+            components.sort_unstable_by_key(|(slot, _)| *slot);
+        }
         for (index, (slot, original)) in components.iter().enumerate() {
             if components[..index]
                 .iter()

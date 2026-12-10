@@ -1,0 +1,112 @@
+// Unique abstract source-site binary-search index for backing-geometry verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/backing_geometry.rs` (`SourceSites`) 1:1.
+
+public const SITE_OK: u8 = 0;
+public const SITE_ABSENT: u8 = 1;
+public const SITE_AMBIGUOUS: u8 = 2;
+
+public const SITE_KIND_INVOKE_NO_NORMAL: u8 = 0;
+public const SITE_KIND_EXTERNAL_COMPLETION: u8 = 1;
+public const SITE_KIND_CLEANUP: u8 = 2;
+
+public data SourceSiteKey [copy] {
+    caller_machine: u32;
+    site_kind: u8;
+    edge_id: u64;
+    action_ordinal: u32;
+}
+
+public data SiteLookupResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+public machine cmp_source_site_key(
+    a: SourceSiteKey,
+    b: SourceSiteKey
+) -> i8
+    terminates?
+{
+    match a.caller_machine < b.caller_machine {
+        true -> -1i8,
+        _ ->
+            match a.caller_machine > b.caller_machine {
+                true -> 1i8,
+                _ ->
+                    match a.site_kind < b.site_kind {
+                        true -> -1i8,
+                        _ ->
+                            match a.site_kind > b.site_kind {
+                                true -> 1i8,
+                                _ ->
+                                    match a.edge_id < b.edge_id {
+                                        true -> -1i8,
+                                        _ ->
+                                            match a.edge_id > b.edge_id {
+                                                true -> 1i8,
+                                                _ ->
+                                                    match a.action_ordinal < b.action_ordinal {
+                                                        true -> -1i8,
+                                                        _ ->
+                                                            match a.action_ordinal > b.action_ordinal {
+                                                                true -> 1i8,
+                                                                _ -> 0i8
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Single lower-bound binary search + O(1) neighbor check for uniqueness.
+public machine lookup_unique_source_site(
+    sorted_sites: @[SourceSiteKey],
+    target: SourceSiteKey
+) -> SiteLookupResult
+    terminates?
+{
+    let start: u64 = lower_bound(sorted_sites, target, 0, sorted_sites.length);
+    match start < sorted_sites.length {
+        true ->
+            match cmp_source_site_key(sorted_sites[start], target) == 0i8 {
+                true -> {
+                    let next: u64 = start + 1;
+                    let duplicate: bool = match next < sorted_sites.length {
+                        true -> cmp_source_site_key(sorted_sites[next], target) == 0i8,
+                        _ -> false
+                    };
+                    match duplicate {
+                        true -> SiteLookupResult { status: SITE_AMBIGUOUS, index: start },
+                        _ -> SiteLookupResult { status: SITE_OK, index: start }
+                    }
+                },
+                _ -> SiteLookupResult { status: SITE_ABSENT, index: 0 }
+            },
+        _ -> SiteLookupResult { status: SITE_ABSENT, index: 0 }
+    }
+
+    machine lower_bound(
+        ss: @[SourceSiteKey],
+        key: SourceSiteKey,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= ss.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match cmp_source_site_key(ss[mid], key) < 0i8 {
+                    true -> lower_bound(ss, key, mid + 1, hi),
+                    _ -> lower_bound(ss, key, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
