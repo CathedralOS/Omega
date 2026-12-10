@@ -1,0 +1,146 @@
+use original_homes.omg as oh;
+
+public trait InterpreterOriginalHomesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_posix_guest_descriptor_table()
+    satisfies InterpreterOriginalHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable slots: [|oh|::GuestDescriptorSlot; 8];
+    mutable len: u64 = 0u64;
+
+    // Standard streams 0..=2 are refused; AT_FDCWD (-2) passes through only when allowed.
+    let s0: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 0i32, true);
+    assert_true(s0.status == |oh|::FD_TRANS_STD_REFUSED);
+    let s2: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 2i32, false);
+    assert_true(s2.status == |oh|::FD_TRANS_STD_REFUSED);
+    let cwd_ok: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, -2i32, true);
+    assert_true(cwd_ok.status == |oh|::FD_TRANS_OK && cwd_ok.native_fd == -2i32);
+    let cwd_no: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, -2i32, false);
+    assert_true(cwd_no.status == |oh|::FD_TRANS_OUTSIDE && cwd_no.native_fd == -1i32);
+
+    // Acquire guest fds 3 and 4.
+    let a1: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 91i32);
+    assert_true(a1.ok && a1.guest_fd == 3i32);
+    len = a1.new_len;
+    let a2: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 92i32);
+    assert_true(a2.ok && a2.guest_fd == 4i32);
+    len = a2.new_len;
+
+    let t3: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 3i32, false);
+    assert_true(t3.status == |oh|::FD_TRANS_OK && t3.native_fd == 91i32);
+
+    // Failed close poisons guest 3 as Uncertain; next acquire skips 3 and allocates 5.
+    |oh|::close_guest_descriptor(@mutable slots[..], len, 3i32, false);
+    let tu: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 3i32, false);
+    assert_true(tu.status == |oh|::FD_TRANS_UNCERTAIN);
+
+    let a3: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 93i32);
+    assert_true(a3.ok && a3.guest_fd == 5i32);
+    len = a3.new_len;
+
+    // Successful close frees guest 4; next acquire reuses lowest empty slot (4).
+    |oh|::close_guest_descriptor(@mutable slots[..], len, 4i32, true);
+    let to: |oh|::DescriptorTranslateResult = |oh|::translate_guest_descriptor(@slots[..], len, 4i32, false);
+    assert_true(to.status == |oh|::FD_TRANS_OUTSIDE);
+
+    let a4: |oh|::DescriptorAcquireResult = |oh|::acquire_guest_descriptor(@mutable slots[..], len, 94i32);
+    assert_true(a4.ok && a4.guest_fd == 4i32 && a4.new_len == 3u64);
+}
+
+machine test_original_homes_and_path_slots()
+    satisfies InterpreterOriginalHomesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable homes: [|oh|::OriginalHomeEntry; 8];
+    mutable home_count: u64 = 0u64;
+
+    // Insert roots out of order and verify sorted lookup by (namespace, allocation).
+    let h1: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 2u64, 10u64, 101u64, 32u64, 8u64);
+    assert_true(h1.status == |oh|::HOME_OK);
+    home_count = h1.new_count;
+
+    let h2: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 20u64, 102u64, 16u64, 4u64);
+    assert_true(h2.status == |oh|::HOME_OK);
+    home_count = h2.new_count;
+
+    let h3: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 5u64, 103u64, 64u64, 16u64);
+    assert_true(h3.status == |oh|::HOME_OK);
+    home_count = h3.new_count;
+    assert_true(home_count == 3u64);
+
+    // Re-ensuring with matching geometry succeeds without adding a duplicate.
+    let h_same: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 20u64, 999u64, 16u64, 4u64);
+    assert_true(h_same.status == |oh|::HOME_OK && h_same.new_count == 3u64);
+
+    // Geometry mismatch is refused.
+    let h_bad: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 20u64, 999u64, 24u64, 4u64);
+    assert_true(h_bad.status == |oh|::HOME_ERR_MISMATCH);
+
+    let l0: |oh|::IndexLookup = |oh|::lookup_original_home(@homes[..], home_count, 1u64, 5u64);
+    assert_true(l0.found && l0.index == 0u64 && homes[0u64].home_id == 103u64);
+    let l1: |oh|::IndexLookup = |oh|::lookup_original_home(@homes[..], home_count, 1u64, 20u64);
+    assert_true(l1.found && l1.index == 1u64 && homes[1u64].home_id == 102u64);
+    let l2: |oh|::IndexLookup = |oh|::lookup_original_home(@homes[..], home_count, 2u64, 10u64);
+    assert_true(l2.found && l2.index == 2u64 && homes[2u64].home_id == 101u64);
+
+    // Sorted path-slot table with zero-clone slice lookup.
+    mutable refs: [|oh|::PathSlotEntry; 8];
+    mutable pool: [u64; 32];
+    mutable ref_count: u64 = 0u64;
+    mutable pool_used: u64 = 0u64;
+
+    let path_b: [u64; 2] = [2u64, 1u64];
+    let path_a: [u64; 2] = [1u64, 4u64];
+    let path_a_short: [u64; 1] = [1u64];
+
+    let r1: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_b[..], 16u64);
+    assert_true(r1.status == |oh|::HOME_OK);
+    ref_count = r1.new_count;
+    pool_used = r1.new_pool_used;
+
+    let r2: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 8u64);
+    assert_true(r2.status == |oh|::HOME_OK);
+    ref_count = r2.new_count;
+    pool_used = r2.new_pool_used;
+
+    let r3: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a_short[..], 0u64);
+    assert_true(r3.status == |oh|::HOME_OK);
+    ref_count = r3.new_count;
+    pool_used = r3.new_pool_used;
+    assert_true(ref_count == 3u64);
+
+    // Same path + same offset succeeds with zero pool growth; mismatched offset fails.
+    let r_same: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 8u64);
+    assert_true(r_same.status == |oh|::HOME_OK && r_same.new_pool_used == pool_used);
+    let r_bad: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 24u64);
+    assert_true(r_bad.status == |oh|::HOME_ERR_MISMATCH);
+
+    let p0: |oh|::IndexLookup = |oh|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a_short[..]);
+    assert_true(p0.found && p0.index == 0u64 && refs[0u64].byte_offset == 0u64);
+    let p1: |oh|::IndexLookup = |oh|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a[..]);
+    assert_true(p1.found && p1.index == 1u64 && refs[1u64].byte_offset == 8u64);
+    let p2: |oh|::IndexLookup = |oh|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_b[..]);
+    assert_true(p2.found && p2.index == 2u64 && refs[2u64].byte_offset == 16u64);
+}
