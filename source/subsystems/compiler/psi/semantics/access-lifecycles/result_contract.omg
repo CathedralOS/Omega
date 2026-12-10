@@ -1,0 +1,279 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/result_contract.rs`.
+
+public const RC_SHAPE_SUM: u8 = 0u8;
+public const RC_SHAPE_REF: u8 = 1u8;
+public const RC_SHAPE_RECORD: u8 = 2u8;
+public const RC_SHAPE_OTHER: u8 = 3u8;
+
+public const RC_ACCESS_OWNED: u8 = 0u8;
+public const RC_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const RC_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const RC_OP_VIEW: u8 = 0u8;
+public const RC_OP_INITIALIZE: u8 = 1u8;
+public const RC_OP_MOVE_OUT: u8 = 2u8;
+public const RC_OP_RELOCATE: u8 = 3u8;
+
+public data RcTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    owns_linear_claim: bool;
+    referent: u32;
+    ref_access: u8;
+    items_start: u64;
+    items_len: u64;
+}
+
+public data RcCaseRow [copy] {
+    case_id: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data RcFieldRow [copy] {
+    field_id: u32;
+    is_erased: bool;
+    is_structural: bool;
+    structural_type: u32;
+    is_u64_scalar: bool;
+}
+
+public data ViewRefSlotResult [copy] {
+    found: bool;
+    case_id: u32;
+    field_id: u32;
+    referent: u32;
+}
+
+machine bsearch_rc_type(
+    types: @[RcTypeRow],
+    lo: u64,
+    hi: u64,
+    type_id: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= types.length
+    terminates?
+{
+    transition lo == hi {
+        true -> types.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> types.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u32 = types[mid].type_id;
+                    transition mid_id == type_id {
+                        true -> mid,
+                        false -> {
+                            transition mid_id < type_id {
+                                true -> bsearch_rc_type(types, mid + 1u64, hi, type_id),
+                                false -> bsearch_rc_type(types, lo, mid, type_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `access_view_reference_slot`.
+public machine access_view_reference_slot(
+    types: @[RcTypeRow],
+    cases: @[RcCaseRow],
+    fields: @[RcFieldRow],
+    result_type: u32
+) -> ViewRefSlotResult
+    terminates?
+{
+    let none: ViewRefSlotResult = ViewRefSlotResult { found: false, case_id: 0u32, field_id: 0u32, referent: 0u32 };
+    let tpos: u64 = bsearch_rc_type(types, 0u64, types.length, result_type);
+    transition tpos < types.length {
+        false -> none,
+        true -> {
+            let row: RcTypeRow = types[tpos];
+            transition row.shape == RC_SHAPE_SUM && row.items_len == 2u64 {
+                false -> none,
+                true -> {
+                    transition row.items_start < cases.length {
+                        false -> none,
+                        true -> {
+                            let ready: RcCaseRow = cases[row.items_start];
+                            transition ready.fields_len == 1u64 {
+                                false -> none,
+                                true -> {
+                                    transition ready.fields_start < fields.length {
+                                        false -> none,
+                                        true -> {
+                                            let f: RcFieldRow = fields[ready.fields_start];
+                                            transition f.is_structural {
+                                                false -> none,
+                                                true -> {
+                                                    let rpos: u64 = bsearch_rc_type(types, 0u64, types.length, f.structural_type);
+                                                    transition rpos < types.length {
+                                                        false -> none,
+                                                        true -> {
+                                                            let rrow: RcTypeRow = types[rpos];
+                                                            let is_read_ref: bool = rrow.shape == RC_SHAPE_REF && (rrow.ref_access == RC_ACCESS_SHARED_BORROW
+                                                                || rrow.ref_access == RC_ACCESS_MUTABLE_BORROW);
+                                                            transition is_read_ref {
+                                                                false -> none,
+                                                                true ->
+                                                                    ViewRefSlotResult {
+                                                                        found: true,
+                                                                        case_id: ready.case_id,
+                                                                        field_id: f.field_id,
+                                                                        referent: rrow.referent
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u64_pair_case_ok(
+    c: RcCaseRow,
+    fields: @[RcFieldRow]
+) -> bool
+    terminates?
+{
+    transition c.fields_len == 2u64 {
+        false -> false,
+        true -> {
+            transition c.fields_start < fields.length {
+                false -> false,
+                true -> {
+                    let idx1: u64 = c.fields_start + 1u64;
+                    transition idx1 < fields.length {
+                        false -> false,
+                        true -> {
+                            let f0: RcFieldRow = fields[c.fields_start];
+                            let f1: RcFieldRow = fields[idx1];
+                            !f0.is_erased && f0.is_u64_scalar && !f1.is_erased && f1.is_u64_scalar
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `failure_cases`: 3-case sum [range(u64, u64), alignment(u64, u64), incompatible()].
+public machine validate_failure_cases(
+    types: @[RcTypeRow],
+    cases: @[RcCaseRow],
+    fields: @[RcFieldRow],
+    reason_type: u32
+) -> bool
+    terminates?
+{
+    let tpos: u64 = bsearch_rc_type(types, 0u64, types.length, reason_type);
+    transition tpos < types.length {
+        false -> false,
+        true -> {
+            let row: RcTypeRow = types[tpos];
+            transition !row.owns_linear_claim && row.shape == RC_SHAPE_SUM && row.items_len == 3u64 {
+                false -> false,
+                true -> {
+                    transition row.items_start < cases.length {
+                        false -> false,
+                        true -> {
+                            let idx1: u64 = row.items_start + 1u64;
+                            transition idx1 < cases.length {
+                                false -> false,
+                                true -> {
+                                    let idx2: u64 = idx1 + 1u64;
+                                    transition idx2 < cases.length {
+                                        false -> false,
+                                        true -> {
+                                            let c_range: RcCaseRow = cases[row.items_start];
+                                            let c_align: RcCaseRow = cases[idx1];
+                                            let c_incompat: RcCaseRow = cases[idx2];
+                                            u64_pair_case_ok(c_range, fields) && u64_pair_case_ok(c_align, fields) && c_incompat.fields_len == 0u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `storage_qualifications`: exact 2 qualifications containing granted and content, 0 descendants.
+public machine validate_storage_qualifications(
+    quals: @[u32],
+    descendants_len: u64,
+    granted: u32,
+    content: u32
+) -> bool
+    terminates?
+{
+    transition quals.length == 2u64 && descendants_len == 0u64 {
+        false -> false,
+        true -> {
+            let q0: u32 = quals[0u64];
+            let q1: u32 = quals[1u64];
+            let has_granted: bool = q0 == granted || q1 == granted;
+            let has_content: bool = q0 == content || q1 == content;
+            has_granted && has_content
+        }
+    }
+}
+
+// Mirrors structural case/field/ownership shape checks of `access_result_contract`.
+public machine validate_result_contract_shape(
+    op: u8,
+    multiplicity_is_affine: bool,
+    root_quals_empty: bool,
+    case_count: u64,
+    ready_field_count: u64,
+    rejected_field_count: u64,
+    ready_ref_access: u8,
+    storage_access: u8,
+    returned_empty_non_linear: bool,
+    projected_quals_empty: bool,
+    failures_ok: bool,
+    is_run_owner: bool
+) -> bool
+    terminates?
+{
+    transition !multiplicity_is_affine || !root_quals_empty {
+        true -> false,
+        false -> {
+            transition op {
+                0u8 -> {
+                    case_count == 2u64 && ready_field_count == 1u64 && rejected_field_count == 2u64 && (ready_ref_access == RC_ACCESS_SHARED_BORROW
+                        || ready_ref_access == RC_ACCESS_MUTABLE_BORROW) && ready_ref_access == storage_access && returned_empty_non_linear && projected_quals_empty
+                        && failures_ok
+                },
+                1u8 -> {
+                    case_count == 2u64 && ready_field_count == 1u64 && rejected_field_count == 2u64 && failures_ok
+                },
+                2u8 -> {
+                    case_count == 1u64 && ready_field_count == 2u64
+                },
+                3u8 -> {
+                    is_run_owner && case_count == 2u64 && ready_field_count == 1u64 && rejected_field_count == 2u64 && failures_ok
+                },
+                _ -> false
+            }
+        }
+    }
+}

@@ -1,3 +1,4 @@
+use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_psi::{
     BoundaryDeclarationRole, BoundaryMachineResult, StructuralAccess, StructuralTypeShape,
     TerminalAccessLifecycleExecution, TerminalAccessLifecycleOperation, TerminalModule,
@@ -9,7 +10,6 @@ pub use result_contract::{
 };
 use terminal_psi::StructuralFieldType;
 use terminal_psi::StructuralMultiplicity;
-use terminal_psi::find_structural_type;
 
 pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'static str> {
     for boundary in &module.interfaces.boundary_machines {
@@ -29,6 +29,10 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
             return Err("compiler placement primitive lost its mandatory lifecycle obligation");
         }
     }
+    if module.access.access_lifecycle_plans.is_empty() {
+        return Ok(());
+    }
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     let mut previous = None;
     for (position, plan) in module.access.access_lifecycle_plans.iter().enumerate() {
         let key = (
@@ -56,7 +60,8 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
         if boundary.role != BoundaryDeclarationRole::Callable {
             return Err("access lifecycle names non-callable contract evidence");
         }
-        let schema = find_structural_type(&module.types.structural_types, plan.schema)
+        let schema = type_index
+            .find(plan.schema)
             .ok_or("access lifecycle schema is absent")?;
         if !matches!(schema.shape, StructuralTypeShape::Record { .. }) {
             return Err("access lifecycle schema is not a record");
@@ -135,11 +140,9 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                                 );
                             }
                         }
-                        if find_structural_type(&module.types.structural_types, *profile_type)
-                            .is_none_or(|declaration| {
-                                !matches!(declaration.shape, StructuralTypeShape::Record { .. })
-                            })
-                        {
+                        if type_index.find(*profile_type).is_none_or(|declaration| {
+                            !matches!(declaration.shape, StructuralTypeShape::Record { .. })
+                        }) {
                             return Err(
                                 "placement primitive profile is not a retained record type",
                             );
@@ -233,12 +236,12 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                 }
             }
         }
-        validate_storage(module, plan)?;
+        validate_storage_with(module, plan, boundary, &type_index)?;
         if plan.operation == TerminalAccessLifecycleOperation::View {
-            validate_access_view_content(module, plan)?;
+            validate_access_view_content_with(&type_index, plan)?;
         }
-        access_result_contract(module, plan)?;
-        validate_image_fields(module, plan)?;
+        result_contract::access_result_contract_with(module, plan, boundary, &type_index)?;
+        validate_image_fields_with(module, plan, &type_index)?;
         for view in module.access.access_view_plans.iter().filter(|view| {
             view.policy_identity == plan.policy_identity
                 && view.schema_identity == plan.schema_identity
@@ -296,6 +299,14 @@ pub fn validate_access_view_content(
     module: &TerminalModule,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
 ) -> Result<(), &'static str> {
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    validate_access_view_content_with(&type_index, plan)
+}
+
+fn validate_access_view_content_with(
+    type_index: &StructuralTypeIndex<'_>,
+    plan: &terminal_psi::TerminalAccessLifecyclePlan,
+) -> Result<(), &'static str> {
     fn scalar(value: semantic_vocabulary::ScalarType) -> Result<(), &'static str> {
         match value {
             // Every bit pattern of an integer or inert `address` is a valid
@@ -305,15 +316,15 @@ pub fn validate_access_view_content(
         }
     }
     fn visit(
-        module: &TerminalModule,
+        type_index: &StructuralTypeIndex<'_>,
         identity: semantic_vocabulary::StructuralTypeId,
         active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
     ) -> Result<(), &'static str> {
         if active.contains(&identity) {
             return Err("nonresident access View cannot decode cyclic inline content");
         }
-        let declaration = module
-            .structural_type(identity)
+        let declaration = type_index
+            .find(identity)
             .ok_or("nonresident access View lost its exact content declaration")?;
         if declaration.multiplicity == StructuralMultiplicity::Linear
             || declaration.owns_linear_claim
@@ -322,16 +333,19 @@ pub fn validate_access_view_content(
         {
             return Err("nonresident access View requires content validity or custody evidence");
         }
+        if let StructuralTypeShape::PrimitiveScalar(value) = declaration.shape {
+            return scalar(value);
+        }
         active.push(identity);
         match &declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(value) => scalar(*value)?,
-            StructuralTypeShape::FixedArray { element, .. } => visit(module, *element, active)?,
+            StructuralTypeShape::PrimitiveScalar(_) => unreachable!(),
+            StructuralTypeShape::FixedArray { element, .. } => visit(type_index, *element, active)?,
             StructuralTypeShape::Record { fields, .. } => {
                 for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
                     match field.field_type {
                         StructuralFieldType::Scalar(value) => scalar(value)?,
                         StructuralFieldType::IeeeFloat(_) => {}
-                        StructuralFieldType::Structural(child) => visit(module, child, active)?,
+                        StructuralFieldType::Structural(child) => visit(type_index, child, active)?,
                         _ => {
                             return Err(
                                 "nonresident access View requires total field decoding evidence",
@@ -349,7 +363,7 @@ pub fn validate_access_view_content(
         active.pop();
         Ok(())
     }
-    visit(module, plan.schema, &mut Vec::new())
+    visit(type_index, plan.schema, &mut Vec::new())
 }
 
 struct LifecycleTargetStorage<'module> {
@@ -400,12 +414,13 @@ impl crate::RecordStorageResolver for LifecycleTargetStorage<'_> {
     }
 }
 
-fn validate_image_fields(
+fn validate_image_fields_with(
     module: &TerminalModule,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
+    type_index: &StructuralTypeIndex<'_>,
 ) -> Result<(), &'static str> {
-    let Some(StructuralTypeShape::Record { fields, .. }) = module
-        .structural_type(plan.schema)
+    let Some(StructuralTypeShape::Record { fields, .. }) = type_index
+        .find(plan.schema)
         .map(|declaration| &declaration.shape)
     else {
         return Err("placement image schema is absent");
@@ -430,15 +445,14 @@ fn validate_image_fields(
                 .ok_or("placement image descriptor footprint overflows")
         })
         .transpose()?;
-    let mut geometry =
-        crate::ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
-            Err(crate::StorageGeometryError::UnresolvedExtent(application))
-        })
-        .with_target_carriers(carriers)
-        .with_record_storage(LifecycleTargetStorage {
-            module,
-            target: plan.target.as_ref(),
-        });
+    let mut geometry = crate::ReferenceStorageGeometry::new(type_index, |application| {
+        Err(crate::StorageGeometryError::UnresolvedExtent(application))
+    })
+    .with_target_carriers(carriers)
+    .with_record_storage(LifecycleTargetStorage {
+        module,
+        target: plan.target.as_ref(),
+    });
     for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
         let size = if let Some(scalar) = field.field_type.scalar_type() {
             crate::reference_storage_byte_width(scalar)
@@ -491,9 +505,11 @@ fn validate_image_fields(
     Ok(())
 }
 
-fn validate_storage(
+fn validate_storage_with(
     module: &TerminalModule,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+    type_index: &StructuralTypeIndex<'_>,
 ) -> Result<(), &'static str> {
     let storage = &plan.storage;
     crate::references::resident_references::validate_resident_owner_geometry(
@@ -502,8 +518,8 @@ fn validate_storage(
         storage.base,
         storage.length,
     )?;
-    let backing_path = match storage.owner {
-        terminal_psi::TerminalAccessOwner::Extent => Vec::new(),
+    let backing_segment = match storage.owner {
+        terminal_psi::TerminalAccessOwner::Extent => None,
         terminal_psi::TerminalAccessOwner::Run {
             carrier,
             storage: backing,
@@ -516,8 +532,8 @@ fn validate_storage(
             {
                 return Err("typed run owner disagrees with its lifecycle operation");
             }
-            let owner = module
-                .structural_type(carrier)
+            let owner = type_index
+                .find(carrier)
                 .ok_or("typed run owner is absent")?;
             let StructuralTypeShape::Record { fields, .. } = &owner.shape else {
                 return Err("typed run owner must be a linear record");
@@ -557,10 +573,11 @@ fn validate_storage(
             {
                 return Err("typed run singleton qualification belongs to another carrier");
             }
-            vec![terminal_psi::StructuralPathSegment::Field(backing.identity)]
+            Some(terminal_psi::StructuralPathSegment::Field(backing.identity))
         }
     };
-    let mut domains = vec![(storage.granted, storage.carrier)];
+    let mut domains = [(storage.granted, storage.carrier); 3];
+    let mut domain_count = 1usize;
     let content = match plan.operation {
         TerminalAccessLifecycleOperation::View => {
             if storage.vacant.is_some() || storage.resident.is_some() {
@@ -570,10 +587,9 @@ fn validate_storage(
         }
         operation => {
             let (vacant, resident) = storage.owned_content()?;
-            domains.extend([
-                (vacant, storage.carrier),
-                (resident, storage.owner_carrier()),
-            ]);
+            domains[1] = (vacant, storage.carrier);
+            domains[2] = (resident, storage.owner_carrier());
+            domain_count = 3;
             Some(
                 if operation == TerminalAccessLifecycleOperation::Initialize {
                     vacant
@@ -583,6 +599,7 @@ fn validate_storage(
             )
         }
     };
+    let domains = &domains[..domain_count];
     if domains.iter().enumerate().any(|(position, (identity, _))| {
         domains[..position]
             .iter()
@@ -596,9 +613,6 @@ fn validate_storage(
     }) {
         return Err("placement extent qualification roles are absent or aliased");
     }
-    let boundary = module
-        .boundary_machine(plan.boundary)
-        .ok_or("access lifecycle boundary is absent")?;
     let parameter = boundary
         .structural_parameters
         .first()
@@ -618,10 +632,15 @@ fn validate_storage(
     } else {
         storage.carrier
     };
+    let backing_path = if extracting {
+        backing_segment.as_slice()
+    } else {
+        &[]
+    };
     let (backing_qualifications, _) = terminal_psi::StructuralPathQualification::select(
         &parameter.qualifications,
         &parameter.projected_qualifications,
-        if extracting { &backing_path } else { &[] },
+        backing_path,
     );
     if parameter.structural_type != input_carrier
         || parameter.multiplicity != input_multiplicity

@@ -1,0 +1,572 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/access_lifecycles.rs`.
+
+public const OP_VIEW: u8 = 0u8;
+public const OP_INITIALIZE: u8 = 1u8;
+public const OP_MOVE_OUT: u8 = 2u8;
+public const OP_RELOCATE: u8 = 3u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const VC_SHAPE_PRIMITIVE_INT: u8 = 0u8;
+public const VC_SHAPE_PRIMITIVE_OTHER: u8 = 1u8;
+public const VC_SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const VC_SHAPE_RECORD: u8 = 3u8;
+public const VC_SHAPE_OTHER: u8 = 4u8;
+
+public const VC_FIELD_INT: u8 = 0u8;
+public const VC_FIELD_FLOAT: u8 = 1u8;
+public const VC_FIELD_STRUCTURAL: u8 = 2u8;
+public const VC_FIELD_OTHER: u8 = 3u8;
+
+public const VC_OK: u8 = 0u8;
+public const VC_ERR_CYCLE: u8 = 1u8;
+public const VC_ERR_MISSING: u8 = 2u8;
+public const VC_ERR_CUSTODY: u8 = 3u8;
+public const VC_ERR_SCALAR: u8 = 4u8;
+public const VC_ERR_FIELD: u8 = 5u8;
+public const VC_ERR_SHAPE: u8 = 6u8;
+
+public data PlanOrderKey [copy] {
+    boundary: u32;
+    has_target: bool;
+    target_rank: u32;
+}
+
+public data ViewContentTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    is_linear: bool;
+    owns_linear_claim: bool;
+    has_quotient_carrier: bool;
+    has_scalar_restriction: bool;
+    element_type: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data ViewContentFieldRow [copy] {
+    is_erased: bool;
+    field_kind: u8;
+    nested_type: u32;
+}
+
+public data DomainDeclRow [copy] {
+    domain_id: u32;
+    carrier: u32;
+}
+
+public data TargetRealizationRow [copy] {
+    target_id: u32;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+data VcFrame [copy] {
+    idx: u64;
+    end: u64;
+    active_mask: u64;
+}
+
+machine plan_key_lt(
+    a: PlanOrderKey,
+    b: PlanOrderKey
+) -> bool
+    terminates?
+{
+    transition a.boundary < b.boundary {
+        true -> true,
+        false -> {
+            transition a.boundary > b.boundary {
+                true -> false,
+                false -> {
+                    transition !a.has_target && b.has_target {
+                        true -> true,
+                        false -> {
+                            transition a.has_target && !b.has_target {
+                                true -> false,
+                                false -> {
+                                    a.has_target && a.target_rank < b.target_rank
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_ordering_step(
+    keys: @[PlanOrderKey],
+    idx: u64
+) -> bool
+    requires idx < keys.length
+    terminates?
+{
+    transition idx + 1u64 == keys.length {
+        true -> true,
+        false -> {
+            transition plan_key_lt(keys[idx], keys[idx + 1u64]) {
+                false -> false,
+                true -> plan_ordering_step(keys, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors uniqueness & ordering check on `(plan.boundary, plan.target)` in `validate_access_lifecycle_plans`.
+public machine validate_plan_ordering(
+    keys: @[PlanOrderKey]
+) -> bool
+    terminates?
+{
+    transition keys.length <= 1u64 {
+        true -> true,
+        false -> plan_ordering_step(keys, 0u64)
+    }
+}
+
+public machine is_reading_borrow(
+    access: u8
+) -> bool
+    terminates?
+{
+    access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+}
+
+// Mirrors parameter count, access mode, and owner checks per operation in `validate_access_lifecycle_plans`.
+public machine validate_operation_signature(
+    op: u8,
+    has_profile: bool,
+    param_count: u64,
+    p0_access: u8,
+    p1_access: u8,
+    p2_access: u8,
+    p3_access: u8,
+    is_run_owner: bool,
+    p1_matches_schema: bool,
+    profile_matches: bool
+) -> bool
+    terminates?
+{
+    transition op {
+        3u8 -> {
+            is_run_owner && param_count == 4u64 && p0_access == ACCESS_OWNED && p1_access == ACCESS_OWNED && p2_access == ACCESS_SHARED_BORROW
+                && p3_access == ACCESS_SHARED_BORROW && has_profile && profile_matches
+        },
+        0u8 -> {
+            param_count == 2u64 && is_reading_borrow(p0_access) && p1_access == ACCESS_SHARED_BORROW && has_profile && profile_matches
+        },
+        1u8 -> {
+            transition has_profile {
+                true -> {
+                    param_count == 3u64 && p0_access == ACCESS_OWNED && p1_access == ACCESS_OWNED && p1_matches_schema && p2_access == ACCESS_SHARED_BORROW
+                        && profile_matches
+                },
+                false -> {
+                    param_count == 2u64 && p0_access == ACCESS_OWNED && p1_access == ACCESS_OWNED && p1_matches_schema
+                }
+            }
+        },
+        2u8 -> {
+            transition has_profile {
+                true -> {
+                    param_count == 2u64 && p0_access == ACCESS_OWNED && p1_access == ACCESS_SHARED_BORROW && profile_matches
+                },
+                false -> {
+                    param_count == 1u64 && p0_access == ACCESS_OWNED
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine bsearch_vc_type(
+    types: @[ViewContentTypeRow],
+    lo: u64,
+    hi: u64,
+    type_id: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= types.length
+    terminates?
+{
+    transition lo == hi {
+        true -> types.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> types.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u32 = types[mid].type_id;
+                    transition mid_id == type_id {
+                        true -> mid,
+                        false -> {
+                            transition mid_id < type_id {
+                                true -> bsearch_vc_type(types, mid + 1u64, hi, type_id),
+                                false -> bsearch_vc_type(types, lo, mid, type_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bit_is_set(
+    mask: u64,
+    pos: u64
+) -> bool
+    requires pos < 64u64
+    terminates?
+{
+    ((mask >> pos) & 1u64) == 1u64
+}
+
+// Tail-recursive explicit-stack DFS mirroring `validate_access_view_content` with leaf fast-path.
+machine view_content_loop(
+    types: @[ViewContentTypeRow],
+    fields: @[ViewContentFieldRow],
+    stack: @mutable [VcFrame],
+    sp: u64,
+    has_pending: bool,
+    pending_id: u32,
+    pending_mask: u64,
+    budget: u64
+) -> u8
+    requires sp <= stack.length
+    terminates?
+{
+    transition budget == 0u64 {
+        true -> VC_ERR_CYCLE,
+        false -> {
+            transition has_pending {
+                true -> {
+                    let pos: u64 = bsearch_vc_type(types, 0u64, types.length, pending_id);
+                    transition pos < types.length {
+                        false -> VC_ERR_MISSING,
+                        true -> {
+                            transition pos >= 64u64 {
+                                true -> VC_ERR_CYCLE,
+                                false -> {
+                                    transition bit_is_set(pending_mask, pos) {
+                                        true -> VC_ERR_CYCLE,
+                                        false -> {
+                                            let row: ViewContentTypeRow = types[pos];
+                                            let invalid_custody: bool = row.is_linear || row.owns_linear_claim || row.has_quotient_carrier || row.has_scalar_restriction;
+                                            transition invalid_custody {
+                                                true -> VC_ERR_CUSTODY,
+                                                false -> {
+                                                    transition row.shape {
+                                                        0u8 -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                                        1u8 -> VC_ERR_SCALAR,
+                                                        2u8 ->
+                                                            view_content_loop(
+                                                                types,
+                                                                fields,
+                                                                stack,
+                                                                sp,
+                                                                true,
+                                                                row.element_type,
+                                                                pending_mask | (1u64 << pos),
+                                                                budget - 1u64
+                                                            ),
+                                                        3u8 -> {
+                                                            transition row.fields_start <= fields.length {
+                                                                false -> VC_ERR_MISSING,
+                                                                true -> {
+                                                                    transition row.fields_len <= fields.length - row.fields_start {
+                                                                        false -> VC_ERR_MISSING,
+                                                                        true -> {
+                                                                            transition row.fields_len == 0u64 {
+                                                                                true ->
+                                                                                    view_content_loop(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        stack,
+                                                                                        sp,
+                                                                                        false,
+                                                                                        0u32,
+                                                                                        0u64,
+                                                                                        budget - 1u64
+                                                                                    ),
+                                                                                false -> {
+                                                                                    transition sp < stack.length {
+                                                                                        false -> VC_ERR_CYCLE,
+                                                                                        true -> {
+                                                                                            stack[sp] = VcFrame {
+                                                                                                idx: row.fields_start,
+                                                                                                end: row.fields_start + row.fields_len,
+                                                                                                active_mask: pending_mask | (1u64 << pos)
+                                                                                            };
+                                                                                            view_content_loop(
+                                                                                                types,
+                                                                                                fields,
+                                                                                                stack,
+                                                                                                sp + 1u64,
+                                                                                                false,
+                                                                                                0u32,
+                                                                                                0u64,
+                                                                                                budget - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> VC_ERR_SHAPE
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition sp == 0u64 {
+                        true -> VC_OK,
+                        false -> {
+                            let top: u64 = sp - 1u64;
+                            let fr: VcFrame = stack[top];
+                            transition fr.idx < fr.end && fr.idx < fields.length {
+                                false -> view_content_loop(types, fields, stack, top, false, 0u32, 0u64, budget - 1u64),
+                                true -> {
+                                    let f: ViewContentFieldRow = fields[fr.idx];
+                                    stack[top] = VcFrame { idx: fr.idx + 1u64, end: fr.end, active_mask: fr.active_mask };
+                                    transition f.is_erased {
+                                        true -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                        false -> {
+                                            transition f.field_kind {
+                                                0u8 -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                                1u8 -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                                2u8 -> view_content_loop(types, fields, stack, sp, true, f.nested_type, fr.active_mask, budget - 1u64),
+                                                _ -> VC_ERR_FIELD
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_access_view_content(
+    types: @[ViewContentTypeRow],
+    fields: @[ViewContentFieldRow],
+    schema_id: u32
+) -> u8
+    terminates?
+{
+    let empty: VcFrame = VcFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
+    mutable stack: [VcFrame; 16] = [
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    view_content_loop(types, fields, @mutable stack[..], 0u64, true, schema_id, 0u64, 4096u64)
+}
+
+machine domain_exists_step(
+    domains: @[DomainDeclRow],
+    idx: u64,
+    domain_id: u32,
+    carrier: u32
+) -> bool
+    requires idx <= domains.length
+    terminates?
+{
+    transition idx == domains.length {
+        true -> false,
+        false -> {
+            let d: DomainDeclRow = domains[idx];
+            transition d.domain_id == domain_id && d.carrier == carrier {
+                true -> true,
+                false -> domain_exists_step(domains, idx + 1u64, domain_id, carrier)
+            }
+        }
+    }
+}
+
+machine run_owner_roles_ok(
+    op: u8,
+    is_run_owner: bool,
+    has_singleton: bool,
+    singleton: u32,
+    owner_carrier: u32,
+    domains: @[DomainDeclRow]
+) -> bool
+    terminates?
+{
+    transition is_run_owner {
+        false -> {
+            !has_singleton
+        },
+        true -> {
+            transition op == OP_VIEW {
+                true -> false,
+                false -> {
+                    transition has_singleton != (op == OP_INITIALIZE) {
+                        true -> false,
+                        false -> {
+                            transition has_singleton {
+                                false -> true,
+                                true -> domain_exists_step(domains, 0u64, singleton, owner_carrier)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors zero-alloc `validate_storage` domain role checks (granted, vacant, resident, singleton).
+public machine validate_storage_roles(
+    op: u8,
+    is_run_owner: bool,
+    has_singleton: bool,
+    singleton: u32,
+    granted: u32,
+    has_vacant: bool,
+    vacant: u32,
+    has_resident: bool,
+    resident: u32,
+    storage_carrier: u32,
+    owner_carrier: u32,
+    domains: @[DomainDeclRow]
+) -> bool
+    terminates?
+{
+    transition run_owner_roles_ok(op, is_run_owner, has_singleton, singleton, owner_carrier, domains) {
+        false -> false,
+        true -> {
+            transition op == OP_VIEW {
+                true -> {
+                    !has_vacant && !has_resident && domain_exists_step(domains, 0u64, granted, storage_carrier)
+                },
+                false -> {
+                    has_vacant && has_resident && granted != vacant && granted != resident && vacant != resident && domain_exists_step(
+                        domains,
+                        0u64,
+                        granted,
+                        storage_carrier
+                    ) && domain_exists_step(domains, 0u64, vacant, storage_carrier) && domain_exists_step(domains, 0u64, resident, owner_carrier)
+                }
+            }
+        }
+    }
+}
+
+machine find_target_realization_step(
+    rows: @[TargetRealizationRow],
+    idx: u64,
+    target_id: u32,
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64,
+    little_endian: bool
+) -> u64
+    requires idx <= rows.length
+    terminates?
+{
+    transition idx == rows.length {
+        true -> rows.length,
+        false -> {
+            let r: TargetRealizationRow = rows[idx];
+            let matched: bool = r.target_id == target_id && r.pointer_size == pointer_size && r.pointer_alignment == pointer_alignment && r.case_tag_size == case_tag_size
+                && r.case_tag_alignment == case_tag_alignment && r.little_endian == little_endian;
+            transition matched {
+                true -> idx,
+                false ->
+                    find_target_realization_step(rows, idx + 1u64, target_id, pointer_size, pointer_alignment, case_tag_size, case_tag_alignment, little_endian)
+            }
+        }
+    }
+}
+
+machine all_realizations_agree_step(
+    rows: @[TargetRealizationRow],
+    idx: u64,
+    byte_size: u64,
+    byte_alignment: u64
+) -> bool
+    requires idx <= rows.length
+    terminates?
+{
+    transition idx == rows.length {
+        true -> true,
+        false -> {
+            let r: TargetRealizationRow = rows[idx];
+            transition r.byte_size == byte_size && r.byte_alignment == byte_alignment {
+                false -> false,
+                true -> all_realizations_agree_step(rows, idx + 1u64, byte_size, byte_alignment)
+            }
+        }
+    }
+}
+
+// Mirrors `LifecycleTargetStorage::realization`: returns matched index or `rows.length` if unresolved.
+public machine resolve_target_realization(
+    rows: @[TargetRealizationRow],
+    has_target: bool,
+    target_id: u32,
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64,
+    little_endian: bool
+) -> u64
+    terminates?
+{
+    transition has_target {
+        true -> find_target_realization_step(rows, 0u64, target_id, pointer_size, pointer_alignment, case_tag_size, case_tag_alignment, little_endian),
+        false -> {
+            transition rows.length == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let first: TargetRealizationRow = rows[0u64];
+                    transition all_realizations_agree_step(rows, 1u64, first.byte_size, first.byte_alignment) {
+                        true -> 0u64,
+                        false -> rows.length
+                    }
+                }
+            }
+        }
+    }
+}
