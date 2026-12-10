@@ -1,0 +1,8 @@
+use if_convert_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "if_convert" };
+    _ = builder.tests.group::<|test|::IfConvertTests::run>();
+}

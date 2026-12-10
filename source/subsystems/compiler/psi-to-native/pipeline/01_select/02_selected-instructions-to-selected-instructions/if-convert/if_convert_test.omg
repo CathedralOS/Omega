@@ -1,0 +1,122 @@
+use if_convert.omg as ic;
+
+public trait IfConvertTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_arm_safety_chains_and_mdefs()
+    satisfies IfConvertTests::run
+    crashes? Trap
+    terminates?
+{
+    // Condition inversion round-trip & local-frame load matching.
+    require_true(|ic|::invert_select_condition(|ic|::COND_LT) == |ic|::COND_GE);
+    require_true(|ic|::invert_select_condition(|ic|::COND_GE) == |ic|::COND_LT);
+    require_true(|ic|::invert_select_condition(|ic|::COND_LO) == |ic|::COND_HS);
+    require_true(|ic|::local_frame_load_matches(5u32, 0u32, 8u8, 5u32, 0u32, 8u8, false));
+    require_true(|ic|::local_frame_load_matches(5u32, 0u32, 1u8, 5u32, 0u32, 1u8, true));
+    require_true(!|ic|::local_frame_load_matches(5u32, 0u32, 1u8, 5u32, 0u32, 1u8, false));
+
+    // Arm instruction safety: pure copy + pure alu safe; flag clobber rejected when flags live.
+    let safe_arm: [|ic|::ArmInst; 2] = [
+        |ic|::ArmInst {
+            is_pure_gpr64: true,
+            is_copy: true,
+            has_mem_access: false,
+            has_obligation: false,
+            uses_flags: false,
+            clobbers_flags: false,
+            defines_flags: false
+        },
+        |ic|::ArmInst {
+            is_pure_gpr64: true,
+            is_copy: false,
+            has_mem_access: false,
+            has_obligation: false,
+            uses_flags: false,
+            clobbers_flags: false,
+            defines_flags: false
+        }
+    ];
+    require_true(|ic|::arm_instructions_are_safe(@safe_arm[..], 2u64, false, |ic|::MAX_PER_ARM_INSTS, |ic|::MAX_PER_ARM_NON_COPY));
+
+    let clobber_arm: [|ic|::ArmInst; 1] = [|ic|::ArmInst { is_pure_gpr64: true, is_copy: false, has_mem_access: false, has_obligation: false, uses_flags: false, clobbers_flags: true, defines_flags: false }];
+    require_true(!|ic|::arm_instructions_are_safe(@clobber_arm[..], 1u64, false, |ic|::MAX_PER_ARM_INSTS, |ic|::MAX_PER_ARM_NON_COPY));
+    require_true(|ic|::arm_instructions_are_safe(@clobber_arm[..], 1u64, true, |ic|::MAX_PER_ARM_INSTS, |ic|::MAX_PER_ARM_NON_COPY));
+
+    // Arm chain following: B1 -> B2 -> B3 (join, pred_count=2) yields chain [1, 2], end=3.
+    let cfg: [|ic|::ChainBlock; 4] = [
+        |ic|::ChainBlock {
+            pred_count: 0u64,
+            is_plain_jump: false,
+            jump_target: 0u64,
+            has_params: false,
+            has_bindings: false,
+            removed: false,
+            touched: false
+        },
+        |ic|::ChainBlock {
+            pred_count: 1u64,
+            is_plain_jump: true,
+            jump_target: 2u64,
+            has_params: false,
+            has_bindings: false,
+            removed: false,
+            touched: false
+        },
+        |ic|::ChainBlock {
+            pred_count: 1u64,
+            is_plain_jump: true,
+            jump_target: 3u64,
+            has_params: false,
+            has_bindings: false,
+            removed: false,
+            touched: false
+        },
+        |ic|::ChainBlock {
+            pred_count: 2u64,
+            is_plain_jump: false,
+            jump_target: 0u64,
+            has_params: false,
+            has_bindings: false,
+            removed: false,
+            touched: false
+        }
+    ];
+    mutable chain: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let ch: |ic|::ChainResult = |ic|::follow_arm_chain(@cfg[..], 4u64, 1u64, 0u64, 0u64, @mutable chain[..]);
+    require_true(ch.end_idx == 3u64 && ch.chain_len == 2u64 && chain[0u64] == 1u64 && chain[1u64] == 2u64);
+
+    // Multi-def audit: then={2, 5}, else={2, 9} -> shared=3, asymmetric={5, 9} (2).
+    // Admitted when both 5 and 9 are live_before_branch; rejected if 9 is missing.
+    let then_m: [u32; 2] = [2u32, 5u32];
+    let else_m: [u32; 2] = [2u32, 9u32];
+    let live_ok: [u32; 3] = [1u32, 5u32, 9u32];
+    let live_bad: [u32; 2] = [1u32, 5u32];
+    let a1: |ic|::MdefAudit = |ic|::audit_diamond_mdefs(@then_m[..], 2u64, @else_m[..], 2u64, @live_ok[..], 3u64, 1u64, false);
+    let a2: |ic|::MdefAudit = |ic|::audit_diamond_mdefs(@then_m[..], 2u64, @else_m[..], 2u64, @live_bad[..], 2u64, 1u64, false);
+    require_true(a1.admitted && a1.shared_count == 3u64 && a1.asymmetric_count == 2u64);
+    require_true(!a2.admitted && a2.shared_count == 3u64 && a2.asymmetric_count == 2u64);
+}

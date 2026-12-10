@@ -35,9 +35,272 @@
 */
 
 use super::*;
+use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
 };
+
+trait U32Id: Copy {
+    fn raw(self) -> u32;
+}
+
+impl U32Id for VirtualRegisterId {
+    #[inline]
+    fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl U32Id for SelectedInstructionId {
+    #[inline]
+    fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl U32Id for SelectedBlockId {
+    #[inline]
+    fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+/// Generation-stamped O(1) map keyed by a `u32`-backed dense ID.
+struct DenseIdMap<K, V> {
+    inner: StampMap<V>,
+    _marker: std::marker::PhantomData<K>,
+}
+
+impl<K: U32Id, V> DenseIdMap<K, V> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inner: StampMap::new(),
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    #[inline]
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            inner: StampMap::with_capacity(cap),
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        self.inner.insert(key.raw(), value)
+    }
+
+    #[inline]
+    fn get(&self, key: &K) -> Option<&V> {
+        self.inner.get(key.raw())
+    }
+
+    #[inline]
+    fn contains_key(&self, key: &K) -> bool {
+        self.inner.contains_key(key.raw())
+    }
+
+    #[inline]
+    fn get_or_insert_with(&mut self, key: K, default: impl FnOnce() -> V) -> &mut V {
+        self.inner.get_or_insert_with(key.raw(), default)
+    }
+}
+
+impl<K: U32Id, V> FromIterator<(K, V)> for DenseIdMap<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let iter = iter.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut map = Self::with_capacity(lower);
+        for (k, v) in iter {
+            map.insert(k, v);
+        }
+        map
+    }
+}
+
+/// Generation-stamped O(1) set keyed by a `u32`-backed dense ID.
+struct DenseIdSet<K> {
+    inner: StampSet,
+    _marker: std::marker::PhantomData<K>,
+}
+
+impl<K: U32Id> DenseIdSet<K> {
+    #[inline]
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            inner: StampSet::with_capacity(cap),
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.inner.clear();
+    }
+
+    #[inline]
+    fn insert(&mut self, key: K) -> bool {
+        self.inner.insert(key.raw())
+    }
+
+    #[inline]
+    fn contains(&self, key: &K) -> bool {
+        self.inner.contains(key.raw())
+    }
+}
+
+impl<K: U32Id> FromIterator<K> for DenseIdSet<K> {
+    fn from_iter<I: IntoIterator<Item = K>>(iter: I) -> Self {
+        let iter = iter.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut set = Self::with_capacity(lower);
+        for k in iter {
+            set.insert(k);
+        }
+        set
+    }
+}
+
+/// Generation-stamped map that also tracks inserted values for `is_empty()` and `.values()`.
+struct TrackedVregMap<V> {
+    inner: StampMap<V>,
+    entries: Vec<(VirtualRegisterId, V)>,
+}
+
+impl<V: Copy> TrackedVregMap<V> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inner: StampMap::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn insert(&mut self, key: VirtualRegisterId, value: V) {
+        if self.inner.insert(key.0, value).is_some() {
+            if let Some(slot) = self.entries.iter_mut().find(|(k, _)| *k == key) {
+                slot.1 = value;
+            }
+        } else {
+            self.entries.push((key, value));
+        }
+    }
+
+    #[inline]
+    fn get(&self, key: &VirtualRegisterId) -> Option<&V> {
+        self.inner.get(key.0)
+    }
+
+    #[inline]
+    fn contains_key(&self, key: &VirtualRegisterId) -> bool {
+        self.inner.contains_key(key.0)
+    }
+
+    #[inline]
+    fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.iter().map(|(_, v)| v)
+    }
+}
+
+/// Compact sorted deduplicated set of `VirtualRegisterId`s (deterministic order, zero tree nodes).
+struct SmallVregSet {
+    items: Vec<VirtualRegisterId>,
+}
+
+impl SmallVregSet {
+    #[inline]
+    fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    #[inline]
+    fn insert(&mut self, v: VirtualRegisterId) {
+        if self.items.last().is_none_or(|last| *last < v) {
+            self.items.push(v);
+            return;
+        }
+        if let Err(pos) = self.items.binary_search(&v) {
+            self.items.insert(pos, v);
+        }
+    }
+
+    #[inline]
+    fn contains(&self, v: &VirtualRegisterId) -> bool {
+        self.items.binary_search(v).is_ok()
+    }
+
+    #[inline]
+    fn iter(&self) -> std::slice::Iter<'_, VirtualRegisterId> {
+        self.items.iter()
+    }
+
+    fn extend(&mut self, iter: impl IntoIterator<Item = VirtualRegisterId>) {
+        for v in iter {
+            self.insert(v);
+        }
+    }
+
+    fn symmetric_difference(&self, other: &Self) -> Vec<VirtualRegisterId> {
+        let mut out = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < self.items.len() && j < other.items.len() {
+            match self.items[i].cmp(&other.items[j]) {
+                std::cmp::Ordering::Less => {
+                    out.push(self.items[i]);
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    out.push(other.items[j]);
+                    j += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        out.extend_from_slice(&self.items[i..]);
+        out.extend_from_slice(&other.items[j..]);
+        out
+    }
+}
+
+impl IntoIterator for SmallVregSet {
+    type Item = VirtualRegisterId;
+    type IntoIter = std::vec::IntoIter<VirtualRegisterId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a SmallVregSet {
+    type Item = &'a VirtualRegisterId;
+    type IntoIter = std::slice::Iter<'a, VirtualRegisterId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.iter()
+    }
+}
 
 const MAX_PER_ARM_INSTS: usize = 6;
 const MAX_PER_ARM_NON_COPY: usize = 3;
@@ -269,8 +532,8 @@ fn is_pure_bool_chain_inst(inst: &SelectedInstruction) -> bool {
 
 fn arm_instructions_are_safe_with_limits(
     insts: &[SelectedInstruction],
-    mem_access_insts: &HashSet<SelectedInstructionId>,
-    vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    mem_access_insts: &DenseIdSet<SelectedInstructionId>,
+    vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     gpr64_class: RegisterClassId,
     clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
     max_insts: usize,
@@ -426,8 +689,8 @@ fn arm_instructions_are_safe_with_limits(
 
 fn arm_instructions_are_safe(
     insts: &[SelectedInstruction],
-    mem_access_insts: &HashSet<SelectedInstructionId>,
-    vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    mem_access_insts: &DenseIdSet<SelectedInstructionId>,
+    vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     gpr64_class: RegisterClassId,
     clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
     max_insts: usize,
@@ -448,9 +711,9 @@ fn arm_instructions_are_safe(
 
 fn collect_arm_mdefs(
     insts: &[SelectedInstruction],
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
-) -> BTreeSet<VirtualRegisterId> {
-    let mut out = BTreeSet::new();
+    multi_def_vregs: &DenseIdSet<VirtualRegisterId>,
+) -> SmallVregSet {
+    let mut out = SmallVregSet::new();
     for inst in insts {
         for op in &inst.operands {
             if op.access == RegisterOperandAccess::Def
@@ -512,9 +775,9 @@ fn rehome_origin_instruction(
 #[allow(clippy::too_many_arguments)]
 fn lower_arm_shared_defs(
     insts: Vec<SelectedInstruction>,
-    shared_mdefs: &BTreeSet<VirtualRegisterId>,
-    vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
-    origin_vregs_by_inst: &HashMap<SelectedInstructionId, Vec<VirtualRegisterId>>,
+    shared_mdefs: &SmallVregSet,
+    vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    origin_vregs_by_inst: &DenseIdMap<SelectedInstructionId, Vec<VirtualRegisterId>>,
     gpr64_class: RegisterClassId,
     next_vreg_id: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
@@ -522,9 +785,9 @@ fn lower_arm_shared_defs(
     merged_prov: &mut SelectedInstructionProvenance,
 ) -> (
     Vec<SelectedInstruction>,
-    HashMap<VirtualRegisterId, VirtualRegisterId>,
+    DenseIdMap<VirtualRegisterId, VirtualRegisterId>,
 ) {
-    let mut remap = HashMap::new();
+    let mut remap = DenseIdMap::new();
     let mut out = Vec::with_capacity(insts.len());
 
     for mut inst in insts {
@@ -782,7 +1045,7 @@ fn extract_conditional_branch(
 
 fn replace_vreg_uses(
     function: &mut SelectedFunction,
-    subst: &HashMap<VirtualRegisterId, VirtualRegisterId>,
+    subst: &TrackedVregMap<VirtualRegisterId>,
     next_value_id: &mut u64,
 ) {
     if subst.is_empty() {
@@ -798,7 +1061,8 @@ fn replace_vreg_uses(
         }
         v
     };
-    let mut sv_by_vreg: HashMap<VirtualRegisterId, ValueId> = HashMap::new();
+    let mut sv_by_vreg: DenseIdMap<VirtualRegisterId, ValueId> =
+        DenseIdMap::with_capacity(function.virtual_registers.len());
     for r in &mut function.virtual_registers {
         match r.origin {
             VirtualRegisterOrigin::EntryParameter { source_value, .. }
@@ -983,9 +1247,9 @@ fn follow_arm_chain<'a>(
     header_idx: usize,
     entry_idx: usize,
     blocks: &'a selected_instructions::SelectedBlocks,
-    index_by_id: &HashMap<SelectedBlockId, usize>,
+    index_by_id: &DenseIdMap<SelectedBlockId, usize>,
     pred_counts: &[usize],
-    block_has_params: &HashSet<SelectedBlockId>,
+    block_has_params: &DenseIdSet<SelectedBlockId>,
     removed: &[bool],
     touched: &[bool],
 ) -> Option<(
@@ -1079,7 +1343,7 @@ pub(super) fn if_convert_diamonds(
     }
 
     let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
-    let index_by_id: HashMap<SelectedBlockId, usize> = function
+    let index_by_id: DenseIdMap<SelectedBlockId, usize> = function
         .blocks
         .iter()
         .enumerate()
@@ -1094,29 +1358,33 @@ pub(super) fn if_convert_diamonds(
         }
     }
 
-    let vreg_info: HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)> = function
+    let vreg_info: DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)> = function
         .virtual_registers
         .iter()
         .map(|r| (r.id, (r.class, r.scalar_type)))
         .collect();
-    let mut block_has_params: HashSet<SelectedBlockId> = HashSet::new();
-    let mut origin_vregs_by_inst: HashMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
-        HashMap::new();
+    let mut block_has_params: DenseIdSet<SelectedBlockId> =
+        DenseIdSet::with_capacity(function.blocks.len());
+    let mut origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
+        DenseIdMap::new();
     for r in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin {
             block_has_params.insert(block);
         }
         if let Some(inst_id) = origin_instruction(r.origin) {
-            origin_vregs_by_inst.entry(inst_id).or_default().push(r.id);
+            origin_vregs_by_inst
+                .get_or_insert_with(inst_id, Vec::new)
+                .push(r.id);
         }
     }
     let use_counts = cleanup::collect_vreg_use_counts(function);
-    let mem_access_insts: HashSet<SelectedInstructionId> = function
+    let mem_access_insts: DenseIdSet<SelectedInstructionId> = function
         .memory_accesses
         .iter()
         .map(|a| a.instruction)
         .collect();
-    let multi_def_vregs = collect_multi_def_vregs(function);
+    let multi_def_vregs: DenseIdSet<VirtualRegisterId> =
+        collect_multi_def_vregs(function).into_iter().collect();
 
     let mut next_inst_id = function
         .blocks
@@ -1141,7 +1409,9 @@ pub(super) fn if_convert_diamonds(
 
     let mut removed = vec![false; function.blocks.len()];
     let mut touched = vec![false; function.blocks.len()];
-    let mut param_subst: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+    let mut param_subst: TrackedVregMap<VirtualRegisterId> = TrackedVregMap::new();
+    let mut live_before_branch: DenseIdSet<VirtualRegisterId> =
+        DenseIdSet::with_capacity(function.virtual_registers.len());
     let mut removed_mem_insts: Vec<SelectedInstructionId> = Vec::new();
     let mut removed_scratch_vregs: Vec<VirtualRegisterId> = Vec::new();
     let mut changed = false;
@@ -1751,39 +2021,35 @@ pub(super) fn if_convert_diamonds(
         }
 
         // Check shared multi-def destinations across the two arms.
-        let mut then_mdefs = BTreeSet::new();
+        let mut then_mdefs = SmallVregSet::new();
         for &idx in &then_blocks {
             then_mdefs.extend(collect_arm_mdefs(arm_slice(idx), &multi_def_vregs));
         }
-        let mut else_mdefs = BTreeSet::new();
+        let mut else_mdefs = SmallVregSet::new();
         for &idx in &else_blocks {
             else_mdefs.extend(collect_arm_mdefs(arm_slice(idx), &multi_def_vregs));
         }
-        let mut shared_mdefs = BTreeSet::new();
+        let mut shared_mdefs = SmallVregSet::new();
         shared_mdefs.extend(then_mdefs.iter().copied());
         shared_mdefs.extend(else_mdefs.iter().copied());
-        let asymmetric_mdefs: Vec<VirtualRegisterId> = then_mdefs
-            .symmetric_difference(&else_mdefs)
-            .copied()
-            .collect();
+        let asymmetric_mdefs = then_mdefs.symmetric_difference(&else_mdefs);
         if !asymmetric_mdefs.is_empty() {
             // Any multi-def written by only one arm must already be live before
             // the branch at `header_idx` so its pre-branch value is guaranteed
             // defined for the other path.
             let header_id = function.blocks[header_idx].id;
-            let mut live_before_branch: HashSet<VirtualRegisterId> = function
-                .virtual_registers
-                .iter()
-                .filter(|r| {
-                    matches!(r.origin, VirtualRegisterOrigin::EntryParameter { .. })
-                        || matches!(
-                            r.origin,
-                            VirtualRegisterOrigin::BlockParameter { block, .. }
-                                if block == header_id || block == function.entry_block
-                        )
-                })
-                .map(|r| r.id)
-                .collect();
+            live_before_branch.clear();
+            for r in &function.virtual_registers {
+                if matches!(r.origin, VirtualRegisterOrigin::EntryParameter { .. })
+                    || matches!(
+                        r.origin,
+                        VirtualRegisterOrigin::BlockParameter { block, .. }
+                            if block == header_id || block == function.entry_block
+                    )
+                {
+                    live_before_branch.insert(r.id);
+                }
+            }
             for block_i in [header_idx, entry_idx] {
                 for inst in &function.blocks[block_i].instructions {
                     for op in &inst.operands {
