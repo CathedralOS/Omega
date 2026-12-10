@@ -1,0 +1,8 @@
+use memory_extents_test.omg as metest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_memory_extents" };
+    _ = builder.tests.group::<|metest|::InterpreterMemoryExtentsTests::run>();
+}

@@ -310,14 +310,16 @@ pub(crate) mod activation_claims {
         }
 
         pub fn claim(&self, id: ActivationClaimId) -> Option<&ActivationClaim> {
-            self.live.iter().find(|claim| claim.id == id)
+            self.live
+                .binary_search_by_key(&id, |claim| claim.id)
+                .ok()
+                .map(|index| &self.live[index])
         }
 
         fn live_position(&self, id: ActivationClaimId) -> Result<usize, ExtentDiagnostic> {
             self.live
-                .iter()
-                .position(|claim| claim.id == id)
-                .ok_or_else(|| {
+                .binary_search_by_key(&id, |claim| claim.id)
+                .map_err(|_| {
                     ExtentDiagnostic(format!("claim {} is not live in this activation", id.0))
                 })
         }
@@ -342,11 +344,10 @@ pub(crate) mod activation_claims {
                 alignment: request.alignment,
                 committed: request.committed,
                 provenance: ActivationClaimProvenance::ActivationStorage,
-                lineage: Lineage {
-                    root: ExtentLineageId::from_normalized_identity(self.next_identity + 1)
+                lineage: Lineage::root(
+                    ExtentLineageId::from_normalized_identity(self.next_identity + 1)
                         .expect("claim identities are nonzero"),
-                    path: Vec::new(),
-                },
+                ),
             }))
         }
 
@@ -392,29 +393,20 @@ pub(crate) mod activation_claims {
                 ));
             }
             let claim = self.live.remove(position);
-            let mut lower_path = claim.lineage.path.clone();
-            lower_path.push(SplitBranch::Lower);
-            let mut upper_path = claim.lineage.path;
-            upper_path.push(SplitBranch::Upper);
+            let (lower_lineage, upper_lineage) = claim.lineage.split_children();
             let lower_id = self.push_established(ActivationClaim {
                 bound: bound_at,
                 committed: committed_at,
                 id: ActivationClaimId(0),
                 branch: claim.branch.clone(),
-                lineage: Lineage {
-                    root: claim.lineage.root,
-                    path: lower_path,
-                },
+                lineage: lower_lineage,
                 ..claim
             });
             let upper_id = self.push_established(ActivationClaim {
                 bound: claim.bound - bound_at,
                 committed: claim.committed - committed_at,
                 id: ActivationClaimId(0),
-                lineage: Lineage {
-                    root: claim.lineage.root,
-                    path: upper_path,
-                },
+                lineage: upper_lineage,
                 ..claim
             });
             Ok((lower_id, upper_id))
@@ -425,25 +417,34 @@ pub(crate) mod activation_claims {
             lower_id: ActivationClaimId,
             upper_id: ActivationClaimId,
         ) -> Result<ActivationClaimId, ExtentDiagnostic> {
-            let lower_position = self.live_position(lower_id)?;
-            let upper_position = self.live_position(upper_id)?;
-            if lower_position != self.live.len() - 2 || upper_position != self.live.len() - 1 {
-                return Err(ExtentDiagnostic(
-                    "claim children merge only as the two newest live claims".into(),
-                ));
-            }
+            let len = self.live.len();
+            let (lower_position, upper_position) = if len >= 2
+                && self.live[len - 2].id == lower_id
+                && self.live[len - 1].id == upper_id
+            {
+                (len - 2, len - 1)
+            } else {
+                let lower_position = self.live_position(lower_id)?;
+                let upper_position = self.live_position(upper_id)?;
+                if lower_position + 2 != len || upper_position + 1 != len {
+                    return Err(ExtentDiagnostic(
+                        "claim children merge only as the two newest live claims".into(),
+                    ));
+                }
+                (lower_position, upper_position)
+            };
             let lower = &self.live[lower_position];
             let upper = &self.live[upper_position];
-            let Some((lower_branch, lower_parent)) = lower.lineage.path.split_last() else {
+            let Some(lower_branch) = lower.lineage.path.last() else {
                 return Err(ExtentDiagnostic("a root claim has no merge sibling".into()));
             };
-            let Some((upper_branch, upper_parent)) = upper.lineage.path.split_last() else {
+            let Some(upper_branch) = upper.lineage.path.last() else {
                 return Err(ExtentDiagnostic("a root claim has no merge sibling".into()));
             };
             if lower.lineage.root != upper.lineage.root
-                || lower_branch != &SplitBranch::Lower
-                || upper_branch != &SplitBranch::Upper
-                || lower_parent != upper_parent
+                || lower_branch != SplitBranch::Lower
+                || upper_branch != SplitBranch::Upper
+                || !lower.lineage.path.are_merge_siblings(&upper.lineage.path)
             {
                 return Err(ExtentDiagnostic(
                     "claim merge requires exact split siblings of one lineage".into(),
@@ -462,10 +463,7 @@ pub(crate) mod activation_claims {
                 branch: lower.branch.clone(),
                 alignment: lower.alignment,
                 provenance: lower.provenance,
-                lineage: Lineage {
-                    root: lower.lineage.root,
-                    path: lower_parent.to_vec(),
-                },
+                lineage: lower.lineage.parent_clone(),
             };
             self.live.pop();
             self.live.pop();
@@ -1037,7 +1035,7 @@ pub(crate) mod external_loans {
 }
 
 pub(crate) mod ordering_events {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     use crate::extents::extent::diagnostic::{ExtentDiagnostic, validate_range};
     use access_vocabulary::extent_contracts::{
@@ -1064,6 +1062,16 @@ pub(crate) mod ordering_events {
                 Self::Acquisition => "acquisition",
             }
         }
+
+        const fn bit(self) -> u8 {
+            match self {
+                Self::Publication => 1 << 0,
+                Self::CacheMaintenance => 1 << 1,
+                Self::Notification => 1 << 2,
+                Self::Completion => 1 << 3,
+                Self::Acquisition => 1 << 4,
+            }
+        }
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1074,6 +1082,19 @@ pub(crate) mod ordering_events {
         ReadBack,
         Request,
         Completion,
+    }
+
+    impl OrderingCoordinateKind {
+        const fn index(self) -> usize {
+            match self {
+                Self::Data => 0,
+                Self::Descriptor => 1,
+                Self::Doorbell => 2,
+                Self::ReadBack => 3,
+                Self::Request => 4,
+                Self::Completion => 5,
+            }
+        }
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1099,7 +1120,7 @@ pub(crate) mod ordering_events {
         scope: RuntimeScopeId,
         request: ExternalLoanId,
         authority: OrderingAuthority,
-        coordinates: BTreeMap<OrderingCoordinateKind, OrderingRange>,
+        coordinates: [Option<OrderingRange>; 6],
     }
 
     impl OrderingEvent {
@@ -1112,17 +1133,21 @@ pub(crate) mod ordering_events {
             authority: OrderingAuthority,
             coordinates: impl IntoIterator<Item = (OrderingCoordinateKind, OrderingRange)>,
         ) -> Result<Self, ExtentDiagnostic> {
-            let mut bound = BTreeMap::new();
+            let mut bound = [None; 6];
+            let mut count = 0_usize;
             for (kind, range) in coordinates {
                 validate_range(range.base, range.length)?;
-                if bound.insert(kind, range).is_some() {
+                let slot = &mut bound[kind.index()];
+                if slot.is_some() {
                     return Err(ExtentDiagnostic(format!(
                         "ordering event carries duplicate {:?} coordinate",
                         kind
                     )));
                 }
+                *slot = Some(range);
+                count += 1;
             }
-            if bound.is_empty() {
+            if count == 0 {
                 return Err(ExtentDiagnostic(
                     "ordering event must bind at least one coordinate range".into(),
                 ));
@@ -1148,7 +1173,7 @@ pub(crate) mod ordering_events {
         );
 
         pub fn coordinate(&self, kind: OrderingCoordinateKind) -> Option<OrderingRange> {
-            self.coordinates.get(&kind).copied()
+            self.coordinates[kind.index()]
         }
 
         pub fn same_payload_different_role(&self, other: &Self) -> bool {
@@ -1197,9 +1222,14 @@ pub(crate) mod ordering_events {
             })
         };
 
-        let mut covered: BTreeSet<DeviceOrderingRole> = BTreeSet::new();
+        let required_mask = requirement
+            .roles
+            .iter()
+            .fold(0_u8, |mask, role| mask | role.bit());
+        let mut covered_mask = 0_u8;
         let failure = events.iter().find_map(|event| {
-            first_mismatch!(
+            let role_bit = event.role.bit();
+            let mismatch = first_mismatch!(
                 event.device != requirement.device
                     => "ordering event names a different stable device instance".into(),
                 event.scope != requirement.scope
@@ -1208,19 +1238,24 @@ pub(crate) mod ordering_events {
                     => "ordering event names a different external-loan request".into(),
                 event.authority != requirement.authority
                     => "ordering event binds drifted extent authority".into(),
-                !requirement.roles.contains(&event.role)
+                required_mask & role_bit == 0
                     => format!("ordering event carries extra {:?} coverage", event.role),
-                !covered.insert(event.role)
+                covered_mask & role_bit != 0
                     => format!("ordering event duplicates {:?} coverage", event.role),
-            )
+            );
+            if mismatch.is_none() {
+                covered_mask |= role_bit;
+            }
+            mismatch
         });
         if let Some(message) = failure {
             return reject(events, message);
         }
-        if covered != requirement.roles {
+        if covered_mask != required_mask {
             let missing: Vec<&'static str> = requirement
                 .roles
-                .difference(&covered)
+                .iter()
+                .filter(|role| covered_mask & role.bit() == 0)
                 .map(|role| role.name())
                 .collect();
             return reject(

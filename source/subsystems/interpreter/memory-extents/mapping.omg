@@ -1,0 +1,307 @@
+// Address-space translation grants, pending map/unmap lifecycle, peer-write
+// revocation receipts, and destination restoration.
+// Mirrors `source-rust/subsystems/interpreter/memory/extents/mapping.rs`.
+
+use extent.omg as ext;
+
+public const SOURCE_OWNED: u8 = 0u8;
+public const SOURCE_BORROWED_SHARED: u8 = 1u8;
+public const SOURCE_BORROWED_EXCLUSIVE: u8 = 2u8;
+
+public const MAP_OK: u8 = 0u8;
+public const MAP_ERR_SOURCE_MODE: u8 = 1u8;
+public const MAP_ERR_SPACE: u8 = 2u8;
+public const MAP_ERR_RIGHTS: u8 = 3u8;
+public const MAP_ERR_LENGTH: u8 = 4u8;
+public const MAP_ERR_RECEIPT_MISMATCH: u8 = 5u8;
+public const MAP_ERR_NOT_ESTABLISHED: u8 = 6u8;
+public const MAP_ERR_OBLIGATIONS: u8 = 7u8;
+public const MAP_ERR_SHARED_MUTABLE: u8 = 8u8;
+public const MAP_ERR_STABLE_UNREVOKED: u8 = 9u8;
+public const MAP_ERR_REVOCATION_MODE: u8 = 10u8;
+
+public data MappingGrant [copy] {
+    identity: u64;
+    source_mode: u8;
+    source_space: u64;
+    destination_space: u64;
+    required_source_rights: u64;
+    required_destination_rights: u64;
+    mapped_rights: u64;
+    mapped_provenance: u64;
+    mapped_era: u64;
+    map_obligations: u64;
+    unmap_obligations: u64;
+    peer_revocation_obligations: u64;
+}
+
+public data MappingState [copy] {
+    identity: u64;
+    grant: MappingGrant;
+    source_mode: u8;
+    source_base: u64;
+    source_length: u64;
+    mapped: |ext|::Extent;
+    saved_dest_rights: u64;
+    saved_dest_provenance: u64;
+    saved_dest_era: u64;
+    activated: bool;
+    peer_write_revoked: bool;
+}
+
+public data MappingTransitionReceipt [copy] {
+    mapping_id: u64;
+    grant_id: u64;
+    source_base: u64;
+    mapped_base: u64;
+    length: u64;
+    established: bool;
+    established_facts: u64;
+}
+
+public data MapStartResult [copy] {
+    status: u8;
+    state: MappingState;
+}
+
+public data MapTransitionResult [copy] {
+    status: u8;
+    state: MappingState;
+}
+
+public data UnmapResult [copy] {
+    status: u8;
+    restored_destination: |ext|::Extent;
+}
+
+machine empty_mapping_state(
+    grant: MappingGrant
+) -> MappingState {
+    MappingState {
+        identity: 0u64,
+        grant: grant,
+        source_mode: SOURCE_OWNED,
+        source_base: 0u64,
+        source_length: 0u64,
+        mapped: |ext|::empty_extent(),
+        saved_dest_rights: 0u64,
+        saved_dest_provenance: 0u64,
+        saved_dest_era: 0u64,
+        activated: false,
+        peer_write_revoked: false
+    }
+}
+
+// Mirrors `mapping::map_with_source`.
+public machine begin_mapping(
+    source_mode: u8,
+    source_base: u64,
+    source_length: u64,
+    source_space: u64,
+    source_rights: u64,
+    destination: |ext|::Extent,
+    identity: u64,
+    grant: MappingGrant
+) -> MapStartResult {
+    transition (source_mode != grant.source_mode) {
+        true -> MapStartResult {
+                status: MAP_ERR_SOURCE_MODE,
+                state: empty_mapping_state(grant)
+            },
+        false -> {
+            transition (source_space != grant.source_space || destination.address_space != grant.destination_space) {
+                true -> MapStartResult { status: MAP_ERR_SPACE, state: empty_mapping_state(grant) },
+                false -> {
+                    transition (!|ext|::rights_contains(source_rights, grant.required_source_rights) || !|ext|::rights_contains(
+                            destination.rights_mask,
+                            grant.required_destination_rights
+                        )) {
+                        true -> MapStartResult { status: MAP_ERR_RIGHTS, state: empty_mapping_state(grant) },
+                        false -> {
+                            transition (source_length != destination.length) {
+                                true -> MapStartResult { status: MAP_ERR_LENGTH, state: empty_mapping_state(grant) },
+                                false -> {
+                                    let mapped: |ext|::Extent = |ext|::Extent {
+                                        base: destination.base,
+                                        length: destination.length,
+                                        address_space: destination.address_space,
+                                        rights_mask: grant.mapped_rights,
+                                        provenance: grant.mapped_provenance,
+                                        era: grant.mapped_era,
+                                        origin_id: destination.origin_id,
+                                        lineage_root: destination.lineage_root,
+                                        lineage_path: destination.lineage_path,
+                                        sharing: destination.sharing
+                                    };
+                                    MapStartResult {
+                                        status: MAP_OK,
+                                        state: MappingState {
+                                            identity: identity,
+                                            grant: grant,
+                                            source_mode: source_mode,
+                                            source_base: source_base,
+                                            source_length: source_length,
+                                            mapped: mapped,
+                                            saved_dest_rights: destination.rights_mask,
+                                            saved_dest_provenance: destination.provenance,
+                                            saved_dest_era: destination.era,
+                                            activated: false,
+                                            peer_write_revoked: false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_transition_receipt(
+    state: MappingState,
+    obligations: u64,
+    receipt: MappingTransitionReceipt
+) -> u8 {
+    let matches: bool = receipt.mapping_id == state.identity && receipt.grant_id == state.grant.identity && receipt.source_base == state.source_base
+        && receipt.mapped_base == state.mapped.base && receipt.length == state.mapped.length;
+    transition (!matches) {
+        true -> MAP_ERR_RECEIPT_MISMATCH,
+        false -> {
+            transition (!receipt.established) {
+                true -> MAP_ERR_NOT_ESTABLISHED,
+                false -> {
+                    transition (!|ext|::rights_contains(receipt.established_facts, obligations)) {
+                        true -> MAP_ERR_OBLIGATIONS,
+                        false -> MAP_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PendingMap::complete`.
+public machine complete_map_activation(
+    state: MappingState,
+    receipt: MappingTransitionReceipt
+) -> MapTransitionResult {
+    let st: u8 = verify_transition_receipt(state, state.grant.map_obligations, receipt);
+    transition (st != MAP_OK) {
+        true -> MapTransitionResult { status: st, state: state },
+        false ->
+            MapTransitionResult {
+                status: MAP_OK,
+                state: MappingState {
+                    identity: state.identity,
+                    grant: state.grant,
+                    source_mode: state.source_mode,
+                    source_base: state.source_base,
+                    source_length: state.source_length,
+                    mapped: state.mapped,
+                    saved_dest_rights: state.saved_dest_rights,
+                    saved_dest_provenance: state.saved_dest_provenance,
+                    saved_dest_era: state.saved_dest_era,
+                    activated: true,
+                    peer_write_revoked: state.peer_write_revoked
+                }
+            }
+    }
+}
+
+// Mirrors `MappedExtent::begin_peer_write_revocation` + `PendingPeerWriteRevocation::complete`.
+public machine complete_peer_write_revocation(
+    state: MappingState,
+    receipt: MappingTransitionReceipt
+) -> MapTransitionResult {
+    transition (state.source_mode != SOURCE_BORROWED_SHARED) {
+        true -> MapTransitionResult { status: MAP_ERR_REVOCATION_MODE, state: state },
+        false -> {
+            let st: u8 = verify_transition_receipt(state, state.grant.peer_revocation_obligations, receipt);
+            transition (st != MAP_OK) {
+                true -> MapTransitionResult { status: st, state: state },
+                false ->
+                    MapTransitionResult {
+                        status: MAP_OK,
+                        state: MappingState {
+                            identity: state.identity,
+                            grant: state.grant,
+                            source_mode: state.source_mode,
+                            source_base: state.source_base,
+                            source_length: state.source_length,
+                            mapped: state.mapped,
+                            saved_dest_rights: state.saved_dest_rights,
+                            saved_dest_provenance: state.saved_dest_provenance,
+                            saved_dest_era: state.saved_dest_era,
+                            activated: state.activated,
+                            peer_write_revoked: true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `MappedExtent::loan_mut`.
+public machine mapped_loan_mut(
+    state: MappingState,
+    offset: u64,
+    length: u64
+) -> u8 {
+    transition (state.source_mode == SOURCE_BORROWED_SHARED) {
+        true -> MAP_ERR_SHARED_MUTABLE,
+        false -> {
+            let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_EXCLUSIVE);
+            transition (res.status == |ext|::EXT_OK) {
+                true -> MAP_OK,
+                false -> MAP_ERR_LENGTH
+            }
+        }
+    }
+}
+
+// Mirrors `MappedExtent::stable_loan`.
+public machine mapped_stable_loan(
+    state: MappingState,
+    offset: u64,
+    length: u64
+) -> u8 {
+    transition (state.source_mode == SOURCE_BORROWED_SHARED && !state.peer_write_revoked) {
+        true -> MAP_ERR_STABLE_UNREVOKED,
+        false -> {
+            let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_SHARED);
+            transition (res.status == |ext|::EXT_OK) {
+                true -> MAP_OK,
+                false -> MAP_ERR_LENGTH
+            }
+        }
+    }
+}
+
+// Mirrors `PendingUnmap::complete` restoring destination rights, provenance, and era.
+public machine complete_unmap(
+    state: MappingState,
+    receipt: MappingTransitionReceipt
+) -> UnmapResult {
+    let st: u8 = verify_transition_receipt(state, state.grant.unmap_obligations, receipt);
+    transition (st != MAP_OK) {
+        true -> UnmapResult { status: st, restored_destination: |ext|::empty_extent() },
+        false ->
+            UnmapResult {
+                status: MAP_OK,
+                restored_destination: |ext|::Extent {
+                    base: state.mapped.base,
+                    length: state.mapped.length,
+                    address_space: state.mapped.address_space,
+                    rights_mask: state.saved_dest_rights,
+                    provenance: state.saved_dest_provenance,
+                    era: state.saved_dest_era,
+                    origin_id: state.mapped.origin_id,
+                    lineage_root: state.mapped.lineage_root,
+                    lineage_path: state.mapped.lineage_path,
+                    sharing: state.mapped.sharing
+                }
+            }
+    }
+}
