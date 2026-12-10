@@ -121,8 +121,9 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                     ScalarConditionSubject::Module => false,
                 })
             };
-            let mut retained = Vec::new();
-            for row in rows {
+            let mut write = 0usize;
+            for read in 0..rows.len() {
+                let row = rows[read];
                 let subject = match row {
                     ConditionId::Range(position) => match conditions.ranges()[position] {
                         ScalarRangeCondition::Range { subject, .. } => subject,
@@ -131,10 +132,11 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                     ConditionId::Predicate(position) => conditions.predicates()[position].subject,
                 };
                 if applies(subject)? {
-                    retained.push(row);
+                    rows[write] = row;
+                    write += 1;
                 }
             }
-            rows = retained;
+            rows.truncate(write);
         }
         Ok(Self {
             conditions,
@@ -249,13 +251,16 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
             root,
         )?;
         let mut checks = ScalarEntryChecks::default();
+        let mut address_bounds: Option<(BigInt, BigInt)> = None;
         for &row in &self.rows {
             let mut inputs = Vec::new();
+            let mut has_local = false;
             self.visit(row, |observation| {
                 if inputs.iter().any(|(existing, _)| existing == observation) {
                     return Ok(());
                 }
                 let value = if self.local(observation) {
+                    has_local = true;
                     if let ScalarRangeObservation::EntryResult {
                         result,
                         scalar_type,
@@ -274,52 +279,66 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                 inputs.push((observation.clone(), value));
                 Ok(())
             })?;
-            let condition = match row {
+            match row {
                 ConditionId::Range(position) => {
                     let range = &self.conditions.ranges()[position];
                     let ScalarRangeCondition::Range { requirement, .. } = range else {
                         return Err("scalar prerequisite range is absent".into());
                     };
-                    let (minimum, maximum) = match requirement {
-                        ScalarRangeRequirement::Fixed { minimum, maximum } => {
-                            (minimum.clone(), maximum.clone())
-                        }
+                    let steps = self.conditions.steps(range)?;
+                    let (minimum, maximum): (&BigInt, &BigInt) = match requirement {
+                        ScalarRangeRequirement::Fixed { minimum, maximum } => (minimum, maximum),
                         ScalarRangeRequirement::AddressModel => {
-                            let model = address_model
-                                .ok_or("scalar prerequisite needs an admitted address model")?;
-                            if Some(model.target.as_str()) != self.target.as_deref()
-                                || !model.carrier.is_address()
-                                || model.semantics_version == 0
-                            {
-                                return Err("scalar prerequisite address model differs from the selected target".into());
-                            }
-                            (
-                                BigInt::zero(),
-                                BigInt::from_u64(1)
-                                    .shl_bits(usize::from(model.carrier.bits()))
-                                    .sub(&BigInt::from_u64(1)),
-                            )
+                            let (min, max) = match &address_bounds {
+                                Some(bounds) => bounds,
+                                None => {
+                                    let model = address_model.ok_or(
+                                        "scalar prerequisite needs an admitted address model",
+                                    )?;
+                                    if Some(model.target.as_str()) != self.target.as_deref()
+                                        || !model.carrier.is_address()
+                                        || model.semantics_version == 0
+                                    {
+                                        return Err("scalar prerequisite address model differs from the selected target".into());
+                                    }
+                                    address_bounds.insert((
+                                        BigInt::zero(),
+                                        BigInt::from_u64(1)
+                                            .shl_bits(usize::from(model.carrier.bits()))
+                                            .sub(&BigInt::from_u64(1)),
+                                    ))
+                                }
+                            };
+                            (min, max)
                         }
                     };
-                    EntryCondition::Range {
-                        position,
-                        steps: self.conditions.steps(range)?.to_vec(),
-                        minimum,
-                        maximum,
+                    if !has_local {
+                        evaluate_range(position, steps, minimum, maximum, &inputs)?;
+                    } else {
+                        checks.pending.push(EntryCheck {
+                            condition: EntryCondition::Range {
+                                position,
+                                steps: steps.to_vec(),
+                                minimum: minimum.clone(),
+                                maximum: maximum.clone(),
+                            },
+                            inputs,
+                            complete: false,
+                        });
                     }
                 }
                 ConditionId::Predicate(position) => {
-                    EntryCondition::Predicate(self.conditions.predicates()[position].clone())
+                    let predicate = &self.conditions.predicates()[position];
+                    if !has_local {
+                        evaluate_predicate(predicate, &inputs)?;
+                    } else {
+                        checks.pending.push(EntryCheck {
+                            condition: EntryCondition::Predicate(predicate.clone()),
+                            inputs,
+                            complete: false,
+                        });
+                    }
                 }
-            };
-            let mut check = EntryCheck {
-                condition,
-                inputs,
-                complete: false,
-            };
-            check.discharge_ready(&mut |_, _| Ok(None))?;
-            if !check.complete {
-                checks.pending.push(check);
             }
         }
         Ok(AdmittedScalarEntry {
@@ -327,6 +346,56 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
             application: self.application,
             checks,
         })
+    }
+}
+
+fn lookup_input_integer(
+    inputs: &[(ScalarRangeObservation, Option<BigInt>)],
+    observation: &ScalarRangeObservation,
+) -> Result<BigInt, String> {
+    inputs
+        .iter()
+        .find(|(input, _)| input == observation)
+        .and_then(|(_, value)| value.clone())
+        .ok_or_else(|| "scalar prerequisite lost its captured operand".to_owned())
+}
+
+fn evaluate_range(
+    position: usize,
+    steps: &[IntegerBoundStep<ScalarRangeObservation>],
+    minimum: &BigInt,
+    maximum: &BigInt,
+    inputs: &[(ScalarRangeObservation, Option<BigInt>)],
+) -> Result<(), String> {
+    let (low, high) = numerics::integer_bounds::evaluate(steps, &mut |observation| {
+        lookup_input_integer(inputs, observation)
+    })?;
+    if low < *minimum || high > *maximum {
+        return Err(format!(
+            "constant invocation prerequisite: scalar range condition {position}: bounds [{low}, {high}] lie outside [{minimum}, {maximum}]"
+        ));
+    }
+    Ok(())
+}
+
+fn evaluate_predicate(
+    condition: &ScalarPredicateCondition,
+    inputs: &[(ScalarRangeObservation, Option<BigInt>)],
+) -> Result<(), String> {
+    match condition.evaluate(&mut |observation| {
+        lookup_input_integer(inputs, &observation)
+            .ok()
+            .map(ScalarValue::Integer)
+    }) {
+        Some(ScalarValue::Boolean(true)) => Ok(()),
+        Some(ScalarValue::Boolean(false)) => Err(format!(
+            "constant invocation prerequisite: scalar predicate is false: {}",
+            condition.description
+        )),
+        _ => Err(format!(
+            "constant invocation prerequisite could not be established: {}",
+            condition.description
+        )),
     }
 }
 
@@ -384,6 +453,7 @@ impl EntryCheck {
         &mut self,
         observe: &mut impl FnMut(ValueId, ScalarType) -> Result<Option<TerminalScalarValue>, String>,
     ) -> Result<(), String> {
+        let mut missing = false;
         for (observation, value) in &mut self.inputs {
             if value.is_some() {
                 continue;
@@ -411,53 +481,21 @@ impl EntryCheck {
                     } => BigInt::from_u128(value),
                     _ => return Err("scalar prerequisite operand is not an integer".into()),
                 });
+            } else {
+                missing = true;
             }
         }
-        if self.inputs.iter().any(|(_, value)| value.is_none()) {
+        if missing {
             return Ok(());
         }
-        let integer = |observation: &ScalarRangeObservation| {
-            self.inputs
-                .iter()
-                .find(|(input, _)| input == observation)
-                .and_then(|(_, value)| value.clone())
-                .ok_or_else(|| "scalar prerequisite lost its captured operand".to_owned())
-        };
         match &self.condition {
             EntryCondition::Range {
                 position,
                 steps,
                 minimum,
                 maximum,
-            } => {
-                let (low, high) = numerics::integer_bounds::evaluate(steps, &mut |observation| {
-                    integer(observation)
-                })?;
-                if low < *minimum || high > *maximum {
-                    return Err(format!(
-                        "constant invocation prerequisite: scalar range condition {position}: bounds [{low}, {high}] lie outside [{minimum}, {maximum}]"
-                    ));
-                }
-            }
-            EntryCondition::Predicate(condition) => {
-                match condition.evaluate(&mut |observation| {
-                    integer(&observation).ok().map(ScalarValue::Integer)
-                }) {
-                    Some(ScalarValue::Boolean(true)) => (),
-                    Some(ScalarValue::Boolean(false)) => {
-                        return Err(format!(
-                            "constant invocation prerequisite: scalar predicate is false: {}",
-                            condition.description
-                        ));
-                    }
-                    _ => {
-                        return Err(format!(
-                            "constant invocation prerequisite could not be established: {}",
-                            condition.description
-                        ));
-                    }
-                }
-            }
+            } => evaluate_range(*position, steps, minimum, maximum, &self.inputs)?,
+            EntryCondition::Predicate(condition) => evaluate_predicate(condition, &self.inputs)?,
         }
         self.complete = true;
         Ok(())

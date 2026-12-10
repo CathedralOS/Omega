@@ -1,0 +1,193 @@
+// Core scalar application observation records and sorted completed condition sets.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/scalar_applications.rs` 1:1.
+
+public const MAX_COMPLETED_POSITIONS: u64 = 32u64;
+public const MAX_ENTRY_RESULTS: u64 = 8u64;
+
+public const SCALAR_TYPE_BOOL: u8 = 0u8;
+public const SCALAR_TYPE_SIGNED_INT: u8 = 1u8;
+public const SCALAR_TYPE_UNSIGNED_INT: u8 = 2u8;
+public const SCALAR_TYPE_FLOAT: u8 = 3u8;
+
+public data EntryResult [copy] {
+    observed: bool;
+    result_value_id: u64;
+    scalar_type_tag: u8;
+    int_value: i64;
+}
+
+public data ApplicationObservationsRow [copy] {
+    has_value: bool;
+    scalar_type_tag: u8;
+    int_value: i64;
+    result_count: u64;
+    results: [EntryResult; 8];
+}
+
+public data CompletedScalarConditions [copy] {
+    range_count: u64;
+    ranges: [u64; 32];
+    predicate_count: u64;
+    predicates: [u64; 32];
+    completion_count: u64;
+    completions: [u64; 32];
+}
+
+// Mirrors `CompletedScalarConditions::new`: copies selected range, predicate, and
+// completion positions and sorts any unsorted slice in place.
+public machine build_completed_scalar_conditions(
+    ranges: @[u64],
+    predicates: @[u64],
+    completions: @[u64],
+    out: @mutable CompletedScalarConditions
+) -> bool
+    terminates?
+{
+    match ranges.length > MAX_COMPLETED_POSITIONS || predicates.length > MAX_COMPLETED_POSITIONS || completions.length > MAX_COMPLETED_POSITIONS {
+        true -> false,
+        _ -> {
+            copy_and_sort(ranges, @mutable out.ranges[..]);
+            out.range_count = ranges.length;
+            copy_and_sort(predicates, @mutable out.predicates[..]);
+            out.predicate_count = predicates.length;
+            copy_and_sort(completions, @mutable out.completions[..]);
+            out.completion_count = completions.length;
+            true
+        }
+    }
+
+    machine copy_and_sort(
+        src: @[u64],
+        dst: @mutable [u64]
+    )
+        requires src.length <= dst.length
+        terminates?
+    {
+        copy_slice(src, dst, 0u64);
+        match src.length > 1u64 && !is_sorted_u64(@dst[0u64..src.length], 1u64) {
+            true -> sort_u64(dst, src.length, 1u64),
+            _ -> {
+            }
+        };
+    }
+
+    machine copy_slice(
+        src: @[u64],
+        dst: @mutable [u64],
+        i: u64
+    )
+        requires src.length <= dst.length && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_slice(src, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine is_sorted_u64(
+        xs: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= xs.length
+        terminates?
+    {
+        transition i < xs.length {
+            true ->
+                match i > 0u64 && xs[i - 1u64] > xs[i] {
+                    true -> false,
+                    _ -> is_sorted_u64(xs, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine sort_u64(
+        xs: @mutable [u64],
+        n: u64,
+        i: u64
+    )
+        requires n <= xs.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: u64 = xs[i];
+                shift_u64(xs, key, i);
+                sort_u64(xs, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift_u64(
+        xs: @mutable [u64],
+        key: u64,
+        j: u64
+    )
+        requires j < xs.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = xs[j - 1u64];
+                match key < prev {
+                    true -> {
+                        xs[j] = prev;
+                        shift_u64(xs, key, j - 1u64)
+                    },
+                    _ -> {
+                        xs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                xs[0u64] = key;
+            }
+        }
+    }
+}
+
+public machine find_entry_result(
+    row: @ApplicationObservationsRow,
+    result_value_id: u64
+) -> EntryResult
+    terminates?
+{
+    let count: u64 = match row.result_count <= MAX_ENTRY_RESULTS {
+        true -> row.result_count,
+        _ -> MAX_ENTRY_RESULTS
+    };
+    scan(row, count, result_value_id, 0u64)
+
+    machine scan(
+        row: @ApplicationObservationsRow,
+        count: u64,
+        result_value_id: u64,
+        i: u64
+    ) -> EntryResult
+        requires count <= MAX_ENTRY_RESULTS && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let r: EntryResult = row.results[i];
+                match r.observed && r.result_value_id == result_value_id {
+                    true -> r,
+                    _ -> scan(row, count, result_value_id, i + 1u64)
+                }
+            },
+            _ -> EntryResult {
+                    observed: false,
+                    result_value_id: 0u64,
+                    scalar_type_tag: 0u8,
+                    int_value: 0i64
+                }
+        }
+    }
+}
