@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use super::StoredLoadForwardingError;
 use super::work::ForwardingWork;
 use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
@@ -15,12 +13,24 @@ use semantic_vocabulary::ValueId;
 /// that revision's access table, including duplicate and out-of-order records.
 #[derive(Default)]
 pub(crate) struct ForwardingIndex {
-    pub(super) rows_by_instruction: HashMap<SelectedInstructionId, Vec<usize>>,
+    rows_by_instruction: Vec<(SelectedInstructionId, usize)>,
     pub(super) predecessors: Vec<Vec<usize>>,
     constants: Vec<(ValueId, Option<u64>)>,
 }
 
 impl ForwardingIndex {
+    pub(super) fn rows_for(
+        &self,
+        instruction: SelectedInstructionId,
+    ) -> &[(SelectedInstructionId, usize)] {
+        let start = self
+            .rows_by_instruction
+            .partition_point(|(id, _)| *id < instruction);
+        let end =
+            start + self.rows_by_instruction[start..].partition_point(|(id, _)| *id == instruction);
+        &self.rows_by_instruction[start..end]
+    }
+
     pub(super) fn constant(&self, value: ValueId) -> Option<u64> {
         let first = self.constants.partition_point(|(id, _)| *id < value);
         let (id, literal) = self.constants.get(first)?;
@@ -46,13 +56,14 @@ impl ForwardingIndex {
     ) -> Result<Self, StoredLoadForwardingError> {
         let mut index = Self::default();
         work.scan(function.memory_accesses.len())?;
+        index
+            .rows_by_instruction
+            .reserve(function.memory_accesses.len());
         let mut indexed = false;
         for (position, access) in function.memory_accesses.iter().enumerate() {
             index
                 .rows_by_instruction
-                .entry(access.instruction)
-                .or_default()
-                .push(position);
+                .push((access.instruction, position));
             indexed |= matches!(
                 access.role,
                 SelectedMemoryAccessRole::ReadByteSequence { .. }
@@ -61,6 +72,14 @@ impl ForwardingIndex {
                     | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
                     | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
             );
+        }
+        if !index
+            .rows_by_instruction
+            .is_sorted_by_key(|&(id, pos)| (id, pos))
+        {
+            index
+                .rows_by_instruction
+                .sort_unstable_by_key(|&(id, pos)| (id, pos));
         }
 
         // A constant index must have one instruction-result carrier, one

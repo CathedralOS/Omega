@@ -77,7 +77,7 @@ pub(crate) fn audit_stable_paths<E: Copy>(
     block_index: usize,
     compare_index: usize,
     unit_sites: &BTreeSet<EventSite>,
-    registers: &BTreeSet<VirtualRegisterId>,
+    registers: &[VirtualRegisterId],
     violation: E,
 ) -> Result<(), E> {
     let compare_site = (block_index, compare_index);
@@ -153,8 +153,22 @@ type ShadowAgreement<V> = fn(
     &SelectedInstruction,
     &ShadowVictim<V>,
     &SelectedInstruction,
-    &mut BTreeSet<VirtualRegisterId>,
+    &mut Vec<VirtualRegisterId>,
 ) -> bool;
+
+fn compare_units(instruction: &SelectedInstruction) -> Vec<RegisterUnitId> {
+    let mut units: Vec<RegisterUnitId> = instruction
+        .implicit_defs
+        .iter()
+        .chain(instruction.clobbers.iter())
+        .copied()
+        .collect();
+    if units.len() > 1 {
+        units.sort_unstable();
+        units.dedup();
+    }
+    units
+}
 
 pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
     source: &'source impl ValidatedSelectedAnalysis,
@@ -185,12 +199,7 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
     let (successors, predecessors) = adjacency(function);
     let entry = entry_index(function).ok_or(refusals.source)?;
     let cone = backward_cone(&predecessors, block_index);
-    let units: BTreeSet<RegisterUnitId> = compare_instruction
-        .implicit_defs
-        .iter()
-        .chain(compare_instruction.clobbers.iter())
-        .copied()
-        .collect();
+    let units = compare_units(compare_instruction);
     for &unit in &units {
         let defined = compare_instruction.implicit_defs.contains(&unit);
         let sites = reaching_events(
@@ -204,7 +213,7 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
         )
         .map_err(|_| refusals.unsupported_use)?;
         let mut unit_sites = BTreeSet::new();
-        let mut audited = BTreeSet::new();
+        let mut audited = Vec::new();
         for site in sites {
             let event = instruction_at(function, site);
             if defined {
@@ -220,6 +229,10 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
             }
         }
         if defined {
+            if audited.len() > 1 {
+                audited.sort_unstable();
+                audited.dedup();
+            }
             audit_stable_paths(
                 function,
                 &predecessors,
@@ -360,12 +373,7 @@ pub(crate) fn admit<'source>(
         || DeadCompareError::ConstraintMismatch,
         || DeadCompareError::UnsupportedInstruction,
     )?;
-    let units: BTreeSet<RegisterUnitId> = compare_instruction
-        .implicit_defs
-        .iter()
-        .chain(compare_instruction.clobbers.iter())
-        .copied()
-        .collect();
+    let units = compare_units(compare_instruction);
     for &unit in &units {
         audit_dead_unit(function, block_index, compare_index, unit)?;
     }

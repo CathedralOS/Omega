@@ -1,0 +1,283 @@
+// Flat sorted memory-access index and unambiguous constant-carrier lookup
+// for stored-load forwarding.
+// Mirrors `selected_rewrites/address_and_load_rewrites/load_forwarding/index.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+
+public data InstAccessEntry [copy] {
+    instruction_id: u32;
+    row_position: u64;
+}
+
+public data RowSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ConstantCarrier [copy] {
+    value_id: u32;
+    has_literal: bool;
+    literal: u64;
+}
+
+public machine entry_less(
+    a: InstAccessEntry,
+    b: InstAccessEntry
+) -> bool {
+    a.instruction_id < b.instruction_id || (a.instruction_id == b.instruction_id && a.row_position < b.row_position)
+}
+
+// Sorts `(instruction_id, row_position)` pairs in place by `(instruction_id, row_position)`.
+public machine sort_instruction_rows(
+    entries: @mutable [InstAccessEntry],
+    count: u64
+)
+    requires count <= entries.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        _ -> outer(entries, 1u64, count)
+    }
+
+    machine outer(
+        entries: @mutable [InstAccessEntry],
+        i: u64,
+        n: u64
+    )
+        requires n <= entries.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let key: InstAccessEntry = entries[i];
+                insert_step(entries, i, key);
+                outer(entries, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insert_step(
+        entries: @mutable [InstAccessEntry],
+        pos: u64,
+        key: InstAccessEntry
+    )
+        requires pos < entries.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: InstAccessEntry = entries[pos - 1u64];
+                match entry_less(key, prev) {
+                    true -> {
+                        entries[pos] = prev;
+                        insert_step(entries, pos - 1u64, key)
+                    },
+                    _ -> {
+                        entries[pos] = key;
+                    }
+                }
+            },
+            _ -> {
+                entries[0u64] = key;
+            }
+        }
+    }
+}
+
+// Returns the contiguous `(start, len)` range of rows in sorted `entries[0..count]`
+// matching `instruction_id`. Mirrors `ForwardingIndex::rows_for`.
+public machine lookup_instruction_rows(
+    entries: @[InstAccessEntry],
+    count: u64,
+    instruction_id: u32
+) -> RowSpan
+    requires count <= entries.length
+{
+    let start: u64 = lower_bound(entries, 0u64, count, count, instruction_id);
+    let end: u64 = match start <= count {
+        true -> upper_bound(entries, start, count, count, instruction_id),
+        _ -> start
+    };
+    let len: u64 = match end >= start {
+        true -> end - start,
+        _ -> 0u64
+    };
+    RowSpan { start: start, len: len }
+
+    machine lower_bound(
+        entries: @[InstAccessEntry],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> u64
+        requires lo <= hi && hi <= entries.length
+        ensures result <= entries.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match entries[mid].instruction_id < target {
+                    true -> lower_bound(entries, mid + 1u64, hi, rem - 1u64, target),
+                    _ -> lower_bound(entries, lo, mid, rem - 1u64, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine upper_bound(
+        entries: @[InstAccessEntry],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> u64
+        requires lo <= hi && hi <= entries.length
+        ensures result <= entries.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match entries[mid].instruction_id <= target {
+                    true -> upper_bound(entries, mid + 1u64, hi, rem - 1u64, target),
+                    _ -> upper_bound(entries, lo, mid, rem - 1u64, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Sorts constant carriers by `value_id` ascending (preserving duplicates to reject ambiguity).
+public machine sort_constant_carriers(
+    carriers: @mutable [ConstantCarrier],
+    count: u64
+)
+    requires count <= carriers.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        _ -> outer(carriers, 1u64, count)
+    }
+
+    machine outer(
+        carriers: @mutable [ConstantCarrier],
+        i: u64,
+        n: u64
+    )
+        requires n <= carriers.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let key: ConstantCarrier = carriers[i];
+                insert_step(carriers, i, key);
+                outer(carriers, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insert_step(
+        carriers: @mutable [ConstantCarrier],
+        pos: u64,
+        key: ConstantCarrier
+    )
+        requires pos < carriers.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: ConstantCarrier = carriers[pos - 1u64];
+                match prev.value_id > key.value_id {
+                    true -> {
+                        carriers[pos] = prev;
+                        insert_step(carriers, pos - 1u64, key)
+                    },
+                    _ -> {
+                        carriers[pos] = key;
+                    }
+                }
+            },
+            _ -> {
+                carriers[0u64] = key;
+            }
+        }
+    }
+}
+
+// Looks up an unambiguous literal constant for `value_id` in sorted `carriers[0..count]`.
+// Rejects duplicate entries for the same `value_id`. Mirrors `ForwardingIndex::constant`.
+public machine lookup_unique_constant(
+    carriers: @[ConstantCarrier],
+    count: u64,
+    value_id: u32
+) -> |cb|::OptU64
+    requires count <= carriers.length
+{
+    let first: u64 = lower_bound(carriers, 0u64, count, count, value_id);
+    match first >= count {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        _ -> {
+            let entry: ConstantCarrier = carriers[first];
+            let ambiguous: bool = first + 1u64 < count && carriers[first + 1u64].value_id == value_id;
+            match entry.value_id != value_id || ambiguous || !entry.has_literal {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                _ -> |cb|::OptU64 { some: true, value: entry.literal }
+            }
+        }
+    }
+
+    machine lower_bound(
+        carriers: @[ConstantCarrier],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> u64
+        requires lo <= hi && hi <= carriers.length
+        ensures result <= carriers.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match carriers[mid].value_id < target {
+                    true -> lower_bound(carriers, mid + 1u64, hi, rem - 1u64, target),
+                    _ -> lower_bound(carriers, lo, mid, rem - 1u64, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Mirrors `ForwardingIndex::constant_lookup_steps`: one binary search (`bit_width(len)`) plus 2 checks.
+public machine constant_lookup_steps(
+    len: u64
+) -> u64 {
+    bit_width(len, 64u64, 0u64) + 2u64
+
+    machine bit_width(
+        v: u64,
+        rem: u64,
+        acc: u64
+    ) -> u64
+        requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
+        ensures result <= 64u64
+        terminates by rem
+    {
+        transition v > 0u64 && rem > 0u64 {
+            true -> bit_width(v / 2u64, rem - 1u64, acc + 1u64),
+            _ -> acc
+        }
+    }
+}
