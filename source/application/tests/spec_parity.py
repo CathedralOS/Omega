@@ -1737,6 +1737,17 @@ def run_omega_psi(
             "exit_code": code,
         }
     files = collect_output_files(cwd, project.output_files_decl) if has_files else None
+    if code == 203:
+        guest_err, _, _, is_trap = parse_rust_psi_stderr(err)
+        if is_trap:
+            return {
+                "error": None,
+                "exit_code": None,
+                "trap": True,
+                "stdout": out,
+                "stderr": guest_err,
+                "files": files,
+            }
     return {
         "error": None,
         "exit_code": code,
