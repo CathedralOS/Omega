@@ -40,18 +40,22 @@ machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i
     }
 }
 
-machine OmegaCallEffects::preserves_since(@mutable self, state: i32, since: i32, before: i32, root: i32, offset: i32) -> i32 {
+machine OmegaCallEffects::preserves_range_since(@mutable self, state: i32, since: i32, before: i32, root: i32, offset: i32, extent: i32) -> i32 {
     transition true { true -> next(self.latest[state]) }
     machine next(link: i32) {
         transition link > 0 { true -> event(self.events[link - 1]) _ -> return 1 }
     }
     machine event(effect: OmegaCallEffect) {
         transition (effect.before >= since) && (effect.before <= before) && (effect.root == root) &&
-            (effect.size > 0) && (effect.offset < offset + 8) && (offset < effect.offset + effect.size) {
+            (effect.size > 0) && (effect.offset < offset + extent) && (offset < effect.offset + effect.size) {
             true -> return 0
             _ -> next(effect.previous)
         }
     }
+}
+
+machine OmegaCallEffects::preserves_since(@mutable self, state: i32, since: i32, before: i32, root: i32, offset: i32) -> i32 {
+    return self.preserves_range_since(state, since, before, root, offset, 8);
 }
 
 machine OmegaCallEffects::preserves(@mutable self, state: i32, before: i32, root: i32, offset: i32) -> i32 {

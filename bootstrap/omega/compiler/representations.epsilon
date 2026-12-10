@@ -1172,6 +1172,13 @@ data OmegaMatchExpressionFrame {
     block_test: i32;
     block_first_test: i32;
     enclosing_arm: i32;
+    saved_local_start: i32;
+    saved_local_name_start: i32;
+    saved_local_name_end: i32;
+    saved_local_is_mutable: i32;
+    saved_local_type_reference: i32;
+    saved_assignment_target: i32;
+    saved_statement_start: i32;
 }
 
 // Every postfix index suspends its surrounding expression while its selector

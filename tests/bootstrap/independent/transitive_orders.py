@@ -5873,6 +5873,215 @@ machine main() -> u8 { let _: u32 = bad(10u64, 4294967296u64, 4294967296u64); 0 
     )
 
 
+def inner_let_match_indexed_arm_and_mut_index_at_length_cases():
+    pos_src = rb"""
+data Pair [copy] { a: u64; b: u64; }
+data Work { cur: [u32; 4]; vals: [u8; 256]; len: u64; }
+
+machine pick_pair(flag: bool, x: u64) -> Pair
+    terminates?
+{
+    let out: Pair = match flag {
+        true -> {
+            let t: u64 = x;
+            Pair { a: t, b: 10u64 }
+        },
+        _ -> {
+            let z: u64 = 20u64;
+            Pair { a: z, b: x }
+        }
+    };
+    out
+}
+
+machine step_cursor(ws: @mutable Work, d: u64) -> u8
+    requires d < 4u64
+    terminates?
+{
+    mutable out: u8 = 0u8;
+    match ws.cur[d] < 256u32 {
+        true -> {
+            let v: u8 = ws.vals[ws.cur[d]];
+            ws.cur[d] = ws.cur[d] + 1u32;
+            out = v;
+        },
+        _ -> {}
+    };
+    out
+}
+
+machine copy_last(out: @[u8], i: u64, n: u64, acc: u8) -> u8
+    requires i <= n, n <= out.length
+    terminates?
+{
+    transition i < n {
+        true -> copy_last(out, i + 1u64, n, out[i]),
+        _ -> acc
+    }
+}
+
+machine clamp_mut_len(ws: @mutable Work, out: @[u8]) -> u8
+    terminates?
+{
+    let n: u64 = match ws.len <= 256u64 && ws.len <= out.length {
+        true -> ws.len,
+        _ -> match out.length <= 256u64 { true -> out.length, _ -> 256u64 }
+    };
+    copy_last(out, 0u64, n, 0u8)
+}
+
+machine main() -> u8
+    terminates?
+{
+    let p: Pair = pick_pair(true, 32u64);
+    let q: Pair = pick_pair(false, 7u64);
+    mutable w: Work;
+    w.cur[1] = 5u32;
+    w.vals[5] = 19u8;
+    w.len = 3u64;
+    let v: u8 = step_cursor(@mutable w, 1u64);
+    let buf: [u8; 4] = [10u8, 20u8, 23u8, 99u8];
+    let c: u8 = clamp_mut_len(@mutable w, @buf[0..4]);
+    match p.a == 32u64 && p.b == 10u64 && q.a == 20u64 && q.b == 7u64 &&
+        v == 19u8 && w.cur[1] == 6u32 && c == 23u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_idx_clobber_dyn = rb"""
+data Work { cur: [u32; 4]; }
+machine step(ws: @mutable Work, d: u64, k: u64) -> u32
+    requires d < 4u64, k < 4u64
+{
+    match ws.cur[d] < 256u32 {
+        true -> {
+            ws.cur[k] = 4294967295u32;
+            ws.cur[d] = ws.cur[d] + 1u32;
+        },
+        _ -> {}
+    };
+    ws.cur[d]
+}
+machine main() -> u8 { mutable w: Work; let _: u32 = step(@mutable w, 0u64, 0u64); 0 }
+"""
+
+    neg_idx_clobber_lit = rb"""
+data Work { cur: [u32; 4]; }
+machine step(ws: @mutable Work, d: u64) -> u32
+    requires d < 4u64
+{
+    match ws.cur[d] < 256u32 {
+        true -> {
+            ws.cur[0] = 4294967295u32;
+            ws.cur[d] = ws.cur[d] + 1u32;
+        },
+        _ -> {}
+    };
+    ws.cur[d]
+}
+machine main() -> u8 { mutable w: Work; let _: u32 = step(@mutable w, 0u64); 0 }
+"""
+
+    neg_idx_clobber_call = rb"""
+data Work { cur: [u32; 4]; }
+machine clobber(ws: @mutable Work) {
+    ws.cur[0] = 4294967295u32;
+}
+machine step(ws: @mutable Work, d: u64) -> u32
+    requires d < 4u64
+{
+    match ws.cur[d] < 256u32 {
+        true -> {
+            clobber(ws);
+            ws.cur[d] = ws.cur[d] + 1u32;
+        },
+        _ -> {}
+    };
+    ws.cur[d]
+}
+machine main() -> u8 { mutable w: Work; let _: u32 = step(@mutable w, 0u64); 0 }
+"""
+
+    neg_idx_mut_sel = rb"""
+data Work { cur: [u32; 4]; }
+machine step(ws: @mutable Work) -> u32 {
+    mutable d: u64 = 0u64;
+    match d < 4u64 && ws.cur[d] < 256u32 {
+        true -> {
+            d = 1u64;
+            match d < 4u64 {
+                true -> { ws.cur[d] = ws.cur[d] + 1u32; },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    ws.cur[0]
+}
+machine main() -> u8 { mutable w: Work; w.cur[1] = 4294967295u32; let _: u32 = step(@mutable w); 0 }
+"""
+
+    neg_scoped_subtrahend = rb"""
+machine bad(x: u32, lim: u32) -> u32
+    requires lim >= 1u32
+{
+    mutable y: u32 = 0u32;
+    mutable out: u32 = 0u32;
+    match y <= lim && x <= lim - y {
+        true -> {
+            y = 1u32;
+            match y >= 1u32 {
+                true -> { out = x + 1u32; },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    out
+}
+machine main() -> u8 { let _: u32 = bad(4294967295u32, 4294967295u32); 0 }
+"""
+
+    neg_mut_len_clobbered = rb"""
+data Work { len: u64; }
+machine bad_index(ws: @mutable Work, out: @[u8]) -> u8 {
+    mutable r: u8 = 0u8;
+    match ws.len < out.length {
+        true -> {
+            ws.len = 999u64;
+            r = out[ws.len];
+        },
+        _ -> {}
+    };
+    r
+}
+machine main() -> u8 { mutable w: Work; let b: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _: u8 = bad_index(@mutable w, @b[0..4]); 0 }
+"""
+
+    return (
+        [
+            ("inner-let-match-indexed-arm-and-mut-index-at-length",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("stmt-arm-indexed-clobbered-by-dynamic-write-refused",
+             encode([("app", 0)], [], [(0, neg_idx_clobber_dyn)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-arm-indexed-clobbered-by-literal-write-refused",
+             encode([("app", 0)], [], [(0, neg_idx_clobber_lit)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-arm-indexed-clobbered-by-call-refused",
+             encode([("app", 0)], [], [(0, neg_idx_clobber_call)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-arm-indexed-mutable-selector-refused",
+             encode([("app", 0)], [], [(0, neg_idx_mut_sel)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("scoped-subtrahend-place-across-inner-guard-refused",
+             encode([("app", 0)], [], [(0, neg_scoped_subtrahend)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mut-field-index-at-length-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_mut_len_clobbered)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -6020,4 +6229,7 @@ if __name__ == "__main__":
     dbl_pos, dbl_neg = double_offset_soundness_copy_let_match_and_match_lower_cases()
     programs.extend(dbl_pos)
     refusals.extend(dbl_neg)
+    il_pos, il_neg = inner_let_match_indexed_arm_and_mut_index_at_length_cases()
+    programs.extend(il_pos)
+    refusals.extend(il_neg)
     run_cases(__doc__, programs, refusals)

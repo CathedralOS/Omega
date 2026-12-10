@@ -9339,8 +9339,10 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine indexed_bounds() {
-        return ((minimum <= 0) || (self.guard_implies(OmegaGuardGoal::IndexedFloor(expression, minimum), guard, truth) == 1)) &&
-            ((maximum < 0) || (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1));
+        return ((minimum <= 0) || (self.guard_implies(OmegaGuardGoal::IndexedFloor(expression, minimum), guard, truth) == 1) ||
+                (self.statement_arm_indexed_goal(state_index, before, expression, OmegaGuardGoal::IndexedFloor(expression, minimum)) == 1)) &&
+            ((maximum < 0) || (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1) ||
+                (self.statement_arm_indexed_goal(state_index, before, expression, OmegaGuardGoal::IndexedCeiling(expression, maximum)) == 1));
     }
     machine literal(value: i32) {
         return (value >= 0) && (value >= minimum) && ((maximum < 0) || (value <= maximum));
