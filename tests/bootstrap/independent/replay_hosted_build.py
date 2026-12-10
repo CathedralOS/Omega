@@ -62,12 +62,21 @@ def check_deployment(plan, packet, manifest):
                       for row in packages if row['role'] != 1)
     if sorted(row for row in plan if row[0] == 'package') != expected:
         raise ValueError('evaluated packages differ from the Product dependency graph')
-    paths = {row['path'] for row in manifest['units']}
-    paths.update(packages[row['supplier']]['root'] + '/' + row['path'] for row in manifest['build_units'])
+    paths = {row['path']: row['sha256'] for row in manifest['units']}
+    paths.update((packages[row['supplier']]['root'] + '/' + row['path'], row['sha256'])
+                 for row in manifest['build_units'])
     selected_paths = {row[1] for row in plan if row[0] == 'source'}
     missing = sorted(path for path in selected_paths if not path.startswith(('installed/', 'compiler/')) and path not in paths)
     if missing:
         raise ValueError(f'Product source selected by the Build is absent from the deployment: {missing}')
+    for row in plan:
+        if row[0] != 'source':
+            continue
+        path = row[1]
+        if path.startswith(('installed/system/', 'installed/core/')):
+            path = 'source/library/' + path.removeprefix('installed/')
+        if path in paths and row[-1] != paths[path]:
+            raise ValueError(f'evaluated source bytes differ from the deployment: {path}')
 
 
 def main():

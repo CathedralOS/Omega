@@ -1,7 +1,6 @@
 //! Observe the ordinary Linux hosted Build at the handoff to Product compilation.
 use package_compilation::build_declarations::BuildDeclaration;
 use package_manager::project::open_product;
-use std::collections::BTreeSet;
 use std::env;
 use std::path::{Path, PathBuf};
 use target::TargetProfile;
@@ -71,20 +70,24 @@ fn main() -> Result<(), String> {
             name(supplier)?
         ));
     }
-    let sources = product
-        .source()
-        .parsed
-        .files
-        .selected_files()
-        .map(|file| {
-            if file.origin.is_toolchain() && file.path.is_relative() {
-                Ok(format!("compiler/{}", file.path.display()))
-            } else {
-                relative(&file.path)
-            }
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    rows.extend(sources.into_iter().map(|path| format!("source\t{path}")));
+    for file in product.source().parsed.files.selected_files() {
+        let path = if file.origin.is_toolchain() && file.path.is_relative() {
+            format!("compiler/{}", file.path.display())
+        } else {
+            relative(&file.path)?
+        };
+        let owner = file
+            .package_identity
+            .and_then(|key| packages.package_name(key))
+            .unwrap_or("-");
+        let digest = wire::crypto::sha256::Sha256::digest(file.source.as_bytes());
+        rows.push(format!(
+            "source\t{path}\t{owner}\t{:?}\t{:?}\t{}",
+            file.dependency_scope,
+            file.origin,
+            wire::digest_encoder::hex(&digest)
+        ));
+    }
     rows.sort();
     for row in rows {
         println!("{row}");
