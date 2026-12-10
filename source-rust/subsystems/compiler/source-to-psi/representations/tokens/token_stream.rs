@@ -111,6 +111,20 @@ impl<'source> TokenStream<'source> {
         });
     }
 
+    /// Appends a pre-validated non-string source token (checked in debug builds).
+    #[inline(always)]
+    pub fn push_source_fast(&mut self, kind: TokenKind, span: Span) {
+        debug_assert!(
+            kind != TokenKind::StringLiteral,
+            "quoted literals require decoded bytes"
+        );
+        self.tokens.push(Token {
+            kind,
+            span,
+            decoded: Handle::invalid(),
+        });
+    }
+
     pub fn push_decoded(&mut self, span: Span, decode: impl FnOnce(&mut Vec<u8>)) {
         let Ok(()) = self.try_push_decoded::<std::convert::Infallible>(|bytes| {
             decode(bytes);
