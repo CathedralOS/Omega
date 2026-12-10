@@ -1,0 +1,159 @@
+use arrival_memberships.omg as am;
+use block_cleanup.omg as bc;
+
+public trait BlockBindingsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_arrival_memberships_binary_search_and_cast()
+    satisfies BlockBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+        machine_id: 1u64,
+        edge_id: 2u64,
+        arg_ordinal: 0u64,
+        source_place: 10u64,
+        dest_place: 20u64
+    };
+    let r1: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+        machine_id: 1u64,
+        edge_id: 5u64,
+        arg_ordinal: 1u64,
+        source_place: 11u64,
+        dest_place: 21u64
+    };
+    let pad: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+        machine_id: 0u64,
+        edge_id: 0u64,
+        arg_ordinal: 0u64,
+        source_place: 0u64,
+        dest_place: 0u64
+    };
+    let cat: |am|::ChangeCatalog = |am|::ChangeCatalog { len: 2u64, rows: [r0, r1, pad, pad, pad, pad, pad, pad] };
+    let dup_cat: |am|::ChangeCatalog = |am|::ChangeCatalog { len: 2u64, rows: [r0, r0, pad, pad, pad, pad, pad, pad] };
+
+    let hit: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64);
+    let miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 3u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+    let bad_path: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(cat, 1u64, 5u64, 1u64, 11u64, 1u64, 21u64, 3u64, 12u64);
+    let dup_err: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships(dup_cat, 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
+
+    assert_true(hit.ok && hit.cast_applied && hit.membership_mask == 12u64 && miss.ok && !miss.cast_applied && miss.membership_mask == 3u64 && !bad_path.ok
+        && !dup_err.ok);
+}
+
+machine test_frontier_range_queries_and_borrowed_source()
+    satisfies BlockBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let f0: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 2u64, path_len: 0u64 };
+    let f1: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 5u64, path_len: 0u64 };
+    let f2: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 5u64, path_len: 2u64 };
+    let f3: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 9u64, path_len: 0u64 };
+    let z: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 0u64, path_len: 0u64 };
+    let ft: |bc|::FrontierTable = |bc|::FrontierTable { len: 4u64, entries: [f0, f1, f2, f3, z, z, z, z] };
+
+    let has2: bool = |bc|::frontier_has_place(ft, 2u64);
+    let proj2: bool = |bc|::frontier_has_projected_place(ft, 2u64);
+    let proj5: bool = |bc|::frontier_has_projected_place(ft, 5u64);
+    let has7: bool = |bc|::frontier_has_place(ft, 7u64);
+
+    let unres_ok: bool = |am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, |am|::MULT_UNRESTRICTED, |am|::ACCESS_SHARED, has7, false, 0u64);
+    let unres_bad: bool = |am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, |am|::MULT_UNRESTRICTED, |am|::ACCESS_SHARED, has2, false, 0u64);
+    let affine_ok: bool = |am|::borrowed_argument_source_check(
+        false,
+        |am|::ACCESS_OWNED,
+        |am|::MULT_AFFINE,
+        |am|::ACCESS_SHARED,
+        true,
+        true,
+        |am|::ACCESS_MUTABLE
+    );
+
+    assert_true(has2 && !proj2 && proj5 && !has7 && unres_ok && !unres_bad && affine_ok);
+}
+
+machine test_block_entry_claims_and_cleanup_exit_frontier()
+    satisfies BlockBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let c0: |bc|::ClaimEntry = |bc|::ClaimEntry {
+        claim_id: 1u64,
+        place: 20u64,
+        path_tag: 7u64,
+        multiplicity: |am|::MULT_LINEAR,
+        kept: true
+    };
+    let cz: |bc|::ClaimEntry = |bc|::ClaimEntry {
+        claim_id: 0u64,
+        place: 0u64,
+        path_tag: 0u64,
+        multiplicity: 0u64,
+        kept: false
+    };
+    let arrived: |bc|::ClaimTable = |bc|::ClaimTable { len: 1u64, entries: [c0, cz, cz, cz, cz, cz, cz, cz] };
+
+    let s0: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+        claim_id: 9u64,
+        path_tag: 7u64,
+        expected_multiplicity: |am|::MULT_LINEAR,
+        active: true
+    };
+    let s1_inactive: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+        claim_id: 10u64,
+        path_tag: 8u64,
+        expected_multiplicity: |am|::MULT_LINEAR,
+        active: false
+    };
+    let s1_active: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+        claim_id: 10u64,
+        path_tag: 8u64,
+        expected_multiplicity: |am|::MULT_LINEAR,
+        active: true
+    };
+    let sz: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+        claim_id: 0u64,
+        path_tag: 0u64,
+        expected_multiplicity: 0u64,
+        active: false
+    };
+
+    let specs_ok: |bc|::EntryClaimList = |bc|::EntryClaimList { len: 2u64, specs: [s0, s1_inactive, sz, sz, sz, sz, sz, sz] };
+    let specs_missing: |bc|::EntryClaimList = |bc|::EntryClaimList { len: 2u64, specs: [s0, s1_active, sz, sz, sz, sz, sz, sz] };
+
+    let f_ret: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 20u64, path_len: 0u64 };
+    let fz: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 0u64, path_len: 0u64 };
+    let ft_ret: |bc|::FrontierTable = |bc|::FrontierTable { len: 1u64, entries: [f_ret, fz, fz, fz, fz, fz, fz, fz] };
+
+    assert_true(|bc|::check_block_entry_claims(arrived, specs_ok, 20u64) && !|bc|::check_block_entry_claims(arrived, specs_missing, 20u64) && |bc|::check_cleanup_exit_settled(
+        |bc|::EXIT_RETURN_STRUCTURAL,
+        20u64,
+        ft_ret,
+        arrived
+    ) && !|bc|::check_cleanup_exit_settled(|bc|::EXIT_RETURN, 0u64, ft_ret, arrived) && |bc|::check_cleanup_exit_settled(
+        |bc|::EXIT_SUCCESSOR,
+        0u64,
+        ft_ret,
+        arrived
+    ));
+}

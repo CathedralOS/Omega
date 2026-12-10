@@ -1,0 +1,333 @@
+// 1:1 Omega port of range-scoped affine frontier queries, block-entry claim
+// matching, and cleanup exit frontier validation from
+// `source-rust/subsystems/interpreter/instructions/terminators/block_bindings/block_bindings.rs`.
+
+public const EXIT_SUCCESSOR: u64 = 0u64;
+public const EXIT_RETURN: u64 = 1u64;
+public const EXIT_RETURN_STRUCTURAL: u64 = 2u64;
+
+public data FrontierEntry [copy] {
+    place: u64;
+    path_len: u64;
+}
+
+public data FrontierTable [copy] {
+    len: u64;
+    entries: [FrontierEntry; 8];
+}
+
+public data ClaimEntry [copy] {
+    claim_id: u64;
+    place: u64;
+    path_tag: u64;
+    multiplicity: u64;
+    kept: bool;
+}
+
+public data ClaimTable [copy] {
+    len: u64;
+    entries: [ClaimEntry; 8];
+}
+
+public data EntryClaimSpec [copy] {
+    claim_id: u64;
+    path_tag: u64;
+    expected_multiplicity: u64;
+    active: bool;
+}
+
+public data EntryClaimList [copy] {
+    len: u64;
+    specs: [EntryClaimSpec; 8];
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine lower_bound_place(
+    table: FrontierTable,
+    target_place: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires table.len <= 8u64
+    requires lo <= 8u64
+    requires hi <= 8u64
+    requires fuel <= 8u64
+    terminates by fuel
+{
+    transition (fuel == 0u64 || lo >= hi) {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            transition (mid >= 8u64) {
+                true -> lo,
+                false -> {
+                    transition (table.entries[mid].place < target_place) {
+                        true -> lower_bound_place(table, target_place, mid + 1u64, hi, fuel - 1u64),
+                        false -> lower_bound_place(table, target_place, lo, mid, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Range-scoped O(log N) place presence check mirroring `frontier_has_place`.
+public machine frontier_has_place(
+    table: FrontierTable,
+    place: u64
+) -> bool
+    requires table.len <= 8u64
+{
+    let raw: u64 = lower_bound_place(table, place, 0u64, table.len, 8u64);
+    let idx: u64 = min_u64(raw, 8u64);
+    transition (idx >= table.len || idx >= 8u64) {
+        true -> false,
+        false -> {
+            table.entries[idx].place == place
+        }
+    }
+}
+
+machine scan_projected_from(
+    table: FrontierTable,
+    place: u64,
+    idx: u64
+) -> bool
+    requires table.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= table.len || idx >= 8u64) {
+        true -> false,
+        false -> {
+            let entry: FrontierEntry = table.entries[idx];
+            transition (entry.place != place) {
+                true -> false,
+                false -> {
+                    transition (entry.path_len > 0u64) {
+                        true -> true,
+                        false -> scan_projected_from(table, place, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Range-scoped projected-path check mirroring `frontier_has_projected_place`.
+public machine frontier_has_projected_place(
+    table: FrontierTable,
+    place: u64
+) -> bool
+    requires table.len <= 8u64
+{
+    let raw: u64 = lower_bound_place(table, place, 0u64, table.len, 8u64);
+    let idx: u64 = min_u64(raw, 8u64);
+    scan_projected_from(table, place, idx)
+}
+
+machine pick_bool(
+    cond: bool,
+    a: bool,
+    b: bool
+) -> bool {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_bool_8(
+    arr: [bool; 8],
+    slot: u64,
+    val: bool
+) -> [bool; 8] {
+    [
+        pick_bool(slot == 0u64, val, arr[0u64]),
+        pick_bool(slot == 1u64, val, arr[1u64]),
+        pick_bool(slot == 2u64, val, arr[2u64]),
+        pick_bool(slot == 3u64, val, arr[3u64]),
+        pick_bool(slot == 4u64, val, arr[4u64]),
+        pick_bool(slot == 5u64, val, arr[5u64]),
+        pick_bool(slot == 6u64, val, arr[6u64]),
+        pick_bool(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine find_matching_spec(
+    specs: EntryClaimList,
+    used: [bool; 8],
+    path_tag: u64,
+    idx: u64
+) -> u64
+    requires specs.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= specs.len || idx >= 8u64) {
+        true -> 8u64,
+        false -> {
+            let sp: EntryClaimSpec = specs.specs[idx];
+            transition (sp.active && !used[idx] && sp.path_tag == path_tag) {
+                true -> idx,
+                false -> find_matching_spec(specs, used, path_tag, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine any_unconsumed_active(
+    specs: EntryClaimList,
+    used: [bool; 8],
+    idx: u64
+) -> bool
+    requires specs.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= specs.len || idx >= 8u64) {
+        true -> false,
+        false -> {
+            transition (specs.specs[idx].active && !used[idx]) {
+                true -> true,
+                false -> any_unconsumed_active(specs, used, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine match_entry_claims_step(
+    arrived: ClaimTable,
+    specs: EntryClaimList,
+    used: [bool; 8],
+    param_place: u64,
+    idx: u64
+) -> bool
+    requires arrived.len <= 8u64
+    requires specs.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= arrived.len || idx >= 8u64) {
+        true -> {
+            !any_unconsumed_active(specs, used, 0u64)
+        },
+        false -> {
+            let claim: ClaimEntry = arrived.entries[idx];
+            transition (claim.place != param_place) {
+                true -> match_entry_claims_step(arrived, specs, used, param_place, idx + 1u64),
+                false -> {
+                    let found: u64 = find_matching_spec(specs, used, claim.path_tag, 0u64);
+                    transition (found >= 8u64) {
+                        true -> false,
+                        false -> {
+                            transition (specs.specs[found].expected_multiplicity != claim.multiplicity) {
+                                true -> false,
+                                false -> match_entry_claims_step(arrived, specs, set_bool_8(used, found, true), param_place, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_block_bindings` block_entry_claims matching for one parameter.
+public machine check_block_entry_claims(
+    arrived: ClaimTable,
+    specs: EntryClaimList,
+    param_place: u64
+) -> bool
+    requires arrived.len <= 8u64
+    requires specs.len <= 8u64
+{
+    transition (specs.len == 0u64) {
+        true -> true,
+        false -> {
+            let empty_used: [bool; 8] = [false, false, false, false, false, false, false, false];
+            match_entry_claims_step(arrived, specs, empty_used, param_place, 0u64)
+        }
+    }
+}
+
+machine unsettled_frontier_step(
+    frontier: FrontierTable,
+    has_returned: bool,
+    returned_place: u64,
+    idx: u64
+) -> bool
+    requires frontier.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= frontier.len || idx >= 8u64) {
+        true -> false,
+        false -> {
+            let entry: FrontierEntry = frontier.entries[idx];
+            let is_returned: bool = has_returned && entry.place == returned_place;
+            transition (!is_returned) {
+                true -> true,
+                false -> unsettled_frontier_step(frontier, has_returned, returned_place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine unsettled_claims_step(
+    claims: ClaimTable,
+    has_returned: bool,
+    returned_place: u64,
+    idx: u64
+) -> bool
+    requires claims.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= claims.len || idx >= 8u64) {
+        true -> false,
+        false -> {
+            let claim: ClaimEntry = claims.entries[idx];
+            let is_returned: bool = has_returned && claim.place == returned_place;
+            transition (claim.kept && !is_returned) {
+                true -> true,
+                false -> unsettled_claims_step(claims, has_returned, returned_place, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_cleanup_actions` non-successor return frontier settlement check.
+public machine check_cleanup_exit_settled(
+    exit_kind: u64,
+    returned_place: u64,
+    frontier: FrontierTable,
+    claims: ClaimTable
+) -> bool
+    requires frontier.len <= 8u64
+    requires claims.len <= 8u64
+{
+    transition (exit_kind == EXIT_SUCCESSOR) {
+        true -> true,
+        false -> {
+            let has_ret: bool = exit_kind == EXIT_RETURN_STRUCTURAL;
+            let bad_affine: bool = unsettled_frontier_step(frontier, has_ret, returned_place, 0u64);
+            let bad_claims: bool = unsettled_claims_step(claims, has_ret, returned_place, 0u64);
+            !bad_affine && !bad_claims
+        }
+    }
+}
