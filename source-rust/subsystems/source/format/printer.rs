@@ -1193,35 +1193,38 @@ impl<'a> Printer<'a> {
     fn is_declaration_with_block(
         &self,
         declaration_start_index: usize,
-        end_token_index: usize,
+        item_limit_index: usize,
     ) -> bool {
-        let mut keyword_index = declaration_start_index;
-        if keyword_index < end_token_index
-            && self.tokens[keyword_index].kind == TokenKind::Keyword(KeywordKind::Public)
+        let mut declaration_keyword_index = declaration_start_index;
+        if declaration_keyword_index < item_limit_index
+            && self.tokens[declaration_keyword_index].kind
+                == TokenKind::Keyword(KeywordKind::Public)
         {
-            keyword_index += 1;
+            declaration_keyword_index += 1;
         }
-        if keyword_index < end_token_index && self.is_ident(keyword_index, "boundary") {
-            keyword_index += 1;
+        if declaration_keyword_index < item_limit_index
+            && self.is_ident(declaration_keyword_index, "boundary")
+        {
+            declaration_keyword_index += 1;
         }
-        if keyword_index >= end_token_index {
+        if declaration_keyword_index >= item_limit_index {
             return false;
         }
         let is_declaration_keyword = matches!(
-            self.tokens[keyword_index].kind,
+            self.tokens[declaration_keyword_index].kind,
             TokenKind::Keyword(KeywordKind::Data | KeywordKind::State | KeywordKind::Struct)
-        ) || self.is_ident(keyword_index, "trait")
-            || self.is_ident(keyword_index, "namespace")
-            || self.is_ident(keyword_index, "proposition")
-            || self.is_ident(keyword_index, "proof")
-            || self.is_ident(keyword_index, "lemma");
+        ) || self.is_ident(declaration_keyword_index, "trait")
+            || self.is_ident(declaration_keyword_index, "namespace")
+            || self.is_ident(declaration_keyword_index, "proposition")
+            || self.is_ident(declaration_keyword_index, "proof")
+            || self.is_ident(declaration_keyword_index, "lemma");
 
         let body_delimiter_index =
-            self.find_decl_body_or_semi(declaration_start_index, end_token_index);
-        let opens_brace = body_delimiter_index.is_some_and(|delimiter_index| {
+            self.find_decl_body_or_semi(declaration_start_index, item_limit_index);
+        let has_opening_brace = body_delimiter_index.is_some_and(|delimiter_index| {
             self.tokens[delimiter_index].kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
         });
-        if is_declaration_keyword && opens_brace {
+        if is_declaration_keyword && has_opening_brace {
             // Exclude `data Foo = Bar { ... };` (alias to record literal) by checking no top-level `=` before `{`.
             let open_brace_index = body_delimiter_index.unwrap();
             return self
@@ -1233,18 +1236,18 @@ impl<'a> Printer<'a> {
                 .is_none();
         }
         // Also recognize `public Impl satisfies Trait { ... }` conformances!
-        if opens_brace {
+        if has_opening_brace {
             let open_brace_index = body_delimiter_index.unwrap();
-            let has_satisfies =
+            let has_satisfies_keyword =
                 self.has_top_level_ident(declaration_start_index, open_brace_index, "satisfies");
-            let has_equal = self
+            let has_top_level_equals = self
                 .find_top_level(
                     declaration_start_index,
                     open_brace_index,
                     PunctuationKind::Equal,
                 )
                 .is_some();
-            if has_satisfies && !has_equal {
+            if has_satisfies_keyword && !has_top_level_equals {
                 return true;
             }
         }
@@ -1254,35 +1257,35 @@ impl<'a> Printer<'a> {
     fn format_declaration_block_item(
         &mut self,
         declaration_start_index: usize,
-        end_token_index: usize,
+        item_limit_index: usize,
         indent: usize,
     ) -> usize {
         self.start_line(indent);
         let Some(open_brace_index) =
-            self.find_decl_body_or_semi(declaration_start_index, end_token_index)
+            self.find_decl_body_or_semi(declaration_start_index, item_limit_index)
         else {
-            return self.format_statement(declaration_start_index, end_token_index, indent);
+            return self.format_statement(declaration_start_index, item_limit_index, indent);
         };
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, end_token_index)
-            .unwrap_or(end_token_index - 1);
+            .find_matching_delimiter(open_brace_index, item_limit_index)
+            .unwrap_or(item_limit_index - 1);
 
         // Split header before `{` into head + optional clauses (`requires`, `ensures`, `access`).
-        let first_clause_token_index =
+        let header_end_token_index =
             self.find_decl_clause_start(declaration_start_index, open_brace_index);
-        self.format_inline_tokens(declaration_start_index, first_clause_token_index, indent);
-        let first_clause_index = self.scratch_clauses.len();
-        self.split_decl_clauses_into(first_clause_token_index, open_brace_index);
-        let end_clause_index = self.scratch_clauses.len();
-        let has_clauses = end_clause_index > first_clause_index;
+        self.format_inline_tokens(declaration_start_index, header_end_token_index, indent);
+        let first_scratch_clause_index = self.scratch_clauses.len();
+        self.split_decl_clauses_into(header_end_token_index, open_brace_index);
+        let scratch_clause_limit_index = self.scratch_clauses.len();
+        let has_clauses = scratch_clause_limit_index > first_scratch_clause_index;
         let mut header_has_trailing_comment = false;
-        if first_clause_token_index > declaration_start_index
-            && self.tokens[first_clause_token_index - 1].has_trailing_comment()
+        if header_end_token_index > declaration_start_index
+            && self.tokens[header_end_token_index - 1].has_trailing_comment()
         {
-            self.emit_trailing_comment(first_clause_token_index - 1);
+            self.emit_trailing_comment(header_end_token_index - 1);
             header_has_trailing_comment = true;
         }
-        for clause_index in first_clause_index..end_clause_index {
+        for clause_index in first_scratch_clause_index..scratch_clause_limit_index {
             let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
             self.emit_leading_comments_and_blank_lines(
                 clause_start_index,
@@ -1299,17 +1302,17 @@ impl<'a> Printer<'a> {
                 self.emit_trailing_comment(clause_end_index - 1);
             }
         }
-        self.scratch_clauses.truncate(first_clause_index);
+        self.scratch_clauses.truncate(first_scratch_clause_index);
 
         // Empty marker declarations like `public data BootMemory {}` stay compact `{}`.
-        let is_empty = open_brace_index + 1 == close_brace_index
+        let can_compact_empty_body = open_brace_index + 1 == close_brace_index
             && !header_has_trailing_comment
             && !self.tokens[open_brace_index].has_trailing_comment()
             && !self.tokens[close_brace_index].has_leading_comments()
             && !self.tokens[open_brace_index].has_leading_comments()
             && !self.tokens[open_brace_index].has_inline_comments()
             && !self.tokens[close_brace_index].has_inline_comments();
-        if is_empty && !has_clauses {
+        if can_compact_empty_body && !has_clauses {
             self.output.push(' ');
             self.emit_token_text(open_brace_index);
             self.emit_token_text(close_brace_index);
@@ -1318,12 +1321,12 @@ impl<'a> Printer<'a> {
             return close_brace_index + 1;
         }
 
-        let mut needs_break_before_brace = header_has_trailing_comment && !has_clauses;
+        let mut break_before_opening_brace = header_has_trailing_comment && !has_clauses;
         if self.tokens[open_brace_index].has_leading_comments() {
             self.emit_leading_comments_and_blank_lines(open_brace_index, indent, false);
-            needs_break_before_brace = true;
+            break_before_opening_brace = true;
         }
-        if needs_break_before_brace {
+        if break_before_opening_brace {
             self.start_line(indent);
             self.emit_token_text(open_brace_index);
         } else {
