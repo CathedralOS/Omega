@@ -118,13 +118,15 @@ fn caller_nominal_matches(
     match (actual.0, declared.0) {
         (OwnerForm::Package, OwnerForm::Package) => actual.1 == declared.1,
         (OwnerForm::ToolchainSource, OwnerForm::Toolchain) => {
-            actual.1
-                == Some(source_provenance::toolchain_source_revision_digest(
-                    revision_source,
-                ))
+            actual.1.is_some()
+                && actual.1
+                    == Some(source_provenance::toolchain_source_revision_digest(
+                        revision_source,
+                    ))
         }
         (OwnerForm::ToolchainSource, OwnerForm::ToolchainSource) => {
-            actual.1 == declared.1
+            actual.1.is_some()
+                && actual.1 == declared.1
                 && actual.1
                     == Some(source_provenance::toolchain_source_revision_digest(
                         revision_source,
@@ -339,12 +341,14 @@ pub fn caller_matches_machine(
             "policy caller's checked signature is absent",
         );
     };
-    let expected =
-        terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(signature, commitment);
     if owner != expected_owner
-        || module.identities.text(*machine_identity) != Some(expected.as_str())
         || module.identities.text(semantic).map(str::as_bytes) != Some(description.1[0].as_slice())
     {
+        return Ok(false);
+    }
+    let expected =
+        terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(signature, commitment);
+    if module.identities.text(*machine_identity) != Some(expected.as_str()) {
         return Ok(false);
     }
     let described = read_machine_caller_declaration(module, description, owner, *machine_identity)?;

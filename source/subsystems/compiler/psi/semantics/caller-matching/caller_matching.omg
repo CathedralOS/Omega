@@ -1,0 +1,438 @@
+// 1:1 port of `structural/structural_qualifications/caller_matching.rs` and
+// routed-domain replacement checks from `default_operations.rs`.
+
+public const OWNER_PACKAGE: u64 = 0u64;
+public const OWNER_TOOLCHAIN: u64 = 1u64;
+public const OWNER_TOOLCHAIN_SOURCE: u64 = 2u64;
+public const OWNER_OTHER: u64 = 3u64;
+
+public const PARAM_TYPE: u64 = 0u64;
+public const PARAM_CONST: u64 = 1u64;
+public const PARAM_MACHINE: u64 = 2u64;
+public const PARAM_PROPOSITION: u64 = 3u64;
+
+public const MATCH_FALSE: u64 = 0u64;
+public const MATCH_TRUE: u64 = 1u64;
+public const MATCH_ERR_NO_STATIC_ACCOUNT: u64 = 2u64;
+public const MATCH_ERR_CAPTURE: u64 = 3u64;
+public const MATCH_ERR_UNSUPPORTED_PARAM: u64 = 4u64;
+public const MATCH_ERR_BAD_ROUTE: u64 = 5u64;
+
+public data CallerNominal [copy] {
+    owner: u64;
+    has_digest: bool;
+    digest: u64;
+    path_id: u64;
+}
+
+public data TelescopeParamRow [copy] {
+    kind: u64;
+    expected_id: u64;
+    has_const_identity: bool;
+}
+
+public data MachineCallerInput [copy] {
+    is_exact_machine_route: bool;
+    description_is_boundary: bool;
+    route_owner: u64;
+    expected_owner: u64;
+    route_semantic: u64;
+    expected_semantic: u64;
+    route_machine_identity: u64;
+    expected_machine_identity: u64;
+    described_sig: u64;
+    expected_sig: u64;
+    actual_decl: CallerNominal;
+    described_decl: CallerNominal;
+    actual_entry: CallerNominal;
+    described_entry: CallerNominal;
+    revision_digest: u64;
+    has_specialization: bool;
+    has_closed_reach_app: bool;
+    spec_has_capture: bool;
+    app_has_capture: bool;
+    spec_commitment: u64;
+    app_commitment: u64;
+    spec_template_id: u64;
+    app_template_id: u64;
+}
+
+public data DomainDeclRow [copy] {
+    id: u64;
+    req_start: u64;
+    req_len: u64;
+    has_routes: bool;
+    caller_authorized: bool;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+// =========================================================================
+// 1:1 port of `caller_matching.rs`
+// =========================================================================
+
+public machine caller_nominal_matches(
+    actual: CallerNominal,
+    declared: CallerNominal,
+    revision_digest: u64
+) -> bool {
+    match actual.path_id == declared.path_id {
+        false -> false,
+        true ->
+            match actual.owner == OWNER_PACKAGE && declared.owner == OWNER_PACKAGE {
+                true -> actual.has_digest == declared.has_digest && (!actual.has_digest || actual.digest == declared.digest),
+                false ->
+                    match actual.owner == OWNER_TOOLCHAIN_SOURCE && declared.owner == OWNER_TOOLCHAIN {
+                        true -> actual.has_digest && actual.digest == revision_digest,
+                        false ->
+                            match actual.owner == OWNER_TOOLCHAIN_SOURCE && declared.owner == OWNER_TOOLCHAIN_SOURCE {
+                                true -> actual.has_digest && declared.has_digest && actual.digest == declared.digest && actual.digest == revision_digest,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine check_telescope_args_loop(
+    static_args: @[u64],
+    telescope: @[TelescopeParamRow],
+    idx: u64
+) -> u64
+    requires idx <= static_args.length
+    terminates by static_args.length - idx
+{
+    match idx < static_args.length {
+        false -> MATCH_TRUE,
+        true ->
+            match idx < telescope.length {
+                false -> MATCH_FALSE,
+                true -> {
+                    let arg: u64 = static_args[idx];
+                    let param: TelescopeParamRow = telescope[idx];
+                    match param.kind == PARAM_TYPE {
+                        true ->
+                            match arg == param.expected_id {
+                                false -> MATCH_FALSE,
+                                true -> check_telescope_args_loop(static_args, telescope, idx + 1u64)
+                            },
+                        false ->
+                            match param.kind == PARAM_CONST {
+                                true ->
+                                    match param.has_const_identity && arg == param.expected_id {
+                                        false -> MATCH_FALSE,
+                                        true -> check_telescope_args_loop(static_args, telescope, idx + 1u64)
+                                    },
+                                false -> MATCH_ERR_UNSUPPORTED_PARAM
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `caller_matches_machine` + `machine_caller_application_matches`
+// with cheap-first owner & semantic rejection.
+public machine caller_matches_machine(
+    input: MachineCallerInput,
+    static_args: @[u64],
+    telescope: @[TelescopeParamRow]
+) -> u64 {
+    match input.is_exact_machine_route {
+        false -> MATCH_ERR_BAD_ROUTE,
+        true ->
+            match input.description_is_boundary {
+                true -> MATCH_FALSE,
+                false ->
+                    match input.route_owner == input.expected_owner && input.route_semantic == input.expected_semantic && input.route_machine_identity == input.expected_machine_identity {
+                        false -> MATCH_FALSE,
+                        true ->
+                            match caller_nominal_matches(input.actual_decl, input.described_decl, input.revision_digest) {
+                                false -> MATCH_ERR_BAD_ROUTE,
+                                true ->
+                                    match input.described_sig == input.expected_sig {
+                                        false -> MATCH_FALSE,
+                                        true ->
+                                            match caller_nominal_matches(input.actual_entry, input.described_entry, input.revision_digest) {
+                                                false -> MATCH_FALSE,
+                                                true ->
+                                                    match input.has_specialization {
+                                                        false ->
+                                                            match static_args.length == 0u64 {
+                                                                true -> MATCH_TRUE,
+                                                                false -> MATCH_FALSE
+                                                            },
+                                                        true ->
+                                                            match input.has_closed_reach_app {
+                                                                false -> MATCH_ERR_NO_STATIC_ACCOUNT,
+                                                                true ->
+                                                                    match input.spec_has_capture || input.app_has_capture {
+                                                                        true -> MATCH_ERR_CAPTURE,
+                                                                        false ->
+                                                                            match input.spec_commitment == input.app_commitment && input.spec_template_id == input.app_template_id
+                                                                                    && static_args.length == telescope.length {
+                                                                                false -> MATCH_FALSE,
+                                                                                true -> check_telescope_args_loop(static_args, telescope, 0u64)
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `default_operations.rs::{domain_closure_ids, unauthorized_routed_domain}`
+// =========================================================================
+
+machine find_domain_loop(
+    domains: @[DomainDeclRow],
+    id: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= domains.length
+    terminates by domains.length - idx
+{
+    match idx < domains.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match domains[idx].id == id {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_domain_loop(domains, id, idx + 1u64)
+            }
+    }
+}
+
+machine u64_slice_contains_loop(
+    buf: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match idx < buf.length {
+                false -> false,
+                true ->
+                    match buf[idx] == target {
+                        true -> true,
+                        false -> u64_slice_contains_loop(buf, len, target, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine push_unique_id(
+    buf: @mutable [u64],
+    len: u64,
+    id: u64
+) -> u64 {
+    match u64_slice_contains_loop(@buf[..], len, id, 0u64) {
+        true -> len,
+        false ->
+            match len < buf.length {
+                false -> len,
+                true -> {
+                    buf[len] = id;
+                    len +% 1u64
+                }
+            }
+    }
+}
+
+machine expand_required_edges_loop(
+    req_edges: @[u64],
+    start: u64,
+    len: u64,
+    off: u64,
+    out_buf: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> out_len,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < req_edges.length {
+                false -> out_len,
+                true -> {
+                    let next_len: u64 = push_unique_id(out_buf, out_len, req_edges[idx]);
+                    expand_required_edges_loop(req_edges, start, len, off + 1u64, out_buf, next_len)
+                }
+            }
+        }
+    }
+}
+
+machine closure_seed_loop(
+    seeds: @[u64],
+    idx: u64,
+    out_buf: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= seeds.length
+    terminates by seeds.length - idx
+{
+    match idx < seeds.length {
+        false -> out_len,
+        true -> {
+            let next_len: u64 = push_unique_id(out_buf, out_len, seeds[idx]);
+            closure_seed_loop(seeds, idx + 1u64, out_buf, next_len)
+        }
+    }
+}
+
+machine closure_bfs_loop(
+    domains: @[DomainDeclRow],
+    req_edges: @[u64],
+    out_buf: @mutable [u64],
+    scan_idx: u64,
+    cur_len: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match scan_idx >= cur_len || fuel == 0u64 {
+        true -> cur_len,
+        false ->
+            match scan_idx < out_buf.length {
+                false -> cur_len,
+                true -> {
+                    let id: u64 = out_buf[scan_idx];
+                    let dhit: LookupU64 = find_domain_loop(domains, id, 0u64);
+                    let next_len: u64 = match dhit.found && dhit.value < domains.length {
+                        false -> cur_len,
+                        true -> {
+                            let d: DomainDeclRow = domains[dhit.value];
+                            expand_required_edges_loop(req_edges, d.req_start, d.req_len, 0u64, out_buf, cur_len)
+                        }
+                    };
+                    closure_bfs_loop(domains, req_edges, out_buf, scan_idx +% 1u64, next_len, fuel - 1u64)
+                }
+            }
+    }
+}
+
+public machine domain_closure_collect(
+    domains: @[DomainDeclRow],
+    req_edges: @[u64],
+    seeds: @[u64],
+    out_buf: @mutable [u64],
+    fuel: u64
+) -> u64 {
+    let seeded: u64 = closure_seed_loop(seeds, 0u64, out_buf, 0u64);
+    closure_bfs_loop(domains, req_edges, out_buf, 0u64, seeded, fuel)
+}
+
+machine check_routed_domains_loop(
+    domains: @[DomainDeclRow],
+    req_edges: @[u64],
+    required_ids: @[u64],
+    req_len: u64,
+    delivered_seeds: @[u64],
+    deliv_buf: @mutable [u64],
+    deliv_computed: bool,
+    deliv_len: u64,
+    fuel: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= req_len
+    terminates by req_len - idx
+{
+    match idx < req_len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match idx < required_ids.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true -> {
+                    let id: u64 = required_ids[idx];
+                    let dhit: LookupU64 = find_domain_loop(domains, id, 0u64);
+                    match dhit.found && dhit.value < domains.length && domains[dhit.value].has_routes {
+                        false ->
+                            check_routed_domains_loop(
+                                domains,
+                                req_edges,
+                                required_ids,
+                                req_len,
+                                delivered_seeds,
+                                deliv_buf,
+                                deliv_computed,
+                                deliv_len,
+                                fuel,
+                                idx + 1u64
+                            ),
+                        true -> {
+                            let actual_deliv_len: u64 = match deliv_computed {
+                                true -> deliv_len,
+                                false -> domain_closure_collect(domains, req_edges, delivered_seeds, deliv_buf, fuel)
+                            };
+                            match u64_slice_contains_loop(@deliv_buf[..], actual_deliv_len, id, 0u64) {
+                                true ->
+                                    check_routed_domains_loop(
+                                        domains,
+                                        req_edges,
+                                        required_ids,
+                                        req_len,
+                                        delivered_seeds,
+                                        deliv_buf,
+                                        true,
+                                        actual_deliv_len,
+                                        fuel,
+                                        idx + 1u64
+                                    ),
+                                false ->
+                                    match domains[dhit.value].caller_authorized {
+                                        true ->
+                                            check_routed_domains_loop(
+                                                domains,
+                                                req_edges,
+                                                required_ids,
+                                                req_len,
+                                                delivered_seeds,
+                                                deliv_buf,
+                                                true,
+                                                actual_deliv_len,
+                                                fuel,
+                                                idx + 1u64
+                                            ),
+                                        false -> LookupU64 { found: true, value: id }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `unauthorized_routed_domain` with lazy delivered-closure computation.
+public machine find_unauthorized_routed_domain(
+    domains: @[DomainDeclRow],
+    req_edges: @[u64],
+    required_seeds: @[u64],
+    delivered_seeds: @[u64],
+    req_buf: @mutable [u64],
+    deliv_buf: @mutable [u64],
+    fuel: u64
+) -> LookupU64 {
+    match required_seeds.length == 0u64 {
+        true -> LookupU64 { found: false, value: 0u64 },
+        false -> {
+            let req_len: u64 = domain_closure_collect(domains, req_edges, required_seeds, req_buf, fuel);
+            check_routed_domains_loop(domains, req_edges, @req_buf[..], req_len, delivered_seeds, deliv_buf, false, 0u64, fuel, 0u64)
+        }
+    }
+}
