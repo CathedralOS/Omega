@@ -15,7 +15,7 @@ machine omega_subword_ceiling(bits: i32) -> i32 {
 }
 
 machine omega_integer_policy_carrier(kind: i32) -> i32 {
-    transition (kind == 288) || (kind == 320) || (kind == 576) {
+    transition (kind == 288) || (kind == 320) || (kind == 544) || (kind == 576) {
         true -> return kind % 256
         _ -> return kind
     }

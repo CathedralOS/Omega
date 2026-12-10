@@ -608,7 +608,8 @@ machine OmegaScalarCompiler::same_sum_places_at(
 
 machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expected: i32, offset: i32) -> i32 {
     transition offset {
-        0 -> return self.same_scalar_place(expr, expected)
+        0 -> return (self.same_scalar_place(expr, expected) == 1) ||
+            ((self.interval_literal(expr) >= 0) && (self.interval_literal(expr) == self.interval_literal(expected)))
         8 -> slice_operand()
         _ -> return 0
     }

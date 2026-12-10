@@ -3975,6 +3975,224 @@ machine main() -> u8 {
     )
 
 
+def literal_pair_wrapping_u32_and_stable_slice_term_cases():
+    policy_core = b"public domain<T> T::Wrapping; public domain<T> T::Trapping;\n"
+
+    def wrap_pkg(src):
+        units = [(0, src), (1, policy_core)]
+        paths = ["main.omg", "numeric/numeric_policy.omg"]
+        return encode([("app", 0), ("omega", 1)], [], units, 0, b"main", paths=paths)[0]
+
+    pos_src = rb"""
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+data Flag { busy: u64; }
+
+machine use_pair(step_t: u64) -> u64
+    requires step_t == 58 || step_t == 65
+{
+    let a: u64 = forward_pair(step_t);
+    match step_t <= 65 && step_t >= 58 {
+        true -> a,
+        _ -> 0
+    }
+}
+
+machine forward_pair(x: u64) -> u64
+    requires x == 58 || x == 65
+{
+    x - 58
+}
+
+machine wadd32(a: u32, b: u32) -> u32 {
+    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u32 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let r: u32 in |numeric_policy|::Wrapping = aw + bw;
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wsub32(a: u32, b: u32) -> u32 {
+    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u32 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let r: u32 in |numeric_policy|::Wrapping = aw - bw;
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wmul32(a: u32, b: u32) -> u32 {
+    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u32 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let r: u32 in |numeric_policy|::Wrapping = aw * bw;
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wshl32(a: u32, s: u8) -> u32 {
+    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let r: u32 in |numeric_policy|::Wrapping = aw << s;
+    r as - |numeric_policy|::Wrapping
+}
+
+machine cast_wide_i32(raw: u32) -> i32 {
+    match raw < 2147483648u32 {
+        true -> raw as i32,
+        _ -> 0i32
+    }
+}
+
+machine cast_wide_i64(raw: u64) -> i64 {
+    match raw < 9223372036854775808u64 {
+        true -> raw as i64,
+        _ -> 0i64
+    }
+}
+
+machine bump_val(x: u32) -> u32 { wadd32(x, 1u32) }
+
+machine run_sibling(acc: u32, t: u64) -> u32
+    requires t <= 4
+    terminates?
+{
+    transition t < 4 {
+        true -> run_sibling(bump_val(acc), t + 1),
+        _ -> acc
+    }
+}
+
+machine consume_chunk(f: @mutable Flag, block: @[u8], base: u64)
+    requires base <= block.length && 64 <= block.length - base
+{
+    f.busy = block[base] as u64;
+}
+
+machine finish_chunk(block: @[u8], pos: u64) -> u64
+    requires pos <= block.length
+{
+    pos
+}
+
+machine feed_chunk(f: @mutable Flag, data: @[u8], pos: u64) -> u64
+    requires pos < data.length
+{
+    match f.busy == 0 && 64 <= data.length - pos {
+        true -> {
+            consume_chunk(f, data, pos);
+            finish_chunk(data, pos + 64)
+        },
+        _ -> pos
+    }
+}
+
+machine main() -> u8 terminates? {
+    let p_sel: u64 = match true { true -> 58, _ -> 65 };
+    let p1: u64 = use_pair(p_sel);
+    let p2: u64 = use_pair(65);
+    let wa: u32 = wadd32(4294967295u32, 2u32);
+    let ws: u32 = wsub32(1u32, 3u32);
+    let wm: u32 = wmul32(4294967295u32, 4294967295u32);
+    let wl: u32 = wshl32(1u32, 33u8);
+    let ci32: i32 = cast_wide_i32(2147483647u32);
+    let ci64: i64 = cast_wide_i64(9223372036854775807u64);
+    let sib: u32 = run_sibling(10u32, 0);
+    mutable fl: Flag;
+    mutable buf: [u8; 64];
+    buf[0] = 7u8;
+    let next_pos: u64 = feed_chunk(@mutable fl, @buf[..], 0);
+    match p1 == 0 && p2 == 7 &&
+        wa == 1u32 && ws == 4294967294u32 && wm == 1u32 && wl == 2u32 &&
+        ci32 == 2147483647i32 && ci64 == 9223372036854775807i64 &&
+        sib == 14u32 && fl.busy == 7 && next_pos == 64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_pair_middle = rb"""
+machine need_pair(step_t: u64) -> u64
+    requires step_t == 58 || step_t == 65
+{ step_t }
+machine main() -> u8 {
+    let _: u64 = need_pair(60);
+    0
+}
+"""
+
+    neg_pair_too_tight = rb"""
+machine need_le64(x: u64) -> u64 requires x <= 64 { x }
+machine bad(step_t: u64) -> u64
+    requires step_t == 58 || step_t == 65
+{ need_le64(step_t) }
+machine main() -> u8 {
+    let _: u64 = bad(58);
+    0
+}
+"""
+
+    neg_wide_i32_le = rb"""
+machine bad(raw: u32) -> i32 {
+    match raw <= 2147483648u32 {
+        true -> raw as i32,
+        _ -> 0i32
+    }
+}
+machine main() -> u8 { let _: i32 = bad(0u32); 0 }
+"""
+
+    neg_wrap32_implicit_drop = rb"""
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine bad(a: u32) -> u32 {
+    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    aw + 1u32
+}
+machine main() -> u8 { let _: u32 = bad(1u32); 0 }
+"""
+
+    neg_mut_sibling_arg = rb"""
+machine bump_m(m: @mutable u64) -> u32 { m = 10; 0u32 }
+machine need_le2(tag: u32, t: u64) -> u64 requires t <= 2 { t }
+machine bad() -> u64 {
+    mutable m: u64 = 0;
+    match m < 2 {
+        true -> need_le2(bump_m(@mutable m), m + 1),
+        _ -> 0
+    }
+}
+machine main() -> u8 { let _: u64 = bad(); 0 }
+"""
+
+    neg_slice_short_63 = rb"""
+data Flag { busy: u64; }
+machine consume_chunk(f: @mutable Flag, block: @[u8], base: u64)
+    requires base <= block.length && 64 <= block.length - base
+{ f.busy = 1; }
+machine bad(f: @mutable Flag, data: @[u8], pos: u64) requires pos < data.length {
+    match 63 <= data.length - pos {
+        true -> { consume_chunk(f, data, pos); },
+        _ -> {}
+    };
+}
+machine main() -> u8 { mutable f: Flag; mutable b: [u8; 64]; bad(@mutable f, @b[..], 0); 0 }
+"""
+
+    return (
+        [
+            ("literal-pair-wrapping-u32-and-stable-slice-term", wrap_pkg(pos_src), 42),
+        ],
+        [
+            ("literal-pair-middle-value-refused",
+             encode([("app", 0)], [], [(0, neg_pair_middle)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("literal-pair-tighter-bound-refused",
+             encode([("app", 0)], [], [(0, neg_pair_too_tight)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wide-i32-inclusive-bound-refused",
+             encode([("app", 0)], [], [(0, neg_wide_i32_le)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wrapping-u32-implicit-drop-refused", wrap_pkg(neg_wrap32_implicit_drop), 1),
+            ("mutable-bound-arg-with-sibling-call-refused",
+             encode([("app", 0)], [], [(0, neg_mut_sibling_arg)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("statement-arm-slice-term-short-63-refused",
+             encode([("app", 0)], [], [(0, neg_slice_short_63)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -4095,4 +4313,7 @@ if __name__ == "__main__":
     oc_pos, oc_neg = ordinary_call_stable_conjunct_and_mut_slice_len_cases()
     programs.extend(oc_pos)
     refusals.extend(oc_neg)
+    lp_pos, lp_neg = literal_pair_wrapping_u32_and_stable_slice_term_cases()
+    programs.extend(lp_pos)
+    refusals.extend(lp_neg)
     run_cases(__doc__, programs, refusals)

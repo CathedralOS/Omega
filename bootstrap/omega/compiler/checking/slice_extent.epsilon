@@ -99,6 +99,8 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
         return (self.extent_fact(state, before, slot, slot_offset, relation, term, width, bindings) == 1) ||
             (self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict), guard, truth) == 1) ||
+            (self.statement_arm_stable_goal(state, before,
+                OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict)) == 1) ||
             ((slot_offset == 8) && (self.slice_term_cancelled(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1));
     }
 }
