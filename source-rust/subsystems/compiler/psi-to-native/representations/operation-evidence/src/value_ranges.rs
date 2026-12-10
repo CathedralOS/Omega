@@ -93,6 +93,357 @@ impl ValueRange {
         Self::new(min, max)
     }
 
+    /// Convex hull (sound join) of two closed intervals for CFG merges.
+    pub const fn union(self, other: Self) -> Self {
+        Self {
+            min: if self.min < other.min {
+                self.min
+            } else {
+                other.min
+            },
+            max: if self.max > other.max {
+                self.max
+            } else {
+                other.max
+            },
+        }
+    }
+
+    /// Widening operator for loop-header fixpoint convergence within `carrier`.
+    /// Any bound that grew strictly beyond `previous` is widened to the
+    /// corresponding `carrier` endpoint, guaranteeing termination in at most
+    /// two steps per value while preserving stable bounds (e.g., `min = 0`).
+    pub const fn widen(previous: Self, next: Self, carrier: Self) -> Self {
+        let min = if next.min < previous.min {
+            carrier.min
+        } else {
+            previous.min
+        };
+        let max = if next.max > previous.max {
+            carrier.max
+        } else {
+            previous.max
+        };
+        Self { min, max }
+    }
+
+    /// Exact (Stage-03 overflow-checked) integer addition within `carrier`.
+    pub const fn add_exact(self, other: Self, carrier: Self) -> Option<Self> {
+        let (Some(lo), Some(hi)) = (self.min.checked_add(other.min), self.max.checked_add(other.max))
+        else {
+            return Some(carrier);
+        };
+        match Self::new(lo, hi) {
+            Some(sum) => sum.intersect(carrier),
+            None => None,
+        }
+    }
+
+    /// Wrapping integer addition within `carrier`: returns the tight sum when
+    /// no wrap is possible, otherwise widens soundly to `carrier`.
+    pub const fn add_wrapping(self, other: Self, carrier: Self) -> Self {
+        if let (Some(lo), Some(hi)) =
+            (self.min.checked_add(other.min), self.max.checked_add(other.max))
+            && lo >= carrier.min
+            && hi <= carrier.max
+        {
+            Self { min: lo, max: hi }
+        } else {
+            carrier
+        }
+    }
+
+    /// Exact (Stage-03 overflow-checked) integer subtraction within `carrier`.
+    pub const fn sub_exact(self, other: Self, carrier: Self) -> Option<Self> {
+        let (Some(lo), Some(hi)) = (self.min.checked_sub(other.max), self.max.checked_sub(other.min))
+        else {
+            return Some(carrier);
+        };
+        match Self::new(lo, hi) {
+            Some(diff) => diff.intersect(carrier),
+            None => None,
+        }
+    }
+
+    /// Wrapping integer subtraction within `carrier`.
+    pub const fn sub_wrapping(self, other: Self, carrier: Self) -> Self {
+        if let (Some(lo), Some(hi)) =
+            (self.min.checked_sub(other.max), self.max.checked_sub(other.min))
+            && lo >= carrier.min
+            && hi <= carrier.max
+        {
+            Self { min: lo, max: hi }
+        } else {
+            carrier
+        }
+    }
+
+    /// Exact (Stage-03 overflow-checked) integer multiplication within `carrier`.
+    pub const fn mul_exact(self, other: Self, carrier: Self) -> Option<Self> {
+        let (Some(a), Some(b), Some(c), Some(d)) = (
+            self.min.checked_mul(other.min),
+            self.min.checked_mul(other.max),
+            self.max.checked_mul(other.min),
+            self.max.checked_mul(other.max),
+        ) else {
+            return Some(carrier);
+        };
+        let lo = min4(a, b, c, d);
+        let hi = max4(a, b, c, d);
+        match Self::new(lo, hi) {
+            Some(prod) => prod.intersect(carrier),
+            None => None,
+        }
+    }
+
+    /// Wrapping integer multiplication within `carrier`.
+    pub const fn mul_wrapping(self, other: Self, carrier: Self) -> Self {
+        if let (Some(a), Some(b), Some(c), Some(d)) = (
+            self.min.checked_mul(other.min),
+            self.min.checked_mul(other.max),
+            self.max.checked_mul(other.min),
+            self.max.checked_mul(other.max),
+        ) {
+            let lo = min4(a, b, c, d);
+            let hi = max4(a, b, c, d);
+            if lo >= carrier.min && hi <= carrier.max {
+                return Self { min: lo, max: hi };
+            }
+        }
+        carrier
+    }
+
+    /// Truncating integer division by a provably positive divisor (`other.min > 0`).
+    pub const fn div_by_positive(self, other: Self, carrier: Self) -> Option<Self> {
+        if other.min <= 0 {
+            return None;
+        }
+        let a = self.min / other.min;
+        let b = self.min / other.max;
+        let c = self.max / other.min;
+        let d = self.max / other.max;
+        let lo = min4(a, b, c, d);
+        let hi = max4(a, b, c, d);
+        match Self::new(lo, hi) {
+            Some(quot) => quot.intersect(carrier),
+            None => None,
+        }
+    }
+
+    /// Truncating integer remainder by a provably positive divisor (`other.min > 0`).
+    pub const fn rem_by_positive(self, other: Self, carrier: Self) -> Option<Self> {
+        if other.min <= 0 {
+            return None;
+        }
+        let max_mag = other.max - 1;
+        let (lo, hi) = if self.min >= 0 {
+            (0, min2(self.max, max_mag))
+        } else if self.max <= 0 {
+            (max2(self.min, -max_mag), 0)
+        } else {
+            (max2(self.min, -max_mag), min2(self.max, max_mag))
+        };
+        match Self::new(lo, hi) {
+            Some(rem) => rem.intersect(carrier),
+            None => None,
+        }
+    }
+
+    /// Bitwise AND transfer function within `carrier`.
+    /// When either operand is non-negative (so its sign bit is 0 in two's
+    /// complement), the result is non-negative and bounded above by that
+    /// operand's maximum.
+    pub const fn bitwise_and(self, other: Self, carrier: Self) -> Self {
+        let bound = if self.min >= 0 && other.min >= 0 {
+            Some(Self {
+                min: 0,
+                max: min2(self.max, other.max),
+            })
+        } else if other.min >= 0 {
+            Some(Self {
+                min: 0,
+                max: other.max,
+            })
+        } else if self.min >= 0 {
+            Some(Self {
+                min: 0,
+                max: self.max,
+            })
+        } else {
+            None
+        };
+        match bound {
+            Some(r) => match r.intersect(carrier) {
+                Some(tight) => tight,
+                None => carrier,
+            },
+            None => carrier,
+        }
+    }
+
+    /// Bitwise OR transfer function for non-negative intervals within `carrier`.
+    pub const fn bitwise_or(self, other: Self, carrier: Self) -> Self {
+        if self.min >= 0 && other.min >= 0 {
+            let lo = max2(self.min, other.min);
+            let hi = min2(next_pow2_minus_1_nonneg(self.max | other.max), carrier.max);
+            if lo <= hi {
+                return Self { min: lo, max: hi };
+            }
+        }
+        carrier
+    }
+
+    /// Bitwise XOR transfer function for non-negative intervals within `carrier`.
+    pub const fn bitwise_xor(self, other: Self, carrier: Self) -> Self {
+        if self.min >= 0 && other.min >= 0 {
+            let hi = min2(next_pow2_minus_1_nonneg(self.max | other.max), carrier.max);
+            if 0 <= hi {
+                return Self { min: 0, max: hi };
+            }
+        }
+        carrier
+    }
+
+    /// Right-shift transfer function for a shift count strictly within `0..carrier_bits`.
+    pub const fn shift_right(self, shift: Self, carrier_bits: u8, signed: bool) -> Option<Self> {
+        if shift.min < 0 || shift.max >= carrier_bits as i128 {
+            return None;
+        }
+        let k_min = shift.min as u32;
+        let k_max = shift.max as u32;
+        if !signed || self.min >= 0 {
+            Self::new(self.min >> k_max, self.max >> k_min)
+        } else {
+            let lo = self.min >> k_min;
+            let hi = if self.max < 0 {
+                self.max >> k_max
+            } else {
+                self.max >> k_min
+            };
+            Self::new(lo, hi)
+        }
+    }
+
+    /// Left-shift transfer function for a non-negative value and shift count
+    /// within `0..carrier_bits`, widening to `carrier` if any bit could overflow.
+    pub const fn shift_left_checked(
+        self,
+        shift: Self,
+        carrier: Self,
+        carrier_bits: u8,
+    ) -> Self {
+        if self.min >= 0
+            && shift.min >= 0
+            && shift.max < carrier_bits as i128
+            && carrier.max >= 0
+        {
+            let k_min = shift.min as u32;
+            let k_max = shift.max as u32;
+            if self.max <= (carrier.max >> k_max) {
+                let lo = self.min << k_min;
+                let hi = self.max << k_max;
+                if lo >= carrier.min && hi <= carrier.max {
+                    return Self { min: lo, max: hi };
+                }
+            }
+        }
+        carrier
+    }
+
+    /// Saturating addition clamped to `carrier`.
+    pub const fn saturating_add(self, other: Self, carrier: Self) -> Self {
+        let lo = clamp_i128(self.min.saturating_add(other.min), carrier.min, carrier.max);
+        let hi = clamp_i128(self.max.saturating_add(other.max), carrier.min, carrier.max);
+        Self { min: lo, max: hi }
+    }
+
+    /// Saturating subtraction clamped to `carrier`.
+    pub const fn saturating_sub(self, other: Self, carrier: Self) -> Self {
+        let lo = clamp_i128(self.min.saturating_sub(other.max), carrier.min, carrier.max);
+        let hi = clamp_i128(self.max.saturating_sub(other.min), carrier.min, carrier.max);
+        Self { min: lo, max: hi }
+    }
+
+    /// Refines `(self, other)` along the `branch_taken` edge of `self == other`.
+    pub const fn refine_equal(self, other: Self, branch_taken: bool) -> (Option<Self>, Option<Self>) {
+        if branch_taken {
+            let common = self.intersect(other);
+            (common, common)
+        } else {
+            let left = if other.min == other.max {
+                exclude_point(self, other.min)
+            } else {
+                Some(self)
+            };
+            let right = if self.min == self.max {
+                exclude_point(other, self.min)
+            } else {
+                Some(other)
+            };
+            (left, right)
+        }
+    }
+
+    /// Refines `(self, other)` along the `branch_taken` edge of `self < other`.
+    pub const fn refine_less_than(
+        self,
+        other: Self,
+        branch_taken: bool,
+    ) -> (Option<Self>, Option<Self>) {
+        if branch_taken {
+            let left = match other.max.checked_sub(1) {
+                Some(hi) => self.intersect(Self { min: i128::MIN, max: hi }),
+                None => None,
+            };
+            let right = match self.min.checked_add(1) {
+                Some(lo) => other.intersect(Self { min: lo, max: i128::MAX }),
+                None => None,
+            };
+            (left, right)
+        } else {
+            // !(self < other) <=> self >= other
+            let left = self.intersect(Self {
+                min: other.min,
+                max: i128::MAX,
+            });
+            let right = other.intersect(Self {
+                min: i128::MIN,
+                max: self.max,
+            });
+            (left, right)
+        }
+    }
+
+    /// Refines `(self, other)` along the `branch_taken` edge of `self <= other`.
+    pub const fn refine_less_or_equal(
+        self,
+        other: Self,
+        branch_taken: bool,
+    ) -> (Option<Self>, Option<Self>) {
+        if branch_taken {
+            let left = self.intersect(Self {
+                min: i128::MIN,
+                max: other.max,
+            });
+            let right = other.intersect(Self {
+                min: self.min,
+                max: i128::MAX,
+            });
+            (left, right)
+        } else {
+            // !(self <= other) <=> self > other
+            let left = match other.min.checked_add(1) {
+                Some(lo) => self.intersect(Self { min: lo, max: i128::MAX }),
+                None => None,
+            };
+            let right = match self.max.checked_sub(1) {
+                Some(hi) => other.intersect(Self { min: i128::MIN, max: hi }),
+                None => None,
+            };
+            (left, right)
+        }
+    }
+
     /// Minimum unsigned bit width `k` in `0..=64` such that `0 <= min <= max < 2^k`
     /// (with `k = 0` for `[0, 0]`). Returns `None` if `min < 0` or `max > u64::MAX`.
     pub const fn unsigned_bit_width(self) -> Option<u8> {
@@ -179,6 +530,65 @@ const fn signed_bits_of_i64(v: i64) -> u8 {
     } else {
         let bits = (64 - (!v).leading_zeros()) as u8 + 1;
         if bits > 64 { 64 } else { bits }
+    }
+}
+
+const fn min2(a: i128, b: i128) -> i128 {
+    if a < b { a } else { b }
+}
+
+const fn max2(a: i128, b: i128) -> i128 {
+    if a > b { a } else { b }
+}
+
+const fn min4(a: i128, b: i128, c: i128, d: i128) -> i128 {
+    min2(min2(a, b), min2(c, d))
+}
+
+const fn max4(a: i128, b: i128, c: i128, d: i128) -> i128 {
+    max2(max2(a, b), max2(c, d))
+}
+
+const fn clamp_i128(v: i128, lo: i128, hi: i128) -> i128 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+const fn next_pow2_minus_1_nonneg(v: i128) -> i128 {
+    if v <= 0 {
+        0
+    } else if v >= u64::MAX as i128 {
+        u64::MAX as i128
+    } else {
+        let bits = 64 - (v as u64).leading_zeros();
+        if bits >= 64 {
+            u64::MAX as i128
+        } else {
+            (1i128 << bits) - 1
+        }
+    }
+}
+
+const fn exclude_point(range: ValueRange, c: i128) -> Option<ValueRange> {
+    if range.min == c && range.max == c {
+        None
+    } else if range.min == c {
+        match c.checked_add(1) {
+            Some(lo) => ValueRange::new(lo, range.max),
+            None => None,
+        }
+    } else if range.max == c {
+        match c.checked_sub(1) {
+            Some(hi) => ValueRange::new(range.min, hi),
+            None => None,
+        }
+    } else {
+        Some(range)
     }
 }
 
@@ -731,5 +1141,83 @@ mod tests {
         assert_eq!(byte.compare_equal(high), Some(false));
         assert_eq!(zero.compare_equal(zero), Some(true));
         assert_eq!(byte.compare_equal(c255), None);
+    }
+
+    #[test]
+    fn value_range_transfer_functions_and_sound_joins() {
+        let i64_carrier = ValueRange::from_scalar_type(ScalarType::Integer(i64_ty())).unwrap();
+        let u64_carrier = ValueRange::from_scalar_type(ScalarType::Integer(u64_ty())).unwrap();
+
+        // Sound convex-hull union at CFG join: [-5, 10] U [0, 20] = [-5, 20] (NEVER [0, 10]!).
+        let neg_arm = ValueRange::new(-5, 10).unwrap();
+        let pos_arm = ValueRange::new(0, 20).unwrap();
+        let joined = neg_arm.union(pos_arm);
+        assert_eq!(joined, ValueRange::new(-5, 20).unwrap());
+        assert!(!joined.is_non_negative());
+
+        // Widening preserves stable lower bound 0 while widening growing upper bound to carrier.max.
+        let r0 = ValueRange::new(0, 0).unwrap();
+        let r1 = ValueRange::new(0, 1).unwrap();
+        let widened = ValueRange::widen(r0, r1, i64_carrier);
+        assert_eq!(widened, ValueRange::new(0, i64::MAX as i128).unwrap());
+        assert!(widened.is_non_negative());
+
+        // Bitwise AND with non-negative mask produces non-negative [0, mask] even for signed inputs.
+        let mask255 = ValueRange::new(255, 255).unwrap();
+        let masked = i64_carrier.bitwise_and(mask255, i64_carrier);
+        assert_eq!(masked, ValueRange::new(0, 255).unwrap());
+        assert!(masked.is_non_negative());
+
+        // Bitwise AND of two potentially negative intervals stays conservatively at carrier.
+        let neg_other = ValueRange::new(-16, 15).unwrap();
+        assert_eq!(neg_arm.bitwise_and(neg_other, i64_carrier), i64_carrier);
+
+        // Shift right on [0, 255] >> 3 -> [0, 31], and negative arithmetic shift [-16, -8] >> [1, 2] -> [-8, -2].
+        let shift3 = ValueRange::new(3, 3).unwrap();
+        assert_eq!(
+            masked.shift_right(shift3, 64, true),
+            ValueRange::new(0, 31)
+        );
+        let neg_range = ValueRange::new(-16, -8).unwrap();
+        assert_eq!(
+            neg_range.shift_right(ValueRange::new(1, 2).unwrap(), 64, true),
+            ValueRange::new(-8, -2)
+        );
+
+        // Wrapping add widens to carrier if wrap is possible, stays tight otherwise.
+        let near_max = ValueRange::new(0, i64::MAX as i128).unwrap();
+        let one = ValueRange::new(1, 1).unwrap();
+        assert_eq!(near_max.add_wrapping(one, i64_carrier), i64_carrier);
+        assert_eq!(
+            ValueRange::new(0, 63).unwrap().add_wrapping(one, i64_carrier),
+            ValueRange::new(1, 64).unwrap()
+        );
+        // Exact add intersects with carrier (Stage 03 proved no overflow).
+        assert_eq!(
+            near_max.add_exact(one, i64_carrier),
+            ValueRange::new(1, i64::MAX as i128)
+        );
+
+        // Checked left shift widens when overflow is possible.
+        assert_eq!(
+            ValueRange::new(0, 255)
+                .unwrap()
+                .shift_left_checked(ValueRange::new(2, 2).unwrap(), u64_carrier, 64),
+            ValueRange::new(0, 1020).unwrap()
+        );
+        assert_eq!(
+            u64_carrier.shift_left_checked(one, u64_carrier, 64),
+            u64_carrier
+        );
+
+        // Branch-guard refinements.
+        let c0 = ValueRange::new(0, 0).unwrap();
+        let c255 = ValueRange::new(255, 255).unwrap();
+        let (x_ge0, _) = i64_carrier.refine_less_than(c0, false);
+        assert_eq!(x_ge0, ValueRange::new(0, i64::MAX as i128));
+        let (x_le255, _) = x_ge0.unwrap().refine_less_or_equal(c255, true);
+        assert_eq!(x_le255, ValueRange::new(0, 255));
+        let (x_gt255, _) = x_ge0.unwrap().refine_less_or_equal(c255, false);
+        assert_eq!(x_gt255, ValueRange::new(256, i64::MAX as i128));
     }
 }
