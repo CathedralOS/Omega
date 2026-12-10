@@ -87,7 +87,8 @@ identity!(
 pub(crate) fn preservation_storage_catalog_identity(
     catalog: &PreservationStorageCatalog,
 ) -> PreservationStorageCatalogIdentity {
-    let mut canonical = Vec::new();
+    let estimated = 32 + 8 + catalog.convention.len() + 8 + catalog.groups.len() * 48;
+    let mut canonical = Vec::with_capacity(estimated);
     canonical.extend_from_slice(&catalog.physical_register_model.bytes());
     string(&mut canonical, &catalog.convention);
     length(&mut canonical, catalog.groups.len());
@@ -164,9 +165,9 @@ pub fn validate_preservation_storage_catalog(
         return Err(PreservationStorageCatalogValidationError::NonCanonicalGroupIds);
     }
 
-    let mut names = BTreeSet::new();
-    let mut covered = BTreeSet::new();
-    let mut ordered_coverage = Vec::new();
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    let mut covered = vec![false; model.model().units.len()];
+    let mut ordered_coverage = Vec::with_capacity(convention.callee_saved.len());
 
     for group in &catalog.groups {
         if group.name.is_empty() {
@@ -174,7 +175,7 @@ pub fn validate_preservation_storage_catalog(
                 group.id,
             ));
         }
-        if !names.insert(group.name.clone()) {
+        if !names.insert(group.name.as_str()) {
             return Err(
                 PreservationStorageCatalogValidationError::DuplicateGroupName(group.name.clone()),
             );
@@ -207,11 +208,13 @@ pub fn validate_preservation_storage_catalog(
                     PreservationStorageCatalogValidationError::UnexpectedPreservedUnit(*unit),
                 );
             }
-            if !covered.insert(*unit) {
+            let slot = &mut covered[usize::from(unit.0)];
+            if *slot {
                 return Err(
                     PreservationStorageCatalogValidationError::OverlappingPreservedUnit(*unit),
                 );
             }
+            *slot = true;
         }
         ordered_coverage.extend(group.preserved_units.iter().copied());
 
@@ -246,7 +249,7 @@ pub fn validate_preservation_storage_catalog(
     if let Some(unit) = convention
         .callee_saved
         .iter()
-        .find(|unit| !covered.contains(unit))
+        .find(|unit| !covered[usize::from(unit.0)])
     {
         return Err(PreservationStorageCatalogValidationError::MissingPreservedUnit(*unit));
     }

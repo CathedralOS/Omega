@@ -1,0 +1,146 @@
+// Domain-separated BLAKE3 canonical identities for validated physical register
+// models, constraint catalogs, reservation profiles, and preservation-storage catalogs.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/register-model/src/identities.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use register_vocabulary.omg as rv;
+
+// Computes `BLAKE3(domain || len(canonical) as u64 LE || canonical)`,
+// matching `identities::domain_digest` in Rust byte-for-byte.
+public machine domain_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    domain: @[u8],
+    canonical: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, domain);
+    |dde|::dde_u64(enc, canonical.length);
+    |dde|::dde_raw(enc, canonical);
+    |dde|::dde_finish(enc)
+}
+
+public machine encode_string(
+    out: @mutable [u8],
+    pos: u64,
+    value: @[u8]
+) -> |cb|::WriteResult
+    terminates?
+{
+    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, value.length);
+    transition !w1.ok {
+        true -> w1,
+        _ -> |cb|::write_bytes(out, w1.next_pos, value)
+    }
+}
+
+public machine encode_string_range(
+    out: @mutable [u8],
+    pos: u64,
+    r: |rv|::SliceRange,
+    pool: @[u8]
+) -> |cb|::WriteResult
+    terminates?
+{
+    transition r.start <= r.end && r.end <= pool.length {
+        true -> encode_string(out, pos, pool[r.start..r.end]),
+        _ -> encode_string(out, pos, "")
+    }
+}
+
+public machine encode_u16_list(
+    out: @mutable [u8],
+    pos: u64,
+    values: @[u16]
+) -> |cb|::WriteResult
+    terminates?
+{
+    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, values.length);
+    transition !w1.ok {
+        true -> w1,
+        _ -> walk(out, w1.next_pos, values, 0u64)
+    }
+
+    machine walk(
+        out: @mutable [u8],
+        pos: u64,
+        values: @[u16],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= values.length
+        terminates?
+    {
+        transition i < values.length {
+            true -> {
+                let w: |cb|::WriteResult = |cb|::write_u16(out, pos, values[i]);
+                transition !w.ok {
+                    true -> w,
+                    _ -> walk(out, w.next_pos, values, i + 1u64)
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine encode_u16_range(
+    out: @mutable [u8],
+    pos: u64,
+    r: |rv|::SliceRange,
+    pool: @[u16]
+) -> |cb|::WriteResult
+    terminates?
+{
+    transition r.start <= r.end && r.end <= pool.length {
+        true -> encode_u16_list(out, pos, pool[r.start..r.end]),
+        _ -> |cb|::write_u64(out, pos, 0u64)
+    }
+}
+
+public machine encode_optional_u16(
+    out: @mutable [u8],
+    pos: u64,
+    is_some: bool,
+    value: u16
+) -> |cb|::WriteResult
+    terminates?
+{
+    transition is_some {
+        true -> {
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
+            transition !w1.ok {
+                true -> w1,
+                _ -> |cb|::write_u16(out, w1.next_pos, value)
+            }
+        },
+        _ -> |cb|::write_byte(out, pos, 0u8)
+    }
+}
+
+public machine encode_native_target(
+    out: @mutable [u8],
+    pos: u64,
+    target: |tp|::NativeTarget
+) -> |cb|::WriteResult
+    terminates?
+{
+    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, target.architecture);
+    transition !w1.ok {
+        true -> w1,
+        _ -> {
+            let w2: |cb|::WriteResult = |cb|::write_byte(out, w1.next_pos, target.object_format);
+            transition !w2.ok {
+                true -> w2,
+                _ -> {
+                    let w3: |cb|::WriteResult = |cb|::write_u64(out, w2.next_pos, target.pointer_size);
+                    transition !w3.ok {
+                        true -> w3,
+                        _ -> |cb|::write_u64(out, w3.next_pos, target.pointer_alignment)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -8,7 +8,6 @@ active overlays to its validated physical register model and target.
 use crate::identities;
 use crate::identities::{PhysicalRegisterModelIdentity, RegisterReservationProfileIdentity};
 use crate::{RegisterUnitId, ValidatedPhysicalRegisterModel};
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReservationReason {
@@ -100,22 +99,18 @@ pub fn validate_register_reservation_profile(
     {
         return Err(RegisterReservationProfileValidationError::NonCanonicalOverlayNames);
     }
-    let overlays = model
-        .model()
-        .reservations
-        .iter()
-        .map(|overlay| (overlay.name.as_str(), overlay))
-        .collect::<BTreeMap<_, _>>();
-    let mut units = BTreeSet::new();
+    let reservations = &model.model().reservations;
+    let mut reserved_units = Vec::new();
     for name in &profile.active_overlays {
-        let Some(overlay) = overlays.get(name.as_str()) else {
+        let Some(overlay) = reservations.iter().find(|overlay| overlay.name == *name) else {
             return Err(RegisterReservationProfileValidationError::UnknownOverlay(
                 name.clone(),
             ));
         };
-        units.extend(overlay.units.iter().copied());
+        reserved_units.extend_from_slice(&overlay.units);
     }
-    let reserved_units = units.into_iter().collect::<Vec<_>>();
+    reserved_units.sort_unstable();
+    reserved_units.dedup();
     let identity = identities::register_reservation_profile_identity(
         target,
         model.identity(),

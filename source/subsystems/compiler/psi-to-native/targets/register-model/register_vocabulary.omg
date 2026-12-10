@@ -1,0 +1,386 @@
+// Physical-register vocabulary (`RegisterUnit`, `RegisterView`, `RegisterClass`,
+// `RegisterWriteSemantics`, `RegisterUnitList6`) and flat-slice sorting/lookup helpers.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/register-model/src/register_vocabulary.rs` 1:1.
+
+public const UNIT_KIND_INTEGER_LANE: u8 = 0u8;
+public const UNIT_KIND_VECTOR_LANE: u8 = 1u8;
+public const UNIT_KIND_FLAGS: u8 = 2u8;
+public const UNIT_KIND_STACK_POINTER: u8 = 3u8;
+public const UNIT_KIND_INSTRUCTION_POINTER: u8 = 4u8;
+public const UNIT_KIND_ZERO: u8 = 5u8;
+public const UNIT_KIND_FLOATING_CONTROL: u8 = 6u8;
+
+public const WRITE_SEM_EXACT_VIEW: u8 = 0u8;
+public const WRITE_SEM_PRESERVES_UNWRITTEN: u8 = 1u8;
+public const WRITE_SEM_ZERO_EXTENDS_PARENT: u8 = 2u8;
+public const WRITE_SEM_ZERO_EXTENDS_WITHIN_UNIT: u8 = 3u8;
+public const WRITE_SEM_DISCARDS: u8 = 4u8;
+public const WRITE_SEM_INSTRUCTION_DEFINED: u8 = 5u8;
+
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data RegisterUnit [copy] {
+    id: u16;
+    name: SliceRange;
+    bits: u16;
+    kind: u8;
+}
+
+public data RegisterView [copy] {
+    id: u16;
+    name: SliceRange;
+    class_id: u16;
+    units: SliceRange;
+    write_units: SliceRange;
+    bits: u16;
+    write_semantics: u8;
+    allocatable: bool;
+}
+
+public data RegisterClass [copy] {
+    id: u16;
+    name: SliceRange;
+    views: SliceRange;
+}
+
+// Inline 6-unit register list mirroring Rust `RegisterUnitList::Inline`.
+public data RegisterUnitList6 [copy] {
+    len: u8;
+    units: [u16; 6];
+}
+
+public machine slice_range(
+    start: u64,
+    len: u64
+) -> SliceRange
+    requires len <= 18446744073709551615u64 - start
+{
+    SliceRange { start: start, end: start + len }
+}
+
+public machine range_valid(
+    r: SliceRange,
+    pool_len: u64
+) -> bool
+    ensures !result || (r.start <= r.end && r.end <= pool_len)
+{
+    transition r.start <= r.end {
+        true -> {
+            transition r.end <= pool_len {
+                true -> true,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine bytes_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= a.length && i <= b.length
+        terminates?
+    {
+        transition i < a.length && i < b.length {
+            true -> {
+                let ab: u8 = a[i];
+                let bb: u8 = b[i];
+                transition ab < bb {
+                    true -> -1i8,
+                    _ -> {
+                        transition ab > bb {
+                            true -> 1i8,
+                            _ -> walk(a, b, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ ->
+                match a.length < b.length {
+                    true -> -1i8,
+                    _ ->
+                        match a.length > b.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    bytes_cmp(a, b) == 0i8
+}
+
+public machine u16_slice_is_strictly_sorted(
+    vals: @[u16]
+) -> bool
+    terminates?
+{
+    transition vals.length <= 1u64 {
+        true -> true,
+        _ -> walk(vals, 0u64)
+    }
+
+    machine walk(
+        vals: @[u16],
+        i: u64
+    ) -> bool
+        requires vals.length >= 2u64 && i <= vals.length - 1u64
+        terminates?
+    {
+        transition i < vals.length - 1u64 {
+            true -> {
+                transition vals[i] < vals[i + 1u64] {
+                    true -> walk(vals, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine u16_slice_contains_sorted(
+    vals: @[u16],
+    target: u16
+) -> bool
+    terminates?
+{
+    bsearch(vals, target, 0u64, vals.length)
+
+    machine bsearch(
+        vals: @[u16],
+        target: u16,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= vals.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u16 = vals[mid];
+                transition v == target {
+                    true -> true,
+                    _ -> {
+                        transition v < target {
+                            true -> bsearch(vals, target, mid + 1u64, hi),
+                            _ -> bsearch(vals, target, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine u16_slice_contains_linear(
+    vals: @[u16],
+    target: u16
+) -> bool
+    terminates?
+{
+    walk(vals, target, 0u64)
+
+    machine walk(
+        vals: @[u16],
+        target: u16,
+        i: u64
+    ) -> bool
+        requires i <= vals.length
+        terminates?
+    {
+        transition i < vals.length {
+            true -> {
+                transition vals[i] == target {
+                    true -> true,
+                    _ -> walk(vals, target, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine u16_slices_eq(
+    a: @[u16],
+    b: @[u16]
+) -> bool
+    terminates?
+{
+    transition a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[u16],
+        b: @[u16],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Insertion sort + in-place dedup of `vals[0..len]`, returning deduplicated length.
+public machine sort_dedup_u16(
+    vals: @mutable [u16],
+    len: u64
+) -> u64
+    requires len <= vals.length
+    ensures result <= len
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> len,
+        _ -> {
+            sort_outer(vals, len, 1u64);
+            dedup_walk(vals, len, 1u64, 1u64)
+        }
+    }
+
+    machine sort_outer(
+        vals: @mutable [u16],
+        len: u64,
+        i: u64
+    )
+        requires len <= vals.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let key: u16 = vals[i];
+                sort_shift(vals, key, i);
+                sort_outer(vals, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine sort_shift(
+        vals: @mutable [u16],
+        key: u16,
+        j: u64
+    )
+        requires j < vals.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u16 = vals[j - 1u64];
+                transition prev > key {
+                    true -> {
+                        vals[j] = prev;
+                        sort_shift(vals, key, j - 1u64)
+                    },
+                    _ -> {
+                        vals[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                vals[0u64] = key;
+            }
+        }
+    }
+
+    machine dedup_walk(
+        vals: @mutable [u16],
+        len: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires len <= vals.length && len >= 1u64 && read <= len && write >= 1u64 && write <= read
+        ensures result <= len
+        terminates?
+    {
+        transition read < len {
+            true -> {
+                let cur: u16 = vals[read];
+                let last: u16 = vals[write - 1u64];
+                transition cur != last {
+                    true -> {
+                        vals[write] = cur;
+                        dedup_walk(vals, len, read + 1u64, write + 1u64)
+                    },
+                    _ -> dedup_walk(vals, len, read + 1u64, write)
+                }
+            },
+            _ -> write
+        }
+    }
+}
+
+public machine view_footprints_overlap(
+    a: RegisterView,
+    b: RegisterView,
+    unit_pool: @[u16]
+) -> bool
+    terminates?
+{
+    transition a.units.start <= a.units.end && a.units.end <= unit_pool.length && a.write_units.start <= a.write_units.end && a.write_units.end <= unit_pool.length
+            && b.units.start <= b.units.end && b.units.end <= unit_pool.length && b.write_units.start <= b.write_units.end && b.write_units.end <= unit_pool.length {
+        true -> {
+            let au: @[u16] = unit_pool[a.units.start..a.units.end];
+            let aw: @[u16] = unit_pool[a.write_units.start..a.write_units.end];
+            let bu: @[u16] = unit_pool[b.units.start..b.units.end];
+            let bw: @[u16] = unit_pool[b.write_units.start..b.write_units.end];
+            any_in(au, bu, bw, 0u64) || any_in(aw, bu, bw, 0u64)
+        },
+        _ -> false
+    }
+
+    machine any_in(
+        src: @[u16],
+        bu: @[u16],
+        bw: @[u16],
+        i: u64
+    ) -> bool
+        requires i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                let u: u16 = src[i];
+                transition u16_slice_contains_linear(bu, u) || u16_slice_contains_linear(bw, u) {
+                    true -> true,
+                    _ -> any_in(src, bu, bw, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
