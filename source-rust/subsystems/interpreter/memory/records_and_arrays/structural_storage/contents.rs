@@ -64,19 +64,19 @@ pub(crate) struct StorageDescription {
     observation_root: Option<(TerminalStructuralValue, usize)>,
 }
 
-pub(crate) fn validate_scalar_contents(
+fn validate_scalar_contents_ref(
     scalar: ScalarType,
     restriction: Option<&StructuralFieldType>,
     stored_scalar: ScalarType,
-    value: TerminalScalarValue,
+    value: &TerminalScalarValue,
     actual: ScalarType,
 ) -> Result<(), &'static str> {
-    if value.scalar_type() != scalar || !terminal_scalar_belongs_to_type(&value) {
+    if value.scalar_type() != scalar || !terminal_scalar_belongs_to_type(value) {
         return Err(
             "internal compiler error: scalar value does not match its declared logical type",
         );
     }
-    if actual != stored_scalar || !scalar_fits_storage(actual, &value) {
+    if actual != stored_scalar || !scalar_fits_storage(actual, value) {
         return Err(
             "internal compiler error: scalar value does not match its declared storage type",
         );
@@ -87,6 +87,16 @@ pub(crate) fn validate_scalar_contents(
     Ok(())
 }
 
+pub(crate) fn validate_scalar_contents(
+    scalar: ScalarType,
+    restriction: Option<&StructuralFieldType>,
+    stored_scalar: ScalarType,
+    value: TerminalScalarValue,
+    actual: ScalarType,
+) -> Result<(), &'static str> {
+    validate_scalar_contents_ref(scalar, restriction, stored_scalar, &value, actual)
+}
+
 impl StorageLeaf {
     pub(crate) fn validate_value(
         &self,
@@ -95,7 +105,7 @@ impl StorageLeaf {
         if self.path != value.path {
             return Err("contents do not name the complete active declaration paths");
         }
-        match (&self.kind, value.contents.clone()) {
+        match (&self.kind, &value.contents) {
             (
                 StorageLeafKind::Scalar {
                     scalar,
@@ -107,15 +117,15 @@ impl StorageLeaf {
                     value,
                     stored_scalar: actual,
                 },
-            ) => validate_scalar_contents(
+            ) => validate_scalar_contents_ref(
                 *scalar,
                 restriction.as_ref(),
                 *stored_scalar,
                 value,
-                actual,
+                *actual,
             ),
             (StorageLeafKind::Case { case, .. }, TerminalStorageContents::Case(actual))
-                if actual == *case =>
+                if actual == case =>
             {
                 Ok(())
             }
@@ -381,8 +391,9 @@ fn collect(
             element,
             length: terminal_psi::ArrayExtent::Literal(length),
         } => {
+            let types = execution.structural_types();
             if selected_path.is_none_or(|selected| selected == path.as_slice())
-                && scalar_array_leaf_shape(execution.structural_types().values(), root)
+                && scalar_array_leaf_shape(types.values(), root)
                     .is_some_and(|(_, count)| count == 0)
             {
                 leaves.leaves.push(StorageLeaf {
@@ -403,16 +414,16 @@ fn collect(
             if selected_path.is_none()
                 && let Ok(plan) =
                     crate::boundary::values::AggregatePlan::new(declaration, |identity| {
-                        execution.structural_types().get(&identity)
+                        types.get(&identity)
                     })
                 && plan.count()? == 0
             {
                 leaves.requires_erased_establishment |= plan.requires_erased_establishment();
                 return Ok(());
             }
-            if execution.structural_types().get(element).is_some_and(|row| matches!(row.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(carrier)) if carrier.bits() == Some(8) && !carrier.is_address() && carrier.sign() == semantic_vocabulary::IntegerSign::Unsigned)) {
-        leaves.leaves.push(StorageLeaf { path: path.clone(), kind: StorageLeafKind::ByteArray { destination: destination.clone(), structural_type: root, length: *length } });
-    }
+            if types.get(element).is_some_and(|row| matches!(row.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(carrier)) if carrier.bits() == Some(8) && !carrier.is_address() && carrier.sign() == semantic_vocabulary::IntegerSign::Unsigned)) {
+                leaves.leaves.push(StorageLeaf { path: path.clone(), kind: StorageLeafKind::ByteArray { destination: destination.clone(), structural_type: root, length: *length } });
+            }
             let elements = match selected_path {
                 None => 0..*length,
                 Some(selected) => match selected.get(path.len()) {
@@ -420,23 +431,30 @@ fn collect(
                     _ => 0..0,
                 },
             };
-            for element_index in elements {
-                path.push(Path::FixedIndex(element_index));
-                let mut child = destination.clone();
-                child
-                    .path
-                    .push(StructuralPathSegment::FixedIndex(element_index));
-                collect(
-                    execution,
-                    *element,
-                    &child,
-                    access,
-                    replacement,
-                    selected_path,
-                    path,
-                    leaves,
-                )?;
-                path.pop();
+            if elements.start < elements.end {
+                let mut child_path = Vec::with_capacity(destination.path.len() + 1);
+                child_path.extend_from_slice(&destination.path);
+                child_path.push(StructuralPathSegment::FixedIndex(0));
+                let mut child = StructuralRuntimePlace {
+                    opaque_identity: destination.opaque_identity,
+                    path: child_path,
+                };
+                for element_index in elements {
+                    path.push(Path::FixedIndex(element_index));
+                    *child.path.last_mut().expect("pushed element index") =
+                        StructuralPathSegment::FixedIndex(element_index);
+                    collect(
+                        execution,
+                        *element,
+                        &child,
+                        access,
+                        replacement,
+                        selected_path,
+                        path,
+                        leaves,
+                    )?;
+                    path.pop();
+                }
             }
         }
         StructuralTypeShape::Sum { cases }
@@ -447,7 +465,7 @@ fn collect(
                     .binary_search_by(|value| value.path.cmp(path))
                     .map_err(|_| malformed())?;
                 let value = &values[position];
-                let TerminalStorageContents::Case(case) = value.contents.clone() else {
+                let TerminalStorageContents::Case(case) = value.contents else {
                     return Err(malformed());
                 };
                 case
@@ -573,16 +591,19 @@ fn collect_fields(
                 },
             });
         } else if let Some(child_type) = field.field_type.as_structural() {
-            let mut child = parent.clone();
+            let mut child_path = Vec::with_capacity(parent.path.len() + 1 + usize::from(payload));
+            child_path.extend_from_slice(&parent.path);
             if payload {
                 let Some(Path::Case(case)) = path.iter().rev().nth(1) else {
                     return Err(malformed());
                 };
-                child.path.push(StructuralPathSegment::Case(*case));
+                child_path.push(StructuralPathSegment::Case(*case));
             }
-            child
-                .path
-                .push(StructuralPathSegment::Field(field.identity));
+            child_path.push(StructuralPathSegment::Field(field.identity));
+            let child = StructuralRuntimePlace {
+                opaque_identity: parent.opaque_identity,
+                path: child_path,
+            };
             collect(
                 execution,
                 child_type,
@@ -674,7 +695,7 @@ pub(crate) fn capture(
     normal_qualifications: &[crate::boundary::effects::normal_qualifications::CapturedNormalQualification],
     source_owner: Option<&TerminalStructuralValue>,
 ) -> Result<(Vec<TerminalBoundaryStorageValue>, Vec<PinnedScalar>), TerminalInterpretError> {
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(leaves.len());
     let mut endpoints = Vec::new();
     for leaf in leaves {
         if aggregate.is_some()
@@ -743,9 +764,10 @@ pub(crate) fn capture(
                 }) {
                     return Err(malformed());
                 }
+                let resolved_stored_scalar = storage.storage_scalar().unwrap_or(*stored_scalar);
                 endpoints.push(PinnedScalar {
                     path: leaf.path.clone(),
-                    storage: storage.clone(),
+                    storage,
                     scalar: logical,
                     shared,
                     original: value.clone(),
@@ -754,7 +776,7 @@ pub(crate) fn capture(
                 });
                 TerminalStorageContents::Scalar {
                     value,
-                    stored_scalar: storage.storage_scalar().unwrap_or(*stored_scalar),
+                    stored_scalar: resolved_stored_scalar,
                 }
             }
             StorageLeafKind::EmptyScalarArray {

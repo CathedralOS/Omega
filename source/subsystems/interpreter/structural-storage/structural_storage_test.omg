@@ -4,6 +4,8 @@
 use runtime_structural_storage.omg as ss;
 use original_allocation.omg as oa;
 use scalar_array_bindings.omg as sab;
+use retained_regions.omg as rr;
+use storage_contents.omg as sc;
 
 public trait InterpreterStructuralStorageTests {
     machine run()
@@ -194,4 +196,197 @@ machine test_scalar_array_bindings_retirement_and_gc()
     // Rebinding place 1 now succeeds cleanly.
     let p2: |sab|::BindingsOpResult = |sab|::bindings_publish(@mutable rows[..], s4, 1u64, 999u64, 1u64);
     assert_true(p2.status == |sab|::SAB_OK && p2.state.budget.live_cells == 2u64);
+}
+
+machine mk_rr_seg(
+    kind: u64,
+    val: u64
+) -> |rr|::PathSegment {
+    |rr|::PathSegment { kind: kind, value: val }
+}
+
+machine mk_rr_proj(
+    kind: u64,
+    seg_kind: u64,
+    val: u64
+) -> |rr|::OriginProjection {
+    |rr|::OriginProjection { kind: kind, seg: mk_rr_seg(seg_kind, val) }
+}
+
+machine test_region_selected_suffix_and_elements_window()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |rr|::PathSegment = mk_rr_seg(|rr|::SEG_FIELD, 0u64);
+    let pz: |rr|::OriginProjection = mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 0u64);
+
+    let region: |rr|::RetainedRegion = |rr|::RetainedRegion {
+        kind: |rr|::REGION_ELEMENTS,
+        root: |rr|::RuntimePlace {
+            opaque_identity: 42u64,
+            len: 1u64,
+            segments: [mk_rr_seg(|rr|::SEG_FIELD, 1u64), z, z, z, z, z, z, z]
+        },
+        window_start: 2u64,
+        window_end: 5u64,
+        proj_len: 1u64,
+        proj: [
+            mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 9u64),
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz
+        ]
+    };
+
+    let p_in: |rr|::RuntimePlace = |rr|::RuntimePlace {
+        opaque_identity: 42u64,
+        len: 3u64,
+        segments: [
+            mk_rr_seg(|rr|::SEG_FIELD, 1u64),
+            mk_rr_seg(|rr|::SEG_FIXED_INDEX, 3u64),
+            mk_rr_seg(|rr|::SEG_FIELD, 9u64),
+            z,
+            z,
+            z,
+            z,
+            z
+        ]
+    };
+    let p_out_window: |rr|::RuntimePlace = |rr|::RuntimePlace {
+        opaque_identity: 42u64,
+        len: 3u64,
+        segments: [
+            mk_rr_seg(|rr|::SEG_FIELD, 1u64),
+            mk_rr_seg(|rr|::SEG_FIXED_INDEX, 5u64),
+            mk_rr_seg(|rr|::SEG_FIELD, 9u64),
+            z,
+            z,
+            z,
+            z,
+            z
+        ]
+    };
+
+    let m_in: |rr|::SuffixMatch = |rr|::region_selected_suffix(region, p_in);
+    let m_out: |rr|::SuffixMatch = |rr|::region_selected_suffix(region, p_out_window);
+
+    assert_true(m_in.matched && m_in.remaining_len == 0u64 && !m_out.matched);
+}
+
+machine test_reference_vs_view_retention_rules()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |rr|::PathSegment = mk_rr_seg(|rr|::SEG_FIELD, 0u64);
+    let pz: |rr|::OriginProjection = mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 0u64);
+
+    let region: |rr|::RetainedRegion = |rr|::RetainedRegion {
+        kind: |rr|::REGION_PROJECTION,
+        root: |rr|::RuntimePlace {
+            opaque_identity: 7u64,
+            len: 1u64,
+            segments: [mk_rr_seg(|rr|::SEG_FIELD, 2u64), z, z, z, z, z, z, z]
+        },
+        window_start: 0u64,
+        window_end: 0u64,
+        proj_len: 2u64,
+        proj: [
+            mk_rr_proj(|rr|::PROJ_ELEMENT, |rr|::SEG_FIXED_INDEX, 0u64),
+            mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 4u64),
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz
+        ]
+    };
+
+    let at_root: |rr|::RuntimePlace = |rr|::RuntimePlace {
+        opaque_identity: 7u64,
+        len: 1u64,
+        segments: [mk_rr_seg(|rr|::SEG_FIELD, 2u64), z, z, z, z, z, z, z]
+    };
+    let at_leaf: |rr|::RuntimePlace = |rr|::RuntimePlace {
+        opaque_identity: 7u64,
+        len: 3u64,
+        segments: [
+            mk_rr_seg(|rr|::SEG_FIELD, 2u64),
+            mk_rr_seg(|rr|::SEG_FIXED_INDEX, 1u64),
+            mk_rr_seg(|rr|::SEG_FIELD, 4u64),
+            z,
+            z,
+            z,
+            z,
+            z
+        ]
+    };
+    let parent_empty: |rr|::RuntimePlace = |rr|::RuntimePlace {
+        opaque_identity: 7u64,
+        len: 0u64,
+        segments: [z, z, z, z, z, z, z, z]
+    };
+
+    assert_true(!|rr|::region_retains_reference(region, at_root) && |rr|::region_retains_view(region, at_root) && |rr|::region_retains_reference(
+        region,
+        at_leaf
+    ) && |rr|::region_retains_view(region, at_leaf) && |rr|::region_may_retain_field_parent(region, parent_empty));
+}
+
+machine test_leaf_validation_atomic_policy_and_array_range()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let scalar_ok: |sc|::LeafValidationInput = |sc|::LeafValidationInput {
+        path_matches: true,
+        expected_kind: |sc|::LEAF_SCALAR,
+        actual_kind: |sc|::LEAF_SCALAR,
+        logical_type_matches: true,
+        belongs_to_type: true,
+        storage_type_matches: true,
+        fits_storage: true,
+        satisfies_restriction: true,
+        expected_case: 0u64,
+        actual_case: 0u64
+    };
+    let scalar_bad_rest: |sc|::LeafValidationInput = |sc|::LeafValidationInput {
+        path_matches: true,
+        expected_kind: |sc|::LEAF_SCALAR,
+        actual_kind: |sc|::LEAF_SCALAR,
+        logical_type_matches: true,
+        belongs_to_type: true,
+        storage_type_matches: true,
+        fits_storage: true,
+        satisfies_restriction: false,
+        expected_case: 0u64,
+        actual_case: 0u64
+    };
+    let case_mismatch: |sc|::LeafValidationInput = |sc|::LeafValidationInput {
+        path_matches: true,
+        expected_kind: |sc|::LEAF_CASE,
+        actual_kind: |sc|::LEAF_CASE,
+        logical_type_matches: true,
+        belongs_to_type: true,
+        storage_type_matches: true,
+        fits_storage: true,
+        satisfies_restriction: true,
+        expected_case: 1u64,
+        actual_case: 2u64
+    };
+
+    let r_all: |sc|::ElementRange = |sc|::fixed_array_element_range(10u64, false, false, 0u64);
+    let r_one: |sc|::ElementRange = |sc|::fixed_array_element_range(10u64, true, true, 4u64);
+    let r_oob: |sc|::ElementRange = |sc|::fixed_array_element_range(10u64, true, true, 10u64);
+
+    assert_true(|sc|::validate_leaf_value(scalar_ok) == |sc|::VALIDATE_OK && |sc|::validate_leaf_value(scalar_bad_rest) == |sc|::VALIDATE_RESTRICTION
+        && |sc|::validate_leaf_value(case_mismatch) == |sc|::VALIDATE_KIND_MISMATCH && !|sc|::include_atomic_leaf(false, |sc|::ACCESS_SHARED)
+        && |sc|::include_atomic_leaf(true, |sc|::ACCESS_SHARED) && |sc|::include_atomic_leaf(false, |sc|::ACCESS_MUTABLE) && r_all.start == 0u64
+        && r_all.end == 10u64 && r_one.start == 4u64 && r_one.end == 5u64 && r_oob.start == 0u64 && r_oob.end == 0u64);
 }
