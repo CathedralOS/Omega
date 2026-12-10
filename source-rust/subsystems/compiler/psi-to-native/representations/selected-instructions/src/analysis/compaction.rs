@@ -33,6 +33,20 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
             .max()
             .map_or(0, |max_id| max_id as usize + 1),
     );
+    let is_prunable_slot = |slot: LocalStorageSlotId| {
+        matches!(
+            slot,
+            LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
+                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }
+                | LocalStorageSlotId::Inlined { .. }
+        )
+    };
+    let has_prunable_slots = function
+        .local_storage_slots
+        .iter()
+        .any(|slot| is_prunable_slot(slot.id));
     let mut live_slots = HashSet::new();
 
     for block in &function.blocks {
@@ -41,7 +55,7 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
             for op in &inst.operands {
                 live_vregs.insert(op.virtual_register.0);
             }
-            if let Some(slot) = inst.kind.local_slot() {
+            if has_prunable_slots && let Some(slot) = inst.kind.local_slot() {
                 live_slots.insert(slot);
             }
         }
@@ -49,54 +63,51 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
             successor_registers(succ, |_, register| {
                 live_vregs.insert(register.0);
             });
-            for sb in &succ.structural_bindings {
-                match sb.transport {
-                    crate::SelectedStructuralTransport::Address {
-                        base, destination, ..
-                    }
-                    | crate::SelectedStructuralTransport::ScalarReference {
-                        base,
-                        destination,
-                        ..
-                    } => {
-                        live_slots.insert(destination);
-                        if let crate::SelectedAddressBase::Local(s) = base {
-                            live_slots.insert(s);
+            if has_prunable_slots {
+                for sb in &succ.structural_bindings {
+                    match sb.transport {
+                        crate::SelectedStructuralTransport::Address {
+                            base, destination, ..
                         }
+                        | crate::SelectedStructuralTransport::ScalarReference {
+                            base,
+                            destination,
+                            ..
+                        } => {
+                            live_slots.insert(destination);
+                            if let crate::SelectedAddressBase::Local(s) = base {
+                                live_slots.insert(s);
+                            }
+                        }
+                        crate::SelectedStructuralTransport::WholeValue { destination, .. } => {
+                            live_slots.insert(destination);
+                        }
+                        crate::SelectedStructuralTransport::Unused => {}
                     }
-                    crate::SelectedStructuralTransport::WholeValue { destination, .. } => {
-                        live_slots.insert(destination);
-                    }
-                    crate::SelectedStructuralTransport::Unused => {}
+                }
+                if let Some(case) = &succ.structural_case
+                    && let SelectedCaseDispatchSource::Local { slot } = case.source
+                {
+                    live_slots.insert(slot);
                 }
             }
-            if let Some(case) = &succ.structural_case
-                && let SelectedCaseDispatchSource::Local { slot } = case.source
+        }
+    }
+
+    if has_prunable_slots {
+        for access in &function.memory_accesses {
+            if let SelectedMemoryAccessRole::ReadLocal { slot }
+            | SelectedMemoryAccessRole::WriteLocal { slot }
+            | SelectedMemoryAccessRole::AddressLocal { slot } = access.role
             {
                 live_slots.insert(slot);
             }
         }
-    }
 
-    for access in &function.memory_accesses {
-        if let SelectedMemoryAccessRole::ReadLocal { slot }
-        | SelectedMemoryAccessRole::WriteLocal { slot }
-        | SelectedMemoryAccessRole::AddressLocal { slot } = access.role
-        {
-            live_slots.insert(slot);
-        }
+        function
+            .local_storage_slots
+            .retain(|slot| !is_prunable_slot(slot.id) || live_slots.contains(&slot.id));
     }
-
-    function.local_storage_slots.retain(|slot| {
-        !matches!(
-            slot.id,
-            LocalStorageSlotId::Structural { .. }
-                | LocalStorageSlotId::StructuralParameter { .. }
-                | LocalStorageSlotId::StructuralBlockParameter { .. }
-                | LocalStorageSlotId::EdgeSnapshot { .. }
-                | LocalStorageSlotId::Inlined { .. }
-        ) || live_slots.contains(&slot.id)
-    });
 
     // Also retain any register referenced by a surviving SpillAddress origin.
     let mut extra_vregs = Vec::new();
@@ -130,19 +141,20 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
     });
 
     // Renumber virtual registers densely to 0..len so `ids_are_positions()` holds.
+    if function
+        .virtual_registers
+        .iter()
+        .enumerate()
+        .all(|(idx, reg)| reg.id.0 as usize == idx)
+    {
+        return;
+    }
     let mut vreg_numbers =
         DenseRenumbering::sized(function.virtual_registers.iter().map(|reg| reg.id.0));
-    let mut all_dense = true;
     for (idx, reg) in function.virtual_registers.iter_mut().enumerate() {
         let new_raw = idx as u32;
-        if reg.id.0 != new_raw {
-            all_dense = false;
-        }
         vreg_numbers.assign(reg.id.0, new_raw);
         reg.id = VirtualRegisterId(new_raw);
-    }
-    if all_dense {
-        return;
     }
     let remap_vreg = |old: VirtualRegisterId| VirtualRegisterId(vreg_numbers.get(old.0));
     for reg in &mut function.virtual_registers {
@@ -288,39 +300,59 @@ pub fn successor_registers(
 }
 
 pub fn renumber_function(function: &mut SelectedFunction) {
-    let mut block_numbers = DenseRenumbering::sized(function.blocks.iter().map(|block| block.id.0));
-    for (idx, block) in function.blocks.iter().enumerate() {
-        block_numbers.assign(block.id.0, idx as u32);
+    let blocks_dense = function
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(idx, block)| block.id.0 as usize == idx);
+    let insts_dense = function
+        .instructions_and_terminators()
+        .enumerate()
+        .all(|(idx, instruction)| instruction.id.0 as usize == idx);
+    if blocks_dense && insts_dense {
+        debug_assert!(function.ids_are_positions());
+        return;
     }
-    let block_map = |old: &SelectedBlockId| SelectedBlockId(block_numbers.get(old.0));
 
-    function.entry_block = block_map(&function.entry_block);
+    let block_numbers = (!blocks_dense).then(|| {
+        let mut numbers = DenseRenumbering::sized(function.blocks.iter().map(|block| block.id.0));
+        for (idx, block) in function.blocks.iter().enumerate() {
+            numbers.assign(block.id.0, idx as u32);
+        }
+        numbers
+    });
+    if let Some(ref numbers) = block_numbers {
+        function.entry_block = SelectedBlockId(numbers.get(function.entry_block.0));
+    }
 
-    let mut instruction_numbers = DenseRenumbering::sized(
-        function
-            .instructions_and_terminators()
-            .map(|instruction| instruction.id.0),
-    );
+    let mut instruction_numbers = (!insts_dense).then(|| {
+        DenseRenumbering::sized(
+            function
+                .instructions_and_terminators()
+                .map(|instruction| instruction.id.0),
+        )
+    });
     let mut next_inst_id = 0u32;
 
     for (idx, block) in function.blocks.iter_mut().enumerate() {
-        block.id = SelectedBlockId(idx as u32);
-        for inst in &mut block.instructions {
-            instruction_numbers.assign(inst.id.0, next_inst_id);
-            inst.id = SelectedInstructionId(next_inst_id);
+        if let Some(ref numbers) = block_numbers {
+            block.id = SelectedBlockId(idx as u32);
+            for succ in terminator_successors_mut(&mut block.terminator) {
+                succ.block = SelectedBlockId(numbers.get(succ.block.0));
+            }
+        }
+        if let Some(ref mut numbers) = instruction_numbers {
+            for inst in &mut block.instructions {
+                numbers.assign(inst.id.0, next_inst_id);
+                inst.id = SelectedInstructionId(next_inst_id);
+                next_inst_id += 1;
+            }
+            let term_inst = terminator_instruction_mut(&mut block.terminator);
+            numbers.assign(term_inst.id.0, next_inst_id);
+            term_inst.id = SelectedInstructionId(next_inst_id);
             next_inst_id += 1;
         }
-        let term_inst = terminator_instruction_mut(&mut block.terminator);
-        instruction_numbers.assign(term_inst.id.0, next_inst_id);
-        term_inst.id = SelectedInstructionId(next_inst_id);
-        next_inst_id += 1;
-
-        for succ in terminator_successors_mut(&mut block.terminator) {
-            succ.block = block_map(&succ.block);
-        }
     }
-    let inst_map =
-        |old: &SelectedInstructionId| SelectedInstructionId(instruction_numbers.get(old.0));
 
     for reg in &mut function.virtual_registers {
         match &mut reg.origin {
@@ -330,10 +362,14 @@ pub fn renumber_function(function: &mut SelectedFunction) {
             | VirtualRegisterOrigin::SpillAddress { instruction, .. }
             | VirtualRegisterOrigin::AbiTransport { instruction, .. }
             | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
-                *instruction = inst_map(instruction);
+                if let Some(ref numbers) = instruction_numbers {
+                    *instruction = SelectedInstructionId(numbers.get(instruction.0));
+                }
             }
             VirtualRegisterOrigin::BlockParameter { block, .. } => {
-                *block = block_map(block);
+                if let Some(ref numbers) = block_numbers {
+                    *block = SelectedBlockId(numbers.get(block.0));
+                }
             }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::EntryParameter { .. }
@@ -341,17 +377,21 @@ pub fn renumber_function(function: &mut SelectedFunction) {
         }
     }
 
-    for call in &mut function.calls {
-        call.instruction = inst_map(&call.instruction);
+    if let Some(ref numbers) = instruction_numbers {
+        for call in &mut function.calls {
+            call.instruction = SelectedInstructionId(numbers.get(call.instruction.0));
+        }
+        for foreign in &mut function.normalized_foreign_calls {
+            foreign.instruction = SelectedInstructionId(numbers.get(foreign.instruction.0));
+        }
+        for access in &mut function.memory_accesses {
+            access.instruction = SelectedInstructionId(numbers.get(access.instruction.0));
+        }
     }
-    for foreign in &mut function.normalized_foreign_calls {
-        foreign.instruction = inst_map(&foreign.instruction);
-    }
-    for access in &mut function.memory_accesses {
-        access.instruction = inst_map(&access.instruction);
-    }
-    for settlement in &mut function.boundary_settlements {
-        settlement.block = block_map(&settlement.block);
+    if let Some(ref numbers) = block_numbers {
+        for settlement in &mut function.boundary_settlements {
+            settlement.block = SelectedBlockId(numbers.get(settlement.block.0));
+        }
     }
 
     debug_assert!(function.ids_are_positions());
@@ -409,5 +449,151 @@ impl DenseRenumbering {
             "renumbering reaches an id the function defines"
         );
         mapped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedOperand, SelectedTerminator, VirtualRegister,
+    };
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId};
+    use std::sync::Arc;
+    use target_vocabulary::TerminalPsiProvenance;
+
+    fn sample_instruction(id: u32, vreg: Option<VirtualRegisterId>) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: if vreg.is_some() {
+                SelectedInstructionKind::CopyI64
+            } else {
+                SelectedInstructionKind::ReturnUnit
+            },
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: vreg
+                .map(|virtual_register| SelectedOperand {
+                    operand: 0,
+                    virtual_register,
+                    access: RegisterOperandAccess::Use,
+                    class: RegisterClassId(0),
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                })
+                .into_iter()
+                .collect(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn sample_function(block_id: u32, inst_id: u32, term_id: u32) -> SelectedFunction {
+        let block = SelectedBlock {
+            id: SelectedBlockId(block_id),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![sample_instruction(inst_id, Some(VirtualRegisterId(0)))],
+            terminator: SelectedTerminator::Return {
+                instruction: sample_instruction(term_id, None),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        };
+        let contracts = SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                class: RegisterClassId(0),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(inst_id),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }],
+        };
+        SelectedFunction {
+            contracts: Arc::new(contracts),
+            entry_block: SelectedBlockId(block_id),
+            blocks: SelectedBlocks::from(vec![block]),
+        }
+    }
+
+    #[test]
+    fn renumber_function_handles_all_four_block_and_instruction_density_regimes() {
+        // 1. Both dense -> zero-work no-op preserving Arc storage
+        let mut both_dense = sample_function(0, 0, 1);
+        let before = both_dense.clone();
+        renumber_function(&mut both_dense);
+        assert!(both_dense.blocks.shares_block_storage(&before.blocks, 0));
+        assert!(Arc::ptr_eq(&both_dense.contracts, &before.contracts));
+
+        // 2. Blocks dense, instructions sparse
+        let mut sparse_insts = sample_function(0, 10, 20);
+        renumber_function(&mut sparse_insts);
+        assert_eq!(sparse_insts.entry_block, SelectedBlockId(0));
+        assert_eq!(
+            sparse_insts.blocks[0].instructions[0].id,
+            SelectedInstructionId(0)
+        );
+        assert_eq!(
+            terminator_instruction(&sparse_insts.blocks[0].terminator).id,
+            SelectedInstructionId(1)
+        );
+        assert_eq!(
+            sparse_insts.virtual_registers[0].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 0,
+            }
+        );
+
+        // 3. Blocks sparse, instructions dense
+        let mut sparse_blocks = sample_function(7, 0, 1);
+        renumber_function(&mut sparse_blocks);
+        assert_eq!(sparse_blocks.entry_block, SelectedBlockId(0));
+        assert_eq!(sparse_blocks.blocks[0].id, SelectedBlockId(0));
+        assert_eq!(
+            sparse_blocks.blocks[0].instructions[0].id,
+            SelectedInstructionId(0)
+        );
+
+        // 4. Both sparse + prune_dead_metadata dense fast path
+        let mut both_sparse = sample_function(5, 11, 22);
+        renumber_function(&mut both_sparse);
+        prune_dead_metadata(&mut both_sparse);
+        assert!(both_sparse.ids_are_positions());
+        assert_eq!(both_sparse.virtual_registers.len(), 1);
+    }
+
+    #[test]
+    fn dense_id_set_and_renumbering_handle_growth_and_lookups() {
+        let mut set = DenseIdSet::with_capacity(8);
+        set.insert(0);
+        set.insert(130);
+        assert!(set.contains(0));
+        assert!(set.contains(130));
+        assert!(!set.contains(64));
+        assert!(!set.contains(500));
+
+        let mut renum = DenseRenumbering::sized([5u32, 12].into_iter());
+        renum.assign(5, 0);
+        renum.assign(12, 1);
+        assert_eq!(renum.get(5), 0);
+        assert_eq!(renum.get(12), 1);
     }
 }
