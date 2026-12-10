@@ -1,0 +1,242 @@
+// Trace loaded scalar values through aggregate copy transfers back to the
+// scalar writes that produced them, rejecting cycles and depth > 64.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_target_ranges/storage.rs`.
+
+public const STORAGE_OK: u8 = 0u8;
+public const STORAGE_ERR_CYCLE: u8 = 1u8;
+public const STORAGE_ERR_LIMIT: u8 = 2u8;
+public const STORAGE_ERR_EMPTY: u8 = 3u8;
+
+public data StorageWriteRow [copy] {
+    location_id: u64;
+    is_copy: bool;
+    source_location_or_term: u64;
+}
+
+public data StorageTraceResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine contains_u64_loop(
+    arr: @[u64],
+    len: u64,
+    idx: u64,
+    target: u64
+) -> bool
+    requires len <= arr.length
+    terminates?
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (arr[idx] == target) {
+                true -> true,
+                false -> contains_u64_loop(arr, len, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+machine insert_sorted_unique_loop(
+    out: @mutable [u64],
+    pos: u64,
+    val: u64
+)
+    requires pos < out.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+            out[0u64] = val;
+        },
+        false -> {
+            let prev: u64 = out[pos - 1u64];
+            transition (prev <= val) {
+                true -> {
+                    out[pos] = val;
+                },
+                false -> {
+                    out[pos] = prev;
+                    insert_sorted_unique_loop(out, pos - 1u64, val)
+                }
+            }
+        }
+    }
+}
+
+machine push_unique_term(
+    out: @mutable [u64],
+    out_len: u64,
+    term: u64
+) -> u64
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (contains_u64_loop(out, out_len, 0u64, term)) {
+        true -> out_len,
+        false -> {
+            transition (out_len >= out.length) {
+                true -> out_len,
+                false -> {
+                    insert_sorted_unique_loop(out, out_len, term);
+                    out_len + 1u64
+                }
+            }
+        }
+    }
+}
+
+data ExpandWritesResult [copy] {
+    ok: bool;
+    pending_len: u64;
+    out_len: u64;
+    found_any: bool;
+}
+
+machine expand_writes_loop(
+    writes: @[StorageWriteRow],
+    write_len: u64,
+    idx: u64,
+    loc_id: u64,
+    pending: @mutable [u64],
+    pending_len: u64,
+    out_terms: @mutable [u64],
+    out_len: u64,
+    found_any: bool
+) -> ExpandWritesResult
+    requires write_len <= writes.length && pending_len <= pending.length && out_len <= out_terms.length
+    ensures result.pending_len <= pending.length && result.out_len <= out_terms.length
+    terminates?
+{
+    transition (idx >= write_len) {
+        true -> ExpandWritesResult {
+                ok: true,
+                pending_len: pending_len,
+                out_len: out_len,
+                found_any: found_any
+            },
+        false -> {
+            let row: StorageWriteRow = writes[idx];
+            transition (row.location_id != loc_id) {
+                true -> expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len, out_terms, out_len, found_any),
+                false -> {
+                    transition (row.is_copy) {
+                        true -> {
+                            transition (pending_len >= pending.length) {
+                                true -> ExpandWritesResult {
+                                        ok: false,
+                                        pending_len: pending_len,
+                                        out_len: out_len,
+                                        found_any: true
+                                    },
+                                false -> {
+                                    pending[pending_len] = row.source_location_or_term;
+                                    expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len + 1u64, out_terms, out_len, true)
+                                }
+                            }
+                        },
+                        false -> {
+                            let next_out: u64 = push_unique_term(out_terms, out_len, row.source_location_or_term);
+                            expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len, out_terms, next_out, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine trace_worklist_loop(
+    writes: @[StorageWriteRow],
+    write_len: u64,
+    pending: @mutable [u64],
+    pending_len: u64,
+    visited: @mutable [u64],
+    visited_len: u64,
+    out_terms: @mutable [u64],
+    out_len: u64,
+    budget: u64
+) -> StorageTraceResult
+    requires write_len <= writes.length && pending_len <= pending.length && visited_len <= visited.length && out_len <= out_terms.length
+    ensures result.count <= out_terms.length
+    terminates?
+{
+    transition (pending_len == 0u64) {
+        true -> {
+            transition (out_len == 0u64) {
+                true -> StorageTraceResult { status: STORAGE_ERR_EMPTY, count: 0u64 },
+                false -> StorageTraceResult { status: STORAGE_OK, count: out_len }
+            }
+        },
+        false -> {
+            transition (budget == 0u64) {
+                true -> StorageTraceResult { status: STORAGE_ERR_LIMIT, count: 0u64 },
+                false -> {
+                    let next_pending: u64 = pending_len - 1u64;
+                    let loc: u64 = pending[next_pending];
+                    transition (contains_u64_loop(visited, visited_len, 0u64, loc)) {
+                        true -> StorageTraceResult { status: STORAGE_ERR_CYCLE, count: 0u64 },
+                        false -> {
+                            transition (visited_len >= 64u64 || visited_len >= visited.length) {
+                                true -> StorageTraceResult { status: STORAGE_ERR_LIMIT, count: 0u64 },
+                                false -> {
+                                    visited[visited_len] = loc;
+                                    let exp: ExpandWritesResult = expand_writes_loop(
+                                        writes,
+                                        write_len,
+                                        0u64,
+                                        loc,
+                                        pending,
+                                        next_pending,
+                                        out_terms,
+                                        out_len,
+                                        false
+                                    );
+                                    transition (!exp.ok) {
+                                        true -> StorageTraceResult { status: STORAGE_ERR_LIMIT, count: 0u64 },
+                                        false -> {
+                                            transition (!exp.found_any) {
+                                                true -> StorageTraceResult { status: STORAGE_ERR_EMPTY, count: 0u64 },
+                                                false ->
+                                                    trace_worklist_loop(
+                                                        writes,
+                                                        write_len,
+                                                        pending,
+                                                        exp.pending_len,
+                                                        visited,
+                                                        visited_len + 1u64,
+                                                        out_terms,
+                                                        exp.out_len,
+                                                        budget - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `StorageValues::sources`.
+public machine trace_storage_sources(
+    writes: @[StorageWriteRow],
+    write_len: u64,
+    start_location: u64,
+    pending: @mutable [u64],
+    visited: @mutable [u64],
+    out_terms: @mutable [u64]
+) -> StorageTraceResult
+    requires write_len <= writes.length && pending.length > 0u64
+    ensures result.count <= out_terms.length
+    terminates?
+{
+    pending[0u64] = start_location;
+    trace_worklist_loop(writes, write_len, pending, 1u64, visited, 0u64, out_terms, 0u64, 65u64)
+}

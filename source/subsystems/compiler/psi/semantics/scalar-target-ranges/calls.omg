@@ -1,0 +1,155 @@
+// Layout-dependent call/return prerequisite substitution, reflexive tautology
+// detection, and unique obligation validation.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_target_ranges/calls.rs`.
+
+public const TERM_VALUE: u8 = 0u8;
+public const TERM_INT: u8 = 1u8;
+public const TERM_APP: u8 = 2u8;
+
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_EQUAL: u8 = 2u8;
+public const PROP_LESS_THAN: u8 = 3u8;
+public const PROP_LESS_OR_EQUAL: u8 = 4u8;
+
+public data ScalarTermRow [copy] {
+    kind: u8;
+    id_or_val: u64;
+}
+
+public data AtomicProp [copy] {
+    kind: u8;
+    left: ScalarTermRow;
+    right: ScalarTermRow;
+}
+
+public data SubstitutionRow [copy] {
+    formal_id: u64;
+    replacement: ScalarTermRow;
+}
+
+public data SubstTermResult [copy] {
+    ok: bool;
+    term: ScalarTermRow;
+}
+
+public data SubstPropResult [copy] {
+    ok: bool;
+    prop: AtomicProp;
+}
+
+public machine terms_equal(
+    a: ScalarTermRow,
+    b: ScalarTermRow
+) -> bool {
+    a.kind == b.kind && a.id_or_val == b.id_or_val
+}
+
+// Mirrors `calls::is_reflexive_tautology`.
+public machine is_reflexive_tautology(
+    prop: AtomicProp
+) -> bool {
+    transition (prop.kind == PROP_TRUTH) {
+        true -> true,
+        false -> {
+            transition (prop.kind == PROP_EQUAL || prop.kind == PROP_LESS_OR_EQUAL) {
+                true -> terms_equal(prop.left, prop.right),
+                false -> false
+            }
+        }
+    }
+}
+
+machine find_substitution_loop(
+    subs: @[SubstitutionRow],
+    sub_len: u64,
+    idx: u64,
+    formal_id: u64
+) -> SubstTermResult
+    requires sub_len <= subs.length
+    terminates?
+{
+    transition (idx >= sub_len) {
+        true -> SubstTermResult {
+                ok: false,
+                term: ScalarTermRow { kind: TERM_INT, id_or_val: 0u64 }
+            },
+        false -> {
+            let row: SubstitutionRow = subs[idx];
+            transition (row.formal_id == formal_id) {
+                true -> SubstTermResult { ok: true, term: row.replacement },
+                false -> find_substitution_loop(subs, sub_len, idx + 1u64, formal_id)
+            }
+        }
+    }
+}
+
+// Mirrors `calls::substitute_scalar_term`.
+public machine substitute_scalar_term(
+    term: ScalarTermRow,
+    subs: @[SubstitutionRow],
+    sub_len: u64
+) -> SubstTermResult
+    requires sub_len <= subs.length
+    terminates?
+{
+    transition (term.kind == TERM_VALUE) {
+        true -> find_substitution_loop(subs, sub_len, 0u64, term.id_or_val),
+        false -> SubstTermResult { ok: true, term: term }
+    }
+}
+
+// Mirrors `calls::substitute_scalar_values`.
+public machine substitute_atomic_prop(
+    prop: AtomicProp,
+    subs: @[SubstitutionRow],
+    sub_len: u64
+) -> SubstPropResult
+    requires sub_len <= subs.length
+    terminates?
+{
+    transition (prop.kind == PROP_TRUTH || prop.kind == PROP_FALSEHOOD) {
+        true -> SubstPropResult { ok: true, prop: prop },
+        false -> {
+            let l: SubstTermResult = substitute_scalar_term(prop.left, subs, sub_len);
+            let r: SubstTermResult = substitute_scalar_term(prop.right, subs, sub_len);
+            transition (!l.ok || !r.ok) {
+                true -> SubstPropResult { ok: false, prop: prop },
+                false -> SubstPropResult {
+                        ok: true,
+                        prop: AtomicProp { kind: prop.kind, left: l.term, right: r.term }
+                    }
+            }
+        }
+    }
+}
+
+// Checks whether a sorted slice of obligation IDs has any duplicates.
+machine has_dup_sorted_loop(
+    ids: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= ids.length
+    terminates?
+{
+    transition (len < 2u64 || idx >= len - 1u64) {
+        true -> false,
+        false -> {
+            transition (ids[idx] == ids[idx + 1u64]) {
+                true -> true,
+                false -> has_dup_sorted_loop(ids, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine has_duplicate_obligation_id(
+    sorted_ids: @[u64],
+    len: u64
+) -> bool
+    requires len <= sorted_ids.length
+    terminates?
+{
+    has_dup_sorted_loop(sorted_ids, len, 0u64)
+}

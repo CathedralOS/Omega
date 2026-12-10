@@ -1,0 +1,294 @@
+// Dominating conditional-edge branch extraction, Boolean guard canonicalization,
+// and zero-admitted vs positive-range guard indicator emission.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_target_ranges/guards.rs`.
+
+public const CMP_EQUAL: u8 = 0u8;
+public const CMP_LESS: u8 = 1u8;
+
+public const GUARD_UNKNOWN: u8 = 0u8;
+public const GUARD_CONST_TRUE: u8 = 1u8;
+public const GUARD_CONST_FALSE: u8 = 2u8;
+public const GUARD_COMPARISON: u8 = 3u8;
+
+public const OP_BOOL_CONST: u8 = 0u8;
+public const OP_BOOL_NOT: u8 = 1u8;
+public const OP_INT_EQUAL: u8 = 2u8;
+public const OP_INT_LESS_THAN: u8 = 3u8;
+public const OP_INT_LESS_OR_EQUAL: u8 = 4u8;
+
+public const STEP_LITERAL: u8 = 0u8;
+public const STEP_OBSERVATION: u8 = 1u8;
+public const STEP_ADD: u8 = 2u8;
+public const STEP_SUBTRACT: u8 = 3u8;
+public const STEP_MULTIPLY: u8 = 4u8;
+public const STEP_EQUAL: u8 = 5u8;
+public const STEP_LESS_THAN: u8 = 6u8;
+public const STEP_INTERVAL: u8 = 7u8;
+public const STEP_INTERSECT: u8 = 8u8;
+public const STEP_UNION: u8 = 9u8;
+
+public data ConditionalBlockRow [copy] {
+    block_id: u64;
+    condition_id: u64;
+    when_true_target: u64;
+    when_false_target: u64;
+}
+
+public data BranchRow [copy] {
+    entered_block: u64;
+    condition_id: u64;
+    source_block: u64;
+    when_true: bool;
+}
+
+public data CanonicalGuard [copy] {
+    kind: u8;
+    left_id: u64;
+    right_id: u64;
+    comparison: u8;
+    positive: bool;
+}
+
+public data StepRow [copy] {
+    kind: u8;
+    value: u64;
+}
+
+// Counts incoming edges targeting `target_block` across all conditional blocks.
+machine count_incoming_loop(
+    edges: @[u64],
+    edge_len: u64,
+    idx: u64,
+    target_block: u64,
+    acc: u64
+) -> u64
+    requires edge_len <= edges.length
+    terminates?
+{
+    transition (idx >= edge_len) {
+        true -> acc,
+        false -> {
+            transition (edges[idx] == target_block && acc < 18446744073709551615u64) {
+                true -> count_incoming_loop(edges, edge_len, idx + 1u64, target_block, acc + 1u64),
+                false -> count_incoming_loop(edges, edge_len, idx + 1u64, target_block, acc)
+            }
+        }
+    }
+}
+
+machine maybe_push_branch(
+    all_targets: @[u64],
+    target_len: u64,
+    entry_block: u64,
+    source_block: u64,
+    condition_id: u64,
+    entered: u64,
+    when_true: bool,
+    out: @mutable [BranchRow],
+    out_len: u64
+) -> u64
+    requires target_len <= all_targets.length && out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (entered == entry_block || out_len >= out.length) {
+        true -> out_len,
+        false -> {
+            let incoming: u64 = count_incoming_loop(all_targets, target_len, 0u64, entered, 0u64);
+            transition (incoming != 1u64) {
+                true -> out_len,
+                false -> {
+                    out[out_len] = BranchRow {
+                        entered_block: entered,
+                        condition_id: condition_id,
+                        source_block: source_block,
+                        when_true: when_true
+                    };
+                    out_len + 1u64
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `guards::branches`: keeps only conditional edges whose target is not
+// `entry_block` and has a unique incoming edge.
+machine extract_branches_loop(
+    blocks: @[ConditionalBlockRow],
+    block_len: u64,
+    all_targets: @[u64],
+    target_len: u64,
+    entry_block: u64,
+    idx: u64,
+    out: @mutable [BranchRow],
+    out_len: u64
+) -> u64
+    requires block_len <=
+    blocks.length && target_len <= all_targets.length && out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (idx >= block_len) {
+        true -> out_len,
+        false -> {
+            let b: ConditionalBlockRow = blocks[idx];
+            let l1: u64 = maybe_push_branch(all_targets, target_len, entry_block, b.block_id, b.condition_id, b.when_true_target, true, out, out_len);
+            let l2: u64 = maybe_push_branch(all_targets, target_len, entry_block, b.block_id, b.condition_id, b.when_false_target, false, out, l1);
+            extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, idx + 1u64, out, l2)
+        }
+    }
+}
+
+public machine extract_unique_target_branches(
+    blocks: @[ConditionalBlockRow],
+    block_len: u64,
+    all_targets: @[u64],
+    target_len: u64,
+    entry_block: u64,
+    out: @mutable [BranchRow]
+) -> u64
+    requires block_len <=
+    blocks.length && target_len <= all_targets.length
+    ensures result <= out.length
+    terminates?
+{
+    extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, 0u64, out, 0u64)
+}
+
+// Mirrors `GroundRange::guard` canonicalization of comparisons and Boolean constants.
+public machine canonicalize_guard_op(
+    op_kind: u8,
+    left_id: u64,
+    right_id: u64,
+    const_val: bool,
+    positive: bool
+) -> CanonicalGuard {
+    transition (op_kind == OP_BOOL_CONST) {
+        true -> {
+            transition (const_val == positive) {
+                true -> CanonicalGuard {
+                        kind: GUARD_CONST_TRUE,
+                        left_id: 0u64,
+                        right_id: 0u64,
+                        comparison: 0u8,
+                        positive: true
+                    },
+                false -> CanonicalGuard {
+                        kind: GUARD_CONST_FALSE,
+                        left_id: 0u64,
+                        right_id: 0u64,
+                        comparison: 0u8,
+                        positive: false
+                    }
+            }
+        },
+        false -> {
+            transition (op_kind == OP_INT_EQUAL) {
+                true -> CanonicalGuard {
+                        kind: GUARD_COMPARISON,
+                        left_id: left_id,
+                        right_id: right_id,
+                        comparison: CMP_EQUAL,
+                        positive: positive
+                    },
+                false -> {
+                    transition (op_kind == OP_INT_LESS_THAN) {
+                        true -> CanonicalGuard {
+                                kind: GUARD_COMPARISON,
+                                left_id: left_id,
+                                right_id: right_id,
+                                comparison: CMP_LESS,
+                                positive: positive
+                            },
+                        false -> {
+                            transition (op_kind == OP_INT_LESS_OR_EQUAL) {
+                                true ->
+                                    CanonicalGuard {
+                                        kind: GUARD_COMPARISON,
+                                        left_id: right_id,
+                                        right_id: left_id,
+                                        comparison: CMP_LESS,
+                                        positive: !positive
+                                    },
+                                false -> CanonicalGuard {
+                                        kind: GUARD_UNKNOWN,
+                                        left_id: 0u64,
+                                        right_id: 0u64,
+                                        comparison: 0u8,
+                                        positive: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Emits guard indicator steps into `out`:
+// - `zero_admitted == true`: `x * g` (appends indicator steps + Multiply)
+// - `zero_admitted == false`: `x * g + (1 - g)` (for positive-range `[1, max]`)
+public machine emit_indicator_combinator(
+    indicator_steps: @[StepRow],
+    ind_len: u64,
+    zero_admitted: bool,
+    out: @mutable [StepRow],
+    out_len: u64
+) -> u64
+    requires ind_len <= indicator_steps.length && out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (zero_admitted) {
+        true -> {
+            let l1: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, out_len);
+            push_step(out, l1, StepRow { kind: STEP_MULTIPLY, value: 0u64 })
+        },
+        false -> {
+            let l1: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, out_len);
+            let l2: u64 = push_step(out, l1, StepRow { kind: STEP_MULTIPLY, value: 0u64 });
+            let l3: u64 = push_step(out, l2, StepRow { kind: STEP_LITERAL, value: 1u64 });
+            let l4: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, l3);
+            let l5: u64 = push_step(out, l4, StepRow { kind: STEP_SUBTRACT, value: 0u64 });
+            push_step(out, l5, StepRow { kind: STEP_ADD, value: 0u64 })
+        }
+    }
+}
+
+machine push_step(
+    out: @mutable [StepRow],
+    out_len: u64,
+    step: StepRow
+) -> u64
+    requires out_len <= out.length
+    ensures result <= out.length
+{
+    transition (out_len >= out.length) {
+        true -> out_len,
+        false -> {
+            out[out_len] = step;
+            out_len + 1u64
+        }
+    }
+}
+
+machine append_steps_loop(
+    src: @[StepRow],
+    src_len: u64,
+    idx: u64,
+    out: @mutable [StepRow],
+    out_len: u64
+) -> u64
+    requires src_len <= src.length && out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition (idx >= src_len || out_len >= out.length) {
+        true -> out_len,
+        false -> {
+            out[out_len] = src[idx];
+            append_steps_loop(src, src_len, idx + 1u64, out, out_len + 1u64)
+        }
+    }
+}

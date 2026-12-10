@@ -37,13 +37,21 @@ pub(super) struct Branch {
 }
 
 pub(super) fn branches(machine: &TerminalMachine) -> Vec<Branch> {
+    if !machine
+        .blocks
+        .iter()
+        .any(|block| matches!(block.terminator, Terminator::Conditional { .. }))
+    {
+        return Vec::new();
+    }
     let mut targets = machine
         .blocks
         .iter()
-        .flat_map(|block| block.terminator.successor_edges())
-        .map(|(_, target)| target)
+        .flat_map(|block| block.terminator.successor_targets())
         .collect::<Vec<_>>();
-    targets.sort_unstable();
+    if targets.len() > 1 {
+        targets.sort_unstable();
+    }
     let mut result = Vec::new();
     for block in &machine.blocks {
         let Terminator::Conditional {
@@ -125,23 +133,26 @@ impl GroundRange<'_, '_, '_> {
             return Vec::new();
         };
         let mut combined = Vec::new();
+        let mut probe = GroundRange {
+            module: self.module,
+            rows: self.rows,
+            index: self.index,
+            storage: self.storage,
+            dominators: self.dominators,
+            branches: self.branches,
+            allow_interval_bounds: false,
+            boundary_results: self.boundary_results,
+            active: Vec::new(),
+            steps: Vec::new(),
+            remaining: 4096,
+        };
         for branch in branches
             .iter()
             .filter(|branch| tree.dominates(branch.entered, block))
         {
-            let mut probe = GroundRange {
-                module: self.module,
-                rows: self.rows,
-                index: self.index,
-                storage: self.storage,
-                dominators: self.dominators,
-                branches: self.branches,
-                allow_interval_bounds: false,
-                boundary_results: self.boundary_results,
-                active: Vec::new(),
-                steps: Vec::new(),
-                remaining: 4096,
-            };
+            probe.active.clear();
+            probe.steps.clear();
+            probe.remaining = 4096;
             if probe
                 .indicator(branch.condition, branch.at, branch.when_true, 0)
                 .is_some()
@@ -254,6 +265,12 @@ impl GroundRange<'_, '_, '_> {
     /// Only exact target operands can name a Boolean deployment guard. A
     /// runtime alternative supplies no premise about which branch executes.
     pub(super) fn call_guards(&mut self, block: BlockId, branches: &[Branch]) -> Vec<Proposition> {
+        if block == self.index.machine().entry {
+            return Vec::new();
+        }
+        if self.tree().is_none() {
+            return Vec::new();
+        }
         let mut guards = Vec::new();
         for branch in branches {
             if !self
@@ -280,6 +297,9 @@ impl GroundRange<'_, '_, '_> {
     /// leaves the merge unguarded.
     fn merge_guards(&mut self, block: BlockId, branches: &[Branch]) -> Vec<Proposition> {
         let machine = self.index.machine();
+        if block == machine.entry || self.tree().is_none() {
+            return Vec::new();
+        }
         let mut guards = Vec::new();
         for merge in &machine.blocks {
             if merge.id == machine.entry
@@ -289,22 +309,15 @@ impl GroundRange<'_, '_, '_> {
             {
                 continue;
             }
-            let entering = machine
-                .blocks
-                .iter()
-                .filter(|source| {
-                    source
-                        .terminator
-                        .successor_edges()
-                        .iter()
-                        .any(|(_, target)| *target == merge.id)
-                })
-                .collect::<Vec<_>>();
-            let edges = entering
-                .iter()
-                .flat_map(|source| source.terminator.successor_edges())
-                .filter(|(_, target)| *target == merge.id)
-                .count();
+            let mut entering = Vec::new();
+            let mut edges = 0_usize;
+            for source in &machine.blocks {
+                let count = source.terminator.scalar_arguments_to(merge.id).count();
+                if count > 0 {
+                    entering.push(source);
+                    edges += count;
+                }
+            }
             if edges < 2 {
                 continue;
             }

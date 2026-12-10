@@ -263,12 +263,14 @@ fn target_scalar_ranges_from(
             });
         }
     }
-    ranges.sort_unstable_by_key(|range| range.obligation);
-    if ranges
-        .windows(2)
-        .any(|pair| pair[0].obligation == pair[1].obligation)
-    {
-        return Err("target arithmetic reuses an obligation identity");
+    if ranges.len() > 1 {
+        ranges.sort_unstable_by_key(|range| range.obligation);
+        if ranges
+            .windows(2)
+            .any(|pair| pair[0].obligation == pair[1].obligation)
+        {
+            return Err("target arithmetic reuses an obligation identity");
+        }
     }
     Ok(ranges)
 }
@@ -558,10 +560,13 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
             return;
         }
         let dominating: Vec<(ValueId, Point, bool)> = {
+            let branches = self.branches.get_or_init(|| guards::branches(machine));
+            if branches.is_empty() {
+                return;
+            }
             let Some(tree) = self.tree() else {
                 return;
             };
-            let branches = self.branches.get_or_init(|| guards::branches(machine));
             branches
                 .iter()
                 .filter(|branch| tree.dominates(branch.entered, before.0))

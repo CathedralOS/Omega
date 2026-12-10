@@ -1,0 +1,184 @@
+// Unit tests for psi/semantics/scalar-target-ranges: storage tracing, guard
+// extraction & indicators, call substitution, and RPN interval evaluation.
+
+use storage.omg as st;
+use guards.omg as gd;
+use calls.omg as cl;
+use scalar_target_ranges.omg as str;
+
+public trait PsiSemanticsScalarTargetRangesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_storage_trace_and_cycle_rejection()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Location 3 copies from 1 and 2; location 1 writes term 42, location 2 writes terms 17 and 42.
+    let writes: [|st|::StorageWriteRow; 5] = [
+        |st|::StorageWriteRow {
+            location_id: 3u64,
+            is_copy: true,
+            source_location_or_term: 1u64
+        },
+        |st|::StorageWriteRow {
+            location_id: 3u64,
+            is_copy: true,
+            source_location_or_term: 2u64
+        },
+        |st|::StorageWriteRow {
+            location_id: 1u64,
+            is_copy: false,
+            source_location_or_term: 42u64
+        },
+        |st|::StorageWriteRow {
+            location_id: 2u64,
+            is_copy: false,
+            source_location_or_term: 42u64
+        },
+        |st|::StorageWriteRow {
+            location_id: 2u64,
+            is_copy: false,
+            source_location_or_term: 17u64
+        }
+    ];
+    mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_terms: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let res: |st|::StorageTraceResult = |st|::trace_storage_sources(@writes[..], 5u64, 3u64, @mutable pending[..], @mutable visited[..], @mutable out_terms[..]);
+    assert_true(res.status == |st|::STORAGE_OK && res.count == 2u64);
+    assert_true(out_terms[0u64] == 17u64 && out_terms[1u64] == 42u64);
+
+    // Cyclic copy 10 -> 11 -> 10 rejected as loop-carried storage.
+    let cyc: [|st|::StorageWriteRow; 2] = [
+        |st|::StorageWriteRow {
+            location_id: 10u64,
+            is_copy: true,
+            source_location_or_term: 11u64
+        },
+        |st|::StorageWriteRow {
+            location_id: 11u64,
+            is_copy: true,
+            source_location_or_term: 10u64
+        }
+    ];
+    let cyc_res: |st|::StorageTraceResult = |st|::trace_storage_sources(
+        @cyc[..],
+        2u64,
+        10u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable out_terms[..]
+    );
+    assert_true(cyc_res.status == |st|::STORAGE_ERR_CYCLE);
+}
+
+machine test_guard_extraction_canonicalization_and_indicators()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Block 0 (entry) -> true:1, false:2; Block 1 -> true:2, false:3.
+    // Targets list: [1, 2, 2, 3]. Block 2 has 2 incoming edges (excluded); 1 and 3 have 1 incoming edge.
+    let blocks: [|gd|::ConditionalBlockRow; 2] = [
+        |gd|::ConditionalBlockRow {
+            block_id: 0u64,
+            condition_id: 10u64,
+            when_true_target: 1u64,
+            when_false_target: 2u64
+        },
+        |gd|::ConditionalBlockRow {
+            block_id: 1u64,
+            condition_id: 11u64,
+            when_true_target: 2u64,
+            when_false_target: 3u64
+        }
+    ];
+    let all_targets: [u64; 4] = [1u64, 2u64, 2u64, 3u64];
+    let empty_br: |gd|::BranchRow = |gd|::BranchRow {
+        entered_block: 0u64,
+        condition_id: 0u64,
+        source_block: 0u64,
+        when_true: false
+    };
+    mutable out_br: [|gd|::BranchRow; 4] = [empty_br, empty_br, empty_br, empty_br];
+    let n: u64 = |gd|::extract_unique_target_branches(@blocks[..], 2u64, @all_targets[..], 4u64, 0u64, @mutable out_br[..]);
+    assert_true(n == 2u64);
+    assert_true(out_br[0u64].entered_block == 1u64 && out_br[0u64].when_true);
+    assert_true(out_br[1u64].entered_block == 3u64 && !out_br[1u64].when_true);
+
+    // IntegerLessOrEqual(left, right) canonicalizes to !(right < left).
+    let g: |gd|::CanonicalGuard = |gd|::canonicalize_guard_op(|gd|::OP_INT_LESS_OR_EQUAL, 5u64, 9u64, false, true);
+    assert_true(g.kind == |gd|::GUARD_COMPARISON && g.left_id == 9u64 && g.right_id == 5u64 && g.comparison == |gd|::CMP_LESS && !g.positive);
+
+    // Zero-admitted emits [ind, Multiply]; positive-range emits [ind, Multiply, Lit(1), ind, Subtract, Add].
+    let ind: [|gd|::StepRow; 1] = [|gd|::StepRow { kind: |gd|::STEP_OBSERVATION, value: 7u64 }];
+    let zstep: |gd|::StepRow = |gd|::StepRow { kind: 0u8, value: 0u64 };
+    mutable out_steps: [|gd|::StepRow; 8] = [zstep, zstep, zstep, zstep, zstep, zstep, zstep, zstep];
+    let zlen: u64 = |gd|::emit_indicator_combinator(@ind[..], 1u64, true, @mutable out_steps[..], 0u64);
+    assert_true(zlen == 2u64 && out_steps[1u64].kind == |gd|::STEP_MULTIPLY);
+    let plen: u64 = |gd|::emit_indicator_combinator(@ind[..], 1u64, false, @mutable out_steps[..], 0u64);
+    assert_true(plen == 6u64 && out_steps[2u64].kind == |gd|::STEP_LITERAL && out_steps[2u64].value == 1u64 && out_steps[5u64].kind == |gd|::STEP_ADD);
+}
+
+machine test_call_substitution_and_interval_range_requirements()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    let subs: [|cl|::SubstitutionRow; 1] = [|cl|::SubstitutionRow { formal_id: 1u64, replacement: |cl|::ScalarTermRow { kind: |cl|::TERM_APP, id_or_val: 99u64 } }];
+    let prop_eq: |cl|::AtomicProp = |cl|::AtomicProp {
+        kind: |cl|::PROP_EQUAL,
+        left: |cl|::ScalarTermRow { kind: |cl|::TERM_VALUE, id_or_val: 1u64 },
+        right: |cl|::ScalarTermRow { kind: |cl|::TERM_APP, id_or_val: 99u64 }
+    };
+    let sub_res: |cl|::SubstPropResult = |cl|::substitute_atomic_prop(prop_eq, @subs[..], 1u64);
+    assert_true(sub_res.ok && |cl|::is_reflexive_tautology(sub_res.prop));
+
+    let unique_ids: [u64; 3] = [1u64, 4u64, 9u64];
+    let dup_ids: [u64; 3] = [1u64, 4u64, 4u64];
+    assert_true(!|cl|::has_duplicate_obligation_id(@unique_ids[..], 3u64));
+    assert_true(|cl|::has_duplicate_obligation_id(@dup_ids[..], 3u64));
+
+    // Requirement classification for divisor and shift count.
+    let div_req: |str|::RangeRequirement = |str|::classify_unsigned_goal_requirement(|str|::GOAL_UNSIGNED_DIVISOR, false, 8u64, 255u64);
+    assert_true(div_req.applicable && !div_req.zero_admitted && div_req.min_val == 1u64 && div_req.max_val == 255u64);
+    let sh_req: |str|::RangeRequirement = |str|::classify_unsigned_goal_requirement(|str|::GOAL_SHIFT_COUNT, false, 64u64, 0u64);
+    assert_true(sh_req.applicable && sh_req.zero_admitted && sh_req.min_val == 0u64 && sh_req.max_val == 63u64);
+
+    // Evaluate RPN: ([2, 10] intersect [4, 20]) + [1, 1] = [5, 11], inside [0, 15].
+    let rpn: [|gd|::StepRow; 9] = [
+        |gd|::StepRow { kind: |gd|::STEP_LITERAL, value: 2u64 },
+        |gd|::StepRow { kind: |gd|::STEP_LITERAL, value: 10u64 },
+        |gd|::StepRow { kind: |gd|::STEP_INTERVAL, value: 0u64 },
+        |gd|::StepRow { kind: |gd|::STEP_LITERAL, value: 4u64 },
+        |gd|::StepRow { kind: |gd|::STEP_LITERAL, value: 20u64 },
+        |gd|::StepRow { kind: |gd|::STEP_INTERVAL, value: 0u64 },
+        |gd|::StepRow { kind: |gd|::STEP_INTERSECT, value: 0u64 },
+        |gd|::StepRow { kind: |gd|::STEP_LITERAL, value: 1u64 },
+        |gd|::StepRow { kind: |gd|::STEP_ADD, value: 0u64 }
+    ];
+    let zint: |str|::Interval = |str|::Interval { low: 0u64, high: 0u64 };
+    mutable stack: [|str|::Interval; 8] = [zint, zint, zint, zint, zint, zint, zint, zint];
+    assert_true(|str|::proves_fixed_unsigned_range(@rpn[..], 9u64, @mutable stack[..], 5u64, 11u64));
+    assert_true(!|str|::proves_fixed_unsigned_range(@rpn[..], 9u64, @mutable stack[..], 6u64, 11u64));
+}
