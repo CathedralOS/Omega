@@ -1,0 +1,456 @@
+// Stage 03 finite pattern-matrix exhaustiveness search and default-domain clause pruning.
+// Mirrors: `03_symbol-resolved-trees-to-typed-trees/src/patterns/equality_and_exhaustiveness/exhaustiveness/matrix.rs`
+// MatrixResult status codes: 0 = Complete, 1 = Uncovered, 2 = TooLarge
+// ClauseNode kind codes: 0 = Bool, 1 = And, 2 = Or, 3 = EqType, 4 = NeqType, 5 = SelfInCase, 6 = Unknown
+// ClauseVal codes: 0 = Unknown, 1 = False, 2 = True
+public data FiniteAxis [copy] {
+    subject_id: u32;
+    epoch: u32;
+    is_bool: bool;
+    arity: u64;
+}
+
+public data ArmConstraint [copy] {
+    arm_id: u32;
+    axis_idx: u64;
+    is_bool: bool;
+    expected_bool: bool;
+    variant_mask: u64;
+}
+
+public data ArmRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data MatrixResult [copy] {
+    status: u8;
+    work_used: u64;
+}
+
+public data ClauseNode [copy] {
+    kind: u8;
+    left: u64;
+    right: u64;
+    bool_val: bool;
+    case_id: u32;
+    type_a: u32;
+    type_b: u32;
+}
+
+machine bit_for_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        false -> 0u64
+    }
+}
+
+machine any_zero_arity(
+    axes: @[FiniteAxis]
+) -> bool {
+    walk(axes, axes.length)
+
+    machine walk(
+        axes: @[FiniteAxis],
+        remaining: u64
+    ) -> bool
+        requires remaining <= axes.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = axes.length - remaining;
+                match axes[idx].arity == 0u64 {
+                    true -> true,
+                    false -> walk(axes, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_unassigned(
+    assignment: @mutable [u64],
+    start: u64,
+    len: u64,
+    val: u64
+) {
+    let bound: u64 = match len <= assignment.length {
+        true -> len,
+        false -> assignment.length
+    };
+    let s: u64 = match start <= bound {
+        true -> start,
+        false -> bound
+    };
+    walk(assignment, bound, val, bound - s)
+
+    machine walk(
+        assignment: @mutable [u64],
+        bound: u64,
+        val: u64,
+        remaining: u64
+    )
+        requires bound <= assignment.length
+        requires remaining <= bound
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {
+            },
+            true -> {
+                let idx: u64 = bound - remaining;
+                assignment[idx] = val;
+                walk(assignment, bound, val, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Evaluates one arm's conjunction under the partial assignment.
+// Returns: 0 = Impossible, 1 = Pending, 2 = DecidedMatch
+machine eval_arm(
+    constraints: @[ArmConstraint],
+    c_start: u64,
+    c_end: u64,
+    assignment: @[u64],
+    unassigned: u64
+) -> u8 {
+    let end_b: u64 = match c_end <= constraints.length {
+        true -> c_end,
+        false -> constraints.length
+    };
+    let start_b: u64 = match c_start <= end_b {
+        true -> c_start,
+        false -> end_b
+    };
+    walk(constraints, end_b, assignment, unassigned, end_b - start_b, true)
+
+    machine walk(
+        constraints: @[ArmConstraint],
+        end_b: u64,
+        assignment: @[u64],
+        unassigned: u64,
+        remaining: u64,
+        decided: bool
+    ) -> u8
+        requires end_b <= constraints.length
+        requires remaining <= end_b
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false ->
+                match decided {
+                    true -> 2u8,
+                    false -> 1u8
+                },
+            true -> {
+                let idx: u64 = end_b - remaining;
+                let c: ArmConstraint = constraints[idx];
+                match c.axis_idx < assignment.length {
+                    false -> 0u8,
+                    true -> {
+                        let val: u64 = assignment[c.axis_idx];
+                        match val == unassigned {
+                            true -> walk(constraints, end_b, assignment, unassigned, remaining - 1u64, false),
+                            false -> {
+                                let ok: bool = match c.is_bool {
+                                    true -> (val != 0u64) == c.expected_bool,
+                                    false -> (c.variant_mask & bit_for_u64(val)) != 0u64
+                                };
+                                match ok {
+                                    false -> 0u8,
+                                    true -> walk(constraints, end_b, assignment, unassigned, remaining - 1u64, decided)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Checks all arms against current partial assignment.
+// Returns: 0 = NonePossible (uncovered!), 1 = Pending, 2 = Covered
+machine eval_all_arms(
+    arm_ranges: @[ArmRange],
+    constraints: @[ArmConstraint],
+    assignment: @[u64],
+    unassigned: u64
+) -> u8 {
+    walk(arm_ranges, constraints, assignment, unassigned, arm_ranges.length, false)
+
+    machine walk(
+        arm_ranges: @[ArmRange],
+        constraints: @[ArmConstraint],
+        assignment: @[u64],
+        unassigned: u64,
+        remaining: u64,
+        any_pending: bool
+    ) -> u8
+        requires remaining <= arm_ranges.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false ->
+                match any_pending {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            true -> {
+                let idx: u64 = arm_ranges.length - remaining;
+                let r: ArmRange = arm_ranges[idx];
+                let status: u8 = eval_arm(constraints, r.start, r.end, assignment, unassigned);
+                match status == 2u8 {
+                    true -> 2u8,
+                    false -> {
+                        let next_pending: bool = any_pending || status == 1u8;
+                        walk(arm_ranges, constraints, assignment, unassigned, remaining - 1u64, next_pending)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Backtracks the explicit depth/assignment vector to the next sibling prefix.
+// Returns next depth (0 means search complete).
+machine backtrack_prefix(
+    axes: @[FiniteAxis],
+    assignment: @mutable [u64],
+    depth: u64,
+    unassigned: u64
+) -> u64
+    requires depth <= axes.length
+    requires axes.length <= assignment.length
+    ensures result <= axes.length
+{
+    walk(axes, assignment, depth, unassigned)
+
+    machine walk(
+        axes: @[FiniteAxis],
+        assignment: @mutable [u64],
+        depth: u64,
+        unassigned: u64
+    ) -> u64
+        requires depth <= axes.length
+        requires axes.length <= assignment.length
+        ensures result <= axes.length
+        terminates by depth
+    {
+        transition depth > 0u64 {
+            false -> 0u64,
+            true -> {
+                let d: u64 = depth - 1u64;
+                let cur: u64 = assignment[d];
+                let arity: u64 = axes[d].arity;
+                match cur < 18446744073709551615u64 {
+                    true -> {
+                        let next_val: u64 = cur + 1u64;
+                        match next_val < arity {
+                            true -> {
+                                assignment[d] = next_val;
+                                depth
+                            },
+                            false -> {
+                                assignment[d] = unassigned;
+                                walk(axes, assignment, d, unassigned)
+                            }
+                        }
+                    },
+                    false -> {
+                        assignment[d] = unassigned;
+                        walk(axes, assignment, d, unassigned)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine first_uncovered_assignment(
+    axes: @[FiniteAxis],
+    arm_ranges: @[ArmRange],
+    constraints: @[ArmConstraint],
+    assignment: @mutable [u64],
+    work_budget: u64
+) -> MatrixResult {
+    let unassigned: u64 = 18446744073709551615u64;
+    match axes.length > assignment.length {
+        true -> MatrixResult { status: 2u8, work_used: 0u64 },
+        false ->
+            match any_zero_arity(axes) {
+                true -> MatrixResult { status: 0u8, work_used: 0u64 },
+                false -> {
+                    fill_unassigned(assignment, 0u64, axes.length, unassigned);
+                    search(axes, arm_ranges, constraints, assignment, unassigned, 0u64, work_budget, 0u64)
+                }
+            }
+    }
+
+    machine search(
+        axes: @[FiniteAxis],
+        arm_ranges: @[ArmRange],
+        constraints: @[ArmConstraint],
+        assignment: @mutable [u64],
+        unassigned: u64,
+        depth: u64,
+        budget: u64,
+        work_used: u64
+    ) -> MatrixResult
+        requires axes.length <= assignment.length
+        requires depth <= axes.length
+        terminates by budget
+    {
+        transition budget > 0u64 {
+            false -> MatrixResult { status: 2u8, work_used: work_used },
+            true -> {
+                let next_work: u64 = match work_used < 18446744073709551615u64 {
+                    true -> work_used + 1u64,
+                    false -> work_used
+                };
+                let ev: u8 = eval_all_arms(arm_ranges, constraints, @assignment[..], unassigned);
+                match ev == 0u8 {
+                    true -> {
+                        fill_unassigned(assignment, depth, axes.length, 0u64);
+                        MatrixResult { status: 1u8, work_used: next_work }
+                    },
+                    false ->
+                        match ev == 1u8 {
+                            true ->
+                                match depth < axes.length {
+                                    true -> {
+                                        assignment[depth] = 0u64;
+                                        search(axes, arm_ranges, constraints, assignment, unassigned, depth + 1u64, budget - 1u64, next_work)
+                                    },
+                                    false -> {
+                                        fill_unassigned(assignment, depth, axes.length, 0u64);
+                                        MatrixResult { status: 1u8, work_used: next_work }
+                                    }
+                                },
+                            false -> {
+                                let next_depth: u64 = backtrack_prefix(axes, assignment, depth, unassigned);
+                                match next_depth == 0u64 {
+                                    true -> MatrixResult { status: 0u8, work_used: next_work },
+                                    false -> search(axes, arm_ranges, constraints, assignment, unassigned, next_depth, budget - 1u64, next_work)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 3-valued bottom-up default-domain clause evaluation over a topological node array.
+// Returns: 0 = Unknown, 1 = False, 2 = True
+public machine eval_clauses_for_case(
+    nodes: @[ClauseNode],
+    vals: @mutable [u8],
+    root: u64,
+    variant_case_id: u32
+) -> u8 {
+    match nodes.length > vals.length || root >= nodes.length {
+        true -> 0u8,
+        false -> walk(nodes, vals, root, variant_case_id, nodes.length)
+    }
+
+    machine walk(
+        nodes: @[ClauseNode],
+        vals: @mutable [u8],
+        root: u64,
+        variant_case_id: u32,
+        remaining: u64
+    ) -> u8
+        requires nodes.length <= vals.length
+        requires root < nodes.length
+        requires remaining <= nodes.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> vals[root],
+            true -> {
+                let idx: u64 = nodes.length - remaining;
+                let n: ClauseNode = nodes[idx];
+                let v: u8 = match n.kind == 0u8 {
+                    true ->
+                        match n.bool_val {
+                            true -> 2u8,
+                            false -> 1u8
+                        },
+                    false ->
+                        match n.kind == 5u8 {
+                            true ->
+                                match n.case_id == variant_case_id {
+                                    true -> 2u8,
+                                    false -> 1u8
+                                },
+                            false ->
+                                match n.kind == 3u8 {
+                                    true ->
+                                        match n.type_a == n.type_b {
+                                            true -> 2u8,
+                                            false -> 1u8
+                                        },
+                                    false ->
+                                        match n.kind == 4u8 {
+                                            true ->
+                                                match n.type_a != n.type_b {
+                                                    true -> 2u8,
+                                                    false -> 1u8
+                                                },
+                                            false ->
+                                                match n.kind == 1u8 && n.left < idx && n.right < idx {
+                                                    true -> {
+                                                        let lv: u8 = vals[n.left];
+                                                        match lv == 1u8 {
+                                                            true -> 1u8,
+                                                            false -> {
+                                                                let rv: u8 = vals[n.right];
+                                                                match rv == 1u8 {
+                                                                    true -> 1u8,
+                                                                    false ->
+                                                                        match lv == 2u8 && rv == 2u8 {
+                                                                            true -> 2u8,
+                                                                            false -> 0u8
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match n.kind == 2u8 && n.left < idx && n.right < idx {
+                                                            true -> {
+                                                                let lv: u8 = vals[n.left];
+                                                                match lv == 2u8 {
+                                                                    true -> 2u8,
+                                                                    false -> {
+                                                                        let rv: u8 = vals[n.right];
+                                                                        match rv == 2u8 {
+                                                                            true -> 2u8,
+                                                                            false ->
+                                                                                match lv == 1u8 && rv == 1u8 {
+                                                                                    true -> 1u8,
+                                                                                    false -> 0u8
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            false -> 0u8
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                };
+                vals[idx] = v;
+                walk(nodes, vals, root, variant_case_id, remaining - 1u64)
+            }
+        }
+    }
+}

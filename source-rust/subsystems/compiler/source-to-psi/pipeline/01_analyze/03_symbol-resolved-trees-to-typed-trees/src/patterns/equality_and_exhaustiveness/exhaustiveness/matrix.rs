@@ -101,6 +101,7 @@ pub(super) fn possible_case_indexes(
 ) -> Vec<usize> {
     let program = scope.program;
     let bindings = subject_type_bindings(scope, subject, definition);
+    let mut visiting = Vec::new();
     program
         .data_members(definition.members)
         .iter()
@@ -110,7 +111,8 @@ pub(super) fn possible_case_indexes(
         })
         .enumerate()
         .filter_map(|(variant_index, variant)| {
-            (!variant_is_impossible(program, variant, &bindings, &mut Vec::new())
+            visiting.clear();
+            (!variant_is_impossible(program, variant, &bindings, &mut visiting)
                 && !default_domain_excludes(program, definition, variant, &bindings))
             .then_some(variant_index)
         })
@@ -157,18 +159,24 @@ fn clause_value(
         ExpressionNode::Binary(binary) => match binary.operator {
             BinaryOperator::And => {
                 let left = clause_value(program, definition, variant, bindings, binary.left);
+                if left == Some(false) {
+                    return Some(false);
+                }
                 let right = clause_value(program, definition, variant, bindings, binary.right);
                 match (left, right) {
-                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (_, Some(false)) => Some(false),
                     (Some(true), Some(true)) => Some(true),
                     _ => None,
                 }
             }
             BinaryOperator::Or => {
                 let left = clause_value(program, definition, variant, bindings, binary.left);
+                if left == Some(true) {
+                    return Some(true);
+                }
                 let right = clause_value(program, definition, variant, bindings, binary.right);
                 match (left, right) {
-                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (_, Some(true)) => Some(true),
                     (Some(false), Some(false)) => Some(false),
                     _ => None,
                 }
@@ -236,6 +244,12 @@ fn subject_type_bindings(
     definition: &DataDefinition,
 ) -> Vec<(SymbolHandle, TypeReference)> {
     let program = scope.program;
+    if program
+        .data_type_parameters(definition.type_parameters)
+        .is_empty()
+    {
+        return Vec::new();
+    }
     let Some(declared) = subject_declared_type(scope, subject) else {
         return Vec::new();
     };
