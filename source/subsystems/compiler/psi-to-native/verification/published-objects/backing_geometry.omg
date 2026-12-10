@@ -1,0 +1,413 @@
+// Access reference backing geometry verification across stage 02 abstract operations
+// and stage 04 target operations.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/backing_geometry.rs` 1:1.
+
+public const MAX_BG_BLOCKS: u64 = 16u64;
+public const MAX_BG_OPS: u64 = 32u64;
+public const MAX_BG_CLAIMS: u64 = 8u64;
+public const MAX_BG_OBLIGATIONS: u64 = 8u64;
+public const MAX_BG_WORK: u64 = 32u64;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const ORIGIN_AUTHORED: u8 = 0u8;
+public const ORIGIN_PROGRAM_ENTRY: u8 = 1u8;
+public const ORIGIN_INSTALLED_PROVIDER: u8 = 2u8;
+
+public const BACKING_ORDINARY_RAM: u8 = 0u8;
+public const BACKING_BORROWED_EXTENT: u8 = 1u8;
+public const BACKING_RESIDENT: u8 = 2u8;
+
+public const POS_OK: u8 = 0u8;
+public const POS_MISSING: u8 = 1u8;
+public const POS_DUPLICATE: u8 = 2u8;
+
+public const BG_OK: u8 = 0u8;
+public const BG_ERR_BORROWED_EXTENT: u8 = 1u8;
+public const BG_ERR_RESIDENT_NOT_UNIQUE: u8 = 2u8;
+public const BG_ERR_RESIDENT_MISMATCH: u8 = 3u8;
+public const BG_ERR_PROJECTION_INEXACT: u8 = 4u8;
+public const BG_ERR_ALLOCATION_NOT_UNIQUE: u8 = 5u8;
+public const BG_ERR_GEOMETRY_MISMATCH: u8 = 6u8;
+public const BG_ERR_CYCLIC_ORIGIN: u8 = 7u8;
+public const BG_ERR_ENTRY_UNCLOSED: u8 = 8u8;
+public const BG_ERR_NO_INCOMING_CALLERS: u8 = 9u8;
+
+public data SourceOpRow [copy] {
+    block_id: u32;
+    ordinal: u32;
+    has_psi_operation: bool;
+    psi_operation: u64;
+}
+
+public data SourceOpPositionResult [copy] {
+    status: u8;
+    block_id: u32;
+    ordinal: u32;
+}
+
+public data CleanupSiteExpectation [copy] {
+    has_cleanup: bool;
+    source_target_machine: u32;
+    cleanup_machine: u32;
+    subject_place: u32;
+    subject_access: u8;
+    subject_path_hash: u64;
+    structural_type: u32;
+    claim_count: u64;
+    claims_hash: u64;
+    obligation_count: u64;
+    obligations_hash: u64;
+}
+
+public data TargetCleanupCall [copy] {
+    callee: u32;
+    arg_count: u64;
+    arg_place: u32;
+    arg_access: u8;
+    arg_path_hash: u64;
+    arg_structural_type: u32;
+    claim_count: u64;
+    claims_hash: u64;
+    obligation_count: u64;
+    obligations_hash: u64;
+}
+
+public data ResidentPlanRow [copy] {
+    carrier: u32;
+    schema_id: u32;
+    placement_commitment: u64;
+}
+
+public data LocalAllocationSlot [copy] {
+    has_structural_place: bool;
+    structural_place: u32;
+    alignment: u32;
+    byte_size: u32;
+}
+
+public data RamGeometryCheck [copy] {
+    projection_exact: bool;
+    projection_indirect: bool;
+    has_window: bool;
+    has_captured_at: bool;
+    tip_schema_id: u32;
+    required_schema_id: u32;
+    region_byte_offset: u64;
+    region_byte_length: u64;
+    required_source_byte_length: u64;
+    required_base_modulus: u64;
+    required_base_residue: u64;
+    source_place: u32;
+}
+
+public data IncomingOriginEdge [copy] {
+    callee: u32;
+    callee_origin_id: u32;
+    caller: u32;
+    caller_origin_id: u32;
+    caller_is_backing_local: bool;
+}
+
+// Mirrors `backing_geometry.rs::source_operation_position`: finds the unique block-local
+// `(block_id, ordinal)` position of `operation` and rejects missing or duplicate identities.
+public machine source_operation_position(
+    rows: @[SourceOpRow],
+    operation: u64
+) -> SourceOpPositionResult
+    terminates?
+{
+    scan(rows, operation, 0u64, false, 0u32, 0u32)
+
+    machine scan(
+        rows: @[SourceOpRow],
+        operation: u64,
+        i: u64,
+        found: bool,
+        found_block: u32,
+        found_ord: u32
+    ) -> SourceOpPositionResult
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let r: SourceOpRow = rows[i];
+                match r.has_psi_operation && r.psi_operation == operation {
+                    true ->
+                        match found {
+                            true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
+                            _ -> scan(rows, operation, i + 1u64, true, r.block_id, r.ordinal)
+                        },
+                    _ -> scan(rows, operation, i + 1u64, found, found_block, found_ord)
+                }
+            },
+            _ ->
+                match found {
+                    true -> SourceOpPositionResult { status: POS_OK, block_id: found_block, ordinal: found_ord },
+                    _ -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
+                }
+        }
+    }
+}
+
+// Mirrors `backing_geometry.rs::cleanup_source_matches`.
+public machine cleanup_source_matches(
+    site: CleanupSiteExpectation,
+    call: TargetCleanupCall
+) -> bool {
+    site.has_cleanup && site.source_target_machine == call.callee && site.cleanup_machine == call.callee && site.subject_access == ACCESS_OWNED
+        && site.claim_count == call.claim_count && site.claims_hash == call.claims_hash && site.obligation_count == call.obligation_count && site.obligations_hash == call.obligations_hash
+        && call.arg_count == 1u64 && call.arg_place == site.subject_place && call.arg_path_hash == site.subject_path_hash && call.arg_access == site.subject_access
+        && call.arg_structural_type == site.structural_type
+}
+
+// Mirrors `backing_geometry.rs::selected_origin`.
+public machine selected_origin_matches(
+    origin_kind: u8,
+    actual_boundary: u32,
+    entry_or_candidate: u32,
+    provider_boundary: u32,
+    expected_boundary: u32,
+    expected_callee: u32
+) -> bool {
+    match origin_kind {
+        0u8 -> false,
+        1u8 -> actual_boundary == expected_boundary && entry_or_candidate == expected_callee,
+        2u8 -> actual_boundary == expected_boundary && provider_boundary == expected_boundary && entry_or_candidate == expected_callee,
+        _ -> false
+    }
+}
+
+// Mirrors `BackingGeometry::proves` for `AccessReferenceBacking::Resident`.
+public machine verify_resident_backing(
+    plans: @[ResidentPlanRow],
+    resident_carrier: u32,
+    resident_schema: u32,
+    resident_commitment: u64
+) -> u8
+    terminates?
+{
+    scan(plans, resident_carrier, resident_schema, resident_commitment, 0u64, false, 0u64)
+
+    machine scan(
+        plans: @[ResidentPlanRow],
+        carrier: u32,
+        schema: u32,
+        commitment: u64,
+        i: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> u8
+        requires i <= plans.length && (!seen || found_idx < plans.length)
+        terminates?
+    {
+        transition i < plans.length {
+            true ->
+                match plans[i].carrier == carrier {
+                    true ->
+                        match seen {
+                            true -> BG_ERR_RESIDENT_NOT_UNIQUE,
+                            _ -> scan(plans, carrier, schema, commitment, i + 1u64, true, i)
+                        },
+                    _ -> scan(plans, carrier, schema, commitment, i + 1u64, seen, found_idx)
+                },
+            _ ->
+                match !seen {
+                    true -> BG_ERR_RESIDENT_NOT_UNIQUE,
+                    _ -> {
+                        let p: ResidentPlanRow = plans[found_idx];
+                        match p.schema_id == schema && p.placement_commitment == commitment {
+                            true -> BG_OK,
+                            _ -> BG_ERR_RESIDENT_MISMATCH
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `BackingGeometry::check_origin` terminal local allocation geometry check.
+public machine verify_ram_backing_geometry(
+    check: RamGeometryCheck,
+    slots: @[LocalAllocationSlot]
+) -> u8
+    terminates?
+{
+    match !check.projection_exact || check.projection_indirect || check.has_window || check.has_captured_at {
+        true -> BG_ERR_PROJECTION_INEXACT,
+        _ -> find_and_check(check, slots, 0u64, false, 0u64)
+    }
+
+    machine find_and_check(
+        check: RamGeometryCheck,
+        slots: @[LocalAllocationSlot],
+        i: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> u8
+        requires i <= slots.length && (!seen || found_idx < slots.length)
+        terminates?
+    {
+        transition i < slots.length {
+            true -> {
+                let s: LocalAllocationSlot = slots[i];
+                match s.has_structural_place && s.structural_place == check.source_place {
+                    true ->
+                        match seen {
+                            true -> BG_ERR_ALLOCATION_NOT_UNIQUE,
+                            _ -> find_and_check(check, slots, i + 1u64, true, i)
+                        },
+                    _ -> find_and_check(check, slots, i + 1u64, seen, found_idx)
+                }
+            },
+            _ ->
+                match !seen {
+                    true -> BG_ERR_ALLOCATION_NOT_UNIQUE,
+                    _ -> {
+                        let alloc: LocalAllocationSlot = slots[found_idx];
+                        let modulus: u64 = check.required_base_modulus;
+                        let align_u64: u64 = alloc.alignment as u64;
+                        let size_u64: u64 = alloc.byte_size as u64;
+                        match modulus == 0u64 {
+                            true -> BG_ERR_GEOMETRY_MISMATCH,
+                            _ -> {
+                                let fits_bounds: bool = check.region_byte_offset <= size_u64 && check.region_byte_length <= size_u64 - check.region_byte_offset;
+                                match check.tip_schema_id == check.required_schema_id && check.region_byte_length == check.required_source_byte_length
+                                        && (align_u64 % modulus) == 0u64 && (check.region_byte_offset % modulus) == check.required_base_residue
+                                        && fits_bounds {
+                                    true -> BG_OK,
+                                    _ -> BG_ERR_GEOMETRY_MISMATCH
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `BackingGeometry::check_origin` caller-substitution closure over incoming calls:
+// rejects cycles, unclosed entry inputs, and borrowed formals with no incoming callers.
+public machine verify_incoming_origin_closure(
+    entry_machine: u32,
+    start_machine: u32,
+    start_origin_id: u32,
+    edges: @[IncomingOriginEdge]
+) -> u8
+    terminates?
+{
+    mutable stack_m: [u32; 32];
+    mutable stack_o: [u32; 32];
+    mutable stack_edge: [u64; 32];
+    mutable stack_had_in: [bool; 32];
+    stack_m[0u64] = start_machine;
+    stack_o[0u64] = start_origin_id;
+    stack_edge[0u64] = 0u64;
+    stack_had_in[0u64] = false;
+    dfs(entry_machine, edges, @mutable stack_m[..], @mutable stack_o[..], @mutable stack_edge[..], @mutable stack_had_in[..], 1u64, 0u64)
+
+    machine on_stack(
+        stack_m: @[u32],
+        stack_o: @[u32],
+        top: u64,
+        m: u32,
+        o: u32,
+        i: u64
+    ) -> bool
+        requires top <= stack_m.length && top <= stack_o.length && i <= top
+        terminates?
+    {
+        transition i < top {
+            true ->
+                match stack_m[i] == m && stack_o[i] == o {
+                    true -> true,
+                    _ -> on_stack(stack_m, stack_o, top, m, o, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine dfs(
+        entry_machine: u32,
+        edges: @[IncomingOriginEdge],
+        stack_m: @mutable [u32],
+        stack_o: @mutable [u32],
+        stack_edge: @mutable [u64],
+        stack_had_in: @mutable [bool],
+        top: u64,
+        steps: u64
+    ) -> u8
+        requires stack_m.length >= MAX_BG_WORK
+            && stack_o.length >= MAX_BG_WORK
+            && stack_edge.length >= MAX_BG_WORK
+            && stack_had_in.length >= MAX_BG_WORK
+            && top <= MAX_BG_WORK
+            && steps <= 256u64
+        terminates?
+    {
+        transition top > 0u64 {
+            true ->
+                match steps >= 256u64 {
+                    true -> BG_ERR_CYCLIC_ORIGIN,
+                    _ -> {
+                        let f: u64 = top - 1u64;
+                        let cur_m: u32 = stack_m[f];
+                        let cur_o: u32 = stack_o[f];
+                        let e_idx: u64 = stack_edge[f];
+                        match cur_m == entry_machine {
+                            true -> BG_ERR_ENTRY_UNCLOSED,
+                            _ ->
+                                match e_idx >= edges.length {
+                                    true ->
+                                        match !stack_had_in[f] {
+                                            true -> BG_ERR_NO_INCOMING_CALLERS,
+                                            _ -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, f, steps + 1u64)
+                                        },
+                                    _ -> {
+                                        stack_edge[f] = e_idx + 1u64;
+                                        let edge: IncomingOriginEdge = edges[e_idx];
+                                        match edge.callee == cur_m && edge.callee_origin_id == cur_o {
+                                            false -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
+                                            _ -> {
+                                                stack_had_in[f] = true;
+                                                match edge.caller_is_backing_local {
+                                                    true -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
+                                                    _ ->
+                                                        match on_stack(@stack_m[..], @stack_o[..], top, edge.caller, edge.caller_origin_id, 0u64) {
+                                                            true -> BG_ERR_CYCLIC_ORIGIN,
+                                                            _ ->
+                                                                match top >= MAX_BG_WORK {
+                                                                    true -> BG_ERR_CYCLIC_ORIGIN,
+                                                                    _ -> {
+                                                                        stack_m[top] = edge.caller;
+                                                                        stack_o[top] = edge.caller_origin_id;
+                                                                        stack_edge[top] = 0u64;
+                                                                        stack_had_in[top] = false;
+                                                                        dfs(
+                                                                            entry_machine,
+                                                                            edges,
+                                                                            stack_m,
+                                                                            stack_o,
+                                                                            stack_edge,
+                                                                            stack_had_in,
+                                                                            top + 1u64,
+                                                                            steps + 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                },
+            _ -> BG_OK
+        }
+    }
+}

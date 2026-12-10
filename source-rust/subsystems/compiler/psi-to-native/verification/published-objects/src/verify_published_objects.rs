@@ -481,16 +481,38 @@ fn verify_function_abis(
     artifact: &ObjectArtifact,
     targeted: &target_operations::TargetOperationPlan,
 ) -> Result<(), diagnostics::Diagnostic> {
+    let targeted_sorted = targeted.functions.is_sorted_by_key(|row| row.machine);
     for function in artifact.functions() {
-        let mut lowered = targeted
-            .functions
-            .iter()
-            .filter(|row| row.machine == function.machine);
-        let (Some(lowered), None) = (lowered.next(), lowered.next()) else {
-            return Err(diagnostics::Diagnostic::error(
-                "shared function has no unique current source",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+        let lowered = if targeted_sorted {
+            let start = targeted
+                .functions
+                .partition_point(|row| row.machine < function.machine);
+            let unique = targeted
+                .functions
+                .get(start)
+                .filter(|row| row.machine == function.machine)
+                .filter(|_| {
+                    targeted
+                        .functions
+                        .get(start + 1)
+                        .is_none_or(|next| next.machine != function.machine)
+                });
+            unique.ok_or_else(|| {
+                diagnostics::Diagnostic::error("shared function has no unique current source")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+            })?
+        } else {
+            let mut lowered = targeted
+                .functions
+                .iter()
+                .filter(|row| row.machine == function.machine);
+            let (Some(lowered), None) = (lowered.next(), lowered.next()) else {
+                return Err(diagnostics::Diagnostic::error(
+                    "shared function has no unique current source",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+            };
+            lowered
         };
         let graph = &lowered.graph;
         let publishes_parameters = target_operations::function_abi::publishes_parameter_abi(

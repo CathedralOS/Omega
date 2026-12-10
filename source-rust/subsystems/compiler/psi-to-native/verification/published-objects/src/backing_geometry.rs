@@ -107,7 +107,7 @@ mod incoming_calls {
                     }
                 }
                 if !rows.is_sorted_by_key(|row| (row.caller, row.site)) {
-                    rows.sort_by_key(|row| (row.caller, row.site));
+                    rows.sort_unstable_by_key(|row| (row.caller, row.site));
                 }
                 Self { rows }
             }
@@ -659,7 +659,9 @@ mod incoming_calls {
                     }
                 }
             }
-            rows.sort_by_key(|row| (row.callee, row.caller, row.site));
+            if !rows.is_sorted_by_key(|row| (row.callee, row.caller, row.site)) {
+                rows.sort_unstable_by_key(|row| (row.callee, row.caller, row.site));
+            }
             Self { rows }
         }
         pub(super) fn range(&self, callee: MachineId) -> std::ops::Range<usize> {
@@ -882,6 +884,8 @@ pub(crate) fn record_selected_formation_calls(
         machine_invocation_for_signature,
     };
     for function in &targeted.functions {
+        let mut cached_caller_index: Option<usize> = None;
+        let mut cached_source: Option<&abstract_operations::AbstractFunction> = None;
         for operation in function.graph.operations() {
             let target_operations::TargetUnitOperation::Call {
                 psi_operation,
@@ -892,7 +896,15 @@ pub(crate) fn record_selected_formation_calls(
             else {
                 continue;
             };
-            let caller = graph.iter_mut().find(|row| row.id == function.machine)?;
+            let caller_index = match cached_caller_index {
+                Some(index) => index,
+                None => {
+                    let index = graph.iter().position(|row| row.id == function.machine)?;
+                    cached_caller_index = Some(index);
+                    index
+                }
+            };
+            let caller = &mut graph[caller_index];
             let owner = DescriptorInvocationOwner::Operation(*psi_operation);
             if caller
                 .known_invocations()
@@ -900,10 +912,17 @@ pub(crate) fn record_selected_formation_calls(
             {
                 continue;
             }
-            let source = abstracted
-                .functions
-                .iter()
-                .find(|row| row.machine == function.machine)?;
+            let source = match cached_source {
+                Some(source) => source,
+                None => {
+                    let source = abstracted
+                        .functions
+                        .iter()
+                        .find(|row| row.machine == function.machine)?;
+                    cached_source = Some(source);
+                    source
+                }
+            };
             let position = source_operation_position(source, *psi_operation).ok()?;
             let mut originals = source.operations().filter_map(|operation| match operation {
                 abstract_operations::AbstractOperation::BoundaryCall {
@@ -1076,6 +1095,7 @@ impl<'a> BackingGeometry<'a> {
                     .map(|location| vec![location])
             })
             .ok_or("formation source has no exact storage locations")?;
+        let mut pending = Vec::new();
         for location in locations {
             let alternatives = self
                 .analysis
@@ -1085,7 +1105,8 @@ impl<'a> BackingGeometry<'a> {
                 return Err("formation source has no backing alternatives");
             }
             for origin in alternatives {
-                self.check_origin(machine, &origin, required, &mut Vec::new())?;
+                pending.clear();
+                self.check_origin(machine, &origin, required, &mut pending)?;
             }
         }
         Ok(())
@@ -1098,10 +1119,9 @@ impl<'a> BackingGeometry<'a> {
         required: &AccessRamCorrespondence,
         pending: &mut Vec<(MachineId, DescriptorSourceOrigin)>,
     ) -> Result<(), &'static str> {
-        if pending
-            .iter()
-            .any(|entry| entry == &(machine, origin.clone()))
-        {
+        if pending.iter().any(|(pending_machine, pending_origin)| {
+            *pending_machine == machine && pending_origin == origin
+        }) {
             return Err("backing caller equation is cyclic");
         }
         let (source, incoming_contents) = match origin {
