@@ -22,6 +22,16 @@ impl ProgramOperandOwners {
         self.expressions.owners(expression)
     }
 
+    /// Every visited expression and lexical owner, once per pair.
+    pub fn expression_occurrences(
+        &self,
+    ) -> impl Iterator<Item = (ExpressionHandle, SymbolHandle)> + '_ {
+        self.expressions
+            .rows
+            .iter()
+            .map(|row| (row.reference, row.owner))
+    }
+
     /// Re-walk the outgoing edges of `expression` under every owner that
     /// already reaches it, recording newly attached types and subexpressions.
     pub fn propagate_expression(&mut self, program: &TypedTrees, expression: ExpressionHandle) {

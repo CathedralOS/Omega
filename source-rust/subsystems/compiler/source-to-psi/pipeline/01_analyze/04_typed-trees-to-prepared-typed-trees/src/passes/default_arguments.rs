@@ -3,7 +3,9 @@
 
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
-use crate::source_state::references::collect_program_operand_owners;
+use crate::source_state::references::{
+    DeclarationSelection, collect_selected_program_operand_owners,
+};
 use crate::source_state::trait_definition::ConformanceRowSource;
 use crate::source_state::{SymbolRebinding, TypedTrees};
 use symbols::{SymbolHandle, SymbolKind};
@@ -24,20 +26,13 @@ struct Read {
 
 pub(crate) fn prepare(
     program: &mut TypedTrees,
-    demanded: Option<&crate::source_state::references::DeclarationSelection>,
+    demanded: Option<&DeclarationSelection>,
 ) -> Result<(), String> {
-    let has_demanded_trait_default = program.conformances().iter().any(|conformance| {
-        conformance.rows.iter().any(|row| {
-            row.source == ConformanceRowSource::TraitDefault
-                && demanded.is_none_or(|d| {
-                    d.contains(row.realization_machine) || d.contains(conformance.symbol)
-                })
-        })
-    });
-    if !has_demanded_trait_default {
+    let roots = selected_defaults(program, demanded);
+    if roots.is_empty() {
         return Ok(());
     }
-    let mut reads = reads(program, demanded)?;
+    let mut reads = reads(program, roots)?;
     reads.sort_by_key(|read| (read.member.machine.arena_index(), read.binder.arena_index()));
     for member in reads.chunk_by(|left, right| left.member == right.member) {
         bind_member(program, member)?;
@@ -45,14 +40,38 @@ pub(crate) fn prepare(
     Ok(())
 }
 
-fn reads(
+fn selected_defaults(
     program: &TypedTrees,
-    demanded: Option<&crate::source_state::references::DeclarationSelection>,
-) -> Result<Vec<Read>, String> {
-    let mut owners = None;
+    demanded: Option<&DeclarationSelection>,
+) -> Vec<SymbolHandle> {
+    program
+        .conformances()
+        .iter()
+        .flat_map(|conformance| &conformance.rows)
+        .filter(|row| {
+            row.source == ConformanceRowSource::TraitDefault
+                && demanded.is_none_or(|d| d.contains(row.realization_machine))
+        })
+        .map(|row| row.realization_machine)
+        .collect()
+}
+
+fn reads(program: &TypedTrees, mut declarations: Vec<SymbolHandle>) -> Result<Vec<Read>, String> {
+    let roots = DeclarationSelection::from_symbols(declarations.iter().copied());
+    // Nested declarations have independent typed-tree rows, including when
+    // their immediate parent is a state rather than another declaration.
+    let mut position = 0;
+    while let Some(&owner) = declarations.get(position) {
+        declarations.extend(program.symbols.child_handles(owner).into_iter().flatten());
+        position += 1;
+    }
+    let owners = collect_selected_program_operand_owners(
+        program,
+        DeclarationSelection::from_symbols(declarations),
+    );
     let mut reads = Vec::new();
-    for (expression, node) in program.expression_table.iter_expressions_from(0) {
-        let ExpressionNode::Name(path) = node else {
+    for (expression, owner) in owners.expression_occurrences() {
+        let ExpressionNode::Name(path) = program.expression_table.expression(expression) else {
             continue;
         };
         let binder = path.symbol;
@@ -73,19 +92,9 @@ fn reads(
         {
             continue;
         }
-        let owners = owners.get_or_insert_with(|| collect_program_operand_owners(program));
-        let mut selected = None;
-        for owner in owners.expression_owners(expression) {
-            if let Some(member) = enclosing_default(program, owner, symbol.parent)
-                && demanded.is_none_or(|d| d.contains(member.machine))
-                && selected
-                    .replace(member)
-                    .is_some_and(|previous| previous != member)
-            {
-                return Err("a default expression belongs to two selected implementations".into());
-            }
-        }
-        if let Some(member) = selected {
+        if let Some(member) = enclosing_default(program, owner, symbol.parent)
+            && roots.contains(member.machine)
+        {
             reads.push(Read {
                 member,
                 binder,
@@ -93,6 +102,15 @@ fn reads(
             });
         }
     }
+    reads
+        .sort_unstable_by_key(|read| (read.expression.arena_index(), read.expression.generation()));
+    if reads
+        .windows(2)
+        .any(|pair| pair[0].expression == pair[1].expression && pair[0].member != pair[1].member)
+    {
+        return Err("a default expression belongs to two selected implementations".into());
+    }
+    reads.dedup_by_key(|read| read.expression);
     Ok(reads)
 }
 
@@ -171,3 +189,7 @@ fn reason(stop: Stop) -> String {
         Stop::Defect(message) => message.into(),
     }
 }
+
+#[cfg(test)]
+#[path = "default_arguments/tests.rs"]
+mod tests;
