@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use encoding_and_layout_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_and_layout" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = builder.tests.group::<|test|::EncodingAndLayoutTests::run>();
+}
