@@ -1,0 +1,8 @@
+use descriptor_residences_test.omg as drtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_descriptor_residences" };
+    _ = builder.tests.group::<|drtest|::PsiSemanticsDescriptorResidencesTests::run>();
+}
