@@ -2248,19 +2248,19 @@ impl<'a> Printer<'a> {
 
     fn find_top_level_punctuation(
         &self,
-        start_token_index: usize,
-        end_token_index: usize,
+        first_token_index: usize,
+        token_limit_index: usize,
         punctuation_kind: PunctuationKind,
     ) -> Option<usize> {
-        let mut token_index = start_token_index;
+        let mut scan_token_index = first_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < end_token_index {
-            let token_kind = self.tokens[token_index].kind;
+        while scan_token_index < token_limit_index {
+            let token_kind = self.tokens[scan_token_index].kind;
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
                 if token_kind == TokenKind::Punctuation(punctuation_kind) {
-                    return Some(token_index);
+                    return Some(scan_token_index);
                 }
                 if matches!(
                     token_kind,
@@ -2270,11 +2270,12 @@ impl<'a> Printer<'a> {
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let encoded_closing_index = self.matching_delimiter_indexes[token_index];
-                    if encoded_closing_index != 0 {
-                        let closing_index = (encoded_closing_index - 1) as usize;
-                        if closing_index < end_token_index {
-                            token_index = closing_index + 1;
+                    let one_based_closing_token_index =
+                        self.matching_delimiter_indexes[scan_token_index];
+                    if one_based_closing_token_index != 0 {
+                        let closing_token_index = (one_based_closing_token_index - 1) as usize;
+                        if closing_token_index < token_limit_index {
+                            scan_token_index = closing_token_index + 1;
                             continue;
                         }
                     }
@@ -2295,23 +2296,23 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
-            token_index += 1;
+            scan_token_index += 1;
         }
         None
     }
 
     fn has_top_level_identifier(
         &self,
-        start_token_index: usize,
-        end_token_index: usize,
+        first_token_index: usize,
+        token_limit_index: usize,
         identifier_text: &str,
     ) -> bool {
-        let mut token_index = start_token_index;
+        let mut scan_token_index = first_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < end_token_index {
-            let token = &self.tokens[token_index];
+        while scan_token_index < token_limit_index {
+            let token = &self.tokens[scan_token_index];
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
                 if token.kind == TokenKind::Identifier && token.text == identifier_text {
                     return true;
@@ -2324,11 +2325,12 @@ impl<'a> Printer<'a> {
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let encoded_closing_index = self.matching_delimiter_indexes[token_index];
-                    if encoded_closing_index != 0 {
-                        let closing_index = (encoded_closing_index - 1) as usize;
-                        if closing_index < end_token_index {
-                            token_index = closing_index + 1;
+                    let one_based_closing_token_index =
+                        self.matching_delimiter_indexes[scan_token_index];
+                    if one_based_closing_token_index != 0 {
+                        let closing_token_index = (one_based_closing_token_index - 1) as usize;
+                        if closing_token_index < token_limit_index {
+                            scan_token_index = closing_token_index + 1;
                             continue;
                         }
                     }
@@ -2349,7 +2351,7 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
-            token_index += 1;
+            scan_token_index += 1;
         }
         false
     }
