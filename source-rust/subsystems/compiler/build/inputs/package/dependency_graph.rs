@@ -61,13 +61,14 @@ impl PackageDependencyClosure {
         if packages.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("internal compiler error: package dependency list is not in sorted order");
         }
-        let package_set = packages.iter().copied().collect::<BTreeSet<_>>();
-        if !package_set.contains(&root) {
+        let Ok(root_index) = packages.binary_search(&root) else {
             return Err("package dependency closure does not contain its root package");
-        }
+        };
 
-        let mut adjacency =
-            BTreeMap::<PackageKeyIdentity, BTreeMap<String, PackageKeyIdentity>>::new();
+        let package_count = packages.len();
+        let mut offsets = vec![0usize; package_count + 1];
+        let mut targets = Vec::with_capacity(dependencies.len());
+        let mut inbound = vec![0usize; package_count];
         let mut prior_coordinate: Option<(PackageKeyIdentity, &str)> = None;
         for dependency in &dependencies {
             if dependency.purpose != DependencyPurpose::Product {
@@ -83,21 +84,59 @@ impl PackageDependencyClosure {
             if !is_snake_case(&dependency.alias) {
                 return Err("package dependency closure contains a noncanonical alias");
             }
-            if !package_set.contains(&dependency.requester)
-                || !package_set.contains(&dependency.target)
-            {
+            let (Ok(requester_index), Ok(target_index)) = (
+                packages.binary_search(&dependency.requester),
+                packages.binary_search(&dependency.target),
+            ) else {
                 return Err("package dependency closure contains an open edge");
-            }
-            adjacency
-                .entry(dependency.requester)
-                .or_default()
-                .insert(dependency.alias.clone(), dependency.target);
+            };
+            offsets[requester_index + 1] += 1;
+            targets.push(target_index);
+            let Some(next_inbound) = inbound[target_index].checked_add(1) else {
+                return Err("package dependency closure contains a cycle");
+            };
+            inbound[target_index] = next_inbound;
+        }
+        for index in 0..package_count {
+            offsets[index + 1] += offsets[index];
         }
 
-        if reachable_packages(root, |package| adjacency.get(&package)) != package_set {
+        // Reachability from root over flat CSR adjacency.
+        let mut visited = vec![false; package_count];
+        let mut stack = Vec::with_capacity(package_count);
+        visited[root_index] = true;
+        stack.push(root_index);
+        let mut reached = 1usize;
+        while let Some(node) = stack.pop() {
+            for &target in &targets[offsets[node]..offsets[node + 1]] {
+                if !visited[target] {
+                    visited[target] = true;
+                    reached += 1;
+                    stack.push(target);
+                }
+            }
+        }
+        if reached != package_count {
             return Err("package dependency closure contains an unreachable package");
         }
-        if dependency_cycle_in_set(&package_set, &adjacency) {
+
+        // Kahn's topological sort over flat CSR adjacency to detect cycles.
+        for (index, &count) in inbound.iter().enumerate() {
+            if count == 0 {
+                stack.push(index);
+            }
+        }
+        let mut ordered = 0usize;
+        while let Some(node) = stack.pop() {
+            ordered += 1;
+            for &target in &targets[offsets[node]..offsets[node + 1]] {
+                inbound[target] -= 1;
+                if inbound[target] == 0 {
+                    stack.push(target);
+                }
+            }
+        }
+        if ordered != package_count {
             return Err("package dependency closure contains a cycle");
         }
 
@@ -387,49 +426,6 @@ pub(super) fn dependency_cycle(
     None
 }
 
-fn dependency_cycle_in_set(
-    packages: &BTreeSet<PackageKeyIdentity>,
-    dependencies: &BTreeMap<PackageKeyIdentity, BTreeMap<String, PackageKeyIdentity>>,
-) -> bool {
-    let mut inbound = packages
-        .iter()
-        .copied()
-        .map(|package| (package, 0usize))
-        .collect::<BTreeMap<_, _>>();
-    for targets in dependencies.values() {
-        for target in targets.values() {
-            let Some(count) = inbound.get_mut(target) else {
-                return true;
-            };
-            let Some(next) = count.checked_add(1) else {
-                return true;
-            };
-            *count = next;
-        }
-    }
-
-    let mut ready = inbound
-        .iter()
-        .filter_map(|(package, count)| (*count == 0).then_some(*package))
-        .collect::<Vec<_>>();
-    let mut visited = 0usize;
-    while let Some(package) = ready.pop() {
-        visited += 1;
-        if let Some(targets) = dependencies.get(&package) {
-            for target in targets.values() {
-                let count = inbound
-                    .get_mut(target)
-                    .expect("closed package dependency edge retains its target");
-                *count -= 1;
-                if *count == 0 {
-                    ready.push(*target);
-                }
-            }
-        }
-    }
-    visited != packages.len()
-}
-
 #[cfg(test)]
 mod selection_authority_tests {
     use super::*;
@@ -466,6 +462,84 @@ mod selection_authority_tests {
         assert!(!captured.allows_declaration_selection(root, transitive));
         assert!(!captured.allows_declaration_selection(absent, absent));
         assert!(!captured.allows_declaration_selection(root, absent));
+    }
+
+    #[test]
+    fn canonical_closure_csr_validates_dags_and_refuses_invalid_graphs() {
+        let identity = |byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap();
+        let [p1, p2, p3, p4] = [1, 2, 3, 4].map(identity);
+        let edge = |req, alias, tgt, purpose| {
+            PackageDependencyBinding::for_purpose(req, alias, tgt, purpose)
+        };
+
+        // Valid diamond DAG with parallel aliases (p1 -> p2 under two aliases).
+        let diamond = PackageDependencyClosure::from_canonical_parts(
+            p1,
+            BuildDeclarationKind::Application,
+            vec![p1, p2, p3, p4],
+            vec![
+                edge(p1, "dep_a", p2, DependencyPurpose::Product),
+                edge(p1, "dep_a_alt", p2, DependencyPurpose::Product),
+                edge(p1, "dep_b", p3, DependencyPurpose::Product),
+                edge(p2, "leaf", p4, DependencyPurpose::Product),
+                edge(p3, "leaf", p4, DependencyPurpose::Product),
+            ],
+        );
+        assert!(diamond.is_ok());
+
+        // Workspace root refused.
+        assert!(
+            PackageDependencyClosure::from_canonical_parts(
+                p1,
+                BuildDeclarationKind::Workspace,
+                vec![p1],
+                vec![],
+            )
+            .is_err()
+        );
+        // Unsorted packages refused.
+        assert!(
+            PackageDependencyClosure::from_canonical_parts(
+                p1,
+                BuildDeclarationKind::Package,
+                vec![p2, p1],
+                vec![],
+            )
+            .is_err()
+        );
+        // Missing root refused.
+        assert!(
+            PackageDependencyClosure::from_canonical_parts(
+                p1,
+                BuildDeclarationKind::Package,
+                vec![p2, p3],
+                vec![],
+            )
+            .is_err()
+        );
+        // Unreachable package refused.
+        assert_eq!(
+            PackageDependencyClosure::from_canonical_parts(
+                p1,
+                BuildDeclarationKind::Package,
+                vec![p1, p2, p3],
+                vec![edge(p1, "dep_a", p2, DependencyPurpose::Product)],
+            ),
+            Err("package dependency closure contains an unreachable package")
+        );
+        // Cycle refused.
+        assert_eq!(
+            PackageDependencyClosure::from_canonical_parts(
+                p1,
+                BuildDeclarationKind::Package,
+                vec![p1, p2],
+                vec![
+                    edge(p1, "dep_a", p2, DependencyPurpose::Product),
+                    edge(p2, "back", p1, DependencyPurpose::Product),
+                ],
+            ),
+            Err("package dependency closure contains a cycle")
+        );
     }
 
     #[test]

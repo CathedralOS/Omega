@@ -1,0 +1,648 @@
+// Package dependency closure validation, snake_case identifier checks, and
+// flat CSR reachability / cycle detection.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/dependency_graph.rs`,
+// `package/construction.rs::is_snake_case`, and `declarations/{build_declaration,dependencies}.rs`.
+// Canonical BuildDeclarationKind tags (matching `build_declaration.rs`).
+public const DECL_PACKAGE: u8 = 0u8;
+public const DECL_APPLICATION: u8 = 1u8;
+public const DECL_WORKSPACE: u8 = 2u8;
+public const DECL_SHARED_LIBRARY: u8 = 3u8;
+
+// Canonical DependencyPurpose tags (matching `dependencies.rs`).
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public data PackageKeyDigest [copy] {
+    bytes: [u8; 32];
+}
+
+// Flat dependency edge whose alias bytes live in a shared caller byte pool.
+public data PackageDependencyEdge [copy] {
+    requester: PackageKeyDigest;
+    target: PackageKeyDigest;
+    purpose: u8;
+    alias_offset: u64;
+    alias_len: u64;
+}
+
+// Closure validation result codes (mirroring `PackageDependencyClosure::from_canonical_parts`).
+public const CLOSURE_OK: u8 = 0u8;
+public const CLOSURE_ERR_WORKSPACE_ROOT: u8 = 1u8;
+public const CLOSURE_ERR_EMPTY_PACKAGES: u8 = 2u8;
+public const CLOSURE_ERR_UNSORTED_PACKAGES: u8 = 3u8;
+public const CLOSURE_ERR_MISSING_ROOT: u8 = 4u8;
+public const CLOSURE_ERR_NON_PRODUCT_EDGE: u8 = 5u8;
+public const CLOSURE_ERR_UNSORTED_EDGES: u8 = 6u8;
+public const CLOSURE_ERR_NON_CANONICAL_ALIAS: u8 = 7u8;
+public const CLOSURE_ERR_OPEN_EDGE: u8 = 8u8;
+public const CLOSURE_ERR_UNREACHABLE_PACKAGE: u8 = 9u8;
+public const CLOSURE_ERR_CYCLE: u8 = 10u8;
+public const CLOSURE_ERR_SCRATCH_TOO_SMALL: u8 = 11u8;
+
+// Lexicographical comparison of two 32-byte package digests: -1, 0, or 1.
+public machine digest_cmp(
+    a: @PackageKeyDigest,
+    b: @PackageKeyDigest
+) -> i8
+    terminates?
+{
+    digest_cmp_at(a, b, 0u64)
+}
+
+machine digest_cmp_at(
+    a: @PackageKeyDigest,
+    b: @PackageKeyDigest,
+    idx: u64
+) -> i8
+    terminates?
+{
+    transition idx < 32u64 {
+        false -> 0i8,
+        true -> {
+            let av: u8 = a.bytes[idx];
+            let bv: u8 = b.bytes[idx];
+            transition av < bv {
+                true -> -1i8,
+                false -> {
+                    transition av > bv {
+                        true -> 1i8,
+                        false -> digest_cmp_at(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine digest_eq(
+    a: @PackageKeyDigest,
+    b: @PackageKeyDigest
+) -> bool
+    terminates?
+{
+    digest_cmp(a, b) == 0i8
+}
+
+// Lexicographical comparison of two byte spans inside `pool`.
+public machine span_cmp(
+    pool: @[u8],
+    a_off: u64,
+    a_len: u64,
+    b_off: u64,
+    b_len: u64
+) -> i8
+    terminates?
+{
+    transition a_len <= pool.length && b_len <= pool.length {
+        false -> 0i8,
+        true -> {
+            transition a_off <= pool.length - a_len && b_off <= pool.length - b_len {
+                false -> 0i8,
+                true -> bytes_cmp_at(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64)
+            }
+        }
+    }
+}
+
+machine bytes_cmp_at(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> i8
+    terminates?
+{
+    transition idx < a.length && idx < b.length {
+        false -> {
+            transition a.length < b.length {
+                true -> -1i8,
+                false -> {
+                    transition a.length > b.length {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+                }
+            }
+        },
+        true -> {
+            let av: u8 = a[idx];
+            let bv: u8 = b[idx];
+            transition av < bv {
+                true -> -1i8,
+                false -> {
+                    transition av > bv {
+                        true -> 1i8,
+                        false -> bytes_cmp_at(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_ascii_lower(
+    b: u8
+) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+machine is_ascii_digit(
+    b: u8
+) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+// Mirrors `construction.rs::is_snake_case` 1:1:
+// starts with lowercase ASCII letter, does not end with `_`, contains no `__`,
+// and every byte is lowercase ASCII, ASCII digit, or `_`.
+public machine is_snake_case(
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    transition bytes.length == 0u64 {
+        true -> false,
+        false -> {
+            let first: u8 = bytes[0u64];
+            let last: u8 = bytes[bytes.length - 1u64];
+            transition is_ascii_lower(first) && last != 95u8 {
+                false -> false,
+                true -> scan_snake_case(bytes, 1u64, false)
+            }
+        }
+    }
+}
+
+machine scan_snake_case(
+    bytes: @[u8],
+    idx: u64,
+    prev_underscore: bool
+) -> bool
+    terminates?
+{
+    transition idx < bytes.length {
+        false -> true,
+        true -> {
+            let b: u8 = bytes[idx];
+            transition b == 95u8 {
+                true -> {
+                    transition prev_underscore {
+                        true -> false,
+                        false -> scan_snake_case(bytes, idx + 1u64, true)
+                    }
+                },
+                false -> {
+                    transition is_ascii_lower(b) || is_ascii_digit(b) {
+                        false -> false,
+                        true -> scan_snake_case(bytes, idx + 1u64, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log V) binary search over a strictly sorted package list.
+// Returns `packages.length` if `key` is absent.
+public machine binary_search_package(
+    packages: @[PackageKeyDigest],
+    key: @PackageKeyDigest
+) -> u64
+    terminates?
+{
+    bsearch_range(packages, key, 0u64, packages.length)
+}
+
+machine bsearch_range(
+    packages: @[PackageKeyDigest],
+    key: @PackageKeyDigest,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    transition lo < hi && hi <= packages.length {
+        false -> packages.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cmp: i8 = digest_cmp(@packages[mid], key);
+            transition cmp == 0i8 {
+                true -> mid,
+                false -> {
+                    transition cmp < 0i8 {
+                        true -> bsearch_range(packages, key, mid + 1u64, hi),
+                        false -> bsearch_range(packages, key, lo, mid)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_packages_strictly_sorted(
+    packages: @[PackageKeyDigest],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition packages.length > 1u64 && idx < packages.length - 1u64 {
+        false -> true,
+        true -> {
+            let cmp: i8 = digest_cmp(@packages[idx], @packages[idx + 1u64]);
+            transition cmp < 0i8 {
+                false -> false,
+                true -> check_packages_strictly_sorted(packages, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine zero_u64_slice(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition idx < count && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_slice(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine zero_bool_slice(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition idx < count && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = false;
+            zero_bool_slice(buf, count, idx + 1u64)
+        }
+    }
+}
+
+// Validates sorted product-only edges, checks aliases and closure membership,
+// and populates CSR out-counts (`offsets[req + 1]`), `targets`, and `inbound`
+// in a single linear pass (exploiting requester monotonicity).
+machine validate_and_index_edges(
+    packages: @[PackageKeyDigest],
+    edges: @[PackageDependencyEdge],
+    alias_pool: @[u8],
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    inbound: @mutable [u64],
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition idx < edges.length {
+        false -> CLOSURE_OK,
+        true -> {
+            let e: PackageDependencyEdge = edges[idx];
+            transition e.purpose != PURPOSE_PRODUCT {
+                true -> CLOSURE_ERR_NON_PRODUCT_EDGE,
+                false -> {
+                    let order_ok: bool = match idx == 0u64 {
+                        true -> true,
+                        false -> {
+                            let prev: PackageDependencyEdge = edges[idx - 1u64];
+                            let rcmp: i8 = digest_cmp(@prev.requester, @e.requester);
+                            match rcmp < 0i8 {
+                                true -> true,
+                                false ->
+                                    match rcmp > 0i8 {
+                                        true -> false,
+                                        false -> span_cmp(alias_pool, prev.alias_offset, prev.alias_len, e.alias_offset, e.alias_len) < 0i8
+                                    }
+                            }
+                        }
+                    };
+                    transition order_ok {
+                        false -> CLOSURE_ERR_UNSORTED_EDGES,
+                        true -> {
+                            let alias_ok: bool = match e.alias_len <= alias_pool.length && e.alias_offset <= alias_pool.length - e.alias_len {
+                                false -> false,
+                                true -> is_snake_case(@alias_pool[e.alias_offset..e.alias_offset + e.alias_len])
+                            };
+                            transition alias_ok {
+                                false -> CLOSURE_ERR_NON_CANONICAL_ALIAS,
+                                true -> {
+                                    let req_idx: u64 = binary_search_package(packages, @e.requester);
+                                    let tgt_idx: u64 = binary_search_package(packages, @e.target);
+                                    transition req_idx >= packages.length || tgt_idx >= packages.length {
+                                        true -> CLOSURE_ERR_OPEN_EDGE,
+                                        false -> {
+                                            transition req_idx < 1048576u64 && req_idx + 1u64 < offsets.length && idx < targets.length && tgt_idx < inbound.length {
+                                                false -> CLOSURE_ERR_SCRATCH_TOO_SMALL,
+                                                true -> {
+                                                    let cur_out: u64 = offsets[req_idx + 1u64];
+                                                    let cur_in: u64 = inbound[tgt_idx];
+                                                    transition cur_out < 1048576u64 && cur_in < 1048576u64 {
+                                                        false -> CLOSURE_ERR_SCRATCH_TOO_SMALL,
+                                                        true -> {
+                                                            offsets[req_idx + 1u64] = cur_out + 1u64;
+                                                            targets[idx] = tgt_idx;
+                                                            inbound[tgt_idx] = cur_in + 1u64;
+                                                            validate_and_index_edges(packages, edges, alias_pool, offsets, targets, inbound, idx + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    offsets: @mutable [u64],
+    v: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition idx < v && idx < 1048576u64 && idx + 1u64 < offsets.length {
+        false -> {
+        },
+        true -> {
+            let prev: u64 = offsets[idx];
+            let cur: u64 = offsets[idx + 1u64];
+            match prev <= 1048576u64 && cur <= 1048576u64 {
+                true -> {
+                    offsets[idx + 1u64] = cur + prev;
+                },
+                false -> {
+                }
+            };
+            prefix_sum_offsets(offsets, v, idx + 1u64)
+        }
+    }
+}
+
+data ReachStep [copy] {
+    sp: u64;
+    reached: u64;
+}
+
+machine push_unvisited_neighbors(
+    targets: @[u64],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    edge_idx: u64,
+    edge_end: u64,
+    sp: u64,
+    reached: u64
+) -> ReachStep
+    terminates?
+{
+    transition edge_idx < edge_end && edge_idx < targets.length {
+        false -> ReachStep { sp: sp, reached: reached },
+        true -> {
+            let tgt: u64 = targets[edge_idx];
+            mutable next_sp: u64 = sp;
+            mutable next_reached: u64 = reached;
+            match tgt < visited.length && next_sp < stack.length && next_reached < 1048576u64 {
+                true ->
+                    match visited[tgt] {
+                        false -> {
+                            visited[tgt] = true;
+                            stack[next_sp] = tgt;
+                            next_sp = next_sp + 1u64;
+                            next_reached = next_reached + 1u64;
+                        },
+                        true -> {
+                        }
+                    },
+                false -> {
+                }
+            };
+            push_unvisited_neighbors(targets, visited, stack, edge_idx + 1u64, edge_end, next_sp, next_reached)
+        }
+    }
+}
+
+machine reachability_dfs(
+    offsets: @[u64],
+    targets: @[u64],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    sp: u64,
+    reached: u64
+) -> u64
+    terminates?
+{
+    transition sp == 0u64 {
+        true -> reached,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            transition top_idx < stack.length {
+                false -> reached,
+                true -> {
+                    let u: u64 = stack[top_idx];
+                    transition u < 1048576u64 && u + 1u64 < offsets.length {
+                        false -> reached,
+                        true -> {
+                            let start: u64 = offsets[u];
+                            let end: u64 = offsets[u + 1u64];
+                            let step: ReachStep = push_unvisited_neighbors(targets, visited, stack, start, end, top_idx, reached);
+                            reachability_dfs(offsets, targets, visited, stack, step.sp, step.reached)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_zero_inbound(
+    inbound: @[u64],
+    v: u64,
+    stack: @mutable [u64],
+    idx: u64,
+    sp: u64
+) -> u64
+    terminates?
+{
+    transition idx < v && idx < inbound.length {
+        false -> sp,
+        true -> {
+            mutable next_sp: u64 = sp;
+            match inbound[idx] == 0u64 && next_sp < stack.length {
+                true -> {
+                    stack[next_sp] = idx;
+                    next_sp = next_sp + 1u64;
+                },
+                false -> {
+                }
+            };
+            seed_zero_inbound(inbound, v, stack, idx + 1u64, next_sp)
+        }
+    }
+}
+
+machine decrement_neighbors(
+    targets: @[u64],
+    inbound: @mutable [u64],
+    stack: @mutable [u64],
+    edge_idx: u64,
+    edge_end: u64,
+    sp: u64
+) -> u64
+    terminates?
+{
+    transition edge_idx < edge_end && edge_idx < targets.length {
+        false -> sp,
+        true -> {
+            let tgt: u64 = targets[edge_idx];
+            mutable next_sp: u64 = sp;
+            match tgt < inbound.length {
+                true ->
+                    match inbound[tgt] > 0u64 {
+                        true -> {
+                            let rem: u64 = inbound[tgt] - 1u64;
+                            inbound[tgt] = rem;
+                            match rem == 0u64 && next_sp < stack.length {
+                                true -> {
+                                    stack[next_sp] = tgt;
+                                    next_sp = next_sp + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    },
+                false -> {
+                }
+            };
+            decrement_neighbors(targets, inbound, stack, edge_idx + 1u64, edge_end, next_sp)
+        }
+    }
+}
+
+machine kahn_toposort(
+    offsets: @[u64],
+    targets: @[u64],
+    inbound: @mutable [u64],
+    stack: @mutable [u64],
+    sp: u64,
+    ordered: u64
+) -> u64
+    terminates?
+{
+    transition sp == 0u64 || ordered >= 1048576u64 {
+        true -> ordered,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            transition top_idx < stack.length {
+                false -> ordered,
+                true -> {
+                    let u: u64 = stack[top_idx];
+                    transition u < 1048576u64 && u + 1u64 < offsets.length {
+                        false -> ordered,
+                        true -> {
+                            let start: u64 = offsets[u];
+                            let end: u64 = offsets[u + 1u64];
+                            let next_sp: u64 = decrement_neighbors(targets, inbound, stack, start, end, top_idx);
+                            kahn_toposort(offsets, targets, inbound, stack, next_sp, ordered + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackageDependencyClosure::from_canonical_parts` 1:1 with zero heap
+// allocations using flat CSR adjacency, O(log V) membership, O(V + E) DFS
+// reachability, and O(V + E) Kahn's cycle detection.
+// Caller supplies scratch arrays sized:
+//   offsets.length >= packages.length + 1
+//   targets.length >= edges.length
+//   inbound.length >= packages.length
+//   visited.length >= packages.length
+//   stack.length >= packages.length
+public machine validate_canonical_closure(
+    root: @PackageKeyDigest,
+    root_role: u8,
+    packages: @[PackageKeyDigest],
+    edges: @[PackageDependencyEdge],
+    alias_pool: @[u8],
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    inbound: @mutable [u64],
+    visited: @mutable [bool],
+    stack: @mutable [u64]
+) -> u8
+    terminates?
+{
+    transition root_role == DECL_WORKSPACE {
+        true -> CLOSURE_ERR_WORKSPACE_ROOT,
+        false -> {
+            let v: u64 = packages.length;
+            let e: u64 = edges.length;
+            transition v == 0u64 {
+                true -> CLOSURE_ERR_EMPTY_PACKAGES,
+                false -> {
+                    transition v > 1048576u64 || e > 1048576u64 || offsets.length < v + 1u64 || targets.length < e || inbound.length < v || visited.length < v
+                            || stack.length < v {
+                        true -> CLOSURE_ERR_SCRATCH_TOO_SMALL,
+                        false -> {
+                            transition check_packages_strictly_sorted(packages, 0u64) {
+                                false -> CLOSURE_ERR_UNSORTED_PACKAGES,
+                                true -> {
+                                    let root_idx: u64 = binary_search_package(packages, root);
+                                    transition root_idx >= v {
+                                        true -> CLOSURE_ERR_MISSING_ROOT,
+                                        false -> {
+                                            zero_u64_slice(offsets, v + 1u64, 0u64);
+                                            zero_u64_slice(inbound, v, 0u64);
+                                            let edge_err: u8 = validate_and_index_edges(packages, edges, alias_pool, offsets, targets, inbound, 0u64);
+                                            transition edge_err != CLOSURE_OK {
+                                                true -> edge_err,
+                                                false -> {
+                                                    prefix_sum_offsets(offsets, v, 0u64);
+                                                    zero_bool_slice(visited, v, 0u64);
+                                                    visited[root_idx] = true;
+                                                    stack[0u64] = root_idx;
+                                                    let reached: u64 = reachability_dfs(@offsets[..], @targets[..], visited, stack, 1u64, 1u64);
+                                                    transition reached != v {
+                                                        true -> CLOSURE_ERR_UNREACHABLE_PACKAGE,
+                                                        false -> {
+                                                            let init_sp: u64 = seed_zero_inbound(@inbound[..], v, stack, 0u64, 0u64);
+                                                            let ordered: u64 = kahn_toposort(@offsets[..], @targets[..], inbound, stack, init_sp, 0u64);
+                                                            transition ordered != v {
+                                                                true -> CLOSURE_ERR_CYCLE,
+                                                                false -> CLOSURE_OK
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

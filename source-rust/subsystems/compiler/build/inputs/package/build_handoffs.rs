@@ -17,9 +17,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct PackageBuildHandoff {
     contents: Arc<PackageBuildHandoffContents>,
+}
+
+impl PartialEq for PackageBuildHandoff {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.contents, &other.contents) || self.contents == other.contents
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,10 +109,7 @@ impl PackageBuildHandoff {
         &self.contents.deferred_services
     }
 
-    pub fn with_deferred_services(
-        mut self,
-        deferred_services: Vec<(String, Vec<String>)>,
-    ) -> Self {
+    pub fn with_deferred_services(mut self, deferred_services: Vec<(String, Vec<String>)>) -> Self {
         Arc::make_mut(&mut self.contents).deferred_services = deferred_services;
         self
     }

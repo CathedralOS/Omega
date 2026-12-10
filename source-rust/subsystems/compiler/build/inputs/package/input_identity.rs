@@ -45,10 +45,37 @@ impl PackageCompilationInputs {
         }
         for purpose in crate::build_declarations::DependencyPurpose::ALL {
             digest.byte(purpose.canonical_tag());
-            let uses = self.package_uses(purpose).collect::<Vec<_>>();
-            digest.u64(uses.len() as u64);
-            for edge in uses {
-                hash_edge(&mut digest, &edge);
+            let edge_count: usize = self
+                .source
+                .packages
+                .values()
+                .map(|record| match purpose {
+                    crate::build_declarations::DependencyPurpose::Build => {
+                        record.build_dependencies.len()
+                    }
+                    crate::build_declarations::DependencyPurpose::Product => {
+                        record.dependencies.len()
+                    }
+                })
+                .sum();
+            digest.u64(edge_count as u64);
+            for (&requester, record) in &self.source.packages {
+                let edges = match purpose {
+                    crate::build_declarations::DependencyPurpose::Build => {
+                        &record.build_dependencies
+                    }
+                    crate::build_declarations::DependencyPurpose::Product => &record.dependencies,
+                };
+                for (alias, edge) in edges {
+                    hash_edge_parts(
+                        &mut digest,
+                        requester,
+                        alias,
+                        edge.target,
+                        purpose,
+                        &edge.max_reach,
+                    );
+                }
             }
         }
         digest.byte(self.compilation_purpose().canonical_tag());
@@ -93,15 +120,33 @@ fn hash_metadata_index(digest: &mut DomainDigestEncoder, index: &CanonicalFilesy
     }
 }
 
-fn hash_edge(digest: &mut DomainDigestEncoder, edge: &crate::PackageDependencyBinding) {
-    digest.raw(&edge.requester().digest());
-    digest.bytes(edge.alias().as_bytes());
-    digest.raw(&edge.target().digest());
-    digest.byte(edge.purpose().canonical_tag());
-    digest.u64(edge.max_reach().services().count() as u64);
-    for service in edge.max_reach().services() {
+fn hash_edge_parts(
+    digest: &mut DomainDigestEncoder,
+    requester: semantic_vocabulary::PackageKeyIdentity,
+    alias: &str,
+    target: semantic_vocabulary::PackageKeyIdentity,
+    purpose: crate::build_declarations::DependencyPurpose,
+    max_reach: &semantic_vocabulary::dependency_reach::DependencyReach,
+) {
+    digest.raw(&requester.digest());
+    digest.bytes(alias.as_bytes());
+    digest.raw(&target.digest());
+    digest.byte(purpose.canonical_tag());
+    digest.u64(max_reach.services().count() as u64);
+    for service in max_reach.services() {
         digest.bytes(service.as_bytes());
     }
+}
+
+fn hash_edge(digest: &mut DomainDigestEncoder, edge: &crate::PackageDependencyBinding) {
+    hash_edge_parts(
+        digest,
+        edge.requester(),
+        edge.alias(),
+        edge.target(),
+        edge.purpose(),
+        edge.max_reach(),
+    );
 }
 
 fn hash_dependency_closure(digest: &mut DomainDigestEncoder, closure: &PackageDependencyClosure) {
