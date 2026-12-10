@@ -2,12 +2,21 @@ use super::super::super::wire::strictly_increasing;
 use super::super::structural_type_foundations::{StructuralCatalog, validate_catalog_type_shape};
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralFieldDeclaration, StructuralRecordStorage, StructuralTypeShape,
     TargetLayoutFieldLayoutSource, TargetLayoutRealization, TargetLayoutSchemaField,
     TargetLayoutSchemaFieldKind, TerminalIdentityIndex, TerminalModule,
 };
+
+fn insert_sorted_unique<T: Copy + Ord>(values: &mut Vec<T>, value: T) -> bool {
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(slot) => {
+            values.insert(slot, value);
+            true
+        }
+    }
+}
 
 pub(crate) fn validate(
     module: &TerminalModule,
@@ -22,7 +31,8 @@ pub(crate) fn validate(
     ) {
         return malformed("layout applications are not strictly ordered");
     }
-    let mut records = BTreeSet::new();
+    let mut records = Vec::new();
+    let mut keys = Vec::new();
     for application in &module.layouts.target_layout_applications {
         if application.id.0 == 0
             || application.policy_identity == TerminalIdentityIndex::ABSENT
@@ -32,7 +42,7 @@ pub(crate) fn validate(
                 .text(application.policy_identity)
                 .is_none()
             || module.identities.text(application.plan_identity).is_none()
-            || !records.insert(application.record)
+            || !insert_sorted_unique(&mut records, application.record)
         {
             return malformed("layout application has absent or duplicate identity");
         }
@@ -110,7 +120,6 @@ pub(crate) fn validate(
                 "layout realizations do not cover the independent complete target input roster",
             );
         }
-        let mut targets = BTreeSet::new();
         for (realization, input) in application
             .realizations
             .iter()
@@ -125,7 +134,7 @@ pub(crate) fn validate(
             {
                 return malformed("layout realization changed its independent issuer target input");
             }
-            let mut keys = BTreeSet::new();
+            keys.clear();
             let retired = &realization.schema_argument.retired_field_identities;
             validate_scope(
                 module,
@@ -139,7 +148,6 @@ pub(crate) fn validate(
                 },
             )?;
             if realization.target.is_empty()
-                || !targets.insert(&realization.target)
                 || realization.pointer_size == 0
                 || !realization.pointer_alignment.is_power_of_two()
                 || realization.pointer_size % realization.pointer_alignment != 0
@@ -191,7 +199,7 @@ pub(crate) fn validate(
                             return malformed("layout case ordinal is outside its schema");
                         };
                         if row.key == 0
-                            || !keys.insert(row.key)
+                            || !insert_sorted_unique(&mut keys, row.key)
                             || (!numbered && ordinal != position)
                             || row
                                 .identity
@@ -316,7 +324,7 @@ struct LayoutScope<'a> {
 fn validate_scope(
     module: &TerminalModule,
     realization: &TargetLayoutRealization,
-    keys: &mut BTreeSet<u64>,
+    keys: &mut Vec<u64>,
     scope: LayoutScope<'_>,
 ) -> Result<(), CodecError> {
     let LayoutScope {
@@ -347,8 +355,7 @@ fn validate_scope(
     {
         return malformed("layout schema argument is not in canonical identity order");
     }
-    let mut stable = BTreeSet::new();
-    let mut captured = BTreeSet::new();
+    let mut captured_mask: u32 = 0;
     for (ordinal, input) in inputs.iter().enumerate() {
         let Some(position) = live_fields
             .iter()
@@ -356,18 +363,17 @@ fn validate_scope(
         else {
             return malformed("layout schema argument names an absent record field");
         };
+        let bit = 1u32 << position;
         let source = live_schema[position];
-        if !captured.insert(input.record_field)
+        if captured_mask & bit != 0
             || (!numbered && position != ordinal)
             || input.schema_field != source.id
             || input.key == 0
-            || !keys.insert(input.key)
-            || input
-                .identity
-                .is_some_and(|identity| !stable.insert(identity))
+            || !insert_sorted_unique(keys, input.key)
         {
             return malformed("layout schema argument has stale field correspondence");
         }
+        captured_mask |= bit;
         let geometry = if let Some(scalar) = source.field_type.scalar_type() {
             terminal_semantics::scalar_field_storage_geometry(scalar, Some(carriers))
                 .ok()

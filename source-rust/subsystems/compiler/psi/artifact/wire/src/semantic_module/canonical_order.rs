@@ -4,7 +4,6 @@ use psi_declaration_encoding::crash_routes::{
 use psi_declaration_encoding::terms::order::{
     canonical_propositions_strictly_increase, validate_canonical_proposition,
 };
-use std::collections::BTreeSet;
 
 use semantic_vocabulary::{Proposition, PropositionId};
 use terminal_psi::{
@@ -791,15 +790,33 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
                 cleanup_actions, ..
             } = &block.terminator
             {
-                let mut places_and_paths = BTreeSet::new();
-                if cleanup_actions
-                    .iter()
-                    .filter_map(|action| match action {
-                        TerminalAffineCleanupAction::DiscardResidual(discard) => Some(discard),
-                        _ => None,
+                let has_duplicate = if cleanup_actions.len() <= 16 {
+                    cleanup_actions.iter().enumerate().any(|(index, action)| {
+                        let TerminalAffineCleanupAction::DiscardResidual(left) = action else {
+                            return false;
+                        };
+                        cleanup_actions[index + 1..].iter().any(|other| {
+                            matches!(
+                                other,
+                                TerminalAffineCleanupAction::DiscardResidual(right)
+                                    if right.place == left.place && right.path == left.path
+                            )
+                        })
                     })
-                    .any(|d| !places_and_paths.insert((d.place, d.path.as_slice())))
-                {
+                } else {
+                    let mut places_and_paths: Vec<_> = cleanup_actions
+                        .iter()
+                        .filter_map(|action| match action {
+                            TerminalAffineCleanupAction::DiscardResidual(discard) => {
+                                Some((discard.place, discard.path.as_slice()))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    places_and_paths.sort_unstable();
+                    places_and_paths.windows(2).any(|pair| pair[0] == pair[1])
+                };
+                if has_duplicate {
                     return Err(noncanonical!("partial affine residual discards are unique"));
                 }
             }
