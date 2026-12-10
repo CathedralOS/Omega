@@ -556,16 +556,6 @@ pub(crate) fn resolve_gpr64(
         .ok_or(Error::UnknownOrNonGpr64View(id))
 }
 
-pub(crate) fn resolve_registers(
-    physical: &ValidatedPhysicalRegisterModel,
-    operands: &[RegisterViewId],
-) -> Result<Vec<u8>, Error> {
-    operands
-        .iter()
-        .map(|&id| resolve_gpr64(physical, id))
-        .collect()
-}
-
 fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
     match value {
         IntegerValue::Signed(v) => i64::try_from(v)
