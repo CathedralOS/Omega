@@ -183,7 +183,7 @@ impl<'a> Printer<'a> {
         if comments_require_line_break {
             self.start_line(indent);
         } else if let Some(previous_spacing_token_index) = previous_token_index
-            && self.needs_space(previous_spacing_token_index, token_index)
+            && self.needs_space_between_tokens(previous_spacing_token_index, token_index)
         {
             self.output.push(' ');
         }
@@ -1998,9 +1998,13 @@ impl<'a> Printer<'a> {
 
     // --- Spacing rules ------------------------------------------------------
 
-    fn needs_space(&self, previous_token_index: usize, token_index: usize) -> bool {
+    fn needs_space_between_tokens(
+        &self,
+        previous_token_index: usize,
+        current_token_index: usize,
+    ) -> bool {
         let previous_token = &self.tokens[previous_token_index];
-        let current_token = &self.tokens[token_index];
+        let current_token = &self.tokens[current_token_index];
 
         // Preserve touching `>>` (and touching `>>%`, `>>|`, `>>!`, `>>=`) so
         // Omega's right-shift join rule is never broken.
@@ -2046,7 +2050,7 @@ impl<'a> Printer<'a> {
         {
             return false;
         }
-        if self.matching_generic_bracket_indexes[token_index] != 0 {
+        if self.matching_generic_bracket_indexes[current_token_index] != 0 {
             if current_token.kind == TokenKind::Punctuation(PunctuationKind::Less) {
                 return false;
             }
@@ -2146,7 +2150,7 @@ impl<'a> Printer<'a> {
             let attaches_without_space = match previous_token.kind {
                 TokenKind::Identifier => {
                     // `data Foo [copy]` has a space before `[copy]`; `arr[i]` does not.
-                    !(self.is_attribute_bracket(token_index)
+                    !(self.is_attribute_bracket(current_token_index)
                         || is_keyword_like_space_before_bracket(previous_token.text))
                 }
                 TokenKind::Punctuation(
@@ -2818,7 +2822,9 @@ impl<'a> Printer<'a> {
         }
         let mut inline_width_bytes = 0usize;
         for token_index in start_token_index..end_token_index {
-            if token_index > start_token_index && self.needs_space(token_index - 1, token_index) {
+            if token_index > start_token_index
+                && self.needs_space_between_tokens(token_index - 1, token_index)
+            {
                 inline_width_bytes += 1;
             }
             for comment in self.model.inline_comments_before(token_index) {
