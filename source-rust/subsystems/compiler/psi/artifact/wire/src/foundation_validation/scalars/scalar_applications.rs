@@ -150,11 +150,13 @@ pub(crate) fn validate(
     for condition in conditions.predicates() {
         validate_subject(module, &condition.subject)?;
     }
-    let pending = scope
+    let mut pending: Vec<_> = scope
         .pending_evaluation_conditions
         .iter()
         .map(|(_, owner)| *owner)
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect();
+    pending.sort_unstable();
+    pending.dedup();
     for machine in &module.machines {
         for (_, expected) in terminal_semantics::layout_call_conditions_in(analyses, machine)
             .map_err(CodecError::MalformedStructuralFoundation)?
@@ -162,7 +164,7 @@ pub(crate) fn validate(
             let ScalarConditionSubject::Declaration(owner) = expected.subject else {
                 return malformed("layout call condition has no exact declaration owner");
             };
-            if !pending.contains(&owner)
+            if pending.binary_search(&owner).is_err()
                 || conditions
                     .predicates()
                     .iter()
@@ -181,7 +183,9 @@ pub(crate) fn validate(
             let ScalarConditionSubject::Declaration(owner) = expected.subject else {
                 return malformed("array extent literal condition has no exact declaration owner");
             };
-            if !pending.contains(&owner) || !conditions.predicates().contains(&expected) {
+            if pending.binary_search(&owner).is_err()
+                || !conditions.predicates().contains(&expected)
+            {
                 return malformed("array literal lost its exact pending target extent condition");
             }
         }

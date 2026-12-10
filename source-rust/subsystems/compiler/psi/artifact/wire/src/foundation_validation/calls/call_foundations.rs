@@ -6,7 +6,6 @@ use super::super::{
 };
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{IntegerValue, ScalarTerm, ScalarType, ValueId};
-use std::collections::BTreeSet;
 use terminal_psi::{
     Block, BoundaryDeclarationRole, BoundaryMachineResult, BoundaryStructuralResultDeclaration,
     ClaimTransfer, ModuleInvocationInputs, Operation, OperationKind, OperationResult,
@@ -16,6 +15,24 @@ use terminal_psi::{
     Terminator, call_structural_pair_pattern, find_boundary_machine,
     structural_type_has_borrowed_storage_by,
 };
+
+fn all_distinct_by<T, K: Copy + Ord>(items: &[T], key: impl Fn(&T) -> K) -> bool {
+    if items.len() <= 16 {
+        for (index, left) in items.iter().enumerate() {
+            let left_key = key(left);
+            if items[index + 1..]
+                .iter()
+                .any(|right| key(right) == left_key)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    let mut keys: Vec<K> = items.iter().map(key).collect();
+    keys.sort_unstable();
+    keys.windows(2).all(|pair| pair[0] != pair[1])
+}
 
 fn validate_call_tail(
     module: &TerminalModule,
@@ -107,14 +124,7 @@ pub(crate) fn validate_module_invocation_entry(
             return malformed("module invocation erased argument has the wrong carrier");
         }
     }
-    if invocation
-        .requirement_obligations
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .len()
-        != invocation.requirement_obligations.len()
-    {
+    if !all_distinct_by(invocation.requirement_obligations, |id| *id) {
         return malformed("module invocation repeats an entry obligation identity");
     }
     validate_call_tail(
@@ -327,19 +337,15 @@ pub(crate) fn validate_call_machine(
             return malformed("machine call erased argument changes its carrier");
         }
     }
-    if requirement_obligations
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .len()
-        != requirement_obligations.len()
-    {
+    if !all_distinct_by(requirement_obligations, |id| *id) {
         return malformed("machine call repeats an entry obligation identity");
     }
     for transfer in claim_transfers {
-        if !contract.entry_claim_paths.iter().any(|path| {
-            path.root == transfer.argument_index && path.path == transfer.path
-        }) {
+        if !contract
+            .entry_claim_paths
+            .iter()
+            .any(|path| path.root == transfer.argument_index && path.path == transfer.path)
+        {
             return malformed("machine call claim transfer changes the retained owned path");
         }
     }
@@ -604,11 +610,6 @@ fn validate_result_claim_shape<'returns>(
             }
         })
     })?;
-    let caller_result_claims = actual_result
-        .claims
-        .iter()
-        .map(|binding| binding.claim)
-        .collect::<BTreeSet<_>>();
     let declaration = module
         .structural_type(actual_result.structural_type)
         .ok_or(CodecError::MalformedStructuralFoundation(
@@ -616,7 +617,7 @@ fn validate_result_claim_shape<'returns>(
         ))?;
     let whole_root_claim =
         matches!(actual_result.claims.as_slice(), [binding] if binding.path.is_empty());
-    if caller_result_claims.len() != actual_result.claims.len()
+    if !all_distinct_by(&actual_result.claims, |binding| binding.claim)
         || (declaration.owns_linear_claim && !whole_root_claim)
         || (!declaration.owns_linear_claim
             && actual_result
