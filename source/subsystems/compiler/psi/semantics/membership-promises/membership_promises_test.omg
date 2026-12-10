@@ -1,0 +1,372 @@
+use membership_promises.omg as mp;
+
+public trait MembershipPromisesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_promise_filtering_conservation_and_dedup()
+    satisfies MembershipPromisesTests::run
+    crashes? Trap
+{
+    let domains: [|mp|::DomainDecl; 5] = [
+        // 1: pure scalar predicate
+        |mp|::DomainDecl {
+            kind: |mp|::DOM_SCALAR,
+            id: 1u64,
+            has_establishment_routes: false,
+            has_required_memberships: false,
+            complete_predicate_theory: true,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            content_projection_id: 0u64,
+            exact_issuer_machine_id: 0u64,
+            authorizes_boundary_id: 0u64
+        },
+        // 2: exact-issuer structural domain (Truth, complete theory, route -> machine 7)
+        |mp|::DomainDecl {
+            kind: |mp|::DOM_STRUCTURAL,
+            id: 2u64,
+            has_establishment_routes: true,
+            has_required_memberships: false,
+            complete_predicate_theory: true,
+            predicate_is_truth: true,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            content_projection_id: 0u64,
+            exact_issuer_machine_id: 7u64,
+            authorizes_boundary_id: 0u64
+        },
+        // 3: content-projected structural domain (proj 99)
+        |mp|::DomainDecl {
+            kind: |mp|::DOM_STRUCTURAL,
+            id: 3u64,
+            has_establishment_routes: true,
+            has_required_memberships: false,
+            complete_predicate_theory: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_content_projection: true,
+            content_projection_id: 99u64,
+            exact_issuer_machine_id: 0u64,
+            authorizes_boundary_id: 0u64
+        },
+        // 4: boundary-authorized structural domain (boundary 55)
+        |mp|::DomainDecl {
+            kind: |mp|::DOM_STRUCTURAL,
+            id: 4u64,
+            has_establishment_routes: true,
+            has_required_memberships: false,
+            complete_predicate_theory: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            content_projection_id: 0u64,
+            exact_issuer_machine_id: 0u64,
+            authorizes_boundary_id: 55u64
+        },
+        // 5: non-pure structural domain (requires issuer obligation)
+        |mp|::DomainDecl {
+            kind: |mp|::DOM_STRUCTURAL,
+            id: 5u64,
+            has_establishment_routes: true,
+            has_required_memberships: false,
+            complete_predicate_theory: false,
+            predicate_is_truth: false,
+            has_byte_predicate: false,
+            has_content_projection: false,
+            content_projection_id: 0u64,
+            exact_issuer_machine_id: 999u64,
+            authorizes_boundary_id: 0u64
+        }
+    ];
+
+    let result_spec: |mp|::MachineResultSpec = |mp|::MachineResultSpec { kind: |mp|::RESULT_STRUCTURAL, id: 10u64 };
+    let params: [|mp|::StructuralParamSpec; 2] = [
+        |mp|::StructuralParamSpec {
+            place_id: 20u64,
+            access: |mp|::ACCESS_OWNED,
+            qual_domain_id: 3u64
+        },
+        |mp|::StructuralParamSpec {
+            place_id: 21u64,
+            access: |mp|::ACCESS_OWNED,
+            qual_domain_id: 3u64
+        }
+    ];
+    // Law: proj(Current, 10) == proj(Entry, 20) + proj(Entry, 21)
+    let terms: [|mp|::ConservationSideTerm; 3] = [
+        |mp|::ConservationSideTerm {
+            projection_id: 99u64,
+            version: |mp|::VER_CURRENT,
+            root_place: 10u64,
+            has_segments: false
+        },
+        |mp|::ConservationSideTerm {
+            projection_id: 99u64,
+            version: |mp|::VER_ENTRY,
+            root_place: 20u64,
+            has_segments: false
+        },
+        |mp|::ConservationSideTerm {
+            projection_id: 99u64,
+            version: |mp|::VER_ENTRY,
+            root_place: 21u64,
+            has_segments: false
+        }
+    ];
+    let laws: [|mp|::ConservationLaw; 1] = [|mp|::ConservationLaw { left_start: 0u64, left_len: 1u64, right_start: 1u64, right_len: 2u64 }];
+
+    let candidates: [|mp|::CandidatePromiseRow; 8] = [
+        // 0: pure predicate without projection evidence -> SKIPPED
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: true,
+            subject_kind: |mp|::SUBJ_VALUE,
+            subject_id: 10u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: true,
+            needs_projection_evidence: false,
+            domain_kind: |mp|::DOM_SCALAR,
+            domain_id: 1u64,
+            from_boundary_id: 0u64
+        },
+        // 1: pure predicate WITH projection evidence -> KEPT
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 10u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: false,
+            needs_projection_evidence: true,
+            domain_kind: |mp|::DOM_SCALAR,
+            domain_id: 1u64,
+            from_boundary_id: 0u64
+        },
+        // 2: exact issuer establishes whole result -> SKIPPED
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 10u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: true,
+            needs_projection_evidence: false,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 2u64,
+            from_boundary_id: 0u64
+        },
+        // 3: conserved into result by law -> SKIPPED
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 10u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: true,
+            needs_projection_evidence: false,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 3u64,
+            from_boundary_id: 0u64
+        },
+        // 4: boundary-established row -> SKIPPED
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 10u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: true,
+            needs_projection_evidence: false,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 4u64,
+            from_boundary_id: 55u64
+        },
+        // 5: non-pure structural result -> KEPT
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 10u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: true,
+            needs_projection_evidence: false,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 5u64,
+            from_boundary_id: 0u64
+        },
+        // 6: duplicate of row 5 (from header) -> DEDUPED
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 10u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: true,
+            needs_projection_evidence: false,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 5u64,
+            from_boundary_id: 0u64
+        },
+        // 7: input promise (not result) -> KEPT as PROMISE_INPUT
+        |mp|::CandidatePromiseRow {
+            machine_id: 7u64,
+            is_result: false,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 20u64,
+            version: |mp|::VER_CURRENT,
+            is_whole_location: true,
+            needs_projection_evidence: false,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 5u64,
+            from_boundary_id: 0u64
+        }
+    ];
+
+    let empty_promise: |mp|::ReturnPromise = |mp|::ReturnPromise {
+        machine_id: 0u64,
+        promise_kind: 0u8,
+        subject_kind: 0u8,
+        subject_id: 0u64,
+        domain_kind: 0u8,
+        domain_id: 0u64
+    };
+    mutable out: [|mp|::ReturnPromise; 8] = [
+        empty_promise,
+        empty_promise,
+        empty_promise,
+        empty_promise,
+        empty_promise,
+        empty_promise,
+        empty_promise,
+        empty_promise
+    ];
+
+    let count: u64 = |mp|::collect_and_dedup_promises(@domains[..], result_spec, @params[..], @laws[..], @terms[..], @candidates[..], @mutable out[..]);
+    require_true(count == 3u64);
+    // Sorted order: (7, RESULT, STORAGE, 10, SCALAR, 1), (7, RESULT, STORAGE, 10, STRUCTURAL, 5), (7, INPUT, STORAGE, 20, STRUCTURAL, 5)
+    require_true(out[0u64].promise_kind == |mp|::PROMISE_RESULT && out[0u64].domain_kind == |mp|::DOM_SCALAR && out[0u64].domain_id == 1u64);
+    require_true(out[1u64].promise_kind == |mp|::PROMISE_RESULT && out[1u64].domain_kind == |mp|::DOM_STRUCTURAL && out[1u64].domain_id == 5u64);
+    require_true(out[2u64].promise_kind == |mp|::PROMISE_INPUT && out[2u64].subject_id == 20u64 && out[2u64].domain_id == 5u64);
+}
+
+public machine test_return_fact_binding_and_normal_refinement()
+    satisfies MembershipPromisesTests::run
+    crashes? Trap
+{
+    mutable path_buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let formal_path: [u64; 2] = [3u64, 4u64];
+    let actual_prefix: [u64; 1] = [9u64];
+    let struct_bind: |mp|::ReturnBinding = |mp|::ReturnBinding {
+        kind: |mp|::RESULT_STRUCTURAL,
+        formal_id: 1u64,
+        actual_id: 12u64
+    };
+    let bound: |mp|::TransportResult = |mp|::bind_return_fact(
+        struct_bind,
+        |mp|::SUBJ_STORAGE,
+        |mp|::VER_CURRENT,
+        1u64,
+        @formal_path[..],
+        @actual_prefix[..],
+        |mp|::DOM_STRUCTURAL,
+        7u64,
+        @mutable path_buf[..]
+    );
+    require_true(bound.ok);
+    require_true(bound.subject_id == 12u64 && bound.path_len == 3u64);
+    require_true(path_buf[0u64] == 9u64 && path_buf[1u64] == 3u64 && path_buf[2u64] == 4u64);
+
+    // Mismatched formal rejected
+    let bad: |mp|::TransportResult = |mp|::bind_return_fact(
+        struct_bind,
+        |mp|::SUBJ_STORAGE,
+        |mp|::VER_CURRENT,
+        2u64,
+        @formal_path[..],
+        @actual_prefix[..],
+        |mp|::DOM_STRUCTURAL,
+        7u64,
+        @mutable path_buf[..]
+    );
+    require_true(!bad.ok);
+
+    // Refinement: domain 10 supplies domain 11 -> 12
+    let edges: [|mp|::DomainEdge; 2] = [
+        |mp|::DomainEdge {
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            from_id: 10u64,
+            req_id: 11u64
+        },
+        |mp|::DomainEdge {
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            from_id: 11u64,
+            req_id: 12u64
+        }
+    ];
+    let selected_explicit: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: false, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 20u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 10u64, has_case_projection: false }];
+    let selected_declared: [|mp|::RefinementFact; 2] = [
+        |mp|::RefinementFact {
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 1u64,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 10u64,
+            has_case_projection: false
+        },
+        |mp|::RefinementFact {
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 2u64,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 10u64,
+            has_case_projection: true
+        }
+    ];
+    let req_ok: [|mp|::RefinementFact; 2] = [
+        |mp|::RefinementFact {
+            is_result: false,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 20u64,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 12u64,
+            has_case_projection: false
+        },
+        |mp|::RefinementFact {
+            is_result: true,
+            subject_kind: |mp|::SUBJ_STORAGE,
+            subject_id: 1u64,
+            domain_kind: |mp|::DOM_STRUCTURAL,
+            domain_id: 12u64,
+            has_case_projection: false
+        }
+    ];
+    require_true(|mp|::check_normal_membership_refinement(@req_ok[..], @selected_explicit[..], @selected_declared[..], @edges[..]));
+
+    // Case-projected declaration cannot establish a required result promise
+    let req_case_fail: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: true, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 2u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 12u64, has_case_projection: false }];
+    require_true(!|mp|::check_normal_membership_refinement(@req_case_fail[..], @selected_explicit[..], @selected_declared[..], @edges[..]));
+}

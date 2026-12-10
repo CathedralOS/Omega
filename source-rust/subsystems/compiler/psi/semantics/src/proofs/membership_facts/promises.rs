@@ -1,3 +1,7 @@
+use std::collections::HashSet;
+
+use arena::BuildIndexHasher;
+
 use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +100,51 @@ fn exact_issuer_establishes_result(
     })
 }
 
+fn append_promises<'a>(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    predicates: &HashSet<Domain, BuildIndexHasher>,
+    promises: &mut Vec<(MachineId, ReturnPromise)>,
+    machine: &TerminalMachine,
+    subjects: &NormalSubjects<'_>,
+    rows: impl IntoIterator<Item = &'a RuntimeDomainMembership>,
+) -> Judged<()> {
+    for row in rows {
+        let result = is_result_subject(&subjects.result, row);
+        let binding = if result {
+            subjects.result.clone()
+        } else {
+            selected_normal_input(
+                type_index,
+                subjects,
+                row,
+                &machine.parameters,
+                &machine.structural_parameters,
+            )?
+        };
+        let fact = binding.membership(module, type_index, Some(machine.id), row)?;
+        if result
+            && (conserved_into_result(module, machine, &fact)
+                || exact_issuer_establishes_result(module, machine, &fact))
+        {
+            continue;
+        }
+        // Cases, indices and dereferences still owe formation evidence;
+        // their conditional field types cannot establish that themselves.
+        if fact.needs_projection_evidence() || !predicates.contains(&fact.domain) {
+            promises.push((
+                machine.id,
+                if result {
+                    ReturnPromise::Result(fact)
+                } else {
+                    ReturnPromise::Input(fact)
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Join each published promise to its checked body once. A provider's normal
 /// guarantees are owed even when its implementation omits an explicit clause.
 pub(super) fn prepare_promises(
@@ -121,51 +170,16 @@ pub(super) fn prepare_promises(
                 .filter(|domain| domain.is_pure_predicate() && domain.byte_predicate.is_none())
                 .map(|domain| Domain::Structural(domain.id)),
         )
-        .collect::<BTreeSet<_>>();
+        .collect::<HashSet<_, BuildIndexHasher>>();
     let mut promises = Vec::new();
-    let mut append = |machine: &TerminalMachine,
-                      subjects: NormalSubjects<'_>,
-                      rows: &[RuntimeDomainMembership]|
-     -> Judged<()> {
-        for row in rows {
-            let result = is_result_subject(&subjects.result, row);
-            let binding = if result {
-                subjects.result.clone()
-            } else {
-                selected_normal_input(
-                    type_index,
-                    &subjects,
-                    row,
-                    &machine.parameters,
-                    &machine.structural_parameters,
-                )?
-            };
-            let fact = binding.membership(module, type_index, Some(machine.id), row)?;
-            if result
-                && (conserved_into_result(module, machine, &fact)
-                    || exact_issuer_establishes_result(module, machine, &fact))
-            {
-                continue;
-            }
-            // Cases, indices and dereferences still owe formation evidence;
-            // their conditional field types cannot establish that themselves.
-            if fact.needs_projection_evidence() || !predicates.contains(&fact.domain) {
-                promises.push((
-                    machine.id,
-                    if result {
-                        ReturnPromise::Result(fact)
-                    } else {
-                        ReturnPromise::Input(fact)
-                    },
-                ));
-            }
-        }
-        Ok(())
-    };
     for machine in &module.machines {
-        append(
+        append_promises(
+            module,
+            type_index,
+            &predicates,
+            &mut promises,
             machine,
-            NormalSubjects {
+            &NormalSubjects {
                 values: &machine.parameters,
                 places: &machine.structural_parameters,
                 result: result_binding(&machine.result),
@@ -198,9 +212,13 @@ pub(super) fn prepare_promises(
             result_binding(&header.result),
             &result_binding(&machine.result),
         )?;
-        append(
+        append_promises(
+            module,
+            type_index,
+            &predicates,
+            &mut promises,
             machine,
-            NormalSubjects {
+            &NormalSubjects {
                 values: &header.parameters,
                 places: &header.structural_parameters,
                 result: binding,
@@ -221,7 +239,7 @@ pub(super) fn prepare_promises(
                 "membership provider has no checked realization",
             )
         })?;
-        if !machine.contract.membership_requires.is_empty() {
+        let boundary_scalar = if !machine.contract.membership_requires.is_empty() {
             let scalar = boundary.scalar_contract_parameters().ok_or_else(|| {
                 unavailable(
                     machine.id,
@@ -240,7 +258,10 @@ pub(super) fn prepare_promises(
                 (&machine.contract).into(),
             )
             .map_err(|reason| unavailable(machine.id, reason))?;
-        }
+            Some(scalar)
+        } else {
+            None
+        };
         if boundary.membership_ensures.is_empty() {
             continue;
         }
@@ -249,40 +270,43 @@ pub(super) fn prepare_promises(
             boundary_binding(Some(machine.id), boundary)?,
             &result_binding(&machine.result),
         )?;
-        let scalar = boundary.scalar_contract_parameters().ok_or_else(|| {
-            unavailable(machine.id, "normal membership lost its boundary formals")
-        })?;
+        let scalar = match boundary_scalar {
+            Some(scalar) => scalar,
+            None => boundary.scalar_contract_parameters().ok_or_else(|| {
+                unavailable(machine.id, "normal membership lost its boundary formals")
+            })?,
+        };
+        let subjects = NormalSubjects {
+            values: &scalar,
+            places: &boundary.structural_parameters,
+            result: binding,
+        };
+        let boundary_state = boundary.declaration.as_ref().map(|c| &c.source.state);
         let boundary_established = |row: &RuntimeDomainMembership| {
-            is_result_subject(&binding, row)
+            is_result_subject(&subjects.result, row)
                 && matches!(
                     row,
                     RuntimeDomainMembership::Structural {
                         version: ContentPlaceVersion::Current,
                         domain,
                         ..
-                    } if module.types.structural_domains.iter().any(|decl| {
-                        decl.id == *domain
-                            && decl.authorizes_boundary_requirement(
-                                boundary.identity,
-                                boundary.declaration.as_ref().map(|c| &c.source.state),
-                            )
+                    } if module.structural_domain(*domain).is_some_and(|decl| {
+                        decl.authorizes_boundary_requirement(boundary.identity, boundary_state)
                     })
                 )
         };
-        let required_ensures: Vec<_> = boundary
+        let required_ensures = boundary
             .membership_ensures
             .iter()
-            .filter(|row| !boundary_established(row))
-            .cloned()
-            .collect();
-        append(
+            .filter(|row| !boundary_established(row));
+        append_promises(
+            module,
+            type_index,
+            &predicates,
+            &mut promises,
             machine,
-            NormalSubjects {
-                values: &scalar,
-                places: &boundary.structural_parameters,
-                result: binding,
-            },
-            &required_ensures,
+            &subjects,
+            required_ensures,
         )?;
     }
     for descriptor in &module.execution.callables.descriptors {
@@ -310,9 +334,13 @@ pub(super) fn prepare_promises(
             result_binding(&contract.proof_result),
             &result_binding(&machine.result),
         )?;
-        append(
+        append_promises(
+            module,
+            type_index,
+            &predicates,
+            &mut promises,
             machine,
-            NormalSubjects {
+            &NormalSubjects {
                 values: &contract.proof.parameters,
                 places: &contract.proof.structural_parameters,
                 result: binding,
@@ -350,7 +378,7 @@ pub(crate) fn normal_membership_refinement(
     let mut selected_results = Vec::new();
     for row in &selected.proof.membership_ensures {
         if is_result_subject(&selected_subjects.result, row) {
-            selected_results.push(row.clone());
+            selected_results.push(row);
         } else {
             let fact = selected_subjects
                 .binding(&type_index, row, None)
@@ -362,7 +390,7 @@ pub(crate) fn normal_membership_refinement(
     let mut required_results = Vec::new();
     for row in &required.proof.membership_ensures {
         if is_result_subject(&required_subjects.result, row) {
-            required_results.push(row.clone());
+            required_results.push(row);
         } else {
             let query = selected_normal_input(
                 &type_index,
@@ -380,13 +408,16 @@ pub(crate) fn normal_membership_refinement(
             }
         }
     }
-    normal_result_membership_refinement_indexed(
+    if required_results.is_empty() {
+        return Ok(());
+    }
+    normal_result_membership_refinement_rows(
         module,
         &type_index,
         required.result,
-        &required_results,
+        required_results,
         selected.result,
-        &selected_results,
+        selected_results,
     )
 }
 
@@ -401,30 +432,27 @@ pub(crate) fn normal_result_membership_refinement(
     if required.is_empty() {
         return Ok(());
     }
+    validate_roster(None, required).map_err(|error| error.detail)?;
+    validate_roster(None, selected).map_err(|error| error.detail)?;
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
-    normal_result_membership_refinement_indexed(
+    normal_result_membership_refinement_rows(
         module,
         &type_index,
         required_result,
-        required,
+        required.iter(),
         selected_result,
-        selected,
+        selected.iter(),
     )
 }
 
-fn normal_result_membership_refinement_indexed(
+fn normal_result_membership_refinement_rows<'a>(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
     required_result: &terminal_psi::TerminalMachineResult,
-    required: &[RuntimeDomainMembership],
+    required: impl IntoIterator<Item = &'a RuntimeDomainMembership>,
     selected_result: &terminal_psi::TerminalMachineResult,
-    selected: &[RuntimeDomainMembership],
+    selected: impl IntoIterator<Item = &'a RuntimeDomainMembership>,
 ) -> Result<(), &'static str> {
-    if required.is_empty() {
-        return Ok(());
-    }
-    validate_roster(None, required).map_err(|error| error.detail)?;
-    validate_roster(None, selected).map_err(|error| error.detail)?;
     let selected_binding = result_binding(selected_result);
     let required_binding = bind_result(None, result_binding(required_result), &selected_binding)
         .map_err(|error| error.detail)?;
@@ -554,10 +582,7 @@ fn conserved_into_result(module: &TerminalModule, machine: &TerminalMachine, fac
         return false;
     }
     let Some(owner) = module
-        .types
-        .structural_domains
-        .iter()
-        .find(|declared| declared.id == domain)
+        .structural_domain(domain)
         .and_then(|declared| declared.content_projection.as_ref())
     else {
         return false;
@@ -566,12 +591,14 @@ fn conserved_into_result(module: &TerminalModule, machine: &TerminalMachine, fac
         ContentTerm::Projection {
             projection,
             subject,
-        } if *projection == owner.identity && subject.segments.is_empty() => Some(subject.clone()),
+        } if *projection == owner.identity && subject.segments.is_empty() => {
+            Some((subject.version, subject.root))
+        }
         _ => None,
     };
     let is_result = |term: &ContentTerm| {
-        projection(term).is_some_and(|subject| {
-            subject.version == ContentPlaceVersion::Current && subject.root == result.place
+        projection(term).is_some_and(|(version, root)| {
+            version == ContentPlaceVersion::Current && root == result.place
         })
     };
     let consumed_inputs = |term: &ContentTerm| {
@@ -581,10 +608,10 @@ fn conserved_into_result(module: &TerminalModule, machine: &TerminalMachine, fac
         };
         !terms.is_empty()
             && terms.iter().all(|term| {
-                projection(term).is_some_and(|subject| {
-                    subject.version == ContentPlaceVersion::Entry
+                projection(term).is_some_and(|(version, root)| {
+                    version == ContentPlaceVersion::Entry
                         && machine.structural_parameters.iter().any(|formal| {
-                            formal.place == subject.root
+                            formal.place == root
                                 && formal.access == terminal_psi::StructuralAccess::Owned
                                 && formal.qualifications.contains(&domain)
                         })
