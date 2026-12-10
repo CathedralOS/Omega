@@ -631,8 +631,9 @@ requires blk_id < |fir|::MAX_BLOCKS terminates? {
     }
     machine do_jump(ir: @|fir|::FlatIR, blk_id: u64, tgt: u64, cs: @mutable |cst|::CheckState) -> bool
     requires blk_id < |fir|::MAX_BLOCKS terminates? {
-        transition tgt > blk_id && tgt <= ir.block_count && tgt < |fir|::MAX_BLOCKS {
-            true -> commit_jump_handoff(ir, blk_id, tgt, cs),
+        transition {
+            tgt > blk_id && tgt <= ir.block_count && tgt < |fir|::MAX_BLOCKS -> commit_jump_handoff(ir, blk_id, tgt, cs),
+            tgt > 0 && tgt <= blk_id && cs.asm_active != 0 -> true,
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0)
         }
     }

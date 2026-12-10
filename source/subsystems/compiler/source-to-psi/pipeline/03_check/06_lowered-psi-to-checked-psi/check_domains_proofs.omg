@@ -215,6 +215,10 @@ public machine check_deref_field_read_inst(prog: @|pops|::ProgramArena, ir: @|fi
             true -> read_sl(prog, dst, eff_sl, eff_r, raw_ty, ty, cs),
             _ -> reuse_prior(prog, ir, idx, dst, pid, f_idx, byte_off, raw_ty, ty, cs)
         };
+        match ok && (sl_live || r_live) && pid < 128 && cs.work_scratch.dfr_seen_mask[pid] == ~0u64 {
+            true -> |crel|::tighten_from_prior_index_reads(ir, idx, dst, pid, byte_off, raw_ty, cs),
+            _ -> {}
+        };
         |ccal|::apply_nested_field_bounds(prog, ir, idx, dst, pid, f_idx, byte_off, cs);
         ok
     }
@@ -906,7 +910,11 @@ public machine check_deref_field_write_inst(prog: @|pops|::ProgramArena, ir: @|f
         };
         cs.has_param_data_write = 1;
         cs.param_field_written[target] = cs.param_field_written[target] | mask;
-        match |cari|::param_standing_holds(prog, ir, target, cs) {
+        let holds_now: bool = match idx < |fir|::MAX_INSTS {
+            true -> |cari|::param_standing_holds_at(prog, ir, target, idx + 1, cs),
+            _ -> |cari|::param_standing_holds(prog, ir, target, cs)
+        };
+        match holds_now {
             true -> { cs.param_write_pos[target] = 0; },
             _ -> { cs.param_write_pos[target] = ins.src_tok; }
         };
@@ -1657,18 +1665,27 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
 
         let skip_recast_uninit: bool = is_req && ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL
             && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
+        let is_local_if_est: bool = is_req && ins.imm == |fir|::ASSERT_IF_EST
+            && pid > 0 && pid < 128 && ir.places[pid].kind == |fir|::PLACE_LOCAL;
         let non_fatal: bool = is_req && (ins.imm == |fir|::EST_PROBE_CLAUSE
-            || (ins.imm == |fir|::ASSERT_IF_EST && pid > 0 && pid < 128 && (cs.place_unest[pid] != 0 || cs.place_recast_uninit[pid] != 0)));
+            || (ins.imm == |fir|::ASSERT_IF_EST && pid > 0 && pid < 128 && (cs.place_unest[pid] != 0 || cs.place_recast_uninit[pid] != 0 || ir.places[pid].kind == |fir|::PLACE_LOCAL)));
         transition {
             skip_recast_uninit -> true,
             proved -> {
-                match is_req && pid > 0 && pid < 128 && (ins.imm == |fir|::ASSERT_REQ_FATAL || ins.imm == |fir|::ASSERT_IF_EST || ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL) {
+                match is_req && pid > 0 && pid < 128 && (ins.imm == |fir|::ASSERT_REQ_FATAL || ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL) {
                     true -> { cs.place_inv_open[pid] = 0; },
                     _ -> {}
                 };
                 true
             },
-            non_fatal -> { cs.est_failed = 1; true },
+            non_fatal -> {
+                cs.est_failed = 1;
+                match is_local_if_est && pid < 128 {
+                    true -> { cs.place_inv_open[pid] = 1; },
+                    _ -> {}
+                };
+                true
+            },
             _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
         }
     }
@@ -1797,7 +1814,11 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
             }
         }
         machine same_int_leaf(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool terminates? {
-            same_int_d2(ir, cs, peel_int(ir, c, 0), peel_int(ir, a, 0))
+            mutable sc: [u64; 16];
+            mutable sa: [u64; 16];
+            sc[0] = peel_int(ir, c, 0);
+            sa[0] = peel_int(ir, a, 0);
+            walk_eq(ir, cs, @mutable sc, @mutable sa, 1, 0)
             machine peel_int(ir: @|fir|::FlatIR, v: u64, steps: u64) -> u64 terminates? {
                 transition steps < 6 && v > 0 && v < |fir|::MAX_VALS {
                     true -> step_p(ir, v, steps),
@@ -1826,9 +1847,8 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
                 }
                 machine chk_d0(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool
                 requires c < |fir|::MAX_VALS, a < |fir|::MAX_VALS terminates? {
-                    let c_const: bool = cs.val_known[c] == 1 && cs.val_lo_neg[c] == cs.val_hi_neg[c] && cs.val_lo[c] == cs.val_hi[c];
-                    let a_const: bool = cs.val_known[a] == 1 && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a];
-                    let both_eq_const: bool = c_const && a_const && cs.val_lo_neg[c] == cs.val_lo_neg[a] && cs.val_lo[c] == cs.val_lo[a];
+                    let both_eq_const: bool = |cint|::is_const_int_val(ir, cs, c) && |cint|::is_const_int_val(ir, cs, a)
+                        && cs.val_lo_neg[c] == cs.val_lo_neg[a] && cs.val_lo[c] == cs.val_lo[a];
                     let adi: u64 = ir.vals[a].def_inst;
                     let cdi: u64 = ir.vals[c].def_inst;
                     let a_ok: bool = adi > 0 && adi < |fir|::MAX_INSTS && leaf_place_unmodified(ir, cs, ir.insts[adi]);
@@ -1838,75 +1858,59 @@ public machine check_assert_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
                     c == a || both_eq_const || (a_ok && |crel|::same_val_cs(ir, cs, c, a)) || same_call
                 }
             }
-            machine same_int_d1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool terminates? {
+            machine walk_eq(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, sc: @mutable [u64; 16], sa: @mutable [u64; 16], top: u64, steps: u64) -> bool
+            requires top <= 16 terminates? {
                 transition {
-                    same_int_d0(ir, cs, c, a) -> true,
-                    c > 0 && c < |fir|::MAX_VALS && a > 0 && a < |fir|::MAX_VALS -> chk_d1(ir, cs, c, a),
+                    top == 0 -> true,
+                    steps < 32 -> pop_eq(ir, cs, sc, sa, top - 1, steps),
                     _ -> false
-                }
-                machine chk_d1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool
-                requires c < |fir|::MAX_VALS, a < |fir|::MAX_VALS terminates? {
-                    let cdi: u64 = ir.vals[c].def_inst;
-                    let adi: u64 = ir.vals[a].def_inst;
-                    transition cdi > 0 && cdi < |fir|::MAX_INSTS && adi > 0 && adi < |fir|::MAX_INSTS {
-                        true -> cmp_d1(ir, cs, ir.insts[cdi], ir.insts[adi]),
-                        _ -> false
-                    }
-                }
-                machine cmp_d1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ci: |fir|::Inst, ai: |fir|::Inst) -> bool terminates? {
-                    let op: u8 = ci.op;
-                    let is_comm: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_MUL_TRAP
-                        || (op == |fir|::OP_MATH_BINOP && (ci.imm == 0 || ci.imm == 2));
-                    let c0: u64 = peel_int(ir, ci.arg0, 0);
-                    let c1: u64 = peel_int(ir, ci.arg1, 0);
-                    let a0: u64 = peel_int(ir, ai.arg0, 0);
-                    let a1: u64 = peel_int(ir, ai.arg1, 0);
-                    transition {
-                        op != ai.op -> false,
-                        op == |fir|::OP_INDEX_READ -> (ci.imm == ai.imm && ci.arg0 == ai.arg0
-                            && ci.arg0 > 0 && ci.arg0 < |fir|::MAX_PLACES && cs.place_ver[ci.arg0] == 0
-                            && same_int_d0(ir, cs, c1, a1)),
-                        op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP || op == |fir|::OP_MUL_TRAP
-                            || (op == |fir|::OP_MATH_BINOP && ci.imm == ai.imm) -> {
-                            (same_int_d0(ir, cs, c0, a0) && same_int_d0(ir, cs, c1, a1))
-                                || (is_comm && same_int_d0(ir, cs, c0, a1) && same_int_d0(ir, cs, c1, a0))
-                        },
-                        _ -> false
-                    }
                 }
             }
-            machine same_int_d2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool terminates? {
+            machine pop_eq(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, sc: @mutable [u64; 16], sa: @mutable [u64; 16], ntop: u64, steps: u64) -> bool
+            requires ntop < 16, steps < 32 terminates? {
+                let cv: u64 = sc[ntop];
+                let av: u64 = sa[ntop];
                 transition {
-                    same_int_d1(ir, cs, c, a) -> true,
-                    c > 0 && c < |fir|::MAX_VALS && a > 0 && a < |fir|::MAX_VALS -> chk_d2(ir, cs, c, a),
+                    same_int_d0(ir, cs, cv, av) -> walk_eq(ir, cs, sc, sa, ntop, steps + 1),
+                    cv > 0 && cv < |fir|::MAX_VALS && av > 0 && av < |fir|::MAX_VALS -> chk_eq(ir, cs, sc, sa, ntop, steps, cv, av),
                     _ -> false
                 }
-                machine chk_d2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, c: u64, a: u64) -> bool
-                requires c < |fir|::MAX_VALS, a < |fir|::MAX_VALS terminates? {
-                    let cdi: u64 = ir.vals[c].def_inst;
-                    let adi: u64 = ir.vals[a].def_inst;
-                    transition cdi > 0 && cdi < |fir|::MAX_INSTS && adi > 0 && adi < |fir|::MAX_INSTS {
-                        true -> cmp_d2(ir, cs, ir.insts[cdi], ir.insts[adi]),
-                        _ -> false
-                    }
+            }
+            machine chk_eq(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, sc: @mutable [u64; 16], sa: @mutable [u64; 16], ntop: u64, steps: u64, cv: u64, av: u64) -> bool
+            requires ntop < 16, steps < 32, cv < |fir|::MAX_VALS, av < |fir|::MAX_VALS terminates? {
+                let cdi: u64 = ir.vals[cv].def_inst;
+                let adi: u64 = ir.vals[av].def_inst;
+                transition cdi > 0 && cdi < |fir|::MAX_INSTS && adi > 0 && adi < |fir|::MAX_INSTS {
+                    true -> cmp_eq(ir, cs, sc, sa, ntop, steps, ir.insts[cdi], ir.insts[adi]),
+                    _ -> false
                 }
-                machine cmp_d2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ci: |fir|::Inst, ai: |fir|::Inst) -> bool terminates? {
-                    let op: u8 = ci.op;
-                    let is_comm: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_MUL_TRAP
-                        || (op == |fir|::OP_MATH_BINOP && (ci.imm == 0 || ci.imm == 2));
-                    let c0: u64 = peel_int(ir, ci.arg0, 0);
-                    let c1: u64 = peel_int(ir, ci.arg1, 0);
-                    let a0: u64 = peel_int(ir, ai.arg0, 0);
-                    let a1: u64 = peel_int(ir, ai.arg1, 0);
-                    transition {
-                        op != ai.op -> false,
-                        op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP || op == |fir|::OP_MUL_TRAP
-                            || (op == |fir|::OP_MATH_BINOP && ci.imm == ai.imm) -> {
-                            (same_int_d1(ir, cs, c0, a0) && same_int_d1(ir, cs, c1, a1))
-                                || (is_comm && same_int_d1(ir, cs, c0, a1) && same_int_d1(ir, cs, c1, a0))
-                        },
-                        _ -> false
-                    }
+            }
+            machine cmp_eq(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, sc: @mutable [u64; 16], sa: @mutable [u64; 16], ntop: u64, steps: u64, ci: |fir|::Inst, ai: |fir|::Inst) -> bool
+            requires ntop < 16, steps < 32 terminates? {
+                let op: u8 = ci.op;
+                let is_comm: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_MUL_TRAP
+                    || (op == |fir|::OP_MATH_BINOP && (ci.imm == |fir|::MATH_OP_ADD || ci.imm == |fir|::MATH_OP_MUL));
+                let is_bin: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP || op == |fir|::OP_MUL_TRAP
+                    || (op == |fir|::OP_MATH_BINOP && ci.imm == ai.imm);
+                let c0: u64 = peel_int(ir, ci.arg0, 0);
+                let c1: u64 = peel_int(ir, ci.arg1, 0);
+                let a0: u64 = peel_int(ir, ai.arg0, 0);
+                let a1: u64 = peel_int(ir, ai.arg1, 0);
+                let use_swap: bool = is_comm && !(same_int_d0(ir, cs, c0, a0) || same_int_d0(ir, cs, c1, a1))
+                    && (same_int_d0(ir, cs, c0, a1) || same_int_d0(ir, cs, c1, a0));
+                transition {
+                    op != ai.op -> false,
+                    op == |fir|::OP_INDEX_READ && ci.imm == ai.imm && ci.arg0 == ai.arg0
+                        && ci.arg0 > 0 && ci.arg0 < |fir|::MAX_PLACES && cs.place_ver[ci.arg0] == 0 -> {
+                        sc[ntop] = c1; sa[ntop] = a1;
+                        walk_eq(ir, cs, sc, sa, ntop + 1, steps + 1)
+                    },
+                    is_bin && ntop + 1 < 16 -> {
+                        sc[ntop] = c0; sa[ntop] = match use_swap { true -> a1, _ -> a0 };
+                        sc[ntop + 1] = c1; sa[ntop + 1] = match use_swap { true -> a0, _ -> a1 };
+                        walk_eq(ir, cs, sc, sa, ntop + 2, steps + 1)
+                    },
+                    _ -> false
                 }
             }
             machine leaf_place_unmodified(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, ins: |fir|::Inst) -> bool terminates? {

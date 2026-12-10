@@ -727,11 +727,44 @@ machine same_math_arg_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k1: u16, v
     requires v1 < 1024, v2 < 1024 terminates? {
         let t1: u16 = ir.vals[v1].type_id;
         let t2: u16 = ir.vals[v2].type_id;
-        cs.val_known[v1] == 1 && cs.val_known[v2] == 1
-            && t1 == t2 && t1 != |fir|::TY_ADDRESS
-            && cs.val_lo_neg[v1] == cs.val_hi_neg[v1] && cs.val_lo[v1] == cs.val_hi[v1]
-            && cs.val_lo_neg[v2] == cs.val_hi_neg[v2] && cs.val_lo[v2] == cs.val_hi[v2]
+        t1 == t2 && t1 != |fir|::TY_ADDRESS
+            && |cint|::is_const_int_val(ir, cs, v1) && |cint|::is_const_int_val(ir, cs, v2)
             && cs.val_lo_neg[v1] == cs.val_lo_neg[v2] && cs.val_lo[v1] == cs.val_lo[v2]
+    }
+}
+
+machine math_arg_val_key(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, av: u64) -> u16 terminates? {
+    let raw_k: u16 = match av > 0 && av < |fir|::MAX_VALS { true -> cs.val_key[av], _ -> 0 };
+    let lk: u16 = match raw_k == 0 && av > 0 && av < |fir|::MAX_VALS {
+        true -> from_shared_loan(ir, cs, cs.val_loan_id[av] as u64),
+        _ -> 0
+    };
+    transition {
+        raw_k != 0 -> raw_k,
+        lk != 0 -> lk,
+        _ -> val_key_of(cs, av)
+    }
+    machine from_shared_loan(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, lid: u64) -> u16 terminates? {
+        transition lid > 0 && lid < 32 {
+            true -> chk_l(ir, cs, lid),
+            _ -> 0
+        }
+    }
+    machine chk_l(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, lid: u64) -> u16
+    requires lid < 32 terminates? {
+        let root: u64 = cs.loan_root[lid] as u64;
+        let ok: bool = cs.loan_active[lid] == |cst|::LOAN_ACTIVE
+            && cs.loan_kind[lid] == (|fir|::ACCESS_SHARED as u8)
+            && cs.loan_root_fidx[lid] == 65535
+            && cs.loan_root_is_recast[lid] == 0
+            && root > 0 && root <= ir.place_count && root < |fir|::MAX_PLACES;
+        transition ok && root < |fir|::MAX_PLACES {
+            true -> match |fir|::is_data_type(ir.places[root].type_id) && cs.place_agg_key[root] != 0 {
+                true -> cs.place_agg_key[root],
+                _ -> place_val_key(ir, cs, root)
+            },
+            _ -> 0
+        }
     }
 }
 
@@ -752,7 +785,7 @@ requires e < 32 terminates? {
     machine step_a(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, base: u64, first_arg: u64, argc: u64, k: u64) -> bool
     requires base <= 248, argc <= 8, k < 8, first_arg < |fir|::MAX_CALL_ARGS, first_arg + k < |fir|::MAX_CALL_ARGS terminates? {
         let av: u64 = ir.call_args[first_arg + k];
-        let ak: u16 = val_key_of(cs, av);
+        let ak: u16 = math_arg_val_key(ir, cs, av);
         transition same_math_arg_val(ir, cs, cs.math_app_args_key[base + k], cs.math_app_args_val[base + k] as u64, ak, av) {
             true -> walk_args(ir, cs, base, first_arg, argc, k + 1),
             _ -> false
@@ -815,7 +848,7 @@ public machine record_math_app_fact(ir: @|fir|::FlatIR, decl_id: u64, first_arg:
         transition k < argc && first_arg < |fir|::MAX_CALL_ARGS && first_arg + k < |fir|::MAX_CALL_ARGS {
             true -> {
                 let av: u64 = ir.call_args[first_arg + k];
-                cs.math_app_args_key[base + k] = val_key_of(cs, av);
+                cs.math_app_args_key[base + k] = math_arg_val_key(ir, cs, av);
                 cs.math_app_args_val[base + k] = match av < 1024 { true -> (av as u16), _ -> 0 };
                 copy_args(ir, base, first_arg, argc, k + 1, cs)
             },
@@ -1821,15 +1854,25 @@ public machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable |cst|::NllUse
     }
     machine propagate_rev(ir: @|fir|::FlatIR, ins: |fir|::Inst, uses: @mutable |cst|::NllUses) terminates? {
         let op: u8 = ins.op;
-        let is_br_rd: bool = op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && |fir|::is_borrow_type(ir.places[ins.arg0].type_id);
-        let is_br_dr: bool = op == |fir|::OP_DEREF_READ && (ins.type_id == |fir|::TY_SLICE || |fir|::is_borrow_type(ins.type_id))
-            && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && |fir|::is_borrow_type(ir.places[ins.arg0].type_id);
-        let is_sl_src: bool = op == |fir|::OP_REBORROW || op == |fir|::OP_MOVE || is_br_rd || is_br_dr
+        let a0_ty: u16 = match ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES { true -> ir.places[ins.arg0].type_id, _ -> 0 };
+        let is_br_rd: bool = op == |fir|::OP_READ && (|fir|::is_borrow_type(a0_ty) || a0_ty == |fir|::TY_SLICE || |fir|::is_data_type(a0_ty) || a0_ty == |fir|::TY_ARRAY);
+        let is_br_dr: bool = (op == |fir|::OP_DEREF_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ)
+            && (ins.type_id == |fir|::TY_SLICE || |fir|::is_borrow_type(ins.type_id) || |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_ARRAY);
+        let is_sl_src: bool = op == |fir|::OP_REBORROW || op == |fir|::OP_MOVE || op == |fir|::OP_CASE_PAYLOAD || is_br_rd || is_br_dr
             || op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_BYTE_VIEW_EST;
+        let is_st_dst: bool = op == |fir|::OP_STORE || op == |fir|::OP_FIELD_WRITE || op == |fir|::OP_DEREF_FIELD_WRITE;
         transition {
-            op == |fir|::OP_STORE && ins.dst < |fir|::MAX_PLACES && ins.arg0 < |fir|::MAX_VALS -> prop_store(ins.dst, ins.arg0, uses),
+            is_st_dst && ins.dst < |fir|::MAX_PLACES && ins.arg0 < |fir|::MAX_VALS -> prop_store(ins.dst, ins.arg0, uses),
+            op == |fir|::OP_INDEX_WRITE && ins.dst < |fir|::MAX_PLACES && ins.arg1 < |fir|::MAX_VALS -> prop_store(ins.dst, ins.arg1, uses),
+            op == |fir|::OP_MAKE_CASE && ins.dst < |fir|::MAX_VALS -> prop_make_case(ir, ins.arg0, ins.arg1, uses.val_last_use[ins.dst] as u64, uses),
             is_sl_src && ins.arg0 < |fir|::MAX_PLACES && ins.dst < |fir|::MAX_VALS -> prop_src(ins.arg0, ins.dst, uses),
             (op == |fir|::OP_RECAST || (op == |fir|::OP_CAST && |fir|::is_borrow_type(ins.type_id))) && ins.arg0 < |fir|::MAX_VALS && ins.dst < |fir|::MAX_VALS -> prop_val(ins.arg0, ins.dst, uses),
+            _ -> {}
+        }
+    }
+    machine prop_make_case(ir: @|fir|::FlatIR, first_a: u64, argc: u64, dst_u: u64, uses: @mutable |cst|::NllUses) terminates? {
+        transition dst_u > 0 {
+            true -> bump_call_arg_uses(ir, first_a, argc, dst_u, uses),
             _ -> {}
         }
     }

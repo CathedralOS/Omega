@@ -6,6 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use driver/driver.omg as drv;
 
 machine bind_checked_prov(
@@ -66,6 +67,73 @@ machine check_with_prov(
     |index|::scan_file(src, ts, prog)
         && bind_checked_prov(src, prog, @mutable prov, bnd_name, sat_name)
         && |drv|::check_loaded_program_prov(src, ts, prog, @prov, ir, cs)
+}
+
+machine check_asm_back_jump(
+    in_asm: bool,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    ir.has_m18_ops = match in_asm { true -> 1, _ -> 0 };
+    match in_asm {
+        true -> {
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 2, src_tok: 0 }, 0);
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 3, inst_count: 1, term_inst: 3 }, 0);
+        },
+        _ -> {
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
+            _ = |fir|::push_block(ir, |fir|::Block { first_inst: 2, inst_count: 1, term_inst: 2 }, 0);
+        }
+    };
+    ir.ok = true;
+    |chk|::check_machine(prog, ir, cs) && cs.ok
+}
+
+machine check_transported_borrow_nll(
+    mutate_before_use: bool,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_BORROW, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 2, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_DATA_BASE + 1, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 3, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BORROW, def_inst: 1, src_tok: 1 }, 1);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BORROW, type_id: |fir|::TY_BORROW, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 1 }, 1);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BORROW, dst: 2, arg0: 1, arg1: 0, imm: 0, src_tok: 2 }, 2);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_BORROW, def_inst: 3, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_BORROW, dst: 2, arg0: 2, arg1: 0, imm: 0, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_WRITE, type_id: |fir|::TY_BORROW, dst: 3, arg0: 2, arg1: 0, imm: 0, src_tok: 4 }, 4);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 5, src_tok: 5 }, 5);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 3, arg0: 0, arg1: 0, imm: 9, src_tok: 5 }, 5);
+    match mutate_before_use {
+        true -> {
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 1, arg0: 3, arg1: 0, imm: 0, src_tok: 6 }, 6);
+            _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_DATA_BASE + 1, def_inst: 7, src_tok: 7 }, 7);
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_DATA_BASE + 1, dst: 4, arg0: 3, arg1: 0, imm: 0, src_tok: 7 }, 7);
+        },
+        _ -> {
+            _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_DATA_BASE + 1, def_inst: 6, src_tok: 6 }, 6);
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_DATA_BASE + 1, dst: 4, arg0: 3, arg1: 0, imm: 0, src_tok: 6 }, 6);
+            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 1, arg0: 3, arg1: 0, imm: 0, src_tok: 7 }, 7);
+        }
+    };
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 8 }, 8);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 8, term_inst: 8 }, 0);
+    ir.ok = true;
+    |chk|::check_machine(prog, ir, cs) && cs.ok
 }
 
 machine pair_status(pos_ok: bool, neg_ok: bool) -> u8 terminates? {
@@ -168,6 +236,38 @@ public machine check_soundness_case(
             |drv|::check_source("data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0 && self.value <= 255) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> (-1) } }", ts, prog, ir, cs),
             |drv|::check_source("data ByteParcel [copy] requires (self in ByteParcel::Empty) || ((self in ByteParcel::Byte) && self.value >= 0) { case Empty; case Byte(value: i32); } machine consume(p: ByteParcel) -> i32 ensures result >= 0 { transition p { ByteParcel::Byte { value } -> (255 - value), ByteParcel::Empty -> 0 } }", ts, prog, ir, cs)
         ),
+        23u64 -> pair_status(
+            check_with_prov("data Handler = machine(x: u32) -> u32 requires x < 100 reaches none; boundary trait Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none invokes f; } CallingRunner satisfies Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 invokes f { f(x) } } machine bump(x: u32) -> u32 requires x < 100 { x + 1 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41) }", "Runner", "CallingRunner", ts, prog, ir, cs),
+            check_with_prov("data Handler = machine(x: u32) -> u32 requires x < 100 reaches none; boundary trait Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none; } CallingRunner satisfies Runner { machine run(f: Handler, x: u32) -> u32 requires x < 100 { f(x) } } machine bump(x: u32) -> u32 requires x < 100 { x + 1 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41) }", "Runner", "CallingRunner", ts, prog, ir, cs)
+        ),
+        24u64 -> pair_status(
+            check_asm_back_jump(true, prog, ir, cs),
+            check_asm_back_jump(false, prog, ir, cs)
+        ),
+        25u64 -> pair_status(
+            |drv|::check_source("machine mk(x: i32) -> f64 { x as f64 } machine ok(a: i32) -> bool ensures result { let x: f64 = mk(a); x == x || x != x }", ts, prog, ir, cs),
+            |drv|::check_source("machine mk(x: i32) -> f64 { x as f64 } machine bad(a: i32, b: i32) -> bool ensures result { mk(a) == mk(b) }", ts, prog, ir, cs)
+        ),
+        26u64 -> pair_status(
+            |drv|::check_source("data Counter [copy] requires self.value <= 60 { value: i32; } machine produce(r: i32) -> Counter requires r <= 60 { mutable c: Counter = Counter { value: 0 }; c.value = 61; c.value = r; c }", ts, prog, ir, cs),
+            |drv|::check_source("data Counter [copy] requires self.value <= 60 { value: i32; } machine produce() -> Counter { mutable c: Counter = Counter { value: 0 }; c.value = 61; c }", ts, prog, ir, cs)
+        ),
+        27u64 -> pair_status(
+            |drv|::check_source("data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 { cell: Cell; } machine produce(r: i32) -> Counter requires r <= 60 { mutable c: Counter = Counter { cell: Cell { value: 0 } }; c.cell.value = 61; c.cell.value = r; c }", ts, prog, ir, cs),
+            |drv|::check_source("data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 { cell: Cell; } machine produce() -> Counter { mutable c: Counter = Counter { cell: Cell { value: 0 } }; c.cell.value = 61; c }", ts, prog, ir, cs)
+        ),
+        28u64 -> pair_status(
+            |drv|::check_source("data Row [copy] { cells: [u64; 4]; } machine run(r: Row) -> u64 requires r.cells[2] <= 80 { 80u64 - r.cells[2] } machine caller(row: Row) -> u64 { transition row.cells[2] <= 80 { true -> run(row), _ -> 0u64 } }", ts, prog, ir, cs),
+            |drv|::check_source("data Row [copy] { cells: [u64; 4]; } machine run(r: Row) -> u64 requires r.cells[2] <= 80 { 80u64 - r.cells[2] } machine caller(row: Row) -> u64 { transition row.cells[2] <= 90 { true -> run(row), _ -> 0u64 } }", ts, prog, ir, cs)
+        ),
+        29u64 -> pair_status(
+            |drv|::check_source("machine accept_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) {} machine forward_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) { accept_pair(left, right); }", ts, prog, ir, cs),
+            |drv|::check_source("machine accept_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) + 1 {} machine forward_pair(left: i64, right: i64) requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right) { accept_pair(left, right); }", ts, prog, ir, cs)
+        ),
+        30u64 -> pair_status(
+            check_transported_borrow_nll(false, prog, ir, cs),
+            check_transported_borrow_nll(true, prog, ir, cs)
+        ),
         _ -> 0u8
     }
 }
@@ -200,6 +300,14 @@ public machine run_all_soundness_diag(
         check_soundness_case(20u64, ts, prog, ir, cs) != 0u8 -> 920u64,
         check_soundness_case(21u64, ts, prog, ir, cs) != 0u8 -> 921u64,
         check_soundness_case(22u64, ts, prog, ir, cs) != 0u8 -> 922u64,
+        check_soundness_case(23u64, ts, prog, ir, cs) != 0u8 -> 923u64,
+        check_soundness_case(24u64, ts, prog, ir, cs) != 0u8 -> 924u64,
+        check_soundness_case(25u64, ts, prog, ir, cs) != 0u8 -> 925u64,
+        check_soundness_case(26u64, ts, prog, ir, cs) != 0u8 -> 926u64,
+        check_soundness_case(27u64, ts, prog, ir, cs) != 0u8 -> 927u64,
+        check_soundness_case(28u64, ts, prog, ir, cs) != 0u8 -> 928u64,
+        check_soundness_case(29u64, ts, prog, ir, cs) != 0u8 -> 929u64,
+        check_soundness_case(30u64, ts, prog, ir, cs) != 0u8 -> 930u64,
         _ -> 0u64
     }
 }

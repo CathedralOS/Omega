@@ -1107,7 +1107,7 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let fast_skip: bool = prog.effects.dirty == 0 && callee_id == eff_cid && prog.effects.decl_reach_is_bound[eff_cid] == 0 && (idx >= 512 || ir.inst_invoke_bit[idx] == 0);
         let ecode: u8 = match fast_skip {
             true -> |cst|::CHK_OK,
-            _ -> check_call_effects(prog, ir, callee_id, eff_cid, idx, cs)
+            _ -> check_call_effects(prog, ir, callee_id, eff_cid, first_a, argc, idx, cs)
         };
         let tcode: u8 = match ecode == |cst|::CHK_OK && prog.term.dirty != 0 {
             true -> check_call_term(prog, ir, eff_cid, cs),
@@ -1144,7 +1144,7 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         }
     }
 
-    machine check_call_effects(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, callee_id: u64, eff_cid: u64, idx: u64, cs: @mutable |cst|::CheckState) -> u8
+    machine check_call_effects(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, callee_id: u64, eff_cid: u64, first_a: u64, argc: u64, idx: u64, cs: @mutable |cst|::CheckState) -> u8
     requires callee_id < |arena|::MAX_DECLS, eff_cid < |arena|::MAX_DECLS terminates? {
         let cf: u8 = prog.effects.decl_op_flags[eff_cid];
         let cm: u8 = prog.effects.decl_must_flags[eff_cid];
@@ -1161,7 +1161,11 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let c_crash: u8 = prog.effects.decl_crashes[eff_cid];
         let c_susp: u8 = cf & |arena|::EFF_SUSPENDS;
         let c_blk: u8 = cf & |arena|::EFF_BLOCKS;
-        let c_inv: u64 = match (cf & |arena|::EFF_HAS_INVOKES) != 0 { true -> prog.effects.decl_invokes[eff_cid], _ -> prog.effects.derived_invokes[eff_cid] };
+        let c_inv_raw: u64 = match (cf & |arena|::EFF_HAS_INVOKES) != 0 { true -> prog.effects.decl_invokes[eff_cid], _ -> prog.effects.derived_invokes[eff_cid] };
+        let c_inv: u64 = match c_inv_raw != 0 && argc > 0 && prog.decls[eff_cid].param_count > 0 {
+            true -> subst_callable_invokes(prog, ir, eff_cid, c_inv_raw, first_a, argc, cs),
+            _ -> c_inv_raw
+        };
         let ib: u8 = match idx < |fir|::MAX_INSTS { true -> ir.inst_invoke_bit[idx], _ -> 0 };
         let step_inv: u64 = c_inv | |arena|::bit_u64(ib);
         let iflags: u8 = match idx < |fir|::MAX_INSTS { true -> ir.inst_flags[idx], _ -> 0 };
@@ -1508,12 +1512,10 @@ requires dst < |fir|::MAX_VALS, prev < |fir|::MAX_VALS terminates? {
     }
 }
 
-machine same_pure_call_arg(cs: @|cst|::CheckState, a: u64, b: u64) -> bool
+machine same_pure_call_arg(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool
 requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
     let same_k: bool = cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b];
-    let same_c: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1
-        && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a]
-        && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b]
+    let same_c: bool = |cint|::is_const_int_val(ir, cs, a) && |cint|::is_const_int_val(ir, cs, b)
         && cs.val_lo_neg[a] == cs.val_lo_neg[b] && cs.val_lo[a] == cs.val_lo[b];
     a == b || same_k || same_c
 }
@@ -1527,7 +1529,7 @@ requires j < |fir|::MAX_INSTS, a0 < |fir|::MAX_VALS terminates? {
             true -> {
                 let pa0: u64 = ir.call_args[ins.arg1];
                 match pa0 > 0 && pa0 < |fir|::MAX_VALS {
-                    true -> match same_pure_call_arg(cs, a0, pa0) { true -> ins.dst, _ -> 0 },
+                    true -> match same_pure_call_arg(ir, cs, a0, pa0) { true -> ins.dst, _ -> 0 },
                     _ -> 0
                 }
             },
@@ -1666,6 +1668,135 @@ machine collect_loaned_arg_bits(ir: @|fir|::FlatIR, first_a: u64, argc: u64, k: 
         let has_l: bool = avid > 0 && avid < 1024 && cs.val_loan_id[avid] > 0;
         let nacc: u16 = match has_l { true -> (acc | ((1u64 << k) as u16)), _ -> acc };
         collect_loaned_arg_bits(ir, first_a, argc, k + 1, nacc, cs)
+    }
+}
+
+// Substitute formal callable parameter bits in a callee's `invokes` mask with the actual
+// callable argument's invokes mask (concrete machine) or matching caller ceiling param bit.
+machine subst_callable_invokes(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, eff_cid: u64, c_inv: u64, first_a: u64, argc: u64, cs: @|cst|::CheckState) -> u64
+requires eff_cid < |arena|::MAX_DECLS terminates? {
+    let fp: u64 = prog.decls[eff_cid].first_param;
+    let pc: u64 = prog.decls[eff_cid].param_count;
+    let lim: u64 = match pc < argc { true -> pc, _ -> argc };
+    transition lim > 0 && first_a > 0 && first_a < |fir|::MAX_CALL_ARGS && fp < |arena|::MAX_PARAMS {
+        true -> walk_p(prog, ir, eff_cid, fp, pc, first_a, lim, 0, c_inv, cs),
+        _ -> c_inv
+    }
+    machine walk_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, eff_cid: u64, fp: u64, pc: u64, first_a: u64, lim: u64, k: u64, acc: u64, cs: @|cst|::CheckState) -> u64
+    requires eff_cid < |arena|::MAX_DECLS, fp < |arena|::MAX_PARAMS, first_a < |fir|::MAX_CALL_ARGS terminates? {
+        transition k < lim && k < 64 && fp + k < |arena|::MAX_PARAMS && first_a + k < |fir|::MAX_CALL_ARGS {
+            true -> step_p(prog, ir, eff_cid, fp, pc, first_a, lim, k, acc, cs),
+            _ -> acc
+        }
+    }
+    machine is_cb_val(ir: @|fir|::FlatIR, av: u64, cs: @|cst|::CheckState) -> bool terminates? {
+        transition av > 0 && av < |fir|::MAX_VALS {
+            true -> (|fir|::is_callable_type(ir.vals[av].type_id) || cs.val_callable_decl[av] > 0),
+            _ -> false
+        }
+    }
+    machine step_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, eff_cid: u64, fp: u64, pc: u64, first_a: u64, lim: u64, k: u64, acc: u64, cs: @|cst|::CheckState) -> u64
+    requires eff_cid < |arena|::MAX_DECLS, fp < |arena|::MAX_PARAMS, first_a < |fir|::MAX_CALL_ARGS, k < 64, fp + k < |arena|::MAX_PARAMS, first_a + k < |fir|::MAX_CALL_ARGS terminates? {
+        let av: u64 = ir.call_args[first_a + k];
+        let plen: u64 = prog.params[fp + k].name_len;
+        let is_cb: bool = is_cb_val(ir, av, cs);
+        let uniq: bool = is_cb && plen > 0
+            && count_param_len(prog, ir, fp, pc, first_a, lim, plen, 0, 0, cs) == 1
+            && !gparam_has_len(prog, prog.decls[eff_cid].first_gparam, prog.decls[eff_cid].gparam_count, plen, 0);
+        let next_acc: u64 = match uniq && av < |fir|::MAX_VALS {
+            true -> replace_bits(prog, ir, av, plen, acc, 1, cs),
+            _ -> acc
+        };
+        walk_p(prog, ir, eff_cid, fp, pc, first_a, lim, k + 1, next_acc, cs)
+    }
+    machine count_param_len(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, fp: u64, pc: u64, first_a: u64, lim: u64, plen: u64, i: u64, acc: u64, cs: @|cst|::CheckState) -> u64
+    requires fp < |arena|::MAX_PARAMS, acc <= 64 terminates? {
+        transition i < pc && i < 64 && acc < 64 && fp + i < |arena|::MAX_PARAMS {
+            true -> {
+                let p: |ptab|::Param = prog.params[fp + i];
+                let cb_by_ty: bool = |fir|::is_callable_type(|fir|::strip_domains(prog, p.type_id));
+                let cb_by_arg: bool = lim > 0 && i < lim && first_a > 0 && first_a < |fir|::MAX_CALL_ARGS && first_a + i < |fir|::MAX_CALL_ARGS
+                    && is_cb_val(ir, ir.call_args[first_a + i], cs);
+                let cb_by_pl: bool = lim == 0 && i + 1 <= ir.place_count && i + 1 < |fir|::MAX_PLACES
+                    && |fir|::is_callable_type(|fir|::strip_domains(prog, ir.places[i + 1].type_id));
+                let hit: bool = p.name_len == plen && (cb_by_ty || cb_by_arg || cb_by_pl);
+                count_param_len(prog, ir, fp, pc, first_a, lim, plen, i + 1, acc + match hit { true -> 1, _ -> 0 }, cs)
+            },
+            _ -> acc
+        }
+    }
+    machine gparam_has_len(prog: @|pops|::ProgramArena, fg: u64, gc: u64, plen: u64, i: u64) -> bool terminates? {
+        transition i < gc && i < 32 && fg < |arena|::MAX_GPARAMS && fg + i < |arena|::MAX_GPARAMS {
+            true -> match prog.gparams[fg + i].name_len == plen { true -> true, _ -> gparam_has_len(prog, fg, gc, plen, i + 1) },
+            _ -> false
+        }
+    }
+    machine replace_bits(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, av: u64, plen: u64, acc: u64, b: u64, cs: @|cst|::CheckState) -> u64
+    requires av < |fir|::MAX_VALS terminates? {
+        let cnt: u64 = prog.effects.invoke_name_count as u64;
+        transition b >= 1 && b <= cnt && b <= 64 {
+            true -> step_b(prog, ir, av, plen, acc, b, cs),
+            _ -> acc
+        }
+    }
+    machine step_b(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, av: u64, plen: u64, acc: u64, b: u64, cs: @|cst|::CheckState) -> u64
+    requires av < |fir|::MAX_VALS, b >= 1, b <= 64 terminates? {
+        let mask: u64 = |arena|::bit_u64(b as u8);
+        let hit: bool = (acc & mask) != 0 && prog.effects.invoke_name_len[b - 1] == plen;
+        let next_acc: u64 = match hit {
+            true -> apply_actual(prog, ir, av, acc, mask, cs),
+            _ -> acc
+        };
+        replace_bits(prog, ir, av, plen, next_acc, b + 1, cs)
+    }
+    machine apply_actual(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, av: u64, acc: u64, mask: u64, cs: @|cst|::CheckState) -> u64
+    requires av < |fir|::MAX_VALS terminates? {
+        let fn_did: u64 = cs.val_callable_decl[av] as u64;
+        let rp: u64 = |cint|::val_read_place(ir, av);
+        transition {
+            fn_did > 0 && fn_did < |arena|::MAX_DECLS -> {
+                let fcf: u8 = prog.effects.decl_op_flags[fn_did];
+                let finv: u64 = match (fcf & |arena|::EFF_HAS_INVOKES) != 0 { true -> prog.effects.decl_invokes[fn_did], _ -> prog.effects.derived_invokes[fn_did] };
+                (acc & (~mask)) | finv
+            },
+            rp > 0 && rp <= ir.place_count && rp < |fir|::MAX_PLACES && ir.places[rp].kind == |fir|::PLACE_PARAM -> map_caller_param(prog, ir, rp, acc, mask, cs),
+            _ -> acc
+        }
+    }
+    machine map_caller_param(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, rp: u64, acc: u64, mask: u64, cs: @|cst|::CheckState) -> u64
+    requires rp < |fir|::MAX_PLACES terminates? {
+        let cd: u64 = ir.decl_id;
+        transition cd > 0 && cd < |arena|::MAX_DECLS {
+            true -> chk_cp(prog, ir, cd, rp, acc, mask, cs),
+            _ -> acc
+        }
+    }
+    machine chk_cp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cd: u64, rp: u64, acc: u64, mask: u64, cs: @|cst|::CheckState) -> u64
+    requires cd < |arena|::MAX_DECLS terminates? {
+        let cfp: u64 = prog.decls[cd].first_param;
+        let cpc: u64 = prog.decls[cd].param_count;
+        transition rp >= 1 && rp <= cpc && cfp < |arena|::MAX_PARAMS && rp <= 64 && cfp + (rp - 1) < |arena|::MAX_PARAMS {
+            true -> {
+                let cplen: u64 = prog.params[cfp + (rp - 1)].name_len;
+                let uniq_c: bool = cplen > 0 && count_param_len(prog, ir, cfp, cpc, 0, 0, cplen, 0, 0, cs) == 1;
+                let cbit: u64 = match uniq_c { true -> find_ceil_bit(prog, cplen, cs.ceil_invokes, 1), _ -> 0 };
+                match cbit != 0 { true -> ((acc & (~mask)) | cbit), _ -> acc }
+            },
+            _ -> acc
+        }
+    }
+    machine find_ceil_bit(prog: @|pops|::ProgramArena, cplen: u64, ceil: u64, b: u64) -> u64 terminates? {
+        let cnt: u64 = prog.effects.invoke_name_count as u64;
+        transition b >= 1 && b <= cnt && b <= 64 {
+            true -> {
+                let bm: u64 = |arena|::bit_u64(b as u8);
+                match (ceil & bm) != 0 && prog.effects.invoke_name_len[b - 1] == cplen {
+                    true -> bm,
+                    _ -> find_ceil_bit(prog, cplen, ceil, b + 1)
+                }
+            },
+            _ -> 0
+        }
     }
 }
 
