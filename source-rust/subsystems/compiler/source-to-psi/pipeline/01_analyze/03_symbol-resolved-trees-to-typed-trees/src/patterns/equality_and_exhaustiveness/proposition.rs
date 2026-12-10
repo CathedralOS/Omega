@@ -28,20 +28,24 @@ pub(crate) fn lower_proposition_application(
         .propositions
         .iter()
         .find(|proposition| proposition.symbol == call.target_symbol);
-    let proposition_parameter = lowerer
-        .source_trees
-        .tables
-        .declarations
-        .data_type_parameters
-        .iter()
-        .map(|(_, parameter)| parameter)
-        .find(|parameter| {
-            parameter.symbol == call.target_symbol
-                && matches!(
-                    parameter.kind,
-                    resolved::data::TypeParameterKind::Proposition { .. }
-                )
-        });
+    let proposition_parameter = if declaration.is_some() {
+        None
+    } else {
+        lowerer
+            .source_trees
+            .tables
+            .declarations
+            .data_type_parameters
+            .iter()
+            .map(|(_, parameter)| parameter)
+            .find(|parameter| {
+                parameter.symbol == call.target_symbol
+                    && matches!(
+                        parameter.kind,
+                        resolved::data::TypeParameterKind::Proposition { .. }
+                    )
+            })
+    };
     if declaration.is_none() && proposition_parameter.is_none() {
         return Err(Diagnostic::error(format!(
             "proposition application `{}` has no resolved declaration or generic proposition parameter",
@@ -109,32 +113,36 @@ pub(crate) fn lower_proposition_application(
                         type_reference,
                         literal,
                     )?;
-                } else if classify_proposition_static_symbol(lowerer, symbol)
-                    != Some(ArgumentKind::Const)
-                {
-                    return Err(Diagnostic::error(format!(
-                        "proposition `{}` const binder `{}` received a non-const argument",
-                        call.target.as_str(),
-                        binder.name.as_str()
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::TypingRefusalKind::PropositionApplicationInvalid,
-                    ));
-                } else if !proposition_const_symbol_type(lowerer, symbol).is_some_and(|actual| {
-                    proposition_const_types_match(
+                } else {
+                    let actual = (symbol.is_valid()
+                        && lowerer.source_trees.symbols.get(symbol).kind
+                            == symbols::SymbolKind::TypeParameter)
+                        .then(|| proposition_const_symbol_type(lowerer, symbol))
+                        .flatten();
+                    let Some(actual) = actual else {
+                        return Err(Diagnostic::error(format!(
+                            "proposition `{}` const binder `{}` received a non-const argument",
+                            call.target.as_str(),
+                            binder.name.as_str()
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::PropositionApplicationInvalid,
+                        ));
+                    };
+                    if !proposition_const_types_match(
                         &lowerer.source_trees.symbols,
                         type_reference,
                         actual,
-                    )
-                }) {
-                    return Err(Diagnostic::error(format!(
-                        "proposition `{}` const binder `{}` received a const argument with a different declared type",
-                        call.target.as_str(),
-                        binder.name.as_str()
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::TypingRefusalKind::PropositionApplicationInvalid,
-                    ));
+                    ) {
+                        return Err(Diagnostic::error(format!(
+                            "proposition `{}` const binder `{}` received a const argument with a different declared type",
+                            call.target.as_str(),
+                            binder.name.as_str()
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::PropositionApplicationInvalid,
+                        ));
+                    }
                 }
                 (ArgumentKind::Const, symbol)
             }
@@ -190,12 +198,7 @@ pub(crate) fn lower_proposition_application(
         }
         typed_binder_arguments.push(typed::proposition::PropositionBinderArgument {
             kind,
-            path: argument
-                .path
-                .iter()
-                .map(lower_name)
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
+            path: argument.path.iter().map(lower_name).collect(),
             const_literal: argument.const_literal.clone(),
             evidence_projection: argument.evidence_projection.as_ref().map(|projection| {
                 typed::expression::EvidenceProjection {
