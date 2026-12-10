@@ -1,0 +1,926 @@
+// Loading work budgets, companion artifact section codecs (`TerminalArtifactManifest`,
+// `PsiOptimizationExecutionRecord`, `TerminalDebugMap` validation), and package-event
+// wire tag framing for Terminal Psi artifacts.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/wire/src/{loading.rs,
+// sections/{artifact_manifest.rs, optimization_execution.rs, debug_map.rs},
+// codecs/package_wire.rs}` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as de;
+use {psi_optimization_selections}/optimization_selections.omg as optsel;
+
+// ---- Loading work budgets (`loading.rs`) ----
+
+public const DEFAULT_LOAD_WORK_UNITS: u64 = 17592186044416u64;
+public const PREPARATION_VISITS_PER_POSITION: u64 = 4096u64;
+
+public const LOAD_OK: u8 = 0u8;
+public const LOAD_ERR_INPUT_TOO_LARGE: u8 = 1u8;
+public const LOAD_ERR_WORK_EXHAUSTED: u8 = 2u8;
+
+public data PsiLoadLimits [copy] {
+    has_max_input_bytes: bool;
+    max_input_bytes: u64;
+    work_units: u64;
+}
+
+public data LoadAccount [copy] {
+    limit: u64;
+    used: u64;
+}
+
+public data LoadAccountOpenResult [copy] {
+    status: u8;
+    limit: u64;
+    actual: u64;
+    account: LoadAccount;
+}
+
+public data LoadChargeResult [copy] {
+    status: u8;
+    limit: u64;
+    account: LoadAccount;
+}
+
+public machine psi_load_limits_default(
+) -> PsiLoadLimits {
+    PsiLoadLimits {
+        has_max_input_bytes: false,
+        max_input_bytes: 0u64,
+        work_units: DEFAULT_LOAD_WORK_UNITS
+    }
+}
+
+public machine load_account_open(
+    limits: PsiLoadLimits,
+    input_bytes: u64
+) -> LoadAccountOpenResult {
+    match limits.has_max_input_bytes && input_bytes > limits.max_input_bytes {
+        true ->
+            LoadAccountOpenResult {
+                status: LOAD_ERR_INPUT_TOO_LARGE,
+                limit: limits.max_input_bytes,
+                actual: input_bytes,
+                account: LoadAccount { limit: 0u64, used: 0u64 }
+            },
+        _ ->
+            LoadAccountOpenResult {
+                status: LOAD_OK,
+                limit: limits.work_units,
+                actual: input_bytes,
+                account: LoadAccount { limit: limits.work_units, used: 0u64 }
+            }
+    }
+}
+
+public machine load_account_charge(
+    account: LoadAccount,
+    units: u64
+) -> LoadChargeResult {
+    match account.used <= account.limit && units <= account.limit - account.used {
+        true -> LoadChargeResult {
+                status: LOAD_OK,
+                limit: account.limit,
+                account: LoadAccount { limit: account.limit, used: account.used + units }
+            },
+        _ -> LoadChargeResult {
+                status: LOAD_ERR_WORK_EXHAUSTED,
+                limit: account.limit,
+                account: account
+            }
+    }
+}
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public machine load_preparation_units(
+    module_positions: u64
+) -> u64 {
+    let max_positions: u64 = U64_MAX / PREPARATION_VISITS_PER_POSITION;
+    match module_positions > max_positions {
+        true -> U64_MAX,
+        _ -> module_positions * PREPARATION_VISITS_PER_POSITION
+    }
+}
+
+// ---- Shared semantic identity & digest helpers ----
+
+public data TerminalPsiIdentity [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+}
+
+public machine bytes32_zero(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine bytes32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    eq_loop(a, b, 0u64)
+
+    machine eq_loop(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> eq_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine terminal_psi_identity_eq(
+    a: TerminalPsiIdentity,
+    b: TerminalPsiIdentity
+) -> bool
+    terminates?
+{
+    a.vocabulary_marker == b.vocabulary_marker && bytes32_eq(a.program_fingerprint, b.program_fingerprint)
+}
+
+machine copy_bytes32_into(
+    dst: @mutable [u8],
+    src: [u8; 32]
+)
+    requires dst.length == 32u64
+    terminates?
+{
+    copy_loop(dst, src, 0u64)
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        src: [u8; 32],
+        i: u64
+    )
+        requires dst.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_loop(dst, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine read_bytes32_from(
+    src: @[u8]
+) -> [u8; 32]
+    requires src.length == 32u64
+    terminates?
+{
+    mutable out: [u8; 32] = bytes32_zero();
+    read_loop(src, @mutable out, 0u64);
+    out
+
+    machine read_loop(
+        src: @[u8],
+        out: @mutable [u8; 32],
+        i: u64
+    )
+        requires src.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                out[i] = src[i];
+                read_loop(src, out, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// ---- Artifact Manifest (`sections/artifact_manifest.rs`) ----
+
+public const MANIFEST_FORMAT_MARKER: u16 = 4u16;
+public const ARTIFACT_IDENTITY_MAX_PAYLOAD_LEN: u64 = 134u64;
+
+public data TerminalArtifactManifest [copy] {
+    semantic: TerminalPsiIdentity;
+    optimization: [u8; 32];
+    has_installation: bool;
+    installation: [u8; 32];
+    has_debug: bool;
+    debug: [u8; 32];
+    has_publication: bool;
+    publication: [u8; 32];
+    identity: [u8; 32];
+}
+
+public machine artifact_hash_section(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain: @[u8],
+    bytes: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    |de|::dde_content(enc, domain, bytes)
+}
+
+public machine artifact_identity_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: TerminalPsiIdentity,
+    optimization: [u8; 32],
+    has_installation: bool,
+    installation: [u8; 32],
+    has_debug: bool,
+    debug: [u8; 32]
+) -> [u8; 32]
+    terminates?
+{
+    mutable payload: [u8; 134];
+    zero_buf(@mutable payload[..], 0u64);
+    let marker: [u8; 2] = |cb|::u16_to_le_bytes(MANIFEST_FORMAT_MARKER);
+    let vocab: [u8; 2] = |cb|::u16_to_le_bytes(semantic.vocabulary_marker);
+    payload[0] = marker[0];
+    payload[1] = marker[1];
+    payload[2] = vocab[0];
+    payload[3] = vocab[1];
+    copy_bytes32_into(@mutable payload[4u64..36u64], semantic.program_fingerprint);
+    copy_bytes32_into(@mutable payload[36u64..68u64], optimization);
+    let pos: u64 = match has_installation {
+        true -> {
+            payload[68] = 1u8;
+            copy_bytes32_into(@mutable payload[69u64..101u64], installation);
+            101u64
+        },
+        _ -> {
+            payload[68] = 0u8;
+            69u64
+        }
+    };
+    let final_len: u64 = match has_debug {
+        true -> {
+            payload[pos] = 1u8;
+            let dbg_start: u64 = pos + 1u64;
+            let dbg_end: u64 = pos + 33u64;
+            copy_bytes32_into(@mutable payload[dbg_start..dbg_end], debug);
+            dbg_end
+        },
+        _ -> {
+            payload[pos] = 0u8;
+            pos + 1u64
+        }
+    };
+    let domain: [u8; 31] = "psi-terminal-artifact-manifest\0";
+    |de|::dde_content(enc, @domain[..], @payload[0u64..final_len])
+
+    machine zero_buf(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u8;
+                zero_buf(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine artifact_manifest_build(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: TerminalPsiIdentity,
+    optimization: [u8; 32],
+    has_installation: bool,
+    installation_bytes: @[u8],
+    has_debug: bool,
+    debug_bytes: @[u8]
+) -> TerminalArtifactManifest
+    terminates?
+{
+    let inst_domain: [u8; 34] = "psi-terminal-installation-section\0";
+    let dbg_domain: [u8; 27] = "psi-terminal-debug-section\0";
+    let inst_fp: [u8; 32] = match has_installation {
+        true -> artifact_hash_section(enc, @inst_domain[..], installation_bytes),
+        _ -> bytes32_zero()
+    };
+    let dbg_fp: [u8; 32] = match has_debug {
+        true -> artifact_hash_section(enc, @dbg_domain[..], debug_bytes),
+        _ -> bytes32_zero()
+    };
+    let id: [u8; 32] = artifact_identity_digest(enc, semantic, optimization, has_installation, inst_fp, has_debug, dbg_fp);
+    TerminalArtifactManifest {
+        semantic: semantic,
+        optimization: optimization,
+        has_installation: has_installation,
+        installation: inst_fp,
+        has_debug: has_debug,
+        debug: dbg_fp,
+        has_publication: false,
+        publication: bytes32_zero(),
+        identity: id
+    }
+}
+
+public machine artifact_manifest_with_publication(
+    enc: @mutable |de|::DomainDigestEncoder,
+    manifest: TerminalArtifactManifest,
+    publication_bytes: @[u8]
+) -> TerminalArtifactManifest
+    terminates?
+{
+    let pub_domain: [u8; 24] = "psi-publication-section\0";
+    let pub_fp: [u8; 32] = artifact_hash_section(enc, @pub_domain[..], publication_bytes);
+    let base: [u8; 32] = match manifest.has_publication {
+        true ->
+            artifact_identity_digest(
+                enc,
+                manifest.semantic,
+                manifest.optimization,
+                manifest.has_installation,
+                manifest.installation,
+                manifest.has_debug,
+                manifest.debug
+            ),
+        _ -> manifest.identity
+    };
+    mutable subject: [u8; 64];
+    zero_64(@mutable subject[..], 0u64);
+    copy_bytes32_into(@mutable subject[0u64..32u64], base);
+    copy_bytes32_into(@mutable subject[32u64..64u64], pub_fp);
+    let published_domain: [u8; 23] = "psi-published-artifact\0";
+    let final_id: [u8; 32] = |de|::dde_content(enc, @published_domain[..], @subject[..]);
+    TerminalArtifactManifest {
+        semantic: manifest.semantic,
+        optimization: manifest.optimization,
+        has_installation: manifest.has_installation,
+        installation: manifest.installation,
+        has_debug: manifest.has_debug,
+        debug: manifest.debug,
+        has_publication: true,
+        publication: pub_fp,
+        identity: final_id
+    }
+
+    machine zero_64(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u8;
+                zero_64(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// ---- Optimization Execution Record (`sections/optimization_execution.rs`) ----
+
+public const OPT_EXEC_FORMAT_MARKER: u16 = 2u16;
+public const OPT_EXEC_HEADER_LEN: u64 = 18u64;
+public const OPT_EXEC_IDENTITY_PAIR_LEN: u64 = 68u64;
+public const OPT_EXEC_MAX_ENCODED_LEN: u64 = 111u64;
+
+public const OPT_EXEC_OK: u8 = 0u8;
+public const OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED: u8 = 1u8;
+public const OPT_EXEC_ERR_OUTPUT_MISMATCH: u8 = 2u8;
+public const OPT_EXEC_ERR_INVALID_MAGIC: u8 = 3u8;
+public const OPT_EXEC_ERR_UNSUPPORTED_FORMAT: u8 = 4u8;
+public const OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY: u8 = 5u8;
+public const OPT_EXEC_ERR_UNEXPECTED_END: u8 = 6u8;
+public const OPT_EXEC_ERR_TRAILING_BYTES: u8 = 7u8;
+public const OPT_EXEC_ERR_SELECTION_DECODE: u8 = 8u8;
+
+public data PsiOptimizationExecutionRecord [copy] {
+    selections: |optsel|::PsiOptimizationSelections;
+    input_semantic: TerminalPsiIdentity;
+    output_semantic: TerminalPsiIdentity;
+    identity: [u8; 32];
+}
+
+public data OptExecRecordResult [copy] {
+    status: u8;
+    detail_u16: u16;
+    detail_u8: u8;
+    trailing: u64;
+    record: PsiOptimizationExecutionRecord;
+}
+
+public data OptExecEncodeResult [copy] {
+    len: u64;
+    bytes: [u8; 111];
+}
+
+public machine opt_exec_record_empty(
+) -> PsiOptimizationExecutionRecord {
+    let empty_id: TerminalPsiIdentity = TerminalPsiIdentity { vocabulary_marker: 0u16, program_fingerprint: bytes32_zero() };
+    PsiOptimizationExecutionRecord {
+        selections: |optsel|::psi_opt_sel_empty(),
+        input_semantic: empty_id,
+        output_semantic: empty_id,
+        identity: bytes32_zero()
+    }
+}
+
+public machine opt_exec_record_new(
+    enc: @mutable |de|::DomainDigestEncoder,
+    selections: |optsel|::PsiOptimizationSelections,
+    input_semantic: TerminalPsiIdentity,
+    output_semantic: TerminalPsiIdentity
+) -> OptExecRecordResult
+    terminates?
+{
+    match |optsel|::psi_opt_sel_is_empty(selections) && !terminal_psi_identity_eq(input_semantic, output_semantic) {
+        true ->
+            OptExecRecordResult {
+                status: OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED,
+                detail_u16: 0u16,
+                detail_u8: 0u8,
+                trailing: 0u64,
+                record: opt_exec_record_empty()
+            },
+        _ -> {
+            let sel_id: [u8; 32] = |optsel|::psi_opt_sel_identity(enc, selections);
+            let domain: [u8; 42] = "psi.preterminal-optimization-execution.v1\0";
+            |de|::dde_init(enc, @domain[..]);
+            |de|::dde_raw(enc, @sel_id[..]);
+            |de|::dde_u16(enc, input_semantic.vocabulary_marker);
+            |de|::dde_raw(enc, @input_semantic.program_fingerprint[..]);
+            |de|::dde_u16(enc, output_semantic.vocabulary_marker);
+            |de|::dde_raw(enc, @output_semantic.program_fingerprint[..]);
+            let id: [u8; 32] = |de|::dde_finish(enc);
+            OptExecRecordResult {
+                status: OPT_EXEC_OK,
+                detail_u16: 0u16,
+                detail_u8: 0u8,
+                trailing: 0u64,
+                record: PsiOptimizationExecutionRecord {
+                    selections: selections,
+                    input_semantic: input_semantic,
+                    output_semantic: output_semantic,
+                    identity: id
+                }
+            }
+        }
+    }
+}
+
+public machine opt_exec_record_validate_output(
+    record: PsiOptimizationExecutionRecord,
+    semantic: TerminalPsiIdentity
+) -> u8
+    terminates?
+{
+    match terminal_psi_identity_eq(record.output_semantic, semantic) {
+        true -> OPT_EXEC_OK,
+        _ -> OPT_EXEC_ERR_OUTPUT_MISMATCH
+    }
+}
+
+public machine opt_exec_record_encode(
+    record: PsiOptimizationExecutionRecord
+) -> OptExecEncodeResult
+    terminates?
+{
+    mutable out_bytes: [u8; 111];
+    zero_111(@mutable out_bytes[..], 0u64);
+    let sel_wire: |optsel|::PsiOptEncodeResult = |optsel|::psi_opt_sel_encode(record.selections);
+    let sel_len: u64 = match sel_wire.len <= |optsel|::PSI_OPT_MAX_ENCODED_LEN {
+        true -> sel_wire.len,
+        _ -> |optsel|::PSI_OPT_MAX_ENCODED_LEN
+    };
+    // Magic "PSIOEXE\0"
+    out_bytes[0] = 80u8;
+    out_bytes[1] = 83u8;
+    out_bytes[2] = 73u8;
+    out_bytes[3] = 79u8;
+    out_bytes[4] = 69u8;
+    out_bytes[5] = 88u8;
+    out_bytes[6] = 69u8;
+    out_bytes[7] = 0u8;
+    let marker: [u8; 2] = |cb|::u16_to_le_bytes(OPT_EXEC_FORMAT_MARKER);
+    out_bytes[8] = marker[0];
+    out_bytes[9] = marker[1];
+    let len_le: [u8; 8] = |cb|::u64_to_le_bytes(sel_len);
+    out_bytes[10] = len_le[0];
+    out_bytes[11] = len_le[1];
+    out_bytes[12] = len_le[2];
+    out_bytes[13] = len_le[3];
+    out_bytes[14] = len_le[4];
+    out_bytes[15] = len_le[5];
+    out_bytes[16] = len_le[6];
+    out_bytes[17] = len_le[7];
+    copy_sel(@mutable out_bytes[..], sel_wire.bytes, 0u64, sel_len);
+    let in_off: u64 = OPT_EXEC_HEADER_LEN + sel_len;
+    let in_vocab: [u8; 2] = |cb|::u16_to_le_bytes(record.input_semantic.vocabulary_marker);
+    out_bytes[in_off] = in_vocab[0];
+    out_bytes[in_off + 1u64] = in_vocab[1];
+    let in_fp_start: u64 = in_off + 2u64;
+    let in_fp_end: u64 = in_off + 34u64;
+    copy_bytes32_into(@mutable out_bytes[in_fp_start..in_fp_end], record.input_semantic.program_fingerprint);
+    let out_off: u64 = in_fp_end;
+    let out_vocab: [u8; 2] = |cb|::u16_to_le_bytes(record.output_semantic.vocabulary_marker);
+    out_bytes[out_off] = out_vocab[0];
+    out_bytes[out_off + 1u64] = out_vocab[1];
+    let out_fp_start: u64 = out_off + 2u64;
+    let out_fp_end: u64 = out_off + 34u64;
+    copy_bytes32_into(@mutable out_bytes[out_fp_start..out_fp_end], record.output_semantic.program_fingerprint);
+    OptExecEncodeResult { len: out_fp_end, bytes: out_bytes }
+
+    machine zero_111(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u8;
+                zero_111(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_sel(
+        dst: @mutable [u8],
+        src: [u8; 25],
+        i: u64,
+        n: u64
+    )
+        requires dst.length == 111u64 && n <= 25u64 && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                dst[OPT_EXEC_HEADER_LEN + i] = src[i];
+                copy_sel(dst, src, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine opt_exec_record_decode(
+    enc: @mutable |de|::DomainDigestEncoder,
+    bytes: @[u8]
+) -> OptExecRecordResult
+    terminates?
+{
+    match bytes.length < OPT_EXEC_HEADER_LEN {
+        true -> OptExecRecordResult {
+                status: OPT_EXEC_ERR_UNEXPECTED_END,
+                detail_u16: 0u16,
+                detail_u8: 0u8,
+                trailing: 0u64,
+                record: opt_exec_record_empty()
+            },
+        _ -> {
+            let magic_ok: bool = bytes[0] == 80u8 && bytes[1] == 83u8 && bytes[2] == 73u8 && bytes[3] == 79u8 && bytes[4] == 69u8 && bytes[5] == 88u8
+                && bytes[6] == 69u8 && bytes[7] == 0u8;
+            match !magic_ok {
+                true ->
+                    OptExecRecordResult {
+                        status: OPT_EXEC_ERR_INVALID_MAGIC,
+                        detail_u16: 0u16,
+                        detail_u8: 0u8,
+                        trailing: 0u64,
+                        record: opt_exec_record_empty()
+                    },
+                _ -> {
+                    let marker: u16 = |cb|::u16_from_le_bytes(bytes[8], bytes[9]);
+                    match marker != OPT_EXEC_FORMAT_MARKER {
+                        true ->
+                            OptExecRecordResult {
+                                status: OPT_EXEC_ERR_UNSUPPORTED_FORMAT,
+                                detail_u16: marker,
+                                detail_u8: 0u8,
+                                trailing: 0u64,
+                                record: opt_exec_record_empty()
+                            },
+                        _ -> {
+                            let sel_len: u64 = |cb|::u64_from_le_bytes(bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15], bytes[16], bytes[17]);
+                            let rem_after_hdr: u64 = bytes.length - OPT_EXEC_HEADER_LEN;
+                            match sel_len > rem_after_hdr {
+                                true ->
+                                    OptExecRecordResult {
+                                        status: OPT_EXEC_ERR_UNEXPECTED_END,
+                                        detail_u16: 0u16,
+                                        detail_u8: 0u8,
+                                        trailing: 0u64,
+                                        record: opt_exec_record_empty()
+                                    },
+                                _ -> {
+                                    let sel_end: u64 = OPT_EXEC_HEADER_LEN + sel_len;
+                                    let sel_dec: |optsel|::PsiOptDecodeResult = |optsel|::psi_opt_sel_decode(@bytes[OPT_EXEC_HEADER_LEN..sel_end]);
+                                    match sel_dec.status != |optsel|::PSI_OPT_DEC_OK {
+                                        true ->
+                                            OptExecRecordResult {
+                                                status: OPT_EXEC_ERR_SELECTION_DECODE,
+                                                detail_u16: 0u16,
+                                                detail_u8: sel_dec.status,
+                                                trailing: 0u64,
+                                                record: opt_exec_record_empty()
+                                            },
+                                        _ -> decode_identities(enc, @bytes[sel_end..bytes.length], sel_dec.selections)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_identities(
+        enc: @mutable |de|::DomainDigestEncoder,
+        tail: @[u8],
+        selections: |optsel|::PsiOptimizationSelections
+    ) -> OptExecRecordResult
+        terminates?
+    {
+        match tail.length < OPT_EXEC_IDENTITY_PAIR_LEN {
+            true ->
+                OptExecRecordResult {
+                    status: OPT_EXEC_ERR_UNEXPECTED_END,
+                    detail_u16: 0u16,
+                    detail_u8: 0u8,
+                    trailing: 0u64,
+                    record: opt_exec_record_empty()
+                },
+            _ -> {
+                let in_vocab: u16 = |cb|::u16_from_le_bytes(tail[0], tail[1]);
+                match in_vocab == 0u16 {
+                    true ->
+                        OptExecRecordResult {
+                            status: OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY,
+                            detail_u16: 0u16,
+                            detail_u8: 0u8,
+                            trailing: 0u64,
+                            record: opt_exec_record_empty()
+                        },
+                    _ -> {
+                        let in_fp: [u8; 32] = read_bytes32_from(@tail[2u64..34u64]);
+                        let out_vocab: u16 = |cb|::u16_from_le_bytes(tail[34], tail[35]);
+                        match out_vocab == 0u16 {
+                            true ->
+                                OptExecRecordResult {
+                                    status: OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY,
+                                    detail_u16: 0u16,
+                                    detail_u8: 0u8,
+                                    trailing: 0u64,
+                                    record: opt_exec_record_empty()
+                                },
+                            _ -> {
+                                let out_fp: [u8; 32] = read_bytes32_from(@tail[36u64..68u64]);
+                                let trailing: u64 = tail.length - OPT_EXEC_IDENTITY_PAIR_LEN;
+                                match trailing != 0u64 {
+                                    true ->
+                                        OptExecRecordResult {
+                                            status: OPT_EXEC_ERR_TRAILING_BYTES,
+                                            detail_u16: 0u16,
+                                            detail_u8: 0u8,
+                                            trailing: trailing,
+                                            record: opt_exec_record_empty()
+                                        },
+                                    _ -> {
+                                        let in_id: TerminalPsiIdentity = TerminalPsiIdentity { vocabulary_marker: in_vocab, program_fingerprint: in_fp };
+                                        let out_id: TerminalPsiIdentity = TerminalPsiIdentity { vocabulary_marker: out_vocab, program_fingerprint: out_fp };
+                                        opt_exec_record_new(enc, selections, in_id, out_id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Debug Map Validation & Binary File Lookup (`sections/debug_map.rs`) ----
+
+public const DEBUG_MAP_FORMAT_MARKER: u16 = 1u16;
+public const DEBUG_ORIGIN_USER: u8 = 1u8;
+public const DEBUG_ORIGIN_TOOLCHAIN: u8 = 2u8;
+
+public const DEBUG_SUBJECT_MACHINE: u8 = 1u8;
+public const DEBUG_SUBJECT_BLOCK: u8 = 2u8;
+public const DEBUG_SUBJECT_OPERATION: u8 = 3u8;
+public const DEBUG_SUBJECT_EDGE: u8 = 4u8;
+public const DEBUG_SUBJECT_VALUE: u8 = 5u8;
+public const DEBUG_SUBJECT_CONTRACT: u8 = 6u8;
+public const DEBUG_SUBJECT_OBLIGATION: u8 = 7u8;
+public const DEBUG_SUBJECT_PLACE: u8 = 8u8;
+public const DEBUG_SUBJECT_CLAIM: u8 = 9u8;
+
+public const DEBUG_SPAN_OK: u8 = 0u8;
+public const DEBUG_SPAN_ERR_UNKNOWN_FILE: u8 = 1u8;
+public const DEBUG_SPAN_ERR_INVALID_RANGE: u8 = 2u8;
+
+public data DebugSourceFileEntry [copy] {
+    id: u32;
+    origin: u8;
+    byte_len: u64;
+}
+
+public data DebugSourceSpan [copy] {
+    file: u32;
+    start: u64;
+    end: u64;
+}
+
+public data DebugFileLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine debug_origin_tag_valid(
+    tag: u8
+) -> bool {
+    tag == DEBUG_ORIGIN_USER || tag == DEBUG_ORIGIN_TOOLCHAIN
+}
+
+public machine debug_subject_tag_valid(
+    tag: u8
+) -> bool {
+    tag >= DEBUG_SUBJECT_MACHINE && tag <= DEBUG_SUBJECT_CLAIM
+}
+
+public machine debug_source_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    source: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 26] = "psi-terminal-debug-source\0";
+    |de|::dde_content(enc, @domain[..], source)
+}
+
+public machine debug_files_strictly_increasing(
+    files: @[DebugSourceFileEntry]
+) -> bool
+    terminates?
+{
+    match files.length == 0u64 {
+        true -> true,
+        _ -> check_from(files, 0u64, 0u32)
+    }
+
+    machine check_from(
+        files: @[DebugSourceFileEntry],
+        i: u64,
+        prev_id: u32
+    ) -> bool
+        requires i <= files.length
+        terminates?
+    {
+        transition i < files.length {
+            true -> {
+                let id: u32 = files[i].id;
+                match id == 0u32 || (i > 0u64 && id <= prev_id) {
+                    true -> false,
+                    _ -> check_from(files, i + 1u64, id)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Binary search over strictly-increasing `DebugSourceFileEntry` records by `id`.
+public machine debug_find_file_binary(
+    files: @[DebugSourceFileEntry],
+    target_id: u32
+) -> DebugFileLookupResult
+    terminates?
+{
+    bsearch(files, target_id, 0u64, files.length)
+
+    machine bsearch(
+        files: @[DebugSourceFileEntry],
+        target_id: u32,
+        lo: u64,
+        hi: u64
+    ) -> DebugFileLookupResult
+        requires lo <= hi && hi <= files.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_id: u32 = files[mid].id;
+                match mid_id == target_id {
+                    true -> DebugFileLookupResult { found: true, index: mid },
+                    _ ->
+                        match mid_id < target_id {
+                            true -> bsearch(files, target_id, mid + 1u64, hi),
+                            _ -> bsearch(files, target_id, lo, mid)
+                        }
+                }
+            },
+            _ -> DebugFileLookupResult { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine debug_validate_span(
+    files: @[DebugSourceFileEntry],
+    span: DebugSourceSpan
+) -> u8
+    terminates?
+{
+    let lookup: DebugFileLookupResult = debug_find_file_binary(files, span.file);
+    match !lookup.found || lookup.index >= files.length {
+        true -> DEBUG_SPAN_ERR_UNKNOWN_FILE,
+        _ -> {
+            let file_len: u64 = files[lookup.index].byte_len;
+            match span.start > span.end || span.end > file_len {
+                true -> DEBUG_SPAN_ERR_INVALID_RANGE,
+                _ -> DEBUG_SPAN_OK
+            }
+        }
+    }
+}
+
+// ---- Package Event Wire Tags (`codecs/package_wire.rs`) ----
+
+public const PKG_EVENT_CONSTRUCT: u8 = 1u8;
+public const PKG_EVENT_PROJECT: u8 = 2u8;
+public const PKG_EVENT_INVOKE: u8 = 3u8;
+public const PKG_EVENT_STORE: u8 = 4u8;
+
+public machine package_event_tag_valid(
+    tag: u8
+) -> bool {
+    tag >= PKG_EVENT_CONSTRUCT && tag <= PKG_EVENT_STORE
+}
+
+// Fixed payload width in bytes after the 1-byte event tag (0 for variable-length Construct).
+public machine package_event_fixed_payload_bytes(
+    tag: u8
+) -> u64 {
+    match tag {
+        2u8 -> 12u64,
+        3u8 -> 4u64,
+        4u8 -> 12u64,
+        _ -> 0u64
+    }
+}

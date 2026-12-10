@@ -1,0 +1,223 @@
+use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/digest_encoder.omg as de;
+use {psi_optimization_selections}/optimization_selections.omg as optsel;
+use loading_and_sections.omg as wire;
+
+public trait PsiArtifactWireTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_fp(
+    seed: u8
+) -> [u8; 32]
+    requires seed <= 200u8
+    terminates?
+{
+    mutable out: [u8; 32] = |wire|::bytes32_zero();
+    fill(@mutable out, seed, 0u64);
+    out
+
+    machine fill(
+        out: @mutable [u8; 32],
+        seed: u8,
+        i: u64
+    )
+        requires seed <= 200u8 && i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                out[i] = seed + (i as u8);
+                fill(out, seed, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_load_account_and_preparation_units()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    let dflt: |wire|::PsiLoadLimits = |wire|::psi_load_limits_default();
+    require_true(!dflt.has_max_input_bytes && dflt.work_units == |wire|::DEFAULT_LOAD_WORK_UNITS);
+
+    let capped: |wire|::PsiLoadLimits = |wire|::PsiLoadLimits {
+        has_max_input_bytes: true,
+        max_input_bytes: 1024u64,
+        work_units: 500u64
+    };
+    let too_big: |wire|::LoadAccountOpenResult = |wire|::load_account_open(capped, 1025u64);
+    require_true(too_big.status == |wire|::LOAD_ERR_INPUT_TOO_LARGE && too_big.limit == 1024u64 && too_big.actual == 1025u64);
+
+    let opened: |wire|::LoadAccountOpenResult = |wire|::load_account_open(capped, 1024u64);
+    require_true(opened.status == |wire|::LOAD_OK && opened.account.limit == 500u64 && opened.account.used == 0u64);
+
+    let c1: |wire|::LoadChargeResult = |wire|::load_account_charge(opened.account, 300u64);
+    require_true(c1.status == |wire|::LOAD_OK && c1.account.used == 300u64);
+
+    // Overflowing or over-limit charge refuses without mutating used.
+    let c2: |wire|::LoadChargeResult = |wire|::load_account_charge(c1.account, 201u64);
+    require_true(c2.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && c2.account.used == 300u64);
+
+    let c3: |wire|::LoadChargeResult = |wire|::load_account_charge(c1.account, |wire|::U64_MAX);
+    require_true(c3.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && c3.account.used == 300u64);
+
+    let c4: |wire|::LoadChargeResult = |wire|::load_account_charge(c1.account, 200u64);
+    require_true(c4.status == |wire|::LOAD_OK && c4.account.used == 500u64);
+
+    require_true(|wire|::load_preparation_units(10u64) == 40960u64);
+    require_true(|wire|::load_preparation_units(|wire|::U64_MAX) == |wire|::U64_MAX);
+}
+
+public machine test_optimization_execution_record_roundtrip_and_errors()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(10u8) };
+    let sem_b: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(20u8) };
+
+    // Empty selections must preserve semantic identity.
+    let bad_empty: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, |optsel|::psi_opt_sel_empty(), sem_a, sem_b);
+    require_true(bad_empty.status == |wire|::OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED);
+
+    // Non-empty selections permit input != output and round-trip identically.
+    let tags: [u8; 2] = [|optsel|::PSI_OPT_SCCP, |optsel|::PSI_OPT_LICM];
+    let built_sel: |optsel|::PsiOptBuildResult = |optsel|::psi_opt_sel_new(@tags[..]);
+    require_true(built_sel.ok);
+
+    let rec_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, built_sel.selections, sem_a, sem_b);
+    require_true(rec_res.status == |wire|::OPT_EXEC_OK);
+    require_true(|wire|::opt_exec_record_validate_output(rec_res.record, sem_b) == |wire|::OPT_EXEC_OK);
+    require_true(|wire|::opt_exec_record_validate_output(rec_res.record, sem_a) == |wire|::OPT_EXEC_ERR_OUTPUT_MISMATCH);
+
+    let encoded: |wire|::OptExecEncodeResult = |wire|::opt_exec_record_encode(rec_res.record);
+    // 18 header + (16 + 2) selections + 68 identities = 104 bytes.
+    require_true(encoded.len == 104u64);
+
+    let decoded: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @encoded.bytes[0u64..104u64]);
+    require_true(decoded.status == |wire|::OPT_EXEC_OK);
+    require_true(|wire|::bytes32_eq(decoded.record.identity, rec_res.record.identity));
+    require_true(|wire|::terminal_psi_identity_eq(decoded.record.input_semantic, sem_a));
+    require_true(|wire|::terminal_psi_identity_eq(decoded.record.output_semantic, sem_b));
+
+    // Trailing byte must be refused.
+    let trailing_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @encoded.bytes[0u64..105u64]);
+    require_true(trailing_res.status == |wire|::OPT_EXEC_ERR_TRAILING_BYTES && trailing_res.trailing == 1u64);
+
+    // Truncation must be refused.
+    let trunc_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @encoded.bytes[0u64..103u64]);
+    require_true(trunc_res.status == |wire|::OPT_EXEC_ERR_UNEXPECTED_END);
+
+    // Corrupt magic and zero vocabulary marker must be refused.
+    mutable bad_magic: [u8; 111] = encoded.bytes;
+    bad_magic[0] = 0u8;
+    let bad_magic_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @bad_magic[0u64..104u64]);
+    require_true(bad_magic_res.status == |wire|::OPT_EXEC_ERR_INVALID_MAGIC);
+
+    mutable zero_vocab: [u8; 111] = encoded.bytes;
+    zero_vocab[36] = 0u8;
+    zero_vocab[37] = 0u8;
+    let zero_vocab_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @zero_vocab[0u64..104u64]);
+    require_true(zero_vocab_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY);
+}
+
+public machine test_artifact_manifest_and_publication_sensitivity()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: make_fp(30u8) };
+    let opt_id: [u8; 32] = make_fp(40u8);
+    let empty_slice: [u8; 0] = [];
+    let inst_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let dbg_bytes: [u8; 3] = [9u8, 8u8, 7u8];
+    let pub_a: [u8; 2] = [11u8, 22u8];
+    let pub_b: [u8; 2] = [11u8, 23u8];
+
+    let m_base: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(@mutable enc, sem, opt_id, false, @empty_slice[..], false, @empty_slice[..]);
+    let m_with_inst: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(@mutable enc, sem, opt_id, true, @inst_bytes[..], true, @dbg_bytes[..]);
+    require_true(!|wire|::bytes32_eq(m_base.identity, m_with_inst.identity));
+
+    // Replacing publication re-derives from base manifest identity rather than chaining.
+    let m_pub_a: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_with_inst, @pub_a[..]);
+    let m_pub_b_direct: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_with_inst, @pub_b[..]);
+    let m_pub_b_replaced: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_pub_a, @pub_b[..]);
+    require_true(!|wire|::bytes32_eq(m_pub_a.identity, m_pub_b_direct.identity));
+    require_true(|wire|::bytes32_eq(m_pub_b_direct.identity, m_pub_b_replaced.identity));
+}
+
+public machine test_debug_map_validation_and_package_event_tags()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    let src_a: [u8; 5] = "alpha";
+    let src_b: [u8; 5] = "alphb";
+    let d_a: [u8; 32] = |wire|::debug_source_digest(@mutable enc, @src_a[..]);
+    let d_b: [u8; 32] = |wire|::debug_source_digest(@mutable enc, @src_b[..]);
+    require_true(!|wire|::bytes32_eq(d_a, d_b));
+
+    let files: [|wire|::DebugSourceFileEntry; 3] = [
+        |wire|::DebugSourceFileEntry {
+            id: 2u32,
+            origin: |wire|::DEBUG_ORIGIN_USER,
+            byte_len: 100u64
+        },
+        |wire|::DebugSourceFileEntry {
+            id: 5u32,
+            origin: |wire|::DEBUG_ORIGIN_TOOLCHAIN,
+            byte_len: 50u64
+        },
+        |wire|::DebugSourceFileEntry {
+            id: 9u32,
+            origin: |wire|::DEBUG_ORIGIN_USER,
+            byte_len: 200u64
+        }
+    ];
+    require_true(|wire|::debug_files_strictly_increasing(@files[..]));
+
+    let unsorted: [|wire|::DebugSourceFileEntry; 2] = [
+        |wire|::DebugSourceFileEntry { id: 5u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 },
+        |wire|::DebugSourceFileEntry { id: 5u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 }
+    ];
+    require_true(!|wire|::debug_files_strictly_increasing(@unsorted[..]));
+
+    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 5u32, start: 10u64, end: 50u64 }) == |wire|::DEBUG_SPAN_OK);
+    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 5u32, start: 10u64, end: 51u64 }) == |wire|::DEBUG_SPAN_ERR_INVALID_RANGE);
+    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 5u32, start: 12u64, end: 11u64 }) == |wire|::DEBUG_SPAN_ERR_INVALID_RANGE);
+    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 4u32, start: 0u64, end: 1u64 }) == |wire|::DEBUG_SPAN_ERR_UNKNOWN_FILE);
+
+    require_true(|wire|::debug_origin_tag_valid(1u8) && |wire|::debug_origin_tag_valid(2u8) && !|wire|::debug_origin_tag_valid(3u8));
+    require_true(|wire|::debug_subject_tag_valid(1u8) && |wire|::debug_subject_tag_valid(9u8) && !|wire|::debug_subject_tag_valid(10u8));
+
+    require_true(|wire|::package_event_tag_valid(|wire|::PKG_EVENT_CONSTRUCT));
+    require_true(|wire|::package_event_tag_valid(|wire|::PKG_EVENT_STORE));
+    require_true(!|wire|::package_event_tag_valid(5u8));
+    require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_PROJECT) == 12u64);
+    require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_INVOKE) == 4u64);
+    require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_STORE) == 12u64);
+}

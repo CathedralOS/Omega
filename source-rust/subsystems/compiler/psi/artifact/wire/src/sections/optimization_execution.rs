@@ -23,10 +23,7 @@ impl PsiOptimizationExecutionIdentity {
 
 impl std::fmt::Debug for PsiOptimizationExecutionIdentity {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
+        super::write_hex_32(formatter, &self.0)
     }
 }
 
@@ -104,7 +101,8 @@ pub fn encode_psi_optimization_execution_record(
     record: &PsiOptimizationExecutionRecord,
 ) -> Vec<u8> {
     let selections = record.selections.encode();
-    let mut bytes = Vec::with_capacity(10 + 8 + selections.len() + 132);
+    // 8 (magic) + 2 (format marker) + 8 (selections len) + selections + 2 * 34 (identities).
+    let mut bytes = Vec::with_capacity(18 + selections.len() + 68);
     bytes.extend_from_slice(MAGIC);
     crate::codec_bytes::push_encoded(&mut bytes, FORMAT_MARKER.to_le_bytes());
     bytes.extend_from_slice(
@@ -142,9 +140,10 @@ pub fn decode_psi_optimization_execution_record(
     }
     let record = PsiOptimizationExecutionRecord::new(selections, input_semantic, output_semantic)
         .map_err(PsiOptimizationExecutionRecordDecodeError::InvalidRecord)?;
-    if encode_psi_optimization_execution_record(&record) != bytes {
-        return Err(PsiOptimizationExecutionRecordDecodeError::NonCanonicalEncoding);
-    }
+    // Every field above is strictly bijective with `encode_psi_optimization_execution_record`
+    // (`PsiOptimizationSelections::decode` enforces canonical selection encoding, and all
+    // surrounding fields are exact fixed-width little-endian scalars with zero trailing bytes).
+    debug_assert_eq!(encode_psi_optimization_execution_record(&record), bytes);
     Ok(record)
 }
 

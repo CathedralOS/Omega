@@ -35,10 +35,7 @@ impl DebugSourceDigest {
 
 impl std::fmt::Debug for DebugSourceDigest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
+        super::write_hex_32(formatter, &self.0)
     }
 }
 
