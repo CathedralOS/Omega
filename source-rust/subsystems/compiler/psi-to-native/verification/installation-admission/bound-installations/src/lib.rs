@@ -114,6 +114,7 @@ impl BoundInterruptInstallation {
     pub fn acknowledgement_entries(&self) -> &[BoundAcknowledgementInterruptEntry] {
         &self.acknowledgement_entries
     }
+    #[inline]
     pub fn is_acknowledgement_application(&self, application: u32) -> bool {
         self.acknowledgement_application == application
             || self
@@ -127,6 +128,7 @@ impl BoundInterruptInstallation {
 }
 
 /// Returns whether x86-64 architectural delivery pushes an error code for `vector`.
+#[inline]
 pub const fn x86_vector_has_error_code(vector: u32) -> bool {
     matches!(vector, 8 | 10 | 11 | 12 | 13 | 14 | 17 | 21 | 29 | 30)
 }
@@ -299,7 +301,9 @@ impl BoundInstallations {
             .iter()
             .filter(|entry| (entry.machine, entry.operation) == operation)
             .collect();
-        entries.sort_by_key(|entry| entry.application);
+        if entries.len() > 1 && !entries.is_sorted_by_key(|entry| entry.application) {
+            entries.sort_by_key(|entry| entry.application);
+        }
         entries.into_iter()
     }
 

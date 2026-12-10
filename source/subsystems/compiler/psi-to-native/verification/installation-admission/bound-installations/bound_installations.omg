@@ -1,0 +1,377 @@
+// Retained interrupt tables, handler entries, helper operations, and stack requirements.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/bound-installations/src/lib.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+// StaticInterruptOperation codes matching `language_core::static_interrupts::StaticInterruptOperation::code`.
+public const INTERRUPT_OP_INSTALL: u8 = 0u8;
+public const INTERRUPT_OP_CONTEXT: u8 = 1u8;
+public const INTERRUPT_OP_BEGIN_COMPLETION: u8 = 2u8;
+public const INTERRUPT_OP_FINISH_COMPLETION: u8 = 3u8;
+public const INTERRUPT_OP_ARRIVAL_FRAME: u8 = 4u8;
+
+// Outcomes for `require_helper`.
+public const REQUIRE_OK: u8 = 0u8;
+public const REQUIRE_ERR_INSTALL_NOT_HELPER: u8 = 1u8;
+public const REQUIRE_ERR_NO_ASSOCIATION: u8 = 2u8;
+public const REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT: u8 = 3u8;
+public const REQUIRE_ERR_REFUSED_BY_ADMISSION: u8 = 4u8;
+
+public data BoundInterruptInstallation [copy] {
+    machine_id: u64;
+    service_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+    table_type: u64;
+    context_type: u64;
+    validator: u64;
+    work: u64;
+    acknowledgement_application: u32;
+    completion: u64;
+}
+
+public data BoundAcknowledgementInterruptEntry [copy] {
+    application: u32;
+    gate_byte_offset: u32;
+    machine_id: u64;
+    has_error_code: bool;
+}
+
+public data BoundFatalInterruptEntry [copy] {
+    application: u32;
+    gate_byte_offset: u32;
+    machine_id: u64;
+}
+
+public data BoundInterruptContextAnchor [copy] {
+    application: u32;
+    function_hash: u64;
+    destination_place: u64;
+    gate_byte_offset: u32;
+    table_bytes: u32;
+}
+
+public data BoundInterruptEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    placement_index: u64;
+    application: u32;
+    callback_function_hash: u64;
+    has_table_placements: bool;
+}
+
+public data BoundInterruptHelper [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    kind: u8;
+    refusal_code: u8;
+}
+
+public data BoundInstalledEntry [copy] {
+    psi_fingerprint: [u8; 32];
+    target_arch: u8;
+    machine_id: u64;
+}
+
+public data StackRequirementKey [copy] {
+    installation_machine: u64;
+    operation_id: u64;
+    placement_index: u64;
+    required_bytes: u64;
+}
+
+// Mirrors `x86_vector_has_error_code`: whether x86-64 hardware delivery pushes an error code.
+public machine x86_vector_has_error_code(
+    vector: u32
+) -> bool {
+    match vector {
+        8u32 -> true,
+        10u32 -> true,
+        11u32 -> true,
+        12u32 -> true,
+        13u32 -> true,
+        14u32 -> true,
+        17u32 -> true,
+        21u32 -> true,
+        29u32 -> true,
+        30u32 -> true,
+        _ -> false
+    }
+}
+
+// Mirrors `BoundInterruptInstallation::is_acknowledgement_application`.
+public machine is_acknowledgement_application(
+    inst: BoundInterruptInstallation,
+    ack_entries: @[BoundAcknowledgementInterruptEntry],
+    application: u32
+) -> bool
+    terminates?
+{
+    match inst.acknowledgement_application == application {
+        true -> true,
+        _ -> scan(ack_entries, application, 0u64)
+    }
+
+    machine scan(
+        entries: @[BoundAcknowledgementInterruptEntry],
+        app: u32,
+        i: u64
+    ) -> bool
+        requires i <= entries.length
+        terminates?
+    {
+        transition i < entries.length {
+            true ->
+                match entries[i].application == app {
+                    true -> true,
+                    _ -> scan(entries, app, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `BoundInstallations::installation`: returns unique index for `(machine_id, operation_id)`.
+public machine find_unique_installation(
+    installations: @[BoundInterruptInstallation],
+    machine_id: u64,
+    operation_id: u64
+) -> |cb|::OptU64
+    terminates?
+{
+    scan(installations, machine_id, operation_id, 0u64, 0u64, 0u64)
+
+    machine scan(
+        rows: @[BoundInterruptInstallation],
+        m: u64,
+        op: u64,
+        i: u64,
+        matches: u64,
+        found_idx: u64
+    ) -> |cb|::OptU64
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].machine_id == m && rows[i].operation_id == op {
+                    true ->
+                        match matches > 0u64 {
+                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            _ -> scan(rows, m, op, i + 1u64, 1u64, i)
+                        },
+                    _ -> scan(rows, m, op, i + 1u64, matches, found_idx)
+                },
+            _ ->
+                match matches == 1u64 {
+                    true -> |cb|::OptU64 { some: true, value: found_idx },
+                    _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                }
+        }
+    }
+}
+
+// Mirrors `BoundInstallations::installation_entries`: collects matching entries sorted by `application`
+// (preserving original order for equal application indices, skipping sort when already sorted).
+public machine collect_installation_entries_sorted(
+    entries: @[BoundInterruptEntry],
+    machine_id: u64,
+    operation_id: u64,
+    out: @mutable [BoundInterruptEntry]
+) -> u64
+    terminates?
+{
+    let count: u64 = gather(entries, machine_id, operation_id, out, 0u64, 0u64);
+    match count <= 1u64 || count > out.length {
+        true -> count,
+        _ -> {
+            match is_sorted_by_app(@out[0u64..count], 0u64) {
+                true -> {
+                },
+                _ -> insertion_sort_by_app(@mutable out[0u64..count], 1u64)
+            };
+            count
+        }
+    }
+
+    machine gather(
+        src: @[BoundInterruptEntry],
+        m: u64,
+        op: u64,
+        dst: @mutable [BoundInterruptEntry],
+        i: u64,
+        w: u64
+    ) -> u64
+        requires i <= src.length
+        requires w <= dst.length
+        terminates?
+    {
+        transition i < src.length {
+            true ->
+                match src[i].machine_id == m && src[i].operation_id == op {
+                    true ->
+                        match w < dst.length {
+                            true -> {
+                                dst[w] = src[i];
+                                gather(src, m, op, dst, i + 1u64, w + 1u64)
+                            },
+                            _ -> w
+                        },
+                    _ -> gather(src, m, op, dst, i + 1u64, w)
+                },
+            _ -> w
+        }
+    }
+
+    machine is_sorted_by_app(
+        xs: @[BoundInterruptEntry],
+        i: u64
+    ) -> bool
+        requires xs.length >= 2u64
+        requires i <= xs.length
+        terminates?
+    {
+        transition i < xs.length - 1u64 {
+            true ->
+                match xs[i].application <= xs[i + 1u64].application {
+                    true -> is_sorted_by_app(xs, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine insertion_sort_by_app(
+        xs: @mutable [BoundInterruptEntry],
+        i: u64
+    )
+        requires i <= xs.length
+        terminates?
+    {
+        transition i < xs.length {
+            true -> {
+                sift(xs, i);
+                insertion_sort_by_app(xs, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine sift(
+        xs: @mutable [BoundInterruptEntry],
+        j: u64
+    )
+        requires j < xs.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true ->
+                match xs[j - 1u64].application > xs[j].application {
+                    true -> {
+                        let tmp: BoundInterruptEntry = xs[j - 1u64];
+                        xs[j - 1u64] = xs[j];
+                        xs[j] = tmp;
+                        sift(xs, j - 1u64)
+                    },
+                    _ -> done()
+                },
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
+}
+
+// Mirrors `BoundInstallations::require`: accepts `(machine_id, operation_id)` as `kind`
+// only when uniquely answered by admission with matching kind and zero refusal code.
+public machine require_helper(
+    helpers: @[BoundInterruptHelper],
+    machine_id: u64,
+    operation_id: u64,
+    kind: u8
+) -> u8
+    terminates?
+{
+    match kind == INTERRUPT_OP_INSTALL {
+        true -> REQUIRE_ERR_INSTALL_NOT_HELPER,
+        _ -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
+    }
+
+    machine scan(
+        rows: @[BoundInterruptHelper],
+        m: u64,
+        op: u64,
+        expected_kind: u8,
+        i: u64,
+        matches: u64,
+        found_idx: u64
+    ) -> u8
+        requires i <= rows.length
+        requires found_idx < rows.length || matches == 0u64
+        terminates?
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].machine_id == m && rows[i].operation_id == op {
+                    true ->
+                        match matches > 0u64 {
+                            true -> REQUIRE_ERR_NO_ASSOCIATION,
+                            _ -> scan(rows, m, op, expected_kind, i + 1u64, 1u64, i)
+                        },
+                    _ -> scan(rows, m, op, expected_kind, i + 1u64, matches, found_idx)
+                },
+            _ ->
+                match matches == 1u64 {
+                    false -> REQUIRE_ERR_NO_ASSOCIATION,
+                    true ->
+                        match rows[found_idx].kind != expected_kind {
+                            true -> REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT,
+                            _ -> rows[found_idx].refusal_code
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `BoundInstallations::stack_requirement`: returns unique index for `(machine_id, operation_id, placement_index)`.
+public machine find_unique_stack_requirement(
+    reqs: @[StackRequirementKey],
+    machine_id: u64,
+    operation_id: u64,
+    placement_index: u64
+) -> |cb|::OptU64
+    terminates?
+{
+    scan(reqs, machine_id, operation_id, placement_index, 0u64, 0u64, 0u64)
+
+    machine scan(
+        rows: @[StackRequirementKey],
+        m: u64,
+        op: u64,
+        p: u64,
+        i: u64,
+        matches: u64,
+        found_idx: u64
+    ) -> |cb|::OptU64
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].installation_machine == m && rows[i].operation_id == op && rows[i].placement_index == p {
+                    true ->
+                        match matches > 0u64 {
+                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            _ -> scan(rows, m, op, p, i + 1u64, 1u64, i)
+                        },
+                    _ -> scan(rows, m, op, p, i + 1u64, matches, found_idx)
+                },
+            _ ->
+                match matches == 1u64 {
+                    true -> |cb|::OptU64 { some: true, value: found_idx },
+                    _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                }
+        }
+    }
+}
