@@ -1,0 +1,138 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/caller_matching.rs`.
+
+public const OWNER_PACKAGE: u8 = 0u8;
+public const OWNER_TOOLCHAIN: u8 = 1u8;
+public const OWNER_TOOLCHAIN_SOURCE: u8 = 2u8;
+public const OWNER_OTHER: u8 = 3u8;
+
+public const CALLER_MATCH: u8 = 0u8;
+public const CALLER_NO_MATCH: u8 = 1u8;
+public const CALLER_ERR_CAPTURE_UNSUPPORTED: u8 = 2u8;
+public const CALLER_ERR_PARAM_UNSUPPORTED: u8 = 3u8;
+
+public const ARG_KIND_TYPE: u8 = 0u8;
+public const ARG_KIND_CONST: u8 = 1u8;
+public const ARG_KIND_MACHINE_OR_PROOF: u8 = 2u8;
+
+public data CallerNominalRow [copy] {
+    owner_form: u8;
+    has_digest: bool;
+    digest: u64;
+    path_id: u32;
+}
+
+public data TelescopeArgRow [copy] {
+    kind: u8;
+    expected_id: u32;
+    described_id: u32;
+}
+
+// Mirrors `caller_nominal_matches(actual, declared, revision)`.
+public machine caller_nominal_matches(
+    actual: CallerNominalRow,
+    declared: CallerNominalRow,
+    expected_revision: u64
+) -> bool
+    terminates?
+{
+    transition actual.path_id != declared.path_id {
+        true -> false,
+        false -> {
+            transition actual.owner_form == OWNER_PACKAGE && declared.owner_form == OWNER_PACKAGE {
+                true -> {
+                    actual.has_digest == declared.has_digest && actual.digest == declared.digest
+                },
+                false -> {
+                    transition actual.owner_form == OWNER_TOOLCHAIN_SOURCE && declared.owner_form == OWNER_TOOLCHAIN {
+                        true -> {
+                            actual.has_digest && actual.digest == expected_revision
+                        },
+                        false -> {
+                            transition actual.owner_form == OWNER_TOOLCHAIN_SOURCE && declared.owner_form == OWNER_TOOLCHAIN_SOURCE {
+                                true -> {
+                                    actual.has_digest && declared.has_digest && actual.digest == declared.digest && actual.digest == expected_revision
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_telescope_step(
+    args: @[TelescopeArgRow],
+    idx: u64,
+    len: u64
+) -> u8
+    requires idx <= len
+    requires len <= args.length
+    terminates?
+{
+    transition idx == len {
+        true -> CALLER_MATCH,
+        false -> {
+            let a: TelescopeArgRow = args[idx];
+            transition a.kind == ARG_KIND_MACHINE_OR_PROOF {
+                true -> CALLER_ERR_PARAM_UNSUPPORTED,
+                false -> {
+                    transition a.expected_id != a.described_id {
+                        true -> CALLER_NO_MATCH,
+                        false -> match_telescope_step(args, idx + 1u64, len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `machine_caller_application_matches` (signature fast-check before nominal/revision check).
+public machine machine_caller_application_matches(
+    described_sig: u32,
+    actual_sig: u32,
+    actual_entry: CallerNominalRow,
+    described_entry: CallerNominalRow,
+    expected_revision: u64,
+    is_specialized: bool,
+    has_capture: bool,
+    commitment_matches: bool,
+    template_matches: bool,
+    described_arg_count: u64,
+    telescope: @[TelescopeArgRow],
+    telescope_len: u64
+) -> u8
+    requires telescope_len <= telescope.length
+    terminates?
+{
+    transition described_sig != actual_sig {
+        true -> CALLER_NO_MATCH,
+        false -> {
+            transition !caller_nominal_matches(actual_entry, described_entry, expected_revision) {
+                true -> CALLER_NO_MATCH,
+                false -> {
+                    transition !is_specialized {
+                        true -> {
+                            transition described_arg_count == 0u64 {
+                                true -> CALLER_MATCH,
+                                false -> CALLER_NO_MATCH
+                            }
+                        },
+                        false -> {
+                            transition has_capture {
+                                true -> CALLER_ERR_CAPTURE_UNSUPPORTED,
+                                false -> {
+                                    transition !commitment_matches || !template_matches || described_arg_count != telescope_len {
+                                        true -> CALLER_NO_MATCH,
+                                        false -> match_telescope_step(telescope, 0u64, telescope_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

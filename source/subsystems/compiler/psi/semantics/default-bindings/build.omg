@@ -1,0 +1,8 @@
+use default_bindings_test.omg as dbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_default_bindings" };
+    _ = builder.tests.group::<|dbtest|::PsiSemanticsDefaultBindingsTests::run>();
+}

@@ -1,0 +1,188 @@
+use default_bindings.omg as db;
+use caller_matching.omg as cm;
+
+public trait PsiSemanticsDefaultBindingsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero_defaults_and_type_defaults_dfs_test()
+    satisfies PsiSemanticsDefaultBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted by type_id:
+    // 1: Primitive (no requires, no restriction)
+    // 2: FixedArray symbolic of 1 -> zero_defaults_supported = true
+    // 3: Record with field -> 1 and field -> 4 (has_requires = true)
+    // 4: Primitive with requires
+    // 5: Cyclic Record -> field -> 5
+    mutable types: [|db|::DbTypeRow; 5];
+    types[0u64] = |db|::DbTypeRow {
+        type_id: 1u32,
+        shape: |db|::DB_SHAPE_PRIMITIVE,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[1u64] = |db|::DbTypeRow {
+        type_id: 2u32,
+        shape: |db|::DB_SHAPE_FIXED_ARRAY_SYMBOLIC,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 1u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[2u64] = |db|::DbTypeRow {
+        type_id: 3u32,
+        shape: |db|::DB_SHAPE_RECORD,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 2u64
+    };
+    types[3u64] = |db|::DbTypeRow {
+        type_id: 4u32,
+        shape: |db|::DB_SHAPE_PRIMITIVE,
+        has_requires: true,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[4u64] = |db|::DbTypeRow {
+        type_id: 5u32,
+        shape: |db|::DB_SHAPE_RECORD,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 2u64,
+        fields_len: 1u64
+    };
+
+    mutable fields: [|db|::DbFieldRow; 3];
+    fields[0u64] = |db|::DbFieldRow { field_kind: |db|::DB_FIELD_STRUCTURAL, nested_type: 1u32 };
+    fields[1u64] = |db|::DbFieldRow { field_kind: |db|::DB_FIELD_STRUCTURAL, nested_type: 4u32 };
+    fields[2u64] = |db|::DbFieldRow { field_kind: |db|::DB_FIELD_STRUCTURAL, nested_type: 5u32 };
+
+    // Leaf primitive, symbolic array of plain primitive, and record of primitives support zero defaults.
+    expect(|db|::zero_defaults_supported(@types[..], @fields[..], 1u32));
+    expect(|db|::zero_defaults_supported(@types[..], @fields[..], 2u32));
+    expect(|db|::zero_defaults_supported(@types[..], @fields[..], 3u32));
+    // Cyclic record refused.
+    expect(!|db|::zero_defaults_supported(@types[..], @fields[..], 5u32));
+
+    // type_has_defaults: 1 & 2 have no defaults; 3 transitively reaches 4 (has_requires); 5 detects cycle.
+    expect(|db|::type_has_defaults(@types[..], @fields[..], 1u32) == |db|::DEF_FALSE);
+    expect(|db|::type_has_defaults(@types[..], @fields[..], 2u32) == |db|::DEF_FALSE);
+    expect(|db|::type_has_defaults(@types[..], @fields[..], 3u32) == |db|::DEF_TRUE);
+    expect(|db|::type_has_defaults(@types[..], @fields[..], 5u32) == |db|::DEF_CYCLE_ERR);
+}
+
+machine displayed_subject_classification_test()
+    satisfies PsiSemanticsDefaultBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    expect(|db|::classify_displayed_subject(0u64, |db|::SEG_OTHER) == |db|::SUBJ_WHOLE);
+    expect(|db|::classify_displayed_subject(1u64, |db|::SEG_REFERENT) == |db|::SUBJ_REFERENT);
+    expect(|db|::classify_displayed_subject(1u64, |db|::SEG_ALL_ELEMENTS) == |db|::SUBJ_ALL_ELEMENTS);
+    expect(|db|::classify_displayed_subject(2u64, |db|::SEG_REFERENT) == |db|::SUBJ_BENEATH);
+    expect(|db|::classify_displayed_subject(1u64, |db|::SEG_OTHER) == |db|::SUBJ_BENEATH);
+}
+
+machine caller_nominal_and_application_matching_test()
+    satisfies PsiSemanticsDefaultBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rev: u64 = 7777u64;
+    let pkg_a: |cm|::CallerNominalRow = |cm|::CallerNominalRow {
+        owner_form: |cm|::OWNER_PACKAGE,
+        has_digest: true,
+        digest: 1234u64,
+        path_id: 10u32
+    };
+    let pkg_b: |cm|::CallerNominalRow = |cm|::CallerNominalRow {
+        owner_form: |cm|::OWNER_PACKAGE,
+        has_digest: true,
+        digest: 9999u64,
+        path_id: 10u32
+    };
+    let tc_src: |cm|::CallerNominalRow = |cm|::CallerNominalRow {
+        owner_form: |cm|::OWNER_TOOLCHAIN_SOURCE,
+        has_digest: true,
+        digest: rev,
+        path_id: 10u32
+    };
+    let tc_desc: |cm|::CallerNominalRow = |cm|::CallerNominalRow {
+        owner_form: |cm|::OWNER_TOOLCHAIN,
+        has_digest: false,
+        digest: 0u64,
+        path_id: 10u32
+    };
+
+    // Package digest equality and ToolchainSource <-> descriptive Toolchain revision pinning.
+    expect(|cm|::caller_nominal_matches(pkg_a, pkg_a, rev));
+    expect(!|cm|::caller_nominal_matches(pkg_a, pkg_b, rev));
+    expect(|cm|::caller_nominal_matches(tc_src, tc_desc, rev));
+    expect(!|cm|::caller_nominal_matches(tc_src, tc_desc, 8888u64));
+
+    mutable telescope: [|cm|::TelescopeArgRow; 2];
+    telescope[0u64] = |cm|::TelescopeArgRow {
+        kind: |cm|::ARG_KIND_TYPE,
+        expected_id: 50u32,
+        described_id: 50u32
+    };
+    telescope[1u64] = |cm|::TelescopeArgRow {
+        kind: |cm|::ARG_KIND_CONST,
+        expected_id: 60u32,
+        described_id: 60u32
+    };
+
+    // Specialized caller with matching signature, entry, commitment, template, and telescope matches.
+    expect(|cm|::machine_caller_application_matches(100u32, 100u32, tc_src, tc_desc, rev, true, false, true, true, 2u64, @telescope[..], 2u64) == |cm|::CALLER_MATCH);
+
+    // Signature mismatch short-circuits cleanly.
+    expect(|cm|::machine_caller_application_matches(101u32, 100u32, tc_src, tc_desc, rev, true, false, true, true, 2u64, @telescope[..], 2u64) == |cm|::CALLER_NO_MATCH);
+
+    // Capture present returns explicit error.
+    expect(|cm|::machine_caller_application_matches(100u32, 100u32, tc_src, tc_desc, rev, true, true, true, true, 2u64, @telescope[..], 2u64) == |cm|::CALLER_ERR_CAPTURE_UNSUPPORTED);
+
+    // Machine/proof telescope parameter returns explicit error.
+    telescope[1u64] = |cm|::TelescopeArgRow {
+        kind: |cm|::ARG_KIND_MACHINE_OR_PROOF,
+        expected_id: 60u32,
+        described_id: 60u32
+    };
+    expect(|cm|::machine_caller_application_matches(100u32, 100u32, tc_src, tc_desc, rev, true, false, true, true, 2u64, @telescope[..], 2u64) == |cm|::CALLER_ERR_PARAM_UNSUPPORTED);
+}

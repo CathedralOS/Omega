@@ -50,7 +50,8 @@ pub(crate) fn default_domain_clause(
         )?);
     }
     if let Some(predicate) = domain.byte_predicate {
-        if !crate::byte_predicate_carrier(types.iter(), domain.carrier) {
+        let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        if !crate::byte_predicate_carrier(&type_index, domain.carrier) {
             return Err("a named byte default has a nonbyte carrier");
         }
         clauses.push(Proposition::Equal(
@@ -78,16 +79,9 @@ pub(super) fn zero_defaults_supported(
     let Ok(position) = types.binary_search_by_key(&carrier, |row| row.id) else {
         return false;
     };
-    active.push(carrier);
     let (common, payload) = match &types[position].shape {
-        StructuralTypeShape::PrimitiveScalar(_) => {
-            active.pop();
-            return true;
-        }
-        StructuralTypeShape::AtomicCell(cell) if cell.bounds().is_none() => {
-            active.pop();
-            return true;
-        }
+        StructuralTypeShape::PrimitiveScalar(_) => return true,
+        StructuralTypeShape::AtomicCell(cell) if cell.bounds().is_none() => return true,
         shape
             if shape.is_shared_readable_byte_view()
                 || matches!(
@@ -98,14 +92,17 @@ pub(super) fn zero_defaults_supported(
                     }
                 ) =>
         {
-            active.pop();
             return true;
         }
         StructuralTypeShape::FixedArray {
             element,
             length: terminal_psi::ArrayExtent::Literal(length),
         } => {
-            let supported = *length == 0 || zero_defaults_supported(types, *element, active);
+            if *length == 0 {
+                return true;
+            }
+            active.push(carrier);
+            let supported = zero_defaults_supported(types, *element, active);
             active.pop();
             return supported;
         }
@@ -114,7 +111,7 @@ pub(super) fn zero_defaults_supported(
             length:
                 terminal_psi::ArrayExtent::Parameter { .. } | terminal_psi::ArrayExtent::Application(_),
         } => {
-            let supported = types
+            return types
                 .binary_search_by_key(element, |row| row.id)
                 .ok()
                 .map(|position| &types[position])
@@ -123,13 +120,10 @@ pub(super) fn zero_defaults_supported(
                         && element.scalar_restriction.is_none()
                         && matches!(element.shape, StructuralTypeShape::PrimitiveScalar(_))
                 });
-            active.pop();
-            return supported;
         }
         StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), &[][..]),
         shape @ terminal_psi::sum_or_mixed_shape_pattern!() => {
             let Some((selected, _)) = shape.zero_case() else {
-                active.pop();
                 return false;
             };
             (
@@ -137,11 +131,9 @@ pub(super) fn zero_defaults_supported(
                 selected.fields.as_slice(),
             )
         }
-        _ => {
-            active.pop();
-            return false;
-        }
+        _ => return false,
     };
+    active.push(carrier);
     let supported = common
         .iter()
         .chain(payload)
@@ -186,20 +178,19 @@ pub(super) fn type_has_defaults(
     }
     let row = &types[position];
     let mut found = !row.requires.is_empty();
-    let mut children = Vec::new();
     if let StructuralTypeShape::FixedArray { element, .. } = row.shape {
-        children.push(element);
+        let child = types
+            .binary_search_by_key(&element, |row| row.id)
+            .map_err(|_| "an inline default inventory names an absent carrier")?;
+        found |= type_has_defaults(types, child, computed, active)?;
     }
     for (_, field) in row.shape.fields_with_case() {
         if let terminal_psi::StructuralFieldType::Structural(nested) = field.field_type {
-            children.push(nested);
+            let child = types
+                .binary_search_by_key(&nested, |row| row.id)
+                .map_err(|_| "an inline default inventory names an absent carrier")?;
+            found |= type_has_defaults(types, child, computed, active)?;
         }
-    }
-    for child in children {
-        let child = types
-            .binary_search_by_key(&child, |row| row.id)
-            .map_err(|_| "an inline default inventory names an absent carrier")?;
-        found |= type_has_defaults(types, child, computed, active)?;
     }
     active[position] = false;
     computed[position] = Some(found);
@@ -301,26 +292,27 @@ pub(super) fn field_segments(
     field: StructuralFieldId,
 ) -> Option<Vec<StructuralPathSegment>> {
     let declaration = module.structural_type(structural_type)?;
-    let (fields, prefix) = match (&declaration.shape, case) {
+    let (fields, selected_case) = match (&declaration.shape, case) {
         (StructuralTypeShape::Record { fields, .. }, None)
         | (
             StructuralTypeShape::Mixed { fields, .. }
             | StructuralTypeShape::TargetSum { fields, .. },
             None,
-        ) => (fields.as_slice(), Vec::new()),
+        ) => (fields.as_slice(), None),
         (terminal_psi::sum_or_mixed_shape_pattern!(cases), Some(id)) => {
             let case = cases.iter().find(|case| case.id == id)?;
-            (
-                case.fields.as_slice(),
-                vec![StructuralPathSegment::Case(id)],
-            )
+            (case.fields.as_slice(), Some(id))
         }
         _ => return None,
     };
     let declared = fields.iter().find(|candidate| candidate.id == field)?;
-    let mut path = prefix;
-    path.push(StructuralPathSegment::Field(declared.identity));
-    Some(path)
+    Some(match selected_case {
+        Some(id) => vec![
+            StructuralPathSegment::Case(id),
+            StructuralPathSegment::Field(declared.identity),
+        ],
+        None => vec![StructuralPathSegment::Field(declared.identity)],
+    })
 }
 
 /// A byte or content domain, which its own judgment governs (`bytes`,
@@ -462,7 +454,7 @@ pub(super) fn validate_declared(
                     "a structural place's domain names an absent path",
                 );
             };
-            if judged_elsewhere(module, id) {
+            if declared.byte_predicate.is_some() || declared.content_projection.is_some() {
                 continue;
             }
             if carrier != declared.carrier {
