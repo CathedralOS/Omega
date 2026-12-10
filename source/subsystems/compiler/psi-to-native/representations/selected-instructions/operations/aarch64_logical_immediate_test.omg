@@ -1,0 +1,107 @@
+// Exhaustive round-trip tests for `aarch64_logical_immediate.omg`.
+
+use aarch64_logical_immediate.omg as a64;
+
+public data Aarch64ImmTestBufs {
+    dummy: u8;
+}
+
+public trait Aarch64ImmTests {
+    machine run(
+        bufs: @mutable Aarch64ImmTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data Aarch64ImmTestFn = machine(bufs: @mutable Aarch64ImmTestBufs) crashes? Trap terminates?;
+
+public machine with_aarch64_imm_bufs<const Test: Aarch64ImmTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: Aarch64ImmTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+data SweepCounts [copy] {
+    total_valid: u32;
+    canonical_unique: u32;
+}
+
+machine sweep_imm13(
+    imm13: u32,
+    total_valid: u32,
+    canonical_unique: u32
+) -> SweepCounts
+    requires imm13 <= 8192u32 && total_valid <= 8192u32 && canonical_unique <= 8192u32
+    crashes? Trap
+    terminates?
+{
+    transition imm13 < 8192u32 {
+        true -> {
+            let dec: |a64|::OptionalU64 = |a64|::aarch64_decode_logical_immediate(imm13);
+            match dec.present {
+                true -> {
+                    let enc: |a64|::OptionalU32 = |a64|::aarch64_logical_immediate_encoding(dec.value);
+                    require_true(enc.present);
+                    let rt: |a64|::OptionalU64 = |a64|::aarch64_decode_logical_immediate(enc.value);
+                    require_true(rt.present && rt.value == dec.value);
+                    let next_total: u32 = match total_valid < 8192u32 {
+                        true -> total_valid + 1u32,
+                        _ -> total_valid
+                    };
+                    let next_canon: u32 = match enc.value == imm13 && canonical_unique < 8192u32 {
+                        true -> canonical_unique + 1u32,
+                        _ -> canonical_unique
+                    };
+                    sweep_imm13(imm13 + 1u32, next_total, next_canon)
+                },
+                _ -> sweep_imm13(imm13 + 1u32, total_valid, canonical_unique)
+            }
+        },
+        _ -> SweepCounts { total_valid: total_valid, canonical_unique: canonical_unique }
+    }
+}
+
+public machine test_aarch64_logical_immediate_round_trips_all_valid_encodings(
+    bufs: @mutable Aarch64ImmTestBufs
+)
+    satisfies Aarch64ImmTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 1u8;
+    // Exhaustively check all 8,192 13-bit encodings:
+    // 7,680 total valid 13-bit patterns and 5,334 unique canonical ARMv8-A 64-bit masks.
+    let counts: SweepCounts = sweep_imm13(0u32, 0u32, 0u32);
+    require_true(counts.total_valid == 7680u32);
+    require_true(counts.canonical_unique == 5334u32);
+
+    // Invalid masks must not encode
+    require_true(!|a64|::aarch64_logical_immediate_encoding(0u64).present);
+    require_true(!|a64|::aarch64_logical_immediate_encoding(|a64|::U64_ALL_ONES).present);
+    require_true(!|a64|::aarch64_logical_immediate_encoding(165u64).present);
+    require_true(!|a64|::aarch64_logical_immediate_encoding(90u64).present);
+    require_true(!|a64|::aarch64_logical_immediate_encoding(257u64).present);
+    require_true(!|a64|::aarch64_logical_immediate_encoding(72623859790382856u64).present);
+    require_true(!|a64|::aarch64_logical_immediate_encoding(9223372036854775810u64).present);
+}
