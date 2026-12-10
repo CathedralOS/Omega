@@ -1,0 +1,1155 @@
+// 1:1 port of `references/declared_results/declared_results.rs` and
+// `references/declared_results/definition.rs`.
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_REFERENT: u64 = 2u64;
+public const SEG_ALL_ELEMENTS: u64 = 3u64;
+public const SEG_RUNTIME_INDEX: u64 = 4u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const SHAPE_PLAIN: u64 = 0u64;
+public const SHAPE_REFERENCE: u64 = 1u64;
+public const SHAPE_FIXED_ARRAY: u64 = 2u64;
+public const SHAPE_ELEMENT_VIEW: u64 = 3u64;
+public const SHAPE_BORROWED_BYTE_VIEW: u64 = 4u64;
+public const SHAPE_BOUNDED_BYTE_VIEW: u64 = 5u64;
+public const SHAPE_BORROWING_OPAQUE: u64 = 6u64;
+public const SHAPE_RECORD: u64 = 7u64;
+public const SHAPE_BYTE_OWNED: u64 = 8u64;
+
+public const INPUT_REFERENT: u64 = 0u64;
+public const INPUT_STORED: u64 = 1u64;
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_ERR_GROUP_ORDER: u64 = 1u64;
+public const STATUS_ERR_MEMBER_ORDER: u64 = 2u64;
+public const STATUS_ERR_NOT_STATIC_BORROWED: u64 = 3u64;
+public const STATUS_ERR_LEAF_COUNT: u64 = 4u64;
+public const STATUS_ERR_MISSING_LEAF: u64 = 5u64;
+public const STATUS_ERR_DUPLICATE_LEAF: u64 = 6u64;
+public const STATUS_ERR_EMPTY_INPUTS: u64 = 7u64;
+public const STATUS_ERR_NO_OUTPUT_CARRIER: u64 = 8u64;
+public const STATUS_ERR_NOT_BORROWED_DESCRIPTOR: u64 = 9u64;
+public const STATUS_ERR_BAD_PARAM_INDEX: u64 = 10u64;
+public const STATUS_ERR_ACCESS_EXCEEDED: u64 = 11u64;
+public const STATUS_ERR_REFERENT_MISMATCH: u64 = 12u64;
+public const STATUS_ERR_STORED_CARRIER: u64 = 13u64;
+
+public data PathSeg [copy] {
+    kind: u64;
+    id: u64;
+}
+
+public data PathSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data LifetimeInputRow [copy] {
+    kind: u64;
+    argument_index: u64;
+    access: u64;
+    path: PathSlice;
+}
+
+public data LifetimeGroupRow [copy] {
+    input_start: u64;
+    input_len: u64;
+    result_start: u64;
+    result_len: u64;
+}
+
+public data ParamDeclRow [copy] {
+    structural_type: u64;
+    access: u64;
+}
+
+public data TypeRow [copy] {
+    id: u64;
+    shape: u64;
+    access: u64;
+    has_access: bool;
+    inner_type: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data FieldRow [copy] {
+    identity: u64;
+    child_type: u64;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data RegionCheckResult [copy] {
+    status: u64;
+    argument_index: u64;
+    access: u64;
+    append_referent: bool;
+}
+
+public data GroupValidationResult [copy] {
+    status: u64;
+    leaf_count: u64;
+}
+
+public data SigInputRow [copy] {
+    lifetime: u64;
+    input_key: u64;
+}
+
+public data SigResultRow [copy] {
+    lifetime: u64;
+    path_key: u64;
+}
+
+public data GroupedRange [copy] {
+    lifetime: u64;
+    input_start: u64;
+    input_len: u64;
+    result_start: u64;
+    result_len: u64;
+}
+
+// 1:1 port of `StructuralAccess::admits_referent`.
+public machine admits_referent(
+    needed: u64,
+    supplied: u64
+) -> bool {
+    match needed == ACCESS_SHARED {
+        true -> supplied == ACCESS_SHARED || supplied == ACCESS_MUTABLE,
+        false ->
+            match needed == ACCESS_MUTABLE {
+                true -> supplied == ACCESS_MUTABLE,
+                false ->
+                    match needed == ACCESS_WRITE_ONLY {
+                        true -> supplied == ACCESS_MUTABLE || supplied == ACCESS_WRITE_ONLY,
+                        false -> false
+                    }
+            }
+    }
+}
+
+// 1:1 port of `declared_lifetime_path_is_static`.
+machine path_is_static_loop(
+    segs: @[PathSeg],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < segs.length {
+                false -> false,
+                true ->
+                    match segs[idx].kind == SEG_RUNTIME_INDEX {
+                        true -> false,
+                        false -> path_is_static_loop(segs, start, len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine declared_lifetime_path_is_static(
+    segs: @[PathSeg],
+    path: PathSlice
+) -> bool {
+    path_is_static_loop(segs, path.start, path.len, 0u64)
+}
+
+// Lexicographic comparison of two path slices: returns 0 (eq), 1 (lt), 2 (gt).
+machine cmp_path_loop(
+    segs: @[PathSeg],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64,
+    min_len: u64,
+    off: u64
+) -> u64
+    requires off <= min_len
+    terminates by min_len - off
+{
+    match off < min_len {
+        false ->
+            match a_len < b_len {
+                true -> 1u64,
+                false ->
+                    match a_len > b_len {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+            },
+        true -> {
+            let ai: u64 = a_start +% off;
+            let bi: u64 = b_start +% off;
+            match ai < segs.length && bi < segs.length {
+                false -> 0u64,
+                true -> {
+                    let sa: PathSeg = segs[ai];
+                    let sb: PathSeg = segs[bi];
+                    match sa.kind < sb.kind {
+                        true -> 1u64,
+                        false ->
+                            match sa.kind > sb.kind {
+                                true -> 2u64,
+                                false ->
+                                    match sa.id < sb.id {
+                                        true -> 1u64,
+                                        false ->
+                                            match sa.id > sb.id {
+                                                true -> 2u64,
+                                                false -> cmp_path_loop(segs, a_start, a_len, b_start, b_len, min_len, off + 1u64)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cmp_path(
+    segs: @[PathSeg],
+    a: PathSlice,
+    b: PathSlice
+) -> u64 {
+    let min_len: u64 = match a.len < b.len {
+        true -> a.len,
+        false -> b.len
+    };
+    cmp_path_loop(segs, a.start, a.len, b.start, b.len, min_len, 0u64)
+}
+
+public machine cmp_input(
+    segs: @[PathSeg],
+    a: LifetimeInputRow,
+    b: LifetimeInputRow
+) -> u64 {
+    match a.kind < b.kind {
+        true -> 1u64,
+        false ->
+            match a.kind > b.kind {
+                true -> 2u64,
+                false ->
+                    match a.argument_index < b.argument_index {
+                        true -> 1u64,
+                        false ->
+                            match a.argument_index > b.argument_index {
+                                true -> 2u64,
+                                false -> {
+                                    let pcmp: u64 = cmp_path(segs, a.path, b.path);
+                                    match pcmp != 0u64 {
+                                        true -> pcmp,
+                                        false ->
+                                            match a.access < b.access {
+                                                true -> 1u64,
+                                                false ->
+                                                    match a.access > b.access {
+                                                        true -> 2u64,
+                                                        false -> 0u64
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine cmp_input_slices_loop(
+    segs: @[PathSeg],
+    inputs: @[LifetimeInputRow],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64,
+    min_len: u64,
+    off: u64
+) -> u64
+    requires off <= min_len
+    terminates by min_len - off
+{
+    match off < min_len {
+        false ->
+            match a_len < b_len {
+                true -> 1u64,
+                false ->
+                    match a_len > b_len {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+            },
+        true -> {
+            let ai: u64 = a_start +% off;
+            let bi: u64 = b_start +% off;
+            match ai < inputs.length && bi < inputs.length {
+                false -> 0u64,
+                true -> {
+                    let c: u64 = cmp_input(segs, inputs[ai], inputs[bi]);
+                    match c != 0u64 {
+                        true -> c,
+                        false -> cmp_input_slices_loop(segs, inputs, a_start, a_len, b_start, b_len, min_len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_result_slices_loop(
+    segs: @[PathSeg],
+    results: @[PathSlice],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64,
+    min_len: u64,
+    off: u64
+) -> u64
+    requires off <= min_len
+    terminates by min_len - off
+{
+    match off < min_len {
+        false ->
+            match a_len < b_len {
+                true -> 1u64,
+                false ->
+                    match a_len > b_len {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+            },
+        true -> {
+            let ai: u64 = a_start +% off;
+            let bi: u64 = b_start +% off;
+            match ai < results.length && bi < results.length {
+                false -> 0u64,
+                true -> {
+                    let c: u64 = cmp_path(segs, results[ai], results[bi]);
+                    match c != 0u64 {
+                        true -> c,
+                        false -> cmp_result_slices_loop(segs, results, a_start, a_len, b_start, b_len, min_len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_group(
+    segs: @[PathSeg],
+    inputs: @[LifetimeInputRow],
+    results: @[PathSlice],
+    a: LifetimeGroupRow,
+    b: LifetimeGroupRow
+) -> u64 {
+    let min_in: u64 = match a.input_len < b.input_len {
+        true -> a.input_len,
+        false -> b.input_len
+    };
+    let ic: u64 = cmp_input_slices_loop(segs, inputs, a.input_start, a.input_len, b.input_start, b.input_len, min_in, 0u64);
+    match ic != 0u64 {
+        true -> ic,
+        false -> {
+            let min_res: u64 = match a.result_len < b.result_len {
+                true -> a.result_len,
+                false -> b.result_len
+            };
+            cmp_result_slices_loop(segs, results, a.result_start, a.result_len, b.result_start, b.result_len, min_res, 0u64)
+        }
+    }
+}
+
+machine check_groups_strictly_sorted_loop(
+    segs: @[PathSeg],
+    inputs: @[LifetimeInputRow],
+    results: @[PathSlice],
+    groups: @[LifetimeGroupRow],
+    idx: u64
+) -> bool
+    requires idx <= groups.length
+    terminates by groups.length - idx
+{
+    match groups.length > 1u64 && idx < groups.length - 1u64 {
+        false -> true,
+        true ->
+            match cmp_group(segs, inputs, results, groups[idx], groups[idx + 1u64]) == 1u64 {
+                false -> false,
+                true -> check_groups_strictly_sorted_loop(segs, inputs, results, groups, idx + 1u64)
+            }
+    }
+}
+
+machine check_inputs_canonical_and_static_loop(
+    segs: @[PathSeg],
+    inputs: @[LifetimeInputRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> STATUS_OK,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < inputs.length {
+                false -> STATUS_ERR_NOT_STATIC_BORROWED,
+                true -> {
+                    let row: LifetimeInputRow = inputs[idx];
+                    let order_ok: bool = match off == 0u64 {
+                        true -> true,
+                        false -> {
+                            let prev_idx: u64 = start +% (off - 1u64);
+                            match prev_idx < inputs.length {
+                                true -> cmp_input(segs, inputs[prev_idx], row) == 1u64,
+                                false -> false
+                            }
+                        }
+                    };
+                    match order_ok {
+                        false -> STATUS_ERR_MEMBER_ORDER,
+                        true -> {
+                            let static_ok: bool = match row.kind == INPUT_REFERENT {
+                                true -> row.access != ACCESS_OWNED,
+                                false -> row.access != ACCESS_OWNED && declared_lifetime_path_is_static(segs, row.path)
+                            };
+                            match static_ok {
+                                false -> STATUS_ERR_NOT_STATIC_BORROWED,
+                                true -> check_inputs_canonical_and_static_loop(segs, inputs, start, len, off + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_results_canonical_and_static_loop(
+    segs: @[PathSeg],
+    results: @[PathSlice],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> STATUS_OK,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < results.length {
+                false -> STATUS_ERR_NOT_STATIC_BORROWED,
+                true -> {
+                    let path: PathSlice = results[idx];
+                    let order_ok: bool = match off == 0u64 {
+                        true -> true,
+                        false -> {
+                            let prev_idx: u64 = start +% (off - 1u64);
+                            match prev_idx < results.length {
+                                true -> cmp_path(segs, results[prev_idx], path) == 1u64,
+                                false -> false
+                            }
+                        }
+                    };
+                    match order_ok {
+                        false -> STATUS_ERR_MEMBER_ORDER,
+                        true ->
+                            match declared_lifetime_path_is_static(segs, path) {
+                                false -> STATUS_ERR_NOT_STATIC_BORROWED,
+                                true -> check_results_canonical_and_static_loop(segs, results, start, len, off + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_groups_loop(
+    segs: @[PathSeg],
+    inputs: @[LifetimeInputRow],
+    results: @[PathSlice],
+    groups: @[LifetimeGroupRow],
+    idx: u64,
+    count: u64
+) -> GroupValidationResult
+    requires idx <= groups.length
+    terminates by groups.length - idx
+{
+    match idx < groups.length {
+        false -> GroupValidationResult { status: STATUS_OK, leaf_count: count },
+        true -> {
+            let g: LifetimeGroupRow = groups[idx];
+            match g.result_len == 0u64 {
+                true -> GroupValidationResult { status: STATUS_ERR_MEMBER_ORDER, leaf_count: 0u64 },
+                false -> {
+                    let s_in: u64 = check_inputs_canonical_and_static_loop(segs, inputs, g.input_start, g.input_len, 0u64);
+                    match s_in == STATUS_OK {
+                        false -> GroupValidationResult { status: s_in, leaf_count: 0u64 },
+                        true -> {
+                            let s_res: u64 = check_results_canonical_and_static_loop(segs, results, g.result_start, g.result_len, 0u64);
+                            match s_res == STATUS_OK {
+                                false -> GroupValidationResult { status: s_res, leaf_count: 0u64 },
+                                true -> validate_groups_loop(segs, inputs, results, groups, idx + 1u64, count +% g.result_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `validate_result_lifetime_groups`.
+public machine validate_result_lifetime_groups(
+    segs: @[PathSeg],
+    inputs: @[LifetimeInputRow],
+    results: @[PathSlice],
+    groups: @[LifetimeGroupRow]
+) -> GroupValidationResult {
+    match check_groups_strictly_sorted_loop(segs, inputs, results, groups, 0u64) {
+        false -> GroupValidationResult { status: STATUS_ERR_GROUP_ORDER, leaf_count: 0u64 },
+        true -> validate_groups_loop(segs, inputs, results, groups, 0u64, 0u64)
+    }
+}
+
+// Type lookup helpers.
+machine find_type_loop(
+    types: @[TypeRow],
+    id: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx < types.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match types[idx].id == id {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_type_loop(types, id, idx + 1u64)
+            }
+    }
+}
+
+machine find_field_loop(
+    fields: @[FieldRow],
+    start: u64,
+    len: u64,
+    identity: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < fields.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true ->
+                    match fields[idx].identity == identity {
+                        true -> LookupU64 { found: true, value: fields[idx].child_type },
+                        false -> find_field_loop(fields, start, len, identity, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 iterative port of `runtime_structural_path_tip` and `definition.rs::family_path_tip`
+// (`allow_all_elements = true` steps `AllElements` over FixedArray / ElementView).
+machine path_tip_loop(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    segs: @[PathSeg],
+    start: u64,
+    len: u64,
+    off: u64,
+    cur_type: u64,
+    allow_all_elements: bool
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    let hit: LookupU64 = find_type_loop(types, cur_type, 0u64);
+    match hit.found && hit.value < types.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match off < len {
+                false -> hit,
+                true -> {
+                    let si: u64 = start +% off;
+                    match si < segs.length {
+                        false -> LookupU64 { found: false, value: 0u64 },
+                        true -> {
+                            let seg: PathSeg = segs[si];
+                            let row: TypeRow = types[hit.value];
+                            match seg.kind == SEG_FIELD {
+                                true ->
+                                    match row.shape == SHAPE_RECORD {
+                                        false -> LookupU64 { found: false, value: 0u64 },
+                                        true -> {
+                                            let fhit: LookupU64 = find_field_loop(fields, row.field_start, row.field_len, seg.id, 0u64);
+                                            match fhit.found {
+                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                true -> path_tip_loop(types, fields, segs, start, len, off + 1u64, fhit.value, allow_all_elements)
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match seg.kind == SEG_REFERENT {
+                                        true ->
+                                            match row.shape == SHAPE_REFERENCE {
+                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                true -> path_tip_loop(types, fields, segs, start, len, off + 1u64, row.inner_type, allow_all_elements)
+                                            },
+                                        false ->
+                                            match seg.kind == SEG_FIXED_INDEX {
+                                                true ->
+                                                    match row.shape == SHAPE_FIXED_ARRAY || row.shape == SHAPE_ELEMENT_VIEW {
+                                                        false -> LookupU64 { found: false, value: 0u64 },
+                                                        true -> path_tip_loop(types, fields, segs, start, len, off + 1u64, row.inner_type, allow_all_elements)
+                                                    },
+                                                false ->
+                                                    match seg.kind == SEG_ALL_ELEMENTS && allow_all_elements {
+                                                        true ->
+                                                            match row.shape == SHAPE_FIXED_ARRAY || row.shape == SHAPE_ELEMENT_VIEW {
+                                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                                true ->
+                                                                    path_tip_loop(
+                                                                        types,
+                                                                        fields,
+                                                                        segs,
+                                                                        start,
+                                                                        len,
+                                                                        off + 1u64,
+                                                                        row.inner_type,
+                                                                        allow_all_elements
+                                                                    )
+                                                            },
+                                                        false -> LookupU64 { found: false, value: 0u64 }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine family_path_tip(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    segs: @[PathSeg],
+    root: u64,
+    path: PathSlice
+) -> LookupU64 {
+    path_tip_loop(types, fields, segs, path.start, path.len, 0u64, root, true)
+}
+
+public machine output_leaf_access(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    segs: @[PathSeg],
+    result_type: u64,
+    path: PathSlice
+) -> RegionCheckResult {
+    let tip: LookupU64 = path_tip_loop(types, fields, segs, path.start, path.len, 0u64, result_type, false);
+    match tip.found && tip.value < types.length {
+        false -> RegionCheckResult {
+                status: STATUS_ERR_NO_OUTPUT_CARRIER,
+                argument_index: 0u64,
+                access: 0u64,
+                append_referent: false
+            },
+        true -> {
+            let row: TypeRow = types[tip.value];
+            let is_borrowed_leaf: bool = row.shape == SHAPE_REFERENCE || ((row.shape == SHAPE_ELEMENT_VIEW || row.shape == SHAPE_BORROWED_BYTE_VIEW
+                || row.shape == SHAPE_BOUNDED_BYTE_VIEW) && row.has_access);
+            match is_borrowed_leaf {
+                false -> RegionCheckResult {
+                        status: STATUS_ERR_NOT_BORROWED_DESCRIPTOR,
+                        argument_index: 0u64,
+                        access: 0u64,
+                        append_referent: false
+                    },
+                true -> RegionCheckResult {
+                        status: STATUS_OK,
+                        argument_index: 0u64,
+                        access: row.access,
+                        append_referent: false
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `declared_region` with pre-resolved output leaf access.
+public machine declared_region_with_access(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    segs: @[PathSeg],
+    params: @[ParamDeclRow],
+    input: LifetimeInputRow,
+    output_access: u64
+) -> RegionCheckResult {
+    match input.argument_index < params.length {
+        false -> RegionCheckResult {
+                status: STATUS_ERR_BAD_PARAM_INDEX,
+                argument_index: 0u64,
+                access: 0u64,
+                append_referent: false
+            },
+        true -> {
+            let param: ParamDeclRow = params[input.argument_index];
+            match admits_referent(output_access, input.access) {
+                false -> RegionCheckResult {
+                        status: STATUS_ERR_ACCESS_EXCEEDED,
+                        argument_index: 0u64,
+                        access: 0u64,
+                        append_referent: false
+                    },
+                true ->
+                    match input.kind == INPUT_REFERENT {
+                        true ->
+                            match param.access == input.access && param.access != ACCESS_OWNED {
+                                false -> RegionCheckResult {
+                                        status: STATUS_ERR_REFERENT_MISMATCH,
+                                        argument_index: 0u64,
+                                        access: 0u64,
+                                        append_referent: false
+                                    },
+                                true ->
+                                    RegionCheckResult {
+                                        status: STATUS_OK,
+                                        argument_index: input.argument_index,
+                                        access: output_access,
+                                        append_referent: false
+                                    }
+                            },
+                        false -> {
+                            let src: LookupU64 = path_tip_loop(types, fields, segs, input.path.start, input.path.len, 0u64, param.structural_type, false);
+                            match src.found && src.value < types.length {
+                                false -> RegionCheckResult {
+                                        status: STATUS_ERR_STORED_CARRIER,
+                                        argument_index: 0u64,
+                                        access: 0u64,
+                                        append_referent: false
+                                    },
+                                true -> {
+                                    let srow: TypeRow = types[src.value];
+                                    match srow.shape == SHAPE_REFERENCE && srow.access == input.access {
+                                        true ->
+                                            RegionCheckResult {
+                                                status: STATUS_OK,
+                                                argument_index: input.argument_index,
+                                                access: output_access,
+                                                append_referent: true
+                                            },
+                                        false -> {
+                                            let ok_view: bool = (srow.shape == SHAPE_ELEMENT_VIEW || srow.shape == SHAPE_BORROWED_BYTE_VIEW || srow.shape == SHAPE_BOUNDED_BYTE_VIEW)
+                                                && srow.has_access && srow.access == input.access;
+                                            match ok_view || srow.shape == SHAPE_BORROWING_OPAQUE {
+                                                true ->
+                                                    RegionCheckResult {
+                                                        status: STATUS_OK,
+                                                        argument_index: input.argument_index,
+                                                        access: output_access,
+                                                        append_referent: false
+                                                    },
+                                                false ->
+                                                    RegionCheckResult {
+                                                        status: STATUS_ERR_STORED_CARRIER,
+                                                        argument_index: 0u64,
+                                                        access: 0u64,
+                                                        append_referent: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine group_contains_path_loop(
+    segs: @[PathSeg],
+    results: @[PathSlice],
+    start: u64,
+    len: u64,
+    target: PathSlice,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> false,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < results.length {
+                false -> false,
+                true ->
+                    match cmp_path(segs, results[idx], target) == 0u64 {
+                        true -> true,
+                        false -> group_contains_path_loop(segs, results, start, len, target, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_unique_group_for_leaf_loop(
+    segs: @[PathSeg],
+    results: @[PathSlice],
+    groups: @[LifetimeGroupRow],
+    leaf: PathSlice,
+    idx: u64,
+    found: bool,
+    found_idx: u64
+) -> RegionCheckResult
+    requires idx <= groups.length
+    terminates by groups.length - idx
+{
+    match idx < groups.length {
+        false ->
+            match found {
+                false -> RegionCheckResult {
+                        status: STATUS_ERR_MISSING_LEAF,
+                        argument_index: 0u64,
+                        access: 0u64,
+                        append_referent: false
+                    },
+                true -> RegionCheckResult {
+                        status: STATUS_OK,
+                        argument_index: found_idx,
+                        access: 0u64,
+                        append_referent: false
+                    }
+            },
+        true -> {
+            let g: LifetimeGroupRow = groups[idx];
+            match group_contains_path_loop(segs, results, g.result_start, g.result_len, leaf, 0u64) {
+                false -> find_unique_group_for_leaf_loop(segs, results, groups, leaf, idx + 1u64, found, found_idx),
+                true ->
+                    match found {
+                        true -> RegionCheckResult {
+                                status: STATUS_ERR_DUPLICATE_LEAF,
+                                argument_index: 0u64,
+                                access: 0u64,
+                                append_referent: false
+                            },
+                        false -> find_unique_group_for_leaf_loop(segs, results, groups, leaf, idx + 1u64, true, idx)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_group_inputs_loop(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    segs: @[PathSeg],
+    params: @[ParamDeclRow],
+    inputs: @[LifetimeInputRow],
+    start: u64,
+    len: u64,
+    output_access: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> STATUS_OK,
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < inputs.length {
+                false -> STATUS_ERR_BAD_PARAM_INDEX,
+                true -> {
+                    let r: RegionCheckResult = declared_region_with_access(types, fields, segs, params, inputs[idx], output_access);
+                    match r.status == STATUS_OK {
+                        false -> r.status,
+                        true -> validate_group_inputs_loop(types, fields, segs, params, inputs, start, len, output_access, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_frontier_leaves_loop(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    segs: @[PathSeg],
+    params: @[ParamDeclRow],
+    result_type: u64,
+    inputs: @[LifetimeInputRow],
+    results: @[PathSlice],
+    groups: @[LifetimeGroupRow],
+    leaves: @[PathSlice],
+    idx: u64
+) -> u64
+    requires idx <= leaves.length
+    terminates by leaves.length - idx
+{
+    match idx < leaves.length {
+        false -> STATUS_OK,
+        true -> {
+            let leaf: PathSlice = leaves[idx];
+            let ghit: RegionCheckResult = find_unique_group_for_leaf_loop(segs, results, groups, leaf, 0u64, false, 0u64);
+            match ghit.status == STATUS_OK && ghit.argument_index < groups.length {
+                false -> ghit.status,
+                true -> {
+                    let g: LifetimeGroupRow = groups[ghit.argument_index];
+                    match g.input_len == 0u64 {
+                        true -> STATUS_ERR_EMPTY_INPUTS,
+                        false -> {
+                            let acc: RegionCheckResult = output_leaf_access(types, fields, segs, result_type, leaf);
+                            match acc.status == STATUS_OK {
+                                false -> acc.status,
+                                true -> {
+                                    let st: u64 = validate_group_inputs_loop(types, fields, segs, params, inputs, g.input_start, g.input_len, acc.access, 0u64);
+                                    match st == STATUS_OK {
+                                        false -> st,
+                                        true ->
+                                            validate_frontier_leaves_loop(types, fields, segs, params, result_type, inputs, results, groups, leaves, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `DeclaredReferenceResult::validate` over pre-collected leaves.
+public machine validate_declared_frontier(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    segs: @[PathSeg],
+    params: @[ParamDeclRow],
+    result_type: u64,
+    inputs: @[LifetimeInputRow],
+    results: @[PathSlice],
+    groups: @[LifetimeGroupRow],
+    leaves: @[PathSlice]
+) -> u64 {
+    let gv: GroupValidationResult = validate_result_lifetime_groups(segs, inputs, results, groups);
+    match gv.status == STATUS_OK {
+        false -> gv.status,
+        true ->
+            match gv.leaf_count == leaves.length {
+                false -> STATUS_ERR_LEAF_COUNT,
+                true -> validate_frontier_leaves_loop(types, fields, segs, params, result_type, inputs, results, groups, leaves, 0u64)
+            }
+    }
+}
+
+// 1:1 port of `definition.rs::signature_result_lifetimes` grouping & inline dedup
+// over sorted `(lifetime, input_key)` and `(lifetime, path_key)` arrays.
+machine advance_inputs_lt_loop(
+    sig_inputs: @[SigInputRow],
+    lifetime: u64,
+    idx: u64
+) -> u64
+    requires idx <= sig_inputs.length
+    terminates by sig_inputs.length - idx
+{
+    match idx < sig_inputs.length && sig_inputs[idx].lifetime < lifetime {
+        true -> advance_inputs_lt_loop(sig_inputs, lifetime, idx + 1u64),
+        false -> idx
+    }
+}
+
+machine copy_dedup_inputs_loop(
+    sig_inputs: @[SigInputRow],
+    lifetime: u64,
+    idx: u64,
+    out_inputs: @mutable [u64],
+    out_start: u64,
+    out_pos: u64
+) -> u64
+    requires idx <= sig_inputs.length
+    terminates by sig_inputs.length - idx
+{
+    match idx < sig_inputs.length && sig_inputs[idx].lifetime == lifetime {
+        false -> out_pos,
+        true -> {
+            let key: u64 = sig_inputs[idx].input_key;
+            let dup: bool = match out_pos > out_start {
+                false -> false,
+                true -> {
+                    let prev: u64 = out_pos - 1u64;
+                    match prev < out_inputs.length {
+                        true -> out_inputs[prev] == key,
+                        false -> false
+                    }
+                }
+            };
+            match dup {
+                true -> copy_dedup_inputs_loop(sig_inputs, lifetime, idx + 1u64, out_inputs, out_start, out_pos),
+                false ->
+                    match out_pos < out_inputs.length {
+                        false -> out_pos,
+                        true -> {
+                            out_inputs[out_pos] = key;
+                            copy_dedup_inputs_loop(sig_inputs, lifetime, idx + 1u64, out_inputs, out_start, out_pos +% 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine copy_dedup_results_loop(
+    sig_results: @[SigResultRow],
+    lifetime: u64,
+    idx: u64,
+    out_results: @mutable [u64],
+    out_start: u64,
+    out_pos: u64
+) -> LookupU64
+    requires idx <= sig_results.length
+    terminates by sig_results.length - idx
+{
+    match idx < sig_results.length && sig_results[idx].lifetime == lifetime {
+        false -> LookupU64 { found: true, value: out_pos },
+        true -> {
+            let key: u64 = sig_results[idx].path_key;
+            let dup: bool = match out_pos > out_start {
+                false -> false,
+                true -> {
+                    let prev: u64 = out_pos - 1u64;
+                    match prev < out_results.length {
+                        true -> out_results[prev] == key,
+                        false -> false
+                    }
+                }
+            };
+            match dup {
+                true -> copy_dedup_results_loop(sig_results, lifetime, idx + 1u64, out_results, out_start, out_pos),
+                false ->
+                    match out_pos < out_results.length {
+                        false -> LookupU64 { found: false, value: out_pos },
+                        true -> {
+                            out_results[out_pos] = key;
+                            copy_dedup_results_loop(sig_results, lifetime, idx + 1u64, out_results, out_start, out_pos +% 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine skip_same_lifetime_results_loop(
+    sig_results: @[SigResultRow],
+    lifetime: u64,
+    idx: u64
+) -> u64
+    requires idx <= sig_results.length
+    terminates by sig_results.length - idx
+{
+    match idx < sig_results.length && sig_results[idx].lifetime == lifetime {
+        true -> skip_same_lifetime_results_loop(sig_results, lifetime, idx + 1u64),
+        false -> idx
+    }
+}
+
+machine group_sig_lifetimes_loop(
+    sig_inputs: @[SigInputRow],
+    sig_results: @[SigResultRow],
+    res_idx: u64,
+    in_pos: u64,
+    res_out_pos: u64,
+    group_pos: u64,
+    out_inputs: @mutable [u64],
+    out_results: @mutable [u64],
+    out_groups: @mutable [GroupedRange],
+    fuel: u64
+) -> u64
+    requires res_idx <= sig_results.length
+    terminates by fuel
+{
+    match res_idx < sig_results.length {
+        false -> group_pos,
+        true ->
+            match fuel == 0u64 || group_pos >= out_groups.length {
+                true -> group_pos,
+                false -> {
+                    let lt: u64 = sig_results[res_idx].lifetime;
+                    let in_start_idx: u64 = advance_inputs_lt_loop(sig_inputs, lt, 0u64);
+                    let in_end_pos: u64 = match in_start_idx <= sig_inputs.length {
+                        true -> copy_dedup_inputs_loop(sig_inputs, lt, in_start_idx, out_inputs, in_pos, in_pos),
+                        false -> in_pos
+                    };
+                    let res_copied: LookupU64 = copy_dedup_results_loop(sig_results, lt, res_idx, out_results, res_out_pos, res_out_pos);
+                    let next_res_idx: u64 = skip_same_lifetime_results_loop(sig_results, lt, res_idx);
+                    out_groups[group_pos] = GroupedRange {
+                        lifetime: lt,
+                        input_start: in_pos,
+                        input_len: in_end_pos -% in_pos,
+                        result_start: res_out_pos,
+                        result_len: res_copied.value -% res_out_pos
+                    };
+                    match next_res_idx <= sig_results.length {
+                        false -> group_pos +% 1u64,
+                        true ->
+                            group_sig_lifetimes_loop(
+                                sig_inputs,
+                                sig_results,
+                                next_res_idx,
+                                in_end_pos,
+                                res_copied.value,
+                                group_pos +% 1u64,
+                                out_inputs,
+                                out_results,
+                                out_groups,
+                                fuel - 1u64
+                            )
+                    }
+                }
+            }
+    }
+}
+
+public machine group_signature_lifetimes(
+    sig_inputs: @[SigInputRow],
+    sig_results: @[SigResultRow],
+    out_inputs: @mutable [u64],
+    out_results: @mutable [u64],
+    out_groups: @mutable [GroupedRange]
+) -> u64 {
+    group_sig_lifetimes_loop(sig_inputs, sig_results, 0u64, 0u64, 0u64, 0u64, out_inputs, out_results, out_groups, sig_results.length)
+}

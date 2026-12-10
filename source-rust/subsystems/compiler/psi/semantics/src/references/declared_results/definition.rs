@@ -113,12 +113,12 @@ pub(super) fn signature_result_lifetimes(
         if groups.last().is_none_or(|(known, _)| *known != lifetime) {
             let start = inputs.partition_point(|(known, _)| *known < lifetime);
             let end = inputs.partition_point(|(known, _)| *known <= lifetime);
-            let mut sources = inputs[start..end]
-                .iter()
-                .map(|(_, input)| input.clone())
-                .collect::<Vec<_>>();
-            sources.sort_unstable();
-            sources.dedup();
+            let mut sources = Vec::with_capacity(end - start);
+            for (_, input) in &inputs[start..end] {
+                if sources.last() != Some(input) {
+                    sources.push(input.clone());
+                }
+            }
             groups.push((
                 lifetime,
                 DeclaredResultLifetime {
@@ -127,20 +127,18 @@ pub(super) fn signature_result_lifetimes(
                 },
             ));
         }
-        groups
+        let target = &mut groups
             .last_mut()
             .expect("the declared lifetime group was just installed")
             .1
-            .results
-            .push(path);
+            .results;
+        if target.last() != Some(&path) {
+            target.push(path);
+        }
     }
     let mut groups = groups
         .into_iter()
-        .map(|(_, mut group)| {
-            group.results.sort_unstable();
-            group.results.dedup();
-            group
-        })
+        .map(|(_, group)| group)
         .collect::<Vec<_>>();
     groups.sort_unstable();
     Ok(groups)
@@ -217,22 +215,25 @@ fn occurrences(
 /// share; a byte sequence has no element declaration and reaches none.
 fn family_path_tip<'a>(
     types: impl crate::StructuralDeclarations<'a>,
-    root: StructuralTypeId,
-    path: &[StructuralPathSegment],
+    mut root: StructuralTypeId,
+    mut path: &[StructuralPathSegment],
 ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
-    let Some(family) = path
-        .iter()
-        .position(|segment| *segment == StructuralPathSegment::AllElements)
-    else {
-        return crate::runtime_structural_path_tip(types, root, path);
-    };
-    let parent = crate::runtime_structural_path_tip(types.clone(), root, &path[..family])?;
-    match parent.shape {
-        StructuralTypeShape::FixedArray { element, .. }
-        | StructuralTypeShape::ElementView { element, .. } => {
-            family_path_tip(types, element, &path[family + 1..])
+    loop {
+        let Some(family) = path
+            .iter()
+            .position(|segment| *segment == StructuralPathSegment::AllElements)
+        else {
+            return crate::runtime_structural_path_tip(types, root, path);
+        };
+        let parent = crate::runtime_structural_path_tip(types.clone(), root, &path[..family])?;
+        match parent.shape {
+            StructuralTypeShape::FixedArray { element, .. }
+            | StructuralTypeShape::ElementView { element, .. } => {
+                root = element;
+                path = &path[family + 1..];
+            }
+            _ => return None,
         }
-        _ => None,
     }
 }
 
