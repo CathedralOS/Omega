@@ -1,0 +1,329 @@
+// Effect contract boolean and set dependency algebras and published telescope validation.
+// 1:1 port of `effect_contracts.rs` and `commitment.rs` validators.
+
+public const FLOW_USES: u8 = 0u8;
+public const FLOW_RETURNS: u8 = 1u8;
+public const FLOW_ACQUIRES: u8 = 2u8;
+public const FLOW_STORES: u8 = 3u8;
+public const FLOW_DERIVES: u8 = 4u8;
+
+public const EC_OK: u8 = 0u8;
+public const EC_ERR_NOT_NORMALIZED: u8 = 1u8;
+public const EC_ERR_OUT_OF_TELESCOPE: u8 = 2u8;
+
+public data BoolDepResult [copy] {
+    concrete: bool;
+    param_count: u64;
+}
+
+public data SetDepResult [copy] {
+    concrete_count: u64;
+    param_count: u64;
+}
+
+machine insert_sorted_u32_step(
+    buf: @mutable [u32],
+    j: u64,
+    key: u32
+) -> u64
+    requires j < buf.length
+    terminates?
+{
+    transition j == 0u64 {
+        true -> {
+            buf[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: u32 = buf[j - 1u64];
+            transition prev > key {
+                true -> {
+                    buf[j] = prev;
+                    insert_sorted_u32_step(buf, j - 1u64, key)
+                },
+                false -> {
+                    buf[j] = key;
+                    j
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_loop(
+    buf: @mutable [u32],
+    i: u64,
+    len: u64
+) -> u64
+    requires len <= buf.length
+    terminates?
+{
+    transition i >= len {
+        true -> 0u64,
+        false -> {
+            let key: u32 = buf[i];
+            _ = insert_sorted_u32_step(buf, i, key);
+            sort_u32_loop(buf, i + 1u64, len)
+        }
+    }
+}
+
+machine dedup_sorted_u32_loop(
+    buf: @mutable [u32],
+    r: u64,
+    w: u64,
+    len: u64
+) -> u64
+    requires len <= buf.length
+    requires w <= r
+    requires w > 0u64
+    requires r <= len
+    terminates?
+{
+    transition r >= len {
+        true -> w,
+        false -> {
+            let cur: u32 = buf[r];
+            let prev: u32 = buf[w - 1u64];
+            transition cur != prev {
+                true -> {
+                    buf[w] = cur;
+                    dedup_sorted_u32_loop(buf, r + 1u64, w + 1u64, len)
+                },
+                false -> dedup_sorted_u32_loop(buf, r + 1u64, w, len)
+            }
+        }
+    }
+}
+
+public machine sort_and_dedup_u32(
+    buf: @mutable [u32],
+    len: u64
+) -> u64
+    requires len <= buf.length
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> {
+            _ = sort_u32_loop(buf, 1u64, len);
+            dedup_sorted_u32_loop(buf, 1u64, 1u64, len)
+        }
+    }
+}
+
+machine is_strictly_increasing_u32_loop(
+    buf: @[u32],
+    idx: u64,
+    len: u64
+) -> bool
+    requires len <= buf.length
+    requires idx < len
+    terminates?
+{
+    transition idx + 1u64 >= len {
+        true -> true,
+        false -> {
+            transition buf[idx] < buf[idx + 1u64] {
+                true -> is_strictly_increasing_u32_loop(buf, idx + 1u64, len),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine is_strictly_increasing_u32(
+    buf: @[u32],
+    len: u64
+) -> bool
+    requires len <= buf.length
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> true,
+        false -> is_strictly_increasing_u32_loop(buf, 0u64, len)
+    }
+}
+
+public machine bool_dep_normalize(
+    concrete: bool,
+    params: @mutable [u32],
+    param_count: u64
+) -> BoolDepResult
+    requires param_count <= params.length
+    terminates?
+{
+    transition concrete {
+        true -> BoolDepResult { concrete: true, param_count: 0u64 },
+        false -> BoolDepResult {
+                concrete: false,
+                param_count: sort_and_dedup_u32(params, param_count)
+            }
+    }
+}
+
+public machine bool_dep_is_normalized(
+    concrete: bool,
+    params: @[u32],
+    param_count: u64
+) -> bool
+    requires param_count <= params.length
+    terminates?
+{
+    transition concrete && param_count > 0u64 {
+        true -> false,
+        false -> is_strictly_increasing_u32(params, param_count)
+    }
+}
+
+machine append_u32_loop(
+    dst: @mutable [u32],
+    dst_len: u64,
+    src: @[u32],
+    src_idx: u64,
+    src_len: u64
+) -> u64
+    requires src_len <= src.length
+    terminates?
+{
+    let dcap: u64 = dst.length;
+    transition src_idx >= src_len || dst_len >= dcap {
+        true -> dst_len,
+        false -> {
+            dst[dst_len] = src[src_idx];
+            append_u32_loop(dst, dst_len + 1u64, src, src_idx + 1u64, src_len)
+        }
+    }
+}
+
+public machine bool_dep_join(
+    dst_concrete: bool,
+    dst_params: @mutable [u32],
+    dst_len: u64,
+    src_concrete: bool,
+    src_params: @[u32],
+    src_len: u64
+) -> BoolDepResult
+    requires dst_len <= dst_params.length
+    requires src_len <= src_params.length
+    terminates?
+{
+    transition dst_concrete || src_concrete {
+        true -> BoolDepResult { concrete: true, param_count: 0u64 },
+        false -> {
+            let combined: u64 = append_u32_loop(dst_params, dst_len, src_params, 0u64, src_len);
+            let dcap: u64 = dst_params.length;
+            transition combined <= dcap {
+                true -> BoolDepResult {
+                        concrete: false,
+                        param_count: sort_and_dedup_u32(dst_params, combined)
+                    },
+                false -> BoolDepResult { concrete: false, param_count: dcap }
+            }
+        }
+    }
+}
+
+machine eval_bool_params_loop(
+    params: @[u32],
+    idx: u64,
+    param_count: u64,
+    selected: @[u8],
+    acc: bool
+) -> bool
+    requires param_count <= params.length
+    terminates?
+{
+    transition idx >= param_count {
+        true -> acc,
+        false -> {
+            let p: u64 = params[idx] as u64;
+            let hit: bool = p < selected.length && selected[p] != 0u8;
+            eval_bool_params_loop(params, idx + 1u64, param_count, selected, acc || hit)
+        }
+    }
+}
+
+public machine bool_dep_evaluate(
+    concrete: bool,
+    params: @[u32],
+    param_count: u64,
+    selected: @[u8]
+) -> bool
+    requires param_count <= params.length
+    terminates?
+{
+    transition concrete {
+        true -> true,
+        false -> eval_bool_params_loop(params, 0u64, param_count, selected, false)
+    }
+}
+
+public machine validate_published_bool_dep(
+    concrete: bool,
+    params: @[u32],
+    param_count: u64,
+    telescope_len: u64
+) -> u8
+    requires param_count <= params.length
+    terminates?
+{
+    transition !bool_dep_is_normalized(concrete, params, param_count) {
+        true -> EC_ERR_NOT_NORMALIZED,
+        false -> {
+            transition param_count > 0u64 {
+                true -> {
+                    let max_p: u64 = params[param_count - 1u64] as u64;
+                    transition max_p >= telescope_len {
+                        true -> EC_ERR_OUT_OF_TELESCOPE,
+                        false -> EC_OK
+                    }
+                },
+                false -> EC_OK
+            }
+        }
+    }
+}
+
+public machine set_dep_normalize(
+    concrete: @mutable [u32],
+    concrete_len: u64,
+    params: @mutable [u32],
+    param_len: u64
+) -> SetDepResult
+    requires concrete_len <= concrete.length
+    requires param_len <= params.length
+    terminates?
+{
+    let nc: u64 = sort_and_dedup_u32(concrete, concrete_len);
+    let np: u64 = sort_and_dedup_u32(params, param_len);
+    SetDepResult { concrete_count: nc, param_count: np }
+}
+
+public machine validate_published_set_dep(
+    concrete: @[u32],
+    concrete_len: u64,
+    params: @[u32],
+    param_len: u64,
+    telescope_len: u64
+) -> u8
+    requires concrete_len <= concrete.length
+    requires param_len <= params.length
+    terminates?
+{
+    transition !is_strictly_increasing_u32(concrete, concrete_len) || !is_strictly_increasing_u32(params, param_len) {
+        true -> EC_ERR_NOT_NORMALIZED,
+        false -> {
+            transition param_len > 0u64 {
+                true -> {
+                    let max_p: u64 = params[param_len - 1u64] as u64;
+                    transition max_p >= telescope_len {
+                        true -> EC_ERR_OUT_OF_TELESCOPE,
+                        false -> EC_OK
+                    }
+                },
+                false -> EC_OK
+            }
+        }
+    }
+}

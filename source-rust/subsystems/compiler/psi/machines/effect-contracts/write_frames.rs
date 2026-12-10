@@ -105,19 +105,22 @@ fn path_covers<Field: Eq>(prefix: &(u32, Vec<Field>), candidate: &(u32, Vec<Fiel
     prefix.0 == candidate.0 && candidate.1.starts_with(&prefix.1)
 }
 
-/// Sort, deduplicate, and prefix-minimize a set of `(formal, fields)` paths.
+/// Sort, deduplicate, and prefix-minimize a set of `(formal, fields)` paths in place.
 pub fn normalize_write_frame_paths<Field: Ord>(paths: &mut Vec<(u32, Vec<Field>)>) {
+    if paths.len() <= 1 {
+        return;
+    }
     paths.sort_unstable();
-    let mut normalized: Vec<(u32, Vec<Field>)> = Vec::with_capacity(paths.len());
-    for path in paths.drain(..) {
-        if !normalized
-            .last()
-            .is_some_and(|prior| path_covers(prior, &path))
-        {
-            normalized.push(path);
+    let mut write = 1usize;
+    for read in 1..paths.len() {
+        if !path_covers(&paths[write - 1], &paths[read]) {
+            if write != read {
+                paths.swap(write, read);
+            }
+            write += 1;
         }
     }
-    *paths = normalized;
+    paths.truncate(write);
 }
 
 pub fn is_normalized_write_frame_paths<Field: Ord>(paths: &[(u32, Vec<Field>)]) -> bool {

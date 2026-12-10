@@ -1,0 +1,600 @@
+// Write-frame contract dependencies: prefix-minimizing path normalization,
+// target composition, dependency evaluation, and published validation.
+// 1:1 port of `source-rust/subsystems/compiler/psi/machines/effect-contracts/write_frames.rs`.
+
+public const MAX_PATH_FIELDS: u8 = 4u8;
+
+public const WF_EXACT: u8 = 1u8;
+public const WF_WHOLE: u8 = 2u8;
+public const WF_OPAQUE: u8 = 3u8;
+
+public const MAP_INVOKED: u8 = 1u8;
+public const MAP_FORMAL: u8 = 2u8;
+
+public const WF_OK: u8 = 0u8;
+public const WF_ERR_NOT_NORMALIZED: u8 = 1u8;
+public const WF_ERR_OUT_OF_TELESCOPE: u8 = 2u8;
+
+public data WritePath [copy] {
+    formal: u32;
+    depth: u8;
+    f0: u32;
+    f1: u32;
+    f2: u32;
+    f3: u32;
+}
+
+public data WriteFrameTarget [copy] {
+    kind: u8;
+    path: WritePath;
+}
+
+public data WriteFrameBinderMapping [copy] {
+    kind: u8;
+    binder: u32;
+    callee_formal: u32;
+    target: WriteFrameTarget;
+}
+
+public data ExtendPathResult [copy] {
+    ok: bool;
+    path: WritePath;
+}
+
+public data ComposeTargetResult [copy] {
+    ok: bool;
+    target: WriteFrameTarget;
+}
+
+public data EvalWriteFrameResult [copy] {
+    is_opaque: bool;
+    out_count: u64;
+}
+
+public machine empty_path(
+    formal: u32
+) -> WritePath {
+    WritePath {
+        formal: formal,
+        depth: 0u8,
+        f0: 0u32,
+        f1: 0u32,
+        f2: 0u32,
+        f3: 0u32
+    }
+}
+
+public machine path_field_at(
+    p: WritePath,
+    idx: u8
+) -> u32 {
+    transition idx == 0u8 {
+        true -> p.f0,
+        false -> {
+            transition idx == 1u8 {
+                true -> p.f1,
+                false -> {
+                    transition idx == 2u8 {
+                        true -> p.f2,
+                        false -> p.f3
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine path_fields_less_loop(
+    a: WritePath,
+    b: WritePath,
+    idx: u8
+) -> bool
+    terminates?
+{
+    transition idx >= a.depth || idx >= b.depth {
+        true -> {
+            a.depth < b.depth
+        },
+        false -> {
+            let af: u32 = path_field_at(a, idx);
+            let bf: u32 = path_field_at(b, idx);
+            transition af != bf {
+                true -> {
+                    af < bf
+                },
+                false -> path_fields_less_loop(a, b, idx + 1u8)
+            }
+        }
+    }
+}
+
+public machine path_less(
+    a: WritePath,
+    b: WritePath
+) -> bool
+    terminates?
+{
+    transition a.formal != b.formal {
+        true -> {
+            a.formal < b.formal
+        },
+        false -> path_fields_less_loop(a, b, 0u8)
+    }
+}
+
+machine path_prefix_match_loop(
+    prefix: WritePath,
+    cand: WritePath,
+    idx: u8
+) -> bool
+    terminates?
+{
+    transition idx >= prefix.depth {
+        true -> true,
+        false -> {
+            transition path_field_at(prefix, idx) != path_field_at(cand, idx) {
+                true -> false,
+                false -> path_prefix_match_loop(prefix, cand, idx + 1u8)
+            }
+        }
+    }
+}
+
+public machine path_covers(
+    prefix: WritePath,
+    candidate: WritePath
+) -> bool
+    terminates?
+{
+    transition prefix.formal != candidate.formal || prefix.depth > candidate.depth {
+        true -> false,
+        false -> path_prefix_match_loop(prefix, candidate, 0u8)
+    }
+}
+
+machine insert_sorted_path_step(
+    paths: @mutable [WritePath],
+    j: u64,
+    key: WritePath
+) -> u64
+    requires j < paths.length
+    terminates?
+{
+    transition j == 0u64 {
+        true -> {
+            paths[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: WritePath = paths[j - 1u64];
+            transition path_less(key, prev) {
+                true -> {
+                    paths[j] = prev;
+                    insert_sorted_path_step(paths, j - 1u64, key)
+                },
+                false -> {
+                    paths[j] = key;
+                    j
+                }
+            }
+        }
+    }
+}
+
+machine sort_paths_loop(
+    paths: @mutable [WritePath],
+    i: u64,
+    len: u64
+) -> u64
+    requires len <= paths.length
+    terminates?
+{
+    transition i >= len {
+        true -> 0u64,
+        false -> {
+            let key: WritePath = paths[i];
+            _ = insert_sorted_path_step(paths, i, key);
+            sort_paths_loop(paths, i + 1u64, len)
+        }
+    }
+}
+
+machine minimize_sorted_paths_loop(
+    paths: @mutable [WritePath],
+    r: u64,
+    w: u64,
+    len: u64
+) -> u64
+    requires len <= paths.length
+    requires w <= r
+    requires w > 0u64
+    requires r <= len
+    terminates?
+{
+    transition r >= len {
+        true -> w,
+        false -> {
+            let cur: WritePath = paths[r];
+            let prior: WritePath = paths[w - 1u64];
+            transition !path_covers(prior, cur) {
+                true -> {
+                    paths[w] = cur;
+                    minimize_sorted_paths_loop(paths, r + 1u64, w + 1u64, len)
+                },
+                false -> minimize_sorted_paths_loop(paths, r + 1u64, w, len)
+            }
+        }
+    }
+}
+
+// In-place sort, deduplicate, and prefix-minimize `(formal, fields)` paths.
+public machine normalize_write_frame_paths(
+    paths: @mutable [WritePath],
+    len: u64
+) -> u64
+    requires len <= paths.length
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> {
+            _ = sort_paths_loop(paths, 1u64, len);
+            minimize_sorted_paths_loop(paths, 1u64, 1u64, len)
+        }
+    }
+}
+
+machine is_norm_paths_loop(
+    paths: @[WritePath],
+    idx: u64,
+    len: u64
+) -> bool
+    requires len <= paths.length
+    requires idx < len
+    terminates?
+{
+    transition idx + 1u64 >= len {
+        true -> true,
+        false -> {
+            let a: WritePath = paths[idx];
+            let b: WritePath = paths[idx + 1u64];
+            transition path_less(a, b) && !path_covers(a, b) {
+                true -> is_norm_paths_loop(paths, idx + 1u64, len),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine is_normalized_write_frame_paths(
+    paths: @[WritePath],
+    len: u64
+) -> bool
+    requires len <= paths.length
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> true,
+        false -> is_norm_paths_loop(paths, 0u64, len)
+    }
+}
+
+machine pick_extended_field(
+    prefix: WritePath,
+    suffix: WritePath,
+    pos: u8
+) -> u32 {
+    let pd: u8 = prefix.depth;
+    let sd: u8 = suffix.depth;
+    transition pos < pd {
+        true -> path_field_at(prefix, pos),
+        false -> {
+            let rem: u8 = pos - pd;
+            transition rem < sd {
+                true -> path_field_at(suffix, rem),
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine extend_path(
+    formal: u32,
+    prefix: WritePath,
+    suffix: WritePath,
+    max_depth: u8
+) -> ExtendPathResult {
+    let total: u64 = (prefix.depth as u64) + (suffix.depth as u64);
+    let cap: u64 = max_depth as u64;
+    let hard_cap: u64 = MAX_PATH_FIELDS as u64;
+    transition total > cap || total > hard_cap {
+        true -> ExtendPathResult { ok: false, path: empty_path(formal) },
+        false ->
+            ExtendPathResult {
+                ok: true,
+                path: WritePath {
+                    formal: formal,
+                    depth: total as u8,
+                    f0: pick_extended_field(prefix, suffix, 0u8),
+                    f1: pick_extended_field(prefix, suffix, 1u8),
+                    f2: pick_extended_field(prefix, suffix, 2u8),
+                    f3: pick_extended_field(prefix, suffix, 3u8)
+                }
+            }
+    }
+}
+
+public machine compose_target(
+    caller_target: WriteFrameTarget,
+    callee_target: WriteFrameTarget,
+    max_depth: u8
+) -> ComposeTargetResult {
+    let opaque: WriteFrameTarget = WriteFrameTarget { kind: WF_OPAQUE, path: empty_path(0u32) };
+    transition caller_target.kind == WF_OPAQUE || callee_target.kind == WF_OPAQUE {
+        true -> ComposeTargetResult { ok: true, target: opaque },
+        false -> {
+            transition caller_target.kind == WF_WHOLE {
+                true -> ComposeTargetResult { ok: true, target: caller_target },
+                false -> {
+                    let ext: ExtendPathResult = extend_path(caller_target.path.formal, caller_target.path, callee_target.path, max_depth);
+                    transition !ext.ok {
+                        true -> ComposeTargetResult { ok: false, target: opaque },
+                        false -> {
+                            transition callee_target.kind == WF_WHOLE {
+                                true -> ComposeTargetResult {
+                                        ok: true,
+                                        target: WriteFrameTarget { kind: WF_WHOLE, path: ext.path }
+                                    },
+                                false -> ComposeTargetResult {
+                                        ok: true,
+                                        target: WriteFrameTarget { kind: WF_EXACT, path: ext.path }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_paths_loop(
+    src: @[WritePath],
+    idx: u64,
+    src_len: u64,
+    dst: @mutable [WritePath],
+    dst_len: u64
+) -> u64
+    requires src_len <= src.length
+    terminates?
+{
+    let dcap: u64 = dst.length;
+    transition idx >= src_len || dst_len >= dcap {
+        true -> dst_len,
+        false -> {
+            dst[dst_len] = src[idx];
+            copy_paths_loop(src, idx + 1u64, src_len, dst, dst_len + 1u64)
+        }
+    }
+}
+
+machine apply_callee_paths_loop(
+    callee_paths: @[WritePath],
+    idx: u64,
+    end: u64,
+    callee_formal: u32,
+    target: WriteFrameTarget,
+    out_paths: @mutable [WritePath],
+    out_count: u64
+) -> EvalWriteFrameResult
+    requires end <= callee_paths.length
+    terminates?
+{
+    transition idx >= end {
+        true -> EvalWriteFrameResult { is_opaque: false, out_count: out_count },
+        false -> {
+            let cp: WritePath = callee_paths[idx];
+            transition cp.formal != callee_formal {
+                true -> apply_callee_paths_loop(callee_paths, idx + 1u64, end, callee_formal, target, out_paths, out_count),
+                false -> {
+                    transition target.kind == WF_OPAQUE {
+                        true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
+                        false -> {
+                            let ocap: u64 = out_paths.length;
+                            transition target.kind == WF_WHOLE {
+                                true -> {
+                                    transition out_count < ocap {
+                                        true -> {
+                                            out_paths[out_count] = target.path;
+                                            apply_callee_paths_loop(callee_paths, idx + 1u64, end, callee_formal, target, out_paths, out_count + 1u64)
+                                        },
+                                        false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
+                                    }
+                                },
+                                false -> {
+                                    let ext: ExtendPathResult = extend_path(target.path.formal, target.path, cp, MAX_PATH_FIELDS);
+                                    transition !ext.ok || out_count >= ocap {
+                                        true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
+                                        false -> {
+                                            out_paths[out_count] = ext.path;
+                                            apply_callee_paths_loop(callee_paths, idx + 1u64, end, callee_formal, target, out_paths, out_count + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_mappings_loop(
+    mappings: @[WriteFrameBinderMapping],
+    idx: u64,
+    map_count: u64,
+    binder_is_opaque: @[u8],
+    binder_start: @[u64],
+    binder_end: @[u64],
+    callee_paths: @[WritePath],
+    out_paths: @mutable [WritePath],
+    out_count: u64
+) -> EvalWriteFrameResult
+    requires map_count <= mappings.length
+    terminates?
+{
+    transition idx >= map_count {
+        true -> EvalWriteFrameResult { is_opaque: false, out_count: out_count },
+        false -> {
+            let m: WriteFrameBinderMapping = mappings[idx];
+            let b: u64 = m.binder as u64;
+            let b_opaque: bool = b >= binder_is_opaque.length || binder_is_opaque[b] != 0u8;
+            transition b_opaque {
+                true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
+                false -> {
+                    transition m.kind == MAP_INVOKED {
+                        true ->
+                            eval_mappings_loop(mappings, idx + 1u64, map_count, binder_is_opaque, binder_start, binder_end, callee_paths, out_paths, out_count),
+                        false -> {
+                            transition b < binder_start.length && b < binder_end.length {
+                                true -> {
+                                    let s: u64 = binder_start[b];
+                                    let e: u64 = binder_end[b];
+                                    transition e <= callee_paths.length {
+                                        true -> {
+                                            let sub: EvalWriteFrameResult = apply_callee_paths_loop(
+                                                callee_paths,
+                                                s,
+                                                e,
+                                                m.callee_formal,
+                                                m.target,
+                                                out_paths,
+                                                out_count
+                                            );
+                                            transition sub.is_opaque {
+                                                true -> sub,
+                                                false ->
+                                                    eval_mappings_loop(
+                                                        mappings,
+                                                        idx + 1u64,
+                                                        map_count,
+                                                        binder_is_opaque,
+                                                        binder_start,
+                                                        binder_end,
+                                                        callee_paths,
+                                                        out_paths,
+                                                        sub.out_count
+                                                    )
+                                            }
+                                        },
+                                        false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
+                                    }
+                                },
+                                false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine evaluate_write_frame_dependency(
+    is_opaque: bool,
+    concrete_paths: @[WritePath],
+    concrete_count: u64,
+    mappings: @[WriteFrameBinderMapping],
+    map_count: u64,
+    binder_is_opaque: @[u8],
+    binder_start: @[u64],
+    binder_end: @[u64],
+    callee_paths: @[WritePath],
+    out_paths: @mutable [WritePath]
+) -> EvalWriteFrameResult
+    requires concrete_count <= concrete_paths.length
+    requires map_count <= mappings.length
+    terminates?
+{
+    transition is_opaque {
+        true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
+        false -> {
+            let init_count: u64 = copy_paths_loop(concrete_paths, 0u64, concrete_count, out_paths, 0u64);
+            let res: EvalWriteFrameResult = eval_mappings_loop(
+                mappings,
+                0u64,
+                map_count,
+                binder_is_opaque,
+                binder_start,
+                binder_end,
+                callee_paths,
+                out_paths,
+                init_count
+            );
+            transition res.is_opaque {
+                true -> res,
+                false -> {
+                    let ocap: u64 = out_paths.length;
+                    let cnt: u64 = res.out_count;
+                    transition cnt <= ocap {
+                        true -> EvalWriteFrameResult {
+                                is_opaque: false,
+                                out_count: normalize_write_frame_paths(out_paths, cnt)
+                            },
+                        false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_mapping_binders_loop(
+    mappings: @[WriteFrameBinderMapping],
+    idx: u64,
+    map_count: u64,
+    param_count: u64
+) -> bool
+    requires map_count <= mappings.length
+    terminates?
+{
+    transition idx >= map_count {
+        true -> true,
+        false -> {
+            let b: u64 = mappings[idx].binder as u64;
+            transition b >= param_count {
+                true -> false,
+                false -> check_mapping_binders_loop(mappings, idx + 1u64, map_count, param_count)
+            }
+        }
+    }
+}
+
+public machine validate_published_write_frame_dependency(
+    is_opaque: bool,
+    paths: @[WritePath],
+    path_count: u64,
+    mappings: @[WriteFrameBinderMapping],
+    map_count: u64,
+    param_count: u64
+) -> u8
+    requires path_count <= paths.length
+    requires map_count <= mappings.length
+    terminates?
+{
+    transition is_opaque {
+        true -> WF_OK,
+        false -> {
+            transition !is_normalized_write_frame_paths(paths, path_count) {
+                true -> WF_ERR_NOT_NORMALIZED,
+                false -> {
+                    transition check_mapping_binders_loop(mappings, 0u64, map_count, param_count) {
+                        true -> WF_OK,
+                        false -> WF_ERR_OUT_OF_TELESCOPE
+                    }
+                }
+            }
+        }
+    }
+}
