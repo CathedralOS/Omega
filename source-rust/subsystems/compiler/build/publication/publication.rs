@@ -223,12 +223,15 @@ fn publish_flat_native_files<'file>(
         if requirement.contains(['\t', '\r', '\n']) {
             return Err("component requirement cannot be represented in the export index".into());
         }
-        export_index.push_str(&format!(
-            "{}\t{}\t{}\n",
+        use std::fmt::Write;
+        writeln!(
+            &mut export_index,
+            "{}\t{}\t{}",
             requirement,
             component.locator().image_filename(),
             component.locator().export_symbol(),
-        ));
+        )
+        .expect("writing to String");
     }
     staged.push(stage_exact_bytes(
         &directory.join("omega-components.tsv"),

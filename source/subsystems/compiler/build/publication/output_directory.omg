@@ -1,0 +1,115 @@
+// Build-directory ownership marker format (`.omega-owner`) and admission identity verification.
+// Mirrors `source-rust/subsystems/compiler/build/publication/output_directory.rs` 1:1.
+
+use components_wasm.omg as cw;
+
+// Owner check outcomes.
+public const OWNER_OK: u8 = 0u8;
+public const OWNER_ALIASED_ROOT: u8 = 1u8;
+public const OWNER_INVALID: u8 = 2u8;
+
+public data OwnerCheckResult [copy] {
+    status: u8;
+    recorded_start: u64;
+    recorded_len: u64;
+}
+
+public data DirectoryIdentity [copy] {
+    canonical_path_hash: u64;
+    dev: u64;
+    ino: u64;
+}
+
+machine owner_prefix(
+) -> [u8; 35] {
+    "omega-build-directory-owner 1\nroot "
+}
+
+machine copy_bytes(
+    dst: @mutable [u8],
+    src: @[u8],
+    i: u64
+)
+    requires src.length <= dst.length
+    requires i <= src.length
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[i] = src[i];
+            copy_bytes(dst, src, i + 1u64)
+        },
+        _ -> done()
+    }
+    machine done() {
+    }
+}
+
+// Formats `"omega-build-directory-owner 1\nroot <root>\n"`.
+public machine format_owner_record(
+    root: @[u8],
+    out: @mutable [u8]
+) -> |cw|::WriteNameResult
+    terminates?
+{
+    let prefix: [u8; 35] = owner_prefix();
+    match root.length == 0u64 || out.length < 36u64 || root.length > out.length - 36u64 {
+        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+        _ -> {
+            let end_root: u64 = 35u64 + root.length;
+            copy_bytes(@mutable out[0u64..35u64], @prefix[..], 0u64);
+            copy_bytes(@mutable out[35u64..end_root], root, 0u64);
+            out[end_root] = 10u8; // '\n'
+            |cw|::WriteNameResult { ok: true, len: end_root + 1u64 }
+        }
+    }
+}
+
+// Mirrors `check_owner` parsing and comparison of `.omega-owner`.
+public machine check_owner_record(
+    contents: @[u8],
+    requested_root: @[u8]
+) -> OwnerCheckResult
+    terminates?
+{
+    let prefix: [u8; 35] = owner_prefix();
+    match contents.length <= 36u64 {
+        true -> OwnerCheckResult {
+                status: OWNER_INVALID,
+                recorded_start: 0u64,
+                recorded_len: 0u64
+            },
+        _ ->
+            match !|cw|::bytes_eq(@contents[0u64..35u64], @prefix[..]) || contents[contents.length - 1u64] != 10u8 {
+                true -> OwnerCheckResult {
+                        status: OWNER_INVALID,
+                        recorded_start: 0u64,
+                        recorded_len: 0u64
+                    },
+                _ -> {
+                    let rec_len: u64 = (contents.length - 1u64) - 35u64;
+                    let recorded: @[u8] = @contents[35u64..contents.length - 1u64];
+                    match |cw|::bytes_eq(recorded, requested_root) {
+                        true -> OwnerCheckResult {
+                                status: OWNER_OK,
+                                recorded_start: 35u64,
+                                recorded_len: rec_len
+                            },
+                        _ -> OwnerCheckResult {
+                                status: OWNER_ALIASED_ROOT,
+                                recorded_start: 35u64,
+                                recorded_len: rec_len
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `confirm_admitted`: returns true iff the canonical path and filesystem object `(dev, ino)` did not move.
+public machine confirm_admitted(
+    admitted: DirectoryIdentity,
+    observed: DirectoryIdentity
+) -> bool {
+    admitted.canonical_path_hash == observed.canonical_path_hash && admitted.dev == observed.dev && admitted.ino == observed.ino
+}

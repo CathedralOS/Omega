@@ -12,11 +12,13 @@ use platform_custody::file_publication::{install_staged_files, stage_exact_bytes
 use crate::publish_flat_native_files;
 
 pub fn companion_wit_file_name(wasm_file_name: &str) -> String {
-    if let Some(stem) = wasm_file_name.strip_suffix(".wasm") {
-        format!("{stem}.wit")
-    } else {
-        format!("{wasm_file_name}.wit")
-    }
+    let stem = wasm_file_name
+        .strip_suffix(".wasm")
+        .unwrap_or(wasm_file_name);
+    let mut out = String::with_capacity(stem.len() + 4);
+    out.push_str(stem);
+    out.push_str(".wit");
+    out
 }
 
 pub fn companion_wit_entry(artifact: &RetainedWasmArtifact) -> Option<(String, &[u8])> {

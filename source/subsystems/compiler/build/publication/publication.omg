@@ -1,0 +1,316 @@
+// Flat native publication index formatting, shared-component agreement, and companion collision checks.
+// Mirrors `source-rust/subsystems/compiler/build/publication/publication.rs` 1:1.
+
+use components_wasm.omg as cw;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+// Publication check status codes.
+public const PUB_OK: u8 = 0u8;
+public const PUB_ERR_TARGET_MISMATCH: u8 = 1u8;
+public const PUB_ERR_SHARED_DISAGREE: u8 = 2u8;
+public const PUB_ERR_INVALID_TSV_FIELD: u8 = 3u8;
+public const PUB_ERR_BUFFER_SMALL: u8 = 4u8;
+public const PUB_ERR_COMPANION_COLLISION: u8 = 5u8;
+public const PUB_ERR_COMPANION_DISAGREE: u8 = 6u8;
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ComponentExportRow [copy] {
+    target_tag: u8;
+    locator_hash: u64;
+    description_hash: u64;
+    requirement: TextSpan;
+    image_filename: TextSpan;
+    export_symbol: TextSpan;
+}
+
+public data CompanionFileRow [copy] {
+    filename: TextSpan;
+    contents_hash: u64;
+}
+
+public data FormatIndexResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+machine index_header(
+) -> [u8; 27] {
+    "omega-native-components-v1\n"
+}
+
+machine copy_bytes(
+    dst: @mutable [u8],
+    src: @[u8],
+    i: u64
+)
+    requires src.length <= dst.length
+    requires i <= src.length
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[i] = src[i];
+            copy_bytes(dst, src, i + 1u64)
+        },
+        _ -> done()
+    }
+    machine done() {
+    }
+}
+
+// Rejects `\t` (9), `\n` (10), `\r` (13) in `omega-components.tsv` requirement fields.
+public machine requirement_is_tsv_safe(
+    text: @[u8]
+) -> bool
+    terminates?
+{
+    scan(text, 0u64)
+
+    machine scan(
+        s: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= s.length
+        terminates?
+    {
+        transition i < s.length {
+            true ->
+                match s[i] == 9u8 || s[i] == 10u8 || s[i] == 13u8 {
+                    true -> false,
+                    _ -> scan(s, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors the component export-index builder in `publish_flat_native_files`.
+public machine format_component_export_index(
+    expected_target: u8,
+    rows: @[ComponentExportRow],
+    pool: @[u8],
+    out: @mutable [u8]
+) -> FormatIndexResult
+    terminates?
+{
+    let hdr: [u8; 27] = index_header();
+    match out.length < 27u64 {
+        true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
+        _ -> {
+            copy_bytes(@mutable out[0u64..27u64], @hdr[..], 0u64);
+            loop_rows(expected_target, rows, pool, out, 0u64, 27u64)
+        }
+    }
+
+    // Returns 0 = no prior locator, 1 = prior locator matches description, 2 = prior locator disagrees.
+    machine check_prior(
+        rows: @[ComponentExportRow],
+        loc: u64,
+        desc: u64,
+        j: u64,
+        limit: u64
+    ) -> u8
+        requires limit <= rows.length
+        requires j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true ->
+                match rows[j].locator_hash == loc {
+                    true ->
+                        match rows[j].description_hash == desc {
+                            true -> 1u8,
+                            _ -> 2u8
+                        },
+                    _ -> check_prior(rows, loc, desc, j + 1u64, limit)
+                },
+            _ -> 0u8
+        }
+    }
+
+    machine append_span(
+        pool: @[u8],
+        s: TextSpan,
+        out: @mutable [u8],
+        pos: u64
+    ) -> FormatIndexResult
+        requires pos <= out.length
+        terminates?
+    {
+        match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+            false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: pos },
+            true ->
+                match s.len <= out.length - pos && pos <= U64_MAX - s.len {
+                    false -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: pos },
+                    true -> {
+                        copy_bytes(@mutable out[pos..pos + s.len], @pool[s.start..s.start + s.len], 0u64);
+                        FormatIndexResult { status: PUB_OK, len: pos + s.len }
+                    }
+                }
+        }
+    }
+
+    machine loop_rows(
+        exp_t: u8,
+        rows: @[ComponentExportRow],
+        pool: @[u8],
+        out: @mutable [u8],
+        i: u64,
+        pos: u64
+    ) -> FormatIndexResult
+        requires i <= rows.length
+        requires pos <= out.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let r: ComponentExportRow = rows[i];
+                match r.target_tag != exp_t {
+                    true -> FormatIndexResult { status: PUB_ERR_TARGET_MISMATCH, len: 0u64 },
+                    _ -> {
+                        let prior: u8 = check_prior(rows, r.locator_hash, r.description_hash, 0u64, i);
+                        match prior {
+                            2u8 -> FormatIndexResult { status: PUB_ERR_SHARED_DISAGREE, len: 0u64 },
+                            1u8 -> loop_rows(exp_t, rows, pool, out, i + 1u64, pos),
+                            _ ->
+                                match r.requirement.start <= pool.length && r.requirement.len <= pool.length - r.requirement.start && r.requirement.start <= U64_MAX - r.requirement.len {
+                                    false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: 0u64 },
+                                    true ->
+                                        match !requirement_is_tsv_safe(@pool[r.requirement.start..r.requirement.start + r.requirement.len]) {
+                                            true -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: 0u64 },
+                                            _ -> {
+                                                let w1: FormatIndexResult = append_span(pool, r.requirement, out, pos);
+                                                match w1.status != PUB_OK || w1.len >= out.length {
+                                                    true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
+                                                    _ -> {
+                                                        out[w1.len] = 9u8; // '\t'
+                                                        let w2: FormatIndexResult = append_span(pool, r.image_filename, out, w1.len + 1u64);
+                                                        match w2.status != PUB_OK || w2.len >= out.length {
+                                                            true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
+                                                            _ -> {
+                                                                out[w2.len] = 9u8; // '\t'
+                                                                let w3: FormatIndexResult = append_span(pool, r.export_symbol, out, w2.len + 1u64);
+                                                                match w3.status != PUB_OK || w3.len >= out.length {
+                                                                    true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
+                                                                    _ -> {
+                                                                        out[w3.len] = 10u8; // '\n'
+                                                                        loop_rows(exp_t, rows, pool, out, i + 1u64, w3.len + 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> FormatIndexResult { status: PUB_OK, len: pos }
+        }
+    }
+}
+
+// Mirrors companion collision and duplicate-image agreement checks in `publish_flat_native_files`.
+public machine check_companion_files(
+    output_filename: @[u8],
+    component_filenames: @[TextSpan],
+    companions: @[CompanionFileRow],
+    pool: @[u8]
+) -> u8
+    terminates?
+{
+    scan(output_filename, component_filenames, companions, pool, 0u64)
+
+    machine collides_with_components(
+        comp_names: @[TextSpan],
+        pool: @[u8],
+        name: @[u8],
+        j: u64
+    ) -> bool
+        requires j <= comp_names.length
+        terminates?
+    {
+        transition j < comp_names.length {
+            true -> {
+                let s: TextSpan = comp_names[j];
+                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+                    true ->
+                        match |cw|::bytes_eq(@pool[s.start..s.start + s.len], name) {
+                            true -> true,
+                            _ -> collides_with_components(comp_names, pool, name, j + 1u64)
+                        },
+                    _ -> collides_with_components(comp_names, pool, name, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine prior_disagrees(
+        comps: @[CompanionFileRow],
+        pool: @[u8],
+        name: @[u8],
+        hash: u64,
+        j: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= comps.length
+        requires j <= limit
+        terminates?
+    {
+        transition j < limit {
+            true -> {
+                let s: TextSpan = comps[j].filename;
+                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+                    true ->
+                        match |cw|::bytes_eq(@pool[s.start..s.start + s.len], name) {
+                            true -> comps[j].contents_hash != hash,
+                            _ -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
+                        },
+                    _ -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine scan(
+        out_name: @[u8],
+        comp_names: @[TextSpan],
+        comps: @[CompanionFileRow],
+        pool: @[u8],
+        i: u64
+    ) -> u8
+        requires i <= comps.length
+        terminates?
+    {
+        transition i < comps.length {
+            true -> {
+                let c: CompanionFileRow = comps[i];
+                match c.filename.start <= pool.length && c.filename.len <= pool.length - c.filename.start && c.filename.start <= U64_MAX - c.filename.len {
+                    false -> PUB_ERR_COMPANION_COLLISION,
+                    true -> {
+                        let name: @[u8] = @pool[c.filename.start..c.filename.start + c.filename.len];
+                        match |cw|::bytes_eq(out_name, name) || collides_with_components(comp_names, pool, name, 0u64) {
+                            true -> PUB_ERR_COMPANION_COLLISION,
+                            _ ->
+                                match prior_disagrees(comps, pool, name, c.contents_hash, 0u64, i) {
+                                    true -> PUB_ERR_COMPANION_DISAGREE,
+                                    _ -> scan(out_name, comp_names, comps, pool, i + 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> PUB_OK
+        }
+    }
+}

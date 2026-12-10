@@ -217,7 +217,11 @@ fn check_owner(build_dir: &Path, root: &str) -> Result<(), BuildDirConflict> {
     let invalid = || BuildDirConflict::InvalidOwner {
         build_dir: build_dir.to_owned(),
     };
-    let expected = format!("{OWNER_MAGIC}\nroot {root}\n");
+    let mut expected = String::with_capacity(OWNER_MAGIC.len() + 7 + root.len());
+    expected.push_str(OWNER_MAGIC);
+    expected.push_str("\nroot ");
+    expected.push_str(root);
+    expected.push('\n');
     match fs::read_to_string(&owner) {
         Ok(contents) if contents == expected => Ok(()),
         Ok(contents) => {
