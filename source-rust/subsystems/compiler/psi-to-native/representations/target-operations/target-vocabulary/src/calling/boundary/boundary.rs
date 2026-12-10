@@ -105,6 +105,10 @@ pub fn conventional_atomic_once_layout_closed(
     integer: semantic_vocabulary::ClosedIntegerType,
     custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody,
 ) -> Option<ConventionalSumLayout> {
+    if integer.is_address() {
+        return None;
+    }
+    let field = ValueShape::for_closed_integer(integer)?;
     terminal_psi::types::atomic_once_outcome_cases(
         declaration,
         ScalarType::Integer(integer.as_checking()),
@@ -121,10 +125,6 @@ pub fn conventional_atomic_once_layout_closed(
             })
             .flatten()
     })?;
-    if integer.is_address() {
-        return None;
-    }
-    let field = ValueShape::for_closed_integer(integer)?;
     let cases = custody
         .outcome_identity
         .cases()

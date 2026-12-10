@@ -1,0 +1,858 @@
+// Native field assignments, wire encoding, and wrapper scratch-frame sizing
+// for authenticated core activation calls.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/calling/fixed_activation.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+
+// TerminalActivationStorage tags.
+public const STORAGE_FIXED: u8 = 0u8;
+public const STORAGE_SPLIT: u8 = 1u8;
+
+// ActivationOperation wire ordinals (0..=12, matching `FixedActivationBinding::encode`).
+public const ACT_OP_PREPARE: u8 = 0u8;
+public const ACT_OP_STEP_FIXED: u8 = 1u8;
+public const ACT_OP_PARK: u8 = 2u8;
+public const ACT_OP_RESUME: u8 = 3u8;
+public const ACT_OP_PARK_SHARED: u8 = 4u8;
+public const ACT_OP_PARK_MUTABLE: u8 = 5u8;
+public const ACT_OP_OPEN_LEASE: u8 = 6u8;
+public const ACT_OP_LEASE_GET: u8 = 7u8;
+public const ACT_OP_LEASE_GET_MUTABLE: u8 = 8u8;
+public const ACT_OP_RESUME_LEASE: u8 = 9u8;
+public const ACT_OP_STEP_FIXED_PROGRESS: u8 = 10u8;
+public const ACT_OP_STEP_SPLIT: u8 = 11u8;
+public const ACT_OP_STEP_SPLIT_PROGRESS: u8 = 12u8;
+
+// FixedActivationAction wire tags (0..=8, matching `FixedActivationCall::encode`).
+public const ACTION_PREPARE: u8 = 0u8;
+public const ACTION_STEP: u8 = 1u8;
+public const ACTION_PARK: u8 = 2u8;
+public const ACTION_RESUME: u8 = 3u8;
+public const ACTION_PARK_LEASE: u8 = 4u8;
+public const ACTION_OPEN_LEASE: u8 = 5u8;
+public const ACTION_LEASE_GET: u8 = 6u8;
+public const ACTION_RESUME_LEASE: u8 = 7u8;
+public const ACTION_STEP_SPLIT: u8 = 8u8;
+
+// ValueClass tags for `FixedCallFrame` home width computation.
+public const FRAME_VCLASS_ORDINARY: u8 = 0u8;
+public const FRAME_VCLASS_BORROWED_REF: u8 = 1u8;
+public const FRAME_VCLASS_BORROWED_SCALAR_REF: u8 = 2u8;
+
+// CallingPolicy tags (subset relevant to `FixedCallFrame`).
+public const CALL_POLICY_SYSV: u8 = 0u8;
+public const CALL_POLICY_MICROSOFT_X64: u8 = 1u8;
+public const CALL_POLICY_AAPCS64: u8 = 2u8;
+public const CALL_POLICY_WASM: u8 = 3u8;
+
+const U32_MAX_U64: u64 = 4294967295u64;
+const FRAME_MAX_BYTES: u32 = 2147483631u32; // i32::MAX as u32 - 16
+
+public data FixedField [copy] {
+    offset: u32;
+    bytes: u32;
+}
+
+public data FixedCase3 [copy] {
+    tag: u64;
+    field_count: u8;
+    f0: FixedField;
+    f1: FixedField;
+    f2: FixedField;
+}
+
+public data FixedActivationBinding [copy] {
+    boundary: u64;
+    operation: u8;
+}
+
+public data FixedActivationAction [copy] {
+    kind: u8;
+    storage: u8;
+    worker: u64;
+    progress_or_mut: bool;
+    mode: u8;
+    anchor: FixedField;
+    payload_type: u32;
+    reply_type: u32;
+    reply_bytes: u32;
+    tag_field: FixedField;
+    case0: FixedCase3;
+    case1: FixedCase3;
+    case2: FixedCase3;
+}
+
+public data FixedActivationCall [copy] {
+    boundary: u64;
+    profile: u8;
+    action: FixedActivationAction;
+}
+
+public data FrameShapeArg [copy] {
+    class: u8;
+    byte_size: u32;
+}
+
+public data FixedCallFrameSummary [copy] {
+    valid: bool;
+    has_lr_slot: bool;
+    lr_slot: u32;
+    output_pointer: u32;
+    input_pointer: u32;
+    backing: u32;
+    result_offset: u32;
+    result_width: u32;
+    frame_bytes: u32;
+    stack_bias: u32;
+    caller_stack_bytes: u64;
+}
+
+public data EncodeResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public machine action_prepares_split(
+    action: FixedActivationAction
+) -> bool {
+    action.kind == ACTION_PREPARE && action.storage == STORAGE_SPLIT
+}
+
+public machine action_operation(
+    action: FixedActivationAction
+) -> u8 {
+    match action.kind {
+        0u8 -> ACT_OP_PREPARE,
+        1u8 ->
+            match action.progress_or_mut {
+                true -> ACT_OP_STEP_FIXED_PROGRESS,
+                _ -> ACT_OP_STEP_FIXED
+            },
+        8u8 ->
+            match action.progress_or_mut {
+                true -> ACT_OP_STEP_SPLIT_PROGRESS,
+                _ -> ACT_OP_STEP_SPLIT
+            },
+        2u8 -> ACT_OP_PARK,
+        3u8 -> ACT_OP_RESUME,
+        4u8 ->
+            match action.mode == 1u8 {
+                true -> ACT_OP_PARK_SHARED,
+                _ -> ACT_OP_PARK_MUTABLE
+            },
+        5u8 -> ACT_OP_OPEN_LEASE,
+        6u8 ->
+            match action.progress_or_mut {
+                true -> ACT_OP_LEASE_GET_MUTABLE,
+                _ -> ACT_OP_LEASE_GET
+            },
+        _ -> ACT_OP_RESUME_LEASE
+    }
+}
+
+public machine call_binding(
+    call: FixedActivationCall
+) -> FixedActivationBinding {
+    FixedActivationBinding {
+        boundary: call.boundary,
+        operation: action_operation(call.action)
+    }
+}
+
+// Target profile ordinal matching `FixedActivationCall::encode` (0..=14).
+public machine profile_wire_tag(
+    profile: u8
+) -> u8 {
+    match profile {
+        2u8 -> 0u8, // LinuxX64
+        1u8 -> 1u8, // LinuxArm64
+        3u8 -> 2u8, // MacosArm64
+        9u8 -> 3u8, // MacosX64
+        4u8 -> 4u8, // WindowsX64
+        10u8 -> 5u8, // WindowsArm64
+        5u8 -> 6u8, // UefiX64
+        6u8 -> 7u8, // CrossPlatformCli
+        7u8 -> 8u8, // LocalUnchecked
+        8u8 -> 9u8, // AlphaBootstrap
+        11u8 -> 10u8, // Wasm32Wasi
+        12u8 -> 11u8, // Wasm32Freestanding
+        13u8 -> 12u8, // Wasm32WasiP2
+        14u8 -> 13u8, // Wasm64Wasi
+        _ -> 14u8 // Wasm64Freestanding
+    }
+}
+
+// Mirrors `FixedActivationBinding::encode` (exact 9 bytes).
+public machine encode_binding(
+    binding: FixedActivationBinding,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult
+    requires pos <= out.length
+    terminates?
+{
+    transition out.length - pos < 9u64 {
+        true -> EncodeResult { ok: false, len: pos },
+        _ -> {
+            let r1: |cb|::WriteResult = |cb|::write_u64(out, pos, binding.boundary);
+            transition r1.ok && r1.next_pos < out.length {
+                true -> {
+                    out[r1.next_pos] = binding.operation;
+                    EncodeResult { ok: true, len: r1.next_pos + 1u64 }
+                },
+                _ -> EncodeResult { ok: false, len: pos }
+            }
+        }
+    }
+}
+
+machine put_u8(
+    out: @mutable [u8],
+    pos: u64,
+    v: u8
+) -> EncodeResult
+    requires pos <= out.length
+{
+    transition pos < out.length {
+        true -> {
+            out[pos] = v;
+            EncodeResult { ok: true, len: pos + 1u64 }
+        },
+        _ -> EncodeResult { ok: false, len: pos }
+    }
+}
+
+machine put_u32(
+    out: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> EncodeResult
+    requires pos <= out.length
+    terminates?
+{
+    let r: |cb|::WriteResult = |cb|::write_u32(out, pos, v);
+    EncodeResult { ok: r.ok, len: r.next_pos }
+}
+
+machine put_u64(
+    out: @mutable [u8],
+    pos: u64,
+    v: u64
+) -> EncodeResult
+    requires pos <= out.length
+    terminates?
+{
+    let r: |cb|::WriteResult = |cb|::write_u64(out, pos, v);
+    EncodeResult { ok: r.ok, len: r.next_pos }
+}
+
+machine put_field(
+    out: @mutable [u8],
+    pos: u64,
+    f: FixedField
+) -> EncodeResult
+    requires pos <= out.length
+    terminates?
+{
+    let r1: EncodeResult = put_u32(out, pos, f.offset);
+    transition !r1.ok || r1.len > out.length {
+        true -> EncodeResult { ok: false, len: pos },
+        _ -> put_u32(out, r1.len, f.bytes)
+    }
+}
+
+machine put_case(
+    out: @mutable [u8],
+    pos: u64,
+    c: FixedCase3
+) -> EncodeResult
+    requires pos <= out.length
+    terminates?
+{
+    let r_tag: EncodeResult = match c.tag < U32_MAX_U64 {
+        true -> put_u32(out, pos, c.tag as u32),
+        _ -> put_wide_tag(out, pos, c.tag)
+    };
+    transition !r_tag.ok || r_tag.len > out.length {
+        true -> EncodeResult { ok: false, len: pos },
+        _ -> put_case_fields(out, r_tag.len, c)
+    }
+
+    machine put_wide_tag(
+        out: @mutable [u8],
+        pos: u64,
+        tag: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_u32(out, pos, 4294967295u32);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> put_u64(out, r0.len, tag)
+        }
+    }
+
+    machine put_case_fields(
+        out: @mutable [u8],
+        pos: u64,
+        c: FixedCase3
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        transition c.field_count == 0u8 {
+            true -> EncodeResult { ok: true, len: pos },
+            _ -> {
+                let r0: EncodeResult = put_field(out, pos, c.f0);
+                transition !r0.ok || r0.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> {
+                        transition c.field_count == 1u8 {
+                            true -> r0,
+                            _ -> {
+                                let r1: EncodeResult = put_field(out, r0.len, c.f1);
+                                transition !r1.ok || r1.len > out.length {
+                                    true -> EncodeResult { ok: false, len: pos },
+                                    _ -> {
+                                        transition c.field_count == 2u8 {
+                                            true -> r1,
+                                            _ -> put_field(out, r1.len, c.f2)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `FixedActivationCall::encode` bit-for-bit.
+public machine encode_activation_call(
+    call: FixedActivationCall,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult
+    requires pos <= out.length
+    terminates?
+{
+    let r0: EncodeResult = put_u64(out, pos, call.boundary);
+    transition !r0.ok || r0.len > out.length {
+        true -> EncodeResult { ok: false, len: pos },
+        _ -> {
+            let r1: EncodeResult = put_u8(out, r0.len, profile_wire_tag(call.profile));
+            transition !r1.ok || r1.len > out.length {
+                true -> EncodeResult { ok: false, len: pos },
+                _ -> encode_action(call.action, out, r1.len)
+            }
+        }
+    }
+
+    machine encode_action(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r_kind: EncodeResult = put_u8(out, pos, a.kind);
+        transition !r_kind.ok || r_kind.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ ->
+                match a.kind {
+                    0u8 -> encode_prepare(a, out, r_kind.len),
+                    1u8 -> encode_step(a, out, r_kind.len, false),
+                    8u8 -> encode_step(a, out, r_kind.len, true),
+                    2u8 -> encode_park(a, out, r_kind.len),
+                    3u8 -> encode_resume(a, out, r_kind.len),
+                    4u8 -> encode_park_lease(a, out, r_kind.len),
+                    5u8 -> encode_open_lease(a, out, r_kind.len),
+                    6u8 -> encode_lease_get(a, out, r_kind.len),
+                    _ -> encode_resume_lease(a, out, r_kind.len)
+                }
+        }
+    }
+
+    machine encode_prepare(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_u8(out, pos, a.storage);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let r1: EncodeResult = put_u64(out, r0.len, a.worker);
+                transition !r1.ok || r1.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> {
+                        let r2: EncodeResult = put_field(out, r1.len, a.tag_field);
+                        transition !r2.ok || r2.len > out.length {
+                            true -> EncodeResult { ok: false, len: pos },
+                            _ -> {
+                                let r3: EncodeResult = put_case(out, r2.len, a.case0);
+                                transition !r3.ok || r3.len > out.length {
+                                    true -> EncodeResult { ok: false, len: pos },
+                                    _ -> put_case(out, r3.len, a.case1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_step(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64,
+        has_rejected: bool
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let pb: u8 = match a.progress_or_mut {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let r0: EncodeResult = put_u8(out, pos, pb);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let r1: EncodeResult = put_u64(out, r0.len, a.worker);
+                transition !r1.ok || r1.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> {
+                        let r2: EncodeResult = put_field(out, r1.len, a.tag_field);
+                        transition !r2.ok || r2.len > out.length {
+                            true -> EncodeResult { ok: false, len: pos },
+                            _ -> {
+                                let r3: EncodeResult = put_case(out, r2.len, a.case0);
+                                transition !r3.ok || r3.len > out.length {
+                                    true -> EncodeResult { ok: false, len: pos },
+                                    _ -> {
+                                        let r4: EncodeResult = put_case(out, r3.len, a.case1);
+                                        transition !r4.ok || r4.len > out.length {
+                                            true -> EncodeResult { ok: false, len: pos },
+                                            _ ->
+                                                match has_rejected {
+                                                    true -> put_case(out, r4.len, a.case2),
+                                                    _ -> r4
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_park(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_field(out, pos, a.anchor);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let r1: EncodeResult = put_u32(out, r0.len, a.reply_type);
+                transition !r1.ok || r1.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> put_u32(out, r1.len, a.reply_bytes)
+                }
+            }
+        }
+    }
+
+    machine encode_resume(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_u64(out, pos, a.worker);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let r1: EncodeResult = encode_park(a, out, r0.len);
+                transition !r1.ok || r1.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> {
+                        let r2: EncodeResult = put_field(out, r1.len, a.tag_field);
+                        transition !r2.ok || r2.len > out.length {
+                            true -> EncodeResult { ok: false, len: pos },
+                            _ -> {
+                                let r3: EncodeResult = put_case(out, r2.len, a.case0);
+                                transition !r3.ok || r3.len > out.length {
+                                    true -> EncodeResult { ok: false, len: pos },
+                                    _ -> put_case(out, r3.len, a.case1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_park_lease(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_u8(out, pos, a.mode);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let r1: EncodeResult = put_field(out, r0.len, a.anchor);
+                transition !r1.ok || r1.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> {
+                        let r2: EncodeResult = put_u32(out, r1.len, a.payload_type);
+                        transition !r2.ok || r2.len > out.length {
+                            true -> EncodeResult { ok: false, len: pos },
+                            _ -> {
+                                let r3: EncodeResult = put_u32(out, r2.len, a.reply_type);
+                                transition !r3.ok || r3.len > out.length {
+                                    true -> EncodeResult { ok: false, len: pos },
+                                    _ -> put_u32(out, r3.len, a.reply_bytes)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_open_lease(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_u64(out, pos, a.worker);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let r1: EncodeResult = put_u8(out, r0.len, a.mode);
+                transition !r1.ok || r1.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> {
+                        let r2: EncodeResult = put_field(out, r1.len, a.anchor);
+                        transition !r2.ok || r2.len > out.length {
+                            true -> EncodeResult { ok: false, len: pos },
+                            _ -> {
+                                let r3: EncodeResult = put_u32(out, r2.len, a.payload_type);
+                                transition !r3.ok || r3.len > out.length {
+                                    true -> EncodeResult { ok: false, len: pos },
+                                    _ -> {
+                                        let r4: EncodeResult = put_u32(out, r3.len, a.reply_type);
+                                        transition !r4.ok || r4.len > out.length {
+                                            true -> EncodeResult { ok: false, len: pos },
+                                            _ -> {
+                                                let r5: EncodeResult = put_field(out, r4.len, a.tag_field);
+                                                transition !r5.ok || r5.len > out.length {
+                                                    true -> EncodeResult { ok: false, len: pos },
+                                                    _ -> {
+                                                        let r6: EncodeResult = put_case(out, r5.len, a.case0);
+                                                        transition !r6.ok || r6.len > out.length {
+                                                            true -> EncodeResult { ok: false, len: pos },
+                                                            _ -> put_case(out, r6.len, a.case1)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_lease_get(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_u64(out, pos, a.worker);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let mb: u8 = match a.progress_or_mut {
+                    true -> 1u8,
+                    _ -> 0u8
+                };
+                put_u8(out, r0.len, mb)
+            }
+        }
+    }
+
+    machine encode_resume_lease(
+        a: FixedActivationAction,
+        out: @mutable [u8],
+        pos: u64
+    ) -> EncodeResult
+        requires pos <= out.length
+        terminates?
+    {
+        let r0: EncodeResult = put_u64(out, pos, a.worker);
+        transition !r0.ok || r0.len > out.length {
+            true -> EncodeResult { ok: false, len: pos },
+            _ -> {
+                let r1: EncodeResult = put_u8(out, r0.len, a.mode);
+                transition !r1.ok || r1.len > out.length {
+                    true -> EncodeResult { ok: false, len: pos },
+                    _ -> {
+                        let r2: EncodeResult = put_u32(out, r1.len, a.payload_type);
+                        transition !r2.ok || r2.len > out.length {
+                            true -> EncodeResult { ok: false, len: pos },
+                            _ -> {
+                                let r3: EncodeResult = put_u32(out, r2.len, a.reply_type);
+                                transition !r3.ok || r3.len > out.length {
+                                    true -> EncodeResult { ok: false, len: pos },
+                                    _ -> put_u32(out, r3.len, a.reply_bytes)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine invalid_frame(
+) -> FixedCallFrameSummary {
+    FixedCallFrameSummary {
+        valid: false,
+        has_lr_slot: false,
+        lr_slot: 0u32,
+        output_pointer: 0u32,
+        input_pointer: 0u32,
+        backing: 0u32,
+        result_offset: 0u32,
+        result_width: 0u32,
+        frame_bytes: 0u32,
+        stack_bias: 0u32,
+        caller_stack_bytes: 0u64
+    }
+}
+
+data CursorStep [copy] {
+    ok: bool;
+    start: u32;
+    width: u32;
+    next_cursor: u32;
+}
+
+machine align_up_16_u32(
+    v: u32
+) -> CursorStep {
+    let rem: u32 = v % 16u32;
+    transition rem == 0u32 {
+        true -> CursorStep { ok: true, start: v, width: 0u32, next_cursor: v },
+        _ -> {
+            let pad: u32 = 16u32 - rem;
+            transition v > 4294967295u32 - pad {
+                true -> CursorStep { ok: false, start: 0u32, width: 0u32, next_cursor: 0u32 },
+                _ -> CursorStep { ok: true, start: v + pad, width: 0u32, next_cursor: v + pad }
+            }
+        }
+    }
+}
+
+machine place_home(
+    cursor: u32,
+    shape: FrameShapeArg
+) -> CursorStep {
+    let w: u32 = match shape.class == FRAME_VCLASS_BORROWED_REF || shape.class == FRAME_VCLASS_BORROWED_SCALAR_REF {
+        true -> 8u32,
+        _ -> shape.byte_size
+    };
+    let al: CursorStep = align_up_16_u32(cursor);
+    transition !al.ok || al.start > 4294967295u32 - w {
+        true -> CursorStep { ok: false, start: 0u32, width: 0u32, next_cursor: 0u32 },
+        _ -> CursorStep {
+                ok: true,
+                start: al.start,
+                width: w,
+                next_cursor: al.start + w
+            }
+    }
+}
+
+// Mirrors `FixedCallFrame::for_binding` (zero-alloc when caller only needs frame/stack geometry).
+public machine plan_fixed_call_frame(
+    arch: u8,
+    policy: u8,
+    stack_alignment: u32,
+    shadow_bytes: u32,
+    is_call_return: bool,
+    has_callbacks: bool,
+    params: @[FrameShapeArg],
+    has_result: bool,
+    result_shape: FrameShapeArg
+) -> FixedCallFrameSummary
+    terminates?
+{
+    let expected_shadow: u32 = match policy == CALL_POLICY_MICROSOFT_X64 {
+        true -> 32u32,
+        _ -> 0u32
+    };
+    transition stack_alignment != 16u32 || shadow_bytes != expected_shadow || !is_call_return || has_callbacks {
+        true -> invalid_frame(),
+        _ -> {
+            let has_lr: bool = arch == |tp|::ARCH_AARCH64;
+            let base: u32 = match arch == |tp|::ARCH_X86_64 {
+                true -> shadow_bytes,
+                _ -> 0u32
+            };
+            let out_ptr: u32 = match arch == |tp|::ARCH_AARCH64 {
+                true -> 16u32,
+                _ -> base
+            };
+            let in_ptr: u32 = match arch == |tp|::ARCH_AARCH64 {
+                true -> 24u32,
+                _ -> base + 8u32
+            };
+            let back: u32 = match arch == |tp|::ARCH_AARCH64 {
+                true -> 32u32,
+                _ -> base + 16u32
+            };
+            let start_cursor: u32 = match arch == |tp|::ARCH_AARCH64 {
+                true -> 48u32,
+                _ -> base + 32u32
+            };
+            let after_params: CursorStep = advance_params(params, 0u64, start_cursor);
+            transition !after_params.ok {
+                true -> invalid_frame(),
+                _ -> {
+                    let res_step: CursorStep = match has_result {
+                        true -> place_home(after_params.next_cursor, result_shape),
+                        _ -> CursorStep {
+                                ok: true,
+                                start: after_params.next_cursor,
+                                width: 0u32,
+                                next_cursor: after_params.next_cursor
+                            }
+                    };
+                    transition !res_step.ok {
+                        true -> invalid_frame(),
+                        _ -> {
+                            let aligned: CursorStep = align_up_16_u32(res_step.next_cursor);
+                            transition !aligned.ok {
+                                true -> invalid_frame(),
+                                _ -> finalize(arch, has_lr, out_ptr, in_ptr, back, res_step.start, res_step.width, aligned.start)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine advance_params(
+        params: @[FrameShapeArg],
+        i: u64,
+        cursor: u32
+    ) -> CursorStep
+        requires i <= params.length
+        terminates?
+    {
+        transition i < params.length {
+            true -> {
+                let st: CursorStep = place_home(cursor, params[i]);
+                transition !st.ok {
+                    true -> st,
+                    _ -> advance_params(params, i + 1u64, st.next_cursor)
+                }
+            },
+            _ -> CursorStep { ok: true, start: cursor, width: 0u32, next_cursor: cursor }
+        }
+    }
+
+    machine finalize(
+        arch: u8,
+        has_lr: bool,
+        out_ptr: u32,
+        in_ptr: u32,
+        back: u32,
+        res_off: u32,
+        res_w: u32,
+        aligned: u32
+    ) -> FixedCallFrameSummary {
+        transition arch == |tp|::ARCH_X86_64 {
+            true -> {
+                transition aligned > FRAME_MAX_BYTES - 8u32 {
+                    true -> invalid_frame(),
+                    _ -> {
+                        let fb: u32 = aligned + 8u32;
+                        FixedCallFrameSummary {
+                            valid: true,
+                            has_lr_slot: has_lr,
+                            lr_slot: 0u32,
+                            output_pointer: out_ptr,
+                            input_pointer: in_ptr,
+                            backing: back,
+                            result_offset: res_off,
+                            result_width: res_w,
+                            frame_bytes: fb,
+                            stack_bias: fb + 8u32,
+                            caller_stack_bytes: (fb as u64) + 8u64
+                        }
+                    }
+                }
+            },
+            _ -> {
+                transition aligned > FRAME_MAX_BYTES {
+                    true -> invalid_frame(),
+                    _ ->
+                        FixedCallFrameSummary {
+                            valid: true,
+                            has_lr_slot: has_lr,
+                            lr_slot: 0u32,
+                            output_pointer: out_ptr,
+                            input_pointer: in_ptr,
+                            backing: back,
+                            result_offset: res_off,
+                            result_width: res_w,
+                            frame_bytes: aligned,
+                            stack_bias: aligned,
+                            caller_stack_bytes: aligned as u64
+                        }
+                }
+            }
+        }
+    }
+}
