@@ -5,7 +5,7 @@ use crate::signatures::{
 use crate::{
     CodecError,
     fields::*,
-    wire::{Reader, Writer, decode_counted},
+    wire::{Reader, Writer, bounded_count},
 };
 use semantic_vocabulary::Termination as TerminationPromise;
 use terminal_psi::{
@@ -84,6 +84,7 @@ pub fn encode_proof_formals(
     formals: &[ErasedProofFormal],
 ) -> Result<(), CodecError> {
     writer.len("erased proof formals", formals.len())?;
+    writer.reserve(formals.len().saturating_mul(9));
     for formal in formals {
         match formal.source {
             ProofFormalSource::ValueParameter(position) => {
@@ -101,7 +102,12 @@ pub fn encode_proof_formals(
 }
 
 pub fn decode_proof_formals(reader: &mut Reader<'_>) -> Result<Vec<ErasedProofFormal>, CodecError> {
-    decode_counted(reader, |reader| {
+    let count = bounded_count(reader, 9)?;
+    let mut formals = Vec::new();
+    formals
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("erased proof formals"))?;
+    for _ in 0..count {
         let source = match reader.u8()? {
             1 => ProofFormalSource::ValueParameter(reader.u32()?),
             2 => ProofFormalSource::GenericParameter(reader.u32()?),
@@ -113,11 +119,12 @@ pub fn decode_proof_formals(reader: &mut Reader<'_>) -> Result<Vec<ErasedProofFo
                 "empty erased proof formal type",
             ));
         }
-        Ok(ErasedProofFormal {
+        formals.push(ErasedProofFormal {
             source,
             type_identity,
-        })
-    })
+        });
+    }
+    Ok(formals)
 }
 
 delegated_fields! {

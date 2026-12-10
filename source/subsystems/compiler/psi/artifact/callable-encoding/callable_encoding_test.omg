@@ -1,0 +1,205 @@
+// Unit tests for `source/subsystems/compiler/psi/artifact/callable-encoding/`.
+
+use machine_declarations.omg as md;
+use contracts.omg as ct;
+
+public trait PsiCallableEncodingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_machine_declaration_roundtrip_and_validation()
+    satisfies PsiCallableEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    let comm_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let comm_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let comm_c: [u8; 32] = "cccccccccccccccccccccccccccccccc";
+    let comm_d: [u8; 32] = "dddddddddddddddddddddddddddddddd";
+    let decl: |md|::CheckedMachineDeclaration = |md|::CheckedMachineDeclaration {
+        machine: 10u32,
+        state: 11u32,
+        semantic_declaration: 12u32,
+        parameter_count: 2u64,
+        callable: 13u32,
+        result_type: 14u32,
+        contract: comm_a,
+        published_may_suspend: true,
+        published_may_block: false,
+        has_specialization: true,
+        specialization: |md|::CheckedMachineSpecialization {
+            template: 20u32,
+            template_entry: 21u32,
+            template_callable: 22u32,
+            template_semantic_declaration: 23u32,
+            commitment: comm_b,
+            has_capture: true,
+            capture: |md|::CheckedMachineCapture {
+                template_identity: 30u32,
+                template_commitment: comm_c,
+                specialization_commitment: comm_d
+            }
+        }
+    };
+    let ptypes: [u32; 2] = [100u32, 200u32];
+    mutable buf: [u8; 256];
+    let enc: |md|::EncodeResult = |md|::encode_machine_declaration(@mutable buf[..], 0u64, @decl, @ptypes[..]);
+    // 3*4 + 4 + 2*4 + 2*4 + 32 + 3 + (4*4 + 32 + 1 + 4 + 32 + 32) = 184 bytes.
+    require_true(enc.status == |md|::CALLABLE_OK && enc.next_offset == 184u64);
+
+    mutable out_ptypes: [u32; 2] = [0u32, 0u32];
+    let dec: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buf[0u64..184u64], 0u64, @mutable out_ptypes[..]);
+    require_true(dec.status == |md|::CALLABLE_OK && dec.next_offset == 184u64 && dec.declaration.machine == 10u32 && dec.declaration.parameter_count == 2u64
+        && out_ptypes[0u64] == 100u32 && out_ptypes[1u64] == 200u32 && dec.declaration.published_may_suspend && !dec.declaration.published_may_block
+        && dec.declaration.has_specialization && dec.declaration.specialization.has_capture && dec.declaration.specialization.capture.template_identity == 30u32);
+
+    // Zero contract commitment is refused.
+    let zero_bytes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let bad_decl: |md|::CheckedMachineDeclaration = |md|::CheckedMachineDeclaration {
+        machine: 10u32,
+        state: 11u32,
+        semantic_declaration: 12u32,
+        parameter_count: 0u64,
+        callable: 13u32,
+        result_type: 14u32,
+        contract: zero_bytes,
+        published_may_suspend: false,
+        published_may_block: false,
+        has_specialization: false,
+        specialization: |md|::CheckedMachineSpecialization {
+            template: 0u32,
+            template_entry: 0u32,
+            template_callable: 0u32,
+            template_semantic_declaration: 0u32,
+            commitment: comm_b,
+            has_capture: false,
+            capture: |md|::CheckedMachineCapture {
+                template_identity: 0u32,
+                template_commitment: comm_c,
+                specialization_commitment: comm_d
+            }
+        }
+    };
+    require_true(|md|::validate_machine_declaration(@bad_decl) == |md|::CALLABLE_ERR_EMPTY_COMMITMENT);
+}
+
+public machine test_proof_formals_and_static_dispatch()
+    satisfies PsiCallableEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    let formals: [|ct|::ErasedProofFormal; 2] = [
+        |ct|::ErasedProofFormal {
+            source_kind: |ct|::PROOF_FORMAL_VALUE_PARAM,
+            position: 0u32,
+            type_identity: 1u32
+        },
+        |ct|::ErasedProofFormal {
+            source_kind: |ct|::PROOF_FORMAL_GENERIC_PARAM,
+            position: 0u32,
+            type_identity: 1u32
+        }
+    ];
+    mutable buf: [u8; 128];
+    let enc: |md|::EncodeResult = |ct|::encode_proof_formals(@mutable buf[..], 0u64, @formals[..]);
+    // 4 + 2*9 = 22 bytes.
+    require_true(enc.status == |md|::CALLABLE_OK && enc.next_offset == 22u64);
+
+    mutable out_formals: [|ct|::ErasedProofFormal; 2] = [
+        |ct|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 },
+        |ct|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 }
+    ];
+    let dec: |ct|::DecodeProofFormalsResult = |ct|::decode_proof_formals(@buf[0u64..22u64], 0u64, @mutable out_formals[..]);
+    require_true(dec.status == |md|::CALLABLE_OK && dec.count == 2u64 && dec.next_offset == 22u64 && out_formals[0u64].source_kind == |ct|::PROOF_FORMAL_VALUE_PARAM
+        && out_formals[1u64].source_kind == |ct|::PROOF_FORMAL_GENERIC_PARAM);
+
+    // Unknown source tag (3) is rejected.
+    let bad_tag_bytes: [u8; 13] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let dec_bad: |ct|::DecodeProofFormalsResult = |ct|::decode_proof_formals(@bad_tag_bytes[..], 0u64, @mutable out_formals[..]);
+    require_true(dec_bad.status == |md|::CALLABLE_ERR_INVALID_TAG);
+
+    // Static requirement dispatch 68-byte roundtrip.
+    let comm: [u8; 32] = "0123456789abcdef0123456789abcdef";
+    let disp: |ct|::StaticRequirementDispatch = |ct|::StaticRequirementDispatch {
+        conformance_application_report_fingerprint: 777u64,
+        conformance_application_commitment: comm,
+        public_requirement_identity: 1u32,
+        declaring_trait_identity: 2u32,
+        requirement_identity: 3u32,
+        realization_identity: 4u32,
+        realization_callable_identity: 5u32,
+        realization: 99u64
+    };
+    let d_enc: |md|::EncodeResult = |ct|::encode_static_dispatch(@mutable buf[..], 0u64, @disp);
+    require_true(d_enc.status == |md|::CALLABLE_OK && d_enc.next_offset == 68u64);
+    let d_dec: |ct|::DecodeDispatchResult = |ct|::decode_static_dispatch(@buf[0u64..68u64], 0u64);
+    require_true(d_dec.status == |md|::CALLABLE_OK && d_dec.next_offset == 68u64 && d_dec.dispatch.conformance_application_report_fingerprint == 777u64
+        && d_dec.dispatch.realization == 99u64);
+}

@@ -11,7 +11,9 @@ use super::CodecError;
 
 use super::wire::{Reader, Writer};
 use crate::fields::{Field, InvocationSite};
-use crate::wire::{decode_counted, decode_ids, decode_optional_id, encode_optional_id};
+use crate::wire::{
+    bounded_count, decode_counted, decode_ids, decode_optional_id, encode_optional_id,
+};
 use terminal_psi::TerminalIdentityIndex;
 
 pub fn encode(
@@ -247,7 +249,7 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
         capture,
         reach_dependency: ContractDependency {
             concrete: decode_ids(reader, "ServiceId")?,
-            parameters: decode_counted(reader, |reader| reader.u32())?,
+            parameters: decode_u32_vec(reader, "reach parameters")?,
         },
         calls: decode_counted(reader, |reader| {
             Ok(ClosedReachCall {
@@ -268,7 +270,7 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
             Ok(ClosedForwardedCall {
                 site: decode_call_site(reader)?,
                 callee: reader.id("MachineId")?,
-                bindings: decode_counted(reader, |reader| Ok((reader.u32()?, reader.u32()?)))?,
+                bindings: decode_u32_pair_vec(reader, "forwarded call bindings")?,
             })
         })?,
     }))
@@ -347,10 +349,37 @@ fn encode_term(writer: &mut Writer, term: &Dependency) -> Result<(), CodecError>
     Ok(())
 }
 
+fn decode_u32_vec(reader: &mut Reader<'_>, label: &'static str) -> Result<Vec<u32>, CodecError> {
+    let count = bounded_count(reader, 4)?;
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong(label))?;
+    for _ in 0..count {
+        values.push(reader.u32()?);
+    }
+    Ok(values)
+}
+
+fn decode_u32_pair_vec(
+    reader: &mut Reader<'_>,
+    label: &'static str,
+) -> Result<Vec<(u32, u32)>, CodecError> {
+    let count = bounded_count(reader, 8)?;
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong(label))?;
+    for _ in 0..count {
+        values.push((reader.u32()?, reader.u32()?));
+    }
+    Ok(values)
+}
+
 fn decode_term(reader: &mut Reader<'_>) -> Result<Dependency, CodecError> {
     Ok(Dependency {
         concrete: reader.boolean()?,
-        parameters: decode_counted(reader, |reader| reader.u32())?,
+        parameters: decode_u32_vec(reader, "dependency parameters")?,
     })
 }
 
