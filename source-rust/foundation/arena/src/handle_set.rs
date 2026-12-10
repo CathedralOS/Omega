@@ -185,6 +185,14 @@ impl<T> HandleSet<T> {
     }
 
     #[inline]
+    pub fn into_vec(self) -> Vec<Handle<T>> {
+        match self.storage {
+            Storage::Inline { items, len } => items[..len as usize].to_vec(),
+            Storage::Spilled { items, .. } => items,
+        }
+    }
+
+    #[inline]
     pub fn iter(&self) -> std::slice::Iter<'_, Handle<T>> {
         self.as_slice().iter()
     }

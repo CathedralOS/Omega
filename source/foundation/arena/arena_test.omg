@@ -1,0 +1,275 @@
+// Unit tests for `source/foundation/arena/`.
+// Ports core tests from `handles.rs`, `handle_set.rs`, `arena.rs`, `hierarchy.rs`,
+// `id_table.rs`, and `index_map.rs`.
+
+use handles.omg as h;
+use handle_set.omg as hs;
+use slot_arena.omg as sa;
+use id_table.omg as idt;
+use index_hasher.omg as ih;
+
+public data ArenaTestBufs {
+    hset_a: |hs|::HandleSet;
+    hset_b: |hs|::HandleSet;
+    unique_out: [|h|::Handle; 32];
+    arena: |sa|::SlotArena;
+    hier_state: [u8; 16];
+    hier_chain: [u64; 16];
+    idset_a: |idt|::IdSet;
+    idset_b: |idt|::IdSet;
+}
+
+public trait ArenaTests {
+    machine run(
+        bufs: @mutable ArenaTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ArenaTestFn = machine(bufs: @mutable ArenaTestBufs) crashes? Trap terminates?;
+
+public machine with_arena_bufs<const Test: ArenaTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ArenaTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_handles_and_spans(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    let inv: |h|::Handle = |h|::handle_invalid();
+    require_true(!|h|::handle_is_valid(inv));
+    let h1: |h|::Handle = |h|::handle_from_parts(7u32, 2u32);
+    let h2: |h|::Handle = |h|::handle_from_parts(7u32, 2u32);
+    let h3: |h|::Handle = |h|::handle_from_parts(7u32, 3u32);
+    require_true(|h|::handle_is_valid(h1));
+    require_true(|h|::handle_eq(h1, h2));
+    require_true(!|h|::handle_eq(h1, h3));
+    require_true(|h|::handle_hash(h1) == |h|::handle_hash(h2));
+    require_true(|h|::handle_hash(h1) != |h|::handle_hash(h3));
+
+    // Spans, suffix, and adjacent joins.
+    let s1: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(10u32, 1u32), 3u32);
+    let s2: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(13u32, 1u32), 2u32);
+    let s_gap: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(14u32, 1u32), 1u32);
+    let s_gen: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(13u32, 2u32), 1u32);
+
+    let at1: |h|::OptHandle = |h|::span_handle_at(s1, 2u32);
+    require_true(at1.some && at1.handle.arena_index == 12u32 && at1.handle.generation == 1u32);
+    let at_oob: |h|::OptHandle = |h|::span_handle_at(s1, 3u32);
+    require_true(!at_oob.some);
+
+    let suf: |h|::OptHandleSpan = |h|::span_suffix(s1, 2u32);
+    require_true(suf.some && suf.span.start.arena_index == 12u32 && suf.span.count == 1u32);
+    let suf_empty: |h|::OptHandleSpan = |h|::span_suffix(s1, 3u32);
+    require_true(suf_empty.some && |h|::span_is_empty(suf_empty.span));
+
+    let joined: |h|::OptHandleSpan = |h|::span_join_adjacent(s1, s2);
+    require_true(joined.some && joined.span.start.arena_index == 10u32 && joined.span.count == 5u32);
+    let joined_empty: |h|::OptHandleSpan = |h|::span_join_adjacent(|h|::span_empty(), s2);
+    require_true(joined_empty.some && |h|::span_eq(joined_empty.span, s2));
+    require_true(!|h|::span_join_adjacent(s1, s_gap).some);
+    require_true(!|h|::span_join_adjacent(s1, s_gen).some);
+
+    // Silence unused parameter in this test.
+    |hs|::hset_reset(@mutable bufs.hset_a);
+}
+
+public machine test_handle_set_inline_spill_and_unique_order(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    |hs|::hset_reset(@mutable bufs.hset_a);
+    // Insert 24 handles to trigger inline -> spilled transition at 16.
+    insert_range(@mutable bufs.hset_a, 1u32, 25u32, 1u32);
+    require_true(bufs.hset_a.spilled && bufs.hset_a.len == 24u64);
+    require_true(|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(1u32, 1u32)));
+    require_true(|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(24u32, 1u32)));
+    // Different generation is distinct.
+    require_true(!|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(1u32, 2u32)));
+    let dup: |hs|::HandleInsertResult = |hs|::hset_insert(@mutable bufs.hset_a, |h|::handle_from_parts(10u32, 1u32));
+    require_true(dup.ok && !dup.inserted && bufs.hset_a.len == 24u64);
+
+    // Clear retains spilled state and allows clean reinsertion.
+    |hs|::hset_clear(@mutable bufs.hset_a);
+    require_true(bufs.hset_a.len == 0u64 && bufs.hset_a.spilled);
+    require_true(!|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(1u32, 1u32)));
+    let re: |hs|::HandleInsertResult = |hs|::hset_insert(@mutable bufs.hset_a, |h|::handle_from_parts(99999u32, 7u32));
+    require_true(re.ok && re.inserted && |hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(99999u32, 7u32)));
+
+    // unique_handles_in_order preserves first-appearance order and generations.
+    let seq: [|h|::Handle; 6] = [
+        |h|::handle_from_parts(8u32, 1u32),
+        |h|::handle_from_parts(7u32, 2u32),
+        |h|::handle_from_parts(8u32, 1u32),
+        |h|::handle_from_parts(7u32, 1u32),
+        |h|::handle_invalid(),
+        |h|::handle_from_parts(7u32, 2u32)
+    ];
+    let n: u64 = |hs|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable bufs.unique_out[..]);
+    require_true(n == 4u64);
+    require_true(|h|::handle_eq(bufs.unique_out[0u64], |h|::handle_from_parts(8u32, 1u32)));
+    require_true(|h|::handle_eq(bufs.unique_out[1u64], |h|::handle_from_parts(7u32, 2u32)));
+    require_true(|h|::handle_eq(bufs.unique_out[2u64], |h|::handle_from_parts(7u32, 1u32)));
+    require_true(|h|::handle_eq(bufs.unique_out[3u64], |h|::handle_invalid()));
+
+    machine insert_range(
+        set: @mutable |hs|::HandleSet,
+        cur: u32,
+        end: u32,
+        gen: u32
+    )
+        requires cur <= end
+        crashes? Trap
+        terminates?
+    {
+        transition cur < end {
+            true -> {
+                let r: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(cur, gen));
+                require_true(r.ok && r.inserted);
+                insert_range(set, cur + 1u32, end, gen)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_slot_arena_generations_spans_and_hierarchy(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    |sa|::slot_arena_init(@mutable bufs.arena);
+    require_true(bufs.arena.implicit_slot_metadata && bufs.arena.active_count == 0u64);
+
+    let first: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
+    let second: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
+    require_true(first.some && second.some);
+    require_true(first.handle.arena_index == 1u32 && first.handle.generation == 1u32);
+    require_true(second.handle.arena_index == 2u32 && second.handle.generation == 1u32);
+    require_true(|sa|::slot_arena_is_valid(@bufs.arena, first.handle));
+
+    // Freeing first slot retires its generation and enables reuse with generation 2.
+    require_true(|sa|::slot_arena_free(@mutable bufs.arena, first.handle));
+    require_true(!|sa|::slot_arena_free(@mutable bufs.arena, first.handle));
+    require_true(!|sa|::slot_arena_is_valid(@bufs.arena, first.handle));
+    require_true(|sa|::slot_arena_is_valid(@bufs.arena, second.handle));
+    require_true(bufs.arena.active_count == 1u64);
+
+    let reused: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
+    require_true(reused.some && reused.handle.arena_index == 1u32 && reused.handle.generation == 2u32);
+    require_true(!|sa|::slot_arena_is_valid(@bufs.arena, first.handle));
+    require_true(|sa|::slot_arena_is_valid(@bufs.arena, reused.handle));
+
+    // Span allocation & invalidation when one member is freed.
+    let span: |h|::OptHandleSpan = |sa|::slot_arena_alloc_span(@mutable bufs.arena, 3u32);
+    require_true(span.some && |sa|::slot_arena_span_valid(@bufs.arena, span.span));
+    let mid: |h|::OptHandle = |h|::span_handle_at(span.span, 1u32);
+    require_true(mid.some && |sa|::slot_arena_free(@mutable bufs.arena, mid.handle));
+    require_true(!|sa|::slot_arena_span_valid(@bufs.arena, span.span));
+
+    // Clear bumps fresh_generation and invalidates all earlier handles.
+    |sa|::slot_arena_clear(@mutable bufs.arena);
+    require_true(bufs.arena.active_count == 0u64 && bufs.arena.implicit_slot_metadata);
+    require_true(!|sa|::slot_arena_is_valid(@bufs.arena, second.handle));
+    let after: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
+    require_true(after.some && after.handle.generation == 2u32);
+
+    // Hierarchy cycle detector: acyclic tree passes, 2-cycle and self-cycle reject.
+    let tree: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
+    require_true(|sa|::hierarchy_parents_acyclic(@tree[..], @mutable bufs.hier_state[..], @mutable bufs.hier_chain[..]));
+    let cycle: [u32; 3] = [2u32, 3u32, 1u32];
+    require_true(!|sa|::hierarchy_parents_acyclic(@cycle[..], @mutable bufs.hier_state[..], @mutable bufs.hier_chain[..]));
+    let self_cycle: [u32; 2] = [1u32, 0u32];
+    require_true(!|sa|::hierarchy_parents_acyclic(@self_cycle[..], @mutable bufs.hier_state[..], @mutable bufs.hier_chain[..]));
+}
+
+public machine test_id_table_id_set_and_index_hasher(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    // Dense IdTable validation and lookup.
+    let dense_ids: [u64; 3] = [4u64, 5u64, 6u64];
+    let dr: |idt|::IdTableCheckResult = |idt|::id_table_validate_dense(@dense_ids[..]);
+    require_true(dr.status == |idt|::IDTABLE_OK && dr.range.first == 4u64 && dr.range.len == 3u64);
+    require_true(!|idt|::id_table_position(dr.range, 3u64).some);
+    let p5: |idt|::OptU64 = |idt|::id_table_position(dr.range, 5u64);
+    require_true(p5.some && p5.value == 1u64);
+    require_true(!|idt|::id_table_position(dr.range, 7u64).some);
+    let id2: |idt|::OptU64 = |idt|::id_table_identity_at(dr.range, 2u64);
+    require_true(id2.some && id2.value == 6u64);
+
+    // Non-dense rejects.
+    let gap_ids: [u64; 2] = [1u64, 3u64];
+    let nd: |idt|::IdTableCheckResult = |idt|::id_table_validate_dense(@gap_ids[..]);
+    require_true(nd.status == |idt|::IDTABLE_ERR_NON_DENSE && nd.expected_or_prev == 2u64 && nd.found_or_span == 3u64);
+
+    // With-gaps validation.
+    let g_ok: [u64; 2] = [4u64, 7u64];
+    let gr: |idt|::IdTableCheckResult = |idt|::id_table_validate_with_gaps(@g_ok[..], 4u64);
+    require_true(gr.status == |idt|::IDTABLE_OK && gr.range.first == 4u64 && gr.range.len == 4u64);
+    let gr_lim: |idt|::IdTableCheckResult = |idt|::id_table_validate_with_gaps(@g_ok[..], 3u64);
+    require_true(gr_lim.status == |idt|::IDTABLE_ERR_SPAN_LIMIT && gr_lim.found_or_span == 4u64);
+    let g_dup: [u64; 2] = [7u64, 7u64];
+    require_true(|idt|::id_table_validate_with_gaps(@g_dup[..], 4u64).status == |idt|::IDTABLE_ERR_REPEATED_OR_UNORDERED);
+
+    // IdSet across word boundaries (0, 1, 64, 65, 70) and union_with.
+    |idt|::idset_clear(@mutable bufs.idset_a);
+    |idt|::idset_clear(@mutable bufs.idset_b);
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
+    require_true(|idt|::idset_insert(@mutable bufs.idset_a, 2u64));
+    require_true(!|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
+    require_true(|idt|::idset_insert(@mutable bufs.idset_b, 65u64));
+    |idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b);
+    require_true(|idt|::idset_contains(@bufs.idset_a, 0u64));
+    require_true(|idt|::idset_contains(@bufs.idset_a, 2u64));
+    require_true(|idt|::idset_contains(@bufs.idset_a, 65u64));
+    require_true(!|idt|::idset_contains(@bufs.idset_a, 64u64));
+    require_true(|idt|::idset_remove(@mutable bufs.idset_a, 0u64));
+    require_true(!|idt|::idset_contains(@bufs.idset_a, 0u64));
+    require_true(!|idt|::idset_remove(@mutable bufs.idset_a, 900u64));
+
+    // IndexHasher determinism and sensitivity to bytes/tail/u32.
+    let s1: [u8; 11] = "hello world";
+    let s2: [u8; 11] = "hello worle";
+    let h1: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_bytes(|ih|::index_hasher_new(), @s1[..]));
+    let h2: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_bytes(|ih|::index_hasher_new(), @s2[..]));
+    require_true(h1 != 0u64 && h1 != h2);
+    let hu1: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_u32(|ih|::index_hasher_new(), 42u32));
+    let hu2: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_u32(|ih|::index_hasher_new(), 43u32));
+    require_true(hu1 != hu2);
+}

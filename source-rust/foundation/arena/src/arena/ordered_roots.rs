@@ -98,12 +98,12 @@ impl<T: Default + Clone> OrderedRootArena<T> {
     }
 
     pub fn find_mut(&mut self, mut matches: impl FnMut(&T) -> bool) -> Option<&mut T> {
-        self.revision.invalidate();
         let handles = self.handles.span_or_empty(self.roots);
         let storage = &mut self.storage;
 
         for handle in handles {
             if matches(storage.get(*handle)) {
+                self.revision.invalidate();
                 return Some(storage.get_mut(*handle));
             }
         }

@@ -1,0 +1,315 @@
+// Dense numeric-ID table range metadata and 64-bit word bitset (`IdSet`).
+// Mirrors `source-rust/foundation/arena/src/id_table.rs` 1:1.
+
+public const IDSET_WORDS: u64 = 16u64;
+public const IDSET_MAX_ID: u64 = 1024u64;
+
+public const IDTABLE_OK: u8 = 0u8;
+public const IDTABLE_ERR_NON_DENSE: u8 = 1u8;
+public const IDTABLE_ERR_REPEATED_OR_UNORDERED: u8 = 2u8;
+public const IDTABLE_ERR_SPAN_OVERFLOW: u8 = 3u8;
+public const IDTABLE_ERR_SPAN_LIMIT: u8 = 4u8;
+
+public data IdTableRange [copy] {
+    first: u64;
+    len: u64;
+}
+
+public data IdTableCheckResult [copy] {
+    status: u8;
+    range: IdTableRange;
+    expected_or_prev: u64;
+    found_or_span: u64;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data IdSet {
+    words: [u64; 16];
+}
+
+public machine id_table_empty(
+) -> IdTableRange {
+    IdTableRange { first: 1u64, len: 0u64 }
+}
+
+public machine id_table_position(
+    table: IdTableRange,
+    id: u64
+) -> OptU64 {
+    match id >= table.first {
+        true -> {
+            let offset: u64 = id - table.first;
+            match offset < table.len {
+                true -> OptU64 { some: true, value: offset },
+                _ -> OptU64 { some: false, value: 0u64 }
+            }
+        },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine id_table_identity_at(
+    table: IdTableRange,
+    pos: u64
+) -> OptU64 {
+    match pos < table.len && pos <= 18446744073709551615u64 - table.first {
+        true -> OptU64 { some: true, value: table.first + pos },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+// Validates a strictly consecutive run of IDs (`IdTable::from_rows`).
+public machine id_table_validate_dense(
+    ids: @[u64]
+) -> IdTableCheckResult
+    terminates?
+{
+    match ids.length == 0u64 {
+        true -> IdTableCheckResult {
+                status: IDTABLE_OK,
+                range: id_table_empty(),
+                expected_or_prev: 0u64,
+                found_or_span: 0u64
+            },
+        _ -> check_dense(ids, ids[0u64], 1u64)
+    }
+
+    machine check_dense(
+        ids: @[u64],
+        first: u64,
+        i: u64
+    ) -> IdTableCheckResult
+        requires i <= ids.length
+        terminates?
+    {
+        transition i < ids.length {
+            true ->
+                match i <= 18446744073709551615u64 - first {
+                    true -> {
+                        let expected: u64 = first + i;
+                        match ids[i] == expected {
+                            true -> check_dense(ids, first, i + 1u64),
+                            _ ->
+                                IdTableCheckResult {
+                                    status: IDTABLE_ERR_NON_DENSE,
+                                    range: id_table_empty(),
+                                    expected_or_prev: expected,
+                                    found_or_span: ids[i]
+                                }
+                        }
+                    },
+                    _ ->
+                        IdTableCheckResult {
+                            status: IDTABLE_ERR_NON_DENSE,
+                            range: id_table_empty(),
+                            expected_or_prev: 18446744073709551615u64,
+                            found_or_span: ids[i]
+                        }
+                },
+            _ -> IdTableCheckResult {
+                    status: IDTABLE_OK,
+                    range: IdTableRange { first: first, len: ids.length },
+                    expected_or_prev: 0u64,
+                    found_or_span: 0u64
+                }
+        }
+    }
+}
+
+// Validates a strictly ascending sequence of IDs within `max_span` (`IdTable::from_rows_with_gaps`).
+public machine id_table_validate_with_gaps(
+    ids: @[u64],
+    max_span: u64
+) -> IdTableCheckResult
+    terminates?
+{
+    match ids.length == 0u64 {
+        true -> IdTableCheckResult {
+                status: IDTABLE_OK,
+                range: id_table_empty(),
+                expected_or_prev: 0u64,
+                found_or_span: 0u64
+            },
+        _ ->
+            match max_span == 0u64 {
+                true -> IdTableCheckResult {
+                        status: IDTABLE_ERR_SPAN_LIMIT,
+                        range: id_table_empty(),
+                        expected_or_prev: 0u64,
+                        found_or_span: 1u64
+                    },
+                _ -> check_gaps(ids, ids[0u64], ids[0u64], 1u64, max_span)
+            }
+    }
+
+    machine check_gaps(
+        ids: @[u64],
+        first: u64,
+        prev: u64,
+        i: u64,
+        max_span: u64
+    ) -> IdTableCheckResult
+        requires i <= ids.length && prev >= first
+        terminates?
+    {
+        transition i < ids.length {
+            true -> {
+                let raw: u64 = ids[i];
+                match raw <= prev || raw < first {
+                    true ->
+                        IdTableCheckResult {
+                            status: IDTABLE_ERR_REPEATED_OR_UNORDERED,
+                            range: id_table_empty(),
+                            expected_or_prev: prev,
+                            found_or_span: raw
+                        },
+                    _ -> {
+                        let diff: u64 = raw - first;
+                        match diff <= 18446744073709551614u64 {
+                            false ->
+                                IdTableCheckResult {
+                                    status: IDTABLE_ERR_SPAN_OVERFLOW,
+                                    range: id_table_empty(),
+                                    expected_or_prev: first,
+                                    found_or_span: raw
+                                },
+                            _ -> {
+                                let span: u64 = diff + 1u64;
+                                match span > max_span {
+                                    true ->
+                                        IdTableCheckResult {
+                                            status: IDTABLE_ERR_SPAN_LIMIT,
+                                            range: id_table_empty(),
+                                            expected_or_prev: max_span,
+                                            found_or_span: span
+                                        },
+                                    _ -> check_gaps(ids, first, raw, i + 1u64, max_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let diff: u64 = prev - first;
+                match diff <= 18446744073709551614u64 {
+                    true ->
+                        IdTableCheckResult {
+                            status: IDTABLE_OK,
+                            range: IdTableRange { first: first, len: diff + 1u64 },
+                            expected_or_prev: 0u64,
+                            found_or_span: 0u64
+                        },
+                    _ -> IdTableCheckResult {
+                            status: IDTABLE_ERR_SPAN_OVERFLOW,
+                            range: id_table_empty(),
+                            expected_or_prev: first,
+                            found_or_span: prev
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine idset_clear(
+    set: @mutable IdSet
+)
+    terminates?
+{
+    zero_loop(set, 0u64)
+
+    machine zero_loop(
+        set: @mutable IdSet,
+        i: u64
+    )
+        requires i <= IDSET_WORDS
+        terminates?
+    {
+        transition i < IDSET_WORDS {
+            true -> {
+                set.words[i] = 0u64;
+                zero_loop(set, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine idset_contains(
+    set: @IdSet,
+    id: u64
+) -> bool {
+    match id < IDSET_MAX_ID {
+        true -> {
+            let word: u64 = id / 64u64;
+            let bit: u64 = id % 64u64;
+            (set.words[word] & (1u64 << bit)) != 0u64
+        },
+        _ -> false
+    }
+}
+
+public machine idset_insert(
+    set: @mutable IdSet,
+    id: u64
+) -> bool {
+    match id < IDSET_MAX_ID {
+        true -> {
+            let word: u64 = id / 64u64;
+            let mask: u64 = 1u64 << (id % 64u64);
+            let absent: bool = (set.words[word] & mask) == 0u64;
+            set.words[word] = set.words[word] | mask;
+            absent
+        },
+        _ -> false
+    }
+}
+
+public machine idset_remove(
+    set: @mutable IdSet,
+    id: u64
+) -> bool {
+    match id < IDSET_MAX_ID {
+        true -> {
+            let word: u64 = id / 64u64;
+            let mask: u64 = 1u64 << (id % 64u64);
+            let present: bool = (set.words[word] & mask) != 0u64;
+            set.words[word] = set.words[word] & ~mask;
+            present
+        },
+        _ -> false
+    }
+}
+
+public machine idset_union_with(
+    dst: @mutable IdSet,
+    other: @IdSet
+)
+    terminates?
+{
+    or_loop(dst, other, 0u64)
+
+    machine or_loop(
+        dst: @mutable IdSet,
+        other: @IdSet,
+        i: u64
+    )
+        requires i <= IDSET_WORDS
+        terminates?
+    {
+        transition i < IDSET_WORDS {
+            true -> {
+                dst.words[i] = dst.words[i] | other.words[i];
+                or_loop(dst, other, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

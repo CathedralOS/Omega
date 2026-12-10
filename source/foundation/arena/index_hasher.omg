@@ -1,0 +1,100 @@
+// Fast integer/handle/byte-chunk hasher for arena index maps.
+// Mirrors `source-rust/foundation/arena/src/index_map.rs` 1:1.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {wire}/codec_bytes.omg as cb;
+
+const INDEX_HASH_SEED: u64 = 5871781006564002453u64; // 0x517cc1b727220a95
+
+public data IndexHasher [copy] {
+    state: u64;
+}
+
+public machine index_hasher_new(
+) -> IndexHasher {
+    IndexHasher { state: 0u64 }
+}
+
+machine rotl5(
+    v: u64
+) -> u64 {
+    let low59: u64 = v & 576460752303423487u64;
+    (low59 << 5u64) | (v >> 59u64)
+}
+
+public machine index_hasher_add(
+    h: IndexHasher,
+    value: u64
+) -> IndexHasher {
+    let xored: u64 = rotl5(h.state) ^ value;
+    let xw: u64 in |numeric_policy|::Wrapping = xored as + |numeric_policy|::Wrapping;
+    let sw: u64 in |numeric_policy|::Wrapping = INDEX_HASH_SEED as + |numeric_policy|::Wrapping;
+    let prod: u64 in |numeric_policy|::Wrapping = xw * sw;
+    let mixed: u64 = prod as - |numeric_policy|::Wrapping;
+    IndexHasher { state: mixed }
+}
+
+public machine index_hasher_write_u32(
+    h: IndexHasher,
+    value: u32
+) -> IndexHasher {
+    index_hasher_add(h, value as u64)
+}
+
+public machine index_hasher_write_bytes(
+    h: IndexHasher,
+    bytes: @[u8]
+) -> IndexHasher
+    terminates?
+{
+    chunk_loop(h, bytes, 0u64)
+
+    machine chunk_loop(
+        h: IndexHasher,
+        bytes: @[u8],
+        pos: u64
+    ) -> IndexHasher
+        requires pos <= bytes.length
+        terminates?
+    {
+        let w: |cb|::OptU64 = |cb|::u64_at(bytes, pos);
+        transition w.some && bytes.length - pos >= 8u64 {
+            true -> chunk_loop(index_hasher_add(h, w.value), bytes, pos + 8u64),
+            _ ->
+                match pos < bytes.length {
+                    true -> {
+                        mutable tail: [u8; 8];
+                        copy_tail(bytes, pos, @mutable tail, 0u64);
+                        let word: u64 = |cb|::u64_from_le_bytes(tail[0u64], tail[1u64], tail[2u64], tail[3u64], tail[4u64], tail[5u64], tail[6u64], tail[7u64]);
+                        index_hasher_add(h, word)
+                    },
+                    _ -> h
+                }
+        }
+    }
+
+    machine copy_tail(
+        bytes: @[u8],
+        pos: u64,
+        tail: @mutable [u8; 8],
+        i: u64
+    )
+        requires pos <= bytes.length && i <= 8u64
+        terminates?
+    {
+        transition pos < bytes.length && i < 8u64 {
+            true -> {
+                tail[i] = bytes[pos];
+                copy_tail(bytes, pos + 1u64, tail, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine index_hasher_finish(
+    h: IndexHasher
+) -> u64 {
+    h.state
+}

@@ -1,0 +1,164 @@
+// Typed slot-and-generation arena handles and contiguous handle spans.
+// Mirrors `source-rust/foundation/arena/src/arena/handles.rs` 1:1.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+public data Handle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data HandleSpan [copy] {
+    start: Handle;
+    count: u32;
+}
+
+public data OptHandle [copy] {
+    some: bool;
+    handle: Handle;
+}
+
+public data OptHandleSpan [copy] {
+    some: bool;
+    span: HandleSpan;
+}
+
+public machine handle_invalid(
+) -> Handle {
+    Handle { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine handle_from_arena_index(
+    arena_index: u32
+) -> Handle {
+    Handle { arena_index: arena_index, generation: 1u32 }
+}
+
+public machine handle_from_parts(
+    arena_index: u32,
+    generation: u32
+) -> Handle {
+    Handle { arena_index: arena_index, generation: generation }
+}
+
+public machine handle_is_valid(
+    h: Handle
+) -> bool {
+    h.arena_index != 0u32
+}
+
+public machine handle_eq(
+    a: Handle,
+    b: Handle
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine handle_hash(
+    h: Handle
+) -> u64 {
+    let key: u64 = (h.arena_index as u64) | ((h.generation as u64) << 32u64);
+    let kw: u64 in |numeric_policy|::Wrapping = key as + |numeric_policy|::Wrapping;
+    let cw: u64 in |numeric_policy|::Wrapping = 11400714819323198485u64 as + |numeric_policy|::Wrapping;
+    let prod: u64 in |numeric_policy|::Wrapping = kw * cw;
+    let mixed: u64 = prod as - |numeric_policy|::Wrapping;
+    mixed ^ (mixed >> 32u64)
+}
+
+public machine span_empty(
+) -> HandleSpan {
+    HandleSpan { start: handle_invalid(), count: 0u32 }
+}
+
+public machine span_from_parts(
+    start: Handle,
+    count: u32
+) -> HandleSpan {
+    HandleSpan { start: start, count: count }
+}
+
+public machine span_from_parts_or_empty(
+    start: Handle,
+    count: u32
+) -> HandleSpan {
+    match count == 0u32 {
+        true -> span_empty(),
+        _ -> span_from_parts(start, count)
+    }
+}
+
+public machine span_is_empty(
+    span: HandleSpan
+) -> bool {
+    span.count == 0u32
+}
+
+public machine span_eq(
+    a: HandleSpan,
+    b: HandleSpan
+) -> bool {
+    handle_eq(a.start, b.start) && a.count == b.count
+}
+
+public machine span_handle_at(
+    span: HandleSpan,
+    offset: u32
+) -> OptHandle {
+    match offset < span.count {
+        true -> {
+            let sum: u64 = (span.start.arena_index as u64) + (offset as u64);
+            match sum <= 4294967295u64 {
+                true -> OptHandle {
+                        some: true,
+                        handle: handle_from_parts(sum as u32, span.start.generation)
+                    },
+                _ -> OptHandle { some: false, handle: handle_invalid() }
+            }
+        },
+        _ -> OptHandle { some: false, handle: handle_invalid() }
+    }
+}
+
+public machine span_suffix(
+    span: HandleSpan,
+    offset: u32
+) -> OptHandleSpan {
+    match offset <= span.count {
+        true -> {
+            let remaining: u32 = span.count - offset;
+            match remaining == 0u32 {
+                true -> OptHandleSpan { some: true, span: span_empty() },
+                _ -> {
+                    let first: OptHandle = span_handle_at(span, offset);
+                    match first.some {
+                        true -> OptHandleSpan { some: true, span: span_from_parts(first.handle, remaining) },
+                        _ -> OptHandleSpan { some: false, span: span_empty() }
+                    }
+                }
+            }
+        },
+        _ -> OptHandleSpan { some: false, span: span_empty() }
+    }
+}
+
+// Joins two contiguous spans from the same generation (ignoring empty operands).
+public machine span_join_adjacent(
+    first: HandleSpan,
+    second: HandleSpan
+) -> OptHandleSpan {
+    match span_is_empty(first) {
+        true -> OptHandleSpan { some: true, span: second },
+        _ ->
+            match span_is_empty(second) {
+                true -> OptHandleSpan { some: true, span: first },
+                _ -> {
+                    let first_end: u64 = (first.start.arena_index as u64) + (first.count as u64);
+                    let total: u64 = (first.count as u64) + (second.count as u64);
+                    match first.start.generation == second.start.generation && first_end == (second.start.arena_index as u64) && total <= 4294967295u64 {
+                        true -> OptHandleSpan { some: true, span: span_from_parts(first.start, total as u32) },
+                        _ -> OptHandleSpan { some: false, span: span_empty() }
+                    }
+                }
+            }
+    }
+}
