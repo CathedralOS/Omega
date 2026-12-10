@@ -344,33 +344,18 @@ machine OmegaScalarCompiler::check_guarded_transition(
     }
 }
 
-// Only the selected RHS can observe the left operand's outcome. Keep an
-// enclosing arm's fact available for checks that refer to it by identity.
+// Only the selected RHS can observe the left operand's outcome. Delegate to
+// enter_branch_outcome so pure immutable conjuncts survive a call in row.left
+// while volatile conjuncts are dropped whenever either operand can have effects.
 machine OmegaScalarCompiler::check_short_circuit_operand(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, row: OmegaBinaryExpressionSyntax, truth: i32) -> i32 {
-    transition (self.pure_value(row.left) == 1) &&
-        ((self.pure_value(row.right) == 1) || (self.stable_predicate(state, row.left) == 1)) {
-        true -> outer(self.value_guard)
-        _ -> ordinary()
-    }
-    machine outer(previous: OmegaBranchFact) {
-        transition previous.condition < 0 {
-            true -> return self.check_match_value(source, owner, state, before, row.right, 1, row.left, truth)
-            _ -> nested(self.operand_fact_count)
-        }
-    }
-    machine nested(depth: i32) {
-        transition depth < 128 { true -> push(depth) _ -> ordinary() }
-    }
-    machine push(depth: i32) {
-        self.operand_facts[depth].condition = row.left;
-        self.operand_facts[depth].truth = truth;
-        self.operand_fact_count = depth + 1;
-        let checked: i32 = self.check_value(source, owner, state, before, row.right, 1);
-        self.operand_fact_count = depth;
-        return checked;
-    }
-    machine ordinary() { return self.check_value(source, owner, state, before, row.right, 1); }
+    let outer: OmegaBranchFact = self.value_guard;
+    let first: i32 = self.first_operand_fact;
+    let count: i32 = self.operand_fact_count;
+    self.enter_branch_outcome(state, row.left, truth, self.pure_value(row.right));
+    let checked: i32 = self.check_value(source, owner, state, before, row.right, 1);
+    self.restore_branch_scope(outer, first, count);
+    return checked;
 }
 
 // MatchEnd already identifies its own MatchTest. A lookup jumps directly
