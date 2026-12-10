@@ -1,0 +1,790 @@
+// Requirement-based unit tests for `closed-predicates/` mirroring
+// `source-rust/subsystems/compiler/psi/semantics/closed-predicates/` tests 1:1.
+
+use {omega_bignum}/bignum.omg as bn;
+use budget.omg as bud;
+use integer.omg as int_eval;
+use ieee.omg;
+use closed_predicates.omg as cp;
+
+public data ClosedTestBufs {
+    val_stack: [|bn|::BigInt; 136];
+    fm_scratch: [|bn|::ExactFloat; 8];
+    budget_stack: [|bud|::BudgetWorkItem; 64];
+}
+
+public trait ClosedPredicatesTests {
+    machine run(
+        bufs: @mutable ClosedTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ClosedTestFn = machine(bufs: @mutable ClosedTestBufs) crashes? Trap terminates?;
+
+public machine with_closed_test_bufs<const Test: ClosedTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ClosedTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition ok {
+        true -> {
+        },
+        _ -> {
+            let zero: u64 = 0u64;
+            let _trap: u64 = 1u64 /! zero;
+        }
+    }
+}
+
+machine empty_scalar(
+) -> |bud|::ScalarNode {
+    |bud|::ScalarNode {
+        kind: |bud|::SCALAR_OPEN,
+        type_kind: |int_eval|::SCALAR_TYPE_OPEN,
+        bit_width: 0u16,
+        bool_val: false,
+        int_neg: false,
+        val_lo: 0u64,
+        val_hi: 0u64,
+        wide_bits: 0u64,
+        left: 0u32,
+        right: 0u32,
+        path_len: 0u32
+    }
+}
+
+machine scalar_f32(
+    bits: u64
+) -> |bud|::ScalarNode {
+    |bud|::ScalarNode {
+        kind: |bud|::SCALAR_IEEE_FLOAT,
+        type_kind: |int_eval|::SCALAR_TYPE_F32,
+        bit_width: 32u16,
+        bool_val: false,
+        int_neg: false,
+        val_lo: bits,
+        val_hi: 0u64,
+        wide_bits: 0u64,
+        left: 0u32,
+        right: 0u32,
+        path_len: 0u32
+    }
+}
+
+machine scalar_f64(
+    bits: u64
+) -> |bud|::ScalarNode {
+    |bud|::ScalarNode {
+        kind: |bud|::SCALAR_IEEE_FLOAT,
+        type_kind: |int_eval|::SCALAR_TYPE_F64,
+        bit_width: 64u16,
+        bool_val: false,
+        int_neg: false,
+        val_lo: bits,
+        val_hi: 0u64,
+        wide_bits: 0u64,
+        left: 0u32,
+        right: 0u32,
+        path_len: 0u32
+    }
+}
+
+machine math_lit_u64(
+    v: u64
+) -> |bud|::MathNode {
+    |bud|::MathNode {
+        kind: |bud|::MATH_LITERAL,
+        neg: false,
+        mag_lo: v,
+        mag_hi: 0u64,
+        left: 0u32,
+        right: 0u32
+    }
+}
+
+machine math_lit_neg_u64(
+    mag: u64
+) -> |bud|::MathNode {
+    |bud|::MathNode {
+        kind: |bud|::MATH_LITERAL,
+        neg: true,
+        mag_lo: mag,
+        mag_hi: 0u64,
+        left: 0u32,
+        right: 0u32
+    }
+}
+
+machine math_bin(
+    kind: u8,
+    l: u32,
+    r: u32
+) -> |bud|::MathNode {
+    |bud|::MathNode {
+        kind: kind,
+        neg: false,
+        mag_lo: 0u64,
+        mag_hi: 0u64,
+        left: l,
+        right: r
+    }
+}
+
+machine prop_node(
+    kind: u8,
+    l: u32,
+    r: u32
+) -> |bud|::PropNode {
+    |bud|::PropNode {
+        kind: kind,
+        cmp_kind: 0u8,
+        format: 0u8,
+        left: l,
+        right: r,
+        extra_a: 0u32,
+        extra_b: 0u32
+    }
+}
+
+// 1:1 port of `closed_predicates.rs::tests` (wide 257-bit literals + mismatched float formats + 3-valued Kleene walk + budget traversal)
+machine test_wide_literals_and_kleene_guard(
+    bufs: @mutable ClosedTestBufs
+)
+    satisfies ClosedPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let one: |bn|::BigInt = |bn|::bi_one();
+    let high: |bn|::BigInt = |bn|::bi_shl_bits(one, 256u64);
+    let high_plus_one: |bn|::BigInt = |bn|::bi_add(high, one);
+    let wide_pool: [|bn|::BigInt; 2] = [high, high_plus_one];
+
+    let s_left: |bud|::ScalarNode = |bud|::ScalarNode {
+        kind: |bud|::SCALAR_WIDE_INT,
+        type_kind: |int_eval|::SCALAR_TYPE_UINT,
+        bit_width: 257u16,
+        bool_val: false,
+        int_neg: false,
+        val_lo: 0u64,
+        val_hi: 0u64,
+        wide_bits: 257u64,
+        left: 0u32,
+        right: 0u32,
+        path_len: 0u32
+    };
+    let s_right: |bud|::ScalarNode = |bud|::ScalarNode {
+        kind: |bud|::SCALAR_WIDE_INT,
+        type_kind: |int_eval|::SCALAR_TYPE_UINT,
+        bit_width: 257u16,
+        bool_val: false,
+        int_neg: false,
+        val_lo: 1u64,
+        val_hi: 0u64,
+        wide_bits: 257u64,
+        left: 0u32,
+        right: 0u32,
+        path_len: 0u32
+    };
+    let s_f32_one: |bud|::ScalarNode = scalar_f32(1065353216u64); // 0x3f80_0000
+    let s_f64_two: |bud|::ScalarNode = scalar_f64(4611686018427387904u64); // 0x4000_0000_0000_0000
+    let scalars: [|bud|::ScalarNode; 4] = [s_left, s_right, s_f32_one, s_f64_two];
+
+    let props: [|bud|::PropNode; 8] = [
+        prop_node(|bud|::PROP_SCALAR_LT, 0u32, 1u32), // 0: high < high+1 (true)
+        prop_node(|bud|::PROP_SCALAR_LE, 1u32, 0u32), // 1: high+1 <= high (false)
+        prop_node(|bud|::PROP_SCALAR_EQ, 0u32, 0u32), // 2: high == high (true)
+        |bud|::PropNode { // 3: f32 < f64 mismatched format -> unknown
+            kind: |bud|::PROP_SCALAR_IEEE_FLOAT_CMP,
+            cmp_kind: |ieee|::IEEE_CMP_LESS_THAN,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            left: 2u32,
+            right: 3u32,
+            extra_a: 0u32,
+            extra_b: 0u32
+        },
+        prop_node(|bud|::PROP_CONJUNCTION, 0u32, 2u32), // 4: [unknown, false] -> false
+        prop_node(|bud|::PROP_DISJUNCTION, 2u32, 2u32), // 5: [unknown, true] -> true
+        prop_node(|bud|::PROP_IMPLICATION, 1u32, 3u32), // 6: false => unknown -> true
+        prop_node(|bud|::PROP_IMPLICATION, 3u32, 0u32) // 7: unknown => true -> true
+    ];
+    let prop_children: [u32; 4] = [3u32, 1u32, 3u32, 0u32];
+    let no_maths: [|bud|::MathNode; 0] = [];
+    let no_contents: [|bud|::ContentNode; 0] = [];
+    let no_cc: [u32; 0] = [];
+    let no_fm: [|ieee|::FloatMeaningRow; 0] = [];
+    mutable eval: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
+
+    let r0: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        0u32
+    );
+    let r1: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        1u32
+    );
+    let r2: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        2u32
+    );
+    let r3: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        3u32
+    );
+    let r4: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        4u32
+    );
+    let r5: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        5u32
+    );
+    let r6: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        6u32
+    );
+    let r7: |cp|::GuardResult = |cp|::closed_guard(
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @wide_pool[..],
+        @mutable bufs.val_stack[..],
+        @no_fm[..],
+        @mutable bufs.fm_scratch[..],
+        @mutable eval,
+        7u32
+    );
+
+    require_true(r0.status == |int_eval|::EVAL_OK && r0.truth == |ieee|::TRI_TRUE);
+    require_true(r1.status == |int_eval|::EVAL_OK && r1.truth == |ieee|::TRI_FALSE);
+    require_true(r2.status == |int_eval|::EVAL_OK && r2.truth == |ieee|::TRI_TRUE);
+    require_true(r3.status == |int_eval|::EVAL_OK && r3.truth == |ieee|::TRI_UNKNOWN);
+    require_true(r4.status == |int_eval|::EVAL_OK && r4.truth == |ieee|::TRI_FALSE);
+    require_true(r5.status == |int_eval|::EVAL_OK && r5.truth == |ieee|::TRI_TRUE);
+    require_true(r6.status == |int_eval|::EVAL_OK && r6.truth == |ieee|::TRI_TRUE);
+    require_true(r7.status == |int_eval|::EVAL_OK && r7.truth == |ieee|::TRI_TRUE);
+
+    // Budget charging: prop 4 visits conjunction + 2 child props + 4 scalars (2 wide @ 257 bits each) = 7 + 514 = 521 units!
+    mutable b0: |bud|::PredicateBudget = |bud|::budget_new();
+    require_true(|bud|::budget_charge_proposition(
+        @mutable b0,
+        @props[..],
+        @prop_children[..],
+        @scalars[..],
+        @no_maths[..],
+        @no_contents[..],
+        @no_cc[..],
+        @mutable bufs.budget_stack[..],
+        4u32
+    ));
+    require_true(b0.remaining == |bud|::NODE_LIMIT - 521u64);
+
+    // Budget checks: admits_literal_bits, budget_include, depth limit.
+    require_true(|bud|::admits_literal_bits(4095u64) && !|bud|::admits_literal_bits(4096u64));
+    mutable b2: |bud|::PredicateBudget = |bud|::budget_new();
+    require_true(|bud|::budget_include(@mutable b2, b0) && b2.remaining == |bud|::NODE_LIMIT - 521u64);
+    require_true(!|bud|::budget_step(@mutable b2, 64u64));
+}
+
+// 1:1 port of all 3 `ieee.rs::tests`: FMA vs multiply_then_add, signed zero & NaN erasure, raw bit identity.
+machine test_ieee_fma_meaning_and_raw_identity(
+    bufs: @mutable ClosedTestBufs
+)
+    satisfies ClosedPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let scalars: [|bud|::ScalarNode; 15] = [
+        scalar_f32(1065353217u64), // 0: 0x3f80_0001
+        scalar_f32(3212836866u64), // 1: 0xbf80_0002
+        scalar_f32(679477248u64), // 2: 0x2880_0000
+        scalar_f32(0u64), // 3: +0.0f32
+        scalar_f32(2147483648u64), // 4: -0.0f32 (0x8000_0000)
+        scalar_f32(2143289345u64), // 5: 0x7fc0_0001
+        scalar_f32(2143289346u64), // 6: 0x7fc0_0002
+        scalar_f32(2143289344u64), // 7: 0x7fc0_0000
+        scalar_f32(4290772992u64), // 8: 0xffc0_0000
+        scalar_f64(9221120237041090561u64), // 9: 0x7ff8_0000_0000_0001
+        scalar_f64(0u64), // 10: +0.0f64
+        scalar_f64(9223372036854775808u64), // 11: -0.0f64 (0x8000_0000_0000_0000)
+        scalar_f64(4607182418800017408u64), // 12: 1.0f64 (0x3ff0_0000_0000_0000)
+        empty_scalar(),
+        empty_scalar()
+    ];
+
+    let rows: [|ieee|::FloatMeaningRow; 12] = [
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 1u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_APPLICATION,
+            op: |ieee|::FM_OP_FMA,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 0u32,
+            arg1: 1u32,
+            arg2: 2u32,
+            arity: 3u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 2u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 3u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_APPLICATION,
+            op: |ieee|::FM_OP_MUL_THEN_ADD,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 0u32,
+            arg1: 1u32,
+            arg2: 2u32,
+            arity: 3u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 3u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_APPLICATION,
+            op: |ieee|::FM_OP_NEGATE,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 1u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 4u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 5u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        },
+        |ieee|::FloatMeaningRow {
+            kind: |ieee|::FM_ROW_PROJECTION,
+            op: 0u8,
+            format: |ieee|::IEEE_FMT_BINARY32,
+            arg0: 6u32,
+            arg1: 0u32,
+            arg2: 0u32,
+            arity: 0u8
+        }
+    ];
+
+    require_true(|ieee|::closed_float_meaning_equality(@rows[..], 0u64, 7u64, 3u32, 4u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_TRUE);
+    require_true(|ieee|::closed_float_meaning_equality(@rows[..], 0u64, 7u64, 3u32, 5u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_FALSE);
+    require_true(|ieee|::closed_float_meaning_equality(@rows[..], 0u64, 7u64, 6u32, 5u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_TRUE);
+    require_true(|ieee|::closed_float_meaning_equality(@rows[..], 0u64, 7u64, 6u32, 4u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_FALSE);
+
+    require_true(|ieee|::closed_float_meaning_equality(@rows[..], 7u64, 5u64, 1u32, 2u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_TRUE);
+    require_true(|ieee|::closed_float_meaning_equality(@rows[..], 7u64, 5u64, 1u32, 0u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_FALSE);
+    require_true(|ieee|::closed_float_meaning_equality(@rows[..], 7u64, 5u64, 3u32, 4u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_TRUE);
+
+    require_true(|ieee|::raw_float_literal_identity(@scalars[..], 5u32, 5u32) == |ieee|::TRI_TRUE);
+    require_true(|ieee|::raw_float_literal_identity(@scalars[..], 9u32, 9u32) == |ieee|::TRI_TRUE);
+    require_true(|ieee|::raw_float_literal_identity(@scalars[..], 5u32, 6u32) == |ieee|::TRI_FALSE);
+    require_true(|ieee|::raw_float_literal_identity(@scalars[..], 7u32, 8u32) == |ieee|::TRI_FALSE);
+    require_true(|ieee|::raw_float_literal_identity(@scalars[..], 3u32, 4u32) == |ieee|::TRI_FALSE);
+    require_true(|ieee|::raw_float_literal_identity(@scalars[..], 10u32, 11u32) == |ieee|::TRI_FALSE);
+    require_true(|ieee|::raw_float_literal_identity(@scalars[..], 12u32, 12u32) == |ieee|::TRI_TRUE);
+}
+
+// 1:1 port of `integer.rs::tests`: constructors, open values, wrapping embed, giant shifts, budgets.
+machine test_closed_integer_evaluator(
+    bufs: @mutable ClosedTestBufs
+)
+    satisfies ClosedPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let i128_min_hi: u64 = 9223372036854775808u64;
+    let no_wide: [|bn|::BigInt; 0] = [];
+
+    let scalars: [|bud|::ScalarNode; 3] = [
+        |bud|::ScalarNode {
+            kind: |bud|::SCALAR_INT,
+            type_kind: |int_eval|::SCALAR_TYPE_UINT,
+            bit_width: 8u16,
+            bool_val: false,
+            int_neg: false,
+            val_lo: 255u64,
+            val_hi: 0u64,
+            wide_bits: 0u64,
+            left: 0u32,
+            right: 0u32,
+            path_len: 0u32
+        },
+        |bud|::ScalarNode {
+            kind: |bud|::SCALAR_INT,
+            type_kind: |int_eval|::SCALAR_TYPE_UINT,
+            bit_width: 8u16,
+            bool_val: false,
+            int_neg: false,
+            val_lo: 1u64,
+            val_hi: 0u64,
+            wide_bits: 0u64,
+            left: 0u32,
+            right: 0u32,
+            path_len: 0u32
+        },
+        |bud|::ScalarNode {
+            kind: |bud|::SCALAR_WRAPPING_ADD,
+            type_kind: |int_eval|::SCALAR_TYPE_UINT,
+            bit_width: 8u16,
+            bool_val: false,
+            int_neg: false,
+            val_lo: 0u64,
+            val_hi: 0u64,
+            wide_bits: 0u64,
+            left: 0u32,
+            right: 1u32,
+            path_len: 0u32
+        }
+    ];
+
+    let maths: [|bud|::MathNode; 26] = [
+        |bud|::MathNode {
+            kind: |bud|::MATH_LITERAL,
+            neg: false,
+            mag_lo: u64_max,
+            mag_hi: u64_max,
+            left: 0u32,
+            right: 0u32
+        },
+        math_lit_u64(1u64),
+        math_bin(|bud|::MATH_ADD, 0u32, 1u32),
+        math_lit_u64(128u64),
+        math_bin(|bud|::MATH_SHL, 1u32, 3u32),
+        math_lit_u64(0u64),
+        math_bin(|bud|::MATH_SUB, 5u32, 2u32),
+        |bud|::MathNode {
+            kind: |bud|::MATH_LITERAL,
+            neg: true,
+            mag_lo: 0u64,
+            mag_hi: i128_min_hi,
+            left: 0u32,
+            right: 0u32
+        },
+        math_lit_neg_u64(2u64),
+        math_bin(|bud|::MATH_MUL, 6u32, 8u32),
+        math_lit_u64(129u64),
+        math_bin(|bud|::MATH_SHL, 1u32, 10u32),
+        math_lit_neg_u64(3u64),
+        math_lit_u64(4u64),
+        math_bin(|bud|::MATH_SHL, 12u32, 13u32),
+        math_lit_neg_u64(48u64),
+        math_bin(|bud|::MATH_SHL, 12u32, 5u32),
+        math_lit_u64(100u64),
+        math_bin(|bud|::MATH_SHL, 5u32, 17u32),
+        |bud|::MathNode {
+            kind: |bud|::MATH_VALUE,
+            neg: false,
+            mag_lo: 0u64,
+            mag_hi: 0u64,
+            left: 0u32,
+            right: 0u32
+        },
+        math_lit_neg_u64(1u64),
+        math_bin(|bud|::MATH_SHL, 1u32, 20u32),
+        |bud|::MathNode {
+            kind: |bud|::MATH_EMBED,
+            neg: false,
+            mag_lo: 0u64,
+            mag_hi: 0u64,
+            left: 2u32,
+            right: 0u32
+        },
+        math_lit_u64(256u64),
+        math_lit_u64(|int_eval|::MAXIMUM_RESULT_BITS),
+        math_bin(|bud|::MATH_SHL, 1u32, 24u32)
+    ];
+
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 2u32, 0u32).ordering == |bn|::CMP_GT);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 2u32, 4u32).ordering == |bn|::CMP_EQ);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 6u32, 7u32).ordering == |bn|::CMP_LT);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 9u32, 11u32).ordering == |bn|::CMP_EQ);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 14u32, 15u32).ordering == |bn|::CMP_EQ);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 16u32, 12u32).ordering == |bn|::CMP_EQ);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 18u32, 5u32).ordering == |bn|::CMP_EQ);
+
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 19u32, 5u32).status == |int_eval|::EVAL_UNKNOWN);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 5u32, 19u32).status == |int_eval|::EVAL_UNKNOWN);
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 21u32, 5u32).status == |int_eval|::EVAL_UNKNOWN);
+
+    let e0: |int_eval|::EvalCompareResult = cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 22u32, 5u32);
+    let e1: |int_eval|::EvalCompareResult = cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 22u32, 23u32);
+    require_true(e0.status == |int_eval|::EVAL_OK && e0.ordering == |bn|::CMP_EQ);
+    require_true(e1.status == |int_eval|::EVAL_OK && e1.ordering == |bn|::CMP_LT);
+
+    require_true(cmp_one(@maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 25u32, 5u32).status == |int_eval|::EVAL_RESOURCE_LIMIT);
+
+    mutable ev_alloc: |int_eval|::ClosedIntegerEvaluator = |int_eval|::ClosedIntegerEvaluator {
+        term_nodes: 0u64,
+        allocation_limbs: |int_eval|::MAXIMUM_ALLOCATION_LIMBS - 7u64,
+        limb_work: 0u64
+    };
+    require_true(|int_eval|::evaluator_compare(@mutable ev_alloc, @maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 1u32, 1u32).status == |int_eval|::EVAL_RESOURCE_LIMIT);
+
+    mutable ev_work: |int_eval|::ClosedIntegerEvaluator = |int_eval|::ClosedIntegerEvaluator {
+        term_nodes: 0u64,
+        allocation_limbs: 0u64,
+        limb_work: |int_eval|::MAXIMUM_LIMB_WORK - 7u64
+    };
+    require_true(|int_eval|::evaluator_compare(@mutable ev_work, @maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 1u32, 1u32).status == |int_eval|::EVAL_RESOURCE_LIMIT);
+
+    mutable ev_rep: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
+    require_true(run_repeated(@mutable ev_rep, @maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 0u64));
+    require_true(|int_eval|::evaluator_compare(@mutable ev_rep, @maths[..], @scalars[..], @no_wide[..], @mutable bufs.val_stack[..], 1u32, 1u32).status == |int_eval|::EVAL_RESOURCE_LIMIT);
+
+    machine cmp_one(
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        l: u32,
+        r: u32
+    ) -> |int_eval|::EvalCompareResult
+        terminates?
+    {
+        mutable ev: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
+        |int_eval|::evaluator_compare(@mutable ev, maths, scalars, wide_pool, val_stack, l, r)
+    }
+
+    machine run_repeated(
+        ev: @mutable |int_eval|::ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < 4096u64 {
+            true -> {
+                let r: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(ev, maths, scalars, wide_pool, val_stack, 1u32, 1u32);
+                transition r.status == |int_eval|::EVAL_OK && r.ordering == |bn|::CMP_EQ {
+                    true -> run_repeated(ev, maths, scalars, wide_pool, val_stack, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// 1:1 port of `depth_is_checked_iteratively_before_evaluation` and `node_budget_is_shared_between_operands`.
+machine test_depth_and_shared_node_budget(
+    bufs: @mutable ClosedTestBufs
+)
+    satisfies ClosedPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_scalars: [|bud|::ScalarNode; 0] = [];
+    let no_wide: [|bn|::BigInt; 0] = [];
+
+    mutable chain: [|bud|::MathNode; 130];
+    chain[0u64] = math_lit_u64(1u64);
+    chain[1u64] = math_lit_u64(0u64);
+    build_chain(@mutable chain[..], 2u64);
+    mutable ev_depth: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
+    let d_res: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(
+        @mutable ev_depth,
+        @chain[..],
+        @no_scalars[..],
+        @no_wide[..],
+        @mutable bufs.val_stack[..],
+        129u32,
+        1u32
+    );
+    require_true(d_res.status == |int_eval|::EVAL_RESOURCE_LIMIT);
+
+    mutable tree: [|bud|::MathNode; 14];
+    tree[0u64] = math_lit_u64(1u64);
+    build_tree(@mutable tree[..], 1u64);
+    tree[13u64] = math_lit_u64(4096u64);
+
+    mutable ev_ok: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
+    let t_ok: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(
+        @mutable ev_ok,
+        @tree[..],
+        @no_scalars[..],
+        @no_wide[..],
+        @mutable bufs.val_stack[..],
+        12u32,
+        13u32
+    );
+    require_true(t_ok.status == |int_eval|::EVAL_OK && t_ok.ordering == |bn|::CMP_EQ);
+
+    mutable ev_over: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
+    let t_over: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(
+        @mutable ev_over,
+        @tree[..],
+        @no_scalars[..],
+        @no_wide[..],
+        @mutable bufs.val_stack[..],
+        12u32,
+        12u32
+    );
+    require_true(t_over.status == |int_eval|::EVAL_RESOURCE_LIMIT);
+
+    machine build_chain(
+        arr: @mutable [|bud|::MathNode],
+        i: u64
+    )
+        requires arr.length == 130u64, i >= 2u64, i <= 130u64
+        terminates?
+    {
+        transition i < 130u64 {
+            true -> {
+                let prev: u32 = match i == 2u64 {
+                    true -> 0u32,
+                    _ -> (i - 1u64) as u32
+                };
+                arr[i] = math_bin(|bud|::MATH_ADD, prev, 1u32);
+                build_chain(arr, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine build_tree(
+        arr: @mutable [|bud|::MathNode],
+        i: u64
+    )
+        requires arr.length == 14u64, i >= 1u64, i <= 13u64
+        terminates?
+    {
+        transition i <= 12u64 {
+            true -> {
+                let prev: u32 = (i - 1u64) as u32;
+                arr[i] = math_bin(|bud|::MATH_ADD, prev, prev);
+                build_tree(arr, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

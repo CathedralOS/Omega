@@ -59,23 +59,14 @@ impl ClosedIntegerEvaluator {
 
     fn check_term_size(
         &mut self,
-        term: &IntegerMathTerm,
-    ) -> Result<(), ClosedIntegerEvaluationError> {
-        self.check_math_term_size(term, 1)
-    }
-
-    fn check_math_term_size(
-        &mut self,
-        term: &IntegerMathTerm,
-        depth: usize,
+        root: &IntegerMathTerm,
     ) -> Result<(), ClosedIntegerEvaluationError> {
         charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
-        if depth > MAXIMUM_TERM_DEPTH {
-            return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
-        }
-        match term {
-            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => Ok(()),
-            IntegerMathTerm::Embed(scalar) => self.check_scalar_term_size(scalar, depth + 1),
+        let (first_left, first_right) = match root {
+            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => {
+                return Ok(());
+            }
+            IntegerMathTerm::Embed(scalar) => return self.check_scalar_term_size(scalar, 2),
             IntegerMathTerm::Add(left, right)
             | IntegerMathTerm::Subtract(left, right)
             | IntegerMathTerm::Multiply(left, right)
@@ -84,11 +75,34 @@ impl ClosedIntegerEvaluator {
             | IntegerMathTerm::ShiftLeft {
                 value: left,
                 count: right,
-            } => {
-                self.check_math_term_size(left, depth + 1)?;
-                self.check_math_term_size(right, depth + 1)
+            } => (left.as_ref(), right.as_ref()),
+        };
+        let mut pending: Vec<(&IntegerMathTerm, usize)> = vec![(first_right, 2), (first_left, 2)];
+        while let Some((term, depth)) = pending.pop() {
+            charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
+            if depth > MAXIMUM_TERM_DEPTH {
+                return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
+            }
+            match term {
+                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => {}
+                IntegerMathTerm::Embed(scalar) => {
+                    self.check_scalar_term_size(scalar, depth + 1)?;
+                }
+                IntegerMathTerm::Add(left, right)
+                | IntegerMathTerm::Subtract(left, right)
+                | IntegerMathTerm::Multiply(left, right)
+                | IntegerMathTerm::Quotient(left, right)
+                | IntegerMathTerm::Remainder(left, right)
+                | IntegerMathTerm::ShiftLeft {
+                    value: left,
+                    count: right,
+                } => {
+                    pending.push((right, depth + 1));
+                    pending.push((left, depth + 1));
+                }
             }
         }
+        Ok(())
     }
 
     fn check_scalar_term_size(
@@ -188,6 +202,7 @@ impl ClosedIntegerEvaluator {
                     .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
                 let result_bits = left_bits
                     .checked_add(count)
+                    .filter(|&bits| bits <= MAXIMUM_RESULT_BITS)
                     .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
                 (
                     result_bits,

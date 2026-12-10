@@ -107,6 +107,7 @@ pub(crate) fn closed_float_meaning_equality(
 ) -> Option<bool> {
     clause.validate().ok()?;
     let mut values: Vec<FloatMeaning> = Vec::with_capacity(clause.values.len());
+    let mut arguments: Vec<FloatSemanticOperand> = Vec::new();
     for row in clause.float_meaning_rows() {
         let value = match row {
             FloatMeaningClauseValue::Projection { source, .. } => {
@@ -116,7 +117,8 @@ pub(crate) fn closed_float_meaning_equality(
                 contract, operands, ..
             } => {
                 let operation = FloatSemanticOperation::for_contract_identity(contract)?;
-                let mut arguments = Vec::with_capacity(operands.len());
+                arguments.clear();
+                arguments.reserve(operands.len());
                 for operand in operands {
                     arguments.push(match operand {
                         FloatMeaningClauseOperand::Format(format) => {

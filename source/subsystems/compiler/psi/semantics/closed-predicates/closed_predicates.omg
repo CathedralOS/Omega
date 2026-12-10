@@ -1,0 +1,524 @@
+// Evaluate published predicates over concrete operands under the same resource
+// limits during compilation and interpretation. A deciding child ends guard
+// evaluation, even when another operand is unknown.
+// Uses an explicit iterative frame stack (zero host recursion).
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/closed-predicates/closed_predicates.rs` 1:1.
+
+use {omega_bignum}/bignum.omg as bn;
+use budget.omg as bud;
+use integer.omg as int_eval;
+use ieee.omg;
+
+const PFRAME_CONNECTIVE: u8 = 0u8;
+const PFRAME_IMP_PREMISE: u8 = 1u8;
+const PFRAME_IMP_CONCL: u8 = 2u8;
+
+data PropFrame [copy] {
+    kind: u8;
+    identity: u8; // TRI_TRUE for conjunction, TRI_FALSE for disjunction
+    start: u64;
+    len: u64;
+    next_i: u64;
+    saw_unknown: bool;
+    conclusion_id: u32;
+    prem_truth: u8;
+}
+
+public data GuardResult [copy] {
+    status: u8; // EVAL_OK or EVAL_RESOURCE_LIMIT
+    truth: u8; // TRI_UNKNOWN, TRI_FALSE, or TRI_TRUE
+}
+
+public machine guard_ok(
+    truth: u8
+) -> GuardResult {
+    GuardResult { status: |int_eval|::EVAL_OK, truth: truth }
+}
+
+public machine guard_limit(
+) -> GuardResult {
+    GuardResult {
+        status: |int_eval|::EVAL_RESOURCE_LIMIT,
+        truth: |ieee|::TRI_UNKNOWN
+    }
+}
+
+machine scalar_types_match(
+    a: |bud|::ScalarNode,
+    b: |bud|::ScalarNode
+) -> bool {
+    a.type_kind == b.type_kind && a.bit_width == b.bit_width
+}
+
+machine eval_ordered_scalar_cmp(
+    prop_kind: u8,
+    scalars: @[|bud|::ScalarNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    left_id: u32,
+    right_id: u32
+) -> GuardResult
+    terminates?
+{
+    let li: u64 = left_id as u64;
+    let ri: u64 = right_id as u64;
+    transition li < scalars.length && ri < scalars.length {
+        true -> {
+            let ls: |bud|::ScalarNode = scalars[li];
+            let rs: |bud|::ScalarNode = scalars[ri];
+            transition scalar_types_match(ls, rs) {
+                true -> {
+                    transition prop_kind == |bud|::PROP_SCALAR_EQ && ls.type_kind == |int_eval|::SCALAR_TYPE_BOOL {
+                        true -> {
+                            transition ls.kind == |bud|::SCALAR_BOOL && rs.kind == |bud|::SCALAR_BOOL {
+                                true -> guard_ok(|ieee|::tri_from_bool(ls.bool_val == rs.bool_val)),
+                                _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                            }
+                        },
+                        _ -> compare_int_scalars(prop_kind, scalars, wide_pool, val_stack, left_id, right_id)
+                    }
+                },
+                _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+            }
+        },
+        _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+    }
+
+    machine compare_int_scalars(
+        prop_kind: u8,
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        left_id: u32,
+        right_id: u32
+    ) -> GuardResult
+        terminates?
+    {
+        let lv: |int_eval|::EvalValueResult = |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, left_id);
+        transition lv.status == |int_eval|::EVAL_OK {
+            true -> {
+                let rv: |int_eval|::EvalValueResult = |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, right_id);
+                transition rv.status == |int_eval|::EVAL_OK {
+                    true -> {
+                        let ord: u8 = |bn|::bi_cmp(lv.value, rv.value);
+                        let matched: bool = match prop_kind {
+                            3u8 -> ord == |bn|::CMP_EQ,
+                            4u8 -> ord == |bn|::CMP_LT,
+                            _ -> ord != |bn|::CMP_GT
+                        };
+                        guard_ok(|ieee|::tri_from_bool(matched))
+                    },
+                    _ ->
+                        match rv.status == |int_eval|::EVAL_RESOURCE_LIMIT {
+                            true -> guard_limit(),
+                            _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                        }
+                }
+            },
+            _ ->
+                match lv.status == |int_eval|::EVAL_RESOURCE_LIMIT {
+                    true -> guard_limit(),
+                    _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                }
+        }
+    }
+}
+
+machine eval_math_cmp(
+    prop_kind: u8,
+    eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+    maths: @[|bud|::MathNode],
+    scalars: @[|bud|::ScalarNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    left_id: u32,
+    right_id: u32
+) -> GuardResult
+    terminates?
+{
+    let cmp: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(eval, maths, scalars, wide_pool, val_stack, left_id, right_id);
+    match cmp.status {
+        0u8 -> {
+            let matched: bool = match prop_kind {
+                6u8 -> cmp.ordering == |bn|::CMP_EQ,
+                7u8 -> cmp.ordering == |bn|::CMP_LT,
+                _ -> cmp.ordering != |bn|::CMP_GT
+            };
+            guard_ok(|ieee|::tri_from_bool(matched))
+        },
+        2u8 -> guard_limit(),
+        _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+    }
+}
+
+machine eval_leaf(
+    p: |bud|::PropNode,
+    scalars: @[|bud|::ScalarNode],
+    maths: @[|bud|::MathNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    fm_rows: @[|ieee|::FloatMeaningRow],
+    fm_scratch: @mutable [|bn|::ExactFloat],
+    eval: @mutable |int_eval|::ClosedIntegerEvaluator
+) -> GuardResult
+    terminates?
+{
+    match p.kind {
+        0u8 -> guard_ok(|ieee|::TRI_TRUE),
+        1u8 -> guard_ok(|ieee|::TRI_FALSE),
+        3u8 -> eval_ordered_scalar_cmp(3u8, scalars, wide_pool, val_stack, p.left, p.right),
+        4u8 -> eval_ordered_scalar_cmp(4u8, scalars, wide_pool, val_stack, p.left, p.right),
+        5u8 -> eval_ordered_scalar_cmp(5u8, scalars, wide_pool, val_stack, p.left, p.right),
+        6u8 -> eval_math_cmp(6u8, eval, maths, scalars, wide_pool, val_stack, p.left, p.right),
+        7u8 -> eval_math_cmp(7u8, eval, maths, scalars, wide_pool, val_stack, p.left, p.right),
+        8u8 -> eval_math_cmp(8u8, eval, maths, scalars, wide_pool, val_stack, p.left, p.right),
+        13u8 -> guard_ok(|ieee|::closed_ieee_relation(p.cmp_kind, p.format, scalars, p.left, p.right)),
+        15u8 -> guard_ok(|ieee|::raw_float_literal_identity(scalars, p.left, p.right)),
+        16u8 -> guard_ok(|ieee|::closed_float_meaning_equality(fm_rows, p.left as u64, p.right as u64, p.extra_a, p.extra_b, scalars, fm_scratch)),
+        _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+    }
+}
+
+public machine closed_guard(
+    props: @[|bud|::PropNode],
+    prop_children: @[u32],
+    scalars: @[|bud|::ScalarNode],
+    maths: @[|bud|::MathNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    fm_rows: @[|ieee|::FloatMeaningRow],
+    fm_scratch: @mutable [|bn|::ExactFloat],
+    eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+    root_id: u32
+) -> GuardResult
+    terminates?
+{
+    mutable frames: [PropFrame; 65];
+    enter_node(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, @mutable frames[..], 0u64, root_id)
+
+    machine enter_node(
+        props: @[|bud|::PropNode],
+        prop_children: @[u32],
+        scalars: @[|bud|::ScalarNode],
+        maths: @[|bud|::MathNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        fm_rows: @[|ieee|::FloatMeaningRow],
+        fm_scratch: @mutable [|bn|::ExactFloat],
+        eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+        frames: @mutable [PropFrame],
+        fp: u64,
+        id: u32
+    ) -> GuardResult
+        requires fp <= frames.length
+        terminates?
+    {
+        let idx: u64 = id as u64;
+        transition fp < |bud|::MAX_BUDGET_DEPTH && fp < frames.length && idx < props.length {
+            true -> {
+                let p: |bud|::PropNode = props[idx];
+                transition p.kind == |bud|::PROP_CONJUNCTION || p.kind == |bud|::PROP_DISJUNCTION {
+                    true -> {
+                        let identity: u8 = match p.kind == |bud|::PROP_CONJUNCTION {
+                            true -> |ieee|::TRI_TRUE,
+                            _ -> |ieee|::TRI_FALSE
+                        };
+                        let start: u64 = p.left as u64;
+                        let len: u64 = p.right as u64;
+                        transition len == 0u64 {
+                            true ->
+                                deliver_value(
+                                    props,
+                                    prop_children,
+                                    scalars,
+                                    maths,
+                                    wide_pool,
+                                    val_stack,
+                                    fm_rows,
+                                    fm_scratch,
+                                    eval,
+                                    frames,
+                                    fp,
+                                    guard_ok(identity)
+                                ),
+                            _ -> {
+                                transition start < prop_children.length && len <= prop_children.length - start {
+                                    true -> {
+                                        frames[fp] = PropFrame {
+                                            kind: PFRAME_CONNECTIVE,
+                                            identity: identity,
+                                            start: start,
+                                            len: len,
+                                            next_i: 1u64,
+                                            saw_unknown: false,
+                                            conclusion_id: 0u32,
+                                            prem_truth: |ieee|::TRI_UNKNOWN
+                                        };
+                                        enter_node(
+                                            props,
+                                            prop_children,
+                                            scalars,
+                                            maths,
+                                            wide_pool,
+                                            val_stack,
+                                            fm_rows,
+                                            fm_scratch,
+                                            eval,
+                                            frames,
+                                            fp + 1u64,
+                                            prop_children[start]
+                                        )
+                                    },
+                                    _ ->
+                                        deliver_value(
+                                            props,
+                                            prop_children,
+                                            scalars,
+                                            maths,
+                                            wide_pool,
+                                            val_stack,
+                                            fm_rows,
+                                            fm_scratch,
+                                            eval,
+                                            frames,
+                                            fp,
+                                            guard_ok(|ieee|::TRI_UNKNOWN)
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition p.kind == |bud|::PROP_IMPLICATION {
+                            true -> {
+                                frames[fp] = PropFrame {
+                                    kind: PFRAME_IMP_PREMISE,
+                                    identity: 0u8,
+                                    start: 0u64,
+                                    len: 0u64,
+                                    next_i: 0u64,
+                                    saw_unknown: false,
+                                    conclusion_id: p.right,
+                                    prem_truth: |ieee|::TRI_UNKNOWN
+                                };
+                                enter_node(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, fp + 1u64, p.left)
+                            },
+                            _ -> {
+                                let res: GuardResult = eval_leaf(p, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval);
+                                deliver_value(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, fp, res)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> guard_limit()
+        }
+    }
+
+    machine deliver_value(
+        props: @[|bud|::PropNode],
+        prop_children: @[u32],
+        scalars: @[|bud|::ScalarNode],
+        maths: @[|bud|::MathNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        fm_rows: @[|ieee|::FloatMeaningRow],
+        fm_scratch: @mutable [|bn|::ExactFloat],
+        eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+        frames: @mutable [PropFrame],
+        fp: u64,
+        res: GuardResult
+    ) -> GuardResult
+        requires fp <= frames.length
+        terminates?
+    {
+        transition res.status != |int_eval|::EVAL_OK || fp == 0u64 {
+            true -> res,
+            _ -> {
+                let top_idx: u64 = fp - 1u64;
+                let fr: PropFrame = frames[top_idx];
+                transition fr.kind == PFRAME_CONNECTIVE {
+                    true -> resume_connective(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, top_idx, fr, res),
+                    _ -> {
+                        transition fr.kind == PFRAME_IMP_PREMISE {
+                            true ->
+                                resume_imp_premise(
+                                    props,
+                                    prop_children,
+                                    scalars,
+                                    maths,
+                                    wide_pool,
+                                    val_stack,
+                                    fm_rows,
+                                    fm_scratch,
+                                    eval,
+                                    frames,
+                                    top_idx,
+                                    fr,
+                                    res
+                                ),
+                            _ ->
+                                resume_imp_concl(
+                                    props,
+                                    prop_children,
+                                    scalars,
+                                    maths,
+                                    wide_pool,
+                                    val_stack,
+                                    fm_rows,
+                                    fm_scratch,
+                                    eval,
+                                    frames,
+                                    top_idx,
+                                    fr,
+                                    res
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resume_connective(
+        props: @[|bud|::PropNode],
+        prop_children: @[u32],
+        scalars: @[|bud|::ScalarNode],
+        maths: @[|bud|::MathNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        fm_rows: @[|ieee|::FloatMeaningRow],
+        fm_scratch: @mutable [|bn|::ExactFloat],
+        eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+        frames: @mutable [PropFrame],
+        top_idx: u64,
+        fr: PropFrame,
+        res: GuardResult
+    ) -> GuardResult
+        requires top_idx < frames.length
+        terminates?
+    {
+        // Deciding child ends connective evaluation immediately without visiting later siblings.
+        transition res.truth != |ieee|::TRI_UNKNOWN && res.truth != fr.identity {
+            true -> deliver_value(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, top_idx, res),
+            _ -> {
+                let next_unk: bool = fr.saw_unknown || res.truth == |ieee|::TRI_UNKNOWN;
+                transition fr.next_i < fr.len && fr.start <= prop_children.length && fr.next_i < prop_children.length - fr.start {
+                    true -> {
+                        let next_child: u32 = prop_children[fr.start + fr.next_i];
+                        frames[top_idx] = PropFrame {
+                            kind: PFRAME_CONNECTIVE,
+                            identity: fr.identity,
+                            start: fr.start,
+                            len: fr.len,
+                            next_i: fr.next_i + 1u64,
+                            saw_unknown: next_unk,
+                            conclusion_id: 0u32,
+                            prem_truth: |ieee|::TRI_UNKNOWN
+                        };
+                        enter_node(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, top_idx + 1u64, next_child)
+                    },
+                    _ -> {
+                        let final_truth: u8 = match next_unk {
+                            true -> |ieee|::TRI_UNKNOWN,
+                            _ -> fr.identity
+                        };
+                        deliver_value(
+                            props,
+                            prop_children,
+                            scalars,
+                            maths,
+                            wide_pool,
+                            val_stack,
+                            fm_rows,
+                            fm_scratch,
+                            eval,
+                            frames,
+                            top_idx,
+                            guard_ok(final_truth)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine resume_imp_premise(
+        props: @[|bud|::PropNode],
+        prop_children: @[u32],
+        scalars: @[|bud|::ScalarNode],
+        maths: @[|bud|::MathNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        fm_rows: @[|ieee|::FloatMeaningRow],
+        fm_scratch: @mutable [|bn|::ExactFloat],
+        eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+        frames: @mutable [PropFrame],
+        top_idx: u64,
+        fr: PropFrame,
+        res: GuardResult
+    ) -> GuardResult
+        requires top_idx < frames.length
+        terminates?
+    {
+        transition res.truth == |ieee|::TRI_FALSE {
+            true ->
+                deliver_value(
+                    props,
+                    prop_children,
+                    scalars,
+                    maths,
+                    wide_pool,
+                    val_stack,
+                    fm_rows,
+                    fm_scratch,
+                    eval,
+                    frames,
+                    top_idx,
+                    guard_ok(|ieee|::TRI_TRUE)
+                ),
+            _ -> {
+                frames[top_idx] = PropFrame {
+                    kind: PFRAME_IMP_CONCL,
+                    identity: 0u8,
+                    start: 0u64,
+                    len: 0u64,
+                    next_i: 0u64,
+                    saw_unknown: false,
+                    conclusion_id: fr.conclusion_id,
+                    prem_truth: res.truth
+                };
+                enter_node(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, top_idx + 1u64, fr.conclusion_id)
+            }
+        }
+    }
+
+    machine resume_imp_concl(
+        props: @[|bud|::PropNode],
+        prop_children: @[u32],
+        scalars: @[|bud|::ScalarNode],
+        maths: @[|bud|::MathNode],
+        wide_pool: @[|bn|::BigInt],
+        val_stack: @mutable [|bn|::BigInt],
+        fm_rows: @[|ieee|::FloatMeaningRow],
+        fm_scratch: @mutable [|bn|::ExactFloat],
+        eval: @mutable |int_eval|::ClosedIntegerEvaluator,
+        frames: @mutable [PropFrame],
+        top_idx: u64,
+        fr: PropFrame,
+        res: GuardResult
+    ) -> GuardResult
+        requires top_idx < frames.length
+        terminates?
+    {
+        let out: GuardResult = match fr.prem_truth == |ieee|::TRI_TRUE {
+            true -> res,
+            _ ->
+                match res.truth == |ieee|::TRI_TRUE {
+                    true -> guard_ok(|ieee|::TRI_TRUE),
+                    _ -> guard_ok(|ieee|::TRI_UNKNOWN)
+                }
+        };
+        deliver_value(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, top_idx, out)
+    }
+}
