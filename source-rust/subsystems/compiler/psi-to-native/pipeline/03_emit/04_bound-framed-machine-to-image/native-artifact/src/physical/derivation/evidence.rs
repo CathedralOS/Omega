@@ -290,7 +290,7 @@ fn derive_object_physical_evidence(
         seal_digests,
     };
     let mut children = Vec::new();
-    let mut consumed_port_effects = BTreeSet::new();
+    let mut consumed_port_effects = vec![false; object.port_effects().len()];
     for occurrence in projection.boundary_occurrences() {
         let key = (
             occurrence.machine(),
@@ -313,14 +313,11 @@ fn derive_object_physical_evidence(
             .get(&occurrence.boundary())
             .copied()
             .ok_or("native physical evidence names an absent boundary requirement")?;
-        let matching_plans = selected_provider_plans
-            .iter()
-            .filter(|plan| {
-                plan.requirement_identities()
-                    .binary_search_by(|identity| identity.as_str().cmp(requirement))
-                    .is_ok()
-            })
-            .collect::<Vec<_>>();
+        let mut matching_plans = selected_provider_plans.iter().filter(|plan| {
+            plan.requirement_identities()
+                .binary_search_by(|identity| identity.as_str().cmp(requirement))
+                .is_ok()
+        });
         let native = foreign.is_some_and(|foreign| {
             matches!(
                 foreign.provider_execution,
@@ -329,18 +326,18 @@ fn derive_object_physical_evidence(
             )
         });
         let selected_plan = if native {
-            if !matching_plans.is_empty() {
+            if matching_plans.next().is_some() {
                 return Err("native physical occurrence has competing checked supply");
             }
             None
         } else {
-            let [selected] = matching_plans.as_slice() else {
+            let Some(selected) = sole_match(matching_plans) else {
                 return Err(
                     "native physical evidence cannot rejoin one exact selected provider plan",
                 );
             };
             selected.validate_external_requirement_applications()?;
-            Some(*selected)
+            Some(selected)
         };
         match (installed, foreign) {
             (Some(installed), None) => {
@@ -434,16 +431,8 @@ fn derive_object_physical_evidence(
             }
         }
     }
-    if consumed_port_effects.len() != object.port_effects().len() {
-        let Some(effect) = object
-            .port_effects()
-            .iter()
-            .enumerate()
-            .find(|(index, _)| !consumed_port_effects.contains(index))
-            .map(|(_, effect)| effect)
-        else {
-            return Err("native physical evidence port-effect custody count drifted");
-        };
+    if let Some(index) = consumed_port_effects.iter().position(|consumed| !*consumed) {
+        let effect = &object.port_effects()[index];
         return Ok(blocked(
             NativePhysicalEvidenceGapSubject::UnownedPortEffect {
                 machine: effect.machine,
@@ -458,21 +447,21 @@ fn derive_object_physical_evidence(
         ));
     }
     for occurrence in projection.operator_occurrences() {
-        let matching_references = boundary_application_coverage
-            .references()
-            .iter()
-            .filter(|reference| reference.terminal_operation() == occurrence.operation())
-            .collect::<Vec<_>>();
-        let [reference] = matching_references.as_slice() else {
+        let Some(reference) = sole_match(
+            boundary_application_coverage
+                .references()
+                .iter()
+                .filter(|reference| reference.terminal_operation() == occurrence.operation()),
+        ) else {
             return Err("D29 physical occurrence does not rejoin one coverage reference");
         };
-        let matching_realizations = boundary_application_coverage
-            .realizations()
-            .rows()
-            .iter()
-            .filter(|realization| realization.terminal_operation() == occurrence.operation())
-            .collect::<Vec<_>>();
-        let [realization] = matching_realizations.as_slice() else {
+        let Some(realization) = sole_match(
+            boundary_application_coverage
+                .realizations()
+                .rows()
+                .iter()
+                .filter(|realization| realization.terminal_operation() == occurrence.operation()),
+        ) else {
             return Err("D29 physical occurrence does not rejoin one realization companion");
         };
         let Some(span) = derive_operator_physical_span(
@@ -492,7 +481,7 @@ fn derive_object_physical_evidence(
                 },
             ));
         };
-        let parent = PhysicalChildParent::OperatorApplicationCoverage(**reference);
+        let parent = PhysicalChildParent::OperatorApplicationCoverage(*reference);
         let physical_occurrence = NativePhysicalOccurrence::Operator(occurrence.identity());
         children.push(placement.seal(
             parent,
@@ -504,7 +493,7 @@ fn derive_object_physical_evidence(
             span.relocation,
         )?);
     }
-    children.sort_by_key(|child| child.occurrence());
+    children.sort_unstable_by_key(|child| child.occurrence());
     validate_exact_physical_children(&projection, &children)?;
     let identity = if seal_digests {
         physical_evidence_identity(projection.identity(), &children)
@@ -1046,4 +1035,12 @@ impl PhysicalChildPlacement {
         }
         .into())
     }
+}
+
+pub(crate) fn sole_match<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
+    let first = iter.next()?;
+    if iter.next().is_some() {
+        return None;
+    }
+    Some(first)
 }

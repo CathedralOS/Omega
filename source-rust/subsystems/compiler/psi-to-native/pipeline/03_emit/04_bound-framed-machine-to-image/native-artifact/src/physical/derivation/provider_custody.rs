@@ -5,14 +5,13 @@ write-line byte sequences, and completion receipts.
 */
 
 use crate::OptimizedBoundaryOccurrence;
-use crate::physical::derivation::evidence::{span, text_relocation_overlaps};
+use crate::physical::derivation::evidence::{sole_match, span, text_relocation_overlaps};
 pub(crate) use crate::physical::native_byte_span;
 use crate::physical::sole_terminal_operation;
 use crate::{NativeProviderExecution, NativeSelectedProviderPlan};
 use machine_code::PortEffectRecord;
 use provider_admission::ProviderExecutionEvidence;
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
-use std::collections::BTreeSet;
 use target::{Architecture, NativeTarget};
 use target_vocabulary::{ProviderExecutionBinding, ProviderPlanReportIdentity};
 use terminal_psi::OperationKind;
@@ -71,7 +70,7 @@ pub(crate) fn metadata_port_effect_custody(
     function: &image_emission::ObjectFunction,
     operation: &terminal_psi::Operation,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
-    consumed_port_effects: &mut BTreeSet<usize>,
+    consumed_port_effects: &mut [bool],
 ) -> Result<PortEffectRecord, &'static str> {
     if target.architecture != Architecture::X86_64
         || !settlement.scalar_arguments.is_empty()
@@ -84,22 +83,23 @@ pub(crate) fn metadata_port_effect_custody(
     {
         return Err("metadata port D41 settlement custody is incomplete or substituted");
     }
-    let matching_effects = object
-        .port_effects()
-        .iter()
-        .enumerate()
-        .filter(|(_, candidate)| {
-            let effect = &candidate.effect;
-            candidate.machine == occurrence.machine()
-                && effect.psi_operation == realization.effect_operation
-                && effect.service == realization.service
-                && effect.port == realization.port
-                && effect.value == realization.value
-                && effect.operation_ordinal.checked_add(1) == Some(settlement.operation_ordinal)
-                && effect.code_offset.checked_add(effect.byte_count) == Some(settlement.code_offset)
-        })
-        .collect::<Vec<_>>();
-    let [(effect_index, object_effect)] = matching_effects.as_slice() else {
+    let Some((effect_index, object_effect)) = sole_match(
+        object
+            .port_effects()
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| {
+                let effect = &candidate.effect;
+                candidate.machine == occurrence.machine()
+                    && effect.psi_operation == realization.effect_operation
+                    && effect.service == realization.service
+                    && effect.port == realization.port
+                    && effect.value == realization.value
+                    && effect.operation_ordinal.checked_add(1) == Some(settlement.operation_ordinal)
+                    && effect.code_offset.checked_add(effect.byte_count)
+                        == Some(settlement.code_offset)
+            }),
+    ) else {
         return Err("metadata port D41 settlement does not rejoin one privileged port effect");
     };
     let effect = &object_effect.effect;
@@ -147,7 +147,7 @@ pub(crate) fn metadata_port_effect_custody(
     if text_relocation_overlaps(object, (object_effect.text_offset, object_end)) {
         return Err("metadata port D41 effect unexpectedly contains a relocation");
     }
-    consumed_port_effects.insert(*effect_index);
+    consumed_port_effects[effect_index] = true;
     Ok(effect.clone())
 }
 

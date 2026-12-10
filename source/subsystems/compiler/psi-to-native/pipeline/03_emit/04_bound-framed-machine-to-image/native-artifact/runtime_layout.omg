@@ -1,0 +1,158 @@
+// Linked runtime code layout descriptor decoding and root descriptor uniqueness
+// validation mirroring `runtime_image.rs` in `native-artifact`.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const MAX_LAYOUT_REGIONS: u64 = 16u64;
+public const MAX_ROOT_DESCRIPTORS: u64 = 32u64;
+
+public data RuntimeCodeLayout {
+    machine_id: u64;
+    entry: u64;
+    region_count: u64;
+    region_bases: [u64; 16];
+    region_lengths: [u64; 16];
+}
+
+public data RootDescriptorKey [copy] {
+    machine_id: u64;
+    data_offset: u64;
+}
+
+machine read_u64_le_at(
+    data: @[u8],
+    off: u64
+) -> u64
+    requires data.length >= 8u64 && off <= data.length - 8u64
+{
+    let lo: u32 = |cb|::u32_from_le_bytes(data [off], data [off + 1u64], data [off + 2u64], data [off + 3u64]);
+    let hi: u32 = |cb|::u32_from_le_bytes(data [off + 4u64], data [off + 5u64], data [off + 6u64], data [off + 7u64]);
+    (lo as u64) | ((hi as u64) << 32u64)
+}
+
+machine decode_regions_loop(
+    data: @[u8],
+    off: u64,
+    count: u64,
+    i: u64,
+    text_address: u64,
+    text_end: u64,
+    entry: u64,
+    has_prev: bool,
+    prev_end: u64,
+    includes_entry: bool,
+    out: @mutable RuntimeCodeLayout
+) -> bool
+    requires count <= MAX_LAYOUT_REGIONS && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        true ->
+            match data.length >= 16u64 && off <= data.length - 16u64 {
+                true -> {
+                    let base: u64 = read_u64_le_at(data, off);
+                    let length: u64 = read_u64_le_at(data, off + 8u64);
+                    match length > 0u64 && base > 0u64 && base >= text_address && base <= text_end && length <= text_end - base {
+                        true -> {
+                            let end: u64 = base + length;
+                            match !has_prev || base > prev_end {
+                                true -> {
+                                    out.region_bases[i] = base;
+                                    out.region_lengths[i] = length;
+                                    let next_inc: bool = includes_entry || (entry >= base && entry < end);
+                                    decode_regions_loop(data, off + 16u64, count, i + 1u64, text_address, text_end, entry, true, end, next_inc, out)
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+        _ -> includes_entry
+    }
+}
+
+// Mirrors `runtime_image.rs::RuntimeImageSections::read_descriptor`.
+public machine read_runtime_code_layout(
+    text_address: u64,
+    text_len: u64,
+    data_address: u64,
+    data: @[u8],
+    machine_id: u64,
+    offset: u64,
+    out: @mutable RuntimeCodeLayout
+) -> bool {
+    match (offset % 8u64) == 0u64 && text_len <= 18446744073709551615u64 - text_address && data.length >= 24u64 && offset <= data.length - 24u64
+            && offset <= 18446744073709551615u64 - data_address {
+        true -> {
+            let addr_at_off: u64 = data_address + offset;
+            match addr_at_off <= 18446744073709551591u64 {
+                true -> {
+                    let expected_region_addr: u64 = addr_at_off + 24u64;
+                    let text_end: u64 = text_address + text_len;
+                    let entry: u64 = read_u64_le_at(data, offset);
+                    let region_addr: u64 = read_u64_le_at(data, offset + 8u64);
+                    let count: u64 = read_u64_le_at(data, offset + 16u64);
+                    let regions_off: u64 = offset + 24u64;
+                    match region_addr == expected_region_addr && entry > 0u64 && entry >= text_address && entry < text_end && count <= MAX_LAYOUT_REGIONS
+                            && count * 16u64 <= data.length - regions_off {
+                        true -> {
+                            out.machine_id = machine_id;
+                            out.entry = entry;
+                            out.region_count = count;
+                            decode_regions_loop(data, regions_off, count, 0u64, text_address, text_end, entry, false, 0u64, false, out)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Validates that every root descriptor has both a unique `machine_id` and a
+// unique `data_offset`, mirroring `runtime_image.rs::inspect_root_code_layouts`.
+machine check_pair_unique_loop(
+    rows: @[RootDescriptorKey],
+    i: u64,
+    j: u64
+) -> bool
+    requires i <= rows.length && j <= rows.length
+    terminates by rows.length - j
+{
+    transition j < rows.length {
+        true ->
+            match i < rows.length && (rows[i].machine_id == rows[j].machine_id || rows[i].data_offset == rows[j].data_offset) {
+                true -> false,
+                _ -> check_pair_unique_loop(rows, i, j + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine check_all_unique_loop(
+    rows: @[RootDescriptorKey],
+    i: u64
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        true ->
+            match check_pair_unique_loop(rows, i, i + 1u64) {
+                true -> check_all_unique_loop(rows, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+public machine validate_unique_root_descriptors(
+    rows: @[RootDescriptorKey]
+) -> bool {
+    check_all_unique_loop(rows, 0u64)
+}

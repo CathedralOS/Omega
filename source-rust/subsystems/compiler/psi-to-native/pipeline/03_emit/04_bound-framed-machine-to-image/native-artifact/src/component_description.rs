@@ -6,7 +6,6 @@ use component_description::inventory::{
 };
 use component_description::records::*;
 use semantic_vocabulary::MachineId;
-use std::collections::BTreeMap;
 use terminal_psi::{TerminalModule, TerminalPsiIdentity};
 use wire::digest_encoder::hex;
 
@@ -147,14 +146,14 @@ fn describe_decoded_component_facts(
         })
         .collect();
 
-    let mut sealed: BTreeMap<&str, [u8; 32]> = BTreeMap::new();
+    let mut sealed: Vec<(&str, [u8; 32])> = Vec::new();
     for provider in &providers {
         for requirement in &provider.requirement_identities {
-            sealed
-                .entry(requirement.as_str())
-                .or_insert(provider.plan_digest);
+            sealed.push((requirement.as_str(), provider.plan_digest));
         }
     }
+    sealed.sort_by_key(|(requirement, _)| *requirement);
+    sealed.dedup_by_key(|(requirement, _)| *requirement);
 
     let mut imports = Vec::new();
     let mut outgoing = Vec::new();
@@ -162,8 +161,14 @@ fn describe_decoded_component_facts(
     let mut obligations = Vec::new();
 
     for requirement_identity in &inventory.called_requirement_identities {
-        let evidence = match sealed.get(requirement_identity.as_str()) {
-            Some(plan_digest) => OutgoingEvidence::ProviderSealed(*plan_digest),
+        let sealed_digest = sealed
+            .binary_search_by_key(&requirement_identity.as_str(), |(requirement, _)| {
+                *requirement
+            })
+            .ok()
+            .map(|index| sealed[index].1);
+        let evidence = match sealed_digest {
+            Some(plan_digest) => OutgoingEvidence::ProviderSealed(plan_digest),
             None => OutgoingEvidence::ModuleDerived,
         };
         outgoing.push(OutgoingAuthority {
@@ -171,7 +176,7 @@ fn describe_decoded_component_facts(
             identity: requirement_identity.clone(),
             evidence,
         });
-        if !sealed.contains_key(requirement_identity.as_str()) {
+        if sealed_digest.is_none() {
             let slot = u32::try_from(imports.len()).unwrap_or(u32::MAX);
             imports.push(ImportSlot {
                 slot,

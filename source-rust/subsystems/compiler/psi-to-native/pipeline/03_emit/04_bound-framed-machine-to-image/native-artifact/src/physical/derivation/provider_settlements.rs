@@ -23,7 +23,6 @@ use crate::physical::derivation::settlement_identity::admitted_provider_settleme
 use crate::physical::native_byte_span;
 use crate::physical::sole_terminal_operation;
 use machine_code::BoundaryExecutionRecord;
-use std::collections::BTreeSet;
 use target::NativeTarget;
 use target_vocabulary::BoundaryRealization;
 use terminal_psi::OperationKind;
@@ -40,7 +39,7 @@ pub(super) fn derive_admitted_provider_settlement_child(
     provider_executions: &[NativeProviderExecution],
     target: NativeTarget,
     installed: &image_emission::ObjectBoundarySettlement,
-    consumed_port_effects: &mut BTreeSet<usize>,
+    consumed_port_effects: &mut [bool],
 ) -> Result<Option<NativePhysicalChild>, &'static str> {
     let settlement = &installed.settlement;
     let BoundaryExecutionRecord::AdmittedProvider(execution_record) = settlement.execution else {

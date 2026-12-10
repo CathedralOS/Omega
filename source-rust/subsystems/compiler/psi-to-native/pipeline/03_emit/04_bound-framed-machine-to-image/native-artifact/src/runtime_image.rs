@@ -31,15 +31,15 @@ impl crate::RetainedNativeArtifact {
             data_address: output.final_image_layout.data_address,
             data: &output.final_data_bytes,
         };
-        let mut machines = std::collections::BTreeSet::new();
-        let mut offsets = std::collections::BTreeSet::new();
+        let mut machines = Vec::with_capacity(descriptions.len());
+        let mut offsets = Vec::with_capacity(descriptions.len());
         descriptions
             .iter()
             .filter(|row| belongs_to_root(row, artifact.view().identity()))
             .map(|row| {
                 if artifact.view().module().machine(row.machine).is_none()
-                    || !machines.insert(row.machine)
-                    || !offsets.insert(row.data_section_offset)
+                    || !insert_unique_sorted(&mut machines, row.machine)
+                    || !insert_unique_sorted(&mut offsets, row.data_section_offset)
                 {
                     return Err(
                         "native layout descriptor has no unique root machine and placement".into(),
@@ -50,6 +50,20 @@ impl crate::RetainedNativeArtifact {
                     .map_err(str::to_owned)
             })
             .collect()
+    }
+}
+
+fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_none_or(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(index) => {
+            values.insert(index, value);
+            true
+        }
     }
 }
 
