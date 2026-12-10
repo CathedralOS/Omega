@@ -309,6 +309,8 @@ public data TermTable {
 
     // Static call graph (CSR adjacency via head/next for O(V+E) Tarjan & Kahn):
     cg_head: [u16; 4096]; // First edge index for caller DeclId (0 = none)
+    caller_head: [u16; 4096]; // First incoming edge for each callee
+    caller_next: [u16; 16384]; // Next incoming edge for the same callee
     edge_from: [u16; 16384];
     edge_to: [u16; 16384];
     edge_next: [u16; 16384]; // Next outgoing edge for edge_from
