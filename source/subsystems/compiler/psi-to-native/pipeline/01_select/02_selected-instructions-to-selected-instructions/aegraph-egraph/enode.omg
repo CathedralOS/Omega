@@ -1,0 +1,344 @@
+// Pure basic-block e-node definitions, canonicalization, and FNV-1a hashing.
+//
+// 1:1 port of `RegFileClass` and `ENode` from
+// `source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/egraph.rs`.
+
+public const REG_FILE_GPR: u8 = 0u8;
+public const REG_FILE_VEC128: u8 = 1u8;
+
+public const EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+// ENode discriminant tags (1..=55, matching `ENode::fast_hash` in egraph.rs).
+public const ENODE_EXTERNAL: u8 = 1u8;
+public const ENODE_CONST: u8 = 2u8;
+public const ENODE_ADD: u8 = 3u8;
+public const ENODE_SUB: u8 = 4u8;
+public const ENODE_MUL: u8 = 5u8;
+public const ENODE_ADD_IMM: u8 = 6u8;
+public const ENODE_SUB_IMM: u8 = 7u8;
+public const ENODE_ADD_SHIFTED_LEFT: u8 = 8u8;
+public const ENODE_SHIFTED_ALU: u8 = 9u8;
+public const ENODE_MADD: u8 = 10u8;
+public const ENODE_SHL_IMM: u8 = 11u8;
+public const ENODE_SHR_U_IMM: u8 = 12u8;
+public const ENODE_SHR_S_IMM: u8 = 13u8;
+public const ENODE_AND: u8 = 14u8;
+public const ENODE_OR: u8 = 15u8;
+public const ENODE_XOR: u8 = 16u8;
+public const ENODE_NOT: u8 = 17u8;
+public const ENODE_AND_MASK: u8 = 18u8;
+public const ENODE_ZEXT: u8 = 19u8;
+public const ENODE_SEXT: u8 = 20u8;
+public const ENODE_SELECT: u8 = 21u8;
+public const ENODE_EXTERNAL_VEC: u8 = 22u8;
+public const ENODE_VEC_ZERO: u8 = 23u8;
+public const ENODE_VEC_ADD_I16X8: u8 = 24u8;
+public const ENODE_VEC_SUB_I16X8: u8 = 25u8;
+public const ENODE_VEC_MUL_I16X8: u8 = 26u8;
+public const ENODE_VEC_MUL_ADD_I16X8: u8 = 27u8;
+public const ENODE_VEC_MUL_SUB_I16X8: u8 = 28u8;
+public const ENODE_VEC_SRA_I16X8: u8 = 29u8;
+public const ENODE_VEC_NARROW_I16X8_U8X8_SAT: u8 = 30u8;
+public const ENODE_VEC_SRA_NARROW_I16X8_U8X8_SAT: u8 = 31u8;
+public const ENODE_VEC_ADD_U32X4: u8 = 32u8;
+public const ENODE_VEC_SUB_I32X4: u8 = 33u8;
+public const ENODE_VEC_MUL_I32X4: u8 = 34u8;
+public const ENODE_VEC_MUL_ADD_I32X4: u8 = 35u8;
+public const ENODE_VEC_ADD_F32X4: u8 = 36u8;
+public const ENODE_VEC_SUB_F32X4: u8 = 37u8;
+public const ENODE_VEC_MUL_F32X4: u8 = 38u8;
+public const ENODE_VEC_FMA_F32X4: u8 = 39u8;
+public const ENODE_VEC_ADD_F64X2: u8 = 40u8;
+public const ENODE_VEC_SUB_F64X2: u8 = 41u8;
+public const ENODE_VEC_MUL_F64X2: u8 = 42u8;
+public const ENODE_VEC_FMA_F64X2: u8 = 43u8;
+public const ENODE_VEC_XOR_U64X2: u8 = 44u8;
+public const ENODE_VEC_XOR_U32X4: u8 = 45u8;
+public const ENODE_VEC_AND_U32X4: u8 = 46u8;
+public const ENODE_VEC_OR_U32X4: u8 = 47u8;
+public const ENODE_VEC_AND_I16X8: u8 = 48u8;
+public const ENODE_VEC_WIDEN_U8X8_I16X8: u8 = 49u8;
+public const ENODE_VEC_WIDEN_LOW_I16X8_I32X4: u8 = 50u8;
+public const ENODE_VEC_WIDEN_HIGH_I16X8_I32X4: u8 = 51u8;
+public const ENODE_VEC_PACK_I32X4_PAIR_I16X8_SAT: u8 = 52u8;
+public const ENODE_VEC_SRA_I32X4: u8 = 53u8;
+public const ENODE_VEC_SAT_ADD_I16X8: u8 = 54u8;
+public const ENODE_VEC_SAT_SUB_I16X8: u8 = 55u8;
+
+public const FNV_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV_PRIME: u64 = 1099511628211u64;
+
+public data ENode [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+    c: u64;
+    imm: u64;
+    aux: u8;
+    aux2: u8;
+}
+
+public machine enode_empty(
+) -> ENode {
+    ENode {
+        kind: 0u8,
+        a: 0u64,
+        b: 0u64,
+        c: 0u64,
+        imm: 0u64,
+        aux: 0u8,
+        aux2: 0u8
+    }
+}
+
+public machine enode_external(
+    vreg: u64
+) -> ENode {
+    ENode {
+        kind: ENODE_EXTERNAL,
+        a: 0u64,
+        b: 0u64,
+        c: 0u64,
+        imm: vreg,
+        aux: 0u8,
+        aux2: 0u8
+    }
+}
+
+public machine enode_const(
+    val: u64
+) -> ENode {
+    ENode {
+        kind: ENODE_CONST,
+        a: 0u64,
+        b: 0u64,
+        c: 0u64,
+        imm: val,
+        aux: 0u8,
+        aux2: 0u8
+    }
+}
+
+public machine enode_unary(
+    kind: u8,
+    a: u64,
+    imm: u64
+) -> ENode {
+    ENode {
+        kind: kind,
+        a: a,
+        b: 0u64,
+        c: 0u64,
+        imm: imm,
+        aux: 0u8,
+        aux2: 0u8
+    }
+}
+
+public machine enode_binary(
+    kind: u8,
+    a: u64,
+    b: u64
+) -> ENode {
+    ENode {
+        kind: kind,
+        a: a,
+        b: b,
+        c: 0u64,
+        imm: 0u64,
+        aux: 0u8,
+        aux2: 0u8
+    }
+}
+
+public machine enode_ternary(
+    kind: u8,
+    a: u64,
+    b: u64,
+    c: u64
+) -> ENode {
+    ENode { kind: kind, a: a, b: b, c: c, imm: 0u64, aux: 0u8, aux2: 0u8 }
+}
+
+public machine enode_select(
+    cond: u8,
+    true_val: u64,
+    false_val: u64
+) -> ENode {
+    ENode {
+        kind: ENODE_SELECT,
+        a: true_val,
+        b: false_val,
+        c: 0u64,
+        imm: 0u64,
+        aux: cond,
+        aux2: 0u8
+    }
+}
+
+public machine enode_shifted_alu(
+    op: u8,
+    dir: u8,
+    lhs: u64,
+    rhs: u64,
+    shift: u64
+) -> ENode {
+    ENode {
+        kind: ENODE_SHIFTED_ALU,
+        a: lhs,
+        b: rhs,
+        c: 0u64,
+        imm: shift,
+        aux: op,
+        aux2: dir
+    }
+}
+
+public machine enode_reg_class(
+    kind: u8
+) -> u8 {
+    transition (kind <= 21u8) {
+        true -> REG_FILE_GPR,
+        false -> REG_FILE_VEC128
+    }
+}
+
+public machine enode_arity(
+    kind: u8
+) -> u8 {
+    transition (kind) {
+        1u8 -> 0u8,
+        2u8 -> 0u8,
+        22u8 -> 0u8,
+        23u8 -> 0u8,
+        6u8 -> 1u8,
+        7u8 -> 1u8,
+        11u8 -> 1u8,
+        12u8 -> 1u8,
+        13u8 -> 1u8,
+        17u8 -> 1u8,
+        18u8 -> 1u8,
+        19u8 -> 1u8,
+        20u8 -> 1u8,
+        29u8 -> 1u8,
+        30u8 -> 1u8,
+        31u8 -> 1u8,
+        49u8 -> 1u8,
+        50u8 -> 1u8,
+        51u8 -> 1u8,
+        53u8 -> 1u8,
+        10u8 -> 3u8,
+        27u8 -> 3u8,
+        28u8 -> 3u8,
+        35u8 -> 3u8,
+        39u8 -> 3u8,
+        43u8 -> 3u8,
+        _ -> 2u8
+    }
+}
+
+// True if operands (a, b) are commutative (including multiply operands of Madd/FMA).
+public machine enode_ab_commutative(
+    kind: u8
+) -> bool {
+    transition (kind) {
+        3u8 -> true,
+        5u8 -> true,
+        10u8 -> true,
+        14u8 -> true,
+        15u8 -> true,
+        16u8 -> true,
+        24u8 -> true,
+        26u8 -> true,
+        27u8 -> true,
+        28u8 -> true,
+        32u8 -> true,
+        34u8 -> true,
+        35u8 -> true,
+        36u8 -> true,
+        38u8 -> true,
+        39u8 -> true,
+        40u8 -> true,
+        42u8 -> true,
+        43u8 -> true,
+        44u8 -> true,
+        45u8 -> true,
+        46u8 -> true,
+        47u8 -> true,
+        48u8 -> true,
+        54u8 -> true,
+        _ -> false
+    }
+}
+
+public machine enode_eq(
+    x: ENode,
+    y: ENode
+) -> bool {
+    x.kind == y.kind && x.a == y.a && x.b == y.b && x.c == y.c && x.imm == y.imm && x.aux == y.aux && x.aux2 == y.aux2
+}
+
+// Wrapping 64-bit FNV-1a mix step.
+machine fnv_mix(
+    h: u64,
+    v: u64
+) -> u64 {
+    let x: u64 = h ^ v;
+    // Wrapping 64-bit multiply by FNV_PRIME (0x0000_0100_0000_01b3 = 2^40 + 0x1b3):
+    // Split into shift-and-add mod 2^64 via bitmasks so the prover needs no overflow proof.
+    let lo_mask: u64 = 16777215u64;
+    let hi_shift: u64 = (x & lo_mask) * 1099511627776u64;
+    // x * 435 = x * (256 + 128 + 32 + 16 + 2 + 1) mod 2^64.
+    let p256: u64 = (x & 72057594037927935u64) * 256u64;
+    let p128: u64 = (x & 144115188075855871u64) * 128u64;
+    let p32: u64 = (x & 576460752303423487u64) * 32u64;
+    let p16: u64 = (x & 1152921504606846975u64) * 16u64;
+    let p2: u64 = (x & 9223372036854775807u64) * 2u64;
+    wrap_add_u64(wrap_add_u64(wrap_add_u64(hi_shift, p256), wrap_add_u64(p128, p32)), wrap_add_u64(wrap_add_u64(p16, p2), x))
+}
+
+public machine wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    let rem: u64 = max_u64 - a;
+    transition (b <= rem) {
+        true -> {
+            a + b
+        },
+        false -> {
+            let diff: u64 = b - rem;
+            transition (diff > 0u64) {
+                true -> {
+                    diff - 1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine fnv_mix_if(
+    cond: bool,
+    h: u64,
+    v: u64
+) -> u64 {
+    transition cond {
+        true -> fnv_mix(h, v),
+        false -> h
+    }
+}
+
+public machine enode_fast_hash(
+    node: ENode
+) -> u64 {
+    let h0: u64 = fnv_mix(FNV_OFFSET_BASIS, node.kind as u64);
+    let arity: u8 = enode_arity(node.kind);
+    let h1: u64 = fnv_mix_if(arity >= 1u8, h0, node.a);
+    let h2: u64 = fnv_mix_if(arity >= 2u8, h1, node.b);
+    let h3: u64 = fnv_mix_if(arity >= 3u8, h2, node.c);
+    let h4: u64 = fnv_mix(h3, node.imm);
+    let h5: u64 = fnv_mix(h4, node.aux as u64);
+    fnv_mix(h5, node.aux2 as u64)
+}

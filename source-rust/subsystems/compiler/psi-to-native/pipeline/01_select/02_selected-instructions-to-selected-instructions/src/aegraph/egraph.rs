@@ -17,9 +17,7 @@
 */
 
 use operation_evidence::value_ranges::ValueRange;
-use selected_instructions::{
-    SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId,
-};
+use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId};
 
 /// Physical register file class tracked independently by the Sethi-Ullman DP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -261,7 +259,7 @@ impl ENode {
 
     /// Returns up to 3 child e-classes of this node in operand order.
     #[inline]
-    pub(crate) fn children(&self) -> ([EClassId; 3], usize) {
+    pub(crate) const fn children(&self) -> ([EClassId; 3], usize) {
         let z = EClassId(0);
         match *self {
             Self::External(_) | Self::Const(_) | Self::ExternalVec(_) | Self::VecZero => {
@@ -840,17 +838,19 @@ impl FlatHashCons {
     }
 
     fn clear(&mut self) {
-        self.slots.fill(EMPTY_SLOT);
-        self.count = 0;
+        if self.count != 0 {
+            self.slots.fill(EMPTY_SLOT);
+            self.count = 0;
+        }
     }
 
     #[inline]
-    fn lookup(&self, node: &ENode, nodes: &[ENode]) -> Option<ENodeId> {
+    fn lookup_with_hash(&self, node: &ENode, hash: u64, nodes: &[ENode]) -> Option<ENodeId> {
         if self.slots.is_empty() {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = (node.fast_hash() as usize) & mask;
+        let mut idx = (hash as usize) & mask;
         loop {
             let slot = self.slots[idx];
             if slot == EMPTY_SLOT {
@@ -863,12 +863,12 @@ impl FlatHashCons {
         }
     }
 
-    fn insert(&mut self, node_id: ENodeId, nodes: &[ENode]) {
+    fn insert_with_hash(&mut self, node_id: ENodeId, hash: u64, nodes: &[ENode]) {
         if (self.count + 1) * 10 >= self.slots.len() * 7 {
             self.grow(nodes);
         }
         let mask = self.slots.len() - 1;
-        let mut idx = (nodes[node_id.0 as usize].fast_hash() as usize) & mask;
+        let mut idx = (hash as usize) & mask;
         loop {
             let slot = self.slots[idx];
             if slot == EMPTY_SLOT {
@@ -878,6 +878,29 @@ impl FlatHashCons {
             }
             if nodes[slot as usize] == nodes[node_id.0 as usize] {
                 return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Single-probe insert returning `true` iff `node_id` was newly inserted
+    /// (i.e. no equal `ENode` was already present).
+    fn insert_if_absent(&mut self, node_id: ENodeId, nodes: &[ENode]) -> bool {
+        if (self.count + 1) * 10 >= self.slots.len() * 7 {
+            self.grow(nodes);
+        }
+        let needle = &nodes[node_id.0 as usize];
+        let mask = self.slots.len() - 1;
+        let mut idx = (needle.fast_hash() as usize) & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot == EMPTY_SLOT {
+                self.slots[idx] = node_id.0;
+                self.count += 1;
+                return true;
+            }
+            if nodes[slot as usize] == *needle {
+                return false;
             }
             idx = (idx + 1) & mask;
         }
@@ -920,6 +943,12 @@ pub(crate) struct AeGraph {
     value_range: Vec<Option<ValueRange>>,
     /// Open-addressed hash-cons table from canonical `ENode` to `ENodeId`.
     hashcons: FlatHashCons,
+    /// Reusable generation-stamped visited markers for acyclicity DFS.
+    reach_marks: Vec<u32>,
+    /// Current generation stamp for `reach_marks`.
+    reach_epoch: u32,
+    /// Reusable DFS stack for acyclicity checks.
+    reach_stack: Vec<EClassId>,
 }
 
 impl AeGraph {
@@ -933,6 +962,9 @@ impl AeGraph {
             is_vec_zero: Vec::with_capacity(estimated_nodes),
             value_range: Vec::with_capacity(estimated_nodes),
             hashcons: FlatHashCons::with_capacity(estimated_nodes),
+            reach_marks: Vec::with_capacity(estimated_nodes),
+            reach_epoch: 0,
+            reach_stack: Vec::with_capacity(16),
         }
     }
 
@@ -1015,7 +1047,8 @@ impl AeGraph {
     /// Inserts `node` into the e-graph (hash-consed) and returns its canonical `EClassId`.
     pub(crate) fn add(&mut self, node: ENode) -> EClassId {
         let canon = node.canonicalize(|c| self.find(c));
-        if let Some(existing_node) = self.hashcons.lookup(&canon, &self.nodes) {
+        let hash = canon.fast_hash();
+        if let Some(existing_node) = self.hashcons.lookup_with_hash(&canon, hash, &self.nodes) {
             return self.find(self.node_class[existing_node.0 as usize]);
         }
         let class_id = EClassId(self.parent.len() as u32);
@@ -1035,7 +1068,7 @@ impl AeGraph {
         self.const_val.push(const_val);
         self.is_vec_zero.push(is_vec_zero);
         self.value_range.push(derived_range);
-        self.hashcons.insert(node_id, &self.nodes);
+        self.hashcons.insert_with_hash(node_id, hash, &self.nodes);
         class_id
     }
 
@@ -1048,15 +1081,14 @@ impl AeGraph {
         let target = self.find(target_class);
         let canon = node.canonicalize(|c| self.find(c));
 
-        // Guard acyclicity: no child of `canon` may reach `target`.
+        // Guard acyclicity: no child of `canon` may reach `target` (single multi-source DFS).
         let (children, arity) = canon.children();
-        for &child in &children[..arity] {
-            if self.reaches(child, target) {
-                return false;
-            }
+        if arity > 0 && self.any_reaches_target(&children[..arity], target) {
+            return false;
         }
 
-        if let Some(existing_node) = self.hashcons.lookup(&canon, &self.nodes) {
+        let hash = canon.fast_hash();
+        if let Some(existing_node) = self.hashcons.lookup_with_hash(&canon, hash, &self.nodes) {
             let existing_class = self.find(self.node_class[existing_node.0 as usize]);
             if existing_class == target {
                 return false;
@@ -1077,7 +1109,7 @@ impl AeGraph {
         if let Some(r) = self.derive_node_range(&canon) {
             self.refine_value_range(target, r);
         }
-        self.hashcons.insert(node_id, &self.nodes);
+        self.hashcons.insert_with_hash(node_id, hash, &self.nodes);
         true
     }
 
@@ -1093,8 +1125,8 @@ impl AeGraph {
         if ra == rb {
             return false;
         }
-        let a_reaches_b = self.reaches(ra, rb);
-        let b_reaches_a = self.reaches(rb, ra);
+        let a_reaches_b = self.reaches_either(ra, rb, None);
+        let b_reaches_a = self.reaches_either(rb, ra, None);
         if a_reaches_b && b_reaches_a {
             return false;
         }
@@ -1109,23 +1141,28 @@ impl AeGraph {
         };
 
         let dropped_nodes = std::mem::take(&mut self.class_nodes[drop.0 as usize]);
-        let mut kept_from_drop = Vec::with_capacity(dropped_nodes.len());
-        for nid in dropped_nodes {
-            if filter_cyclic {
+        if !filter_cyclic {
+            for &nid in &dropped_nodes {
+                self.node_class[nid.0 as usize] = keep;
+            }
+            self.class_nodes[keep.0 as usize].extend(dropped_nodes);
+        } else {
+            let mut kept_from_drop = Vec::with_capacity(dropped_nodes.len());
+            for nid in dropped_nodes {
                 let (children, arity) = self.nodes[nid.0 as usize].children();
                 let would_cycle = children[..arity]
                     .iter()
-                    .any(|&ch| self.reaches(ch, keep) || self.reaches(ch, drop));
+                    .any(|&ch| self.reaches_either(ch, keep, Some(drop)));
                 if would_cycle {
                     continue;
                 }
+                self.node_class[nid.0 as usize] = keep;
+                kept_from_drop.push(nid);
             }
-            self.node_class[nid.0 as usize] = keep;
-            kept_from_drop.push(nid);
+            self.class_nodes[keep.0 as usize].extend(kept_from_drop);
         }
 
         self.parent[drop.0 as usize] = keep.0;
-        self.class_nodes[keep.0 as usize].extend(kept_from_drop);
         if self.const_val[keep.0 as usize].is_none() {
             self.const_val[keep.0 as usize] = self.const_val[drop.0 as usize];
         }
@@ -1159,54 +1196,108 @@ impl AeGraph {
                 }
                 self.nodes[nid.0 as usize] = canon;
                 self.node_class[nid.0 as usize] = c_id;
-                if self.hashcons.lookup(&canon, &self.nodes).is_none() {
-                    self.hashcons.insert(nid, &self.nodes);
+                if self.hashcons.insert_if_absent(nid, &self.nodes) {
                     kept.push(nid);
                 }
             }
             self.class_nodes[c] = kept;
         }
         // Re-derive sound intervals after union-find merges so newly refined
-        // child ranges propagate to parent e-classes.
+        // child ranges propagate to parent e-classes without cloning node lists.
         let order = self.topological_order();
         for c in order {
-            let nodes = self.class_nodes[c.0 as usize].clone();
-            for nid in nodes {
+            let mut merged = self.value_range[c.0 as usize];
+            for &nid in &self.class_nodes[c.0 as usize] {
                 let node = self.nodes[nid.0 as usize];
                 if let Some(r) = self.derive_node_range(&node) {
-                    self.refine_value_range(c, r);
+                    merged = match merged {
+                        Some(existing) => existing.intersect(r).or(Some(existing)),
+                        None => Some(r),
+                    };
                 }
             }
+            self.value_range[c.0 as usize] = merged;
         }
     }
 
-    /// Returns `true` if `target` is reachable from `start` through child edges.
-    pub(crate) fn reaches(&self, start: EClassId, target: EClassId) -> bool {
-        let start = self.find_const(start);
-        let target = self.find_const(target);
-        if start == target {
-            return true;
+    /// Advances the generation stamp on `reach_marks`, resizing and clearing
+    /// only on first growth or `u32` wraparound.
+    #[inline]
+    fn next_reach_epoch(&mut self) -> u32 {
+        let n = self.parent.len();
+        if self.reach_marks.len() < n {
+            self.reach_marks.resize(n, 0);
         }
-        let mut visited = vec![false; self.parent.len()];
-        let mut stack = Vec::with_capacity(16);
-        stack.push(start);
-        visited[start.0 as usize] = true;
-        while let Some(cur) = stack.pop() {
+        self.reach_epoch = self.reach_epoch.wrapping_add(1);
+        if self.reach_epoch == 0 {
+            self.reach_marks.fill(0);
+            self.reach_epoch = 1;
+        }
+        self.reach_epoch
+    }
+
+    /// Runs the generation-stamped DFS already seeded in `self.reach_stack`.
+    fn run_reach_dfs(&mut self, epoch: u32, target1: EClassId, target2: Option<EClassId>) -> bool {
+        while let Some(cur) = self.reach_stack.pop() {
             for &nid in &self.class_nodes[cur.0 as usize] {
                 let (children, arity) = self.nodes[nid.0 as usize].children();
                 for &child in &children[..arity] {
                     let c = self.find_const(child);
-                    if c == target {
+                    if c == target1 || target2 == Some(c) {
                         return true;
                     }
-                    if !visited[c.0 as usize] {
-                        visited[c.0 as usize] = true;
-                        stack.push(c);
+                    let mark = &mut self.reach_marks[c.0 as usize];
+                    if *mark != epoch {
+                        *mark = epoch;
+                        self.reach_stack.push(c);
                     }
                 }
             }
         }
         false
+    }
+
+    /// Returns `true` if `target1` (or `target2`, if `Some`) is reachable from
+    /// `start` through child edges, using reusable generation-stamped scratch.
+    fn reaches_either(
+        &mut self,
+        start: EClassId,
+        target1: EClassId,
+        target2: Option<EClassId>,
+    ) -> bool {
+        let start = self.find_const(start);
+        let target1 = self.find_const(target1);
+        let target2 = target2.map(|t| self.find_const(t));
+        if start == target1 || target2 == Some(start) {
+            return true;
+        }
+        let epoch = self.next_reach_epoch();
+        self.reach_stack.clear();
+        self.reach_marks[start.0 as usize] = epoch;
+        self.reach_stack.push(start);
+        self.run_reach_dfs(epoch, target1, target2)
+    }
+
+    /// Multi-source DFS checking whether any class in `starts` reaches `target`
+    /// in a single generation epoch.
+    fn any_reaches_target(&mut self, starts: &[EClassId], target: EClassId) -> bool {
+        let target = self.find_const(target);
+        for &s in starts {
+            if self.find_const(s) == target {
+                return true;
+            }
+        }
+        let epoch = self.next_reach_epoch();
+        self.reach_stack.clear();
+        for &s in starts {
+            let c = self.find_const(s);
+            let mark = &mut self.reach_marks[c.0 as usize];
+            if *mark != epoch {
+                *mark = epoch;
+                self.reach_stack.push(c);
+            }
+        }
+        self.run_reach_dfs(epoch, target, None)
     }
 
     /// Computes a bottom-up topological order of all canonical e-classes
@@ -1314,7 +1405,9 @@ impl AeGraph {
                 let hi = ra.max.checked_add(rb.max)?;
                 let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
                 let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
-                (fits_i64 || fits_u64).then(|| ValueRange::new(lo, hi)).flatten()
+                (fits_i64 || fits_u64)
+                    .then(|| ValueRange::new(lo, hi))
+                    .flatten()
             }
             ENode::Sub(a, b) => {
                 let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
@@ -1322,7 +1415,9 @@ impl AeGraph {
                 let hi = ra.max.checked_sub(rb.min)?;
                 let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
                 let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
-                (fits_i64 || fits_u64).then(|| ValueRange::new(lo, hi)).flatten()
+                (fits_i64 || fits_u64)
+                    .then(|| ValueRange::new(lo, hi))
+                    .flatten()
             }
             ENode::Mul(a, b) => {
                 let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
@@ -1334,7 +1429,9 @@ impl AeGraph {
                 let hi = p1.max(p2).max(p3).max(p4);
                 let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
                 let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
-                (fits_i64 || fits_u64).then(|| ValueRange::new(lo, hi)).flatten()
+                (fits_i64 || fits_u64)
+                    .then(|| ValueRange::new(lo, hi))
+                    .flatten()
             }
             ENode::And(a, b) => {
                 let u64_carrier = ValueRange {
@@ -1522,10 +1619,9 @@ impl AeGraph {
                     Some(i16_carrier)
                 }
             }
-            ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => ValueRange::new(
-                i128::from(i16::MIN),
-                i128::from(i16::MAX),
-            ),
+            ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => {
+                ValueRange::new(i128::from(i16::MIN), i128::from(i16::MAX))
+            }
             ENode::External(_)
             | ENode::AddImm(..)
             | ENode::SubImm(..)
