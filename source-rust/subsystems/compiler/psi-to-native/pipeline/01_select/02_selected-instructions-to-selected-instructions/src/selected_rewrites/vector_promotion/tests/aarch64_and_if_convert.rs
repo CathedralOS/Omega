@@ -10264,11 +10264,13 @@ fn fuse_shifted_alu_and_adds_across_targets() {
         );
 
         // ShiftRightU64Immediate + BitwiseAndI64Mask / ZeroExtendU8 -> ExtractBitsU64 on AArch64 only.
-        let build_extract = |shift: u8, mask_kind: SelectedInstructionKind, extra_use: bool| {
+        let build_extract = |shift_kind: SelectedInstructionKind,
+                             mask_kind: SelectedInstructionKind,
+                             extra_use: bool| {
             let mut insts = vec![
                 mk_inst(
                     0,
-                    SelectedInstructionKind::ShiftRightU64Immediate { shift },
+                    shift_kind,
                     keys.extend_integer_word,
                     shift_row,
                     &[VirtualRegisterId(0), VirtualRegisterId(2)],
@@ -10358,7 +10360,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
         };
 
         let mut ubfx_mask = build_extract(
-            10,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 10 },
             SelectedInstructionKind::BitwiseAndI64Mask { width: 10 },
             false,
         );
@@ -10382,7 +10384,11 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             );
         }
 
-        let mut ubfx_zext8 = build_extract(8, SelectedInstructionKind::ZeroExtendU8, false);
+        let mut ubfx_zext8 = build_extract(
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 8 },
+            SelectedInstructionKind::ZeroExtendU8,
+            false,
+        );
         assert_eq!(
             super::strength_reduce::fuse_shifted_alu_and_adds(
                 &mut ubfx_zext8,
@@ -10400,7 +10406,11 @@ fn fuse_shifted_alu_and_adds_across_targets() {
         }
 
         // Negative: shift + width > 64 or multi-use shift must not fuse.
-        let mut ubfx_overflow = build_extract(60, SelectedInstructionKind::ZeroExtendU8, false);
+        let mut ubfx_overflow = build_extract(
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 60 },
+            SelectedInstructionKind::ZeroExtendU8,
+            false,
+        );
         assert!(!super::strength_reduce::fuse_shifted_alu_and_adds(
             &mut ubfx_overflow,
             &env,
@@ -10408,7 +10418,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             gpr_class
         ));
         let mut ubfx_multi = build_extract(
-            2,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 2 },
             SelectedInstructionKind::BitwiseAndI64Mask { width: 2 },
             true,
         );
@@ -10418,6 +10428,43 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             &keys,
             gpr_class
         ));
+
+        for (shift, width, extra_use, legal_field) in [
+            (12, 8, false, true),
+            (48, 16, false, true),
+            (63, 1, false, true),
+            (49, 16, false, false),
+            (12, 8, true, false),
+        ] {
+            let mut function = build_extract(
+                SelectedInstructionKind::ShiftRightI64Immediate { shift },
+                SelectedInstructionKind::BitwiseAndI64Mask { width },
+                extra_use,
+            );
+            let changed = super::strength_reduce::fuse_shifted_alu_and_adds(
+                &mut function,
+                &env,
+                &keys,
+                gpr_class,
+            );
+            assert_eq!(changed, is_aarch64 && legal_field);
+            if changed {
+                let instructions = &function.blocks[0].instructions;
+                assert_eq!(instructions.len(), 1);
+                assert_eq!(
+                    instructions[0].kind,
+                    SelectedInstructionKind::ExtractBitsU64 { shift, width }
+                );
+                assert_eq!(
+                    instructions[0].operands[0].virtual_register,
+                    VirtualRegisterId(0)
+                );
+                assert_eq!(
+                    instructions[0].operands[1].virtual_register,
+                    VirtualRegisterId(3)
+                );
+            }
+        }
     }
 }
 
