@@ -1,0 +1,162 @@
+use private_parameters.omg as pp;
+
+public trait PrivateParametersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_private_locations_and_tag_exposure()
+    satisfies PrivateParametersTests::run
+    crashes? Trap
+{
+    // Replicates Rust test `a_payload_loan_keeps_its_tag_private_until_an_alias_can_reach_the_whole_sum`:
+    //   tag = (root=1, path=[])
+    //   payload = (root=1, path=[Case(1), Field(1)])
+    //   alias = (root=2, path=[])
+    let pool: [|pp|::PathSegment; 2] = [
+        |pp|::PathSegment { kind: |pp|::SEG_CASE, id: 1u64 },
+        |pp|::PathSegment { kind: |pp|::SEG_FIELD, id: 1u64 }
+    ];
+
+    // Observing payload (root=1, [Case(1), Field(1)]) exposes payload but keeps tag private!
+    mutable field_loan: [|pp|::TagEntry; 2] = [
+        |pp|::TagEntry {
+            root: 1u64,
+            path_start: 0u64,
+            path_len: 0u64,
+            is_private: true
+        },
+        |pp|::TagEntry {
+            root: 1u64,
+            path_start: 0u64,
+            path_len: 2u64,
+            is_private: true
+        }
+    ];
+    _ = |pp|::observe_private_locations(@mutable field_loan[..], 2u64, @pool[..], 1u64, true, 0u64, 2u64);
+    _ = |pp|::observe_private_locations(@mutable field_loan[..], 2u64, @pool[..], 2u64, true, 0u64, 0u64);
+    require_true(field_loan[0u64].is_private);
+    require_true(!field_loan[1u64].is_private);
+
+    // Observing whole sum (root=1, []) exposes BOTH tag and payload.
+    mutable whole_loan: [|pp|::TagEntry; 2] = [
+        |pp|::TagEntry {
+            root: 1u64,
+            path_start: 0u64,
+            path_len: 0u64,
+            is_private: true
+        },
+        |pp|::TagEntry {
+            root: 1u64,
+            path_start: 0u64,
+            path_len: 2u64,
+            is_private: true
+        }
+    ];
+    _ = |pp|::observe_private_locations(@mutable whole_loan[..], 2u64, @pool[..], 1u64, true, 0u64, 0u64);
+    require_true(!whole_loan[0u64].is_private && !whole_loan[1u64].is_private);
+
+    // Raw address (has_selected = false) exposes enclosing tag.
+    mutable raw_addr: [|pp|::TagEntry; 1] = [|pp|::TagEntry { root: 1u64, path_start: 0u64, path_len: 0u64, is_private: true }];
+    _ = |pp|::observe_private_locations(@mutable raw_addr[..], 1u64, @pool[..], 1u64, false, 0u64, 0u64);
+    require_true(!raw_addr[0u64].is_private);
+}
+
+public machine test_boundary_privacy_candidates_and_provider_coverage()
+    satisfies PrivateParametersTests::run
+    crashes? Trap
+{
+    let closed_obs: |pp|::BoundaryHeaderFlags = |pp|::BoundaryHeaderFlags {
+        empty_service_ceiling: true,
+        empty_fixed_reach: true,
+        empty_sync_entries: true,
+        no_attachment: true,
+        empty_ref_outputs: true,
+        has_decl: true,
+        may_suspend: false,
+        may_block: false,
+        empty_args: true,
+        empty_struct_args: true,
+        empty_receipts: true,
+        empty_param_order: true,
+        empty_content_guarantees: true,
+        empty_local_root_intros: true,
+        empty_result_ref_regions: true,
+        unit_or_scalar_result: true,
+        has_mut_or_wo_arg: false,
+        has_mut_or_wo_param: false
+    };
+    require_true(|pp|::is_read_only_boundary_call(closed_obs));
+    require_true(|pp|::is_closed_observation_call(closed_obs));
+
+    let mut_borrow_call: |pp|::BoundaryHeaderFlags = |pp|::BoundaryHeaderFlags {
+        empty_service_ceiling: true,
+        empty_fixed_reach: true,
+        empty_sync_entries: true,
+        no_attachment: true,
+        empty_ref_outputs: true,
+        has_decl: true,
+        may_suspend: false,
+        may_block: false,
+        empty_args: true,
+        empty_struct_args: false,
+        empty_receipts: true,
+        empty_param_order: false,
+        empty_content_guarantees: true,
+        empty_local_root_intros: true,
+        empty_result_ref_regions: true,
+        unit_or_scalar_result: true,
+        has_mut_or_wo_arg: true,
+        has_mut_or_wo_param: true
+    };
+    require_true(!|pp|::is_read_only_boundary_call(mut_borrow_call));
+    require_true(!|pp|::is_closed_observation_call(mut_borrow_call));
+
+    // Candidate exposure with early exit when remaining_private hits 0.
+    mutable cands: [|pp|::CandidateSlot; 3] = [
+        |pp|::CandidateSlot { place: 10u64, is_private: true },
+        |pp|::CandidateSlot { place: 20u64, is_private: true },
+        |pp|::CandidateSlot { place: 30u64, is_private: true }
+    ];
+    let uses_partial: [u64; 3] = [99u64, 20u64, 20u64];
+    let rem1: u64 = |pp|::expose_private_candidates(@mutable cands[..], 3u64, @uses_partial[..]);
+    require_true(rem1 == 2u64 && cands[0u64].is_private && !cands[1u64].is_private && cands[2u64].is_private);
+
+    let uses_all: [u64; 3] = [10u64, 30u64, 999u64];
+    mutable cands2: [|pp|::CandidateSlot; 2] = [
+        |pp|::CandidateSlot { place: 10u64, is_private: true },
+        |pp|::CandidateSlot { place: 30u64, is_private: true }
+    ];
+    let rem2: u64 = |pp|::expose_private_candidates(@mutable cands2[..], 2u64, @uses_all[..]);
+    require_true(rem2 == 0u64 && !cands2[0u64].is_private && !cands2[1u64].is_private);
+
+    // Provider output exact 1:1 coverage check.
+    let slots: [u64; 3] = [30u64, 10u64, 20u64];
+    let sorted_ok: [u64; 3] = [10u64, 20u64, 30u64];
+    let sorted_dup: [u64; 3] = [10u64, 10u64, 30u64];
+    let sorted_short: [u64; 2] = [10u64, 20u64];
+    require_true(|pp|::provider_outputs_cover_slots(@slots[..], @sorted_ok[..]));
+    require_true(!|pp|::provider_outputs_cover_slots(@slots[..], @sorted_dup[..]));
+    require_true(!|pp|::provider_outputs_cover_slots(@slots[..], @sorted_short[..]));
+}

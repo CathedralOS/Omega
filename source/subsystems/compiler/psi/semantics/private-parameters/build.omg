@@ -1,0 +1,8 @@
+use private_parameters_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "private_parameters" };
+    _ = builder.tests.group::<|test|::PrivateParametersTests::run>();
+}

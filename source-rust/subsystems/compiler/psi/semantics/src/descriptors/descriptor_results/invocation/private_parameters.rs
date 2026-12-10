@@ -134,8 +134,10 @@ pub(super) fn across_closed_observations(
             }
         }
     }
-    read_only_boundary_calls.sort_unstable();
-    read_only_boundary_calls.dedup();
+    if read_only_boundary_calls.len() > 1 {
+        read_only_boundary_calls.sort_unstable();
+        read_only_boundary_calls.dedup();
+    }
     if observations.is_empty() {
         return PrivateStorage {
             read_only_boundary_calls,
@@ -163,14 +165,27 @@ pub(super) fn across_closed_observations(
                 .then_some((formal.place, true))
         })
         .collect();
-    candidates.sort_unstable();
-    candidates.dedup();
-    let mut expose = |place: PlaceId| {
-        if let Ok(index) = candidates.binary_search_by_key(&place, |(place, _)| *place) {
+    if candidates.is_empty() {
+        return PrivateStorage {
+            read_only_boundary_calls,
+            ..PrivateStorage::default()
+        };
+    }
+    if candidates.len() > 1 {
+        candidates.sort_unstable();
+        candidates.dedup();
+    }
+    let mut remaining_private = candidates.len();
+    let mut expose = |place: PlaceId| -> bool {
+        if let Ok(index) = candidates.binary_search_by_key(&place, |(place, _)| *place)
+            && candidates[index].1
+        {
             candidates[index].1 = false;
+            remaining_private -= 1;
         }
+        remaining_private == 0
     };
-    for block in &machine.blocks {
+    'blocks: for block in &machine.blocks {
         for operation in &block.operations {
             if let OperationKind::MoveStructuralValue { source } = &operation.kind
                 && source.access == StructuralAccess::Owned
@@ -180,27 +195,33 @@ pub(super) fn across_closed_observations(
                 continue;
             }
             for (storage, _) in operation.kind.storage_uses() {
-                if let Some(root) = crate::storage::storage_use_root(storage) {
-                    expose(root);
+                if let Some(root) = crate::storage::storage_use_root(storage)
+                    && expose(root)
+                {
+                    break 'blocks;
                 }
             }
         }
         for projection in block.terminator.storage_uses() {
-            expose(projection.root);
+            if expose(projection.root) {
+                break 'blocks;
+            }
         }
     }
-    let roots: Vec<_> = candidates
-        .into_iter()
-        .filter_map(|(place, private)| private.then_some(place))
-        .collect();
-    if roots.is_empty() {
+    if remaining_private == 0 {
         return PrivateStorage {
             read_only_boundary_calls,
             ..PrivateStorage::default()
         };
     }
-    observations.sort_unstable();
-    observations.dedup();
+    let roots: Vec<_> = candidates
+        .into_iter()
+        .filter_map(|(place, private)| private.then_some(place))
+        .collect();
+    if observations.len() > 1 {
+        observations.sort_unstable();
+        observations.dedup();
+    }
     PrivateStorage {
         observations,
         roots,
