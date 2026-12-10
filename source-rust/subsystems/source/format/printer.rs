@@ -460,7 +460,7 @@ impl<'a> Printer<'a> {
             {
                 self.emit_token_gap(Some(previous_index), open_paren_index, indent, false);
             }
-            self.format_machine_params(
+            self.format_machine_parameters(
                 open_paren_index,
                 close_paren_index,
                 indent,
@@ -503,16 +503,16 @@ impl<'a> Printer<'a> {
         }
 
         // Split remaining header tokens into individual clauses.
-        let clauses_base = self.scratch_clauses.len();
+        let first_clause_index = self.scratch_clauses.len();
         self.split_header_clauses_into(clauses_start, header_end_index);
-        let clauses_end = self.scratch_clauses.len();
-        let has_clauses = clauses_end > clauses_base;
+        let end_clause_index = self.scratch_clauses.len();
+        let has_clauses = end_clause_index > first_clause_index;
         if has_clauses {
             if let Some(header_token_index) = last_header_token_index {
                 self.emit_trailing_comment(header_token_index);
             }
             last_header_token_index = None;
-            for clause_index in clauses_base..clauses_end {
+            for clause_index in first_clause_index..end_clause_index {
                 let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
                 self.emit_leading_comments_and_blank_lines(
                     clause_start_index,
@@ -530,7 +530,7 @@ impl<'a> Printer<'a> {
                 }
             }
         }
-        self.scratch_clauses.truncate(clauses_base);
+        self.scratch_clauses.truncate(first_clause_index);
 
         let is_asm_machine = (declaration_start_index..machine_keyword_index)
             .any(|token_index| self.is_ident(token_index, "asm"));
@@ -668,23 +668,23 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn format_machine_params(
+    fn format_machine_parameters(
         &mut self,
         open_paren_index: usize,
         close_paren_index: usize,
         indent: usize,
-        has_return: bool,
+        has_return_type: bool,
     ) {
         let first_parameter_index = self.scratch_items.len();
         self.split_comma_list_into(open_paren_index + 1, close_paren_index);
         let end_parameter_index = self.scratch_items.len();
-        let has_internal_comments = self.tokens[open_paren_index].has_trailing_comment()
+        let has_parenthesis_comments = self.tokens[open_paren_index].has_trailing_comment()
             || self.tokens[close_paren_index].has_leading_comments()
             || self.tokens[close_paren_index].has_inline_comments();
 
-        if end_parameter_index == first_parameter_index && !has_internal_comments {
+        if end_parameter_index == first_parameter_index && !has_parenthesis_comments {
             self.scratch_items.truncate(first_parameter_index);
-            if has_return && self.rules.break_empty_parameters_before_return_type {
+            if has_return_type && self.rules.break_empty_parameters_before_return_type {
                 self.emit_token_text(open_paren_index);
                 self.push_newline();
                 self.start_line(indent);
@@ -701,32 +701,36 @@ impl<'a> Printer<'a> {
                 self.emit_token_text(open_paren_index);
                 self.emit_trailing_comment(open_paren_index);
                 self.push_newline();
-                let item_indent = indent + self.rules.indent_width;
+                let parameter_indent = indent + self.rules.indent_width;
                 for parameter_index in first_parameter_index..end_parameter_index {
-                    let (parameter_start_index, parameter_end_index, comma) =
+                    let (parameter_start_index, parameter_end_index, comma_token_index) =
                         self.scratch_items[parameter_index];
-                    let is_last = parameter_index + 1 == end_parameter_index;
+                    let is_last_parameter = parameter_index + 1 == end_parameter_index;
                     self.emit_leading_comments_and_blank_lines(
                         parameter_start_index,
-                        item_indent,
+                        parameter_indent,
                         parameter_index > first_parameter_index,
                     );
-                    self.start_line(item_indent);
+                    self.start_line(parameter_indent);
                     self.format_inline_tokens(
                         parameter_start_index,
                         parameter_end_index,
-                        item_indent,
+                        parameter_indent,
                     );
                     self.emit_list_item_comma_and_trailing(
                         parameter_start_index,
                         parameter_end_index,
-                        comma,
-                        is_last,
-                        item_indent,
+                        comma_token_index,
+                        is_last_parameter,
+                        parameter_indent,
                     );
                     self.push_newline();
                 }
-                self.emit_leading_comments_and_blank_lines(close_paren_index, item_indent, false);
+                self.emit_leading_comments_and_blank_lines(
+                    close_paren_index,
+                    parameter_indent,
+                    false,
+                );
                 self.start_line(indent);
                 self.emit_token_text(close_paren_index);
             }
