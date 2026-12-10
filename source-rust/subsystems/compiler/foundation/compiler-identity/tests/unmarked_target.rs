@@ -25,6 +25,9 @@ fn unmarked_target_excludes_cargo_profiles_and_keeps_neighboring_source() {
     }
     let source = directory.join("source.rs");
     fs::write(&source, "fn retained() {}").unwrap();
+    let deep_dir = directory.join("a").join("b").join("c");
+    fs::create_dir_all(deep_dir.join("build")).unwrap();
+    fs::write(deep_dir.join(".cargo-lock"), b"").unwrap();
     let out = target_profile.join("build/compiler-identity/hash/out");
     let outputs = CargoOutputs::new(&out, None, Some(OsStr::new(target)));
     assert!(outputs.contains(&target_profile));
@@ -32,5 +35,6 @@ fn unmarked_target_excludes_cargo_profiles_and_keeps_neighboring_source() {
     assert!(outputs.contains(&directory.join(".rustc_info.json")));
     assert!(!outputs.contains(&directory));
     assert!(!outputs.contains(&source));
+    assert!(!outputs.contains(&deep_dir));
     fs::remove_dir_all(directory).unwrap();
 }

@@ -5,9 +5,10 @@
 mod cargo_outputs;
 
 use cargo_outputs::CargoOutputs;
+use std::borrow::Cow;
 use std::error::Error;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use wire::digest_encoder::DomainDigestEncoder;
@@ -49,15 +50,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     paths.sort_unstable();
     let mut digest = DomainDigestEncoder::new(b"omega-compiler-build-inputs-v3\0");
+    let mut contents = Vec::new();
     for path in paths {
-        let relative = path
+        let raw_relative = path
             .strip_prefix(root)?
             .to_str()
-            .ok_or_else(|| io::Error::other("non-UTF-8 compiler source path"))?
-            .replace('\\', "/");
+            .ok_or_else(|| io::Error::other("non-UTF-8 compiler source path"))?;
+        let relative = if raw_relative.contains('\\') {
+            Cow::Owned(raw_relative.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(raw_relative)
+        };
         println!("cargo:rerun-if-changed={}", path.display());
         digest.bytes(relative.as_bytes());
-        digest.bytes(&fs::read(path)?);
+        contents.clear();
+        File::open(path)?.read_to_end(&mut contents)?;
+        digest.bytes(&contents);
     }
     let rustc =
         std::env::var_os("RUSTC").ok_or_else(|| io::Error::other("Cargo did not provide RUSTC"))?;
