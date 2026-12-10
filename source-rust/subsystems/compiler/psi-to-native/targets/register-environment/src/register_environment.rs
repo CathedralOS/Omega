@@ -65,9 +65,43 @@ use target_x86_64::{
     x86_64_preservation_convention_for_target,
 };
 
+fn standard_target_slot(target: NativeTarget) -> Option<usize> {
+    if target == NativeTarget::linux_x64() {
+        Some(0)
+    } else if target == NativeTarget::macos_x64() {
+        Some(1)
+    } else if target == NativeTarget::windows_x64() {
+        Some(2)
+    } else if target == NativeTarget::uefi_x64() {
+        Some(3)
+    } else if target == NativeTarget::linux_arm64() {
+        Some(4)
+    } else if target == NativeTarget::macos_arm64() {
+        Some(5)
+    } else if target == NativeTarget::windows_arm64() {
+        Some(6)
+    } else {
+        None
+    }
+}
+
 pub fn baseline_target_register_environment(
     target: NativeTarget,
 ) -> Result<ValidatedTargetRegisterEnvironment, TargetRegisterEnvironmentValidationError> {
+    if let Some(slot) = standard_target_slot(target) {
+        static STANDARD: [std::sync::OnceLock<
+            Result<ValidatedTargetRegisterEnvironment, TargetRegisterEnvironmentValidationError>,
+        >; 7] = [const { std::sync::OnceLock::new() }; 7];
+        return STANDARD[slot]
+            .get_or_init(|| build_baseline_target_register_environment(target))
+            .clone();
+    }
+    if matches!(
+        target.architecture,
+        Architecture::Wasm32 | Architecture::Wasm64
+    ) {
+        return Err(TargetRegisterEnvironmentValidationError::UnsupportedSelectedInstructionAbi);
+    }
     static BUILT: std::sync::Mutex<
         Vec<(
             NativeTarget,
@@ -157,7 +191,7 @@ pub struct ValidatedTargetRegisterEnvironment {
     parts: std::sync::Arc<TargetRegisterEnvironmentParts>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct TargetRegisterEnvironmentParts {
     target: NativeTarget,
     // Every environment borrows the ISA crate's process-wide validated model.
@@ -166,7 +200,24 @@ struct TargetRegisterEnvironmentParts {
     reservations: ValidatedRegisterReservationProfile,
     selected_keys: SelectedConstraintKeys,
     identity: TargetRegisterEnvironmentIdentity,
+    exit_abi: std::sync::OnceLock<TargetExitAbi>,
+    preservation_storage: std::sync::OnceLock<
+        Result<ValidatedPreservationStorageCatalog, AbiPreservationSelectionError>,
+    >,
 }
+
+impl PartialEq for TargetRegisterEnvironmentParts {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.physical == other.physical
+            && self.constraints == other.constraints
+            && self.reservations == other.reservations
+            && self.selected_keys == other.selected_keys
+            && self.identity == other.identity
+    }
+}
+
+impl Eq for TargetRegisterEnvironmentParts {}
 
 impl ValidatedTargetRegisterEnvironment {
     fn new(
@@ -185,6 +236,8 @@ impl ValidatedTargetRegisterEnvironment {
                 reservations,
                 selected_keys,
                 identity,
+                exit_abi: std::sync::OnceLock::new(),
+                preservation_storage: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -390,36 +443,46 @@ pub struct TargetExitAbi {
     target: NativeTarget,
     model: register_model::PhysicalRegisterModelIdentity,
     preservation: Option<(FrameAbiPreservationConvention, usize)>,
-    system_calls: Vec<register_model::RegisterConstraintKey>,
+    system_calls: std::sync::Arc<[register_model::RegisterConstraintKey]>,
 }
 
 impl TargetExitAbi {
     pub fn from_environment(environment: &ValidatedTargetRegisterEnvironment) -> Self {
-        let physical = environment.physical();
-        let target = environment.target();
-        let preservation = selected_abi_preservation(environment)
-            .ok()
-            .and_then(|selected| {
-                physical
-                    .model()
-                    .conventions
-                    .iter()
-                    .position(|convention| std::ptr::eq(convention, selected.convention))
-                    .map(|slot| (selected.kind, slot))
-            });
-        let system_calls = if target == NativeTarget::linux_x64() {
-            target_x86_64::x86_64_linux_system_call_keys()
-        } else if target == NativeTarget::linux_arm64() {
-            target_aarch64::aarch64_linux_system_call_keys()
-        } else {
-            Vec::new()
-        };
-        Self {
-            target,
-            model: physical.identity(),
-            preservation,
-            system_calls,
-        }
+        environment
+            .parts
+            .exit_abi
+            .get_or_init(|| {
+                let physical = environment.physical();
+                let target = environment.target();
+                let preservation =
+                    selected_abi_preservation(environment)
+                        .ok()
+                        .and_then(|selected| {
+                            physical
+                                .model()
+                                .conventions
+                                .iter()
+                                .position(|convention| {
+                                    std::ptr::eq(convention, selected.convention)
+                                })
+                                .map(|slot| (selected.kind, slot))
+                        });
+                let system_calls: std::sync::Arc<[register_model::RegisterConstraintKey]> =
+                    if target == NativeTarget::linux_x64() {
+                        target_x86_64::x86_64_linux_system_call_keys().into()
+                    } else if target == NativeTarget::linux_arm64() {
+                        target_aarch64::aarch64_linux_system_call_keys().into()
+                    } else {
+                        std::sync::Arc::from([])
+                    };
+                Self {
+                    target,
+                    model: physical.identity(),
+                    preservation,
+                    system_calls,
+                }
+            })
+            .clone()
     }
 
     pub fn target(&self) -> NativeTarget {
@@ -452,21 +515,25 @@ impl TargetExitAbi {
 pub fn selected_preservation_storage_catalog(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<ValidatedPreservationStorageCatalog, AbiPreservationSelectionError> {
-    match environment.target().architecture {
-        Architecture::X86_64 => target_x86_64::x86_64_preservation_storage_catalog(
-            environment.physical(),
-            environment.target(),
-        )
-        .map_err(|_| AbiPreservationSelectionError::UnsupportedTargetConvention),
-        Architecture::Aarch64 => target_aarch64::aarch64_preservation_storage_catalog(
-            environment.physical(),
-            environment.target(),
-        )
-        .map_err(|_| AbiPreservationSelectionError::UnsupportedTargetConvention),
-        Architecture::Wasm32 | Architecture::Wasm64 => {
-            Err(AbiPreservationSelectionError::UnsupportedTargetConvention)
-        }
-    }
+    environment
+        .parts
+        .preservation_storage
+        .get_or_init(|| match environment.target().architecture {
+            Architecture::X86_64 => target_x86_64::x86_64_preservation_storage_catalog(
+                environment.physical(),
+                environment.target(),
+            )
+            .map_err(|_| AbiPreservationSelectionError::UnsupportedTargetConvention),
+            Architecture::Aarch64 => target_aarch64::aarch64_preservation_storage_catalog(
+                environment.physical(),
+                environment.target(),
+            )
+            .map_err(|_| AbiPreservationSelectionError::UnsupportedTargetConvention),
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                Err(AbiPreservationSelectionError::UnsupportedTargetConvention)
+            }
+        })
+        .clone()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,201 @@
+// Target register-environment catalog selection and conservative baseline
+// reservation policy.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/register-environment/src/catalog.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/reservation_profiles.omg as rp;
+
+public machine conservative_baseline_profile_name(
+) -> @[u8] {
+    "omega.conservative-baseline-v1"
+}
+
+public machine aarch64_platform_reservation_overlay(
+) -> @[u8] {
+    "darwin.aarch64.platform"
+}
+
+public data OverlaySelectionResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Mirrors `target_aarch64::aarch64_reserves_platform_register`:
+// Windows ARM64 (TEB pointer) and Apple Darwin ARM64 reserve x18.
+public machine aarch64_reserves_platform_register(
+    target: |tp|::NativeTarget
+) -> bool {
+    target.architecture == |tp|::ARCH_AARCH64 && (target.object_format == |tp|::FMT_MACHO || target.object_format == |tp|::FMT_COFF)
+}
+
+// Mirrors `catalog::conservative_baseline_reservation_profile` overlay filter.
+public machine conservative_baseline_overlay_active(
+    target: |tp|::NativeTarget,
+    overlay_name: @[u8],
+    reason: u8
+) -> bool
+    terminates?
+{
+    match target.architecture == |tp|::ARCH_AARCH64 {
+        true ->
+            match |tp|::bytes_eq(overlay_name, aarch64_platform_reservation_overlay()) {
+                true -> aarch64_reserves_platform_register(target),
+                _ -> true
+            },
+        _ ->
+            match target.architecture == |tp|::ARCH_X86_64 {
+                true -> reason != |rp|::RES_REASON_FRAME_POINTER && reason != |rp|::RES_REASON_DISPATCH && reason != |rp|::RES_REASON_METERING,
+                _ -> true
+            }
+    }
+}
+
+machine range_cmp(
+    pool: @[u8],
+    a: |rv|::SliceRange,
+    b: |rv|::SliceRange
+) -> i8
+    terminates?
+{
+    match a.start <= a.end && a.end <= pool.length && b.start <= b.end && b.end <= pool.length {
+        true -> cmp_slices(@pool[a.start..a.end], @pool[b.start..b.end], 0u64),
+        _ -> 0i8
+    }
+
+    machine cmp_slices(
+        sa: @[u8],
+        sb: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= sa.length && i <= sb.length
+        terminates?
+    {
+        match i < sa.length && i < sb.length {
+            true ->
+                match sa[i] < sb[i] {
+                    true -> -1i8,
+                    _ ->
+                        match sa[i] > sb[i] {
+                            true -> 1i8,
+                            _ -> cmp_slices(sa, sb, i + 1u64)
+                        }
+                },
+            _ ->
+                match sa.length < sb.length {
+                    true -> -1i8,
+                    _ ->
+                        match sa.length > sb.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+// Selects active reservation overlays for `target` and sorts them lexicographically
+// by overlay name into `out_overlays`, mirroring `conservative_baseline_reservation_profile`.
+public machine build_conservative_baseline_reservation_overlays(
+    target: |tp|::NativeTarget,
+    model_reservations: @[|rm|::RegisterReservationOverlay],
+    model_name_pool: @[u8],
+    out_overlays: @mutable [|rv|::SliceRange]
+) -> OverlaySelectionResult
+    terminates?
+{
+    let sel: OverlaySelectionResult = collect(target, model_reservations, model_name_pool, out_overlays, 0u64, 0u64);
+    match sel.ok && sel.count <= out_overlays.length {
+        true -> {
+            match sel.count > 1u64 {
+                true -> sort_overlays(out_overlays, model_name_pool, sel.count, 1u64),
+                _ -> {
+                }
+            };
+            sel
+        },
+        _ -> OverlaySelectionResult { ok: false, count: 0u64 }
+    }
+
+    machine collect(
+        target: |tp|::NativeTarget,
+        reservations: @[|rm|::RegisterReservationOverlay],
+        pool: @[u8],
+        out: @mutable [|rv|::SliceRange],
+        i: u64,
+        written: u64
+    ) -> OverlaySelectionResult
+        requires i <= reservations.length && written <= out.length
+        terminates?
+    {
+        match i < reservations.length {
+            false -> OverlaySelectionResult { ok: true, count: written },
+            _ -> {
+                let ov: |rm|::RegisterReservationOverlay = reservations[i];
+                let active: bool = match ov.name.start <= ov.name.end && ov.name.end <= pool.length {
+                    true -> conservative_baseline_overlay_active(target, @pool[ov.name.start..ov.name.end], ov.reason),
+                    _ -> false
+                };
+                match active {
+                    false -> collect(target, reservations, pool, out, i + 1u64, written),
+                    _ ->
+                        match written < out.length {
+                            false -> OverlaySelectionResult { ok: false, count: 0u64 },
+                            _ -> {
+                                out[written] = ov.name;
+                                collect(target, reservations, pool, out, i + 1u64, written + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_down(
+        out: @mutable [|rv|::SliceRange],
+        pool: @[u8],
+        key: |rv|::SliceRange,
+        j: u64,
+        limit: u64
+    ) -> u64
+        requires j <= limit && limit < out.length
+        ensures result <= limit
+        terminates?
+    {
+        match j == 0u64 {
+            true -> 0u64,
+            _ -> {
+                let prev: |rv|::SliceRange = out[j - 1u64];
+                match range_cmp(pool, prev, key) > 0i8 {
+                    true -> {
+                        out[j] = prev;
+                        shift_down(out, pool, key, j - 1u64, limit)
+                    },
+                    _ -> j
+                }
+            }
+        }
+    }
+
+    machine sort_overlays(
+        out: @mutable [|rv|::SliceRange],
+        pool: @[u8],
+        count: u64,
+        i: u64
+    )
+        requires count <= out.length && i <= count
+        terminates?
+    {
+        match i < count {
+            false -> {
+            },
+            _ -> {
+                let key: |rv|::SliceRange = out[i];
+                let slot: u64 = shift_down(out, pool, key, i, i);
+                out[slot] = key;
+                sort_overlays(out, pool, count, i + 1u64)
+            }
+        }
+    }
+}

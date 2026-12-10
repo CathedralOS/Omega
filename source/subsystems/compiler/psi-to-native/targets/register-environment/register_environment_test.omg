@@ -1,0 +1,471 @@
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/reservation_profiles.omg as rp;
+use catalog.omg as cat;
+use register_environment.omg as re;
+
+public data RegEnvTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+    scratch: [u8; 4096];
+    reserved_out: [u16; 32];
+    name_pool: [u8; 512];
+    name_len: u64;
+    unit_pool: [u16; 32];
+    reservations: [|rm|::RegisterReservationOverlay; 8];
+    selected_overlays: [|rv|::SliceRange; 8];
+}
+
+public data RegEnvTestFn = machine(bufs: @mutable RegEnvTestBufs) crashes? Trap terminates?;
+
+public trait RegisterEnvironmentTests {
+    machine run(
+        bufs: @mutable RegEnvTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine with_reg_env_bufs<const Test: RegEnvTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: RegEnvTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+    terminates?
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine intern_name(
+    bufs: @mutable RegEnvTestBufs,
+    src: @[u8]
+) -> |rv|::SliceRange
+    terminates?
+{
+    let start: u64 = bufs.name_len;
+    let len: u64 = src.length;
+    match start <= 512u64 && len <= 512u64 - start {
+        true -> {
+            copy_loop(bufs, start, src, len, 0u64);
+            bufs.name_len = start + len;
+            |rv|::SliceRange { start: start, end: start + len }
+        },
+        _ -> |rv|::SliceRange { start: 0u64, end: 0u64 }
+    }
+
+    machine copy_loop(
+        bufs: @mutable RegEnvTestBufs,
+        start: u64,
+        src: @[u8],
+        len: u64,
+        i: u64
+    )
+        requires start <= 512u64 && len <= 512u64 - start && len <= src.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true -> {
+                bufs.name_pool[start + i] = src[i];
+                copy_loop(bufs, start, src, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine make_target(
+    arch: u8,
+    fmt: u8
+) -> |tp|::NativeTarget {
+    |tp|::NativeTarget {
+        architecture: arch,
+        object_format: fmt,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32]
+    requires seed <= 200u8
+    terminates?
+{
+    mutable out: [u8; 32];
+    fill(@mutable out[..], seed, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        seed: u8,
+        i: u64
+    )
+        requires dst.length == 32u64 && seed <= 200u8 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true -> {
+                dst[i] = seed + (i as u8);
+                fill(dst, seed, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine test_frame_abi_preservation_and_displacement_immediates(
+    _bufs: @mutable RegEnvTestBufs
+)
+    satisfies RegisterEnvironmentTests::run
+    crashes? Trap
+    terminates?
+{
+    let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
+    let macos_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_MACHO);
+    let win_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_COFF);
+    let linux_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_ELF);
+    let macos_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_MACHO);
+    let win_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_COFF);
+    let wasm32: |tp|::NativeTarget = make_target(|tp|::ARCH_WASM32, |tp|::FMT_WASM_MODULE);
+    let bad_mix: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_WASM_MODULE);
+
+    let f_lx: |re|::OptU8 = |re|::frame_abi_preservation_convention(linux_x64);
+    let f_mx: |re|::OptU8 = |re|::frame_abi_preservation_convention(macos_x64);
+    let f_wx: |re|::OptU8 = |re|::frame_abi_preservation_convention(win_x64);
+    let f_la: |re|::OptU8 = |re|::frame_abi_preservation_convention(linux_arm64);
+    let f_ma: |re|::OptU8 = |re|::frame_abi_preservation_convention(macos_arm64);
+    let f_wa: |re|::OptU8 = |re|::frame_abi_preservation_convention(win_arm64);
+    let f_w32: |re|::OptU8 = |re|::frame_abi_preservation_convention(wasm32);
+    let f_bad: |re|::OptU8 = |re|::frame_abi_preservation_convention(bad_mix);
+
+    require_true(f_lx.some && f_lx.value == |re|::FRAME_ABI_SYSTEM_V_AMD64);
+    require_true(f_mx.some && f_mx.value == |re|::FRAME_ABI_SYSTEM_V_AMD64);
+    require_true(f_wx.some && f_wx.value == |re|::FRAME_ABI_MICROSOFT_X64);
+    require_true(f_la.some && f_la.value == |re|::FRAME_ABI_AAPCS64);
+    require_true(f_ma.some && f_ma.value == |re|::FRAME_ABI_DARWIN_AAPCS64);
+    require_true(f_wa.some && f_wa.value == |re|::FRAME_ABI_DARWIN_AAPCS64);
+    require_true(!f_w32.some && !f_bad.some);
+
+    // Pointer displacements: x86-64 up to i32::MAX; AArch64 aligned scaled <= 4095.
+    require_true(|re|::admits_pointer_displacement(linux_x64, 2147483647u32, 8u32));
+    require_true(!|re|::admits_pointer_displacement(linux_x64, 2147483648u32, 8u32));
+    require_true(!|re|::admits_pointer_displacement(linux_x64, 0u32, 3u32));
+    require_true(|re|::admits_pointer_displacement(linux_arm64, 32760u32, 8u32));
+    require_true(!|re|::admits_pointer_displacement(linux_arm64, 32768u32, 8u32));
+    require_true(!|re|::admits_pointer_displacement(linux_arm64, 4u32, 8u32));
+    require_true(!|re|::admits_pointer_displacement(wasm32, 0u32, 8u32));
+
+    // Packed vector displacements: AArch64 allows unaligned <= 255 or aligned scaled <= 4095.
+    require_true(|re|::admits_packed_vector_displacement(linux_arm64, 15u32, 16u32));
+    require_true(|re|::admits_packed_vector_displacement(linux_arm64, 255u32, 16u32));
+    require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 257u32, 16u32));
+    require_true(|re|::admits_packed_vector_displacement(linux_arm64, 65520u32, 16u32));
+    require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 65536u32, 16u32));
+    require_true(!|re|::admits_packed_vector_displacement(linux_x64, 0u32, 2u32));
+
+    // Scalar unsigned immediates.
+    require_true(|re|::admits_scalar_unsigned_immediate(linux_x64, 2147483647u64));
+    require_true(!|re|::admits_scalar_unsigned_immediate(linux_x64, 2147483648u64));
+    require_true(|re|::admits_scalar_unsigned_immediate(linux_arm64, 4095u64));
+    require_true(!|re|::admits_scalar_unsigned_immediate(linux_arm64, 4096u64));
+    require_true(!|re|::admits_scalar_unsigned_immediate(wasm32, 0u64));
+}
+
+machine test_conservative_baseline_reservation_policy(
+    bufs: @mutable RegEnvTestBufs
+)
+    satisfies RegisterEnvironmentTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.name_len = 0u64;
+    let n_sp: |rv|::SliceRange = intern_name(bufs, "stack.pointer");
+    let n_fp: |rv|::SliceRange = intern_name(bufs, "frame.pointer");
+    let n_disp: |rv|::SliceRange = intern_name(bufs, "dispatch.reg");
+    let n_met: |rv|::SliceRange = intern_name(bufs, "metering.reg");
+    let n_plat: |rv|::SliceRange = intern_name(bufs, |cat|::aarch64_platform_reservation_overlay());
+
+    // x86-64 excludes FramePointer, Dispatch, Metering; keeps StackPointer.
+    bufs.reservations[0u64] = |rm|::RegisterReservationOverlay {
+        name: n_sp,
+        reason: |rp|::RES_REASON_STACK_POINTER,
+        units: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.reservations[1u64] = |rm|::RegisterReservationOverlay {
+        name: n_fp,
+        reason: |rp|::RES_REASON_FRAME_POINTER,
+        units: |rv|::SliceRange { start: 1u64, end: 2u64 }
+    };
+    bufs.reservations[2u64] = |rm|::RegisterReservationOverlay {
+        name: n_disp,
+        reason: |rp|::RES_REASON_DISPATCH,
+        units: |rv|::SliceRange { start: 2u64, end: 3u64 }
+    };
+    bufs.reservations[3u64] = |rm|::RegisterReservationOverlay {
+        name: n_met,
+        reason: |rp|::RES_REASON_METERING,
+        units: |rv|::SliceRange { start: 3u64, end: 4u64 }
+    };
+
+    let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
+    let sel_x64: |cat|::OverlaySelectionResult = |cat|::build_conservative_baseline_reservation_overlays(
+        linux_x64,
+        @bufs.reservations[0u64..4u64],
+        @bufs.name_pool[..],
+        @mutable bufs.selected_overlays[..]
+    );
+    require_true(sel_x64.ok && sel_x64.count == 1u64);
+    require_true(bufs.selected_overlays[0u64].start == n_sp.start && bufs.selected_overlays[0u64].end == n_sp.end);
+
+    // AArch64: ELF excludes `darwin.aarch64.platform`; Mach-O & COFF include it (sorted first).
+    bufs.reservations[0u64] = |rm|::RegisterReservationOverlay {
+        name: n_sp,
+        reason: |rp|::RES_REASON_STACK_POINTER,
+        units: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.reservations[1u64] = |rm|::RegisterReservationOverlay {
+        name: n_plat,
+        reason: |rp|::RES_REASON_PLATFORM,
+        units: |rv|::SliceRange { start: 1u64, end: 2u64 }
+    };
+
+    let linux_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_ELF);
+    let macos_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_MACHO);
+    let win_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_COFF);
+
+    let sel_la: |cat|::OverlaySelectionResult = |cat|::build_conservative_baseline_reservation_overlays(
+        linux_arm64,
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @mutable bufs.selected_overlays[..]
+    );
+    require_true(sel_la.ok && sel_la.count == 1u64);
+
+    let sel_ma: |cat|::OverlaySelectionResult = |cat|::build_conservative_baseline_reservation_overlays(
+        macos_arm64,
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @mutable bufs.selected_overlays[..]
+    );
+    require_true(sel_ma.ok && sel_ma.count == 2u64);
+    // "darwin.aarch64.platform" sorts before "stack.pointer".
+    require_true(bufs.selected_overlays[0u64].start == n_plat.start);
+    require_true(bufs.selected_overlays[1u64].start == n_sp.start);
+
+    let sel_wa: |cat|::OverlaySelectionResult = |cat|::build_conservative_baseline_reservation_overlays(
+        win_arm64,
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @mutable bufs.selected_overlays[..]
+    );
+    require_true(sel_wa.ok && sel_wa.count == 2u64);
+}
+
+machine test_assemble_environment_validation_and_identity_sealing(
+    bufs: @mutable RegEnvTestBufs
+)
+    satisfies RegisterEnvironmentTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.name_len = 0u64;
+    let n_plat: |rv|::SliceRange = intern_name(bufs, |cat|::aarch64_platform_reservation_overlay());
+    let n_sp: |rv|::SliceRange = intern_name(bufs, "stack.pointer");
+    bufs.unit_pool[0u64] = 18u16;
+    bufs.unit_pool[1u64] = 31u16;
+    bufs.reservations[0u64] = |rm|::RegisterReservationOverlay {
+        name: n_plat,
+        reason: |rp|::RES_REASON_PLATFORM,
+        units: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.reservations[1u64] = |rm|::RegisterReservationOverlay {
+        name: n_sp,
+        reason: |rp|::RES_REASON_STACK_POINTER,
+        units: |rv|::SliceRange { start: 1u64, end: 2u64 }
+    };
+    bufs.selected_overlays[0u64] = n_plat;
+    bufs.selected_overlays[1u64] = n_sp;
+
+    let macos_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_MACHO);
+    let linux_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_ELF);
+    let phys_id: [u8; 32] = make_digest(0x10u8);
+    let other_phys: [u8; 32] = make_digest(0x20u8);
+    let cat_id: [u8; 32] = make_digest(0x30u8);
+    let keys_a: [u32; 3] = [1u32, 2u32, 3u32];
+    let keys_b: [u32; 3] = [1u32, 2u32, 4u32];
+
+    // Valid macOS AArch64 assembly succeeds and reserves 2 units (x18 + sp).
+    let ok_res: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        macos_arm64,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        @cat_id,
+        |cat|::conservative_baseline_profile_name(),
+        @bufs.selected_overlays[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.unit_pool[..],
+        @keys_a[..]
+    );
+    require_true(ok_res.error == |re|::ENV_OK && ok_res.reserved_unit_count == 2u64);
+
+    // Changing selected keys changes the sealed environment identity.
+    let ok_b: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        macos_arm64,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        @cat_id,
+        |cat|::conservative_baseline_profile_name(),
+        @bufs.selected_overlays[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.unit_pool[..],
+        @keys_b[..]
+    );
+    require_true(ok_b.error == |re|::ENV_OK && !|re|::digest32_eq(@ok_res.environment_identity, @ok_b.environment_identity));
+
+    // Applying darwin.aarch64.platform overlay on Linux ELF AArch64 is rejected.
+    let err_ov: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        linux_arm64,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        @cat_id,
+        |cat|::conservative_baseline_profile_name(),
+        @bufs.selected_overlays[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.unit_pool[..],
+        @keys_a[..]
+    );
+    require_true(err_ov.error == |re|::ENV_ERR_INAPPLICABLE_OVERLAY);
+
+    // Cross-architecture physical model, constraint architecture, and model-identity mismatches fail closed.
+    let err_tarch: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        macos_arm64,
+        |tp|::ARCH_X86_64,
+        @phys_id,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        @cat_id,
+        |cat|::conservative_baseline_profile_name(),
+        @bufs.selected_overlays[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.unit_pool[..],
+        @keys_a[..]
+    );
+    require_true(err_tarch.error == |re|::ENV_ERR_TARGET_ARCH_MISMATCH);
+
+    let err_carch: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        macos_arm64,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        |tp|::ARCH_X86_64,
+        @phys_id,
+        @cat_id,
+        |cat|::conservative_baseline_profile_name(),
+        @bufs.selected_overlays[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.unit_pool[..],
+        @keys_a[..]
+    );
+    require_true(err_carch.error == |re|::ENV_ERR_CONSTRAINT_ARCH_MISMATCH);
+
+    let err_mid: |re|::EnvironmentAssemblyResult = |re|::assemble_target_register_environment(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        macos_arm64,
+        |tp|::ARCH_AARCH64,
+        @phys_id,
+        |tp|::ARCH_AARCH64,
+        @other_phys,
+        @cat_id,
+        |cat|::conservative_baseline_profile_name(),
+        @bufs.selected_overlays[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.reservations[0u64..2u64],
+        @bufs.name_pool[..],
+        @bufs.unit_pool[..],
+        @keys_a[..]
+    );
+    require_true(err_mid.error == |re|::ENV_ERR_CONSTRAINT_MODEL_MISMATCH);
+}
+
+machine test_target_exit_abi_model_binding_and_syscalls(
+    _bufs: @mutable RegEnvTestBufs
+)
+    satisfies RegisterEnvironmentTests::run
+    crashes? Trap
+    terminates?
+{
+    let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
+    let phys_id: [u8; 32] = make_digest(0x41u8);
+    let other_id: [u8; 32] = make_digest(0x42u8);
+
+    mutable exit_abi: |re|::TargetExitAbi = |re|::TargetExitAbi {
+        target: linux_x64,
+        physical_model_identity: phys_id,
+        has_preservation: true,
+        preservation_kind: |re|::FRAME_ABI_SYSTEM_V_AMD64,
+        preservation_slot: 1u64,
+        system_call_count: 2u64,
+        ..
+    };
+    exit_abi.system_call_keys[0u64] = 101u32;
+    exit_abi.system_call_keys[1u64] = 202u32;
+
+    let p_ok: |re|::OptPreservationSlot = |re|::target_exit_abi_preservation_slot(@exit_abi, @phys_id, 4u64);
+    let p_bad_model: |re|::OptPreservationSlot = |re|::target_exit_abi_preservation_slot(@exit_abi, @other_id, 4u64);
+    let p_oob: |re|::OptPreservationSlot = |re|::target_exit_abi_preservation_slot(@exit_abi, @phys_id, 1u64);
+
+    require_true(p_ok.some && p_ok.kind == |re|::FRAME_ABI_SYSTEM_V_AMD64 && p_ok.slot == 1u64);
+    require_true(!p_bad_model.some && !p_oob.some);
+    require_true(|re|::target_exit_abi_allows_system_call(@exit_abi, 101u32));
+    require_true(|re|::target_exit_abi_allows_system_call(@exit_abi, 202u32));
+    require_true(!|re|::target_exit_abi_allows_system_call(@exit_abi, 303u32));
+}

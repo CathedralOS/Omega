@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use register_environment_test.omg as ret;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_register_environment" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../register-model" }));
+    _ = builder.tests.group::<|ret|::RegisterEnvironmentTests::run, |ret|::with_reg_env_bufs>();
+}
