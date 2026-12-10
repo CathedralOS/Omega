@@ -1,4 +1,3 @@
-use crate::register_model::units_of;
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineBarrier;
 use selected_instructions::MachineEffectDeclaration;
@@ -65,6 +64,7 @@ impl Form {
 }
 
 pub fn effects(form: Form) -> MachineEncodedEffects {
+    let cached = super::cached_units();
     let mut effects = MachineEncodedEffects::fallthrough_v1(
         (0..form.input_count() as u16).collect(),
         if form == Form::CpuCheck {
@@ -74,31 +74,19 @@ pub fn effects(form: Form) -> MachineEncodedEffects {
         },
     );
     effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
-    effects.implicit_unit_clobbers = units_of(match form {
-        Form::CpuCheck => &["r9", "r10", "r11", "condition_flags"],
-        Form::TaskCommit => &[
-            "rax",
-            "rdx",
-            "r8",
-            "r9",
-            "r10",
-            "r11",
-            "condition_flags",
-            "control_flags",
-        ],
-        Form::TablePublication => &["rax"],
-    });
+    effects.implicit_unit_clobbers = match form {
+        Form::CpuCheck => cached.interrupt_cpu_check_clobbers.to_vec(),
+        Form::TaskCommit => cached.interrupt_task_commit_clobbers.to_vec(),
+        Form::TablePublication => cached.interrupt_table_pub_clobbers.to_vec(),
+    };
     if form == Form::TablePublication {
         effects.memory = MachineEncodedMemoryEffect::InstalledInterruptTablePublicationV1 {
             table_pointer_operand: 0,
             scratch_pointer_operand: 1,
         };
     } else {
-        let stack_pointer = crate::x86_64_physical_register_model_ref()
-            .view_named("rsp")
-            .expect("canonical stack pointer")
-            .id;
-        effects.implicit_unit_uses = units_of(&["rsp", "control_flags"]);
+        let stack_pointer = cached.rsp_view;
+        effects.implicit_unit_uses = cached.rsp_control_flags.to_vec();
         effects.stack = MachineEncodedStackEffect::TemporaryBytesV1 {
             stack_pointer,
             byte_count: 8,

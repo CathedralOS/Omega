@@ -11,35 +11,29 @@ use selected_instructions::MachineSemanticKind;
 use selected_instructions::MachineTrapBehavior;
 
 pub fn effects(restore: bool) -> MachineEncodedEffects {
-    let physical = crate::x86_64_physical_register_model_ref();
-    let view = |name| {
-        physical
-            .view_named(name)
-            .expect("canonical floating-control register")
-    };
-    let mut uses = view("rsp").units.clone();
-    if !restore {
-        uses.extend(view("mxcsr").units.iter().copied());
-    }
-    uses.sort_unstable();
+    let cached = super::cached_units();
     MachineEncodedEffects {
         external_operand_reads: Vec::new(),
         external_operand_writes: Vec::new(),
-        implicit_unit_uses: uses,
+        implicit_unit_uses: if restore {
+            cached.rsp.to_vec()
+        } else {
+            cached.rsp_mxcsr.to_vec()
+        },
         implicit_unit_defs: if restore {
-            view("mxcsr").units.clone()
+            cached.mxcsr.to_vec()
         } else {
             Vec::new()
         },
         implicit_unit_clobbers: Vec::new(),
         memory: if restore {
             MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                stack_pointer: view("rsp").id,
+                stack_pointer: cached.rsp_view,
                 byte_count: 4,
             }
         } else {
             MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                stack_pointer: view("rsp").id,
+                stack_pointer: cached.rsp_view,
                 byte_count: 4,
             }
         },

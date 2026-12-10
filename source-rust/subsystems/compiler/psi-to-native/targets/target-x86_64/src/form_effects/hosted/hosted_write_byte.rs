@@ -1,5 +1,3 @@
-use crate::register_model::units_of;
-use crate::register_model::view_of;
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -26,14 +24,15 @@ pub fn leaf_bytes(target: NativeTarget) -> u16 {
 }
 
 pub fn effects() -> MachineEncodedEffects {
+    let cached = super::cached_units();
     MachineEncodedEffects {
         external_operand_reads: vec![0],
         external_operand_writes: Vec::new(),
-        implicit_unit_uses: units_of(&["rsp", "rip"]),
+        implicit_unit_uses: cached.rsp_rip.to_vec(),
         implicit_unit_defs: Vec::new(),
-        implicit_unit_clobbers: units_of(&["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"]),
+        implicit_unit_clobbers: cached.hosted_io_clobbers.to_vec(),
         memory: MachineEncodedMemoryEffect::HostedWriteByteV1 {
-            stack_pointer: view_of("rsp").id,
+            stack_pointer: cached.rsp_view,
         },
         stack: MachineEncodedStackEffect::UnchangedV1,
         trap: MachineEncodedTrapBehavior::HostedWriteFailureV1,

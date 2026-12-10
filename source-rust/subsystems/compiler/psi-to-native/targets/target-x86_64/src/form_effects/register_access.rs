@@ -172,7 +172,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
     if matches!(operation, Operation::MemoryFence(_)) {
         return MachineEncodedEffects::catalog_fence_v1();
     }
-    let physical = crate::x86_64_physical_register_model_ref();
+    let cached = super::cached_units();
     let mut encoded = MachineEncodedEffects {
         implicit_unit_clobbers: units_of(scratch(operation)),
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
@@ -188,25 +188,14 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
     if operation == Operation::SystemRead(SystemRegister::Rflags)
         || operation == Operation::SystemWrite(SystemRegister::Rflags)
     {
-        let stack_pointer = physical
-            .view_named("rsp")
-            .expect("canonical stack pointer")
-            .id;
-        let units = |name| {
-            physical
-                .view_named(name)
-                .expect("canonical flags register")
-                .units
-                .iter()
-                .copied()
-        };
+        let stack_pointer = cached.rsp_view;
         encoded.implicit_unit_uses = if operation.produces_value() {
-            register_model::sorted_units(["rflags", "rsp"].into_iter().flat_map(units))
+            cached.rflags_rsp.to_vec()
         } else {
-            register_model::sorted_units(["rsp"].into_iter().flat_map(units))
+            cached.rsp.to_vec()
         };
         if !operation.produces_value() {
-            encoded.implicit_unit_defs = register_model::sorted_units(units("rflags"));
+            encoded.implicit_unit_defs = cached.rflags.to_vec();
         }
         encoded.memory = MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
             stack_pointer,
@@ -218,11 +207,8 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         };
     }
     if operation == Operation::TaskRegisterActivate {
-        let stack_pointer = physical
-            .view_named("rsp")
-            .expect("canonical stack pointer")
-            .id;
-        encoded.implicit_unit_uses = units_of(&["rsp", "control_flags"]);
+        let stack_pointer = cached.rsp_view;
+        encoded.implicit_unit_uses = cached.rsp_control_flags.to_vec();
         encoded.memory = MachineEncodedMemoryEffect::TaskRegisterActivationV1 {
             table_pointer_operand: 0,
             task_pointer_operand: 1,
@@ -237,11 +223,8 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         };
     }
     if let Operation::SegmentReload(kind) = operation {
-        let stack_pointer = physical
-            .view_named("rsp")
-            .expect("canonical stack pointer")
-            .id;
-        encoded.implicit_unit_uses = units_of(&["rsp", "control_flags"]);
+        let stack_pointer = cached.rsp_view;
+        encoded.implicit_unit_uses = cached.rsp_control_flags.to_vec();
         encoded.memory = MachineEncodedMemoryEffect::SegmentDescriptorReloadV1 {
             table_pointer_operand: 0,
             selector_operand: 1,
@@ -271,27 +254,27 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             };
         }
         Operation::FxState(FxStateOperation::Save) => {
-            encoded.implicit_unit_uses = units_of(&["mxcsr"]);
+            encoded.implicit_unit_uses = cached.mxcsr.to_vec();
             encoded.memory = MachineEncodedMemoryEffect::WriteFixedPointerV1 {
                 pointer_operand: 0,
                 byte_count: 512,
             };
         }
         Operation::FxState(FxStateOperation::Restore) => {
-            encoded.implicit_unit_defs = units_of(&["mxcsr"]);
+            encoded.implicit_unit_defs = cached.mxcsr.to_vec();
             encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 0,
                 byte_count: 512,
             };
         }
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
-            encoded.implicit_unit_uses = units_of(&["rsp"]);
-            encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
+            encoded.implicit_unit_uses = cached.rsp.to_vec();
+            encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
-            encoded.implicit_unit_uses = units_of(&["rsp"]);
-            encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
+            encoded.implicit_unit_uses = cached.rsp.to_vec();
+            encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();
             encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 5,
                 byte_count: 120,
@@ -299,12 +282,12 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
-            encoded.implicit_unit_defs = units_of(&["rflags"]);
+            encoded.implicit_unit_defs = cached.rflags.to_vec();
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext) => {
-            encoded.implicit_unit_uses = units_of(&["rsp"]);
-            encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
+            encoded.implicit_unit_uses = cached.rsp.to_vec();
+            encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();
             encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 3,
                 byte_count: 120,
@@ -314,11 +297,8 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         _ => {}
     }
     if matches!(operation, Operation::InterruptControl(_)) {
-        let flags = physical
-            .view_named("control_flags")
-            .expect("canonical flags register");
-        encoded.implicit_unit_uses = register_model::sorted_units(flags.units.iter().copied());
-        encoded.implicit_unit_defs = encoded.implicit_unit_uses.clone();
+        encoded.implicit_unit_uses = cached.control_flags.to_vec();
+        encoded.implicit_unit_defs = cached.control_flags.to_vec();
     }
     encoded
 }

@@ -1,4 +1,3 @@
-use crate::register_model::units_of;
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -12,7 +11,7 @@ use selected_instructions::MachineTrapBehavior;
 
 pub fn effects() -> MachineEncodedEffects {
     MachineEncodedEffects {
-        implicit_unit_clobbers: units_of(&["rax", "rdx", "r10", "r11"]),
+        implicit_unit_clobbers: super::cached_units().port_write_clobbers.to_vec(),
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ..MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new())
     }
