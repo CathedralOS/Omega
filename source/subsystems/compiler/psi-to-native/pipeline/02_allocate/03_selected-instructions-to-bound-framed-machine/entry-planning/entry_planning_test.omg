@@ -1,0 +1,215 @@
+use {backend_target}/target_profile.omg as tp;
+use bridge_values.omg as bv;
+use activation_and_imports.omg as ai;
+
+public data EntryTestBufs {
+    alloc: |bv|::FrameAllocator;
+    handlers: |ai|::RetainedHandlerTable;
+}
+
+public data EntryTestFn = machine(bufs: @mutable EntryTestBufs) crashes? Trap terminates?;
+
+public machine with_entry_bufs<const Test: EntryTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: EntryTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait EntryPlanningTests {
+    machine run(
+        bufs: @mutable EntryTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bridge_values_and_returning_job_homes(
+    bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(|bv|::widest_word(15u32) == 8u32);
+    require_ok(|bv|::widest_word(7u32) == 4u32);
+    require_ok(|bv|::widest_word(3u32) == 2u32);
+    require_ok(|bv|::widest_word(1u32) == 1u32);
+
+    bufs.alloc.cursor = 0u32;
+    bufs.alloc.aligned_count = 0u64;
+    let w0: |bv|::AllocResult = |bv|::allocate_word(@mutable bufs.alloc);
+    require_ok(w0.status == |bv|::BRIDGE_OK && w0.offset == 0u32 && bufs.alloc.cursor == 8u32);
+    let h1: |bv|::AllocResult = |bv|::allocate_home(@mutable bufs.alloc, 32u32, 32u16);
+    require_ok(h1.status == |bv|::BRIDGE_OK && h1.offset == 16u32 && bufs.alloc.cursor == 64u32);
+    require_ok(bufs.alloc.aligned_count == 1u64 && bufs.alloc.aligned_homes[0u64].alignment == 32u16);
+    let bad_align: |bv|::AllocResult = |bv|::allocate_home(@mutable bufs.alloc, 8u32, 6u16);
+    require_ok(bad_align.status == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    // Target memory validation: x86-64 signed-32 displacement, AArch64 16B vector natural align, Wasm refused.
+    require_ok(|bv|::validate_memory_access(|tp|::ARCH_X86_64, false, 64u32, 8u8));
+    require_ok(!|bv|::validate_memory_access(|tp|::ARCH_X86_64, false, 2147483648u32, 8u8));
+    require_ok(|bv|::validate_memory_access(|tp|::ARCH_AARCH64, true, 32u32, 16u8));
+    require_ok(!|bv|::validate_memory_access(|tp|::ARCH_AARCH64, true, 24u32, 16u8));
+    require_ok(!|bv|::validate_memory_access(|tp|::ARCH_WASM32, false, 0u32, 8u8));
+
+    // Unsorted contiguous pieces cover 12 bytes cleanly; gap is rejected.
+    let ok_pieces: [|bv|::ValuePiece; 2] = [
+        |bv|::ValuePiece {
+            loc_kind: |bv|::LOC_STACK,
+            reg_id: 0u16,
+            stack_offset: 8u32,
+            value_byte_offset: 8u32,
+            byte_size: 4u8
+        },
+        |bv|::ValuePiece {
+            loc_kind: |bv|::LOC_REGISTER,
+            reg_id: 1u16,
+            stack_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u8
+        }
+    ];
+    require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 12u32) == |bv|::BRIDGE_OK);
+    require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 16u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    // ReturningJobHomes packing: header 8B + 4B int arg @8 + 8B float res @16 = 24B, align 8.
+    let arg_s: |bv|::ValueShape = |bv|::ValueShape {
+        present: true,
+        class: |bv|::VAL_CLASS_INTEGER,
+        byte_size: 4u32,
+        alignment: 4u16
+    };
+    let res_s: |bv|::ValueShape = |bv|::ValueShape {
+        present: true,
+        class: |bv|::VAL_CLASS_FLOAT,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let homes: |bv|::ReturningJobHomes = |bv|::pack_returning_job_homes(arg_s, res_s);
+    require_ok(homes.status == |bv|::BRIDGE_OK && homes.argument_offset == 8u32 && homes.result_offset == 16u32 && homes.byte_size == 24u32 && homes.alignment == 8u16);
+    require_ok(|bv|::returning_job_homes_fit(homes, 4096u64, 24u64));
+    require_ok(!|bv|::returning_job_homes_fit(homes, 4096u64, 20u64));
+    require_ok(!|bv|::returning_job_homes_fit(homes, 4100u64, 32u64));
+    require_ok(!|bv|::returning_job_homes_fit(homes, 0u64, 64u64));
+}
+
+public machine test_fixed_activation_and_may_suspend(
+    bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u32 = bufs.alloc.cursor;
+    // Borrowed reference reserves 8B/8B pointer home rather than referent size.
+    let borrow_arg: |bv|::ValueShape = |bv|::ValueShape {
+        present: true,
+        class: |bv|::VAL_CLASS_BORROWED_REF,
+        byte_size: 1024u32,
+        alignment: 64u16
+    };
+    let int_res: |bv|::ValueShape = |bv|::ValueShape {
+        present: true,
+        class: |bv|::VAL_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let layout: |ai|::FixedActivationLayout = |ai|::pack_fixed_activation_layout(32u32, borrow_arg, int_res, 128u64, 16u64);
+    require_ok(layout.status == |ai|::PLAN_OK);
+    require_ok(layout.argument_offset == 32u64);
+    require_ok(layout.result_offset == 40u64);
+    require_ok(layout.stack_bottom == 48u64);
+    require_ok(layout.stack_top == 176u64);
+    require_ok(layout.alignment == 16u64);
+
+    require_ok(|ai|::fixed_activation_fits(layout, 4096u64, 176u64));
+    require_ok(!|ai|::fixed_activation_fits(layout, 4096u64, 175u64));
+    // Unaligned base 4104 needs 8B padding to 4112, so 184B fits while 183B does not.
+    require_ok(|ai|::fixed_activation_fits(layout, 4104u64, 184u64));
+    require_ok(!|ai|::fixed_activation_fits(layout, 4104u64, 183u64));
+
+    // Call graph: 0 -> 1 -> 2 (parks), 1 -> 0 (cycle), 3 -> 4 (neither parks).
+    let edges: [|ai|::CallEdge; 4] = [
+        |ai|::CallEdge { caller: 0u64, callee: 1u64 },
+        |ai|::CallEdge { caller: 1u64, callee: 2u64 },
+        |ai|::CallEdge { caller: 1u64, callee: 0u64 },
+        |ai|::CallEdge { caller: 3u64, callee: 4u64 }
+    ];
+    let closed: u64 = |ai|::compute_may_suspend(4u64, @edges[..]); // node 2 initially parks (1 << 2 = 4)
+    // Nodes 0, 1, 2 may suspend (bits 0,1,2 = 7); nodes 3, 4 do not.
+    require_ok(closed == 7u64);
+}
+
+public machine test_imports_handlers_and_physical_stack(
+    bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_X86_64, false) == |ai|::RECIPE_EMPTY);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_X86_64, true) == |ai|::RECIPE_X86_ELF);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_AARCH64, true) == |ai|::RECIPE_AARCH64_ELF);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_MACHO, |tp|::ARCH_AARCH64, true) == |ai|::RECIPE_AARCH64_INDIRECT);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_COFF, |tp|::ARCH_X86_64, true) == |ai|::RECIPE_X86_INDIRECT);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_WASM_MODULE, |tp|::ARCH_WASM32, true) == |ai|::RECIPE_INVALID);
+
+    let r_x86: |ai|::ImportRecipeResources = |ai|::import_recipe_resources(|ai|::RECIPE_X86_ELF);
+    require_ok(r_x86.entry_stack_bytes == 8u64 && r_x86.has_resolver && r_x86.resolver_stack_bytes == 8u64);
+    let r_arm: |ai|::ImportRecipeResources = |ai|::import_recipe_resources(|ai|::RECIPE_AARCH64_ELF);
+    require_ok(r_arm.entry_stack_bytes == 0u64 && r_arm.has_resolver && r_arm.resolver_stack_bytes == 16u64);
+
+    // Sorted retained handler table: out-of-order inserts, duplicate rejection, binary search lookup.
+    bufs.handlers.count = 0u64;
+    let h_b: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+        installation_machine: 2u32,
+        operation: 10u32,
+        placement_index: 1u64,
+        own_bytes: 256u64,
+        alignment: 16u64
+    };
+    let h_a: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+        installation_machine: 1u32,
+        operation: 5u32,
+        placement_index: 0u64,
+        own_bytes: 128u64,
+        alignment: 16u64
+    };
+    let h_c: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
+        installation_machine: 2u32,
+        operation: 10u32,
+        placement_index: 0u64,
+        own_bytes: 192u64,
+        alignment: 16u64
+    };
+    require_ok(|ai|::insert_handler_measurement(@mutable bufs.handlers, h_b) == |ai|::PLAN_OK);
+    require_ok(|ai|::insert_handler_measurement(@mutable bufs.handlers, h_a) == |ai|::PLAN_OK);
+    require_ok(|ai|::insert_handler_measurement(@mutable bufs.handlers, h_c) == |ai|::PLAN_OK);
+    require_ok(|ai|::insert_handler_measurement(@mutable bufs.handlers, h_b) == |ai|::PLAN_ERR_DUPLICATE);
+
+    let f_c: |ai|::OptHandler = |ai|::lookup_handler_measurement(@bufs.handlers, 2u32, 10u32, 0u64);
+    require_ok(f_c.found && f_c.row.own_bytes == 192u64);
+    let f_miss: |ai|::OptHandler = |ai|::lookup_handler_measurement(@bufs.handlers, 9u32, 0u32, 0u64);
+    require_ok(!f_miss.found);
+
+    let stk: |ai|::StackDemandResult = |ai|::plan_physical_entry_stack_bytes(1024u64, 64u32, 8u32, 32u64, 128u64, 256u64);
+    require_ok(stk.status == |ai|::PLAN_OK && stk.stack_bytes == 1512u64);
+    let stk_ovf: |ai|::StackDemandResult = |ai|::plan_physical_entry_stack_bytes(18446744073709551610u64, 64u32, 0u32, 0u64, 0u64, 0u64);
+    require_ok(stk_ovf.status == |ai|::PLAN_ERR_OVERFLOW);
+}
