@@ -58,7 +58,7 @@ pub fn evaluate_scalar_applications<'artifact, 'scope>(
         requested,
         address_model,
         None,
-        |job, admission| execute_entry(job, admission, meter),
+        |program, job, admission| execute_entry(program, job, admission, meter),
     )
 }
 
@@ -69,6 +69,7 @@ fn evaluate_scope<'artifact>(
     address_model: Option<&semantic_vocabulary::ScalarAddressModel>,
     import_realizations: Option<&dyn TargetImportRealizations>,
     mut execute: impl FnMut(
+        &TerminalProgram<'artifact>,
         &demand::Job<'artifact>,
         &psi_scalar_applications::AdmittedScalarEntry<'_, 'artifact>,
     ) -> Result<EntryObservation, String>,
@@ -118,7 +119,7 @@ fn evaluate_scope<'artifact>(
                 ..
             } => {
                 let admission = prerequisites.admit(observations, address_model)?;
-                let observed = execute(job, &admission)?;
+                let observed = execute(&program, job, &admission)?;
                 for (result, captured) in observed.captured {
                     observations.record_entry_result(
                         job.application,
@@ -141,6 +142,7 @@ struct EntryObservation {
 }
 
 fn execute_entry(
+    program: &TerminalProgram<'_>,
     job: &demand::Job,
     admission: &psi_scalar_applications::AdmittedScalarEntry<'_, '_>,
     meter: &mut EvaluationWorkMeter,
@@ -154,10 +156,7 @@ fn execute_entry(
     else {
         return Err("scalar entry execution requires an actual entry job".into());
     };
-    let observations = admission.observations();
     let account = meter.payment().invocation().cloned();
-    let program = TerminalProgram::borrow_admitted(observations.artifact())
-        .map_err(|error| error.to_string())?;
     let mut instance = program
         .instantiate(TerminalInstantiation {
             float_evaluation:
@@ -224,14 +223,14 @@ pub(crate) fn evaluate_accounted_scope<'artifact>(
         requested,
         address_model,
         import_realizations,
-        |job, admission| {
+        |program, job, admission| {
             let mut meter = match sponsor {
                 Some(account) => build_model::work::sponsored_meter(account.clone(), Some(ceiling))
                     .map_err(|error| format!("scalar evaluation sponsorship: {error:?}"))?,
                 None => build_model::work::unsponsored_meter(Some(ceiling)),
             };
             let values = admission.observations().values().observed().collect();
-            let result = execute_entry(job, admission, &mut meter);
+            let result = execute_entry(program, job, admission, &mut meter);
             records.push(ScalarExecutionReceipt {
                 application: job.application,
                 values,

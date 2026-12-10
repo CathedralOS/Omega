@@ -66,16 +66,14 @@ impl ScalarApplicationCompletion {
             return Err("internal compiler error: scalar completion extension names a different source target".into());
         }
         let mut scopes = self.scopes.into_iter().map(Some).collect::<Vec<_>>();
-        let mut records = Vec::new();
-        let mut completed_scopes = Vec::new();
-        let result = complete_scopes(
+        complete_scopes(
             &self.artifact,
             self.primary.as_deref(),
             deployment_scopes,
             requested,
             self.sponsor.as_ref(),
-            &mut records,
-            &mut completed_scopes,
+            accounting,
+            None,
             Some(&self.completed),
             &mut |target| {
                 let position = scopes
@@ -95,9 +93,7 @@ impl ScalarApplicationCompletion {
                 }
                 Ok(selected)
             },
-        );
-        accounting.extend(records);
-        result
+        )
     }
 }
 
@@ -111,7 +107,6 @@ pub fn prepare_scalar_applications<'scope>(
     mut select: impl FnMut(Option<&str>) -> Result<ScalarScopeEvaluation, String>,
 ) -> Result<ScalarApplicationCompletion, String> {
     let primary = primary.into();
-    let mut records = Vec::new();
     let mut scopes = Vec::new();
     let completed = complete_scopes(
         artifact,
@@ -119,29 +114,29 @@ pub fn prepare_scalar_applications<'scope>(
         deployment_scopes,
         requested,
         sponsor,
-        &mut records,
-        &mut scopes,
+        accounting,
+        Some(&mut scopes),
         None,
         &mut select,
-    );
-    accounting.extend(records);
+    )?;
     Ok(ScalarApplicationCompletion {
         artifact: std::sync::Arc::clone(artifact),
         primary: primary.map(str::to_owned),
-        completed: completed?,
+        completed,
         scopes,
         sponsor: sponsor.cloned(),
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn complete_scopes(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     primary: Option<&str>,
     deployment_scopes: Option<&[String]>,
     requested: &[ScalarApplicationId],
     sponsor: Option<&build_model::accounting::EvaluationInvocationAccount>,
-    records: &mut Vec<CanonicalScalarEvaluationReceipt>,
-    completed_scopes: &mut Vec<ScalarScopeEvaluation>,
+    accounting: &mut impl Extend<CanonicalScalarEvaluationReceipt>,
+    mut completed_scopes: Option<&mut Vec<ScalarScopeEvaluation>>,
     previous: Option<&psi_scalar_applications::AdmittedScalarApplications>,
     select: &mut impl FnMut(Option<&str>) -> Result<ScalarScopeEvaluation, String>,
 ) -> Result<psi_scalar_applications::AdmittedScalarApplications, String> {
@@ -153,6 +148,9 @@ fn complete_scopes(
         .scopes()
         .map(|scope| scope.map(str::to_owned))
         .collect::<Vec<_>>();
+    if let Some(retained) = completed_scopes.as_deref_mut() {
+        retained.reserve(scopes.len());
+    }
     for scope in scopes {
         let scope = scope.as_deref();
         let selected = select(scope)?;
@@ -174,12 +172,6 @@ fn complete_scopes(
             observations = observations.with_completed_scope(previous, &selected.address_model)?;
         }
         let demand = if scope == primary { requested } else { &[] };
-        let input = crate::scalars::receipts::CanonicalScalarScope::capture(
-            artifact,
-            scope,
-            &selected.providers,
-            selected.carrier_layout,
-        )?;
         let (conditions, executions) = crate::scalars::evaluate_accounted_scope(
             &mut observations,
             primary,
@@ -193,27 +185,39 @@ fn complete_scopes(
             sponsor,
             crate::scalars::receipts::PURE_PSI_WORK_BUDGET,
         );
-        for execution in executions {
-            let outcome = match execution.outcome {
-                Ok(value) => crate::scalars::receipts::PureTerminalEvaluationOutcome::Returned {
-                    value: TerminalExecutionResult::Scalar(value),
-                },
-                Err(reason) => {
-                    crate::scalars::receipts::PureTerminalEvaluationOutcome::Failed { reason }
-                }
-            };
-            records.push(CanonicalScalarEvaluationReceipt::new(
-                std::sync::Arc::clone(&input),
-                execution.application,
-                execution.values,
-                execution.captures,
-                outcome,
-                execution.usage,
-            ));
+        if !executions.is_empty() {
+            let input = crate::scalars::receipts::CanonicalScalarScope::capture(
+                artifact,
+                scope,
+                &selected.providers,
+                selected.carrier_layout,
+            )?;
+            accounting.extend(executions.into_iter().map(|execution| {
+                let outcome = match execution.outcome {
+                    Ok(value) => {
+                        crate::scalars::receipts::PureTerminalEvaluationOutcome::Returned {
+                            value: TerminalExecutionResult::Scalar(value),
+                        }
+                    }
+                    Err(reason) => {
+                        crate::scalars::receipts::PureTerminalEvaluationOutcome::Failed { reason }
+                    }
+                };
+                CanonicalScalarEvaluationReceipt::new(
+                    std::sync::Arc::clone(&input),
+                    execution.application,
+                    execution.values,
+                    execution.captures,
+                    outcome,
+                    execution.usage,
+                )
+            }));
         }
         let conditions = conditions?;
         closure.close_scope(observations, conditions, selected.address_model.clone())?;
-        completed_scopes.push(selected);
+        if let Some(retained) = completed_scopes.as_deref_mut() {
+            retained.push(selected);
+        }
     }
     closure.finish()
 }

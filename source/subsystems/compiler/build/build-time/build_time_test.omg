@@ -5,6 +5,8 @@ use demand.omg as dm;
 use receipts.omg as rc;
 use invocations.omg as inv;
 use projection.omg as prj;
+use scalars.omg as sc;
+use scopes.omg as scp;
 
 public trait BuildTimeEvaluationTests {
     machine run()
@@ -276,4 +278,173 @@ public machine test_projection_widths_finite_family_and_opaque_bindings()
     require_true(o_ok.status == |prj|::PROJ_OK && o_ok.value_slot == 1u64);
     require_true(|prj|::lookup_opaque_binding(@bindings[..], 20u64, 2u32, 999u64).status == |prj|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
     require_true(|prj|::lookup_opaque_binding(@bindings[..], 30u64, 2u32, 222u64).status == |prj|::PROJ_ERR_OPAQUE_ABSENT);
+}
+
+public machine test_scalar_scope_preconditions_scheduling_and_budgets()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Address model & import-realization deployment checks.
+    let no_addr: |sc|::AddressModelSpec = |sc|::AddressModelSpec {
+        present: false,
+        target_hash: 0u64,
+        is_address_carrier: false,
+        semantics_version: 0u32
+    };
+    let good_addr: |sc|::AddressModelSpec = |sc|::AddressModelSpec {
+        present: true,
+        target_hash: 404u64,
+        is_address_carrier: true,
+        semantics_version: 1u32
+    };
+    let bad_ver: |sc|::AddressModelSpec = |sc|::AddressModelSpec {
+        present: true,
+        target_hash: 404u64,
+        is_address_carrier: true,
+        semantics_version: 0u32
+    };
+    require_true(|sc|::validate_scope_preconditions(false, 0u64, no_addr, false) == |sc|::SCALAR_OK);
+    require_true(|sc|::validate_scope_preconditions(false, 0u64, no_addr, true) == |sc|::SCALAR_ERR_IMPORTS_REQUIRE_DEPLOYMENT);
+    require_true(|sc|::validate_scope_preconditions(true, 404u64, good_addr, true) == |sc|::SCALAR_OK);
+    require_true(|sc|::validate_scope_preconditions(true, 999u64, good_addr, false) == |sc|::SCALAR_ERR_ADDRESS_MODEL_MISMATCH);
+    require_true(|sc|::validate_scope_preconditions(true, 404u64, bad_ver, false) == |sc|::SCALAR_ERR_ADDRESS_MODEL_MISMATCH);
+
+    // 2. Entry supply requirements & retained entry result classification.
+    require_true(|sc|::check_entry_supply_requirements(0u64, 0u64, 0u64) == |sc|::SCALAR_OK);
+    require_true(|sc|::check_entry_supply_requirements(1u64, 0u64, 0u64) == |sc|::SCALAR_ERR_MISSING_PROVIDERS);
+    require_true(|sc|::check_entry_supply_requirements(0u64, 2u64, 0u64) == |sc|::SCALAR_ERR_UNREALIZED_IMPORTS);
+    require_true(|sc|::check_entry_supply_requirements(0u64, 0u64, 1u64) == |sc|::SCALAR_ERR_EXTERNAL_COMPLETIONS);
+
+    require_true(|sc|::classify_retained_entry_result(false, true, false, false, false) == |sc|::RETAIN_ERR_WRONG_ROOT);
+    require_true(|sc|::classify_retained_entry_result(true, true, true, true, false) == |sc|::RETAIN_OK_EXISTING);
+    require_true(|sc|::classify_retained_entry_result(true, true, true, false, true) == |sc|::RETAIN_NEEDS_ADDITIONAL_RUN);
+    require_true(|sc|::classify_retained_entry_result(true, true, true, false, false) == |sc|::RETAIN_ERR_UNOBSERVED);
+
+    // 3. Scope execution scheduling: cached entry skipped, additional_results re-runs, layout executes.
+    let jobs: [|sc|::ScalarJobSpec; 4] = [
+        |sc|::ScalarJobSpec {
+            application_id: 1u32,
+            deps_start: 0u64,
+            deps_len: 1u64,
+            is_entry: true,
+            already_observed: false,
+            additional_results: false
+        },
+        |sc|::ScalarJobSpec {
+            application_id: 2u32,
+            deps_start: 1u64,
+            deps_len: 1u64,
+            is_entry: true,
+            already_observed: true,
+            additional_results: false
+        },
+        |sc|::ScalarJobSpec {
+            application_id: 3u32,
+            deps_start: 0u64,
+            deps_len: 0u64,
+            is_entry: false,
+            already_observed: false,
+            additional_results: false
+        },
+        |sc|::ScalarJobSpec {
+            application_id: 4u32,
+            deps_start: 0u64,
+            deps_len: 0u64,
+            is_entry: true,
+            already_observed: true,
+            additional_results: true
+        }
+    ];
+    let deps: [u32; 2] = [2u32, 3u32];
+    mutable dep_slices: [|dm|::JobDependencySlice; 4];
+    mutable state: [u8; 4];
+    mutable stack_pos: [u64; 4];
+    mutable stack_edge: [u64; 4];
+    mutable order_out: [u64; 4];
+    mutable actions_out: [u8; 4];
+    let sched: |sc|::ScalarScheduleResult = |sc|::plan_scope_execution(
+        @jobs[..],
+        @deps[..],
+        @mutable dep_slices[..],
+        @mutable state [..],
+        @mutable stack_pos[..],
+        @mutable stack_edge[..],
+        @mutable order_out[..],
+        @mutable actions_out[..]
+    );
+    require_true(sched.ok && sched.status == |sc|::SCALAR_OK && sched.total_jobs == 4u64);
+    require_true(sched.executed_entries == 2u64 && sched.executed_layouts == 1u64 && sched.skipped_cached == 1u64);
+    // Order: job 2 (layout), job 1 (skip cached), job 0 (entry), job 3 (entry additional_results).
+    require_true(order_out[0u64] == 2u64 && actions_out[0u64] == |sc|::JOB_ACTION_LAYOUT);
+    require_true(order_out[1u64] == 1u64 && actions_out[1u64] == |sc|::JOB_ACTION_SKIP);
+    require_true(order_out[2u64] == 0u64 && actions_out[2u64] == |sc|::JOB_ACTION_ENTRY);
+    require_true(order_out[3u64] == 3u64 && actions_out[3u64] == |sc|::JOB_ACTION_ENTRY);
+
+    // 4. Work meter budget selection & receipt validation.
+    let unspon: |sc|::MeterBudgetPlan = |sc|::select_entry_work_budget(false, 0u64, |rc|::PURE_PSI_WORK_BUDGET);
+    require_true(unspon.ok && !unspon.sponsored && unspon.effective_ceiling == |rc|::PURE_PSI_WORK_BUDGET);
+    let spon_cap: |sc|::MeterBudgetPlan = |sc|::select_entry_work_budget(true, 4500u64, |rc|::PURE_PSI_WORK_BUDGET);
+    require_true(spon_cap.ok && spon_cap.sponsored && spon_cap.effective_ceiling == 4500u64);
+    let spon_empty: |sc|::MeterBudgetPlan = |sc|::select_entry_work_budget(true, 0u64, |rc|::PURE_PSI_WORK_BUDGET);
+    require_true(!spon_empty.ok && spon_empty.status == |sc|::SCALAR_ERR_SPONSOR_EXHAUSTED);
+
+    let attrs: [u64; 2] = [120u64, 80u64];
+    require_true(|sc|::validate_accounted_entry_receipt(true, 200u64, @attrs[..], true) == |rc|::CHARGE_OK);
+}
+
+public machine test_multi_scope_retention_and_extension_routing()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+    terminates?
+{
+    let k_none: |scp|::ScopeTargetKey = |scp|::unscoped_key();
+    let k_x64: |scp|::ScopeTargetKey = |scp|::target_scope_key(1001u64);
+    let k_arm: |scp|::ScopeTargetKey = |scp|::target_scope_key(2002u64);
+
+    mutable slots: [|scp|::RetainedScopeSlot; 2] = [
+        |scp|::RetainedScopeSlot {
+            key: k_none,
+            taken: false,
+            providers_hash: 11u64,
+            carrier_layout_hash: 22u64,
+            address_model_hash: 33u64,
+            has_application_roots: false,
+            application_roots_hash: 0u64
+        },
+        |scp|::RetainedScopeSlot {
+            key: k_x64,
+            taken: false,
+            providers_hash: 44u64,
+            carrier_layout_hash: 55u64,
+            address_model_hash: 66u64,
+            has_application_roots: false,
+            application_roots_hash: 0u64
+        }
+    ];
+
+    // Extension root targeting an unknown scope is refused.
+    let bad_roots: [|scp|::ExtensionRootOverride; 1] = [|scp|::ExtensionRootOverride { target_hash: 2002u64, roots_hash: 777u64 }];
+    require_true(|scp|::validate_extension_root_targets(@slots[..], @bad_roots[..]) == |scp|::SCOPE_ERR_UNKNOWN_ROOT_TARGET);
+
+    let ok_roots: [|scp|::ExtensionRootOverride; 1] = [|scp|::ExtensionRootOverride { target_hash: 1001u64, roots_hash: 888u64 }];
+    require_true(|scp|::validate_extension_root_targets(@slots[..], @ok_roots[..]) == |scp|::SCOPE_OK);
+
+    // Taking retained scope preserves providers/carrier/address_model and applies root override.
+    let taken_x64: |scp|::TakeScopeResult = |scp|::take_retained_scope_for_extension(@mutable slots[..], k_x64, @ok_roots[..]);
+    require_true(taken_x64.status == |scp|::SCOPE_OK && taken_x64.slot.providers_hash == 44u64 && taken_x64.slot.carrier_layout_hash == 55u64
+        && taken_x64.slot.address_model_hash == 66u64 && taken_x64.slot.has_application_roots && taken_x64.slot.application_roots_hash == 888u64);
+
+    // Second take of the same retained scope is refused.
+    require_true(|scp|::take_retained_scope_for_extension(@mutable slots[..], k_x64, @ok_roots[..]).status == |scp|::SCOPE_ERR_NO_RETAINED_SCOPE);
+
+    // Unscoped take succeeds without applying targeted root overrides.
+    let taken_none: |scp|::TakeScopeResult = |scp|::take_retained_scope_for_extension(@mutable slots[..], k_none, @ok_roots[..]);
+    require_true(taken_none.status == |scp|::SCOPE_OK && !taken_none.slot.has_application_roots && taken_none.slot.providers_hash == 11u64);
+
+    // Scope selector mismatch, primary demand routing, and deferred capture gating.
+    require_true(|scp|::verify_selected_scope_matches(k_x64, k_x64) == |scp|::SCOPE_OK);
+    require_true(|scp|::verify_selected_scope_matches(k_x64, k_arm) == |scp|::SCOPE_ERR_SCOPE_MISMATCH);
+    require_true(|scp|::scope_receives_requested_demand(k_x64, k_x64) && !|scp|::scope_receives_requested_demand(k_none, k_x64));
+    require_true(!|scp|::needs_canonical_scope_capture(0u64) && |scp|::needs_canonical_scope_capture(2u64));
 }

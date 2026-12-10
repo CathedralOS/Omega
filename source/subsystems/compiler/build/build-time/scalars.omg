@@ -1,0 +1,317 @@
+// Compile-time scalar scope evaluation preconditions, supply gating, execution scheduling,
+// and work-meter budget selection.
+// Mirrors `source-rust/subsystems/compiler/build/build-time/scalars/scalars.rs` 1:1.
+
+use demand.omg as dm;
+use receipts.omg as rc;
+
+// Scalar scope evaluation status codes.
+public const SCALAR_OK: u8 = 0u8;
+public const SCALAR_ERR_ADDRESS_MODEL_MISMATCH: u8 = 1u8;
+public const SCALAR_ERR_IMPORTS_REQUIRE_DEPLOYMENT: u8 = 2u8;
+public const SCALAR_ERR_MISSING_PROVIDERS: u8 = 3u8;
+public const SCALAR_ERR_UNREALIZED_IMPORTS: u8 = 4u8;
+public const SCALAR_ERR_EXTERNAL_COMPLETIONS: u8 = 5u8;
+public const SCALAR_ERR_NOT_ENTRY_JOB: u8 = 6u8;
+public const SCALAR_ERR_NON_SCALAR_RETURN: u8 = 7u8;
+public const SCALAR_ERR_MISSING_ENTRY_RESULT: u8 = 8u8;
+public const SCALAR_ERR_ORDER_FAILED: u8 = 9u8;
+public const SCALAR_ERR_SPONSOR_EXHAUSTED: u8 = 10u8;
+
+// Retained entry result classification (mirrors `demand.rs::retain_entry_results`).
+public const RETAIN_OK_EXISTING: u8 = 0u8;
+public const RETAIN_NEEDS_ADDITIONAL_RUN: u8 = 1u8;
+public const RETAIN_ERR_UNOBSERVED: u8 = 2u8;
+public const RETAIN_ERR_WRONG_ROOT: u8 = 3u8;
+
+// Scheduled job action tags.
+public const JOB_ACTION_SKIP: u8 = 0u8;
+public const JOB_ACTION_LAYOUT: u8 = 1u8;
+public const JOB_ACTION_ENTRY: u8 = 2u8;
+
+public data AddressModelSpec [copy] {
+    present: bool;
+    target_hash: u64;
+    is_address_carrier: bool;
+    semantics_version: u32;
+}
+
+public data ScalarJobSpec [copy] {
+    application_id: u32;
+    deps_start: u64;
+    deps_len: u64;
+    is_entry: bool;
+    already_observed: bool;
+    additional_results: bool;
+}
+
+public data ScalarScheduleResult [copy] {
+    ok: bool;
+    status: u8;
+    order_status: u8;
+    cycle_application_id: u32;
+    total_jobs: u64;
+    executed_entries: u64;
+    executed_layouts: u64;
+    skipped_cached: u64;
+}
+
+public data MeterBudgetPlan [copy] {
+    ok: bool;
+    status: u8;
+    sponsored: bool;
+    effective_ceiling: u64;
+}
+
+// Mirrors `scalars.rs::evaluate_scope` address-model and import-realization deployment checks.
+public machine validate_scope_preconditions(
+    has_deployment: bool,
+    deployment_target_hash: u64,
+    address_model: AddressModelSpec,
+    has_import_realizations: bool
+) -> u8 {
+    let bad_address_model: bool = address_model.present && (!has_deployment || address_model.target_hash != deployment_target_hash || !address_model.is_address_carrier
+        || address_model.semantics_version == 0u32);
+    match bad_address_model {
+        true -> SCALAR_ERR_ADDRESS_MODEL_MISMATCH,
+        _ ->
+            match has_import_realizations && !has_deployment {
+                true -> SCALAR_ERR_IMPORTS_REQUIRE_DEPLOYMENT,
+                _ -> SCALAR_OK
+            }
+    }
+}
+
+// Mirrors `demand.rs::discover` provider, import-realization, and external-completion gates.
+public machine check_entry_supply_requirements(
+    missing_provider_count: u64,
+    unrealized_import_count: u64,
+    external_completion_count: u64
+) -> u8 {
+    match missing_provider_count > 0u64 {
+        true -> SCALAR_ERR_MISSING_PROVIDERS,
+        _ ->
+            match unrealized_import_count > 0u64 {
+                true -> SCALAR_ERR_UNREALIZED_IMPORTS,
+                _ ->
+                    match external_completion_count > 0u64 {
+                        true -> SCALAR_ERR_EXTERNAL_COMPLETIONS,
+                        _ -> SCALAR_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `demand.rs::retain_entry_results` decision for one observed `EntryResult`.
+public machine classify_retained_entry_result(
+    job_is_entry: bool,
+    machine_matches: bool,
+    has_observed_value: bool,
+    result_already_present: bool,
+    extends_completed_application: bool
+) -> u8 {
+    match !job_is_entry || !machine_matches {
+        true -> RETAIN_ERR_WRONG_ROOT,
+        _ ->
+            match !has_observed_value || result_already_present {
+                true -> RETAIN_OK_EXISTING,
+                _ ->
+                    match extends_completed_application {
+                        true -> RETAIN_NEEDS_ADDITIONAL_RUN,
+                        _ -> RETAIN_ERR_UNOBSERVED
+                    }
+            }
+    }
+}
+
+// Mirrors `scalars.rs::evaluate_scope` per-job action decision (skip cached vs layout vs entry).
+public machine job_execution_action(
+    job: ScalarJobSpec
+) -> u8 {
+    match job.already_observed && !job.additional_results {
+        true -> JOB_ACTION_SKIP,
+        _ ->
+            match job.is_entry {
+                true -> JOB_ACTION_ENTRY,
+                _ -> JOB_ACTION_LAYOUT
+            }
+    }
+}
+
+// Mirrors `scalars.rs::evaluate_scope` topological scheduling and execution-action counting.
+public machine plan_scope_execution(
+    jobs: @[ScalarJobSpec],
+    deps: @[u32],
+    dep_slices: @mutable [|dm|::JobDependencySlice],
+    state: @mutable [u8],
+    stack_pos: @mutable [u64],
+    stack_edge: @mutable [u64],
+    order_out: @mutable [u64],
+    actions_out: @mutable [u8]
+) -> ScalarScheduleResult
+    terminates?
+{
+    match dep_slices.length < jobs.length || actions_out.length < jobs.length {
+        true ->
+            ScalarScheduleResult {
+                ok: false,
+                status: SCALAR_ERR_ORDER_FAILED,
+                order_status: |dm|::ORDER_SCRATCH_TOO_SMALL,
+                cycle_application_id: 0u32,
+                total_jobs: 0u64,
+                executed_entries: 0u64,
+                executed_layouts: 0u64,
+                skipped_cached: 0u64
+            },
+        _ -> {
+            fill_slices(jobs, dep_slices, 0u64);
+            let ord: |dm|::ExecutionOrderResult = |dm|::compute_execution_order(@dep_slices[0u64..jobs.length], deps, state, stack_pos, stack_edge, order_out);
+            match !ord.ok || ord.count > jobs.length || ord.count > order_out.length {
+                true ->
+                    ScalarScheduleResult {
+                        ok: false,
+                        status: SCALAR_ERR_ORDER_FAILED,
+                        order_status: ord.status,
+                        cycle_application_id: ord.cycle_application_id,
+                        total_jobs: 0u64,
+                        executed_entries: 0u64,
+                        executed_layouts: 0u64,
+                        skipped_cached: 0u64
+                    },
+                _ -> tally(jobs, @order_out[0u64..ord.count], actions_out, 0u64, 0u64, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine fill_slices(
+        js: @[ScalarJobSpec],
+        out: @mutable [|dm|::JobDependencySlice],
+        i: u64
+    )
+        requires js.length <= out.length
+        requires i <= js.length
+        terminates?
+    {
+        transition i < js.length {
+            true -> {
+                let j: ScalarJobSpec = js[i];
+                out[i] = |dm|::JobDependencySlice {
+                    application_id: j.application_id,
+                    deps_start: j.deps_start,
+                    deps_len: j.deps_len,
+                    is_entry: j.is_entry
+                };
+                fill_slices(js, out, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+
+    machine tally(
+        js: @[ScalarJobSpec],
+        ord: @[u64],
+        acts: @mutable [u8],
+        i: u64,
+        entries: u64,
+        layouts: u64,
+        skipped: u64
+    ) -> ScalarScheduleResult
+        requires ord.length <= js.length
+        requires ord.length <= acts.length
+        requires i <= ord.length
+        requires entries <= i
+        requires layouts <= i
+        requires skipped <= i
+        terminates?
+    {
+        transition i < ord.length {
+            true -> {
+                let pos: u64 = ord[i];
+                match pos >= js.length {
+                    true ->
+                        ScalarScheduleResult {
+                            ok: false,
+                            status: SCALAR_ERR_ORDER_FAILED,
+                            order_status: |dm|::ORDER_INVALID_SLICE,
+                            cycle_application_id: 0u32,
+                            total_jobs: 0u64,
+                            executed_entries: 0u64,
+                            executed_layouts: 0u64,
+                            skipped_cached: 0u64
+                        },
+                    _ -> {
+                        let act: u8 = job_execution_action(js[pos]);
+                        acts[i] = act;
+                        match act {
+                            2u8 -> tally(js, ord, acts, i + 1u64, entries + 1u64, layouts, skipped),
+                            1u8 -> tally(js, ord, acts, i + 1u64, entries, layouts + 1u64, skipped),
+                            _ -> tally(js, ord, acts, i + 1u64, entries, layouts, skipped + 1u64)
+                        }
+                    }
+                }
+            },
+            _ ->
+                ScalarScheduleResult {
+                    ok: true,
+                    status: SCALAR_OK,
+                    order_status: |dm|::ORDER_OK,
+                    cycle_application_id: 0u32,
+                    total_jobs: ord.length,
+                    executed_entries: entries,
+                    executed_layouts: layouts,
+                    skipped_cached: skipped
+                }
+        }
+    }
+}
+
+// Mirrors `scalars.rs::evaluate_accounted_scope` sponsored vs unsponsored work meter ceiling selection.
+public machine select_entry_work_budget(
+    has_sponsor: bool,
+    sponsor_remaining: u64,
+    ceiling: u64
+) -> MeterBudgetPlan {
+    match has_sponsor {
+        false -> MeterBudgetPlan {
+                ok: true,
+                status: SCALAR_OK,
+                sponsored: false,
+                effective_ceiling: ceiling
+            },
+        true ->
+            match sponsor_remaining == 0u64 && ceiling > 0u64 {
+                true -> MeterBudgetPlan {
+                        ok: false,
+                        status: SCALAR_ERR_SPONSOR_EXHAUSTED,
+                        sponsored: true,
+                        effective_ceiling: 0u64
+                    },
+                _ -> {
+                    let eff: u64 = match sponsor_remaining < ceiling {
+                        true -> sponsor_remaining,
+                        _ -> ceiling
+                    };
+                    MeterBudgetPlan {
+                        ok: true,
+                        status: SCALAR_OK,
+                        sponsored: true,
+                        effective_ceiling: eff
+                    }
+                }
+            }
+    }
+}
+
+// Validates an entry execution receipt's work charge against `PURE_PSI_WORK_BUDGET`.
+public machine validate_accounted_entry_receipt(
+    schedule_matches: bool,
+    total_units: u64,
+    attribution_units: @[u64],
+    is_evaluate_entry: bool
+) -> u8
+    terminates?
+{
+    |rc|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
+}
