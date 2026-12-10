@@ -1,24 +1,60 @@
 //! Route source lookups through the immutable trees mounted for this acquisition.
 
 use super::{CapturedSourceNode, CapturedSourceTree};
-use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SourceFileSystem {
-    captures: BTreeMap<PathBuf, Arc<CapturedSourceTree>>,
+    captures: Vec<(PathBuf, Arc<CapturedSourceTree>)>,
+}
+
+impl record_storage::Record for SourceFileSystem {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.sequence(self.captures.len())?;
+        for (root, tree) in &self.captures {
+            root.write(output)?;
+            tree.write(output)?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let length = input.sequence::<(PathBuf, Arc<CapturedSourceTree>)>()?;
+        let mut captures: Vec<(PathBuf, Arc<CapturedSourceTree>)> = Vec::with_capacity(length);
+        for _ in 0..length {
+            let root = PathBuf::read(input)?;
+            let tree = Arc::<CapturedSourceTree>::read(input)?;
+            match captures.binary_search_by(|(existing, _)| existing.cmp(&root)) {
+                Ok(_) => return Err(input.error("duplicate map key")),
+                Err(slot) => captures.insert(slot, (root, tree)),
+            }
+        }
+        Ok(Self { captures })
+    }
 }
 
 impl SourceFileSystem {
+    fn get_capture(&self, root: &Path) -> Option<(&PathBuf, &Arc<CapturedSourceTree>)> {
+        self.captures
+            .binary_search_by(|(existing, _)| existing.as_path().cmp(root))
+            .ok()
+            .map(|slot| (&self.captures[slot].0, &self.captures[slot].1))
+    }
+
     pub fn has_captured_namespace(&self, canonical_root: &Path) -> bool {
         canonical_root.is_absolute()
             && self
                 .captures
-                .keys()
-                .any(|root| canonical_root.starts_with(root))
+                .iter()
+                .any(|(root, _)| canonical_root.starts_with(root))
     }
 
     /// Mount an authenticated whole directory. A previously acquired instance of
@@ -28,17 +64,15 @@ impl SourceFileSystem {
         root: PathBuf,
         tree: Arc<CapturedSourceTree>,
     ) -> io::Result<()> {
-        if self
-            .captures
-            .keys()
-            .any(|mount| mount != &root && (mount.starts_with(&root) || root.starts_with(mount)))
-        {
+        if self.captures.iter().any(|(mount, _)| {
+            mount != &root && (mount.starts_with(&root) || root.starts_with(mount))
+        }) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("overlapping source captures at {}", root.display()),
             ));
         }
-        if let Some(existing) = self.captures.get(&root) {
+        if let Some((_, existing)) = self.get_capture(&root) {
             return if existing == &tree {
                 Ok(())
             } else {
@@ -54,9 +88,8 @@ impl SourceFileSystem {
     pub fn join_captures(&mut self, other: &Self) -> io::Result<()> {
         for (root, tree) in &other.captures {
             if self
-                .captures
-                .get(root)
-                .is_some_and(|existing| existing != tree)
+                .get_capture(root)
+                .is_some_and(|(_, existing)| existing != tree)
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -65,9 +98,12 @@ impl SourceFileSystem {
             }
         }
         for (root, tree) in &other.captures {
-            self.captures
-                .entry(root.clone())
-                .or_insert_with(|| Arc::clone(tree));
+            if let Err(slot) = self
+                .captures
+                .binary_search_by(|(existing, _)| existing.cmp(root))
+            {
+                self.captures.insert(slot, (root.clone(), Arc::clone(tree)));
+            }
         }
         Ok(())
     }
@@ -96,13 +132,18 @@ impl SourceFileSystem {
                 ),
             ));
         }
-        if self.captures.contains_key(&root) {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("capture root is already mounted: {}", root.display()),
-            ));
+        match self
+            .captures
+            .binary_search_by(|(existing, _)| existing.cmp(&root))
+        {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("capture root is already mounted: {}", root.display()),
+                ));
+            }
+            Err(slot) => self.captures.insert(slot, (root, tree)),
         }
-        self.captures.insert(root, tree);
         Ok(())
     }
 
@@ -301,7 +342,7 @@ impl SourceFileSystem {
                 (Component::Prefix(_), Some(prefix)) => normalized.push(prefix),
                 _ => normalized.push(component.as_os_str()),
             }
-            if let Some(mounted) = self.captures.get_key_value(&normalized) {
+            if let Some(mounted) = self.get_capture(&normalized) {
                 capture = Some(mounted);
             }
         }

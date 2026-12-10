@@ -15,10 +15,11 @@ fn git_commands_admit_host_https_ssh_routing_and_close_other_protocols() {
         .expect("canonical temporary directory");
     let command = sealed_git_command(&executor, &working_directory, ResolverExecutionPhase::Fetch)
         .expect("sealed absolute Git command");
-    let environment = command
+    let mut environment = command
         .get_envs()
         .map(|(key, value)| (key.to_owned(), value.map(OsStr::to_owned)))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .collect::<Vec<_>>();
+    environment.sort();
     let arguments = command
         .get_args()
         .map(|argument| argument.to_string_lossy().into_owned())
@@ -26,7 +27,7 @@ fn git_commands_admit_host_https_ssh_routing_and_close_other_protocols() {
 
     assert_eq!(
         environment,
-        std::collections::BTreeMap::from([
+        vec![
             (
                 OsString::from("GIT_ALLOW_PROTOCOL"),
                 Some(OsString::from("https:ssh")),
@@ -53,7 +54,7 @@ fn git_commands_admit_host_https_ssh_routing_and_close_other_protocols() {
             ),
             (OsString::from("LANG"), Some(OsString::from("C"))),
             (OsString::from("LC_ALL"), Some(OsString::from("C"))),
-        ])
+        ]
     );
     assert_eq!(
         command.get_program(),
