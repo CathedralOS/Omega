@@ -1,0 +1,8 @@
+use default_integer_layouts_test.omg as dil_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_default_integer_layouts" };
+    _ = builder.tests.group::<|dil_test|::DefaultIntegerLayoutsTests::run>();
+}

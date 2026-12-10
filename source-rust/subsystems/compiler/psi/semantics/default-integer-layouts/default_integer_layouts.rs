@@ -19,15 +19,12 @@ const fn integer_geometry(bits: u16, alignment_cap: u16) -> Option<StorageGeomet
         return None;
     }
     let bytes = bits.div_ceil(8);
-    let alignment = if bytes <= alignment_cap {
-        let next = bytes.next_power_of_two();
-        if next < alignment_cap {
-            next
-        } else {
-            alignment_cap
-        }
-    } else {
+    // `alignment_cap` is a power of two (8 or 16), so `bytes < alignment_cap`
+    // guarantees `bytes.next_power_of_two() <= alignment_cap`.
+    let alignment = if bytes >= alignment_cap {
         alignment_cap
+    } else {
+        bytes.next_power_of_two()
     };
     Some(StorageGeometry {
         byte_size: bytes as u64,
@@ -47,7 +44,13 @@ mod tests {
         }
         for (bits, size, standalone, field) in [
             (1, 1, 1, 1),
+            (8, 1, 1, 1),
+            (9, 2, 2, 2),
+            (16, 2, 2, 2),
             (17, 3, 4, 4),
+            (32, 4, 4, 4),
+            (33, 5, 8, 8),
+            (64, 8, 8, 8),
             (65, 9, 8, 16),
             (128, 16, 8, 16),
             (129, 17, 8, 16),
