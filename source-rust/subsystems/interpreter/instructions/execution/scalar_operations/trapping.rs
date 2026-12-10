@@ -27,6 +27,112 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => TrappingInteger { operation: trapping });
         let result_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+        if result_type.bits().is_some_and(|bits| bits <= 128) {
+            let compact = match trapping {
+                TrappingIntegerOperation::Add { left, right }
+                | TrappingIntegerOperation::Subtract { left, right }
+                | TrappingIntegerOperation::Multiply { left, right }
+                | TrappingIntegerOperation::Divide { left, right }
+                | TrappingIntegerOperation::Remainder { left, right } => {
+                    if let (
+                        Some(TerminalScalarValue::Integer {
+                            scalar_type: left_type,
+                            value: left_val,
+                        }),
+                        Some(TerminalScalarValue::Integer {
+                            scalar_type: right_type,
+                            value: right_val,
+                        }),
+                    ) = (self.values.get(&left), self.values.get(&right))
+                    {
+                        if *left_type != result_type || *right_type != result_type {
+                            return Err(malformed());
+                        }
+                        let (left_val, right_val) = (*left_val, *right_val);
+                        Some(match trapping {
+                            TrappingIntegerOperation::Add { .. } => result_type.exact_add_values(
+                                result_type,
+                                left_val,
+                                result_type,
+                                right_val,
+                            ),
+                            TrappingIntegerOperation::Subtract { .. } => result_type
+                                .exact_subtract_values(
+                                    result_type,
+                                    left_val,
+                                    result_type,
+                                    right_val,
+                                ),
+                            TrappingIntegerOperation::Multiply { .. } => {
+                                result_type.exact_mul(left_val, right_val)
+                            }
+                            TrappingIntegerOperation::Divide { .. } => {
+                                result_type.exact_div(left_val, right_val)
+                            }
+                            TrappingIntegerOperation::Remainder { .. } => {
+                                result_type.exact_rem(left_val, right_val)
+                            }
+                            _ => unreachable!(),
+                        })
+                    } else {
+                        None
+                    }
+                }
+                TrappingIntegerOperation::ShiftLeft { value, count }
+                | TrappingIntegerOperation::ShiftRight { value, count } => {
+                    if let (
+                        Some(TerminalScalarValue::Integer {
+                            scalar_type: value_type,
+                            value: val,
+                        }),
+                        Some(TerminalScalarValue::Integer {
+                            scalar_type: count_type,
+                            value: cnt,
+                        }),
+                    ) = (self.values.get(&value), self.values.get(&count))
+                    {
+                        if *value_type != result_type {
+                            return Err(malformed());
+                        }
+                        let (val, count_type, cnt) = (*val, *count_type, *cnt);
+                        Some(
+                            if matches!(trapping, TrappingIntegerOperation::ShiftLeft { .. }) {
+                                result_type.exact_shift_left(val, count_type, cnt)
+                            } else {
+                                result_type.exact_shift_right(val, count_type, cnt)
+                            },
+                        )
+                    } else {
+                        None
+                    }
+                }
+                TrappingIntegerOperation::Convert { operand } => {
+                    if let Some(TerminalScalarValue::Integer {
+                        scalar_type: source_type,
+                        value: source_val,
+                    }) = self.values.get(&operand)
+                    {
+                        Some(source_type.exact_cast_value_to(result_type, *source_val))
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(compact) = compact {
+                let Some(value) = compact else {
+                    return Ok(OperationFlow::Yield(TerminalExecutionStatus::Crashed(
+                        self.operation_trap(operation),
+                    )));
+                };
+                return self.store_scalar(
+                    operation,
+                    TerminalScalarValue::Integer {
+                        scalar_type: result_type,
+                        value,
+                    },
+                );
+            }
+        }
         let binary = |execution: &Self, left: ValueId, right: ValueId| {
             let (left_type, left) = execution.integer_operand_big(left)?;
             let (right_type, right) = execution.integer_operand_big(right)?;

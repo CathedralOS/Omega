@@ -39,7 +39,13 @@ pub fn meaning(value: IeeeFloatValue) -> FloatMeaning {
 }
 
 pub fn operand_meaning(value: TerminalScalarValue) -> Result<FloatMeaning, TerminalInterpretError> {
-    match value {
+    operand_meaning_ref(&value)
+}
+
+pub(crate) fn operand_meaning_ref(
+    value: &TerminalScalarValue,
+) -> Result<FloatMeaning, TerminalInterpretError> {
+    match *value {
         TerminalScalarValue::IeeeFloat(bits) => Ok(meaning(bits)),
         TerminalScalarValue::UndeterminedNaN(_) => Ok(FloatMeaning::NaN),
         _ => Err(malformed()),
@@ -62,7 +68,7 @@ impl TerminalExecution<'_> {
         if raw_result.scalar_type() != ScalarType::IeeeFloat(format) {
             return Err(malformed());
         }
-        let raw_meaning = operand_meaning(raw_result.clone())?;
+        let raw_meaning = operand_meaning_ref(&raw_result)?;
         let adapted = match policy {
             FloatResultPolicy::Trapping { .. } => {
                 if FloatSemantics::apply_trapping_policy(raw_meaning).is_err() {
