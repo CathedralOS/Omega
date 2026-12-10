@@ -1,0 +1,360 @@
+// Abstract operation plan lookups, block binary/dense search, and arrival-parameter resolution.
+// Mirrors `lib.rs` and `control_flow.rs` 1:1 with O(1) dense 1-based ID probes.
+
+use calls.omg;
+
+public data IdRow [copy] {
+    id: u64;
+}
+
+public data AbstractBlockRow [copy] {
+    block_id: u64;
+    struct_params_start: u64;
+    struct_params_len: u64;
+    op_count: u64;
+}
+
+public data AbstractFunctionRow [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    struct_params_start: u64;
+    struct_params_len: u64;
+    blocks_start: u64;
+    blocks_len: u64;
+}
+
+public data StructuralBindingRow [copy] {
+    parameter_place: u64;
+    argument_place: u64;
+}
+
+public data OptIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+// O(1) dense 1-based ID probe with linear fallback (mirrors `boundary_machine` and `structural_type`).
+public machine find_id_row_dense(
+    rows: @[IdRow],
+    id: u64
+) -> OptIndex
+    terminates?
+{
+    transition id >= 1u64 {
+        true -> {
+            let guess: u64 = id - 1u64;
+            transition guess < rows.length {
+                true -> {
+                    transition rows[guess].id == id {
+                        true -> OptIndex { found: true, index: guess },
+                        _ -> scan(rows, id, 0u64)
+                    }
+                },
+                _ -> scan(rows, id, 0u64)
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine scan(
+        rows: @[IdRow],
+        id: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i].id == id {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> scan(rows, id, i + 1u64)
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// O(1) dense 1-based MachineId probe with linear fallback (mirrors `AbstractOperationPlan::function`).
+public machine find_function_dense(
+    functions: @[AbstractFunctionRow],
+    machine_id: u64
+) -> OptIndex
+    terminates?
+{
+    transition machine_id >= 1u64 {
+        true -> {
+            let guess: u64 = machine_id - 1u64;
+            transition guess < functions.length {
+                true -> {
+                    transition functions[guess].machine_id == machine_id {
+                        true -> OptIndex { found: true, index: guess },
+                        _ -> scan(functions, machine_id, 0u64)
+                    }
+                },
+                _ -> scan(functions, machine_id, 0u64)
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine scan(
+        functions: @[AbstractFunctionRow],
+        machine_id: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true -> {
+                transition functions[i].machine_id == machine_id {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> scan(functions, machine_id, i + 1u64)
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// O(1) dense 1-based BlockId probe with binary-search fallback on strictly increasing blocks.
+// Mirrors `AbstractFunction::block`.
+public machine find_block_dense(
+    blocks: @[AbstractBlockRow],
+    block_id: u64
+) -> OptIndex
+    terminates?
+{
+    transition block_id >= 1u64 {
+        true -> {
+            let guess: u64 = block_id - 1u64;
+            transition guess < blocks.length {
+                true -> {
+                    transition blocks[guess].block_id == block_id {
+                        true -> OptIndex { found: true, index: guess },
+                        _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+                    }
+                },
+                _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine bsearch(
+        blocks: @[AbstractBlockRow],
+        block_id: u64,
+        lo: u64,
+        hi: u64
+    ) -> OptIndex
+        requires lo <= hi && hi <=
+        blocks.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_id: u64 = blocks[mid].block_id;
+                transition mid_id == block_id {
+                    true -> OptIndex { found: true, index: mid },
+                    _ -> {
+                        transition mid_id < block_id {
+                            true -> bsearch(blocks, block_id, mid + 1u64, hi),
+                            _ -> bsearch(blocks, block_id, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `AbstractOperationPlan::operation_count`.
+public machine plan_operation_count(
+    blocks: @[AbstractBlockRow]
+) -> u64
+    terminates?
+{
+    sum_ops(blocks, 0u64, 0u64)
+
+    machine sum_ops(
+        blocks: @[AbstractBlockRow],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <=
+        blocks.length
+        terminates?
+    {
+        transition i < blocks.length {
+            true -> {
+                let c: u64 = blocks[i].op_count;
+                transition c <= 18446744073709551615u64 - acc {
+                    true -> sum_ops(blocks, i + 1u64, acc + c),
+                    _ -> 18446744073709551615u64
+                }
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `AbstractFunction::arrival_parameter`:
+// Resolves a unique place across function entrance structural parameters and non-entry
+// block parameters (requiring exact positional order and failing closed on duplicates or
+// entry-block parameter collisions).
+public machine find_arrival_parameter(
+    func: AbstractFunctionRow,
+    params_pool: @[|calls|::StructuralParamRow],
+    blocks_pool: @[AbstractBlockRow],
+    place: u64
+) -> OptIndex
+    terminates?
+{
+    let fs_start: u64 = func.struct_params_start;
+    let fs_len: u64 = func.struct_params_len;
+    let b_start: u64 = func.blocks_start;
+    let b_len: u64 = func.blocks_len;
+    transition fs_start <= params_pool.length && b_start <= blocks_pool.length {
+        true -> {
+            transition fs_len <= params_pool.length - fs_start && b_len <= blocks_pool.length - b_start {
+                true -> {
+                    let fs_end: u64 = fs_start + fs_len;
+                    let b_end: u64 = b_start + b_len;
+                    scan_func_params(func.entry_block_id, params_pool, @blocks_pool[b_start..b_end], place, fs_start, fs_end, false, 0u64)
+                },
+                _ -> OptIndex { found: false, index: 0u64 }
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine scan_func_params(
+        entry_block_id: u64,
+        params_pool: @[|calls|::StructuralParamRow],
+        blocks: @[AbstractBlockRow],
+        place: u64,
+        i: u64,
+        end: u64,
+        has_found: bool,
+        found_idx: u64
+    ) -> OptIndex
+        requires i <= end && end <= params_pool.length
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                transition params_pool[i].place == place {
+                    true -> {
+                        transition has_found {
+                            true -> OptIndex { found: false, index: 0u64 },
+                            _ -> scan_func_params(entry_block_id, params_pool, blocks, place, i + 1u64, end, true, i)
+                        }
+                    },
+                    _ -> scan_func_params(entry_block_id, params_pool, blocks, place, i + 1u64, end, has_found, found_idx)
+                }
+            },
+            _ -> scan_blocks(entry_block_id, params_pool, blocks, place, 0u64, has_found, found_idx)
+        }
+    }
+
+    machine scan_blocks(
+        entry_block_id: u64,
+        params_pool: @[|calls|::StructuralParamRow],
+        blocks: @[AbstractBlockRow],
+        place: u64,
+        bi: u64,
+        has_found: bool,
+        found_idx: u64
+    ) -> OptIndex
+        requires bi <=
+        blocks.length
+        terminates?
+    {
+        transition bi < blocks.length {
+            true -> {
+                let blk: AbstractBlockRow = blocks[bi];
+                let ps: u64 = blk.struct_params_start;
+                let pl: u64 = blk.struct_params_len;
+                transition ps <= params_pool.length {
+                    true -> {
+                        transition pl <= params_pool.length - ps {
+                            true -> scan_block_params(entry_block_id, blk.block_id, params_pool, blocks, place, bi, ps, pl, 0u64, has_found, found_idx),
+                            _ -> OptIndex { found: false, index: 0u64 }
+                        }
+                    },
+                    _ -> OptIndex { found: false, index: 0u64 }
+                }
+            },
+            _ -> OptIndex { found: has_found, index: found_idx }
+        }
+    }
+
+    machine scan_block_params(
+        entry_block_id: u64,
+        block_id: u64,
+        params_pool: @[|calls|::StructuralParamRow],
+        blocks: @[AbstractBlockRow],
+        place: u64,
+        bi: u64,
+        ps: u64,
+        pl: u64,
+        pos: u64,
+        has_found: bool,
+        found_idx: u64
+    ) -> OptIndex
+        requires bi <
+        blocks.length && ps <= params_pool.length && pl <= params_pool.length - ps && pos <= pl
+        terminates?
+    {
+        transition pos < pl {
+            true -> {
+                let idx: u64 = ps + pos;
+                let row: |calls|::StructuralParamRow = params_pool[idx];
+                transition row.place != place {
+                    true -> scan_block_params(entry_block_id, block_id, params_pool, blocks, place, bi, ps, pl, pos + 1u64, has_found, found_idx),
+                    _ -> {
+                        let pos_u64: u64 = row.position as u64;
+                        transition block_id == entry_block_id || pos_u64 != pos || has_found {
+                            true -> OptIndex { found: false, index: 0u64 },
+                            _ -> scan_block_params(entry_block_id, block_id, params_pool, blocks, place, bi, ps, pl, pos + 1u64, true, idx)
+                        }
+                    }
+                }
+            },
+            _ -> scan_blocks(entry_block_id, params_pool, blocks, place, bi + 1u64, has_found, found_idx)
+        }
+    }
+}
+
+// Mirrors `AbstractSuccessor::structural_binding`.
+public machine find_structural_binding(
+    bindings: @[StructuralBindingRow],
+    parameter_place: u64
+) -> OptIndex
+    terminates?
+{
+    scan(bindings, parameter_place, 0u64)
+
+    machine scan(
+        bindings: @[StructuralBindingRow],
+        parameter_place: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= bindings.length
+        terminates?
+    {
+        transition i < bindings.length {
+            true -> {
+                transition bindings[i].parameter_place == parameter_place {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> scan(bindings, parameter_place, i + 1u64)
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}

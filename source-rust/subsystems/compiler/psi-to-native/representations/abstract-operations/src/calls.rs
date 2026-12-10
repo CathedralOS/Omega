@@ -173,10 +173,15 @@ pub fn call_source(
 ) -> Option<StructuralArgument> {
     let position =
         terminal_psi::structural_parameter_position(structural_parameters, formal.place)?;
-    let mut source = arguments.get(position)?.clone();
-    source.path.extend(formal.path.iter().cloned());
-    source.access = formal.access;
-    Some(source)
+    let argument = arguments.get(position)?;
+    let mut path = Vec::with_capacity(argument.path.len() + formal.path.len());
+    path.extend_from_slice(&argument.path);
+    path.extend_from_slice(&formal.path);
+    Some(StructuralArgument {
+        place: argument.place,
+        path,
+        access: formal.access,
+    })
 }
 
 #[cfg(test)]

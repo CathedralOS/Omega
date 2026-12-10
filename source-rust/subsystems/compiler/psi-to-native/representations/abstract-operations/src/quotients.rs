@@ -15,6 +15,14 @@ pub fn licensed_copy<'a>(
     result: &StructuralOperationResult,
     operations: impl Iterator<Item = &'a AbstractOperation>,
 ) -> bool {
+    if result.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+        || !result.claims.is_empty()
+        || !result.qualifications.is_empty()
+        || !result.projected_qualifications.is_empty()
+        || !result.qualification_establishments.is_empty()
+    {
+        return false;
+    }
     let mut rows = catalog
         .quotients()
         .adaptations
@@ -28,11 +36,6 @@ pub fn licensed_copy<'a>(
         || row.source_type != source_type
         || row.result != result.place
         || row.result_type != result.structural_type
-        || result.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
-        || !result.claims.is_empty()
-        || !result.qualifications.is_empty()
-        || !result.projected_qualifications.is_empty()
-        || !result.qualification_establishments.is_empty()
     {
         return false;
     }
