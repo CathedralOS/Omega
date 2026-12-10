@@ -39,6 +39,23 @@ column 29. Its outer `match` enclosed a second boolean `transition` in a braced
 arm. The parser interpreted that transition's second guard as an outer match
 arm. The ordinary Alpha planner independently retained the same source bytes.
 
+A seed-built parser isolated the same refusal at unit byte 62,921 without
+the rest of the deployment. The reduced nested machine stopped at byte 115.
+Keeping braced statements separate from the enclosing match operands made
+the reduced parser test pass. The scalar checker and Alpha emitter also
+handle a terminal nested boolean transfer with two adjacent arms, checking
+both targets under the corresponding guard and the enclosing result contract.
+The four-way execution control produced a 940-byte tape with SHA-256
+`a41350176c15e65b71f2ddf83de22f8fc6eaf077a29edd44e51da25bfb8c271b`; the
+reference Alpha machine and Linux seed both exited 42 after checking the
+four selected results.
+
+```sh
+python3 tests/bootstrap/independent/service_reach.py "$work/nested-transfer" \
+  --evaluator "$epsilon_evaluator" --case transition-in-match-arm \
+  --case transition-in-match-arm-fallback --case transition-in-match-arm-wrong-result
+```
+
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.
 To capture this customer from immutable sources and check its complete file

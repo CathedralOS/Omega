@@ -139,6 +139,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
             OmegaStatementKind::Discard -> discard(index, stable, row.item_index)
             OmegaStatementKind::LocalData -> local(index, stable, row.item_index, self.parser.local_data_statements[row.item_index])
             OmegaStatementKind::Assignment -> store(index, stable, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::Transition -> nested(index, stable, row.item_index)
             OmegaStatementKind::MatchTest -> test(index, stable, row.item_index)
             OmegaStatementKind::MatchOtherwise -> statement(index + 1, stable)
             OmegaStatementKind::MatchEnd -> statement(index + 1, stable)
@@ -146,6 +147,56 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
             OmegaStatementKind::ArmResult -> result(index, stable, row.item_index)
             _ -> unsupported()
         }
+    }
+    // A terminal boolean transfer can close a braced match arm. The two
+    // source guards must cover both outcomes before its empty arm-result
+    // marker can be consumed. Check both targets under their own facts.
+    machine nested(index: i32, stable: i32, item: i32) {
+        transition (index + 2 < end) && (self.arm_returns_result(index) == 1) {
+            true -> nested_rows(index, stable, item, self.parser.statements[index + 1])
+            _ -> unsupported()
+        }
+    }
+    machine nested_rows(index: i32, stable: i32, first_row: i32, second: OmegaStatementSyntax) {
+        transition second.kind {
+            OmegaStatementKind::Transition -> nested_end(index, stable, first_row, second.item_index, self.parser.statements[index + 2])
+            _ -> unsupported()
+        }
+    }
+    machine nested_end(index: i32, stable: i32, first_row: i32, second_row: i32, after: OmegaStatementSyntax) {
+        transition after.kind {
+            OmegaStatementKind::ArmResult -> nested_scope(index, stable, first_row, second_row, after.item_index)
+            _ -> unsupported()
+        }
+    }
+    machine nested_scope(index: i32, stable: i32, first_row: i32, second_row: i32, result: i32) {
+        let left: OmegaTransitionStatementSyntax = self.parser.transition_statements[first_row];
+        let right: OmegaTransitionStatementSyntax = self.parser.transition_statements[second_row];
+        transition (result < 0) && (left.has_subject == 1) && (right.has_subject == 1) &&
+            (left.subject == right.subject) && (self.exhaustive_boolean_guards(left.guard, right.guard) == 1) {
+            true -> nested_subject(index, stable, first_row, second_row, left.subject)
+            _ -> unsupported()
+        }
+    }
+    machine nested_subject(index: i32, stable: i32, left: i32, right: i32, subject: i32) {
+        transition self.check_value(source, owner, state, index - base, subject, 1) {
+            1 -> nested_targets(index, self.retain_statement_fact(state, stable, subject), left, right)
+            _ -> return 0
+        }
+    }
+    machine nested_targets(index: i32, stable: i32, left: i32, right: i32) {
+        let effects: i32 = self.call_effects.count;
+        let first_ok: i32 = self.check_guarded_transition(source, owner, state, index - base, left, -1, -1);
+        self.call_effects.rewind(effects);
+        transition first_ok == 1 {
+            true -> nested_last(index, stable, right, effects, 1 - self.parser.transition_statements[left].guard.boolean)
+            _ -> return 0
+        }
+    }
+    machine nested_last(index: i32, stable: i32, right: i32, effects: i32, fallback: i32) {
+        let ok: i32 = self.check_guarded_transition(source, owner, state, index - base, right, fallback, -1);
+        self.call_effects.rewind(effects);
+        transition ok { 1 -> statement(index + 3, stable) _ -> return 0 }
     }
     machine discard(index: i32, stable: i32, expression: i32) {
         transition self.parser.expressions[expression].kind {
@@ -235,5 +286,19 @@ machine OmegaScalarCompiler::retain_statement_fact(@mutable self, state: i32, st
     machine expires() {
         self.expire_volatile_facts(state);
         return 1;
+    }
+}
+
+
+// Direct boolean transfers use the first pattern's truth for dispatch and
+// require the remaining outcome to select the other target.
+machine OmegaScalarCompiler::exhaustive_boolean_guards(@mutable self, left: OmegaPatternSyntax, right: OmegaPatternSyntax) -> i32 {
+    transition left.kind { OmegaTransitionGuardKind::Boolean -> remaining() _ -> return 0 }
+    machine remaining() {
+        transition right.kind {
+            OmegaTransitionGuardKind::Boolean -> return left.boolean != right.boolean
+            OmegaTransitionGuardKind::Always -> return 1
+            _ -> return 0
+        }
     }
 }

@@ -3798,6 +3798,9 @@ machine Main::check_nested_transition_arm_blocks(@mutable self) {
     assert self.parser.transition_statement_count == 4;
     assert self.parser.match_depth == 0;
     assert self.parser.active_arm_scope == -1;
+    self.parser.parse_view("machine f(a:bool,b:bool,c:bool)->u8 {match a {true -> {match b {true -> {transition c {true -> 1, false -> 2}}, false -> 3}}, false -> 4}}");
+    self.check_complete();
+    assert self.parser.match_depth == 0;
     self.parser.parse_view("machine f(a:bool,b:bool)->u8 {match a {true -> {transition b {true -> 1, false -> }}, false -> 2}}");
     self.check_refused();
 

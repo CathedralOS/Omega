@@ -7726,7 +7726,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(65) }
     }
     machine finish_match_body(expression: i32) {
-        self.match_frames[self.match_depth - 1].reading_arm_body = 0;
         self.statements[self.statement_count].kind = OmegaStatementKind::ArmResult;
         self.statements[self.statement_count].item_index = expression;
         self.statement_count = self.statement_count + 1;
@@ -7736,6 +7735,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(180) }
     }
     machine after_statement_arm() {
+        self.match_frames[self.match_depth - 1].reading_arm_body = 0;
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> after_statement_arm_punctuation()
             _ -> incomplete_root()

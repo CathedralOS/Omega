@@ -1,19 +1,18 @@
 # Epsilon-written bootstrap compiler
 
-This directory contains the bootstrap compiler that must eventually construct
-the Omega compiler in [`../../../source/`](../../../source). It currently compiles a
-checked scalar and record subset into executable Alpha tapes. It does **not** yet compile
-the Omega compiler source closure or close the Omega self-rebuild edge.
+This Epsilon compiler emits executable Alpha tapes for a checked scalar and
+record subset of Omega. It has built the frozen construction application on
+macOS. On Linux a Rust-built construction application started a three-generation
+fixed point for the pinned 357-unit deployment. The seed-origin Epsilon
+constructor has reached the selected Product sources on that deployment.
+[Construction runs and hashes](../../../tests/bootstrap/independent/WHOLE_REQUEST.md)
 
-The source can run through the sibling [`../../epsilon/interpreter/`](../../epsilon/interpreter)
-evaluator or the source-built compiled peer in
-[`../../gamma/compiler/`](../../gamma/compiler). These are peer construction paths.
-The intended remaining edge is:
-
-```text
-Epsilon execution + bootstrap compiler + Omega compiler source → first Omega compiler
-first Omega compiler + same Omega compiler source              → rebuilt Omega compiler
-```
+The Epsilon interpreter and the compiled route are peer ways to execute the
+same compiler source. The ordinary hosted CLI requires its own authored
+Build, platform providers and selected optimization profile. Its seed-origin
+first generation and reproducible optimized rebuild remain open.
+[Interpreter](../../epsilon/interpreter/) · [Compiled route](../../gamma/compiler/) ·
+[Hosted Build replay](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#replay-the-selected-hosted-build)
 
 The bootstrap compiler supports the [documented self-host subset](../SUBSET.md)
 sufficient for its successor, and every supported facility preserves Omega
