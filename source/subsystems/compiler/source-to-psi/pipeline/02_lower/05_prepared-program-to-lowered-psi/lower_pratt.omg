@@ -18,6 +18,35 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_path_calls.omg as lpth;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt_act.omg as lact;
 
+// Flattening an index preserves the outer bound only after proving the column bound.
+public machine prove_array_column(
+    index: u64,
+    columns: u64,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    let limit: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, columns, pos, ir);
+    let valid: u64 = match limit > 0 {
+        true -> |lcor|::emit_val_inst_local(|fir|::OP_CMP_LT, |fir|::TY_BOOL, index, limit, 0, pos, ir),
+        _ -> 0
+    };
+    valid > 0 && |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_ASSERT_REQ,
+            type_id: |fir|::TY_BOOL,
+            dst: 0,
+            arg0: valid,
+            arg1: 0,
+            imm: |fir|::ASSERT_REQ_FATAL,
+            src_tok: pos
+        },
+        pos
+    ) > 0
+}
+
 // Direct machine call `callee(arg0, arg1, ...)` using expression arguments (acyclic).
 public machine lower_call(
     src: @[u8],
@@ -5280,21 +5309,83 @@ public machine lower_simple_atom(
                         },
                     _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
                 },
-            44 ->
+            44 -> {
+                let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+                let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
                 match {
+                    i < 4093 && pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].type_id == |fir|::TY_ARRAY && ir.place_inner_arr_len[pid] > 0 && has_second_subscript(ts, i + 2, 0) ->
+                        lower_nested_array_read(src, prog, ts, i + 2, pid, pos, base, ir),
                     i < 4088 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN ->
                         lower_call_index_read(src, prog, mono, prov, ts, i, base, true, ir),
                     i < 4088 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LPAREN ->
                         lower_call_index_read(src, prog, mono, prov, ts, i, base, false, ir),
                     i < 4093 -> |lcal|::lower_index_read_mono(src, prog, mono, ts, i, base, |fir|::TY_NONE, ir),
                     _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
-                },
+                }
+            },
             24 ->
                 match i < 4090 { // in
                     true -> named_membership_operand(src, prog, mono, prov, ts, i, base, expected_ty, ir),
                     _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
                 },
             _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+        }
+    }
+    machine has_second_subscript(
+        ts: @|lex|::TokenStream,
+        i: u64,
+        depth: u64
+    ) -> bool
+        requires depth <= 4095
+        terminates?
+    {
+        let token: u16 = |lcor|::tok_kind(ts, i);
+        transition {
+            i >= 4094 || token == |lex|::TOK_EOF -> false,
+            token == |lex|::TOK_RBRACKET && depth == 0 -> (|lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET),
+            token == |lex|::TOK_LBRACKET && depth < 4095 -> has_second_subscript(ts, i + 1, depth + 1),
+            token == |lex|::TOK_RBRACKET && depth > 0 -> has_second_subscript(ts, i + 1, depth - 1),
+            _ -> has_second_subscript(ts, i + 1, depth)
+        }
+    }
+    machine lower_nested_array_read(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        idx_i: u64,
+        pid: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires pid < |fir|::MAX_PLACES
+        terminates?
+    {
+        let row: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, idx_i, base, ir);
+        transition row.val_id > 0 && row.next_tok < 4092 && |lcor|::tok_kind(ts, row.next_tok) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, row.next_tok + 1) == |lex|::TOK_LBRACKET {
+            true -> {
+                let col: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, row.next_tok + 2, base, ir);
+                let r: |lcor|::ExprResult = |llfp|::widen_index_to_u64(row, pos, ir);
+                let c: |lcor|::ExprResult = |llfp|::widen_index_to_u64(col, pos, ir);
+                let cols: u64 = ir.place_inner_arr_len[pid];
+                let rows: u64 = ir.places[pid].field_count;
+                let ety: u16 = ir.place_inner_elem_ty[pid];
+                let stride: u64 = |lcor|::arr_elem_sz_simple(prog, ety);
+                let count: u64 = match rows <= 16777215 && cols <= 16777215 {
+                    true -> rows * cols,
+                    _ -> 0
+                };
+                let flat: u64 = match r.val_id > 0 && c.val_id > 0 && col.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, col.next_tok) == |lex|::TOK_RBRACKET
+                        && stride > 0 && stride <= 65535 && count > 0 && count <= 16777215 && prove_array_column(c.val_id, cols, pos, ir) {
+                    true -> |lcor|::emit_flat_2d_idx(r.val_id, c.val_id, cols, 1, pos, ir),
+                    _ -> 0
+                };
+                transition flat > 0 && col.next_tok < |lex|::TOK_LAST && stride <= 65535 && count <= 16777215 {
+                    true -> |llfp|::emit_array_field_read(col.next_tok + 1, pos, pid, flat, 0, stride, count, ety, |fir|::TY_NONE, ir),
+                    _ -> |lcor|::err_expr_d(ir, 162, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 162, pos)
         }
     }
     machine lower_call_index_read(
