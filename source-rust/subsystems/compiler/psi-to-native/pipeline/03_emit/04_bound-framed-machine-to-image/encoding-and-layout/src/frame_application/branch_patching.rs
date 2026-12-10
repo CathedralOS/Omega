@@ -28,7 +28,7 @@ pub(crate) fn patch_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
-    controls: &EncodedControlIndex,
+    controls: &crate::pgo_layout::ResolvedControls,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let mut block_offsets = Vec::with_capacity(function.blocks.len());
     widen_out_of_range_branches(function, epilogues, controls, &mut block_offsets)?;
@@ -175,7 +175,7 @@ fn checked_delta(
 fn widen_out_of_range_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
-    controls: &EncodedControlIndex,
+    controls: &crate::pgo_layout::ResolvedControls,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     loop {
@@ -195,7 +195,7 @@ struct BranchWidening<'forms> {
 
 fn out_of_reach_short_rows<'forms>(
     function: &FunctionFragment,
-    controls: &'forms EncodedControlIndex,
+    controls: &'forms crate::pgo_layout::ResolvedControls,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<Vec<BranchWidening<'forms>>, FunctionFragmentFrameApplicationError> {
     fill_block_offsets(function, block_offsets);
@@ -229,7 +229,7 @@ fn out_of_reach_short_rows<'forms>(
 }
 
 pub(super) fn required_widening(
-    controls: &EncodedControlIndex,
+    controls: &crate::pgo_layout::ResolvedControls,
     instruction: SelectedInstructionId,
     alternative: MachineAlternativeKey,
     width: usize,

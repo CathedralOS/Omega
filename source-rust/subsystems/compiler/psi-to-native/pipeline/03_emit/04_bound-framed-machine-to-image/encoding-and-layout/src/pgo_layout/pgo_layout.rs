@@ -1,0 +1,586 @@
+//! Profile-Guided Optimization (PGO) — Hot/Cold Basic-Block Layout & Branch Weighting.
+//!
+//! Runs on framed `FunctionFragment`s right before `post_alloc_opt` and
+//! `frame_application::patch_branches`, and is replayed deterministically by
+//! `frame_application::validate` and `prepare_branch_origins` under
+//! `--every-validator` (`FixedFrameCorrespondence`).
+//!
+//! Key guarantees:
+//! - `entry_block` (index 0) is strictly pinned at position 0.
+//! - Every conditional branch preserves its fallthrough adjacency invariant:
+//!   either its original fallthrough stays immediately after it, or its
+//!   condition sense is inverted and its original taken target is placed
+//!   immediately after it as a 0-cycle fallthrough.
+//! - Cold blocks (traps, crashes, aborts, cold conditional calls, or blocks
+//!   with zero empirical execution count) sink cleanly to the tail of the
+//!   function, keeping hot loop bodies and fallthrough traces contiguous.
+
+pub(crate) mod branch_flip;
+pub(crate) mod profile;
+
+pub(crate) use branch_flip::ResolvedControls;
+pub(crate) use profile::{FunctionBranchWeights, PgoProfile};
+
+use crate::frame_application::FunctionFragmentFrameApplicationError;
+use branch_flip::{family_for_predicate, invert_control_alternatives, invert_predicate};
+use machine_code::{
+    EncodedControlAlternatives, EncodedControlIndex, FunctionAppliedFrameEpilogue,
+    FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentInstructionSpan,
+};
+use profile::WEIGHT_HOT;
+use selected_instructions::{SelectedBlockId, SelectedInstructionId};
+use std::collections::BTreeMap;
+use target::Architecture;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BlockLayoutPlan {
+    /// Permutation of original block indices (`0..blocks.len()`), always with `order[0] == 0`.
+    pub(crate) order: Vec<usize>,
+    /// Indexed by original block index: `true` if that block's conditional branch was inverted.
+    pub(crate) flipped_conditionals: Vec<bool>,
+}
+
+/// Compute a deterministic hot/cold basic-block layout plan using Pettis-Hansen
+/// trace chaining with safe conditional-branch sense inversion.
+pub(crate) fn compute_block_order(
+    fragment: &FunctionFragment,
+    weights: &FunctionBranchWeights,
+    can_flip: impl Fn(usize) -> bool,
+) -> BlockLayoutPlan {
+    let count = fragment.blocks.len();
+    let identity = || BlockLayoutPlan {
+        order: (0..count).collect(),
+        flipped_conditionals: vec![false; count],
+    };
+    if count <= 1 {
+        return identity();
+    }
+
+    let mut block_index: Vec<(SelectedBlockId, usize)> = fragment
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(idx, block)| (block.block, idx))
+        .collect();
+    block_index.sort_unstable_by_key(|(id, _)| *id);
+    let index_of = |id: SelectedBlockId| -> Option<usize> {
+        block_index
+            .binary_search_by_key(&id, |(bid, _)| *bid)
+            .ok()
+            .map(|pos| block_index[pos].1)
+    };
+
+    // Extract CFG terminator structure and seed mandatory conditional fallthrough chains.
+    let mut following: Vec<Option<usize>> = vec![None; count];
+    let mut preceding: Vec<Option<usize>> = vec![None; count];
+    let mut conditionals: Vec<(usize, usize, usize)> = Vec::new(); // (src, taken, fall)
+    let mut jumps: Vec<(usize, usize)> = Vec::new(); // (src, dst)
+    let mut incoming: Vec<Vec<(usize, u64)>> = vec![Vec::new(); count];
+
+    for (src, block) in fragment.blocks.iter().enumerate() {
+        let Some(branch) = block
+            .instructions
+            .last()
+            .and_then(|row| row.branch.as_deref())
+        else {
+            continue;
+        };
+        match branch {
+            FunctionFragmentBranchEvidence::Jump(jump) => {
+                let Some(dst) = index_of(jump.target_block) else {
+                    return identity();
+                };
+                jumps.push((src, dst));
+                incoming[dst].push((src, weights.edge_weight(src, dst)));
+            }
+            FunctionFragmentBranchEvidence::Conditional(cond) => {
+                let Some(taken) = index_of(cond.when_taken_block) else {
+                    return identity();
+                };
+                let Some(fall) = index_of(cond.when_fallthrough_block) else {
+                    return identity();
+                };
+                if fall == 0 || fall == src || preceding[fall].is_some() {
+                    return identity();
+                }
+                following[src] = Some(fall);
+                preceding[fall] = Some(src);
+                conditionals.push((src, taken, fall));
+                incoming[taken].push((src, weights.edge_weight(src, taken)));
+                incoming[fall].push((src, weights.edge_weight(src, fall)));
+            }
+        }
+    }
+
+    // Verify initial fallthrough chains are acyclic.
+    let mut visited = vec![false; count];
+    for (root, pred) in preceding.iter().enumerate() {
+        if pred.is_none() {
+            let mut cur = Some(root);
+            while let Some(idx) = cur {
+                if std::mem::replace(&mut visited[idx], true) {
+                    return identity();
+                }
+                cur = following[idx];
+            }
+        }
+    }
+    if visited.iter().any(|&v| !v) {
+        return identity();
+    }
+
+    // Phase 1: Greedily flip conditional branches when the taken arm is hotter than
+    // the fallthrough arm (or when the fallthrough arm is cold and the taken arm is not).
+    let mut flip_candidates: Vec<(usize, usize, usize, bool, u64, u64)> = conditionals
+        .iter()
+        .filter_map(|&(src, taken, fall)| {
+            if !can_flip(src) {
+                return None;
+            }
+            let w_taken = weights.edge_weight(src, taken);
+            let w_fall = weights.edge_weight(src, fall);
+            let cold_fall_hot_taken = weights.is_cold[fall] && !weights.is_cold[taken];
+            if w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall) {
+                Some((
+                    src,
+                    taken,
+                    fall,
+                    cold_fall_hot_taken,
+                    w_taken.saturating_sub(w_fall),
+                    w_taken,
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+    flip_candidates.sort_unstable_by(|a, b| {
+        b.3.cmp(&a.3)
+            .then_with(|| b.4.cmp(&a.4))
+            .then_with(|| b.5.cmp(&a.5))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+
+    let mut flipped_conditionals = vec![false; count];
+    for (src, taken, fall, _, _, _) in flip_candidates {
+        // Check legality: `taken` must not be entry (0), self, already preceded by
+        // another chain edge, or the head of `src`'s own chain (which would form a cycle).
+        if taken == 0
+            || taken == src
+            || preceding[taken].is_some()
+            || chain_head(&preceding, src) == taken
+        {
+            continue;
+        }
+        // Commit the swap: detach `src -> fall`, attach `src -> taken`.
+        following[src] = Some(taken);
+        preceding[fall] = None;
+        preceding[taken] = Some(src);
+        flipped_conditionals[src] = true;
+    }
+
+    // Phase 2: Greedily merge unconditional jump chains in descending edge-weight order,
+    // without pulling cold blocks onto the end of hot/warm chains.
+    let mut jump_candidates: Vec<(usize, usize, u64)> = jumps
+        .iter()
+        .map(|&(src, dst)| (src, dst, weights.edge_weight(src, dst)))
+        .collect();
+    jump_candidates.sort_unstable_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| (!weights.is_cold[b.1]).cmp(&(!weights.is_cold[a.1])))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+
+    for (src, dst, _weight) in jump_candidates {
+        if following[src].is_some()
+            || dst == 0
+            || dst == src
+            || preceding[dst].is_some()
+            || chain_head(&preceding, src) == dst
+        {
+            continue;
+        }
+        // Keep cold blocks detached from hot/warm chains so cold code sinks to the tail.
+        if !weights.is_cold[src] && weights.is_cold[dst] {
+            continue;
+        }
+        following[src] = Some(dst);
+        preceding[dst] = Some(src);
+    }
+
+    // Phase 3: Order chains — entry chain strictly first, then hot/warm traces greedily
+    // by edge affinity from already-placed blocks, then cold chains strictly at the tail.
+    let mut warm_heads: Vec<usize> = Vec::new();
+    let mut cold_heads: Vec<usize> = Vec::new();
+    for root in 1..count {
+        if preceding[root].is_none() {
+            if weights.is_cold[root] {
+                cold_heads.push(root);
+            } else {
+                warm_heads.push(root);
+            }
+        }
+    }
+
+    let mut order = Vec::with_capacity(count);
+    let mut placed = vec![false; count];
+    let emit_chain = |root: usize, order: &mut Vec<usize>, placed: &mut [bool]| {
+        let mut cur = Some(root);
+        while let Some(idx) = cur {
+            order.push(idx);
+            placed[idx] = true;
+            cur = following[idx];
+        }
+    };
+
+    // Entry chain is always first (entry_block strictly at index 0).
+    emit_chain(0, &mut order, &mut placed);
+
+    // Greedily pick the next hot/warm chain with highest incoming affinity from placed blocks.
+    while !warm_heads.is_empty() {
+        let last_placed = *order.last().unwrap_or(&0);
+        let mut best_pos = 0usize;
+        let mut best_key = (0u64, 0u64, usize::MAX);
+        for (pos, &head) in warm_heads.iter().enumerate() {
+            let mut placed_affinity = 0u64;
+            let mut from_last = 0u64;
+            for &(pred, w) in &incoming[head] {
+                if placed[pred] {
+                    placed_affinity = placed_affinity.saturating_add(w);
+                    if pred == last_placed {
+                        from_last = from_last.saturating_add(w);
+                    }
+                }
+            }
+            let loop_bonus = if weights.in_loop[head] { WEIGHT_HOT } else { 0 };
+            let score = placed_affinity
+                .saturating_add(from_last)
+                .saturating_add(loop_bonus);
+            let key = (score, from_last, usize::MAX - head);
+            if pos == 0 || key > best_key {
+                best_key = key;
+                best_pos = pos;
+            }
+        }
+        let chosen = warm_heads.remove(best_pos);
+        emit_chain(chosen, &mut order, &mut placed);
+    }
+
+    // Sink all cold chains strictly to the tail of the function in deterministic order.
+    for head in cold_heads {
+        emit_chain(head, &mut order, &mut placed);
+    }
+
+    if order.len() != count || order.first() != Some(&0) {
+        return identity();
+    }
+
+    BlockLayoutPlan {
+        order,
+        flipped_conditionals,
+    }
+}
+
+fn chain_head(preceding: &[Option<usize>], mut node: usize) -> usize {
+    while let Some(prev) = preceding[node] {
+        node = prev;
+    }
+    node
+}
+
+/// Reorder basic blocks of `fragment` in place using PGO hot/cold layout,
+/// flipping conditional branches and eliding/un-eliding jumps as needed, and
+/// returning `ResolvedControls` with any inverted conditional branch templates.
+pub(crate) fn reorder_function_fragment(
+    fragment: &mut FunctionFragment,
+    epilogues: &mut Vec<FunctionAppliedFrameEpilogue>,
+    architecture: Architecture,
+    controls: &EncodedControlIndex,
+    profile: &PgoProfile,
+) -> Result<ResolvedControls, FunctionFragmentFrameApplicationError> {
+    if fragment.blocks.len() <= 1
+        || !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64)
+    {
+        return Ok(ResolvedControls::unchanged(controls.clone()));
+    }
+
+    let weights = FunctionBranchWeights::analyze(fragment, profile);
+    let can_flip = |block_idx: usize| -> bool {
+        let Some(row) = fragment.blocks[block_idx].instructions.last() else {
+            return false;
+        };
+        let Some(FunctionFragmentBranchEvidence::Conditional(cond)) = row.branch.as_deref() else {
+            return false;
+        };
+        let Some(orig_forms) = controls.get(row.instruction) else {
+            return false;
+        };
+        let flipped_pred = invert_predicate(cond.predicate);
+        let Some(inverted) = invert_control_alternatives(architecture, orig_forms, flipped_pred)
+        else {
+            return false;
+        };
+        let mut flipped_alt = row.alternative;
+        flipped_alt.family = family_for_predicate(flipped_pred);
+        inverted.matching(flipped_alt, row.bytes.len()).is_some()
+    };
+
+    let plan = compute_block_order(fragment, &weights, can_flip);
+    let order_changed = plan
+        .order
+        .iter()
+        .enumerate()
+        .any(|(new_idx, &old_idx)| new_idx != old_idx);
+    let any_flipped = plan.flipped_conditionals.iter().any(|&f| f);
+
+    // Check if any jump elision state would change even if order is unchanged.
+    let mut jump_elision_changed = false;
+    if !order_changed && !any_flipped {
+        for (i, block) in fragment.blocks.iter().enumerate() {
+            let Some(row) = block.instructions.last() else {
+                continue;
+            };
+            let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
+                continue;
+            };
+            let next_block = fragment.blocks.get(i + 1).map(|b| b.block);
+            let should_elide = next_block == Some(jump.target_block);
+            if should_elide != row.bytes.is_empty() {
+                jump_elision_changed = true;
+                break;
+            }
+        }
+        if !jump_elision_changed {
+            return Ok(ResolvedControls::unchanged(controls.clone()));
+        }
+    }
+
+    // 1. Apply conditional branch flips and collect inverted control-alternative overrides.
+    let mut control_overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)> =
+        Vec::new();
+    for (orig_idx, &flipped) in plan.flipped_conditionals.iter().enumerate() {
+        if !flipped {
+            continue;
+        }
+        let row = fragment.blocks[orig_idx]
+            .instructions
+            .last_mut()
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        let Some(FunctionFragmentBranchEvidence::Conditional(cond)) = row.branch.as_deref_mut()
+        else {
+            return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+        };
+        let orig_forms = controls
+            .get(row.instruction)
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        let flipped_pred = invert_predicate(cond.predicate);
+        let inverted_forms = invert_control_alternatives(architecture, orig_forms, flipped_pred)
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+
+        cond.predicate = flipped_pred;
+        std::mem::swap(&mut cond.when_taken_edge, &mut cond.when_fallthrough_edge);
+        std::mem::swap(&mut cond.when_taken_block, &mut cond.when_fallthrough_block);
+        std::mem::swap(
+            &mut cond.when_taken_offset,
+            &mut cond.when_fallthrough_offset,
+        );
+        row.alternative.family = family_for_predicate(flipped_pred);
+        let template = inverted_forms
+            .matching(row.alternative, row.bytes.len())
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        row.bytes = template.bytes.clone();
+        control_overrides.push((row.instruction, inverted_forms));
+    }
+
+    let resolved_controls = ResolvedControls::with_overrides(controls.clone(), control_overrides);
+
+    // 2. Permute blocks according to `plan.order` (entry block stays at index 0).
+    let mut old_blocks: Vec<Option<_>> = fragment.blocks.drain(..).map(Some).collect();
+    let mut new_blocks = Vec::with_capacity(old_blocks.len());
+    for &old_idx in &plan.order {
+        let block = old_blocks[old_idx]
+            .take()
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        new_blocks.push(block);
+    }
+    fragment.blocks = new_blocks;
+
+    // 3. Update unconditional jump elision/un-elision for the new block adjacency.
+    let block_ids: Vec<SelectedBlockId> = fragment.blocks.iter().map(|b| b.block).collect();
+    for (i, block) in fragment.blocks.iter_mut().enumerate() {
+        let Some(row) = block.instructions.last_mut() else {
+            continue;
+        };
+        let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
+            continue;
+        };
+        let next_block = block_ids.get(i + 1).copied();
+        let form = resolved_controls
+            .get(row.instruction)
+            .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+        if next_block == Some(jump.target_block) {
+            row.alternative = form.baseline.alternative;
+            row.bytes.clear();
+        } else if row.bytes.is_empty() {
+            row.alternative = form.baseline.alternative;
+            row.bytes = form.baseline.bytes.clone();
+        }
+    }
+
+    // 4. Rebuild `fragment.bytes`, block/instruction offsets, shifted fixups, and reordered epilogues.
+    rebuild_reordered_fragment(fragment, epilogues)?;
+
+    Ok(resolved_controls)
+}
+
+/// Deterministic replay of `reorder_function_fragment` on an unframed source
+/// `FunctionFragment` for `FixedFrameCorrespondence` validation.
+pub(crate) fn replay_reordered_source(
+    source: &FunctionFragment,
+    architecture: Architecture,
+    controls: &EncodedControlIndex,
+    profile: &PgoProfile,
+) -> Result<(FunctionFragment, ResolvedControls), FunctionFragmentFrameApplicationError> {
+    let mut reordered = source.clone();
+    let mut epilogues = Vec::new();
+    let resolved_controls = reorder_function_fragment(
+        &mut reordered,
+        &mut epilogues,
+        architecture,
+        controls,
+        profile,
+    )?;
+    Ok((reordered, resolved_controls))
+}
+
+fn rebuild_reordered_fragment(
+    fragment: &mut FunctionFragment,
+    epilogues: &mut Vec<FunctionAppliedFrameEpilogue>,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let old_bytes = std::mem::take(&mut fragment.bytes);
+    // Entry block is always at index 0, so its original offset is the prologue length.
+    let prologue_len = fragment
+        .blocks
+        .first()
+        .map_or(old_bytes.len() as u64, |b| b.offset);
+    let prologue_end = usize::try_from(prologue_len)
+        .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+    let prologue = old_bytes
+        .get(..prologue_end)
+        .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+
+    // Index old epilogues by `(block, return_instruction)` so they follow their reordered blocks.
+    let mut old_epilogues: BTreeMap<(SelectedBlockId, SelectedInstructionId), FunctionAppliedFrameEpilogue> =
+        BTreeMap::new();
+    for ep in epilogues.drain(..) {
+        if old_epilogues
+            .insert((ep.block, ep.return_instruction), ep)
+            .is_some()
+        {
+            return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+        }
+    }
+
+    let mut new_bytes = Vec::with_capacity(old_bytes.len());
+    new_bytes.extend_from_slice(prologue);
+    let mut new_epilogues = Vec::with_capacity(old_epilogues.len());
+
+    for block in &mut fragment.blocks {
+        let block_start = new_bytes.len() as u64;
+        for row in &mut block.instructions {
+            if let Some(mut epilogue) = old_epilogues.remove(&(block.block, row.instruction)) {
+                let ep_start = usize::try_from(epilogue.function_offset)
+                    .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                let ep_len = usize::try_from(epilogue.byte_count)
+                    .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                let ep_end = ep_start
+                    .checked_add(ep_len)
+                    .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                let ep_bytes = old_bytes
+                    .get(ep_start..ep_end)
+                    .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+                epilogue.function_offset = new_bytes.len() as u64;
+                new_bytes.extend_from_slice(ep_bytes);
+                new_epilogues.push(epilogue);
+            }
+            let old_offset = row.offset;
+            let new_offset = new_bytes.len() as u64;
+            let delta = i128::from(new_offset) - i128::from(old_offset);
+            if delta != 0 {
+                shift_row_fixups_signed(row, delta)?;
+            }
+            row.offset = new_offset;
+            new_bytes.extend_from_slice(&row.bytes);
+        }
+        block.offset = block_start;
+        block.byte_count = new_bytes.len() as u64 - block_start;
+    }
+
+    if !old_epilogues.is_empty() {
+        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+    }
+
+    *epilogues = new_epilogues;
+    fragment.byte_count = new_bytes.len() as u64;
+    fragment.bytes = new_bytes;
+    Ok(())
+}
+
+fn shift_signed(
+    offset: &mut u64,
+    delta: i128,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let shifted = i128::from(*offset) + delta;
+    *offset = u64::try_from(shifted)
+        .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+    Ok(())
+}
+
+fn shift_row_fixups_signed(
+    row: &mut FunctionFragmentInstructionSpan,
+    delta: i128,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    if let Some(fixup) = &mut row.internal_machine_fixup {
+        shift_signed(&mut fixup.opcode_function_offset, delta)?;
+        shift_signed(&mut fixup.patch_function_offset, delta)?;
+        shift_signed(&mut fixup.reference_function_offset, delta)?;
+    }
+    if let Some(fixup) = &mut row.normalized_foreign_call_fixup {
+        shift_signed(&mut fixup.opcode_function_offset, delta)?;
+        shift_signed(&mut fixup.patch_function_offset, delta)?;
+        shift_signed(&mut fixup.reference_function_offset, delta)?;
+        for callback in &mut fixup.callbacks {
+            shift_signed(&mut callback.code_function_offset, delta)?;
+            match &mut callback.encoding {
+                machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                    patch_function_offset,
+                } => shift_signed(patch_function_offset, delta)?,
+                machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                    page_patch_function_offset,
+                    page_offset_patch_function_offset,
+                } => {
+                    shift_signed(page_patch_function_offset, delta)?;
+                    shift_signed(page_offset_patch_function_offset, delta)?;
+                }
+            }
+        }
+    }
+    if let Some(fixup) = &mut row.image_address_fixup {
+        match &mut fixup.fields {
+            machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
+                shift_signed(patch_offset, delta)?;
+            }
+            machine_code::ImageAddressFields::Aarch64PageAddress {
+                page_patch_offset,
+                page_offset_patch_offset,
+            } => {
+                shift_signed(page_patch_offset, delta)?;
+                shift_signed(page_offset_patch_offset, delta)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

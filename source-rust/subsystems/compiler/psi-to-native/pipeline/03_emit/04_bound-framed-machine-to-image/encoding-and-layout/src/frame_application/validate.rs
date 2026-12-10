@@ -17,6 +17,7 @@ pub(crate) fn validate_frame_protocol_application(
     {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
+    let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
     for (((source_function, candidate_function), application), controls) in source
         .functions
         .iter()
@@ -39,6 +40,7 @@ pub(crate) fn validate_frame_protocol_application(
             epilogue,
             source.target.architecture,
             controls,
+            &pgo_profile,
         )?;
     }
     if protocol.functions.len() != source.functions.len() {
@@ -87,9 +89,13 @@ fn validate_function(
     epilogue: &[u8],
     architecture: Architecture,
     controls: &EncodedControlIndex,
+    pgo_profile: &crate::pgo_layout::PgoProfile,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let source = crate::post_alloc_opt::replay_optimized_source(source, architecture)?;
+    let (reordered, resolved_controls) =
+        crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?;
+    let source = crate::post_alloc_opt::replay_optimized_source(&reordered, architecture)?;
     let source = &source;
+    let controls = &resolved_controls;
     validate_widths(source, candidate, prologue.len(), epilogue.len(), controls)?;
     if prologue.is_empty() != epilogue.is_empty()
         || source.machine != candidate.machine
@@ -285,7 +291,7 @@ fn validate_widths(
     candidate: &FunctionFragment,
     prologue: usize,
     epilogue: usize,
-    controls: &EncodedControlIndex,
+    controls: &crate::pgo_layout::ResolvedControls,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let mut widths = source
         .blocks

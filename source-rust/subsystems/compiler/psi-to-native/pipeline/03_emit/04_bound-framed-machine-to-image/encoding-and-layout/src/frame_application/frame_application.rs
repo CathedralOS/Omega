@@ -123,17 +123,26 @@ pub(super) fn prepare_branch_origins(
     if fragments.functions.len() != controls.len() {
         return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
     }
-    Ok(fragments
+    let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
+    fragments
         .functions
         .iter()
         .zip(controls)
-        .map(|(function, controls)| branch_origins(function, controls))
-        .collect())
+        .map(|(function, controls)| {
+            let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
+                function,
+                fragments.target.architecture,
+                controls,
+                &pgo_profile,
+            )?;
+            Ok(branch_origins(&reordered, &resolved_controls))
+        })
+        .collect()
 }
 
 pub(super) fn branch_origins(
     function: &FunctionFragment,
-    controls: &EncodedControlIndex,
+    controls: &crate::pgo_layout::ResolvedControls,
 ) -> FunctionFrameBranchOrigins {
     FunctionFrameBranchOrigins {
         machine: function.machine,
