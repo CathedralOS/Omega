@@ -23,7 +23,6 @@ use package_compilation::build_declarations::DependencyPurpose;
 use package_compilation::{BuildSnapshotRequest, PackageCompilationInputs};
 use project_build::ReturnedPlanningStage;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -157,7 +156,7 @@ struct ExecutedBuild {
     )>,
     stage: ReturnedPlanningStage,
     /// Requests use a purpose-local ordinal because alias lookup may inspect several candidates.
-    requests: BTreeMap<(DependencyPurpose, usize), PreparedRequest>,
+    requests: Vec<((DependencyPurpose, usize), PreparedRequest)>,
 }
 
 impl ExecutedBuild {
@@ -197,12 +196,13 @@ impl ExecutedBuild {
                 result.requests(),
             )?;
         for demand in result.demanded_sources() {
-            let request = self
+            let pos = self
                 .requests
-                .get(&(demand.purpose, demand.request_ordinal))
-                .ok_or_else(|| {
+                .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| *key)
+                .map_err(|_| {
                     "workspace member demanded a dependency that was never prepared".to_owned()
                 })?;
+            let request = &self.requests[pos].1;
             let provider = &settled[request.settled];
             if provider.declaration.identity() != demand.package {
                 return Err("workspace catalog demanded another dependency instance"
@@ -1030,14 +1030,14 @@ fn open_products_with(
                         // Independent suppliers still compile via `ComponentSuppliers::publish`
                         // during `--check`, so keep their parsed syntax and release only
                         // Build-stage frontend caches.
-                        for supplier in suppliers.values() {
+                        for (_, supplier) in &suppliers {
                             supplier.release_frontend_caches();
                         }
                     }
                     let planned = planned
                         .with_dependency_timings(dependency_timings)
                         .with_handoff_timings(handoff_timings)
-                        .with_component_suppliers(suppliers);
+                        .with_component_suppliers(suppliers.into_iter().collect());
                     Ok(Rc::new(if accepted.is_some() {
                         planned.with_runtime_consents(Arc::clone(&policies))
                     } else {

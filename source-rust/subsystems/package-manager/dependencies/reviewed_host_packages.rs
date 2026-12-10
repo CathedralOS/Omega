@@ -86,15 +86,19 @@ impl ReviewedHostPackages {
             ProductDeclarationScope::from_direct_dependencies(&packages, dependencies);
         let root_grants =
             root_grants.ok_or_else(|| PackageLockError::OccurrenceCoverage.to_string())?;
-        let mut roles = std::collections::BTreeSet::new();
+        let mut roles = Vec::with_capacity(root_grants.len());
         for binding in root_grants {
             if !declarations.allows_declaration_selection(binding.package(), binding.package()) {
                 return Err(
                     "host semantic role names a package outside its Product dependencies".into(),
                 );
             }
-            if !roles.insert(binding.role()) {
-                return Err("host application supplies a semantic role more than once".into());
+            let role = binding.role();
+            match roles.binary_search(&role) {
+                Ok(_) => {
+                    return Err("host application supplies a semantic role more than once".into());
+                }
+                Err(insert_pos) => roles.insert(insert_pos, role),
             }
         }
         Ok(host_provider_inputs::InstalledPackageProviders::new(

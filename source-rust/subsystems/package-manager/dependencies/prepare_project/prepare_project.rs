@@ -574,7 +574,7 @@ impl LocalProjectPreparation {
     ) -> build_consent::source_acquisition::SourceCaptureRequest {
         use build_consent::source_acquisition::selection::source_snapshot_path_is_canonical;
         use build_consent::source_acquisition::{SourceCaptureObligation, SourceCaptureRequest};
-        use std::collections::{BTreeMap, VecDeque};
+        use std::collections::VecDeque;
         use syntax_trees::item::{Item, UseItem};
 
         let entry_rel = self.entry_relative.to_string_lossy().replace('\\', "/");
@@ -582,22 +582,43 @@ impl LocalProjectPreparation {
             return SourceCaptureRequest::entire_tree();
         }
 
-        let mut selected: BTreeMap<Vec<u8>, SourceCaptureObligation> = BTreeMap::new();
+        let mut selected: Vec<(Vec<u8>, SourceCaptureObligation)> = Vec::new();
         let mut queue: VecDeque<String> = VecDeque::new();
+        let insert_selected = |entries: &mut Vec<(Vec<u8>, SourceCaptureObligation)>,
+                               path: &[u8],
+                               obligation: SourceCaptureObligation|
+         -> bool {
+            match entries.binary_search_by(|(existing, _)| existing.as_slice().cmp(path)) {
+                Ok(_) => false,
+                Err(insert_pos) => {
+                    entries.insert(insert_pos, (path.to_vec(), obligation));
+                    true
+                }
+            }
+        };
 
-        selected.insert(
-            entry_rel.as_bytes().to_vec(),
+        insert_selected(
+            &mut selected,
+            entry_rel.as_bytes(),
             SourceCaptureObligation::Required,
         );
         queue.push_back(entry_rel.clone());
 
         if entry_rel != "build.omg" && self.canonical_root.join("build.omg").is_file() {
-            selected.insert(b"build.omg".to_vec(), SourceCaptureObligation::Optional);
+            insert_selected(
+                &mut selected,
+                b"build.omg",
+                SourceCaptureObligation::Optional,
+            );
             queue.push_back("build.omg".to_owned());
         }
 
         if entry_rel != "main.omg" && self.canonical_root.join("main.omg").is_file() {
-            selected.insert(b"main.omg".to_vec(), SourceCaptureObligation::Optional);
+            insert_selected(
+                &mut selected,
+                b"main.omg",
+                SourceCaptureObligation::Optional,
+            );
             queue.push_back("main.omg".to_owned());
         }
 
@@ -636,10 +657,12 @@ impl LocalProjectPreparation {
                     }
                     path.push_str(".omg");
                     if source_snapshot_path_is_canonical(path.as_bytes(), false)
-                        && !selected.contains_key(path.as_bytes())
+                        && insert_selected(
+                            &mut selected,
+                            path.as_bytes(),
+                            SourceCaptureObligation::Optional,
+                        )
                     {
-                        selected
-                            .insert(path.as_bytes().to_vec(), SourceCaptureObligation::Optional);
                         queue.push_back(path);
                     }
                 }
@@ -649,13 +672,13 @@ impl LocalProjectPreparation {
             for segment in text.split('"').skip(1).step_by(2) {
                 if segment.ends_with(".omg")
                     && source_snapshot_path_is_canonical(segment.as_bytes(), false)
-                    && !selected.contains_key(segment.as_bytes())
                     && self.canonical_root.join(segment).is_file()
-                {
-                    selected.insert(
-                        segment.as_bytes().to_vec(),
+                    && insert_selected(
+                        &mut selected,
+                        segment.as_bytes(),
                         SourceCaptureObligation::Optional,
-                    );
+                    )
+                {
                     queue.push_back(segment.to_owned());
                 }
             }

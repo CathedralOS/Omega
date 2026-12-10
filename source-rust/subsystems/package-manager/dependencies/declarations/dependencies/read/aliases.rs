@@ -2,7 +2,6 @@
 
 use super::ProjectedDependencies;
 use crate::declarations::{AliasName, PackageName};
-use std::collections::BTreeMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,19 +54,22 @@ pub(super) fn validate_alias_uniqueness(
         });
     }
 
-    let mut aliases = BTreeMap::<AliasName, usize>::new();
+    let mut aliases: Vec<(AliasName, usize)> = Vec::with_capacity(authored_dependencies.len());
     for (occurrence, (dependency, package_name)) in authored_dependencies
         .iter()
         .zip(selected_package_names)
         .enumerate()
     {
         let alias = dependency.source.resolved_alias(package_name);
-        if let Some(first_occurrence) = aliases.insert(alias.clone(), occurrence) {
-            return Err(DependencyAliasError::DuplicateAlias {
-                alias,
-                first_occurrence,
-                conflicting_occurrence: occurrence,
-            });
+        match aliases.binary_search_by(|(existing, _)| existing.cmp(&alias)) {
+            Ok(pos) => {
+                return Err(DependencyAliasError::DuplicateAlias {
+                    alias,
+                    first_occurrence: aliases[pos].1,
+                    conflicting_occurrence: occurrence,
+                });
+            }
+            Err(insert_pos) => aliases.insert(insert_pos, (alias, occurrence)),
         }
     }
     Ok(())
