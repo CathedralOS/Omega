@@ -3,11 +3,11 @@ use crate::{TerminalIdentityIndex, TerminalIdentityTable};
 pub struct NominalDeclarationIdentity(TerminalIdentityIndex);
 
 impl NominalDeclarationIdentity {
-    pub fn new(identity: TerminalIdentityIndex) -> Self {
+    pub const fn new(identity: TerminalIdentityIndex) -> Self {
         Self(identity)
     }
 
-    pub fn identity(&self) -> TerminalIdentityIndex {
+    pub const fn identity(&self) -> TerminalIdentityIndex {
         self.0
     }
 
@@ -70,15 +70,19 @@ impl CheckedMachineDeclaration {
         other: &Self,
         other_identities: &TerminalIdentityTable,
     ) -> bool {
-        if !self
-            .machine
-            .same_identity_as(identities, &other.machine, other_identities)
+        if self.published_may_suspend != other.published_may_suspend
+            || self.published_may_block != other.published_may_block
+            || self.contract != other.contract
+            || self.parameter_types.len() != other.parameter_types.len()
+            || self.specialization.is_some() != other.specialization.is_some()
+            || !self
+                .machine
+                .same_identity_as(identities, &other.machine, other_identities)
             || !self
                 .state
                 .same_identity_as(identities, &other.state, other_identities)
             || identities.text(self.semantic_declaration)
                 != other_identities.text(other.semantic_declaration)
-            || self.parameter_types.len() != other.parameter_types.len()
             || self
                 .parameter_types
                 .iter()
@@ -86,9 +90,6 @@ impl CheckedMachineDeclaration {
                 .any(|(left, right)| identities.text(*left) != other_identities.text(*right))
             || identities.text(self.callable) != other_identities.text(other.callable)
             || identities.text(self.result_type) != other_identities.text(other.result_type)
-            || self.contract != other.contract
-            || self.published_may_suspend != other.published_may_suspend
-            || self.published_may_block != other.published_may_block
         {
             return false;
         }

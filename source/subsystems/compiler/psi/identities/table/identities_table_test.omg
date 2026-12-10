@@ -1,0 +1,177 @@
+// Functional tests for PSI TerminalIdentityTable and cross-table declaration identity equality.
+
+use table.omg as tbl;
+use declarations.omg as dec;
+
+public data TestBufs {
+    buf: [u8; 16];
+}
+
+public trait IdentitiesTableTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Intern idempotency, absent entry 0, and invocation-local isolation/collision rules.
+public machine table_intern_and_invocation_local_test(
+    bufs: @mutable TestBufs
+)
+    satisfies IdentitiesTableTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable t: |tbl|::IdentityTable = |tbl|::table_new_portable();
+    require_true(|tbl|::index_is_absent(|tbl|::table_index_of(@t, @bufs.buf[..], 0u64)));
+
+    // Intern "alpha" ([97, 108, 112]) and "beta" ([98, 101, 116]).
+    bufs.buf[0u64] = 97u8;
+    bufs.buf[1u64] = 108u8;
+    bufs.buf[2u64] = 112u8;
+    let r_a1: |tbl|::InternResult = |tbl|::table_intern(@mutable t, @bufs.buf[..], 3u64);
+    let r_a2: |tbl|::InternResult = |tbl|::table_intern(@mutable t, @bufs.buf[..], 3u64);
+    require_true(r_a1.status == |tbl|::INTERN_OK && r_a1.index == 1u32 && r_a2.index == 1u32);
+
+    // Portable table refuses invocation-local interning.
+    let r_fail: |tbl|::InternResult = |tbl|::table_intern_invocation_local(@mutable t, @bufs.buf[..], 3u64);
+    require_true(r_fail.status == |tbl|::INTERN_ERR_NOT_INVOCATION);
+
+    // Invocation-scoped table: collision with portable entry rejected; fresh local accepted & idempotent.
+    mutable inv1: |tbl|::IdentityTable = |tbl|::table_new_for_invocation(42u64);
+    let _p: |tbl|::InternResult = |tbl|::table_intern(@mutable inv1, @bufs.buf[..], 3u64);
+    let col: |tbl|::InternResult = |tbl|::table_intern_invocation_local(@mutable inv1, @bufs.buf[..], 3u64);
+    require_true(col.status == |tbl|::INTERN_ERR_COLLIDES_PORTABLE);
+
+    bufs.buf[0u64] = 108u8;
+    bufs.buf[1u64] = 111u8;
+    bufs.buf[2u64] = 99u8;
+    let loc1: |tbl|::InternResult = |tbl|::table_intern_invocation_local(@mutable inv1, @bufs.buf[..], 3u64);
+    let loc1_again: |tbl|::InternResult = |tbl|::table_intern_invocation_local(@mutable inv1, @bufs.buf[..], 3u64);
+    require_true(loc1.status == |tbl|::INTERN_OK && loc1.index == loc1_again.index);
+    require_true(|tbl|::table_is_invocation_local(@inv1, loc1.index));
+
+    // Different invocation scope does NOT match even with identical coordinate bytes.
+    mutable inv2: |tbl|::IdentityTable = |tbl|::table_new_for_invocation(99u64);
+    let loc2: |tbl|::InternResult = |tbl|::table_intern_invocation_local(@mutable inv2, @bufs.buf[..], 3u64);
+    require_true(|tbl|::table_same_invocation_declaration(@inv1, loc1.index, @inv1, loc1.index));
+    require_true(!|tbl|::table_same_invocation_declaration(@inv1, loc1.index, @inv2, loc2.index));
+}
+
+// Test 2: Mirrors declarations.rs unit test: nominal_identity_compares_content_in_each_owning_table.
+public machine nominal_identity_cross_table_test(
+    bufs: @mutable TestBufs
+)
+    satisfies IdentitiesTableTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable caller: |tbl|::IdentityTable = |tbl|::table_new_portable();
+    mutable callee: |tbl|::IdentityTable = |tbl|::table_new_portable();
+
+    // "first" = [102, 105], "second" = [115, 101].
+    bufs.buf[0u64] = 102u8;
+    bufs.buf[1u64] = 105u8;
+    let c_first: u32 = |tbl|::table_intern(@mutable caller, @bufs.buf[..], 2u64).index;
+
+    bufs.buf[0u64] = 115u8;
+    bufs.buf[1u64] = 101u8;
+    let c_second: u32 = |tbl|::table_intern(@mutable caller, @bufs.buf[..], 2u64).index;
+    let o_second: u32 = |tbl|::table_intern(@mutable callee, @bufs.buf[..], 2u64).index;
+
+    bufs.buf[0u64] = 102u8;
+    bufs.buf[1u64] = 105u8;
+    let o_first: u32 = |tbl|::table_intern(@mutable callee, @bufs.buf[..], 2u64).index;
+
+    // c_first == o_second == 1 numerically, yet they name different strings!
+    require_true(c_first == o_second);
+    require_true(!|dec|::nominal_same_identity_as(c_first, @caller, o_second, @callee));
+    require_true(|dec|::nominal_same_identity_as(c_first, @caller, o_first, @callee));
+    require_true(|dec|::nominal_same_identity_as(c_second, @caller, o_second, @callee));
+
+    // ABSENT and out-of-range indices never match.
+    require_true(!|dec|::nominal_same_identity_as(|tbl|::INDEX_ABSENT, @caller, |tbl|::INDEX_ABSENT, @callee));
+    require_true(!|dec|::nominal_same_identity_as(4294967295u32, @caller, 4294967295u32, @callee));
+    require_true(!|dec|::nominal_same_identity_as(c_first, @caller, 4294967295u32, @callee));
+}
+
+// Test 3: CheckedMachineDeclaration selection matching and cross-table structural equality.
+public machine checked_machine_declaration_test(
+    bufs: @mutable TestBufs
+)
+    satisfies IdentitiesTableTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable ta: |tbl|::IdentityTable = |tbl|::table_new_portable();
+    mutable tb: |tbl|::IdentityTable = |tbl|::table_new_portable();
+
+    // Intern "m1" and "s1" in opposite orders across ta and tb.
+    bufs.buf[0u64] = 109u8;
+    bufs.buf[1u64] = 49u8;
+    let a_m: u32 = |tbl|::table_intern(@mutable ta, @bufs.buf[..], 2u64).index;
+
+    bufs.buf[0u64] = 115u8;
+    bufs.buf[1u64] = 49u8;
+    let a_s: u32 = |tbl|::table_intern(@mutable ta, @bufs.buf[..], 2u64).index;
+    let b_s: u32 = |tbl|::table_intern(@mutable tb, @bufs.buf[..], 2u64).index;
+
+    bufs.buf[0u64] = 109u8;
+    bufs.buf[1u64] = 49u8;
+    let b_m: u32 = |tbl|::table_intern(@mutable tb, @bufs.buf[..], 2u64).index;
+
+    mutable da: |dec|::CheckedMachineDeclaration;
+    da.
+    machine = a_m;
+    da.state = a_s;
+    da.semantic_declaration = a_m;
+    da.parameter_types[0u64] = a_s;
+    da.parameter_types_len = 1u64;
+    da.callable = a_m;
+    da.result_type = a_s;
+    da.contract = 777u64;
+
+    mutable db: |dec|::CheckedMachineDeclaration;
+    db.
+    machine = b_m;
+    db.state = b_s;
+    db.semantic_declaration = b_m;
+    db.parameter_types[0u64] = b_s;
+    db.parameter_types_len = 1u64;
+    db.callable = b_m;
+    db.result_type = b_s;
+    db.contract = 777u64;
+
+    require_true(|dec|::checked_declaration_matches_selection(da, a_m, 777u64));
+    require_true(!|dec|::checked_declaration_matches_selection(da, a_m, 0u64));
+    require_true(|dec|::checked_declaration_same_identity_as(da, @ta, db, @tb));
+
+    // Changing contract or suspension flag immediately fails equality.
+    db.published_may_suspend = true;
+    require_true(!|dec|::checked_declaration_same_identity_as(da, @ta, db, @tb));
+}

@@ -13,8 +13,8 @@ impl Default for TerminalIdentityIndex {
 impl TerminalIdentityIndex {
     pub const ABSENT: Self = Self(0);
 
-    pub fn is_absent(self) -> bool {
-        self == Self::ABSENT
+    pub const fn is_absent(self) -> bool {
+        self.0 == Self::ABSENT.0
     }
 }
 
@@ -295,13 +295,24 @@ impl record_storage::Record for TerminalIdentityTable {
         if entries.first().is_none_or(|entry| !entry.is_empty()) {
             return Err(input.error("identity table has no absent entry"));
         }
-        let mut builder = TerminalIdentityTableBuilder::default();
+        let mut positions = std::collections::HashMap::with_capacity(entries.len());
+        positions.insert(String::new(), 0);
         for (ordinal, entry) in entries.iter().enumerate().skip(1) {
-            if builder.intern(entry).0 as usize != ordinal {
+            let Ok(position) = u32::try_from(ordinal) else {
+                return Err(input.error("terminal identity table overflowed u32 entries"));
+            };
+            if positions.insert(entry.clone(), position).is_some() {
                 return Err(input.error("identity table repeats an entry or has an empty identity"));
             }
         }
-        Ok(builder.build())
+        Ok(Self {
+            entries,
+            invocation: None,
+            invocation_local: Vec::new(),
+            private_inputs: None,
+            private_results: None,
+            positions,
+        })
     }
 }
 
