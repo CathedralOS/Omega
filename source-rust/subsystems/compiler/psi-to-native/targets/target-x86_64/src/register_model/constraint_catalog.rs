@@ -77,17 +77,24 @@ pub fn x86_64_register_constraint_catalog(
             .unwrap_or_else(|| panic!("validated x86-64 model must define {name}"))
     };
 
+    let condition_flags_units = units(&["condition_flags"]);
+    let rsp_units = units(&["rsp"]);
+    let rip_units = units(&["rip"]);
     let control_defs = units(&["rsp", "rip"]);
     let call_clobbers = |convention: &PreservationConvention, defs: &[&str]| {
+        let def_write_units: Vec<&[register_model::RegisterUnitId]> = defs
+            .iter()
+            .map(|name| view(name).write_units.as_slice())
+            .collect();
         convention
             .caller_saved
             .iter()
             .copied()
             .filter(|unit| {
                 !control_defs.contains(unit)
-                    && !defs
+                    && !def_write_units
                         .iter()
-                        .any(|name| view(name).write_units.contains(unit))
+                        .any(|write_units| write_units.contains(unit))
             })
             .collect::<Vec<_>>()
     };
@@ -107,21 +114,21 @@ pub fn x86_64_register_constraint_catalog(
         }
     };
     let condition_clobbering_row = |id, key, operands| RegisterInstructionConstraint {
-        clobbers: units(&["condition_flags"]),
+        clobbers: condition_flags_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let condition_defining_row = |id, key, operands| RegisterInstructionConstraint {
-        implicit_defs: units(&["condition_flags"]),
+        implicit_defs: condition_flags_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let return_row = |id, key, operands| RegisterInstructionConstraint {
-        implicit_uses: units(&["rsp"]),
-        implicit_defs: units(&["rsp", "rip"]),
+        implicit_uses: rsp_units.clone(),
+        implicit_defs: control_defs.clone(),
         ..instruction_row(id, key, operands)
     };
     let jump_row = |id, key, operands| RegisterInstructionConstraint {
-        implicit_uses: units(&["rip"]),
-        implicit_defs: units(&["rip"]),
+        implicit_uses: rip_units.clone(),
+        implicit_defs: rip_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let register_call_row = |key, convention, args: &[&str], defs: &[&str]| {
@@ -139,8 +146,8 @@ pub fn x86_64_register_constraint_catalog(
                         .map(|(index, name)| fixed((arity + index) as u16, Access::Def, name)),
                 )
                 .collect(),
-            implicit_uses: units(&["rsp", "rip"]),
-            implicit_defs: units(&["rsp", "rip"]),
+            implicit_uses: control_defs.clone(),
+            implicit_defs: control_defs.clone(),
             clobbers: call_clobbers(convention, defs),
         }
     };
@@ -149,7 +156,7 @@ pub fn x86_64_register_constraint_catalog(
         .iter()
         .map(|unit| unit.id)
         .collect::<Vec<_>>();
-    let fixed_machine_state = units(&["rsp", "rip"]);
+    let fixed_machine_state = control_defs.clone();
     let syscall_clobbers = units(&["rcx", "r11", "rflags"]);
 
     let mut port_write = instruction_row(

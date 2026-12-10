@@ -25,6 +25,7 @@ use physical_model.omg as pm;
 use preservation_storage.omg as xps;
 use form_effects.omg as fe;
 use calling_and_keys.omg as ck;
+use catalog_and_effects.omg as ce;
 
 public data TargetX86Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -963,6 +964,237 @@ machine test_calling_and_keys(
         transition base <= 1000000000u64 && off <= 64u64 && base + off < ops.length {
             true -> {
                 ops[base + off].fixed_view == expected_view
+            },
+            _ -> false
+        }
+    }
+}
+
+machine test_catalog_and_machine_effects(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
+    let win: |tp|::NativeTarget = |tp|::target_windows_x64();
+    let arm: |tp|::NativeTarget = |tp|::target_linux_arm64();
+
+    // Model and target validation guards.
+    assert_true(|ce|::check_x86_64_catalog_model(|tp|::ARCH_X86_64, true) == |ce|::CAT_ERR_NONE);
+    assert_true(|ce|::check_x86_64_catalog_model(|tp|::ARCH_AARCH64, true) == |ce|::CAT_ERR_ARCH_MISMATCH);
+    assert_true(|ce|::check_x86_64_catalog_model(|tp|::ARCH_X86_64, false) == |ce|::CAT_ERR_NON_CANONICAL_MODEL);
+    assert_true(|ce|::validate_x86_64_machine_effect_target(lin, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_NONE);
+    assert_true(|ce|::validate_x86_64_machine_effect_target(mac, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_NONE);
+    assert_true(|ce|::validate_x86_64_machine_effect_target(win, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_NONE);
+    assert_true(|ce|::validate_x86_64_machine_effect_target(arm, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_ARCH_MISMATCH);
+    assert_true(|ce|::validate_x86_64_machine_effect_target(lin, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_ARCH_MISMATCH);
+
+    // Build canonical x86-64 physical model and validate 20-row core constraint catalog sample against it.
+    let p_lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(p_lay.ok && p_lay.unit_count == 100u64 && p_lay.view_count == 105u64);
+
+    mutable req_keys: [|cc|::RegisterConstraintKey; 20];
+    let cat_cur: |ck|::CallRowPoolCursor = |ce|::build_x86_64_core_catalog_sample(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        @mutable req_keys[..]
+    );
+    assert_true(cat_cur.ok && cat_cur.row_len == 20u64);
+    assert_true(bufs.call_rows[11u64].key.variant == |ce|::KEY_VZEROUPPER_IDX);
+    assert_true(range_len_eq(bufs.call_rows[11u64].clobbers, 16u64));
+
+    mutable d0: [u8; 32];
+    let cat_res: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @d0,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        100u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @req_keys[..],
+        @bufs.call_rows[0u64..20u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..]
+    );
+    assert_true(cat_res.error == |cc|::CCAT_OK);
+
+    // Packed SIMD lane & register constraint builders (`packed_constraints.rs`).
+    let pk1: |ck|::CallRowPoolCursor = |ce|::append_packed_lane_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        cat_cur,
+        |ck|::key_insn(900u32),
+        4u64,
+        3u64,
+        |ce|::PACKED_CLOB_XMM012
+    );
+    assert_true(pk1.ok && pk1.row_len == 21u64);
+    assert_true(range_len_eq(bufs.call_rows[20u64].operands, 4u64));
+    assert_true(range_len_eq(bufs.call_rows[20u64].clobbers, 6u64));
+
+    let pk2: |ck|::CallRowPoolCursor = |ce|::append_packed_reg_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk1,
+        |ck|::key_insn(901u32),
+        |ce|::PACKED_SHAPE_DEINTERLEAVE3_MEM_TO_REGS,
+        |ce|::PACKED_CLOB_DEINTERLEAVE3_MEM
+    );
+    assert_true(pk2.ok && pk2.row_len == 22u64);
+    assert_true(range_len_eq(bufs.call_rows[21u64].operands, 4u64));
+    assert_true(range_len_eq(bufs.call_rows[21u64].clobbers, 24u64));
+    assert_true(check_deinterleave3_early(@bufs.call_ops[..], bufs.call_rows[21u64].operands.start));
+
+    let pk3: |ck|::CallRowPoolCursor = |ce|::append_packed_reg_row(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        pk2,
+        |ck|::key_insn(902u32),
+        |ce|::PACKED_SHAPE_VEC256_BINARY,
+        |ce|::PACKED_CLOB_NONE
+    );
+    assert_true(pk3.ok && pk3.row_len == 23u64);
+    assert_true(range_len_eq(bufs.call_rows[22u64].operands, 3u64));
+    assert_true(range_len_eq(bufs.call_rows[22u64].clobbers, 0u64));
+
+    // Machine-effect classification (`machine_effects.rs` & `memory.rs`).
+    let mat0: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_MATERIALIZE_I64, 0u32);
+    let mat1: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_MATERIALIZE_I64, 1u32);
+    assert_true(mat0.ok && mat0.alt_count == 2u8 && mat0.min_bytes == 5u16 && mat0.max_bytes == 10u16 && !mat0.clobbers_cond_flags);
+    assert_true(mat1.ok && mat1.min_bytes == 2u16 && mat1.max_bytes == 3u16 && mat1.clobbers_cond_flags);
+
+    let sub0: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_SUBTRACT_I64, 0u32);
+    let sub1: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_SUBTRACT_I64, 1u32);
+    let sub2: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_SUBTRACT_I64, 2u32);
+    let sub_bad: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_SUBTRACT_I64, 4u32);
+    assert_true(sub0.ok && sub0.alt_count == 4u8 && sub0.min_bytes == 2u16 && sub0.max_bytes == 3u16 && sub0.read_mask == 0u16 && sub0.write_mask == 4u16);
+    assert_true(sub1.ok && sub1.size_kind == |fe|::SIZE_EXACT && sub1.min_bytes == 3u16 && sub1.read_mask == 3u16);
+    assert_true(sub2.ok && sub2.min_bytes == 6u16 && sub2.clobbers_cond_flags);
+    assert_true(!sub_bad.ok && sub_bad.error_code == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
+    let mul3: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_MULTIPLY_I64, 3u32);
+    assert_true(mul3.ok && mul3.alt_count == 4u8 && mul3.min_bytes == 7u16 && mul3.clobbers_cond_flags);
+
+    let divu: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_DIVIDE_U64, 0u32);
+    assert_true(divu.ok && divu.read_mask == 11u16 && divu.write_mask == 4u16 && divu.clobber_count == 5u8 && divu.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+
+    let ret_s: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_RETURN_SCALAR, 0u32);
+    assert_true(ret_s.ok && ret_s.min_bytes == 1u16 && ret_s.barrier == |fe|::BARRIER_CONTROL_FLOW && ret_s.stack_effect == |ce|::STACK_POP_BYTES
+        && ret_s.control == |ce|::CTRL_RETURN_ACTIVATION_STACK);
+
+    let fcmp: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SCALAR_FLOAT_CMP_REG, 0u32);
+    assert_true(fcmp.ok && fcmp.min_bytes == 9u16 && fcmp.max_bytes == 17u16 && fcmp.uses_mxcsr && fcmp.clobbers_cond_flags);
+
+    let vzu: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_VZEROUPPER, 0u32);
+    assert_true(vzu.ok && vzu.min_bytes == 3u16 && vzu.clobber_count == 16u8);
+
+    let scan: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SCAN_BYTE_SEQUENCE, 0u32);
+    assert_true(scan.ok && scan.min_bytes == 16u16 && scan.max_bytes == 48u16 && scan.memory == |ce|::MEM_SCAN_BYTE_SEQUENCE);
+
+    let acc_r4: |ce|::X86MachineEffectDecl = |ce|::x86_64_accessor_scalar_effect(false, 4u8);
+    let acc_w2: |ce|::X86MachineEffectDecl = |ce|::x86_64_accessor_scalar_effect(true, 2u8);
+    assert_true(acc_r4.ok && acc_r4.min_bytes == 2u16 && acc_r4.max_bytes == 8u16 && acc_r4.memory == |ce|::MEM_READ_POINTER);
+    assert_true(acc_w2.ok && acc_w2.min_bytes == 3u16 && acc_w2.max_bytes == 9u16 && acc_w2.memory == |ce|::MEM_WRITE_POINTER);
+
+    // Normalized foreign call base keys & scalar/foreign call declarations (`scalar_call.rs`).
+    let nk_lin: |ck|::OptKey = |ce|::x86_64_normalized_foreign_call_base_key(lin, false);
+    let nk_win: |ck|::OptKey = |ce|::x86_64_normalized_foreign_call_base_key(win, false);
+    let nk_sup: |ck|::OptKey = |ce|::x86_64_normalized_foreign_call_base_key(lin, true);
+    let nk_arm: |ck|::OptKey = |ce|::x86_64_normalized_foreign_call_base_key(arm, false);
+    assert_true(nk_lin.some && nk_lin.key.variant == 3000u32);
+    assert_true(nk_win.some && nk_win.key.variant == 3300u32);
+    assert_true(nk_sup.some && nk_sup.key.variant == 100u32);
+    assert_true(!nk_arm.some);
+
+    let dcall: |ce|::X86ScalarCallDecl = |ce|::x86_64_user_direct_call_decl(false, 2u16, 1u16);
+    let tcall: |ce|::X86ScalarCallDecl = |ce|::x86_64_user_direct_call_decl(true, 2u16, 0u16);
+    assert_true(dcall.ok && dcall.byte_count == 5u16 && dcall.ret_addr_bytes == 8u16 && dcall.encoded_memory == |ce|::MEM_WRITE_RET_ADDR_BELOW_SP
+        && dcall.control == |ce|::CTRL_DIRECT_CALL);
+    assert_true(tcall.ok && tcall.byte_count == 5u16 && tcall.ret_addr_bytes == 0u16 && tcall.encoded_memory == |fe|::MEM_NONE && tcall.control == |ce|::CTRL_DIRECT_TAIL_CALL);
+
+    mutable empty_cbs: [|ce|::ForeignCallbackSpec; 1];
+    let sup_decl: |ce|::X86ScalarCallDecl = |ce|::x86_64_normalized_foreign_call_decl(true, false, @empty_cbs[0u64..0u64], 3u16, 1u16);
+    assert_true(sup_decl.ok && sup_decl.byte_count == 12u16 && sup_decl.control == |ce|::CTRL_SUPERVISOR_CALL && sup_decl.call_effect == |ce|::CALL_EFFECT_SUPERVISOR_NORMAL);
+
+    let tbl_decl: |ce|::X86ScalarCallDecl = |ce|::x86_64_normalized_foreign_call_decl(false, true, @empty_cbs[0u64..0u64], 2u16, 1u16);
+    assert_true(tbl_decl.ok && tbl_decl.byte_count == 10u16 && tbl_decl.encoded_memory == |ce|::MEM_READ_TABLE_FIELD && tbl_decl.control == |ce|::CTRL_INDIRECT_EXTERNAL_CALL);
+
+    let cbs: [|ce|::ForeignCallbackSpec; 4] = [
+        |ce|::ForeignCallbackSpec {
+            op_matches: true,
+            is_field: false,
+            is_stack: false,
+            stack_byte_offset: 0u32,
+            field_bytes: 0u16
+        },
+        |ce|::ForeignCallbackSpec {
+            op_matches: true,
+            is_field: false,
+            is_stack: true,
+            stack_byte_offset: 64u32,
+            field_bytes: 0u16
+        },
+        |ce|::ForeignCallbackSpec {
+            op_matches: true,
+            is_field: false,
+            is_stack: true,
+            stack_byte_offset: 256u32,
+            field_bytes: 0u16
+        },
+        |ce|::ForeignCallbackSpec {
+            op_matches: true,
+            is_field: true,
+            is_stack: false,
+            stack_byte_offset: 0u32,
+            field_bytes: 19u16
+        }
+    ];
+    // 5 + 7 (reg) + 12 (stack disp8) + 15 (stack disp32) + 19 (field) = 58, variant = 1 | 2 | 4 = 7.
+    let cb_decl: |ce|::X86ScalarCallDecl = |ce|::x86_64_normalized_foreign_call_decl(false, false, @cbs[..], 4u16, 1u16);
+    assert_true(cb_decl.ok && cb_decl.variant == 7u32 && cb_decl.byte_count == 58u16 && cb_decl.memory == |ce|::MEM_PRIVATE_CALLBACK_MAT && cb_decl.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+
+    // Supervisor with callbacks must fail closed.
+    let sup_bad: |ce|::X86ScalarCallDecl = |ce|::x86_64_normalized_foreign_call_decl(true, false, @cbs[0u64..1u64], 1u16, 1u16);
+    assert_true(!sup_bad.ok);
+
+    machine range_len_eq(
+        r: |rv|::SliceRange,
+        expected: u64
+    ) -> bool {
+        transition r.start <= r.end {
+            true -> {
+                r.end - r.start == expected
+            },
+            _ -> false
+        }
+    }
+
+    machine check_deinterleave3_early(
+        ops: @[|cc|::RegisterOperandConstraint],
+        base: u64
+    ) -> bool {
+        transition base <= 1000000000u64 && base + 3u64 < ops.length {
+            true -> {
+                !ops[base].early_clobber && ops[base + 1u64].early_clobber && ops[base + 3u64].early_clobber
             },
             _ -> false
         }

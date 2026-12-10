@@ -215,10 +215,7 @@ pub(super) fn declaration(
         .catalog()
         .constraint(constraint)
         .expect("canonical memory instruction constraint");
-    let stack_pointer = crate::x86_64_physical_register_model_ref()
-        .view_named("rsp")
-        .expect("canonical stack pointer")
-        .id;
+    let stack_pointer = super::cached_units().rsp_view;
     let (memory, trap, reads, writes, encoded_memory, size) = match semantic {
         Semantic::AccessorScalarAccess(form) => (
             if form.write {

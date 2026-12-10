@@ -55,10 +55,7 @@ pub(super) fn declaration(
         .catalog()
         .constraint(constraint)
         .expect("canonical x86-64 catalog contains its scalar-call constraint");
-    let stack_pointer = crate::x86_64_physical_register_model_ref()
-        .view_named("rsp")
-        .expect("canonical x86-64 model declares rsp")
-        .id;
+    let stack_pointer = super::cached_units().rsp_view;
     let effects = if semantic == MachineSemanticKind::TailCall {
         user_direct_tail_call_effects(row)
     } else {
@@ -88,9 +85,7 @@ pub fn x86_64_normalized_foreign_call_declaration(
     } else {
         None
     };
-    let stack_pointer = crate::x86_64_physical_register_model_ref()
-        .view_named("rsp")?
-        .id;
+    let stack_pointer = super::cached_units().rsp_view;
     let mut register_destinations = 0_u16;
     let mut field_destinations = 0_u16;
     let mut stack_destinations = 0_u16;
@@ -99,7 +94,7 @@ pub fn x86_64_normalized_foreign_call_declaration(
         if Some(callback.terminal_operation) != record.invocation_site.operation() {
             return None;
         }
-        match callback.destination.clone() {
+        match &callback.destination {
             calling_conventions::NativePlace::Parameter(_) => {
                 let bytes = match callback.application.placement.locations.as_slice() {
                     [calling_conventions::ValueLocation::Register { .. }] => {
@@ -212,16 +207,13 @@ pub fn normalized_foreign_constraint(
 ) -> Option<register_model::RegisterInstructionConstraint> {
     let target = record.call.binding.native_target()?;
     let abi = super::x86_64_selected_abi(target).ok()?;
+    let cached = super::cached_units();
     let key = if record.call.binding.system_call().is_some() {
-        *crate::x86_64_linux_system_call_keys().first()?
+        cached.linux_syscall_key
     } else {
         match abi {
-            super::X86_64SelectedAbi::SystemV => {
-                *crate::x86_64_system_v_normalized_foreign_call_keys().first()?
-            }
-            super::X86_64SelectedAbi::Microsoft => {
-                *crate::x86_64_microsoft_normalized_foreign_call_keys().first()?
-            }
+            super::X86_64SelectedAbi::SystemV => cached.sysv_foreign_key,
+            super::X86_64SelectedAbi::Microsoft => cached.ms_foreign_key,
         }
     };
     let physical = crate::validated_x86_64_physical_register_model();
