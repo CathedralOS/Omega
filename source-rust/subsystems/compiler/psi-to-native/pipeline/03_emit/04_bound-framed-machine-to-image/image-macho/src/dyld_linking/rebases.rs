@@ -143,6 +143,12 @@ pub(crate) fn macho_rebase_info_for_segment(
             addend: relocation.addend,
         });
     }
+    if sites.is_empty() {
+        return Ok(MachoRebaseInfo {
+            bytes: Vec::new(),
+            sites,
+        });
+    }
     sites.sort_unstable_by_key(|site| site.offset);
     if sites
         .windows(2)
@@ -153,14 +159,9 @@ pub(crate) fn macho_rebase_info_for_segment(
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
-    if sites.is_empty() {
-        return Ok(MachoRebaseInfo {
-            bytes: Vec::new(),
-            sites,
-        });
-    }
 
-    let mut bytes = vec![REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER];
+    let mut bytes = Vec::with_capacity(2 + sites.len() * 4);
+    bytes.push(REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER);
     for site in &sites {
         bytes.push(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | data_segment);
         write_uleb128(&mut bytes, site.offset as u64);

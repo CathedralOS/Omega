@@ -1,0 +1,225 @@
+// Mach-O container constants and deterministic file/VM layout planner.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/file_layout/{constants,plan}.rs` 1:1.
+
+use isa.omg as misa;
+use code_signature.omg as cs;
+
+public const MACHO_EXECUTABLE_BASE: u64 = 0x100000000u64;
+public const MACHO_HEADER_SIZE: u64 = 32u64;
+public const MACHO_SEGMENT_COMMAND_SIZE: u64 = 72u64;
+public const MACHO_SECTION_SIZE: u64 = 80u64;
+public const MACHO_LOAD_DYLINKER_COMMAND_SIZE: u64 = 32u64;
+public const MACHO_UUID_COMMAND_SIZE: u64 = 24u64;
+public const MACHO_MAIN_COMMAND_SIZE: u64 = 24u64;
+public const MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE: u64 = 32u64;
+public const MACHO_DYLD_INFO_COMMAND_SIZE: u64 = 48u64;
+public const MACHO_SYMTAB_COMMAND_SIZE: u64 = 24u64;
+public const MACHO_DYSYMTAB_COMMAND_SIZE: u64 = 80u64;
+public const MACHO_CODE_SIGNATURE_COMMAND_SIZE: u64 = 16u64;
+public const MACHO_DYLIB_HEADER_SIZE: u64 = 24u64;
+
+public const MACHO_HEADER_FLAGS_NOUNDEFS: u32 = 0x1u32;
+public const MACHO_HEADER_FLAGS_DYLDLINK: u32 = 0x4u32;
+public const MACHO_HEADER_FLAGS_TWOLEVEL: u32 = 0x80u32;
+public const MACHO_HEADER_FLAGS_PIE: u32 = 0x200000u32;
+
+const MAX_PLAN_EXTENT: u64 = 67108864u64;
+
+public data MachOPlanInputs [copy] {
+    text_len: u64;
+    data_len: u64;
+    bss_size: u64;
+    bss_alignment: u64;
+    import_count: u64;
+    rebase_size: u64;
+    bind_size: u64;
+    dylib_count: u64;
+    dylib_commands_size: u64;
+    code_signature_identifier_len: u64;
+    isa: u8;
+    is_dylib: bool;
+    identity_command_size: u64;
+    export_size: u64;
+    symtab_size: u64;
+    strtab_size: u64;
+}
+
+public data MachOImagePlan [copy] {
+    has_dyld_info: bool;
+    has_data_segment: bool;
+    has_data_segment_index: bool;
+    data_segment_index: u8;
+    command_count: u64;
+    sizeofcmds: u64;
+    text_offset: u64;
+    data_offset: u64;
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+    text_file_size: u64;
+    data_vm_size: u64;
+    rebase_offset: u64;
+    bind_offset: u64;
+    export_offset: u64;
+    symtab_offset: u64;
+    strtab_offset: u64;
+    code_signature_offset: u64;
+    code_signature_size: u64;
+    linkedit_vmaddr: u64;
+    linkedit_offset: u64;
+    linkedit_filesize: u64;
+    linkedit_vmsize: u64;
+}
+
+public machine macho_dylib_command_size(
+    path_len: u64
+) -> u64
+    requires path_len <= 4096u64
+    reaches none
+{
+    |cs|::align_up(MACHO_DYLIB_HEADER_SIZE + path_len + 1u64, 8u64)
+}
+
+public machine macho_data_segment_index(
+    data_len: u64,
+    bss_size: u64,
+    is_dylib: bool
+) -> u8
+    reaches none
+{
+    match data_len == 0u64 && bss_size == 0u64 {
+        true -> 255u8,
+        false ->
+            match is_dylib {
+                true -> 1u8,
+                false -> 2u8
+            }
+    }
+}
+
+public machine plan_macho_container(
+    inp: MachOPlanInputs
+) -> MachOImagePlan
+    requires inp.text_len <= MAX_PLAN_EXTENT
+        && inp.data_len <= MAX_PLAN_EXTENT
+        && inp.bss_size <= MAX_PLAN_EXTENT
+        && inp.bss_alignment >= 1u64
+        && inp.bss_alignment <= 65536u64
+        && inp.rebase_size <= MAX_PLAN_EXTENT
+        && inp.bind_size <= MAX_PLAN_EXTENT
+        && inp.export_size <= MAX_PLAN_EXTENT
+        && inp.symtab_size <= MAX_PLAN_EXTENT
+        && inp.strtab_size <= MAX_PLAN_EXTENT
+        && inp.dylib_count <= 4096u64
+        && inp.dylib_commands_size <= 1048576u64
+        && inp.identity_command_size <= 4096u64
+        && inp.code_signature_identifier_len <= 4096u64
+    reaches none
+{
+    let page_size: u64 = |misa|::macho_isa_page_size(inp.isa);
+    let has_imports: bool = inp.import_count > 0u64;
+    let has_dyld_info: bool = inp.rebase_size > 0u64 || has_imports;
+    let has_data_bytes: u64 = match inp.data_len > 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let has_bss_bytes: u64 = match inp.bss_size > 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let data_section_count: u64 = has_data_bytes + has_bss_bytes;
+    let has_data_segment: bool = data_section_count > 0u64;
+    let root_commands: u64 = match inp.is_dylib {
+        true -> 2u64,
+        false -> 3u64
+    };
+    let root_size: u64 = match inp.is_dylib {
+        true -> inp.identity_command_size + 16u64,
+        false -> MACHO_SEGMENT_COMMAND_SIZE + MACHO_LOAD_DYLINKER_COMMAND_SIZE + MACHO_MAIN_COMMAND_SIZE
+    };
+    let data_cmd_count: u64 = match has_data_segment {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let dyld_cmd_count: u64 = match has_dyld_info {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let command_count: u64 = 7u64 + root_commands + inp.dylib_count + data_cmd_count + dyld_cmd_count;
+    let sizeofcmds: u64 = root_size + (MACHO_SEGMENT_COMMAND_SIZE + MACHO_SECTION_SIZE) + data_cmd_count * (MACHO_SEGMENT_COMMAND_SIZE + data_section_count * MACHO_SECTION_SIZE) + MACHO_UUID_COMMAND_SIZE + MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE + inp.dylib_commands_size + dyld_cmd_count * MACHO_DYLD_INFO_COMMAND_SIZE + MACHO_SYMTAB_COMMAND_SIZE + MACHO_DYSYMTAB_COMMAND_SIZE + MACHO_SEGMENT_COMMAND_SIZE + MACHO_CODE_SIGNATURE_COMMAND_SIZE;
+    let text_offset: u64 = |cs|::align_up(MACHO_HEADER_SIZE + sizeofcmds, 16u64);
+    let data_offset: u64 = |cs|::align_up(text_offset + inp.text_len, page_size);
+    let text_address: u64 = MACHO_EXECUTABLE_BASE + text_offset;
+    let data_address: u64 = MACHO_EXECUTABLE_BASE + data_offset;
+    let bss_rel: u64 = |cs|::align_up(inp.data_len, inp.bss_alignment);
+    let bss_address: u64 = data_address + bss_rel;
+    let text_file_size: u64 = data_offset;
+    let data_memory_size: u64 = match has_data_segment {
+        true -> bss_rel + inp.bss_size,
+        false -> 0u64
+    };
+    let data_vm_size: u64 = |cs|::align_up(data_memory_size, page_size);
+    let unsigned_file_end: u64 = match has_data_segment {
+        true -> data_offset + inp.data_len,
+        false -> text_offset + inp.text_len
+    };
+    let rebase_offset: u64 = |cs|::align_up(unsigned_file_end, page_size);
+    let bind_offset: u64 = |cs|::align_up(rebase_offset + inp.rebase_size, 8u64);
+    let export_offset: u64 = |cs|::align_up(bind_offset + inp.bind_size, 8u64);
+    let symtab_offset: u64 = |cs|::align_up(export_offset + inp.export_size, 8u64);
+    let strtab_offset: u64 = |cs|::align_up(symtab_offset + inp.symtab_size, 8u64);
+    let code_signature_offset: u64 = |cs|::align_up(strtab_offset + inp.strtab_size, page_size);
+    let cs_limit: u64 = match code_signature_offset <= 268435456u64 {
+        true -> code_signature_offset,
+        false -> 268435456u64
+    };
+    let code_sig_size: u64 = |cs|::code_signature_size(cs_limit, inp.code_signature_identifier_len, inp.isa);
+    let linkedit_vmaddr: u64 = match has_data_segment {
+        true -> data_address + data_vm_size,
+        false -> MACHO_EXECUTABLE_BASE + bind_offset
+    };
+    let linkedit_offset: u64 = rebase_offset;
+    let linkedit_delta: u64 = bounded_delta(code_signature_offset, linkedit_offset);
+    let linkedit_filesize: u64 = linkedit_delta + code_sig_size;
+    let linkedit_vmsize: u64 = |cs|::align_up(linkedit_filesize, page_size);
+    let data_seg_idx: u8 = macho_data_segment_index(inp.data_len, inp.bss_size, inp.is_dylib);
+    MachOImagePlan {
+        has_dyld_info: has_dyld_info,
+        has_data_segment: has_data_segment,
+        has_data_segment_index: data_seg_idx != 255u8,
+        data_segment_index: data_seg_idx,
+        command_count: command_count,
+        sizeofcmds: sizeofcmds,
+        text_offset: text_offset,
+        data_offset: data_offset,
+        text_address: text_address,
+        data_address: data_address,
+        bss_address: bss_address,
+        text_file_size: text_file_size,
+        data_vm_size: data_vm_size,
+        rebase_offset: rebase_offset,
+        bind_offset: bind_offset,
+        export_offset: export_offset,
+        symtab_offset: symtab_offset,
+        strtab_offset: strtab_offset,
+        code_signature_offset: code_signature_offset,
+        code_signature_size: code_sig_size,
+        linkedit_vmaddr: linkedit_vmaddr,
+        linkedit_offset: linkedit_offset,
+        linkedit_filesize: linkedit_filesize,
+        linkedit_vmsize: linkedit_vmsize
+    }
+
+    machine bounded_delta(
+        hi: u64,
+        lo: u64
+    ) -> u64
+        ensures result <= 1073741824u64
+        reaches none
+    {
+        match hi >= lo && hi - lo <= 1073741824u64 {
+            true -> hi - lo,
+            false -> 0u64
+        }
+    }
+}

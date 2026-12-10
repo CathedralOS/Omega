@@ -1677,6 +1677,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "backend_x86_64_encoding",
     ),
     (
+        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho",
+        "image_macho",
+    ),
+    (
         "source/subsystems/compiler/psi-to-native/verification/installation-admission/conditions",
         "installation_conditions",
     ),

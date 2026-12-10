@@ -1,0 +1,108 @@
+// Mach-O ISA descriptors: CPU type/subtype, page size, code-signature page power,
+// entry alignment, and target profile mapping.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/isa.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+
+public const MACHO_ISA_NONE: u8 = 0u8;
+public const MACHO_ISA_AARCH64: u8 = 1u8;
+public const MACHO_ISA_X86_64: u8 = 2u8;
+
+public machine macho_isa_from_format(
+    object_format: u8,
+    architecture: u8
+) -> u8
+    reaches none
+{
+    match object_format == |tp|::FMT_MACHO {
+        false -> MACHO_ISA_NONE,
+        true ->
+            match architecture {
+                0u8 -> MACHO_ISA_AARCH64,
+                1u8 -> MACHO_ISA_X86_64,
+                _ -> MACHO_ISA_NONE
+            }
+    }
+}
+
+public machine macho_isa_target_profile(
+    isa: u8
+) -> u8
+    reaches none
+{
+    match isa {
+        1u8 -> |tp|::PROFILE_MACOS_ARM64,
+        2u8 -> 7u8,
+        _ -> |tp|::PROFILE_NONE
+    }
+}
+
+public machine macho_isa_cpu_type(
+    isa: u8
+) -> u32
+    reaches none
+{
+    match isa {
+        1u8 -> 0x0100000cu32,
+        2u8 -> 0x01000007u32,
+        _ -> 0u32
+    }
+}
+
+public machine macho_isa_cpu_subtype(
+    isa: u8
+) -> u32
+    reaches none
+{
+    match isa {
+        1u8 -> 0u32,
+        2u8 -> 0x80000003u32,
+        _ -> 0u32
+    }
+}
+
+public machine macho_isa_page_size(
+    isa: u8
+) -> u64
+    ensures result == 0x4000u64 || result == 0x1000u64
+    reaches none
+{
+    match isa {
+        1u8 -> 0x4000u64,
+        _ -> 0x1000u64
+    }
+}
+
+public machine macho_isa_code_signature_page_power(
+    isa: u8
+) -> u8
+    reaches none
+{
+    match isa {
+        1u8 -> 14u8,
+        _ -> 12u8
+    }
+}
+
+public machine macho_isa_entry_alignment(
+    isa: u8
+) -> u64
+    reaches none
+{
+    match isa {
+        1u8 -> 4u64,
+        _ -> 1u64
+    }
+}
+
+public machine macho_isa_format_name(
+    isa: u8
+) -> @[u8]
+    reaches none
+{
+    match isa {
+        1u8 -> "mach-o-arm64-executable",
+        2u8 -> "mach-o-x86_64-executable",
+        _ -> ""
+    }
+}

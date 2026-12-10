@@ -1,0 +1,559 @@
+// Ad-hoc Mach-O `CS_MAGIC_EMBEDDED_SIGNATURE` superblob layout, emission,
+// and `LC_CODE_SIGNATURE` identifier extraction.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/code_signature.rs` 1:1.
+
+use {omega}/language/core/cryptography/sha256.omg as sha;
+use {omega}/language/core/numeric/numeric_policy.omg as np;
+use {wire}/codec_bytes.omg as cb;
+use isa.omg as misa;
+
+public const CODE_DIRECTORY_HEADER_SIZE: u64 = 88u64;
+public const SPECIAL_SLOT_COUNT: u64 = 2u64;
+public const SUPER_BLOB_HEADER_SIZE: u64 = 36u64;
+public const REQUIREMENTS_BLOB_LEN: u64 = 12u64;
+public const EMPTY_ENTITLEMENTS_BLOB_LEN: u64 = 8u64;
+const MAX_CODE_LIMIT: u64 = 268435456u64;
+const MAX_IDENT_LEN: u64 = 4096u64;
+
+// Precomputed SHA-256 of the constant 12-byte empty requirements blob:
+// `\xfa\xde\x0c\x01\0\0\0\x0c\0\0\0\0`.
+public const EMPTY_REQUIREMENTS_SHA256: [u8; 32] = [
+    0x98u8,
+    0x79u8,
+    0x20u8,
+    0x90u8,
+    0x4eu8,
+    0xabu8,
+    0x65u8,
+    0x0eu8,
+    0x75u8,
+    0x78u8,
+    0x8cu8,
+    0x05u8,
+    0x4au8,
+    0xa0u8,
+    0xb0u8,
+    0x52u8,
+    0x4eu8,
+    0x6au8,
+    0x80u8,
+    0xbfu8,
+    0xc7u8,
+    0x1au8,
+    0xa3u8,
+    0x2du8,
+    0xf8u8,
+    0xd2u8,
+    0x37u8,
+    0xa6u8,
+    0x17u8,
+    0x43u8,
+    0xf9u8,
+    0x86u8
+];
+
+public const REQUIREMENTS_BLOB: [u8; 12] = [
+    0xfau8,
+    0xdeu8,
+    0x0cu8,
+    0x01u8,
+    0u8,
+    0u8,
+    0u8,
+    0x0cu8,
+    0u8,
+    0u8,
+    0u8,
+    0u8
+];
+
+public const EMPTY_ENTITLEMENTS_BLOB: [u8; 8] = [0xfau8, 0xdeu8, 0x0bu8, 0x01u8, 0u8, 0u8, 0u8, 0x08u8];
+
+public data CodeSignatureLayout [copy] {
+    page_count: u64;
+    page_size: u64;
+    identifier_offset: u64;
+    special_hash_offset: u64;
+    hash_offset: u64;
+    code_directory_offset: u64;
+    code_directory_length: u64;
+    requirements_offset: u64;
+    entitlements_offset: u64;
+    super_blob_length: u64;
+    blob_length: u64;
+}
+
+public data IdentifierSpanResult [copy] {
+    found: bool;
+    start: u64;
+    len: u64;
+}
+
+public machine align_up(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
+    ensures result >= value && result <= value + alignment
+    reaches none
+{
+    let rem: u64 = value % alignment;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (alignment - rem)
+    }
+}
+
+public machine code_signature_layout(
+    code_limit: u64,
+    identifier_len: u64,
+    isa: u8
+) -> CodeSignatureLayout
+    requires code_limit <= MAX_CODE_LIMIT && identifier_len <= MAX_IDENT_LEN
+    ensures result.page_size >= 4096u64 && result.page_size <= 16384u64 && result.blob_length <= 67108864u64
+    reaches none
+{
+    let page_size: u64 = |misa|::macho_isa_page_size(isa);
+    let page_count: u64 = match code_limit == 0u64 {
+        true -> 0u64,
+        false -> (code_limit - 1u64) / page_size + 1u64
+    };
+    let special_hash_offset: u64 = align_up(CODE_DIRECTORY_HEADER_SIZE + identifier_len + 1u64, 4u64);
+    let hash_offset: u64 = special_hash_offset + SPECIAL_SLOT_COUNT * 32u64;
+    let code_directory_offset: u64 = SUPER_BLOB_HEADER_SIZE;
+    let code_directory_length: u64 = hash_offset + page_count * 32u64;
+    let requirements_offset: u64 = code_directory_offset + code_directory_length;
+    let entitlements_offset: u64 = requirements_offset + REQUIREMENTS_BLOB_LEN;
+    let super_blob_length: u64 = entitlements_offset + EMPTY_ENTITLEMENTS_BLOB_LEN;
+    let blob_length: u64 = align_up(super_blob_length, 16u64);
+    CodeSignatureLayout {
+        page_count: page_count,
+        page_size: page_size,
+        identifier_offset: CODE_DIRECTORY_HEADER_SIZE,
+        special_hash_offset: special_hash_offset,
+        hash_offset: hash_offset,
+        code_directory_offset: code_directory_offset,
+        code_directory_length: code_directory_length,
+        requirements_offset: requirements_offset,
+        entitlements_offset: entitlements_offset,
+        super_blob_length: super_blob_length,
+        blob_length: blob_length
+    }
+}
+
+public machine code_signature_size(
+    code_limit: u64,
+    identifier_len: u64,
+    isa: u8
+) -> u64
+    requires code_limit <= MAX_CODE_LIMIT && identifier_len <= MAX_IDENT_LEN
+    ensures result <= 67108864u64
+    reaches none
+{
+    code_signature_layout(code_limit, identifier_len, isa).blob_length
+}
+
+machine write_be_u32_at(
+    out: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> u64
+    requires out.length >= 4u64 && pos <= out.length - 4u64
+    ensures result == pos + 4u64
+    reaches none
+{
+    out[pos] = ((v >> 24u32) & 0xffu32) as u8;
+    out[pos + 1u64] = ((v >> 16u32) & 0xffu32) as u8;
+    out[pos + 2u64] = ((v >> 8u32) & 0xffu32) as u8;
+    out[pos + 3u64] = (v & 0xffu32) as u8;
+    pos + 4u64
+}
+
+machine write_be_u64_at(
+    out: @mutable [u8],
+    pos: u64,
+    v: u64
+) -> u64
+    requires out.length >= 8u64 && pos <= out.length - 8u64
+    ensures result == pos + 8u64
+    reaches none
+{
+    let hi: u32 = ((v >> 32u64) & 0xffffffffu64) as u32;
+    let lo: u32 = (v & 0xffffffffu64) as u32;
+    let p1: u64 = write_be_u32_at(out, pos, hi);
+    write_be_u32_at(out, p1, lo)
+}
+
+machine copy_into(
+    src: @[u8],
+    dst: @mutable [u8],
+    pos: u64
+) -> u64
+    requires src.length <= dst.length && pos <= dst.length - src.length
+    ensures result == pos + src.length
+    reaches none
+{
+    loop (src, dst, pos, 0u64);
+    pos + src.length
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[i];
+                loop (src, dst, dst_pos + 1u64, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine zero_fill(
+    dst: @mutable [u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= dst.length
+    reaches none
+{
+    loop (dst, start, end)
+
+    machine loop(
+        dst: @mutable [u8],
+        i: u64,
+        end: u64
+    )
+        requires i <= end && end <= dst.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                dst[i] = 0u8;
+                loop (dst, i + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine sha256_small_bytes(
+    sha_state: @mutable |sha|::Sha256,
+    data: @[u8]
+) -> [u8; 32]
+    requires data.length <= 8192u64
+{
+    copy_msg(data, sha_state, 0u64);
+    sha_state.msg_n = data.length as + |np|::Wrapping;
+    |sha|::digest(sha_state);
+    sha_state.out32
+
+    machine copy_msg(
+        src: @[u8],
+        st: @mutable |sha|::Sha256,
+        i: u64
+    )
+        requires src.length <= 8192u64 && i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                st.msg[i] = src[i];
+                copy_msg(src, st, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Emits an ad-hoc Mach-O `CS_MAGIC_EMBEDDED_SIGNATURE` superblob for x86_64
+// (4 KiB pages) using core SHA-256 into `out[..blob_length]`.
+// Returns `blob_length` on success, or `0` if `out` is too small or page_size > 8192.
+public machine write_ad_hoc_code_signature(
+    sha_state: @mutable |sha|::Sha256,
+    code_bytes: @[u8],
+    executable_segment_limit: u64,
+    identifier: @[u8],
+    isa: u8,
+    main_binary: bool,
+    out: @mutable [u8]
+) -> u64
+    requires code_bytes.length <= MAX_CODE_LIMIT && identifier.length <= MAX_IDENT_LEN
+    ensures result <= out.length
+    terminates?
+{
+    let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
+    match layout.blob_length <= out.length && layout.blob_length >= 256u64 && layout.blob_length <= 67108864u64 && layout.page_size >= 4096u64
+            && layout.page_size <= 8192u64 && layout.page_count <= 65536u64 && layout.super_blob_length <= layout.blob_length && layout.code_directory_offset == SUPER_BLOB_HEADER_SIZE
+            && layout.identifier_offset == CODE_DIRECTORY_HEADER_SIZE && layout.special_hash_offset <= layout.hash_offset && layout.hash_offset <= layout.code_directory_length
+            && layout.code_directory_length <= layout.requirements_offset && layout.requirements_offset <= layout.blob_length - 20u64 && layout.entitlements_offset == layout.requirements_offset + REQUIREMENTS_BLOB_LEN
+            && 124u64 + identifier.length + 1u64 <= layout.blob_length {
+        false -> 0u64,
+        true -> {
+            // SuperBlob header (36 bytes): magic, length, count=3, 3 index entries.
+            let p0: u64 = write_be_u32_at(out, 0u64, 0xfade0cc0u32);
+            let p1: u64 = write_be_u32_at(out, p0, layout.super_blob_length as u32);
+            let p2: u64 = write_be_u32_at(out, p1, 3u32);
+            let p3: u64 = write_be_u32_at(out, p2, 0u32);
+            let p4: u64 = write_be_u32_at(out, p3, layout.code_directory_offset as u32);
+            let p5: u64 = write_be_u32_at(out, p4, 2u32);
+            let p6: u64 = write_be_u32_at(out, p5, layout.requirements_offset as u32);
+            let p7: u64 = write_be_u32_at(out, p6, 0x10000u32);
+            let p8: u64 = write_be_u32_at(out, p7, layout.entitlements_offset as u32);
+
+            // CodeDirectory header (88 bytes).
+            let c0: u64 = write_be_u32_at(out, p8, 0xfade0c02u32);
+            let c1: u64 = write_be_u32_at(out, c0, layout.code_directory_length as u32);
+            let c2: u64 = write_be_u32_at(out, c1, 0x20400u32);
+            let c3: u64 = write_be_u32_at(out, c2, 0x2u32);
+            let c4: u64 = write_be_u32_at(out, c3, layout.hash_offset as u32);
+            let c5: u64 = write_be_u32_at(out, c4, layout.identifier_offset as u32);
+            let c6: u64 = write_be_u32_at(out, c5, SPECIAL_SLOT_COUNT as u32);
+            let c7: u64 = write_be_u32_at(out, c6, layout.page_count as u32);
+            let c8: u64 = write_be_u32_at(out, c7, code_bytes.length as u32);
+            out[c8] = 32u8;
+            out[c8 + 1u64] = 2u8;
+            out[c8 + 2u64] = 0u8;
+            out[c8 + 3u64] = |misa|::macho_isa_code_signature_page_power(isa);
+            let c9: u64 = write_be_u32_at(out, c8 + 4u64, 0u32);
+            let c10: u64 = write_be_u32_at(out, c9, 0u32);
+            let c11: u64 = write_be_u32_at(out, c10, 0u32);
+            let c12: u64 = write_be_u32_at(out, c11, 0u32);
+            let c13: u64 = write_be_u64_at(out, c12, code_bytes.length);
+            let c14: u64 = write_be_u64_at(out, c13, 0u64);
+            let c15: u64 = write_be_u64_at(out, c14, executable_segment_limit);
+            let main_flag: u64 = match main_binary {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let c16: u64 = write_be_u64_at(out, c15, main_flag);
+
+            // Identifier + NUL + padding to special_hash_offset.
+            match identifier.length <= out.length && c16 <= out.length - identifier.length {
+                false -> 0u64,
+                true -> {
+                    let id_end: u64 = copy_into(identifier, out, c16);
+                    out[id_end] = 0u8;
+                    let spec_abs: u64 = SUPER_BLOB_HEADER_SIZE + layout.special_hash_offset;
+                    match id_end + 1u64 <= spec_abs && spec_abs + 64u64 <= layout.blob_length {
+                        false -> 0u64,
+                        true -> {
+                            zero_fill(out, id_end + 1u64, spec_abs);
+                            let req_hash_end: u64 = copy_into(@EMPTY_REQUIREMENTS_SHA256[..], out, spec_abs);
+                            zero_fill(out, req_hash_end, req_hash_end + 32u64);
+                            let hash_abs: u64 = req_hash_end + 32u64;
+                            let after_pages: u64 = write_page_hashes(sha_state, code_bytes, layout.page_size, layout.page_count, 0u64, out, hash_abs);
+                            match after_pages == layout.requirements_offset {
+                                false -> 0u64,
+                                true -> {
+                                    let r_end: u64 = copy_into(@REQUIREMENTS_BLOB[..], out, layout.requirements_offset);
+                                    let e_end: u64 = copy_into(@EMPTY_ENTITLEMENTS_BLOB[..], out, r_end);
+                                    zero_fill(out, e_end, layout.blob_length);
+                                    layout.blob_length
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_page_hashes(
+        sha_state: @mutable |sha|::Sha256,
+        code: @[u8],
+        page_size: u64,
+        page_count: u64,
+        page_idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires page_size >= 1u64
+            && page_size <= 8192u64
+            && page_count <= 65536u64
+            && page_idx <= page_count
+            && code.length <= MAX_CODE_LIMIT
+            && pos <= out.length
+        terminates by page_count - page_idx
+    {
+        transition page_idx < page_count {
+            false -> pos,
+            true -> {
+                let start: u64 = page_idx * page_size;
+                match start <= code.length && out.length >= 32u64 && pos <= out.length - 32u64 {
+                    false -> pos,
+                    true -> {
+                        let rem: u64 = code.length - start;
+                        let chunk: u64 = match rem < page_size {
+                            true -> rem,
+                            false -> page_size
+                        };
+                        let end: u64 = start + chunk;
+                        let dig: [u8; 32] = sha256_small_bytes(sha_state, @code[start..end]);
+                        let next_pos: u64 = copy_into(@dig[..], out, pos);
+                        write_page_hashes(sha_state, code, page_size, page_count, page_idx + 1u64, out, next_pos)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_be_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+    reaches none
+{
+    ((bytes[offset] as u32) << 24u32) | ((bytes[offset + 1u64] as u32) << 16u32) | ((bytes[offset + 2u64] as u32) << 8u32) | (bytes[offset + 3u64] as u32)
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+    reaches none
+{
+    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
+}
+
+// Parses `LC_CODE_SIGNATURE` (0x1d) from a Mach-O image and returns the byte
+// span of the NUL-terminated signing identifier inside `bytes`.
+public machine parse_code_signature_identifier(
+    bytes: @[u8]
+) -> IdentifierSpanResult
+    reaches none
+    terminates?
+{
+    match bytes.length < 32u64 {
+        true -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+        false -> {
+            let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
+            scan_cmds(bytes, cmd_count, 0u64, 32u64, false, 0u64, 0u64)
+        }
+    }
+
+    machine find_nul(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        i: u64
+    ) -> IdentifierSpanResult
+        requires start <= i && i <= end && end <= bytes.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> IdentifierSpanResult { found: true, start: start, len: i - start },
+                    false -> find_nul(bytes, start, end, i + 1u64)
+                },
+            _ -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
+        }
+    }
+
+    machine parse_blob(
+        bytes: @[u8],
+        sig_off: u64,
+        sig_size: u64
+    ) -> IdentifierSpanResult
+        reaches none
+    {
+        match bytes.length >= 24u64 && sig_off <= 4294967295u64 && sig_size >= 24u64 && sig_size <= 4294967295u64 && sig_size <= bytes.length
+                && sig_off <= bytes.length - sig_size && sig_off <= bytes.length - 24u64 {
+            false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+            true -> {
+                let sig_end: u64 = sig_off + sig_size;
+                match read_be_u32(bytes, sig_off) == 0xfade0cc0u32 {
+                    false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                    true -> {
+                        let cd_rel: u64 = read_be_u32(bytes, sig_off + 16u64) as u64;
+                        match cd_rel <= sig_size - 24u64 {
+                            false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                            true -> {
+                                let cd_off: u64 = sig_off + cd_rel;
+                                match cd_off <= bytes.length - 24u64 && cd_off <= sig_end {
+                                    false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                                    true ->
+                                        match read_be_u32(bytes, cd_off) == 0xfade0c02u32 {
+                                            false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                                            true -> {
+                                                let id_rel: u64 = read_be_u32(bytes, cd_off + 20u64) as u64;
+                                                match id_rel <= sig_end - cd_off {
+                                                    false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                                                    true -> {
+                                                        let id_off: u64 = cd_off + id_rel;
+                                                        find_nul(bytes, id_off, sig_end, id_off)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_cmds(
+        bytes: @[u8],
+        cmd_count: u64,
+        idx: u64,
+        cursor: u64,
+        has_sig: bool,
+        sig_off: u64,
+        sig_size: u64
+    ) -> IdentifierSpanResult
+        requires idx <= cmd_count && cursor <= bytes.length
+        reaches none
+        terminates by cmd_count - idx
+    {
+        transition idx < cmd_count {
+            false ->
+                match has_sig {
+                    true -> parse_blob(bytes, sig_off, sig_size),
+                    false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
+                },
+            true ->
+                match bytes.length >= 8u64 && cursor <= bytes.length - 8u64 {
+                    false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                    true -> {
+                        let cmd: u32 = read_le_u32(bytes, cursor);
+                        let cmd_size: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
+                        match cmd_size <= bytes.length - cursor {
+                            false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                            true ->
+                                match cmd == 0x1du32 {
+                                    true ->
+                                        match !has_sig && cmd_size >= 16u64 && bytes.length >= 16u64 && cursor <= bytes.length - 16u64 {
+                                            false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                                            true -> {
+                                                let off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                                let sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
+                                                scan_cmds(bytes, cmd_count, idx + 1u64, cursor + cmd_size, true, off, sz)
+                                            }
+                                        },
+                                    false -> scan_cmds(bytes, cmd_count, idx + 1u64, cursor + cmd_size, has_sig, sig_off, sig_size)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}

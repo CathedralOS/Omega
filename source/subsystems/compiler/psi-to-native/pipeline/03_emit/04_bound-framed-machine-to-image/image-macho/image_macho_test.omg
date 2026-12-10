@@ -1,0 +1,341 @@
+// Unit tests for image_macho mirroring Rust tests in
+// `image-macho/src/{file_layout/plan,code_signature,dyld_linking/rebases}/tests.rs`.
+
+use {omega}/language/core/cryptography/sha256.omg as sha;
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use isa.omg as misa;
+use code_signature.omg as cs;
+use plan.omg as mplan;
+use rebases.omg as mreb;
+
+public data MachoTestBufs {
+    sha_state: |sha|::Sha256;
+    code: [u8; 4097];
+    sig_blob: [u8; 512];
+    macho_img: [u8; 512];
+    relocs: [|mreb|::RelocationInput; 4];
+    sites: [|mreb|::MachoRebaseSite; 4];
+    rebase_bytes: [u8; 64];
+    data_bytes: [u8; 16];
+}
+
+public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap terminates?;
+
+public machine with_macho_bufs<const Test: MachoTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: MachoTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    match a.length == b.length {
+        true -> cmp(a, b, 0u64),
+        false -> false
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        reaches none
+        terminates by a.length - i
+    {
+        transition {
+            i >= a.length -> true,
+            a[i] != b[i] -> false,
+            _ -> cmp(a, b, i + 1u64)
+        }
+    }
+}
+
+machine write_le_u32(
+    dst: @mutable [u8],
+    off: u64,
+    v: u32
+)
+    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    reaches none
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    dst[off] = b[0];
+    dst[off + 1u64] = b[1];
+    dst[off + 2u64] = b[2];
+    dst[off + 3u64] = b[3];
+}
+
+machine copy_slice(
+    src: @[u8],
+    dst: @mutable [u8],
+    off: u64
+)
+    requires src.length <= dst.length && off <= dst.length - src.length
+    reaches none
+{
+    loop (src, dst, off, 0u64)
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[i];
+                loop (src, dst, dst_pos + 1u64, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public trait ImageMachoTests {
+    machine run(
+        bufs: @mutable MachoTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_macho_isa_and_container_plan(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    let _unused: u64 = bufs.code.length;
+    assert_true(|misa|::macho_isa_from_format(|tp|::FMT_MACHO, |tp|::ARCH_AARCH64) == |misa|::MACHO_ISA_AARCH64);
+    assert_true(|misa|::macho_isa_from_format(|tp|::FMT_MACHO, |tp|::ARCH_X86_64) == |misa|::MACHO_ISA_X86_64);
+    assert_true(|misa|::macho_isa_from_format(|tp|::FMT_ELF, |tp|::ARCH_X86_64) == |misa|::MACHO_ISA_NONE);
+    assert_true(|misa|::macho_isa_page_size(|misa|::MACHO_ISA_AARCH64) == 0x4000u64);
+    assert_true(|misa|::macho_isa_page_size(|misa|::MACHO_ISA_X86_64) == 0x1000u64);
+    assert_true(|mplan|::macho_dylib_command_size(25u64) == 56u64);
+
+    // Mirrors Rust `plans_macho_data_bss_and_linkedit_layout` (AArch64, 16 KiB pages).
+    let page: u64 = 0x4000u64;
+    let inp1: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
+        text_len: 3u64,
+        data_len: 5u64,
+        bss_size: 7u64,
+        bss_alignment: 8u64,
+        import_count: 1u64,
+        rebase_size: 0u64,
+        bind_size: 12u64,
+        dylib_count: 1u64,
+        dylib_commands_size: 56u64,
+        code_signature_identifier_len: 13u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 0u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    };
+    let p1: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp1);
+    assert_true(p1.has_dyld_info && p1.has_data_segment && p1.has_data_segment_index && p1.data_segment_index == 2u8);
+    assert_true(p1.command_count == 13u64);
+    assert_true(p1.text_offset < page && p1.data_offset == page);
+    assert_true(p1.text_address == |mplan|::MACHO_EXECUTABLE_BASE + p1.text_offset);
+    assert_true(p1.data_address == |mplan|::MACHO_EXECUTABLE_BASE + page);
+    assert_true(p1.bss_address == |mplan|::MACHO_EXECUTABLE_BASE + page + 8u64);
+    assert_true(p1.data_vm_size == page);
+    assert_true(p1.bind_offset == page * 2u64);
+    assert_true(p1.code_signature_offset == page * 3u64);
+    assert_true(p1.linkedit_vmaddr == |mplan|::MACHO_EXECUTABLE_BASE + page * 2u64);
+    assert_true(p1.linkedit_filesize >= p1.code_signature_size);
+
+    // Mirrors Rust `rebase_only_image_keeps_distinct_linkedit_offsets`.
+    let inp2: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
+        text_len: 4u64,
+        data_len: 8u64,
+        bss_size: 0u64,
+        bss_alignment: 1u64,
+        import_count: 0u64,
+        rebase_size: 5u64,
+        bind_size: 0u64,
+        dylib_count: 1u64,
+        dylib_commands_size: 56u64,
+        code_signature_identifier_len: 13u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 0u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    };
+    let p2: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp2);
+    assert_true(p2.has_dyld_info);
+    assert_true(p2.rebase_offset == page * 2u64);
+    assert_true(p2.bind_offset == page * 2u64 + 8u64);
+    assert_true(p2.linkedit_offset == page * 2u64);
+    assert_true(p2.code_signature_offset == page * 3u64);
+}
+
+public machine test_code_signature_sha256_and_identifier_roundtrip(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    // Verify precomputed EMPTY_REQUIREMENTS_SHA256 matches live core SHA-256!
+    let live_req_hash: [u8; 32] = |cs|::sha256_small_bytes(@mutable bufs.sha_state, @|cs|::REQUIREMENTS_BLOB[..]);
+    assert_true(bytes_eq(@live_req_hash[..], @|cs|::EMPTY_REQUIREMENTS_SHA256[..]));
+
+    // Mirrors Rust `recorded_signature_extent_is_the_emitted_blob_length` on x86_64 (4096 and 4097 bytes).
+    let ident: @[u8] = "omega-program";
+    let expected_sz1: u64 = |cs|::code_signature_size(4096u64, ident.length, |misa|::MACHO_ISA_X86_64);
+    let written1: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.code[0..4096],
+        4096u64,
+        ident,
+        |misa|::MACHO_ISA_X86_64,
+        true,
+        @mutable bufs.sig_blob[..]
+    );
+    assert_true(written1 == expected_sz1 && written1 > 0u64);
+
+    let expected_sz2: u64 = |cs|::code_signature_size(4097u64, ident.length, |misa|::MACHO_ISA_X86_64);
+    let written2: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.code[0..4097],
+        4097u64,
+        ident,
+        |misa|::MACHO_ISA_X86_64,
+        true,
+        @mutable bufs.sig_blob[..]
+    );
+    assert_true(written2 == expected_sz2 && written2 > written1 && written2 <= 448u64);
+
+    // Embed sig_blob into a minimal Mach-O header + LC_CODE_SIGNATURE (0x1d) and round-trip parse identifier!
+    write_le_u32(@mutable bufs.macho_img[..], 16u64, 1u32);
+    write_le_u32(@mutable bufs.macho_img[..], 32u64, 0x1du32);
+    write_le_u32(@mutable bufs.macho_img[..], 36u64, 16u32);
+    write_le_u32(@mutable bufs.macho_img[..], 40u64, 64u32);
+    write_le_u32(@mutable bufs.macho_img[..], 44u64, written2 as u32);
+    copy_slice(@bufs.sig_blob[0..written2], @mutable bufs.macho_img[..], 64u64);
+
+    let parsed: |cs|::IdentifierSpanResult = |cs|::parse_code_signature_identifier(@bufs.macho_img[..]);
+    assert_true(parsed.found && parsed.len == ident.length && parsed.start <= bufs.macho_img.length - parsed.len);
+    let end: u64 = parsed.start + parsed.len;
+    assert_true(bytes_eq(@bufs.macho_img[parsed.start..end], ident));
+}
+
+public machine test_macho_rebase_encoding_and_pointer_validation(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust `data_absolute_relocations_become_exact_dyld_pointer_sites`:
+    // offsets [0x90, 0x08] -> exact golden bytes [0x11, 0x22, 0x08, 0x51, 0x22, 0x90, 0x01, 0x51, 0x00]!
+    bufs.relocs[0] = |mreb|::RelocationInput {
+        kind: |mreb|::RELOC_ABSOLUTE64,
+        section: |mreb|::SECTION_DATA,
+        offset: 0x90u64,
+        byte_width: 8u64,
+        symbol_valid: true,
+        symbol_section: |mreb|::SECTION_TEXT,
+        symbol_offset: 4u64,
+        addend: 0i64
+    };
+    bufs.relocs[1] = |mreb|::RelocationInput {
+        kind: |mreb|::RELOC_ABSOLUTE64,
+        section: |mreb|::SECTION_DATA,
+        offset: 0x08u64,
+        byte_width: 8u64,
+        symbol_valid: true,
+        symbol_section: |mreb|::SECTION_TEXT,
+        symbol_offset: 4u64,
+        addend: 0i64
+    };
+    let r1: |mreb|::MachoRebaseResult = |mreb|::build_macho_rebase_info(
+        @bufs.relocs[0..2],
+        0x98u64,
+        2u8,
+        @mutable bufs.sites[..],
+        @mutable bufs.rebase_bytes[..]
+    );
+    assert_true(r1.status == |mreb|::REBASE_OK && r1.site_count == 2u64 && r1.byte_len == 9u64);
+    let golden: [u8; 9] = [
+        0x11u8,
+        0x22u8,
+        0x08u8,
+        0x51u8,
+        0x22u8,
+        0x90u8,
+        0x01u8,
+        0x51u8,
+        0x00u8
+    ];
+    assert_true(bytes_eq(@bufs.rebase_bytes[0..9], @golden[..]));
+
+    // Duplicate site refused.
+    bufs.relocs[1].offset = 0x90u64;
+    let r_dup: |mreb|::MachoRebaseResult = |mreb|::build_macho_rebase_info(
+        @bufs.relocs[0..2],
+        0x98u64,
+        2u8,
+        @mutable bufs.sites[..],
+        @mutable bufs.rebase_bytes[..]
+    );
+    assert_true(r_dup.status == |mreb|::REBASE_ERR_DUPLICATE_SITE);
+
+    // Non-Data section, bad width, unaligned offset, and invalid symbol all refused.
+    bufs.relocs[0].section = |mreb|::SECTION_TEXT;
+    assert_true(|mreb|::build_macho_rebase_info(@bufs.relocs[0..1], 0x98u64, 2u8, @mutable bufs.sites[..], @mutable bufs.rebase_bytes[..]).status == |mreb|::REBASE_ERR_BAD_SECTION);
+    bufs.relocs[0].section = |mreb|::SECTION_DATA;
+    bufs.relocs[0].byte_width = 4u64;
+    assert_true(|mreb|::build_macho_rebase_info(@bufs.relocs[0..1], 0x98u64, 2u8, @mutable bufs.sites[..], @mutable bufs.rebase_bytes[..]).status == |mreb|::REBASE_ERR_BAD_WIDTH);
+    bufs.relocs[0].byte_width = 8u64;
+    bufs.relocs[0].offset = 1u64;
+    assert_true(|mreb|::build_macho_rebase_info(@bufs.relocs[0..1], 0x98u64, 2u8, @mutable bufs.sites[..], @mutable bufs.rebase_bytes[..]).status == |mreb|::REBASE_ERR_UNALIGNED);
+
+    // Preferred pointer replay validation (mirrors Rust `preferred_pointer_replay_rejects_mutated_patched_bytes`).
+    bufs.sites[0] = |mreb|::MachoRebaseSite {
+        offset: 0u64,
+        symbol_section: |mreb|::SECTION_TEXT,
+        symbol_offset: 4u64,
+        addend: 3i64
+    };
+    let expected_ptr: u64 = 0x100001000u64 + 4u64 + 3u64;
+    let ptr_bytes: [u8; 8] = |cb|::u64_to_le_bytes(expected_ptr);
+    copy_slice(@ptr_bytes[..], @mutable bufs.data_bytes[..], 0u64);
+    assert_true(|mreb|::validate_patched_preferred_pointers(@bufs.sites[0..1], @bufs.data_bytes[0..8], 0x100001000u64, 0x100004000u64, 0x100005000u64) == |mreb|::REBASE_OK);
+
+    bufs.data_bytes[0] = bufs.data_bytes[0] ^ 1u8;
+    assert_true(|mreb|::validate_patched_preferred_pointers(@bufs.sites[0..1], @bufs.data_bytes[0..8], 0x100001000u64, 0x100004000u64, 0x100005000u64) == |mreb|::REBASE_ERR_POINTER_MISMATCH);
+}
