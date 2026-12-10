@@ -1500,7 +1500,8 @@ machine lower_contract_cmp(
             terminates?
         {
             transition {
-                value > 0 && value <= ir.val_count && value < |fir|::MAX_VALS && ir.vals[value].type_id == |fir|::TY_BORROW -> shared_root(prog, ir, did, value),
+                value > 0 && value <= ir.val_count && value < |fir|::MAX_VALS && (ir.vals[value].type_id == |fir|::TY_BORROW || ir.vals[value].type_id == |fir|::TY_BORROW_MUT) ->
+                    whole_borrow_root(prog, ir, did, value),
                 value > 0 && value <= ir.val_count && value < |fir|::MAX_VALS -> spill(prog, did, value, pos, ir),
                 _ -> 0
             }
@@ -1513,7 +1514,7 @@ machine lower_contract_cmp(
             {
                 got > 0 && got < |arena|::MAX_DECLS && (got == want || prog.decls[got].mono_origin_decl == want)
             }
-            machine shared_root(
+            machine whole_borrow_root(
                 prog: @|pops|::ProgramArena,
                 ir: @|fir|::FlatIR,
                 did: u64,
@@ -1524,7 +1525,13 @@ machine lower_contract_cmp(
             {
                 let di: u64 = ir.vals[value].def_inst;
                 transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
-                    true -> borrowed_sum(prog, ir, did, value, ir.insts[di]),
+                    true -> {
+                        let access: u64 = match ir.vals[value].type_id == |fir|::TY_BORROW_MUT {
+                            true -> 1,
+                            false -> 0
+                        };
+                        borrowed_sum(prog, ir, did, value, ir.insts[di], access)
+                    },
                     false -> 0
                 }
             }
@@ -1533,15 +1540,35 @@ machine lower_contract_cmp(
                 ir: @|fir|::FlatIR,
                 did: u64,
                 value: u64,
-                borrow: |fir|::Inst
+                borrow: |fir|::Inst,
+                access: u64
             ) -> u64
                 terminates?
             {
                 let pid: u64 = borrow.arg0;
-                // The shared loan keeps its original whole sum stable through the call.
-                transition borrow.op == |fir|::OP_BORROW && borrow.imm == 0 && borrow.dst == value && pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES
-                        && sum_did_matches(prog, |fir|::data_decl_id(|fir|::strip_domains(prog, ir.places[pid].type_id)), did) {
-                    true -> pid,
+                transition borrow.dst == value && pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+                    true -> {
+                        let place: |fir|::Place = ir.places[pid];
+                        let pty: u16 = |fir|::strip_domains(prog, place.type_id);
+                        let whole: bool = borrow.op == |fir|::OP_BORROW && borrow.imm == access;
+                        let access_mode: u64 = match access == 1 {
+                            true -> |fir|::ACCESS_MUT,
+                            false -> |fir|::ACCESS_SHARED
+                        };
+                        // Parameter bindings cannot be redirected after argument evaluation.
+                        let reborrow: bool = place.kind == |fir|::PLACE_PARAM && borrow.op == |fir|::OP_REBORROW && borrow.arg1 == |fir|::FIELD_WHOLE
+                            && borrow.imm == (access_mode << 32) && (pty == |fir|::TY_BORROW || pty == |fir|::TY_BORROW_MUT);
+                        // The predicate observes the same sum through either whole-value loan.
+                        let carrier: u16 = match {
+                            whole -> pty,
+                            reborrow -> |fir|::strip_domains(prog, place.elem_type),
+                            _ -> |fir|::TY_NONE
+                        };
+                        match sum_did_matches(prog, |fir|::data_decl_id(carrier), did) {
+                            true -> pid,
+                            false -> 0
+                        }
+                    },
                     false -> 0
                 }
             }
@@ -1629,7 +1656,11 @@ machine lower_contract_cmp(
         terminates?
     {
         let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, did, |lcor|::ctok_abs_start(ts, var_tok, base), |lcor|::ctok_len(ts, var_tok));
-        let is_deref: u64 = match pid > 0 && pid < |fir|::MAX_PLACES && (ir.places[pid].type_id == |fir|::TY_BORROW || ir.places[pid].type_id == |fir|::TY_BORROW_MUT) {
+        let pty: u16 = match pid > 0 && pid < |fir|::MAX_PLACES {
+            true -> |fir|::strip_domains(prog, ir.places[pid].type_id),
+            _ -> |fir|::TY_NONE
+        };
+        let is_deref: u64 = match pty == |fir|::TY_BORROW || pty == |fir|::TY_BORROW_MUT {
             true -> 1,
             _ -> 0
         };
@@ -1978,7 +2009,7 @@ machine lower_contract_arith_cmp(
             _ -> |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
         };
         transition lhs.val_id > 0 && rhs.val_id > 0 {
-            true -> emit_cmp_pair(prog, lhs, rhs, ck, pos, ir),
+            true -> emit_cmp_pair(prog, lhs, rhs, ck, false, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos)
         }
     }
@@ -2024,10 +2055,9 @@ machine lower_contract_arith_cmp(
         let pos: u64 = |lcor|::ctok_abs_start(ts, lhs.next_tok, base);
         let lb: u16 = |fir|::strip_domains(prog, lhs.type_id);
         let lhs_narrow_u: bool = lb == |fir|::TY_U8 || lb == |fir|::TY_U16 || lb == |fir|::TY_U32;
-        let rhs_is_len: bool = lhs_narrow_u && lhs.next_tok < 4091 && |lcor|::ctok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(
-            ts,
-            lhs.next_tok + 2
-        ) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, lhs.next_tok + 3) == |lex|::TOK_IDENT && |lcor|::span_eq(
+        let signed_in_contract: bool = |fir|::is_signed_type(lb) && (ir.erased_mode & |fir|::INST_ERASED) != 0;
+        let rhs_is_len: bool = (lhs_narrow_u || signed_in_contract) && lhs.next_tok < 4091 && |lcor|::ctok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT
+            && |lcor|::ctok_kind(ts, lhs.next_tok + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, lhs.next_tok + 3) == |lex|::TOK_IDENT && |lcor|::span_eq(
             src,
             |lcor|::ctok_abs_start(ts, lhs.next_tok + 3, base),
             |lcor|::ctok_len(ts, lhs.next_tok + 3),
@@ -2038,13 +2068,20 @@ machine lower_contract_arith_cmp(
             _ -> lhs.type_id
         };
         let rhs: |lcor|::ExprResult = lower_contract_arith_sub(src, prog, ts, lhs.next_tok + 1, base, rhs_exp, subst_did, subst_ca, res_vid, rval_sub, ir);
-        emit_cmp_pair(prog, lhs, rhs, k, pos, ir)
+        let rhs_inst: u64 = match signed_in_contract && rhs_is_len && lhs.next_tok < 4091 && rhs.next_tok == lhs.next_tok + 4 && rhs.val_id > 0
+                && rhs.val_id < |fir|::MAX_VALS {
+            true -> ir.vals[rhs.val_id].def_inst,
+            _ -> 0
+        };
+        let signed_length_cmp: bool = rhs_inst > 0 && rhs_inst < |fir|::MAX_INSTS && (ir.insts[rhs_inst].op == |fir|::OP_SLICE_LEN || ir.insts[rhs_inst].op == |fir|::OP_CONST_INT);
+        emit_cmp_pair(prog, lhs, rhs, k, signed_length_cmp, pos, ir)
     }
     machine emit_cmp_pair(
         prog: @|pops|::ProgramArena,
         lhs: |lcor|::ExprResult,
         rhs: |lcor|::ExprResult,
         k: u16,
+        signed_length_cmp: bool,
         pos: u64,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
@@ -2091,7 +2128,9 @@ machine lower_contract_arith_cmp(
             true -> lv,
             _ -> rhs.val_id
         };
-        let vid: u64 = match lv > 0 && rhs.val_id > 0 && rt == eff_lt {
+        // The erased checker compares signed magnitudes. Keeping the original
+        // signed operand makes this bound independent of the index's lower bound.
+        let vid: u64 = match lv > 0 && rhs.val_id > 0 && (rt == eff_lt || (signed_length_cmp && rt == |fir|::TY_U64)) {
             true ->
                 match is_flt {
                     true -> |lcor|::emit_val_inst_local(|fir|::OP_FCMP, |fir|::TY_BOOL, lv, rhs.val_id, fcmp_imm, pos, ir),

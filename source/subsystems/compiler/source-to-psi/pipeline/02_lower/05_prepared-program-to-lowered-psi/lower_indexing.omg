@@ -1574,7 +1574,8 @@ machine lower_contract_plain_leaf(
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
         transition {
-            ins.op == |fir|::OP_BORROW_FIELD && pid > 0 && pid < |fir|::MAX_PLACES -> deref_arg_field(prog, next_i, ins, pid, exp_ty, pos, ir),
+            ins.op == |fir|::OP_BORROW_FIELD && pid > 0 && pid < |fir|::MAX_PLACES ->
+                deref_arg_field(prog, next_i, ins, ir.field_borrows[di].carrier, pid, exp_ty, pos, ir),
             pid > 0 && pid < |fir|::MAX_PLACES -> deref_arg_place(prog, next_i, ins.op, pid, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
@@ -1583,6 +1584,7 @@ machine lower_contract_plain_leaf(
         prog: @|pops|::ProgramArena,
         next_i: u64,
         ins: |fir|::Inst,
+        carrier: u16,
         pid: u64,
         exp_ty: u16,
         pos: u64,
@@ -1591,11 +1593,10 @@ machine lower_contract_plain_leaf(
         requires pid < |fir|::MAX_PLACES
         terminates?
     {
-        let fty: u16 = match exp_ty != |fir|::TY_NONE {
-            true -> exp_ty,
-            _ -> |fir|::TY_I32
+        let vid: u64 = match carrier != |fir|::TY_NONE {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, carrier, pid, ins.arg1, ins.imm & 4294967295, pos, ir),
+            _ -> 0
         };
-        let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_FIELD_READ, fty, pid, ins.arg1, ins.imm & 4294967295, pos, ir);
         transition vid > 0 && vid < |fir|::MAX_VALS {
             true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
