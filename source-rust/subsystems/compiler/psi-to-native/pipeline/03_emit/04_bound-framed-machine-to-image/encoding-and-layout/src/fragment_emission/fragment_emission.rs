@@ -129,6 +129,11 @@ pub(super) fn emit_functions(
             } else {
                 None
             };
+            crate::post_alloc_opt::optimize_function_fragment(
+                &mut fragment,
+                &mut frame.epilogues,
+                selected.target.architecture,
+            )?;
             crate::frame_application::patch_branches(
                 &mut fragment,
                 &mut frame.epilogues,

@@ -1,0 +1,428 @@
+use super::aarch64_decode::{
+    PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, encode_post_index_pair,
+    encode_post_index_single,
+};
+use super::aarch64_ldpstp::optimize_aarch64_region;
+use super::scheduler::schedule_region;
+use super::x86_decode::decode_x86_64;
+use super::{optimize_function_fragment, replay_optimized_source};
+use machine_code::{
+    FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBlockSpan,
+    FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan,
+};
+use selected_instructions::{
+    MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId, SelectedInstructionId,
+    SelectedInstructionProvenance,
+};
+use semantic_vocabulary::{EdgeId, MachineId};
+use target::Architecture;
+use target_vocabulary::TerminalPsiProvenance;
+
+fn ldr_x(rt: u32, rn: u32, byte_off: u32) -> u32 {
+    debug_assert!(byte_off.is_multiple_of(8));
+    0xf940_0000 | ((byte_off / 8) << 10) | (rn << 5) | rt
+}
+
+fn str_x(rt: u32, rn: u32, byte_off: u32) -> u32 {
+    debug_assert!(byte_off.is_multiple_of(8));
+    0xf900_0000 | ((byte_off / 8) << 10) | (rn << 5) | rt
+}
+
+fn ldr_q(rt: u32, rn: u32, byte_off: u32) -> u32 {
+    debug_assert!(byte_off.is_multiple_of(16));
+    0x3dc0_0000 | ((byte_off / 16) << 10) | (rn << 5) | rt
+}
+
+fn str_q(rt: u32, rn: u32, byte_off: u32) -> u32 {
+    debug_assert!(byte_off.is_multiple_of(16));
+    0x3d80_0000 | ((byte_off / 16) << 10) | (rn << 5) | rt
+}
+
+fn add_imm(rd: u32, rn: u32, imm12: u32) -> u32 {
+    0x9100_0000 | ((imm12 & 0xfff) << 10) | (rn << 5) | rd
+}
+
+fn sub_imm(rd: u32, rn: u32, imm12: u32) -> u32 {
+    0xd100_0000 | ((imm12 & 0xfff) << 10) | (rn << 5) | rd
+}
+
+fn add_reg(rd: u32, rn: u32, rm: u32) -> u32 {
+    0x8b00_0000 | (rm << 16) | (rn << 5) | rd
+}
+
+fn subs_reg(rd: u32, rn: u32, rm: u32) -> u32 {
+    0xeb00_0000 | (rm << 16) | (rn << 5) | rd
+}
+
+fn csel_eq(rd: u32, rn: u32, rm: u32) -> u32 {
+    0x9a80_0000 | (rm << 16) | (rn << 5) | rd
+}
+
+fn mul_reg(rd: u32, rn: u32, rm: u32) -> u32 {
+    0x9b00_7c00 | (rm << 16) | (rn << 5) | rd
+}
+
+#[test]
+fn pairs_adjacent_64bit_loads_and_stores_into_ldp_stp() {
+    let mut loads = [Some(ldr_x(0, 31, 16)), Some(ldr_x(1, 31, 24))];
+    assert!(optimize_aarch64_region(&mut loads));
+    assert_eq!(
+        loads,
+        [encode_ldp_stp(true, PairRegClass::X, 0, 1, 31, 16), None]
+    );
+
+    // Reversed offset order (`off+8` then `off`) still pairs with canonical `(rt_lo, rt_hi)`.
+    let mut rev_stores = [Some(str_x(2, 10, 40)), Some(str_x(3, 10, 32))];
+    assert!(optimize_aarch64_region(&mut rev_stores));
+    assert_eq!(
+        rev_stores,
+        [encode_ldp_stp(false, PairRegClass::X, 3, 2, 10, 32), None]
+    );
+}
+
+#[test]
+fn pairs_adjacent_128bit_simd_loads_and_stores() {
+    let mut q_loads = [Some(ldr_q(0, 1, 0)), Some(ldr_q(1, 1, 16))];
+    assert!(optimize_aarch64_region(&mut q_loads));
+    assert_eq!(
+        q_loads,
+        [encode_ldp_stp(true, PairRegClass::Q, 0, 1, 1, 0), None]
+    );
+
+    let mut q_stores = [Some(str_q(4, 2, 32)), Some(str_q(5, 2, 48))];
+    assert!(optimize_aarch64_region(&mut q_stores));
+    assert_eq!(
+        q_stores,
+        [encode_ldp_stp(false, PairRegClass::Q, 4, 5, 2, 32), None]
+    );
+}
+
+#[test]
+fn rejects_illegal_ldp_same_dest_and_clobbered_base_and_out_of_range() {
+    // Negative twin 1: `ldp x0, x0, [sp, #0]` is CONSTRAINED UNPREDICTABLE on AArch64.
+    let mut same_dest = [Some(ldr_x(0, 31, 0)), Some(ldr_x(0, 31, 8))];
+    assert!(!optimize_aarch64_region(&mut same_dest));
+
+    // Negative twin 2: first load overwrites base register `x1`, so second load uses new `x1`.
+    let mut clobber_base = [Some(ldr_x(1, 1, 0)), Some(ldr_x(2, 1, 8))];
+    assert!(!optimize_aarch64_region(&mut clobber_base));
+
+    // Negative twin 3: offset 512 exceeds signed 7-bit scaled range `[-512, 504]` for 64-bit ldp.
+    let mut out_of_range = [Some(ldr_x(0, 31, 512)), Some(ldr_x(1, 31, 520))];
+    assert!(!optimize_aarch64_region(&mut out_of_range));
+}
+
+#[test]
+fn aliasing_store_blocks_non_adjacent_ldp_pairing_but_disjoint_allows_it() {
+    // Negative twin: unknown-base store `[x5, #0]` may alias `[x1, #8]` -> must NOT pair.
+    let mut aliasing = [
+        Some(ldr_x(0, 1, 0)),
+        Some(str_x(9, 5, 0)),
+        Some(ldr_x(2, 1, 8)),
+    ];
+    assert!(!optimize_aarch64_region(&mut aliasing));
+
+    // Positive twin: same-base disjoint store `[x1, #64]` cannot alias `[x1, #8]` -> pairs!
+    let mut disjoint = [
+        Some(ldr_x(0, 1, 0)),
+        Some(str_x(9, 1, 64)),
+        Some(ldr_x(2, 1, 8)),
+    ];
+    assert!(optimize_aarch64_region(&mut disjoint));
+    assert_eq!(
+        disjoint,
+        [
+            encode_ldp_stp(true, PairRegClass::X, 0, 2, 1, 0),
+            Some(str_x(9, 1, 64)),
+            None
+        ]
+    );
+}
+
+#[test]
+fn folds_post_index_single_and_pair_loads_and_stores() {
+    // `ldr x0, [x1, #0]; add x1, x1, #8` -> `ldr x0, [x1], #8`
+    let mut seq = [Some(ldr_x(0, 1, 0)), Some(add_imm(1, 1, 8))];
+    assert!(optimize_aarch64_region(&mut seq));
+    assert_eq!(
+        seq,
+        [
+            encode_post_index_single(true, SingleRegClass::X, 0, 1, 8),
+            None
+        ]
+    );
+
+    // `str q2, [x3, #0]; sub x3, x3, #16` -> `str q2, [x3], #-16`
+    let mut q_seq = [Some(str_q(2, 3, 0)), Some(sub_imm(3, 3, 16))];
+    assert!(optimize_aarch64_region(&mut q_seq));
+    assert_eq!(
+        q_seq,
+        [
+            encode_post_index_single(false, SingleRegClass::Q, 2, 3, -16),
+            None
+        ]
+    );
+
+    // Pairing followed by post-index: `ldr x0, [x1, #0]; ldr x2, [x1, #8]; add x1, x1, #16`
+    // -> `ldp x0, x2, [x1], #16`!
+    let mut pair_post = [
+        Some(ldr_x(0, 1, 0)),
+        Some(ldr_x(2, 1, 8)),
+        Some(add_imm(1, 1, 16)),
+    ];
+    assert!(optimize_aarch64_region(&mut pair_post));
+    assert_eq!(
+        pair_post,
+        [
+            encode_post_index_pair(true, PairRegClass::X, 0, 2, 1, 16),
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
+fn rejects_illegal_post_index_base_eq_rt_sp_intervening_use_and_range() {
+    // Negative twin 1: `base == rt` is CONSTRAINED UNPREDICTABLE on AArch64.
+    let mut base_eq_rt = [Some(ldr_x(1, 1, 0)), Some(add_imm(1, 1, 8))];
+    assert!(!optimize_aarch64_region(&mut base_eq_rt));
+
+    // Negative twin 2: never fold `sp` writeback.
+    let mut sp_base = [Some(ldr_x(0, 31, 0)), Some(add_imm(31, 31, 16))];
+    assert!(!optimize_aarch64_region(&mut sp_base));
+
+    // Negative twin 3: intervening instruction reads old `x1` -> must NOT hoist update.
+    let mut intervening_read = [
+        Some(ldr_x(0, 1, 0)),
+        Some(add_reg(4, 1, 5)),
+        Some(add_imm(1, 1, 8)),
+    ];
+    assert!(!optimize_aarch64_region(&mut intervening_read));
+
+    // Negative twin 4: `#imm = 256` exceeds signed 9-bit `[-256, 255]`.
+    let mut out_of_range = [Some(ldr_x(0, 1, 0)), Some(add_imm(1, 1, 256))];
+    assert!(!optimize_aarch64_region(&mut out_of_range));
+}
+
+#[test]
+fn list_scheduler_hides_load_and_mul_latency_with_independent_ops() {
+    // `ldr x0, [x1, #0]` (lat 4)
+    // `add x2, x0, x3`   (depends on x0 -> stalls 3 cycles if immediately after)
+    // `add x4, x5, x6`   (independent)
+    // `add x7, x8, x9`   (independent)
+    let words = [
+        ldr_x(0, 1, 0),
+        add_reg(2, 0, 3),
+        add_reg(4, 5, 6),
+        add_reg(7, 8, 9),
+    ];
+    let decoded: Vec<_> = words.iter().copied().map(decode_aarch64).collect();
+    let order = schedule_region(&decoded).expect("should separate load->use stall");
+    // Load stays first (longest critical path), independent adds interleave before `add x2, x0, x3`.
+    assert_eq!(order, vec![0, 2, 3, 1]);
+
+    // Mul latency (3 cycles): `mul x0, x1, x2; add x3, x0, x4; add x5, x6, x7`
+    let mul_words = [mul_reg(0, 1, 2), add_reg(3, 0, 4), add_reg(5, 6, 7)];
+    let mul_decoded: Vec<_> = mul_words.iter().copied().map(decode_aarch64).collect();
+    let mul_order = schedule_region(&mul_decoded).expect("should separate mul->use stall");
+    assert_eq!(mul_order, vec![0, 2, 1]);
+}
+
+#[test]
+fn list_scheduler_respects_war_waw_nzcv_flags_and_memory_aliasing() {
+    // NZCV flags: `subs x4, x5, x6` writes NZCV; `csel x7, x8, x9, eq` reads NZCV;
+    // a later `subs x10, x11, x12` writes NZCV and MUST NOT move between them!
+    let flag_words = [subs_reg(4, 5, 6), csel_eq(7, 8, 9), subs_reg(10, 11, 12)];
+    let decoded: Vec<_> = flag_words.iter().copied().map(decode_aarch64).collect();
+    assert_eq!(schedule_region(&decoded), None);
+
+    // WAR on x1: `ldr x0, [x1, #0]` reads x1; `add x2, x0, x3` uses x0; `add x1, x5, x6` writes x1.
+    // `add x1, x5, x6` may move AFTER `ldr` and BEFORE `add x2` (WAR from 0->2 is satisfied),
+    // wait: test WAR in opposite direction: `add x2, x1, x3; add x1, x5, x6` must keep 0 before 1.
+    let war_words = [
+        ldr_x(0, 10, 0),
+        add_reg(2, 0, 1), // reads x1
+        add_reg(1, 5, 6), // writes x1 -> WAR with 1!
+    ];
+    let war_decoded: Vec<_> = war_words.iter().copied().map(decode_aarch64).collect();
+    // Node 2 has WAR edge from node 1, so node 2 CANNOT jump ahead of node 1!
+    assert_eq!(schedule_region(&war_decoded), None);
+
+    // Conservative memory aliasing: `str x0, [x1, #0]; ldr x2, [x3, #0]; add x4, x2, x5`
+    // Unknown bases x1 vs x3 may alias -> `ldr [x3]` cannot hoist above `str [x1]`.
+    let mem_words = [str_x(0, 1, 0), ldr_x(2, 3, 0), add_reg(4, 2, 5)];
+    let mem_decoded: Vec<_> = mem_words.iter().copied().map(decode_aarch64).collect();
+    assert_eq!(schedule_region(&mem_decoded), None);
+}
+
+#[test]
+fn x86_64_list_scheduler_hides_load_latency_and_preserves_rflags() {
+    // 0: mov rax, [rdi]       (48 8b 07) — Load, lat 4, writes rax
+    // 1: mov rdx, rax         (48 89 c2) — Move, lat 1, reads rax, writes rdx (no flags)
+    // 2: mov r8, r9           (4d 89 c8) — Independent move, lat 1
+    let insns: [&[u8]; 3] = [
+        &[0x48, 0x8b, 0x07],
+        &[0x48, 0x89, 0xc2],
+        &[0x4d, 0x89, 0xc8],
+    ];
+    let decoded: Vec<_> = insns.iter().map(|b| decode_x86_64(b)).collect();
+    let order =
+        schedule_region(&decoded).expect("should hoist independent mov between load and use");
+    assert_eq!(order, vec![0, 2, 1]);
+
+    // Flag-setting ALU ops stay ordered by WAW on RFLAGS:
+    // 0: add rax, rbx (48 01 d8)
+    // 1: add rcx, rdx (48 01 d1)
+    // 2: add r8, r9   (4d 01 c8)
+    let flag_insns: [&[u8]; 3] = [
+        &[0x48, 0x01, 0xd8],
+        &[0x48, 0x01, 0xd1],
+        &[0x4d, 0x01, 0xc8],
+    ];
+    let flag_decoded: Vec<_> = flag_insns.iter().map(|b| decode_x86_64(b)).collect();
+    assert_eq!(schedule_region(&flag_decoded), None);
+}
+
+#[test]
+fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets() {
+    let prologue = [0xd100_43ff_u32.to_le_bytes()].concat(); // sub sp, sp, #16
+    let epilogue = [0x9100_43ff_u32.to_le_bytes()].concat(); // add sp, sp, #16
+    let ret = 0xd65f_03c0_u32.to_le_bytes().to_vec();
+
+    let row_bytes = [
+        ldr_x(0, 1, 0).to_le_bytes().to_vec(),
+        ldr_x(2, 1, 8).to_le_bytes().to_vec(),
+        add_reg(3, 0, 2).to_le_bytes().to_vec(),
+        add_reg(4, 5, 6).to_le_bytes().to_vec(),
+        ret.clone(),
+    ];
+
+    let make_row =
+        |id: u32, offset: u64, bytes: Vec<u8>, control: FunctionFragmentControlProvenance| {
+            FunctionFragmentInstructionSpan {
+                instruction: SelectedInstructionId(id),
+                alternative: MachineAlternativeKey {
+                    family: MachineAlternativeFamily::Load64,
+                    variant: 0,
+                },
+                offset,
+                bytes,
+                branch: None,
+                internal_machine_fixup: None,
+                normalized_foreign_call_fixup: None,
+                image_address_fixup: None,
+                provenance: SelectedInstructionProvenance::default(),
+                control,
+            }
+        };
+
+    let ret_control = FunctionFragmentControlProvenance::Return {
+        psi_return_edge: EdgeId::new(1).unwrap(),
+    };
+
+    // Unframed source fragment
+    let mut unframed_bytes = Vec::new();
+    let mut unframed_rows = Vec::new();
+    for (idx, bytes) in row_bytes.iter().enumerate() {
+        let off = unframed_bytes.len() as u64;
+        unframed_bytes.extend_from_slice(bytes);
+        let ctrl = if idx == 4 {
+            ret_control.clone()
+        } else {
+            FunctionFragmentControlProvenance::None
+        };
+        unframed_rows.push(make_row(idx as u32, off, bytes.clone(), ctrl));
+    }
+    let unframed = FunctionFragment {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: TerminalPsiProvenance::default(),
+        byte_count: unframed_bytes.len() as u64,
+        bytes: unframed_bytes,
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: 20,
+            instructions: unframed_rows,
+        }],
+    };
+
+    // Framed fragment (prologue before block, epilogue before ret)
+    let mut framed_bytes = prologue.clone();
+    let mut framed_rows = Vec::new();
+    let mut epilogue_offset = 0;
+    for (idx, bytes) in row_bytes.iter().enumerate() {
+        if idx == 4 {
+            epilogue_offset = framed_bytes.len() as u64;
+            framed_bytes.extend_from_slice(&epilogue);
+        }
+        let off = framed_bytes.len() as u64;
+        framed_bytes.extend_from_slice(bytes);
+        let ctrl = if idx == 4 {
+            ret_control.clone()
+        } else {
+            FunctionFragmentControlProvenance::None
+        };
+        framed_rows.push(make_row(idx as u32, off, bytes.clone(), ctrl));
+    }
+    let mut framed = FunctionFragment {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: TerminalPsiProvenance::default(),
+        byte_count: framed_bytes.len() as u64,
+        bytes: framed_bytes,
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: prologue.len() as u64,
+            byte_count: 24,
+            instructions: framed_rows,
+        }],
+    };
+    let mut epilogues = vec![FunctionAppliedFrameEpilogue {
+        block: SelectedBlockId(0),
+        return_instruction: SelectedInstructionId(4),
+        psi_return_edge: EdgeId::new(1).unwrap(),
+        function_offset: epilogue_offset,
+        byte_count: epilogue.len() as u64,
+    }];
+
+    optimize_function_fragment(&mut framed, &mut epilogues, Architecture::Aarch64).unwrap();
+    let replayed = replay_optimized_source(&unframed, Architecture::Aarch64).unwrap();
+
+    // 4 bytes saved by pairing `ldr x0` + `ldr x2` into `ldp x0, x2`!
+    assert_eq!(framed.byte_count, 24);
+    assert_eq!(replayed.byte_count, 16);
+    // Epilogue shifted down by 4 bytes (from 20 to 16).
+    assert_eq!(epilogues[0].function_offset, 16);
+    assert_eq!(&framed.bytes[..4], prologue.as_slice());
+    assert_eq!(&framed.bytes[16..20], epilogue.as_slice());
+    assert_eq!(&framed.bytes[20..24], ret.as_slice());
+
+    // Replay and framed fragment have identical instruction order and per-row bytes:
+    // row 0 = `ldp x0, x2, [x1, #0]`, row 1 = `[]`, row 2 = `add x4, x5, x6` (hoisted!),
+    // row 3 = `add x3, x0, x2` (delayed to hide ldp latency!), row 4 = `ret`.
+    assert_eq!(framed.blocks[0].instructions.len(), 5);
+    assert_eq!(
+        framed.blocks[0].instructions[0].bytes,
+        encode_ldp_stp(true, PairRegClass::X, 0, 2, 1, 0)
+            .unwrap()
+            .to_le_bytes()
+    );
+    assert!(framed.blocks[0].instructions[1].bytes.is_empty());
+    assert_eq!(
+        framed.blocks[0].instructions[2].bytes,
+        add_reg(4, 5, 6).to_le_bytes()
+    );
+    assert_eq!(
+        framed.blocks[0].instructions[3].bytes,
+        add_reg(3, 0, 2).to_le_bytes()
+    );
+    for (f_row, r_row) in framed.blocks[0]
+        .instructions
+        .iter()
+        .zip(&replayed.blocks[0].instructions)
+    {
+        assert_eq!(f_row.instruction, r_row.instruction);
+        assert_eq!(f_row.bytes, r_row.bytes);
+    }
+}
