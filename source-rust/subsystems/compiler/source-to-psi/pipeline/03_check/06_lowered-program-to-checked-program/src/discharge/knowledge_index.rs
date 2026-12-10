@@ -117,11 +117,10 @@ struct ValueRowRef {
 
 /// Immutable per-machine knowledge index built once per wave or discharge pass
 /// and shared across parallel worker threads via [`KnowledgeIndexPool`].
-pub(crate) struct SharedKnowledgeIndex<'a> {
+pub(crate) struct SharedKnowledgeIndex {
     row_ids: Vec<KnowledgeId>,
     row_points: Vec<ProgramPoint>,
     row_is_axiom: Vec<bool>,
-    propositions: &'a terminal_check_tables::MachinePropositions,
     row_props: Vec<Option<terminal_check_tables::FactId>>,
     row_locations: Vec<RowLocation>,
     bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
@@ -144,8 +143,8 @@ pub(crate) struct SharedKnowledgeIndex<'a> {
     has_incomplete_rows: bool,
 }
 
-pub(crate) struct KnowledgeIndex<'a> {
-    shared: std::sync::Arc<SharedKnowledgeIndex<'a>>,
+pub(crate) struct KnowledgeIndex {
+    shared: std::sync::Arc<SharedKnowledgeIndex>,
     visited_val: Vec<u32>,
     visited_row: Vec<u32>,
     stamp: u32,
@@ -158,25 +157,25 @@ pub(crate) struct KnowledgeIndex<'a> {
 /// [`SharedKnowledgeIndex`]. Checking out a guard avoids rebuilding the index
 /// on every Rayon work item while keeping per-worker scratch memory bounded to
 /// the active thread count.
-pub(crate) struct KnowledgeIndexPool<'a> {
-    shared: std::sync::Arc<SharedKnowledgeIndex<'a>>,
-    idle: std::sync::Mutex<Vec<KnowledgeIndex<'a>>>,
+pub(crate) struct KnowledgeIndexPool {
+    shared: std::sync::Arc<SharedKnowledgeIndex>,
+    idle: std::sync::Mutex<Vec<KnowledgeIndex>>,
 }
 
-pub(crate) struct KnowledgeIndexGuard<'a, 'p> {
-    pool: &'p KnowledgeIndexPool<'a>,
-    index: Option<KnowledgeIndex<'a>>,
+pub(crate) struct KnowledgeIndexGuard<'p> {
+    pool: &'p KnowledgeIndexPool,
+    index: Option<KnowledgeIndex>,
 }
 
-impl<'a> KnowledgeIndexPool<'a> {
-    pub(crate) fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
+impl KnowledgeIndexPool {
+    pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
         Ok(Self {
             shared: std::sync::Arc::new(SharedKnowledgeIndex::new(graph, tables)?),
             idle: std::sync::Mutex::new(Vec::new()),
         })
     }
 
-    pub(crate) fn from_index(index: KnowledgeIndex<'a>) -> Self {
+    pub(crate) fn from_index(index: KnowledgeIndex) -> Self {
         let shared = std::sync::Arc::clone(&index.shared);
         Self {
             shared,
@@ -184,7 +183,7 @@ impl<'a> KnowledgeIndexPool<'a> {
         }
     }
 
-    pub(crate) fn into_index(self) -> KnowledgeIndex<'a> {
+    pub(crate) fn into_index(self) -> KnowledgeIndex {
         self.idle
             .into_inner()
             .expect("knowledge index pool")
@@ -192,14 +191,14 @@ impl<'a> KnowledgeIndexPool<'a> {
             .unwrap_or_else(|| KnowledgeIndex::from_shared(self.shared))
     }
 
-    pub(crate) fn checkout(&self) -> KnowledgeIndexGuard<'a, '_> {
+    pub(crate) fn checkout(&self) -> KnowledgeIndexGuard<'_> {
         KnowledgeIndexGuard {
             pool: self,
             index: Some(self.checkout_owned()),
         }
     }
 
-    pub(crate) fn checkout_owned(&self) -> KnowledgeIndex<'a> {
+    pub(crate) fn checkout_owned(&self) -> KnowledgeIndex {
         self.idle
             .lock()
             .expect("knowledge index pool")
@@ -208,21 +207,21 @@ impl<'a> KnowledgeIndexPool<'a> {
     }
 }
 
-impl<'a> std::ops::Deref for KnowledgeIndexGuard<'a, '_> {
-    type Target = KnowledgeIndex<'a>;
+impl std::ops::Deref for KnowledgeIndexGuard<'_> {
+    type Target = KnowledgeIndex;
 
     fn deref(&self) -> &Self::Target {
         self.index.as_ref().expect("knowledge index guard active")
     }
 }
 
-impl std::ops::DerefMut for KnowledgeIndexGuard<'_, '_> {
+impl std::ops::DerefMut for KnowledgeIndexGuard<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.index.as_mut().expect("knowledge index guard active")
     }
 }
 
-impl Drop for KnowledgeIndexGuard<'_, '_> {
+impl Drop for KnowledgeIndexGuard<'_> {
     fn drop(&mut self) {
         if let Some(index) = self.index.take() {
             self.pool
@@ -234,8 +233,8 @@ impl Drop for KnowledgeIndexGuard<'_, '_> {
     }
 }
 
-impl<'a> SharedKnowledgeIndex<'a> {
-    pub(crate) fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
+impl SharedKnowledgeIndex {
+    pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
         let mut row_ids = Vec::with_capacity(row_count);
@@ -531,7 +530,6 @@ impl<'a> SharedKnowledgeIndex<'a> {
             row_ids,
             row_points,
             row_is_axiom,
-            propositions: &tables.propositions,
             row_props,
             row_locations,
             bad_rows,
@@ -680,16 +678,26 @@ impl<'a> SharedKnowledgeIndex<'a> {
         Ok(total)
     }
 
-    fn materialize(&self, rows: &[u32]) -> Hypotheses {
-        let mut assumption_rows = Vec::new();
-        let mut axiom_rows = Vec::new();
-        let mut assumptions = Vec::new();
-        let mut axioms = Vec::new();
+    fn materialize(
+        &self,
+        propositions: &terminal_check_tables::MachinePropositions,
+        rows: &[u32],
+    ) -> Hypotheses {
+        let mut axiom_count = 0usize;
+        for &row_idx in rows {
+            if self.row_is_axiom[row_idx as usize] {
+                axiom_count += 1;
+            }
+        }
+        let assumption_count = rows.len() - axiom_count;
+        let mut assumption_rows = Vec::with_capacity(assumption_count);
+        let mut axiom_rows = Vec::with_capacity(axiom_count);
+        let mut assumptions = Vec::with_capacity(assumption_count);
+        let mut axioms = Vec::with_capacity(axiom_count);
         for &row_idx in rows {
             let idx = row_idx as usize;
             let row = self.row_ids[idx];
-            let proposition = self
-                .propositions
+            let proposition = propositions
                 .get(self.row_props[idx].expect("validated row"))
                 .expect("validated proposition");
             if self.row_is_axiom[idx] {
@@ -709,14 +717,14 @@ impl<'a> SharedKnowledgeIndex<'a> {
     }
 }
 
-impl<'a> KnowledgeIndex<'a> {
-    pub(crate) fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
+impl KnowledgeIndex {
+    pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
         Ok(Self::from_shared(std::sync::Arc::new(
             SharedKnowledgeIndex::new(graph, tables)?,
         )))
     }
 
-    pub(crate) fn from_shared(shared: std::sync::Arc<SharedKnowledgeIndex<'a>>) -> Self {
+    pub(crate) fn from_shared(shared: std::sync::Arc<SharedKnowledgeIndex>) -> Self {
         let distinct_count = shared.distinct_values.len();
         let row_count = shared.row_ids.len();
         Self {
@@ -790,7 +798,7 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         self.kept_rows.sort_unstable();
-        Ok(shared.materialize(&self.kept_rows))
+        Ok(shared.materialize(&tables.propositions, &self.kept_rows))
     }
 
     /// Dominating hypotheses at `ProgramPoint::BlockEntry(block)` narrowed to
@@ -889,7 +897,7 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         self.kept_rows.sort_unstable();
-        Ok(Some(shared.materialize(&self.kept_rows)))
+        Ok(Some(shared.materialize(&tables.propositions, &self.kept_rows)))
     }
 
     pub(crate) fn narrowed_or_full(
@@ -1002,7 +1010,7 @@ impl<'a> KnowledgeIndex<'a> {
         }
         self.kept_rows.sort_unstable();
         let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
-        let hypotheses = shared.materialize(&self.kept_rows);
+        let hypotheses = shared.materialize(&tables.propositions, &self.kept_rows);
         if self.kept_rows.len() < total {
             Ok(NarrowedKnowledge::Narrowed(hypotheses))
         } else {
@@ -1022,6 +1030,7 @@ impl<'a> KnowledgeIndex<'a> {
     pub(crate) fn disconnected_from_last_narrow(
         &self,
         graph: &Graph,
+        tables: &MachineTables,
         point: ProgramPoint,
     ) -> Checked<Option<Hypotheses>> {
         let shared = &*self.shared;
@@ -1099,7 +1108,7 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         disconnected.sort_unstable();
-        Ok(Some(shared.materialize(&disconnected)))
+        Ok(Some(shared.materialize(&tables.propositions, &disconnected)))
     }
 
     fn collect_narrowed_for_values(
@@ -1182,7 +1191,7 @@ impl<'a> KnowledgeIndex<'a> {
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
         self.collect_narrowed_for_values(graph, point, values)?;
-        Ok(self.shared.materialize(&self.kept_rows))
+        Ok(self.shared.materialize(&tables.propositions, &self.kept_rows))
     }
 }
 

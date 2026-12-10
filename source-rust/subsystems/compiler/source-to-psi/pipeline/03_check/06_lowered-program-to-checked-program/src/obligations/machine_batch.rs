@@ -62,25 +62,44 @@ pub(crate) fn check_with_formed<T: Send>(
         .iter_mut()
         .map(|(id, machine_tables)| {
             let row = take_formed(&mut formed_slots, id);
-            (id, machine_tables, row)
+            // Weight join arrivals and control-flow blocks alongside raw
+            // obligations because join-heavy bodies dominate Stage 03 wall time
+            // and `tables.knowledge` is still empty before discharge starts.
+            let (join_obligations, block_count) = match &row {
+                Some(Ok(formed)) => (
+                    formed.structure.join_plan.obligation_count(),
+                    formed.structure.branch_inputs.graph.block_count(),
+                ),
+                _ => (0, 0),
+            };
+            let priority = machine_tables
+                .obligations
+                .len()
+                .saturating_add(join_obligations.saturating_mul(4))
+                .saturating_add(block_count);
+            (priority, id, machine_tables, row)
         })
         .collect();
-    jobs.sort_unstable_by(|(a_id, a_tables, _), (b_id, b_tables, _)| {
-        (
-            b_tables.obligations.len(),
-            b_tables.knowledge.len(),
-            a_id.get(),
-        )
-            .cmp(&(
-                a_tables.obligations.len(),
-                a_tables.knowledge.len(),
-                b_id.get(),
-            ))
-    });
+    jobs.sort_unstable_by(
+        |(a_prio, a_id, a_tables, _), (b_prio, b_id, b_tables, _)| {
+            (
+                *b_prio,
+                b_tables.obligations.len(),
+                b_tables.knowledge.len(),
+                a_id.get(),
+            )
+                .cmp(&(
+                    *a_prio,
+                    a_tables.obligations.len(),
+                    a_tables.knowledge.len(),
+                    b_id.get(),
+                ))
+        },
+    );
     let mut checked: Vec<_> = jobs
         .into_par_iter()
         .with_max_len(1)
-        .map(|(id, tables, row)| {
+        .map(|(_, id, tables, row)| {
             let mut activity = activity.independent_scope();
             if id.get() > first_failure.load(Ordering::Relaxed) {
                 return (id, Ok(None), activity);

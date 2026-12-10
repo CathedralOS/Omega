@@ -38,11 +38,11 @@ pub(crate) struct GoalBuildContext<'a, 'b> {
 }
 
 /// Shared machine facts, CFG, knowledge index, and proof-search activity for goal discharge.
-pub(crate) struct DecisionContext<'a, 'b, 'k> {
+pub(crate) struct DecisionContext<'a, 'b> {
     pub(crate) context: &'a PropositionContext,
     pub(crate) graph: &'a Graph,
     pub(crate) tables: &'a MachineTables,
-    pub(crate) knowledge: &'b mut KnowledgeIndex<'k>,
+    pub(crate) knowledge: &'b mut KnowledgeIndex,
     pub(crate) id: MachineId,
     pub(crate) activity: &'b mut ProofSearchActivity,
 }
@@ -516,7 +516,7 @@ impl VerifiedArrivalEvidence {
 }
 
 pub(crate) fn decide_indexed_with_arrivals(
-    ctx: &mut DecisionContext<'_, '_, '_>,
+    ctx: &mut DecisionContext<'_, '_>,
     target: ObligationTarget<'_>,
     arrival: ArrivalSlot<'_>,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
@@ -648,7 +648,9 @@ pub(crate) fn decide_indexed_with_arrivals(
             // Disjoint premises can prove `goal` only by contradicting each other
             // (`Falsehood` -> `ex_falso`), avoiding a redundant full search over
             // the same connected component on weakenable join arrivals.
-            if let Some(disconnected) = knowledge.disconnected_from_last_narrow(graph, point)? {
+            if let Some(disconnected) =
+                knowledge.disconnected_from_last_narrow(graph, tables, point)?
+            {
                 let mut disjoint_activity = activity.continuation();
                 let disjoint_absurd = search_certificate(
                     context,
@@ -735,7 +737,7 @@ pub(crate) fn decide_indexed_with_arrivals(
 }
 
 pub(crate) fn decide_indexed(
-    ctx: &mut DecisionContext<'_, '_, '_>,
+    ctx: &mut DecisionContext<'_, '_>,
     target: ObligationTarget<'_>,
     call_witnesses: &[prove::CallResultWitness],
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
@@ -819,7 +821,7 @@ pub(crate) fn decide_case_goal(
     context: &PropositionContext,
     graph: &Graph,
     tables: &MachineTables,
-    knowledge: &mut KnowledgeIndex<'_>,
+    knowledge: &mut KnowledgeIndex,
     id: MachineId,
     goal: &places::CaseGoal,
     activity: &mut ProofSearchActivity,
@@ -847,7 +849,7 @@ pub(crate) fn decide_case_goal(
 
 /// Proves a storage relation with the kernel from facts available at `point`.
 pub(super) fn decide_storage_predicate(
-    ctx: &mut DecisionContext<'_, '_, '_>,
+    ctx: &mut DecisionContext<'_, '_>,
     at: Construct,
     point: ProgramPoint,
     statement: &Proposition,
@@ -903,7 +905,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
     context: &'a PropositionContext,
     graph: &'a Graph,
     tables: &'a MachineTables,
-    knowledge: &'b mut KnowledgeIndex<'a>,
+    knowledge: &'b mut KnowledgeIndex,
     machine: MachineId,
     concerns: Construct,
     activity: &'b mut ProofSearchActivity,
@@ -920,7 +922,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
 }
 
 impl<'a, 'b> StorageIndexOracle<'a, 'b> {
-    pub(super) fn new(ctx: DecisionContext<'a, 'b, 'a>, concerns: Construct) -> Self {
+    pub(super) fn new(ctx: DecisionContext<'a, 'b>, concerns: Construct) -> Self {
         Self {
             context: ctx.context,
             graph: ctx.graph,
@@ -1031,7 +1033,7 @@ pub(super) fn index_proof(
     context: &PropositionContext,
     graph: &Graph,
     tables: &MachineTables,
-    knowledge: &mut KnowledgeIndex<'_>,
+    knowledge: &mut KnowledgeIndex,
     machine: MachineId,
     concerns: Construct,
     activity: &mut ProofSearchActivity,

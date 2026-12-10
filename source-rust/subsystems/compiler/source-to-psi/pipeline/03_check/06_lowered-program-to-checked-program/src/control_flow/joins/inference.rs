@@ -30,6 +30,7 @@ pub(super) fn prepare<'a>(
     invariants: &[ScalarBlockInvariant],
     storage: &crate::places::Storage<'a>,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<Vec<(BlockId, Proposition)>> {
     let mut declared = Vec::new();
@@ -74,7 +75,16 @@ pub(super) fn prepare<'a>(
         declared.push((invariant.header, predicate));
     }
     infer(
-        plan, lowered, id, tables, graph, context, storage, references, activity,
+        plan,
+        lowered,
+        id,
+        tables,
+        graph,
+        context,
+        storage,
+        references,
+        allow_nested_parallel,
+        activity,
     )?;
     Ok(declared)
 }
@@ -91,9 +101,12 @@ fn infer<'a>(
     context: &PropositionContext,
     storage: &crate::places::Storage<'a>,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
     let mut dom_index: Option<DominanceRowIndex> = None;
+    let mut cached_knowledge: Option<crate::KnowledgeIndex> = None;
+    let mut dirty_blocks: Vec<BlockId> = Vec::new();
     let mut dominating_rows = Vec::new();
     let view_roots = ForwardedViewRoots::compute(storage.module(), lowered);
     let monotone_inputs = MonotoneInputBounds::compute(lowered, tables, graph, &view_roots)?;
@@ -157,15 +170,32 @@ fn infer<'a>(
         if !skip && !incoming.is_empty() && dom_index.is_none() {
             dom_index = Some(DominanceRowIndex::new(graph, tables)?);
         }
-        let mut knowledge = if has_int_params && !incoming.is_empty() {
-            Some(crate::KnowledgeIndex::new(graph, tables)?)
+        let need_knowledge = has_int_params && !incoming.is_empty();
+        if need_knowledge {
+            let needs_rebuild = cached_knowledge.is_none()
+                || (!dirty_blocks.is_empty()
+                    && incoming.iter().any(|&(edge, _)| {
+                        dirty_blocks.iter().any(|&dirty| {
+                            graph
+                                .dominates(ProgramPoint::BlockEntry(dirty), ProgramPoint::Edge(edge))
+                                .unwrap_or(true)
+                        })
+                    }));
+            if needs_rebuild {
+                cached_knowledge = Some(crate::KnowledgeIndex::new(graph, tables)?);
+                dirty_blocks.clear();
+            }
+        }
+        let mut knowledge = if need_knowledge {
+            cached_knowledge.as_mut()
         } else {
             None
         };
-        let mut precomputed_bounds = if let Some(knowledge) = &mut knowledge
+        let nested_edge_threshold = if allow_nested_parallel { 2 } else { 16 };
+        let mut precomputed_bounds = if let Some(knowledge) = knowledge.as_deref_mut()
             && worker_budget::current_workers() > 1
             && activity.has_constant_search_budget()
-            && incoming.len() >= 2
+            && incoming.len() >= nested_edge_threshold
         {
             let int_params: Vec<(usize, ValueId, semantic_vocabulary::IntegerType)> = join
                 .parameters
@@ -326,7 +356,7 @@ fn infer<'a>(
             }
             let bounds = if let Some(all_bounds) = &mut precomputed_bounds {
                 std::mem::take(&mut all_bounds[edge_idx])
-            } else if let Some(knowledge) = &mut knowledge {
+            } else if let Some(knowledge) = knowledge.as_deref_mut() {
                 argument_bounds(
                     id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
                 )
@@ -405,6 +435,7 @@ fn infer<'a>(
                         .get_mut(row)
                         .expect("read the knowledge row above")
                         .proposition = id;
+                    dirty_blocks.push(join.id);
                 }
             } else {
                 let predicate = fit_inferred_predicate(None, predicate);
@@ -415,6 +446,7 @@ fn infer<'a>(
                         ProgramPoint::BlockEntry(join.id),
                         Justification::BlockInvariant { block: join.id },
                     );
+                    dirty_blocks.push(join.id);
                     if let Some(index) = &mut dom_index
                         && let Some(row_id) = KnowledgeId::new(tables.knowledge.len() as u64)
                     {
@@ -1295,7 +1327,7 @@ fn argument_bounds(
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
-    knowledge: &mut crate::KnowledgeIndex<'_>,
+    knowledge: &mut crate::KnowledgeIndex,
     context: &PropositionContext,
     join: &terminal_psi::Block,
     edge: EdgeId,

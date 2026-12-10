@@ -155,12 +155,13 @@ fn check_prepared_machine(
     // before using them downstream (`fact_validity.md`).
     monitor.set_subphase("check_joins", tables.knowledge.len());
     let mut counterexamples = Vec::new();
-    let _weakened_joins = prepared.check_joins(
+    let (_weakened_joins, reusable_knowledge) = prepared.check_joins(
         tables,
         Some(&mut decided),
         Some(&mut counterexamples),
         unreached,
         law_instances,
+        allow_nested_parallel,
         activity,
     )?;
     monitor.set_subphase("loans", tables.knowledge.len());
@@ -228,7 +229,10 @@ fn check_prepared_machine(
                 failure.detail,
             ),
         })?;
-    let mut knowledge = KnowledgeIndex::new(graph, tables)?;
+    let mut knowledge = match reusable_knowledge {
+        Some(index) => index,
+        None => KnowledgeIndex::new(graph, tables)?,
+    };
     // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
     let (lent, conflicts) = storage.loans_with_index_proof(
         references,
