@@ -279,6 +279,7 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         Ok(())
     }
 
+    #[inline]
     pub fn charge_operation(&mut self, operation: &Operation) -> Result<(), WorkMeterError> {
         self.charge(
             WorkChargeSite::Operation(operation.id),
@@ -286,6 +287,7 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         )
     }
 
+    #[inline]
     pub fn charge_terminator(&mut self, terminator: &Terminator) -> Result<(), WorkMeterError> {
         let edge = match terminator {
             Terminator::Jump { edge, .. }
@@ -300,9 +302,15 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                 return Err(WorkMeterError::ConditionalEdgeNotSelected);
             }
         };
-        self.charge_edge(edge, terminator)
+        // `edge` was read directly from `terminator`, so skip the redundant
+        // `terminator.edges().any(...)` ownership scan performed by `charge_edge`.
+        self.charge(
+            WorkChargeSite::Edge(edge),
+            self.schedule.terminator_units(terminator),
+        )
     }
 
+    #[inline]
     pub fn charge_edge(
         &mut self,
         edge: EdgeId,
@@ -317,6 +325,7 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         )
     }
 
+    #[inline]
     fn charge(&mut self, site: WorkChargeSite, units: u64) -> Result<(), WorkMeterError> {
         if let Some(remaining) = self.work_remaining
             && remaining < units
@@ -336,32 +345,34 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             .checked_add(units)
             .ok_or(WorkMeterError::AccountingOverflow(site))?;
 
-        // Fast path: update existing site in one BTreeMap lookup instead of `get` + `insert`.
-        if let Some(slot) = self.usage.attribution.get_mut(&site) {
-            let executions = slot
-                .executions
-                .checked_add(1)
-                .ok_or(WorkMeterError::AccountingOverflow(site))?;
-            let attributed_units = slot
-                .units
-                .checked_add(units)
-                .ok_or(WorkMeterError::AccountingOverflow(site))?;
-            self.payment
-                .pay(units)
-                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-            slot.executions = executions;
-            slot.units = attributed_units;
-        } else {
-            self.payment
-                .pay(units)
-                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-            self.usage.attribution.insert(
-                site,
-                WorkAttribution {
+        // Single BTreeMap traversal for both existing and first-time charge sites.
+        // If `payment.pay` refuses, a `Vacant` entry is dropped without inserting.
+        match self.usage.attribution.entry(site) {
+            std::collections::btree_map::Entry::Occupied(mut occupied) => {
+                let slot = occupied.get_mut();
+                let executions = slot
+                    .executions
+                    .checked_add(1)
+                    .ok_or(WorkMeterError::AccountingOverflow(site))?;
+                let attributed_units = slot
+                    .units
+                    .checked_add(units)
+                    .ok_or(WorkMeterError::AccountingOverflow(site))?;
+                self.payment
+                    .pay(units)
+                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                slot.executions = executions;
+                slot.units = attributed_units;
+            }
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                self.payment
+                    .pay(units)
+                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                vacant.insert(WorkAttribution {
                     executions: 1,
                     units,
-                },
-            );
+                });
+            }
         }
         self.usage.total_units = total_units;
         if let Some(remaining) = &mut self.work_remaining {
