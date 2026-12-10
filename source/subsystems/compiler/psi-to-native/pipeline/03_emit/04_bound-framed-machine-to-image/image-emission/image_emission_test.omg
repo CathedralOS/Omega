@@ -201,6 +201,37 @@ public machine test_semantic_attribution_coalescing_and_overlap_rejection(
     require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
 }
 
+public machine test_branch_anchor_between_contiguous_edge_spans(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.attr_rows[0] = edge(3u32, 7u64, 1u64);
+    bufs.attr_rows[1] = edge(4u32, 8u64, 0u64);
+    bufs.attr_rows[2] = edge(3u32, 8u64, 2u64);
+    let result: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 3u64);
+    require_ok(result.status == 0u32 && result.count == 2u64);
+    require_ok(bufs.attr_rows[0].site_id == 3u32 && bufs.attr_rows[0].code_offset == 7u64 && bufs.attr_rows[0].byte_count == 3u64);
+    require_ok(bufs.attr_rows[1].site_id == 4u32 && bufs.attr_rows[1].code_offset == 8u64 && bufs.attr_rows[1].byte_count == 0u64);
+    require_ok(|ar|::validate_attributions_canonical(@bufs.attr_rows[..], 2u64));
+
+    machine edge(
+        id: u32,
+        start: u64,
+        count: u64
+    ) -> |ar|::SemanticAttributionRow {
+        |ar|::SemanticAttributionRow {
+            site_kind: 1u32,
+            site_id: id,
+            operation_ordinal: 2u32,
+            code_offset: start,
+            byte_count: count
+        }
+    }
+}
+
 public machine test_completion_receipts_and_published_entry_bytes(
     bufs: @mutable IeTestBufs
 )
