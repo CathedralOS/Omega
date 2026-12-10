@@ -1,0 +1,1520 @@
+// Mathematical-kernel flat Term arena, de Bruijn shifting/substitution/relocation,
+// weak-head normalization (`Budget` + `FrameStack`), signature declarations,
+// assumption-closure traversal, and context binding positions.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
+// {term/term.rs, term/substitution.rs, conversion.rs, signature.rs, typing/typing.rs}` 1:1.
+
+use levels.omg as lv;
+
+// Term tags matching `Term` variants 1:1.
+public const TERM_DUMMY: u8 = 0u8;
+public const TERM_VARIABLE: u8 = 1u8;
+public const TERM_SORT: u8 = 2u8;
+public const TERM_PI: u8 = 3u8;
+public const TERM_LAMBDA: u8 = 4u8;
+public const TERM_APPLY: u8 = 5u8;
+public const TERM_SIGMA: u8 = 6u8;
+public const TERM_PAIR: u8 = 7u8;
+public const TERM_FST: u8 = 8u8;
+public const TERM_SND: u8 = 9u8;
+public const TERM_TWO: u8 = 10u8;
+public const TERM_TWO_ZERO: u8 = 11u8;
+public const TERM_TWO_ONE: u8 = 12u8;
+public const TERM_CASE_TWO: u8 = 13u8;
+public const TERM_ID: u8 = 14u8;
+public const TERM_REFL: u8 = 15u8;
+public const TERM_ID_ELIM: u8 = 16u8;
+public const TERM_EMPTY: u8 = 17u8;
+public const TERM_EMPTY_ELIM: u8 = 18u8;
+public const TERM_SQUASH: u8 = 19u8;
+public const TERM_SQUASH_INTRO: u8 = 20u8;
+public const TERM_SQUASH_ELIM: u8 = 21u8;
+public const TERM_BOX: u8 = 22u8;
+public const TERM_BOX_INTRO: u8 = 23u8;
+public const TERM_BOX_ELIM: u8 = 24u8;
+public const TERM_CONSTANT: u8 = 25u8;
+
+public const DECL_ORDINARY: u8 = 0u8;
+public const DECL_INDUCTIVE: u8 = 1u8;
+public const DECL_CONSTRUCTOR: u8 = 2u8;
+public const DECL_RECURSOR: u8 = 3u8;
+
+public const DEFAULT_CONVERSION_STEPS: u32 = 65536u32;
+public const MAX_TERM_STACK: u64 = 64u64;
+
+public const KERNEL_OK: u8 = 0u8;
+public const KERNEL_ERR_ARENA_FULL: u8 = 1u8;
+public const KERNEL_ERR_INVALID_HANDLE: u8 = 2u8;
+public const KERNEL_ERR_STACK_OVERFLOW: u8 = 3u8;
+public const KERNEL_ERR_STEP_CEILING: u8 = 4u8;
+public const KERNEL_ERR_UNKNOWN_DECL: u8 = 5u8;
+public const KERNEL_ERR_OVERFLOW: u8 = 6u8;
+
+public data TermNode [copy] {
+    tag: u8;
+    payload: u32;
+    c0: u32;
+    c1: u32;
+    c2: u32;
+    c3: u32;
+}
+
+public data Declaration [copy] {
+    level_arity: u32;
+    ty: u32;
+    has_body: bool;
+    body: u32;
+    kind: u8;
+}
+
+public data Budget [copy] {
+    remaining_steps: u32;
+}
+
+public data TermOpResult [copy] {
+    status: u8;
+    handle: u32;
+    next_len: u32;
+    budget: Budget;
+}
+
+public data BindingPositionResult [copy] {
+    found: bool;
+    position: u64;
+    distance: u32;
+}
+
+public machine term_node_dummy(
+) -> TermNode {
+    TermNode {
+        tag: TERM_DUMMY,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    }
+}
+
+public machine declaration_is_assumption(
+    decl: Declaration
+) -> bool {
+    !decl.has_body && decl.kind == DECL_ORDINARY
+}
+
+public machine budget_default(
+) -> Budget {
+    Budget { remaining_steps: DEFAULT_CONVERSION_STEPS }
+}
+
+public machine term_child_count(
+    tag: u8
+) -> u64
+    ensures result <= 4u64
+{
+    match tag {
+        3u8 -> 2u64,
+        4u8 -> 2u64,
+        5u8 -> 2u64,
+        6u8 -> 2u64,
+        7u8 -> 2u64,
+        8u8 -> 1u64,
+        9u8 -> 1u64,
+        13u8 -> 4u64,
+        14u8 -> 3u64,
+        15u8 -> 2u64,
+        16u8 -> 4u64,
+        18u8 -> 2u64,
+        19u8 -> 1u64,
+        20u8 -> 2u64,
+        21u8 -> 3u64,
+        22u8 -> 1u64,
+        23u8 -> 2u64,
+        24u8 -> 3u64,
+        _ -> 0u64
+    }
+}
+
+public machine term_child_binders(
+    tag: u8,
+    slot: u64
+) -> u32 {
+    match slot == 1u64 && (tag == TERM_PI || tag == TERM_LAMBDA || tag == TERM_SIGMA) {
+        true -> 1u32,
+        _ -> 0u32
+    }
+}
+
+public machine term_child_at(
+    n: TermNode,
+    slot: u64
+) -> u32 {
+    match slot {
+        0u64 -> n.c0,
+        1u64 -> n.c1,
+        2u64 -> n.c2,
+        _ -> n.c3
+    }
+}
+
+public machine term_with_child(
+    n: TermNode,
+    slot: u64,
+    value: u32
+) -> TermNode {
+    match slot {
+        0u64 -> TermNode {
+                tag: n.tag,
+                payload: n.payload,
+                c0: value,
+                c1: n.c1,
+                c2: n.c2,
+                c3: n.c3
+            },
+        1u64 -> TermNode {
+                tag: n.tag,
+                payload: n.payload,
+                c0: n.c0,
+                c1: value,
+                c2: n.c2,
+                c3: n.c3
+            },
+        2u64 -> TermNode {
+                tag: n.tag,
+                payload: n.payload,
+                c0: n.c0,
+                c1: n.c1,
+                c2: value,
+                c3: n.c3
+            },
+        _ -> TermNode {
+                tag: n.tag,
+                payload: n.payload,
+                c0: n.c0,
+                c1: n.c1,
+                c2: n.c2,
+                c3: value
+            }
+    }
+}
+
+public machine term_push(
+    nodes: @mutable [TermNode],
+    len: u32,
+    node: TermNode
+) -> TermOpResult {
+    let idx: u64 = len as u64;
+    match idx < nodes.length && len < |lv|::U32_MAX {
+        true -> {
+            nodes[idx] = node;
+            TermOpResult {
+                status: KERNEL_OK,
+                handle: len,
+                next_len: len + 1u32,
+                budget: budget_default()
+            }
+        },
+        _ -> TermOpResult {
+                status: KERNEL_ERR_ARENA_FULL,
+                handle: 0u32,
+                next_len: len,
+                budget: budget_default()
+            }
+    }
+}
+
+// Mirrors `typing.rs::binding_position` 1:1.
+public machine context_binding_position(
+    depth: u64,
+    index: u32
+) -> BindingPositionResult {
+    match index == |lv|::U32_MAX {
+        true -> BindingPositionResult { found: false, position: 0u64, distance: 0u32 },
+        _ -> {
+            let dist: u32 = index + 1u32;
+            let dist_u64: u64 = dist as u64;
+            match dist_u64 <= depth {
+                true -> BindingPositionResult { found: true, position: depth - dist_u64, distance: dist },
+                _ -> BindingPositionResult { found: false, position: 0u64, distance: 0u32 }
+            }
+        }
+    }
+}
+
+// Standalone iterative explicit-stack de Bruijn variable shifter (acyclic leaf
+// helper so `term_substitute` can call `term_shift` without mutual recursion).
+public machine term_shift(
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    cutoff: u32,
+    amount: u32
+) -> TermOpResult
+    terminates?
+{
+    match amount == 0u32 {
+        true -> TermOpResult {
+                status: KERNEL_OK,
+                handle: root,
+                next_len: len,
+                budget: budget_default()
+            },
+        _ -> {
+            mutable w_kind: [u8; 64];
+            mutable w_handle: [u32; 64];
+            mutable w_scope: [u32; 64];
+            mutable vals: [u32; 64];
+            zero_u8(@mutable w_kind[..], 0u64);
+            zero_u32(@mutable w_handle[..], 0u64);
+            zero_u32(@mutable w_scope[..], 0u64);
+            zero_u32(@mutable vals[..], 0u64);
+            w_kind[0] = 0u8;
+            w_handle[0] = root;
+            w_scope[0] = cutoff;
+            step(nodes, len, amount, @mutable w_kind, @mutable w_handle, @mutable w_scope, 1u64, @mutable vals, 0u64)
+        }
+    }
+
+    machine zero_u8(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u8;
+                zero_u8(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine step(
+        nodes: @mutable [TermNode],
+        len: u32,
+        amount: u32,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        wsp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires wsp <= MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        terminates?
+    {
+        transition wsp > 0u64 {
+            true -> {
+                let nwsp: u64 = wsp - 1u64;
+                let kind: u8 = w_kind[nwsp];
+                let h: u32 = w_handle[nwsp];
+                let sc: u32 = w_scope[nwsp];
+                let hi: u64 = h as u64;
+                match h < len && hi < nodes.length {
+                    true -> {
+                        let node: TermNode = nodes[hi];
+                        match kind {
+                            0u8 -> {
+                                let arity: u64 = term_child_count(node.tag);
+                                match arity == 0u64 {
+                                    true ->
+                                        match vsp >= MAX_TERM_STACK {
+                                            true -> TermOpResult {
+                                                    status: KERNEL_ERR_STACK_OVERFLOW,
+                                                    handle: 0u32,
+                                                    next_len: len,
+                                                    budget: budget_default()
+                                                },
+                                            _ ->
+                                                match node.tag == TERM_VARIABLE && node.payload >= sc {
+                                                    true ->
+                                                        match amount > |lv|::U32_MAX - node.payload {
+                                                            true ->
+                                                                TermOpResult {
+                                                                    status: KERNEL_ERR_OVERFLOW,
+                                                                    handle: 0u32,
+                                                                    next_len: len,
+                                                                    budget: budget_default()
+                                                                },
+                                                            _ -> {
+                                                                let pushed: TermOpResult = term_push(
+                                                                    nodes,
+                                                                    len,
+                                                                    TermNode {
+                                                                        tag: TERM_VARIABLE,
+                                                                        payload: node.payload + amount,
+                                                                        c0: 0u32,
+                                                                        c1: 0u32,
+                                                                        c2: 0u32,
+                                                                        c3: 0u32
+                                                                    }
+                                                                );
+                                                                match pushed.status != KERNEL_OK {
+                                                                    true -> pushed,
+                                                                    _ -> {
+                                                                        vals[vsp] = pushed.handle;
+                                                                        step(nodes, pushed.next_len, amount, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    _ -> {
+                                                        vals[vsp] = h;
+                                                        step(nodes, len, amount, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                                    }
+                                                }
+                                        },
+                                    _ ->
+                                        match nwsp + 1u64 + arity > MAX_TERM_STACK {
+                                            true -> TermOpResult {
+                                                    status: KERNEL_ERR_STACK_OVERFLOW,
+                                                    handle: 0u32,
+                                                    next_len: len,
+                                                    budget: budget_default()
+                                                },
+                                            _ -> {
+                                                w_kind[nwsp] = 1u8;
+                                                w_handle[nwsp] = h;
+                                                w_scope[nwsp] = sc;
+                                                push_rev(nodes, len, amount, node, sc, arity, arity, w_kind, w_handle, w_scope, nwsp + 1u64, vals, vsp)
+                                            }
+                                        }
+                                }
+                            },
+                            _ -> rebuild_node(nodes, len, amount, h, node, w_kind, w_handle, w_scope, nwsp, vals, vsp)
+                        }
+                    },
+                    _ -> TermOpResult {
+                            status: KERNEL_ERR_INVALID_HANDLE,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: budget_default()
+                        }
+                }
+            },
+            _ ->
+                match vsp == 1u64 {
+                    true -> TermOpResult {
+                            status: KERNEL_OK,
+                            handle: vals[0],
+                            next_len: len,
+                            budget: budget_default()
+                        },
+                    _ -> TermOpResult {
+                            status: KERNEL_ERR_STACK_OVERFLOW,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: budget_default()
+                        }
+                }
+        }
+    }
+
+    machine push_rev(
+        nodes: @mutable [TermNode],
+        len: u32,
+        amount: u32,
+        node: TermNode,
+        sc: u32,
+        arity: u64,
+        rem: u64,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        sp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires arity <= 4u64 && rem <= arity && sp <= MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        terminates?
+    {
+        transition rem > 0u64 {
+            true ->
+                match sp < MAX_TERM_STACK {
+                    true -> {
+                        let slot: u64 = rem - 1u64;
+                        let binders: u32 = term_child_binders(node.tag, slot);
+                        match binders > |lv|::U32_MAX - sc {
+                            true -> TermOpResult {
+                                    status: KERNEL_ERR_OVERFLOW,
+                                    handle: 0u32,
+                                    next_len: len,
+                                    budget: budget_default()
+                                },
+                            _ -> {
+                                w_kind[sp] = 0u8;
+                                w_handle[sp] = term_child_at(node, slot);
+                                w_scope[sp] = sc + binders;
+                                push_rev(nodes, len, amount, node, sc, arity, slot, w_kind, w_handle, w_scope, sp + 1u64, vals, vsp)
+                            }
+                        }
+                    },
+                    _ -> TermOpResult {
+                            status: KERNEL_ERR_STACK_OVERFLOW,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: budget_default()
+                        }
+                },
+            _ -> step(nodes, len, amount, w_kind, w_handle, w_scope, sp, vals, vsp)
+        }
+    }
+
+    machine rebuild_node(
+        nodes: @mutable [TermNode],
+        len: u32,
+        amount: u32,
+        h: u32,
+        node: TermNode,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        nwsp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires nwsp < MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        terminates?
+    {
+        let arity: u64 = term_child_count(node.tag);
+        match arity == 0u64 || vsp < arity {
+            true -> TermOpResult {
+                    status: KERNEL_ERR_STACK_OVERFLOW,
+                    handle: 0u32,
+                    next_len: len,
+                    budget: budget_default()
+                },
+            _ -> {
+                let base: u64 = vsp - arity;
+                let r0: u32 = vals[base];
+                let r1: u32 = match arity >= 2u64 {
+                    true -> vals[base + 1u64],
+                    _ -> node.c1
+                };
+                let r2: u32 = match arity >= 3u64 {
+                    true -> vals[base + 2u64],
+                    _ -> node.c2
+                };
+                let r3: u32 = match arity >= 4u64 {
+                    true -> vals[base + 3u64],
+                    _ -> node.c3
+                };
+                match r0 == node.c0 && r1 == node.c1 && r2 == node.c2 && r3 == node.c3 {
+                    true -> {
+                        vals[base] = h;
+                        step(nodes, len, amount, w_kind, w_handle, w_scope, nwsp, vals, base + 1u64)
+                    },
+                    _ -> {
+                        let pushed: TermOpResult = term_push(nodes, len, TermNode { tag: node.tag, payload: node.payload, c0: r0, c1: r1, c2: r2, c3: r3 });
+                        match pushed.status != KERNEL_OK {
+                            true -> pushed,
+                            _ -> {
+                                vals[base] = pushed.handle;
+                                step(nodes, pushed.next_len, amount, w_kind, w_handle, w_scope, nwsp, vals, base + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Iterative explicit-stack de Bruijn remapping:
+// mode 1 = Substitute (scope=0, arg_handle)
+// mode 2 = RelocateConstants (offset)
+machine term_remap(
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    mode: u8,
+    init_scope: u32,
+    param: u32
+) -> TermOpResult
+    terminates?
+{
+    mutable w_kind: [u8; 64];
+    mutable w_handle: [u32; 64];
+    mutable w_scope: [u32; 64];
+    mutable vals: [u32; 64];
+    zero_u8(@mutable w_kind[..], 0u64);
+    zero_u32(@mutable w_handle[..], 0u64);
+    zero_u32(@mutable w_scope[..], 0u64);
+    zero_u32(@mutable vals[..], 0u64);
+    w_kind[0] = 0u8;
+    w_handle[0] = root;
+    w_scope[0] = init_scope;
+    step(nodes, len, mode, param, @mutable w_kind, @mutable w_handle, @mutable w_scope, 1u64, @mutable vals, 0u64)
+
+    machine zero_u8(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u8;
+                zero_u8(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine step(
+        nodes: @mutable [TermNode],
+        len: u32,
+        mode: u8,
+        param: u32,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        wsp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires wsp <= MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        terminates?
+    {
+        transition wsp > 0u64 {
+            true -> {
+                let nwsp: u64 = wsp - 1u64;
+                let kind: u8 = w_kind[nwsp];
+                let h: u32 = w_handle[nwsp];
+                let sc: u32 = w_scope[nwsp];
+                let hi: u64 = h as u64;
+                match h < len && hi < nodes.length {
+                    true -> {
+                        let node: TermNode = nodes[hi];
+                        match kind {
+                            0u8 -> {
+                                let arity: u64 = term_child_count(node.tag);
+                                match arity == 0u64 {
+                                    true -> handle_leaf(nodes, len, mode, param, h, node, sc, w_kind, w_handle, w_scope, nwsp, vals, vsp),
+                                    _ -> push_children(nodes, len, mode, param, h, node, sc, arity, w_kind, w_handle, w_scope, nwsp, vals, vsp)
+                                }
+                            },
+                            _ -> rebuild_node(nodes, len, mode, param, h, node, w_kind, w_handle, w_scope, nwsp, vals, vsp)
+                        }
+                    },
+                    _ -> TermOpResult {
+                            status: KERNEL_ERR_INVALID_HANDLE,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: budget_default()
+                        }
+                }
+            },
+            _ ->
+                match vsp == 1u64 {
+                    true -> TermOpResult {
+                            status: KERNEL_OK,
+                            handle: vals[0],
+                            next_len: len,
+                            budget: budget_default()
+                        },
+                    _ -> TermOpResult {
+                            status: KERNEL_ERR_STACK_OVERFLOW,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: budget_default()
+                        }
+                }
+        }
+    }
+
+    machine handle_leaf(
+        nodes: @mutable [TermNode],
+        len: u32,
+        mode: u8,
+        param: u32,
+        h: u32,
+        node: TermNode,
+        sc: u32,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        nwsp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires nwsp < MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        terminates?
+    {
+        match vsp >= MAX_TERM_STACK {
+            true -> TermOpResult {
+                    status: KERNEL_ERR_STACK_OVERFLOW,
+                    handle: 0u32,
+                    next_len: len,
+                    budget: budget_default()
+                },
+            _ ->
+                match mode {
+                    0u8 ->
+                        match node.tag == TERM_VARIABLE && node.payload >= sc {
+                            true ->
+                                match param > |lv|::U32_MAX - node.payload {
+                                    true -> TermOpResult {
+                                            status: KERNEL_ERR_OVERFLOW,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            budget: budget_default()
+                                        },
+                                    _ -> {
+                                        let pushed: TermOpResult = term_push(
+                                            nodes,
+                                            len,
+                                            TermNode {
+                                                tag: TERM_VARIABLE,
+                                                payload: node.payload + param,
+                                                c0: 0u32,
+                                                c1: 0u32,
+                                                c2: 0u32,
+                                                c3: 0u32
+                                            }
+                                        );
+                                        match pushed.status != KERNEL_OK {
+                                            true -> pushed,
+                                            _ -> {
+                                                vals[vsp] = pushed.handle;
+                                                step(nodes, pushed.next_len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                            }
+                                        }
+                                    }
+                                },
+                            _ -> {
+                                vals[vsp] = h;
+                                step(nodes, len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                            }
+                        },
+                    1u8 ->
+                        match node.tag == TERM_VARIABLE {
+                            true ->
+                                match node.payload == sc {
+                                    true ->
+                                        match sc == 0u32 {
+                                            true -> {
+                                                vals[vsp] = param;
+                                                step(nodes, len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                            },
+                                            _ -> {
+                                                let shifted: TermOpResult = term_shift(nodes, len, param, 0u32, sc);
+                                                match shifted.status != KERNEL_OK {
+                                                    true -> shifted,
+                                                    _ -> {
+                                                        vals[vsp] = shifted.handle;
+                                                        step(nodes, shifted.next_len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    _ ->
+                                        match node.payload > sc {
+                                            true -> {
+                                                let pushed: TermOpResult = term_push(
+                                                    nodes,
+                                                    len,
+                                                    TermNode {
+                                                        tag: TERM_VARIABLE,
+                                                        payload: node.payload - 1u32,
+                                                        c0: 0u32,
+                                                        c1: 0u32,
+                                                        c2: 0u32,
+                                                        c3: 0u32
+                                                    }
+                                                );
+                                                match pushed.status != KERNEL_OK {
+                                                    true -> pushed,
+                                                    _ -> {
+                                                        vals[vsp] = pushed.handle;
+                                                        step(nodes, pushed.next_len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                                    }
+                                                }
+                                            },
+                                            _ -> {
+                                                vals[vsp] = h;
+                                                step(nodes, len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                            }
+                                        }
+                                },
+                            _ -> {
+                                vals[vsp] = h;
+                                step(nodes, len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                            }
+                        },
+                    _ ->
+                        match node.tag == TERM_CONSTANT {
+                            true ->
+                                match param > |lv|::U32_MAX - node.payload {
+                                    true -> TermOpResult {
+                                            status: KERNEL_ERR_OVERFLOW,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            budget: budget_default()
+                                        },
+                                    _ -> {
+                                        let pushed: TermOpResult = term_push(
+                                            nodes,
+                                            len,
+                                            TermNode {
+                                                tag: TERM_CONSTANT,
+                                                payload: node.payload + param,
+                                                c0: 0u32,
+                                                c1: 0u32,
+                                                c2: 0u32,
+                                                c3: 0u32
+                                            }
+                                        );
+                                        match pushed.status != KERNEL_OK {
+                                            true -> pushed,
+                                            _ -> {
+                                                vals[vsp] = pushed.handle;
+                                                step(nodes, pushed.next_len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                                            }
+                                        }
+                                    }
+                                },
+                            _ -> {
+                                vals[vsp] = h;
+                                step(nodes, len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, vsp + 1u64)
+                            }
+                        }
+                }
+        }
+    }
+
+    machine push_children(
+        nodes: @mutable [TermNode],
+        len: u32,
+        mode: u8,
+        param: u32,
+        h: u32,
+        node: TermNode,
+        sc: u32,
+        arity: u64,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        nwsp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires nwsp < MAX_TERM_STACK && vsp <= MAX_TERM_STACK && arity >= 1u64 && arity <= 4u64
+        terminates?
+    {
+        match nwsp + 1u64 + arity > MAX_TERM_STACK {
+            true -> TermOpResult {
+                    status: KERNEL_ERR_STACK_OVERFLOW,
+                    handle: 0u32,
+                    next_len: len,
+                    budget: budget_default()
+                },
+            _ -> {
+                w_kind[nwsp] = 1u8;
+                w_handle[nwsp] = h;
+                w_scope[nwsp] = sc;
+                push_rev(nodes, len, mode, param, node, sc, arity, arity, w_kind, w_handle, w_scope, nwsp + 1u64, vals, vsp)
+            }
+        }
+    }
+
+    machine push_rev(
+        nodes: @mutable [TermNode],
+        len: u32,
+        mode: u8,
+        param: u32,
+        node: TermNode,
+        sc: u32,
+        arity: u64,
+        rem: u64,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        sp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires arity <= 4u64 && rem <= arity && sp <= MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        terminates?
+    {
+        transition rem > 0u64 {
+            true ->
+                match sp < MAX_TERM_STACK {
+                    true -> {
+                        let slot: u64 = rem - 1u64;
+                        let binders: u32 = match mode == 2u8 {
+                            true -> 0u32,
+                            _ -> term_child_binders(node.tag, slot)
+                        };
+                        match binders > |lv|::U32_MAX - sc {
+                            true -> TermOpResult {
+                                    status: KERNEL_ERR_OVERFLOW,
+                                    handle: 0u32,
+                                    next_len: len,
+                                    budget: budget_default()
+                                },
+                            _ -> {
+                                w_kind[sp] = 0u8;
+                                w_handle[sp] = term_child_at(node, slot);
+                                w_scope[sp] = sc + binders;
+                                push_rev(nodes, len, mode, param, node, sc, arity, slot, w_kind, w_handle, w_scope, sp + 1u64, vals, vsp)
+                            }
+                        }
+                    },
+                    _ -> TermOpResult {
+                            status: KERNEL_ERR_STACK_OVERFLOW,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: budget_default()
+                        }
+                },
+            _ -> step(nodes, len, mode, param, w_kind, w_handle, w_scope, sp, vals, vsp)
+        }
+    }
+
+    machine rebuild_node(
+        nodes: @mutable [TermNode],
+        len: u32,
+        mode: u8,
+        param: u32,
+        h: u32,
+        node: TermNode,
+        w_kind: @mutable [u8; 64],
+        w_handle: @mutable [u32; 64],
+        w_scope: @mutable [u32; 64],
+        nwsp: u64,
+        vals: @mutable [u32; 64],
+        vsp: u64
+    ) -> TermOpResult
+        requires nwsp < MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        terminates?
+    {
+        let arity: u64 = term_child_count(node.tag);
+        match arity == 0u64 || vsp < arity {
+            true -> TermOpResult {
+                    status: KERNEL_ERR_STACK_OVERFLOW,
+                    handle: 0u32,
+                    next_len: len,
+                    budget: budget_default()
+                },
+            _ -> {
+                let base: u64 = vsp - arity;
+                let r0: u32 = vals[base];
+                let r1: u32 = match arity >= 2u64 {
+                    true -> vals[base + 1u64],
+                    _ -> node.c1
+                };
+                let r2: u32 = match arity >= 3u64 {
+                    true -> vals[base + 2u64],
+                    _ -> node.c2
+                };
+                let r3: u32 = match arity >= 4u64 {
+                    true -> vals[base + 3u64],
+                    _ -> node.c3
+                };
+                let unchanged: bool = r0 == node.c0 && r1 == node.c1 && r2 == node.c2 && r3 == node.c3;
+                match unchanged {
+                    true -> {
+                        vals[base] = h;
+                        step(nodes, len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, base + 1u64)
+                    },
+                    _ -> {
+                        let pushed: TermOpResult = term_push(nodes, len, TermNode { tag: node.tag, payload: node.payload, c0: r0, c1: r1, c2: r2, c3: r3 });
+                        match pushed.status != KERNEL_OK {
+                            true -> pushed,
+                            _ -> {
+                                vals[base] = pushed.handle;
+                                step(nodes, pushed.next_len, mode, param, w_kind, w_handle, w_scope, nwsp, vals, base + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine term_substitute(
+    nodes: @mutable [TermNode],
+    len: u32,
+    body: u32,
+    argument: u32
+) -> TermOpResult
+    terminates?
+{
+    term_remap(nodes, len, body, 1u8, 0u32, argument)
+}
+
+public machine term_relocate_constants(
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    offset: u32
+) -> TermOpResult
+    terminates?
+{
+    match offset == 0u32 {
+        true -> TermOpResult {
+                status: KERNEL_OK,
+                handle: root,
+                next_len: len,
+                budget: budget_default()
+            },
+        _ -> term_remap(nodes, len, root, 2u8, 0u32, offset)
+    }
+}
+
+machine weak_head_focus_slot(
+    tag: u8
+) -> u64 {
+    match tag {
+        5u8 -> 0u64,
+        8u8 -> 0u64,
+        9u8 -> 0u64,
+        13u8 -> 3u64,
+        16u8 -> 3u64,
+        18u8 -> 1u64,
+        21u8 -> 2u64,
+        24u8 -> 2u64,
+        _ -> 99u64
+    }
+}
+
+// Weak-head normalization with explicit `FrameStack` and `Budget`,
+// mirroring `conversion.rs::weak_head_normalize` 1:1.
+public machine weak_head_normalize(
+    nodes: @mutable [TermNode],
+    len: u32,
+    decls: @[Declaration],
+    root: u32,
+    budget: Budget
+) -> TermOpResult
+    terminates?
+{
+    mutable f_parent: [u32; 64];
+    mutable f_slot: [u64; 64];
+    zero_u32(@mutable f_parent[..], 0u64);
+    zero_u64(@mutable f_slot[..], 0u64);
+    focus_loop(nodes, len, decls, root, budget, @mutable f_parent, @mutable f_slot, 0u64)
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_u64(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u64;
+                zero_u64(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine focus_loop(
+        nodes: @mutable [TermNode],
+        len: u32,
+        decls: @[Declaration],
+        cur: u32,
+        budget: Budget,
+        f_parent: @mutable [u32; 64],
+        f_slot: @mutable [u64; 64],
+        fsp: u64
+    ) -> TermOpResult
+        requires fsp <= MAX_TERM_STACK
+        terminates?
+    {
+        let ci: u64 = cur as u64;
+        match cur < len && ci < nodes.length {
+            true -> {
+                let n: TermNode = nodes[ci];
+                match n.tag == TERM_CONSTANT {
+                    true -> {
+                        let di: u64 = n.payload as u64;
+                        match di < decls.length {
+                            true -> {
+                                let d: Declaration = decls[di];
+                                match d.has_body {
+                                    true ->
+                                        match budget.remaining_steps == 0u32 {
+                                            true -> TermOpResult {
+                                                    status: KERNEL_ERR_STEP_CEILING,
+                                                    handle: 0u32,
+                                                    next_len: len,
+                                                    budget: budget
+                                                },
+                                            _ ->
+                                                focus_loop(
+                                                    nodes,
+                                                    len,
+                                                    decls,
+                                                    d.body,
+                                                    Budget { remaining_steps: budget.remaining_steps - 1u32 },
+                                                    f_parent,
+                                                    f_slot,
+                                                    fsp
+                                                )
+                                        },
+                                    _ -> unwind_loop(nodes, len, decls, cur, budget, f_parent, f_slot, fsp)
+                                }
+                            },
+                            _ -> TermOpResult {
+                                    status: KERNEL_ERR_UNKNOWN_DECL,
+                                    handle: 0u32,
+                                    next_len: len,
+                                    budget: budget
+                                }
+                        }
+                    },
+                    _ -> {
+                        let slot: u64 = weak_head_focus_slot(n.tag);
+                        match slot < 4u64 {
+                            true ->
+                                match fsp < MAX_TERM_STACK {
+                                    true -> {
+                                        f_parent[fsp] = cur;
+                                        f_slot[fsp] = slot;
+                                        focus_loop(nodes, len, decls, term_child_at(n, slot), budget, f_parent, f_slot, fsp + 1u64)
+                                    },
+                                    _ -> TermOpResult {
+                                            status: KERNEL_ERR_STACK_OVERFLOW,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            budget: budget
+                                        }
+                                },
+                            _ -> unwind_loop(nodes, len, decls, cur, budget, f_parent, f_slot, fsp)
+                        }
+                    }
+                }
+            },
+            _ -> TermOpResult {
+                    status: KERNEL_ERR_INVALID_HANDLE,
+                    handle: 0u32,
+                    next_len: len,
+                    budget: budget
+                }
+        }
+    }
+
+    machine unwind_loop(
+        nodes: @mutable [TermNode],
+        len: u32,
+        decls: @[Declaration],
+        cur: u32,
+        budget: Budget,
+        f_parent: @mutable [u32; 64],
+        f_slot: @mutable [u64; 64],
+        fsp: u64
+    ) -> TermOpResult
+        requires fsp <= MAX_TERM_STACK
+        terminates?
+    {
+        transition fsp > 0u64 {
+            true -> {
+                let nfsp: u64 = fsp - 1u64;
+                let ph: u32 = f_parent[nfsp];
+                let slot: u64 = f_slot[nfsp];
+                let pi: u64 = ph as u64;
+                let ci: u64 = cur as u64;
+                match ph < len && pi < nodes.length && cur < len && ci < nodes.length {
+                    true -> {
+                        let p: TermNode = nodes[pi];
+                        let c: TermNode = nodes[ci];
+                        match p.tag == TERM_APPLY && c.tag == TERM_LAMBDA {
+                            true ->
+                                match budget.remaining_steps == 0u32 {
+                                    true -> TermOpResult {
+                                            status: KERNEL_ERR_STEP_CEILING,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            budget: budget
+                                        },
+                                    _ -> {
+                                        let nb: Budget = Budget { remaining_steps: budget.remaining_steps - 1u32 };
+                                        let sub: TermOpResult = term_substitute(nodes, len, c.c1, p.c1);
+                                        match sub.status != KERNEL_OK {
+                                            true -> TermOpResult {
+                                                    status: sub.status,
+                                                    handle: 0u32,
+                                                    next_len: sub.next_len,
+                                                    budget: nb
+                                                },
+                                            _ -> focus_loop(nodes, sub.next_len, decls, sub.handle, nb, f_parent, f_slot, nfsp)
+                                        }
+                                    }
+                                },
+                            _ ->
+                                match p.tag == TERM_FST && c.tag == TERM_PAIR {
+                                    true -> step_to(nodes, len, decls, c.c0, budget, f_parent, f_slot, nfsp),
+                                    _ ->
+                                        match p.tag == TERM_SND && c.tag == TERM_PAIR {
+                                            true -> step_to(nodes, len, decls, c.c1, budget, f_parent, f_slot, nfsp),
+                                            _ ->
+                                                match p.tag == TERM_CASE_TWO && c.tag == TERM_TWO_ZERO {
+                                                    true -> step_to(nodes, len, decls, p.c1, budget, f_parent, f_slot, nfsp),
+                                                    _ ->
+                                                        match p.tag == TERM_CASE_TWO && c.tag == TERM_TWO_ONE {
+                                                            true -> step_to(nodes, len, decls, p.c2, budget, f_parent, f_slot, nfsp),
+                                                            _ ->
+                                                                match p.tag == TERM_ID_ELIM && c.tag == TERM_REFL {
+                                                                    true -> step_to(nodes, len, decls, p.c1, budget, f_parent, f_slot, nfsp),
+                                                                    _ ->
+                                                                        match (p.tag == TERM_SQUASH_ELIM && c.tag == TERM_SQUASH_INTRO) || (p.tag == TERM_BOX_ELIM
+                                                                                && c.tag == TERM_BOX_INTRO) {
+                                                                            true ->
+                                                                                match budget.remaining_steps == 0u32 {
+                                                                                    true ->
+                                                                                        TermOpResult {
+                                                                                            status: KERNEL_ERR_STEP_CEILING,
+                                                                                            handle: 0u32,
+                                                                                            next_len: len,
+                                                                                            budget: budget
+                                                                                        },
+                                                                                    _ -> {
+                                                                                        let nb: Budget = Budget {
+                                                                                            remaining_steps: budget.remaining_steps - 1u32
+                                                                                        };
+                                                                                        let app: TermOpResult = term_push(
+                                                                                            nodes,
+                                                                                            len,
+                                                                                            TermNode {
+                                                                                                tag: TERM_APPLY,
+                                                                                                payload: 0u32,
+                                                                                                c0: p.c1,
+                                                                                                c1: c.c1,
+                                                                                                c2: 0u32,
+                                                                                                c3: 0u32
+                                                                                            }
+                                                                                        );
+                                                                                        match app.status != KERNEL_OK {
+                                                                                            true ->
+                                                                                                TermOpResult {
+                                                                                                    status: app.status,
+                                                                                                    handle: 0u32,
+                                                                                                    next_len: app.next_len,
+                                                                                                    budget: nb
+                                                                                                },
+                                                                                            _ ->
+                                                                                                focus_loop(
+                                                                                                    nodes,
+                                                                                                    app.next_len,
+                                                                                                    decls,
+                                                                                                    app.handle,
+                                                                                                    nb,
+                                                                                                    f_parent,
+                                                                                                    f_slot,
+                                                                                                    nfsp
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                },
+                                                                            _ -> {
+                                                                                let prev_child: u32 = term_child_at(p, slot);
+                                                                                match prev_child == cur {
+                                                                                    true -> unwind_loop(nodes, len, decls, ph, budget, f_parent, f_slot, nfsp),
+                                                                                    _ -> {
+                                                                                        let rebuilt: TermOpResult = term_push(
+                                                                                            nodes,
+                                                                                            len,
+                                                                                            term_with_child(p, slot, cur)
+                                                                                        );
+                                                                                        match rebuilt.status != KERNEL_OK {
+                                                                                            true ->
+                                                                                                TermOpResult {
+                                                                                                    status: rebuilt.status,
+                                                                                                    handle: 0u32,
+                                                                                                    next_len: rebuilt.next_len,
+                                                                                                    budget: budget
+                                                                                                },
+                                                                                            _ ->
+                                                                                                unwind_loop(
+                                                                                                    nodes,
+                                                                                                    rebuilt.next_len,
+                                                                                                    decls,
+                                                                                                    rebuilt.handle,
+                                                                                                    budget,
+                                                                                                    f_parent,
+                                                                                                    f_slot,
+                                                                                                    nfsp
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    },
+                    _ -> TermOpResult {
+                            status: KERNEL_ERR_INVALID_HANDLE,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: budget
+                        }
+                }
+            },
+            _ -> TermOpResult {
+                    status: KERNEL_OK,
+                    handle: cur,
+                    next_len: len,
+                    budget: budget
+                }
+        }
+    }
+
+    machine step_to(
+        nodes: @mutable [TermNode],
+        len: u32,
+        decls: @[Declaration],
+        target: u32,
+        budget: Budget,
+        f_parent: @mutable [u32; 64],
+        f_slot: @mutable [u64; 64],
+        nfsp: u64
+    ) -> TermOpResult
+        requires nfsp <= MAX_TERM_STACK
+        terminates?
+    {
+        match budget.remaining_steps == 0u32 {
+            true -> TermOpResult {
+                    status: KERNEL_ERR_STEP_CEILING,
+                    handle: 0u32,
+                    next_len: len,
+                    budget: budget
+                },
+            _ -> focus_loop(nodes, len, decls, target, Budget { remaining_steps: budget.remaining_steps - 1u32 }, f_parent, f_slot, nfsp)
+        }
+    }
+}
+
+// Counts reachable assumption declarations from `root_terms`,
+// mirroring `signature.rs::declaration_assumption_closure_count` 1:1.
+public machine assumption_closure_count(
+    nodes: @[TermNode],
+    len: u32,
+    decls: @[Declaration],
+    root_terms: @[u32]
+) -> u64
+    terminates?
+{
+    mutable seen_terms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable seen_decls: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable t_stack: [u32; 64];
+    mutable d_stack: [u32; 64];
+    zero_u32(@mutable t_stack[..], 0u64);
+    zero_u32(@mutable d_stack[..], 0u64);
+    let tsp0: u64 = seed_roots(root_terms, @mutable t_stack, 0u64, 0u64);
+    run(nodes, len, decls, @mutable seen_terms, @mutable seen_decls, @mutable t_stack, tsp0, @mutable d_stack, 0u64, 0u64)
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine seed_roots(
+        roots: @[u32],
+        t_stack: @mutable [u32; 64],
+        i: u64,
+        tsp: u64
+    ) -> u64
+        requires i <= roots.length && tsp <= MAX_TERM_STACK
+        ensures result <= MAX_TERM_STACK
+        terminates?
+    {
+        transition i < roots.length && tsp < MAX_TERM_STACK {
+            true -> {
+                t_stack[tsp] = roots[i];
+                seed_roots(roots, t_stack, i + 1u64, tsp + 1u64)
+            },
+            _ -> tsp
+        }
+    }
+
+    machine mark_bit256(
+        bits: @mutable [u64; 4],
+        idx: u64
+    ) -> bool {
+        match idx >= 256u64 {
+            true -> false,
+            _ -> {
+                let w: u64 = idx / 64u64;
+                let b: u64 = idx % 64u64;
+                let mask: u64 = 1u64 << b;
+                let fresh: bool = (bits[w] & mask) == 0u64;
+                bits[w] = bits[w] | mask;
+                fresh
+            }
+        }
+    }
+
+    machine run(
+        nodes: @[TermNode],
+        len: u32,
+        decls: @[Declaration],
+        seen_terms: @mutable [u64; 4],
+        seen_decls: @mutable [u64; 4],
+        t_stack: @mutable [u32; 64],
+        tsp: u64,
+        d_stack: @mutable [u32; 64],
+        dsp: u64,
+        count: u64
+    ) -> u64
+        requires tsp <= MAX_TERM_STACK && dsp <= MAX_TERM_STACK
+        terminates?
+    {
+        transition tsp > 0u64 {
+            true -> {
+                let ntsp: u64 = tsp - 1u64;
+                let h: u32 = t_stack[ntsp];
+                let hi: u64 = h as u64;
+                match h < len && hi < nodes.length && mark_bit256(seen_terms, hi) {
+                    true -> {
+                        let n: TermNode = nodes[hi];
+                        match n.tag == TERM_CONSTANT {
+                            true -> {
+                                let di: u64 = n.payload as u64;
+                                match di < decls.length && dsp < MAX_TERM_STACK && mark_bit256(seen_decls, di) {
+                                    true -> {
+                                        d_stack[dsp] = n.payload;
+                                        run(nodes, len, decls, seen_terms, seen_decls, t_stack, ntsp, d_stack, dsp + 1u64, count)
+                                    },
+                                    _ -> run(nodes, len, decls, seen_terms, seen_decls, t_stack, ntsp, d_stack, dsp, count)
+                                }
+                            },
+                            _ -> {
+                                let arity: u64 = term_child_count(n.tag);
+                                let next_tsp: u64 = push_node_children(n, arity, 0u64, t_stack, ntsp);
+                                run(nodes, len, decls, seen_terms, seen_decls, t_stack, next_tsp, d_stack, dsp, count)
+                            }
+                        }
+                    },
+                    _ -> run(nodes, len, decls, seen_terms, seen_decls, t_stack, ntsp, d_stack, dsp, count)
+                }
+            },
+            _ ->
+                match dsp > 0u64 {
+                    true -> {
+                        let ndsp: u64 = dsp - 1u64;
+                        let di_u32: u32 = d_stack[ndsp];
+                        let di: u64 = di_u32 as u64;
+                        match di < decls.length {
+                            true -> {
+                                let d: Declaration = decls[di];
+                                let next_count: u64 = match declaration_is_assumption(d) && count < 1000000u64 {
+                                    true -> count + 1u64,
+                                    _ -> count
+                                };
+                                t_stack[0] = d.ty;
+                                let tsp2: u64 = match d.has_body {
+                                    true -> {
+                                        t_stack[1] = d.body;
+                                        2u64
+                                    },
+                                    _ -> 1u64
+                                };
+                                run(nodes, len, decls, seen_terms, seen_decls, t_stack, tsp2, d_stack, ndsp, next_count)
+                            },
+                            _ -> run(nodes, len, decls, seen_terms, seen_decls, t_stack, tsp, d_stack, ndsp, count)
+                        }
+                    },
+                    _ -> count
+                }
+        }
+    }
+
+    machine push_node_children(
+        n: TermNode,
+        arity: u64,
+        slot: u64,
+        t_stack: @mutable [u32; 64],
+        tsp: u64
+    ) -> u64
+        requires slot <= arity && arity <= 4u64 && tsp <= MAX_TERM_STACK
+        ensures result <= MAX_TERM_STACK
+        terminates?
+    {
+        transition slot < arity && tsp < MAX_TERM_STACK {
+            true -> {
+                t_stack[tsp] = term_child_at(n, slot);
+                push_node_children(n, arity, slot + 1u64, t_stack, tsp + 1u64)
+            },
+            _ -> tsp
+        }
+    }
+}

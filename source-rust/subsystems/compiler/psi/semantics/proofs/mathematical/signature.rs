@@ -166,19 +166,32 @@ impl Signature {
     /// constructor and recursor tables for declarations below `len`.
     pub fn prefix(&self, len: usize) -> Self {
         let len = len.min(self.len());
+        if len == self.len() && self.base.is_none() {
+            return self.clone();
+        }
         let limit = len as u32;
-        let constructors = self
-            .constructors
-            .iter()
-            .filter(|&(&idx, _)| idx < limit)
-            .map(|(&k, v)| (k, v.clone()))
-            .collect();
-        let recursors = self
-            .recursors
-            .iter()
-            .filter(|&(&idx, _)| idx < limit)
-            .map(|(&k, v)| (k, v.clone()))
-            .collect();
+        let constructors = if self.constructors.is_empty() {
+            Arc::clone(&self.constructors)
+        } else {
+            Arc::new(
+                self.constructors
+                    .iter()
+                    .filter(|&(&idx, _)| idx < limit)
+                    .map(|(&k, v)| (k, v.clone()))
+                    .collect(),
+            )
+        };
+        let recursors = if self.recursors.is_empty() {
+            Arc::clone(&self.recursors)
+        } else {
+            Arc::new(
+                self.recursors
+                    .iter()
+                    .filter(|&(&idx, _)| idx < limit)
+                    .map(|(&k, v)| (k, v.clone()))
+                    .collect(),
+            )
+        };
         let declarations = if let Some(base) = &self.base {
             let mut out = Vec::with_capacity(len);
             let from_base = len.min(self.base_len);
@@ -194,8 +207,8 @@ impl Signature {
             base: None,
             base_len: 0,
             declarations: Arc::new(declarations),
-            constructors: Arc::new(constructors),
-            recursors: Arc::new(recursors),
+            constructors,
+            recursors,
             checked: self.checked,
         }
     }
@@ -314,7 +327,8 @@ pub fn extend_signature(
     budget: &mut Budget,
 ) -> Result<Signature, SignatureCheckError> {
     let start = checked.len();
-    let mut declarations = checked.declarations().to_vec();
+    let mut declarations = Vec::with_capacity(start + added.len());
+    declarations.extend_from_slice(checked.declarations());
     declarations.extend_from_slice(added);
     let mut inferred = crate::typing::InferredTypes::for_arena(arena);
     check_from(

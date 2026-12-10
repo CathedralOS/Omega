@@ -100,7 +100,8 @@ impl Context {
     }
 
     pub fn extend(&self, domain: TermHandle) -> Context {
-        let mut bindings = self.bindings.clone();
+        let mut bindings = Vec::with_capacity(self.bindings.len() + 1);
+        bindings.extend_from_slice(&self.bindings);
         bindings.push(domain);
         Context {
             bindings,
