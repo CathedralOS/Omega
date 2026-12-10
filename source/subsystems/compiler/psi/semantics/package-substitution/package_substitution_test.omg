@@ -1,0 +1,572 @@
+use package_substitution.omg as ps;
+
+// Functional tests for package substitution and record requirement remapping.
+
+public trait PackageSubstitutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine empty_cmp(
+) -> |ps|::Comparison {
+    |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: 0u64, to_id: 0u64 }
+}
+
+public machine test_requirements_and_memberships()
+    satisfies PackageSubstitutionTests::run
+    crashes? Trap
+{
+    let fields: [|ps|::FieldRow; 4] = [
+        |ps|::FieldRow {
+            id: 10u64,
+            decl_identity: 1u64,
+            kind: |ps|::FIELD_SCALAR,
+            payload_id: 1u64,
+            meta_tag: 0u64
+        },
+        |ps|::FieldRow {
+            id: 11u64,
+            decl_identity: 2u64,
+            kind: |ps|::FIELD_SCALAR,
+            payload_id: 1u64,
+            meta_tag: 0u64
+        },
+        |ps|::FieldRow {
+            id: 20u64,
+            decl_identity: 1u64,
+            kind: |ps|::FIELD_SCALAR,
+            payload_id: 1u64,
+            meta_tag: 0u64
+        },
+        |ps|::FieldRow {
+            id: 21u64,
+            decl_identity: 2u64,
+            kind: |ps|::FIELD_SCALAR,
+            payload_id: 1u64,
+            meta_tag: 0u64
+        }
+    ];
+    let reqs: [|ps|::ReqClause; 5] = [
+        |ps|::ReqClause {
+            root_place: 1u64,
+            first_field_id: 10u64,
+            clause_body_tag: 100u64
+        },
+        |ps|::ReqClause {
+            root_place: 1u64,
+            first_field_id: 11u64,
+            clause_body_tag: 200u64
+        },
+        // Reordered + remapped field IDs 10->20, 11->21
+        |ps|::ReqClause {
+            root_place: 1u64,
+            first_field_id: 21u64,
+            clause_body_tag: 200u64
+        },
+        |ps|::ReqClause {
+            root_place: 1u64,
+            first_field_id: 20u64,
+            clause_body_tag: 100u64
+        },
+        // Mismatched body tag
+        |ps|::ReqClause {
+            root_place: 1u64,
+            first_field_id: 20u64,
+            clause_body_tag: 999u64
+        }
+    ];
+    // Empty fast path
+    require_true(|ps|::requirements_same(@reqs[..], 0u64, 0u64, 0u64, 0u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+    // Remapped + reordered clauses match
+    require_true(|ps|::requirements_same(@reqs[..], 0u64, 2u64, 2u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+    // Mismatched clause rejected
+    require_true(!|ps|::requirements_same(@reqs[..], 0u64, 2u64, 3u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+
+    let pairs: [|ps|::DomainPair; 1] = [|ps|::DomainPair { from_domain: 100u64, to_domain: 200u64 }];
+    let whole_domains: [u64; 4] = [100u64, 50u64, 50u64, 200u64];
+    require_true(|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 2u64));
+    require_true(!|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 1u64));
+
+    let proj_quals: [|ps|::PathQualRow; 4] = [
+        |ps|::PathQualRow { path_tag: 1u64, domain_id: 100u64 },
+        |ps|::PathQualRow { path_tag: 2u64, domain_id: 50u64 },
+        |ps|::PathQualRow { path_tag: 2u64, domain_id: 50u64 },
+        |ps|::PathQualRow { path_tag: 1u64, domain_id: 200u64 }
+    ];
+    require_true(|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 0u64, 2u64, @proj_quals[..], 2u64, 2u64));
+    require_true(!|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 0u64, 1u64, @proj_quals[..], 2u64, 1u64));
+}
+
+public machine test_storage_and_callable_substitution()
+    satisfies PackageSubstitutionTests::run
+    crashes? Trap
+{
+    // Witness: 1 -> 2
+    let pub_w: [u64; 1] = [1u64];
+    let act_w: [u64; 1] = [2u64];
+    // Types:
+    // 1: abstract witness T
+    // 2: concrete type File
+    // 10: &shared T, 11: &shared File
+    // 20: [4; &shared T], 21: [4; &shared File]
+    // 30: Record Box<T> (field 0: &shared T), 31: Record Box<File> (field 0: &shared File)
+    // 40: &mutable T (access mismatch vs 11)
+    let types: [|ps|::TypeRow; 9] = [
+        |ps|::TypeRow {
+            id: 1u64,
+            shape_kind: |ps|::SHAPE_OTHER,
+            decl_identity: 1u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            storage_tag: 0u64,
+            uses_witness: true,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 0u64
+        },
+        |ps|::TypeRow {
+            id: 2u64,
+            shape_kind: |ps|::SHAPE_OTHER,
+            decl_identity: 2u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            storage_tag: 0u64,
+            uses_witness: false,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 0u64
+        },
+        |ps|::TypeRow {
+            id: 10u64,
+            shape_kind: |ps|::SHAPE_REFERENCE,
+            decl_identity: 10u64,
+            ref_referent: 1u64,
+            ref_access: |ps|::ACCESS_SHARED,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            storage_tag: 0u64,
+            uses_witness: false,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 7u64
+        },
+        |ps|::TypeRow {
+            id: 11u64,
+            shape_kind: |ps|::SHAPE_REFERENCE,
+            decl_identity: 11u64,
+            ref_referent: 2u64,
+            ref_access: |ps|::ACCESS_SHARED,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            storage_tag: 0u64,
+            uses_witness: false,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 7u64
+        },
+        |ps|::TypeRow {
+            id: 20u64,
+            shape_kind: |ps|::SHAPE_FIXED_ARRAY,
+            decl_identity: 20u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 10u64,
+            array_len: 4u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            storage_tag: 0u64,
+            uses_witness: false,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 3u64
+        },
+        |ps|::TypeRow {
+            id: 21u64,
+            shape_kind: |ps|::SHAPE_FIXED_ARRAY,
+            decl_identity: 20u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 11u64,
+            array_len: 4u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            storage_tag: 0u64,
+            uses_witness: false,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 3u64
+        },
+        |ps|::TypeRow {
+            id: 30u64,
+            shape_kind: |ps|::SHAPE_RECORD,
+            decl_identity: 300u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            storage_tag: 1u64,
+            uses_witness: true,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 5u64
+        },
+        |ps|::TypeRow {
+            id: 31u64,
+            shape_kind: |ps|::SHAPE_RECORD,
+            decl_identity: 300u64,
+            ref_referent: 0u64,
+            ref_access: 0u8,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 1u64,
+            fields_len: 1u64,
+            storage_tag: 1u64,
+            uses_witness: false,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 5u64
+        },
+        |ps|::TypeRow {
+            id: 40u64,
+            shape_kind: |ps|::SHAPE_REFERENCE,
+            decl_identity: 40u64,
+            ref_referent: 1u64,
+            ref_access: |ps|::ACCESS_MUTABLE,
+            array_elem: 0u64,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            storage_tag: 0u64,
+            uses_witness: false,
+            req_start: 0u64,
+            req_len: 0u64,
+            meta_tag: 7u64
+        }
+    ];
+    let fields: [|ps|::FieldRow; 2] = [
+        |ps|::FieldRow {
+            id: 1u64,
+            decl_identity: 70u64,
+            kind: |ps|::FIELD_STRUCTURAL,
+            payload_id: 10u64,
+            meta_tag: 0u64
+        },
+        |ps|::FieldRow {
+            id: 2u64,
+            decl_identity: 70u64,
+            kind: |ps|::FIELD_STRUCTURAL,
+            payload_id: 11u64,
+            meta_tag: 0u64
+        }
+    ];
+    let reqs: [|ps|::ReqClause; 1] = [|ps|::ReqClause { root_place: 0u64, first_field_id: 0u64, clause_body_tag: 0u64 }];
+    let pairs: [|ps|::DomainPair; 1] = [|ps|::DomainPair { from_domain: 100u64, to_domain: 200u64 }];
+    let whole_domains: [u64; 2] = [100u64, 200u64];
+    let proj_quals: [|ps|::PathQualRow; 2] = [
+        |ps|::PathQualRow { path_tag: 1u64, domain_id: 100u64 },
+        |ps|::PathQualRow { path_tag: 1u64, domain_id: 200u64 }
+    ];
+    // Params:
+    // 0: borrowed witness T (Shared), 1: Box<T> (Owned)
+    // 2: borrowed File (Shared), 3: Box<File> (Owned)
+    // 4: owned witness T (illegal!)
+    let params: [|ps|::ParamRow; 5] = [
+        |ps|::ParamRow {
+            structural_type: 1u64,
+            access: |ps|::ACCESS_SHARED,
+            proj_start: 0u64,
+            proj_len: 0u64,
+            add_start: 0u64,
+            add_len: 0u64,
+            meta_tag: 1u64
+        },
+        |ps|::ParamRow {
+            structural_type: 30u64,
+            access: |ps|::ACCESS_OWNED,
+            proj_start: 0u64,
+            proj_len: 1u64,
+            add_start: 0u64,
+            add_len: 0u64,
+            meta_tag: 2u64
+        },
+        |ps|::ParamRow {
+            structural_type: 2u64,
+            access: |ps|::ACCESS_SHARED,
+            proj_start: 0u64,
+            proj_len: 0u64,
+            add_start: 0u64,
+            add_len: 0u64,
+            meta_tag: 1u64
+        },
+        |ps|::ParamRow {
+            structural_type: 31u64,
+            access: |ps|::ACCESS_OWNED,
+            proj_start: 1u64,
+            proj_len: 1u64,
+            add_start: 0u64,
+            add_len: 0u64,
+            meta_tag: 2u64
+        },
+        |ps|::ParamRow {
+            structural_type: 1u64,
+            access: |ps|::ACCESS_OWNED,
+            proj_start: 0u64,
+            proj_len: 0u64,
+            add_start: 0u64,
+            add_len: 0u64,
+            meta_tag: 1u64
+        }
+    ];
+    let callables: [|ps|::CallableRow; 3] = [
+        |ps|::CallableRow {
+            id: 100u64,
+            params_start: 0u64,
+            params_len: 2u64,
+            has_struct_result: true,
+            res_type: 30u64,
+            res_place: 9u64,
+            res_mult: 1u64,
+            res_ref_sources: 0u64,
+            res_whole_start: 0u64,
+            res_whole_len: 1u64,
+            res_proj_start: 0u64,
+            res_proj_len: 1u64,
+            ensures_len: 1u64,
+            meta_tag: 11u64
+        },
+        |ps|::CallableRow {
+            id: 101u64,
+            params_start: 2u64,
+            params_len: 2u64,
+            has_struct_result: true,
+            res_type: 31u64,
+            res_place: 9u64,
+            res_mult: 1u64,
+            res_ref_sources: 0u64,
+            res_whole_start: 1u64,
+            res_whole_len: 1u64,
+            res_proj_start: 1u64,
+            res_proj_len: 1u64,
+            ensures_len: 1u64,
+            meta_tag: 11u64
+        },
+        |ps|::CallableRow {
+            id: 102u64,
+            params_start: 4u64,
+            params_len: 1u64,
+            has_struct_result: false,
+            res_type: 0u64,
+            res_place: 0u64,
+            res_mult: 0u64,
+            res_ref_sources: 0u64,
+            res_whole_start: 0u64,
+            res_whole_len: 0u64,
+            res_proj_start: 0u64,
+            res_proj_len: 0u64,
+            ensures_len: 0u64,
+            meta_tag: 11u64
+        }
+    ];
+
+    mutable pending: [|ps|::Comparison; 16] = [
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp()
+    ];
+    mutable seen: [|ps|::Comparison; 16] = [
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp(),
+        empty_cmp()
+    ];
+
+    // FixedArray<[4; &shared T]> -> FixedArray<[4; &shared File]> admitted
+    let arr_pub: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 20u64,
+        meta_tag: 0u64
+    };
+    let arr_act: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 21u64,
+        meta_tag: 0u64
+    };
+    require_true(|ps|::substitution_admits_field(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        arr_pub,
+        arr_act,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+
+    // Inline abstract witness T -> File rejected
+    let inline_pub: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 1u64,
+        meta_tag: 0u64
+    };
+    let inline_act: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 2u64,
+        meta_tag: 0u64
+    };
+    require_true(!|ps|::substitution_admits_field(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        inline_pub,
+        inline_act,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+
+    // Reference access mismatch (&mutable T vs &shared File) rejected
+    let mut_pub: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 40u64,
+        meta_tag: 0u64
+    };
+    let sh_act: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 11u64,
+        meta_tag: 0u64
+    };
+    require_true(!|ps|::substitution_admits_field(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        mut_pub,
+        sh_act,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+
+    // Callable signature substitution (borrowed witness + Box<T> param + Box<T> result + domain rewrite) admitted
+    require_true(|ps|::substitution_admits_callable(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        100u64,
+        101u64,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+
+    // Owned witness parameter rejected
+    require_true(!|ps|::substitution_admits_callable(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        102u64,
+        102u64,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+}

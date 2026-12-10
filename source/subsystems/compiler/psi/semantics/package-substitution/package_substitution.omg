@@ -1,0 +1,1403 @@
+// 1:1 Omega port of `supply/packages/substitution/{substitution.rs, storage.rs}`
+// and `supply/packages/requirements.rs`:
+// - `requirements_same`: field-ID remapping and unordered clause matching for record predicates
+// - `match_whole_domains` & `match_projected_quals`: domain-substituted membership checks
+// - `check_storage` & `check_callable`: recursive witness-substitution checks for Reference,
+//   FixedArray, Record, and CallableContract signatures
+// - `substitution_check`: flat sorted-seen worklist DFS mirroring Rust `Substitution::check`
+
+public const SHAPE_OTHER: u8 = 0u8;
+public const SHAPE_REFERENCE: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_RECORD: u8 = 3u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public const FIELD_SCALAR: u8 = 0u8;
+public const FIELD_STRUCTURAL: u8 = 1u8;
+public const FIELD_CALLABLE: u8 = 2u8;
+
+public const CMP_STORAGE: u8 = 0u8;
+public const CMP_CALLABLE: u8 = 1u8;
+
+public const SELF_ROOT_PLACE: u64 = 1u64;
+
+public data TypeRow [copy] {
+    id: u64;
+    shape_kind: u8;
+    decl_identity: u64;
+    ref_referent: u64;
+    ref_access: u8;
+    array_elem: u64;
+    array_len: u64;
+    fields_start: u64;
+    fields_len: u64;
+    storage_tag: u64;
+    uses_witness: bool;
+    req_start: u64;
+    req_len: u64;
+    meta_tag: u64;
+}
+
+public data FieldRow [copy] {
+    id: u64;
+    decl_identity: u64;
+    kind: u8;
+    payload_id: u64;
+    meta_tag: u64;
+}
+
+public data PathQualRow [copy] {
+    path_tag: u64;
+    domain_id: u64;
+}
+
+public data ParamRow [copy] {
+    structural_type: u64;
+    access: u8;
+    proj_start: u64;
+    proj_len: u64;
+    add_start: u64;
+    add_len: u64;
+    meta_tag: u64;
+}
+
+public data CallableRow [copy] {
+    id: u64;
+    params_start: u64;
+    params_len: u64;
+    has_struct_result: bool;
+    res_type: u64;
+    res_place: u64;
+    res_mult: u64;
+    res_ref_sources: u64;
+    res_whole_start: u64;
+    res_whole_len: u64;
+    res_proj_start: u64;
+    res_proj_len: u64;
+    ensures_len: u64;
+    meta_tag: u64;
+}
+
+public data DomainPair [copy] {
+    from_domain: u64;
+    to_domain: u64;
+}
+
+public data ReqClause [copy] {
+    root_place: u64;
+    first_field_id: u64;
+    clause_body_tag: u64;
+}
+
+public data Comparison [copy] {
+    kind: u8;
+    from_id: u64;
+    to_id: u64;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+data PushOutcome [copy] {
+    ok: bool;
+    pending_len: u64;
+}
+
+machine cmp_lt(
+    a: Comparison,
+    b: Comparison
+) -> bool {
+    match a.kind < b.kind {
+        true -> true,
+        false ->
+            match a.kind > b.kind {
+                true -> false,
+                false ->
+                    match a.from_id < b.from_id {
+                        true -> true,
+                        false ->
+                            match a.from_id > b.from_id {
+                                true -> false,
+                                false -> a.to_id < b.to_id
+                            }
+                    }
+            }
+    }
+}
+
+machine cmp_eq(
+    a: Comparison,
+    b: Comparison
+) -> bool {
+    a.kind == b.kind && a.from_id == b.from_id && a.to_id == b.to_id
+}
+
+machine lookup_witness_loop(
+    pub_w: @[u64],
+    act_w: @[u64],
+    target: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= pub_w.length
+    terminates by pub_w.length - idx
+{
+    match idx < pub_w.length && idx < act_w.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match pub_w[idx] == target {
+                true -> LookupU64 { found: true, value: act_w[idx] },
+                false -> lookup_witness_loop(pub_w, act_w, target, idx + 1u64)
+            }
+    }
+}
+
+public machine lookup_witness(
+    pub_w: @[u64],
+    act_w: @[u64],
+    target: u64
+) -> LookupU64 {
+    lookup_witness_loop(pub_w, act_w, target, 0u64)
+}
+
+machine find_type_loop(
+    types: @[TypeRow],
+    target: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx < types.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match types[idx].id == target {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_type_loop(types, target, idx + 1u64)
+            }
+    }
+}
+
+machine find_callable_loop(
+    callables: @[CallableRow],
+    target: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= callables.length
+    terminates by callables.length - idx
+{
+    match idx < callables.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match callables[idx].id == target {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_callable_loop(callables, target, idx + 1u64)
+            }
+    }
+}
+
+machine domain_matches_loop(
+    pairs: @[DomainPair],
+    from_d: u64,
+    to_d: u64,
+    idx: u64
+) -> bool
+    requires idx <= pairs.length
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> false,
+        true ->
+            match pairs[idx].from_domain == from_d && pairs[idx].to_domain == to_d {
+                true -> true,
+                false -> domain_matches_loop(pairs, from_d, to_d, idx + 1u64)
+            }
+    }
+}
+
+public machine domain_matches(
+    pairs: @[DomainPair],
+    from_d: u64,
+    to_d: u64
+) -> bool {
+    match from_d == to_d {
+        true -> true,
+        false -> domain_matches_loop(pairs, from_d, to_d, 0u64)
+    }
+}
+
+machine bit_for(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        false -> 0u64
+    }
+}
+
+machine whole_domains_equal_loop(
+    pub_d: @[u64],
+    pub_start: u64,
+    act_d: @[u64],
+    act_start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let pi: u64 = pub_start +% off;
+            let ai: u64 = act_start +% off;
+            match pi < pub_d.length && ai < act_d.length {
+                false -> false,
+                true ->
+                    match pub_d[pi] == act_d[ai] {
+                        false -> false,
+                        true -> whole_domains_equal_loop(pub_d, pub_start, act_d, act_start, len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_unused_domain_match(
+    pairs: @[DomainPair],
+    req_domain: u64,
+    act_d: @[u64],
+    act_start: u64,
+    len: u64,
+    used_mask: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let bit: u64 = bit_for(off);
+            let ai: u64 = act_start +% off;
+            match (used_mask & bit) == 0u64 && ai < act_d.length {
+                false -> find_unused_domain_match(pairs, req_domain, act_d, act_start, len, used_mask, off + 1u64),
+                true ->
+                    match domain_matches(pairs, req_domain, act_d[ai]) {
+                        true -> LookupU64 { found: true, value: off },
+                        false -> find_unused_domain_match(pairs, req_domain, act_d, act_start, len, used_mask, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine match_whole_domains_loop(
+    pairs: @[DomainPair],
+    pub_d: @[u64],
+    pub_start: u64,
+    act_d: @[u64],
+    act_start: u64,
+    len: u64,
+    off: u64,
+    used_mask: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let pi: u64 = pub_start +% off;
+            match pi < pub_d.length {
+                false -> false,
+                true -> {
+                    let hit: LookupU64 = find_unused_domain_match(pairs, pub_d[pi], act_d, act_start, len, used_mask, 0u64);
+                    match hit.found {
+                        false -> false,
+                        true -> match_whole_domains_loop(pairs, pub_d, pub_start, act_d, act_start, len, off + 1u64, used_mask | bit_for(hit.value))
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_whole_domains(
+    pairs: @[DomainPair],
+    pub_d: @[u64],
+    pub_start: u64,
+    pub_len: u64,
+    act_d: @[u64],
+    act_start: u64,
+    act_len: u64
+) -> bool {
+    match pub_len == act_len {
+        false -> false,
+        true ->
+            match pub_len == 0u64 {
+                true -> true,
+                false ->
+                    match whole_domains_equal_loop(pub_d, pub_start, act_d, act_start, pub_len, 0u64) {
+                        true -> true,
+                        false ->
+                            match pub_len <= 64u64 {
+                                false -> false,
+                                true -> match_whole_domains_loop(pairs, pub_d, pub_start, act_d, act_start, pub_len, 0u64, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+machine proj_quals_equal_loop(
+    pub_q: @[PathQualRow],
+    pub_start: u64,
+    act_q: @[PathQualRow],
+    act_start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let pi: u64 = pub_start +% off;
+            let ai: u64 = act_start +% off;
+            match pi < pub_q.length && ai < act_q.length {
+                false -> false,
+                true ->
+                    match pub_q[pi].path_tag == act_q[ai].path_tag && pub_q[pi].domain_id == act_q[ai].domain_id {
+                        false -> false,
+                        true -> proj_quals_equal_loop(pub_q, pub_start, act_q, act_start, len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_unused_proj_match(
+    pairs: @[DomainPair],
+    req: PathQualRow,
+    act_q: @[PathQualRow],
+    act_start: u64,
+    len: u64,
+    used_mask: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let bit: u64 = bit_for(off);
+            let ai: u64 = act_start +% off;
+            match (used_mask & bit) == 0u64 && ai < act_q.length {
+                false -> find_unused_proj_match(pairs, req, act_q, act_start, len, used_mask, off + 1u64),
+                true ->
+                    match req.path_tag == act_q[ai].path_tag && domain_matches(pairs, req.domain_id, act_q[ai].domain_id) {
+                        true -> LookupU64 { found: true, value: off },
+                        false -> find_unused_proj_match(pairs, req, act_q, act_start, len, used_mask, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine match_proj_quals_loop(
+    pairs: @[DomainPair],
+    pub_q: @[PathQualRow],
+    pub_start: u64,
+    act_q: @[PathQualRow],
+    act_start: u64,
+    len: u64,
+    off: u64,
+    used_mask: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let pi: u64 = pub_start +% off;
+            match pi < pub_q.length {
+                false -> false,
+                true -> {
+                    let hit: LookupU64 = find_unused_proj_match(pairs, pub_q[pi], act_q, act_start, len, used_mask, 0u64);
+                    match hit.found {
+                        false -> false,
+                        true -> match_proj_quals_loop(pairs, pub_q, pub_start, act_q, act_start, len, off + 1u64, used_mask | bit_for(hit.value))
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_projected_quals(
+    pairs: @[DomainPair],
+    pub_q: @[PathQualRow],
+    pub_start: u64,
+    pub_len: u64,
+    act_q: @[PathQualRow],
+    act_start: u64,
+    act_len: u64
+) -> bool {
+    match pub_len == act_len {
+        false -> false,
+        true ->
+            match pub_len == 0u64 {
+                true -> true,
+                false ->
+                    match proj_quals_equal_loop(pub_q, pub_start, act_q, act_start, pub_len, 0u64) {
+                        true -> true,
+                        false ->
+                            match pub_len <= 64u64 {
+                                false -> false,
+                                true -> match_proj_quals_loop(pairs, pub_q, pub_start, act_q, act_start, pub_len, 0u64, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+machine field_ids_identical_loop(
+    fields: @[FieldRow],
+    pf_start: u64,
+    af_start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let pi: u64 = pf_start +% off;
+            let ai: u64 = af_start +% off;
+            match pi < fields.length && ai < fields.length {
+                false -> false,
+                true ->
+                    match fields[pi].id == fields[ai].id {
+                        false -> false,
+                        true -> field_ids_identical_loop(fields, pf_start, af_start, len, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine reqs_equal_loop(
+    reqs: @[ReqClause],
+    pub_start: u64,
+    act_start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let pi: u64 = pub_start +% off;
+            let ai: u64 = act_start +% off;
+            match pi < reqs.length && ai < reqs.length {
+                false -> false,
+                true -> {
+                    let a: ReqClause = reqs[pi];
+                    let b: ReqClause = reqs[ai];
+                    match a.root_place == b.root_place && a.first_field_id == b.first_field_id && a.clause_body_tag == b.clause_body_tag {
+                        false -> false,
+                        true -> reqs_equal_loop(reqs, pub_start, act_start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_field_offset_loop(
+    fields: @[FieldRow],
+    f_start: u64,
+    f_len: u64,
+    field_id: u64,
+    off: u64
+) -> LookupU64
+    requires off <= f_len
+    terminates by f_len - off
+{
+    match off < f_len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let fi: u64 = f_start +% off;
+            match fi < fields.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true ->
+                    match fields[fi].id == field_id {
+                        true -> LookupU64 { found: true, value: off },
+                        false -> find_field_offset_loop(fields, f_start, f_len, field_id, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_unused_req_match(
+    reqs: @[ReqClause],
+    act_start: u64,
+    len: u64,
+    mapped: ReqClause,
+    used_mask: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let bit: u64 = bit_for(off);
+            let ai: u64 = act_start +% off;
+            match (used_mask & bit) == 0u64 && ai < reqs.length {
+                false -> find_unused_req_match(reqs, act_start, len, mapped, used_mask, off + 1u64),
+                true -> {
+                    let b: ReqClause = reqs[ai];
+                    match b.root_place == mapped.root_place && b.first_field_id == mapped.first_field_id && b.clause_body_tag == mapped.clause_body_tag {
+                        true -> LookupU64 { found: true, value: off },
+                        false -> find_unused_req_match(reqs, act_start, len, mapped, used_mask, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reqs_remapped_loop(
+    reqs: @[ReqClause],
+    pub_start: u64,
+    act_start: u64,
+    len: u64,
+    fields: @[FieldRow],
+    pf_start: u64,
+    pf_len: u64,
+    af_start: u64,
+    af_len: u64,
+    off: u64,
+    used_mask: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> true,
+        true -> {
+            let pi: u64 = pub_start +% off;
+            match pi < reqs.length {
+                false -> false,
+                true -> {
+                    let clause: ReqClause = reqs[pi];
+                    match clause.root_place == SELF_ROOT_PLACE && clause.first_field_id != 0u64 {
+                        false -> {
+                            let hit: LookupU64 = find_unused_req_match(reqs, act_start, len, clause, used_mask, 0u64);
+                            match hit.found {
+                                false -> false,
+                                true ->
+                                    reqs_remapped_loop(
+                                        reqs,
+                                        pub_start,
+                                        act_start,
+                                        len,
+                                        fields,
+                                        pf_start,
+                                        pf_len,
+                                        af_start,
+                                        af_len,
+                                        off + 1u64,
+                                        used_mask | bit_for(hit.value)
+                                    )
+                            }
+                        },
+                        true -> {
+                            let fpos: LookupU64 = find_field_offset_loop(fields, pf_start, pf_len, clause.first_field_id, 0u64);
+                            match fpos.found && fpos.value < af_len {
+                                false -> false,
+                                true -> {
+                                    let afi: u64 = af_start +% fpos.value;
+                                    match afi < fields.length {
+                                        false -> false,
+                                        true -> {
+                                            let mapped: ReqClause = ReqClause {
+                                                root_place: clause.root_place,
+                                                first_field_id: fields[afi].id,
+                                                clause_body_tag: clause.clause_body_tag
+                                            };
+                                            let hit: LookupU64 = find_unused_req_match(reqs, act_start, len, mapped, used_mask, 0u64);
+                                            match hit.found {
+                                                false -> false,
+                                                true ->
+                                                    reqs_remapped_loop(
+                                                        reqs,
+                                                        pub_start,
+                                                        act_start,
+                                                        len,
+                                                        fields,
+                                                        pf_start,
+                                                        pf_len,
+                                                        af_start,
+                                                        af_len,
+                                                        off + 1u64,
+                                                        used_mask | bit_for(hit.value)
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine requirements_same(
+    reqs: @[ReqClause],
+    pub_start: u64,
+    pub_len: u64,
+    act_start: u64,
+    act_len: u64,
+    fields: @[FieldRow],
+    pf_start: u64,
+    pf_len: u64,
+    af_start: u64,
+    af_len: u64
+) -> bool {
+    match pub_len == act_len {
+        false -> false,
+        true ->
+            match pub_len == 0u64 {
+                true -> true,
+                false ->
+                    match pf_len == af_len && field_ids_identical_loop(fields, pf_start, af_start, pf_len, 0u64) {
+                        true -> reqs_equal_loop(reqs, pub_start, act_start, pub_len, 0u64),
+                        false ->
+                            match pub_len <= 64u64 {
+                                false -> false,
+                                true -> reqs_remapped_loop(reqs, pub_start, act_start, pub_len, fields, pf_start, pf_len, af_start, af_len, 0u64, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+machine push_pending(
+    pending: @mutable [Comparison],
+    pending_len: u64,
+    item: Comparison
+) -> PushOutcome {
+    match pending_len < pending.length {
+        false -> PushOutcome { ok: false, pending_len: pending_len },
+        true -> {
+            pending[pending_len] = item;
+            PushOutcome { ok: true, pending_len: pending_len + 1u64 }
+        }
+    }
+}
+
+machine check_field_type(
+    pub_field: FieldRow,
+    act_field: FieldRow,
+    pending: @mutable [Comparison],
+    pending_len: u64
+) -> PushOutcome {
+    match pub_field.kind == FIELD_STRUCTURAL && act_field.kind == FIELD_STRUCTURAL {
+        true -> push_pending(pending, pending_len, Comparison { kind: CMP_STORAGE, from_id: pub_field.payload_id, to_id: act_field.payload_id }),
+        false ->
+            match pub_field.kind == FIELD_CALLABLE && act_field.kind == FIELD_CALLABLE {
+                true -> push_pending(pending, pending_len, Comparison { kind: CMP_CALLABLE, from_id: pub_field.payload_id, to_id: act_field.payload_id }),
+                false -> PushOutcome {
+                        ok: pub_field.kind == act_field.kind && pub_field.payload_id == act_field.payload_id,
+                        pending_len: pending_len
+                    }
+            }
+    }
+}
+
+machine check_record_fields_loop(
+    fields: @[FieldRow],
+    pf_start: u64,
+    af_start: u64,
+    len: u64,
+    off: u64,
+    pending: @mutable [Comparison],
+    pending_len: u64
+) -> PushOutcome
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> PushOutcome { ok: true, pending_len: pending_len },
+        true -> {
+            let pi: u64 = pf_start +% off;
+            let ai: u64 = af_start +% off;
+            match pi < fields.length && ai < fields.length {
+                false -> PushOutcome { ok: false, pending_len: pending_len },
+                true -> {
+                    let pf: FieldRow = fields[pi];
+                    let af: FieldRow = fields[ai];
+                    match pf.decl_identity != 0u64 && pf.decl_identity == af.decl_identity && pf.meta_tag == af.meta_tag {
+                        false -> PushOutcome { ok: false, pending_len: pending_len },
+                        true -> {
+                            let res: PushOutcome = check_field_type(pf, af, pending, pending_len);
+                            match res.ok {
+                                false -> res,
+                                true -> check_record_fields_loop(fields, pf_start, af_start, len, off + 1u64, pending, res.pending_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_storage_pair(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    reqs: @[ReqClause],
+    pub_w: @[u64],
+    act_w: @[u64],
+    from_id: u64,
+    to_id: u64,
+    pending: @mutable [Comparison],
+    pending_len: u64
+) -> PushOutcome {
+    let p_hit: LookupU64 = find_type_loop(types, from_id, 0u64);
+    let a_hit: LookupU64 = find_type_loop(types, to_id, 0u64);
+    match p_hit.found && a_hit.found && p_hit.value < types.length && a_hit.value < types.length {
+        false -> PushOutcome { ok: false, pending_len: pending_len },
+        true -> {
+            // An abstract type may be named behind a reference, never stored inline.
+            let w_self: LookupU64 = lookup_witness(pub_w, act_w, from_id);
+            match w_self.found {
+                true -> PushOutcome { ok: false, pending_len: pending_len },
+                false -> {
+                    let pub_t: TypeRow = types[p_hit.value];
+                    let act_t: TypeRow = types[a_hit.value];
+                    match pub_t.shape_kind == SHAPE_REFERENCE && act_t.shape_kind == SHAPE_REFERENCE {
+                        true ->
+                            match pub_t.ref_access == act_t.ref_access && pub_t.meta_tag == act_t.meta_tag {
+                                false -> PushOutcome { ok: false, pending_len: pending_len },
+                                true -> {
+                                    let w_ref: LookupU64 = lookup_witness(pub_w, act_w, pub_t.ref_referent);
+                                    match w_ref.found {
+                                        true -> PushOutcome {
+                                                ok: w_ref.value == act_t.ref_referent,
+                                                pending_len: pending_len
+                                            },
+                                        false ->
+                                            match pub_t.ref_referent == act_t.ref_referent {
+                                                true -> PushOutcome { ok: from_id == to_id, pending_len: pending_len },
+                                                false ->
+                                                    push_pending(
+                                                        pending,
+                                                        pending_len,
+                                                        Comparison {
+                                                            kind: CMP_STORAGE,
+                                                            from_id: pub_t.ref_referent,
+                                                            to_id: act_t.ref_referent
+                                                        }
+                                                    )
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match pub_t.shape_kind == SHAPE_FIXED_ARRAY && act_t.shape_kind == SHAPE_FIXED_ARRAY {
+                                true ->
+                                    match pub_t.array_len == act_t.array_len && pub_t.decl_identity == act_t.decl_identity && pub_t.meta_tag == act_t.meta_tag
+                                            && !(from_id != to_id && pub_t.array_elem == act_t.array_elem) {
+                                        false -> PushOutcome { ok: false, pending_len: pending_len },
+                                        true ->
+                                            push_pending(
+                                                pending,
+                                                pending_len,
+                                                Comparison {
+                                                    kind: CMP_STORAGE,
+                                                    from_id: pub_t.array_elem,
+                                                    to_id: act_t.array_elem
+                                                }
+                                            )
+                                    },
+                                false ->
+                                    match pub_t.shape_kind == SHAPE_RECORD && act_t.shape_kind == SHAPE_RECORD {
+                                        true ->
+                                            match pub_t.uses_witness {
+                                                false -> PushOutcome { ok: from_id == to_id, pending_len: pending_len },
+                                                true ->
+                                                    match pub_t.decl_identity != 0u64 && pub_t.decl_identity == act_t.decl_identity && pub_t.storage_tag == act_t.storage_tag
+                                                            && pub_t.fields_len == act_t.fields_len && pub_t.meta_tag == act_t.meta_tag && requirements_same(
+                                                            reqs,
+                                                            pub_t.req_start,
+                                                            pub_t.req_len,
+                                                            act_t.req_start,
+                                                            act_t.req_len,
+                                                            fields,
+                                                            pub_t.fields_start,
+                                                            pub_t.fields_len,
+                                                            act_t.fields_start,
+                                                            act_t.fields_len
+                                                        ) {
+                                                        false -> PushOutcome { ok: false, pending_len: pending_len },
+                                                        true ->
+                                                            check_record_fields_loop(
+                                                                fields,
+                                                                pub_t.fields_start,
+                                                                act_t.fields_start,
+                                                                pub_t.fields_len,
+                                                                0u64,
+                                                                pending,
+                                                                pending_len
+                                                            )
+                                                    }
+                                            },
+                                        false -> PushOutcome { ok: from_id == to_id, pending_len: pending_len }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_params_loop(
+    types: @[TypeRow],
+    params: @[ParamRow],
+    proj_quals: @[PathQualRow],
+    domain_pairs: @[DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    pub_start: u64,
+    act_start: u64,
+    len: u64,
+    off: u64,
+    pending: @mutable [Comparison],
+    pending_len: u64
+) -> PushOutcome
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> PushOutcome { ok: true, pending_len: pending_len },
+        true -> {
+            let pi: u64 = pub_start +% off;
+            let ai: u64 = act_start +% off;
+            match pi < params.length && ai < params.length {
+                false -> PushOutcome { ok: false, pending_len: pending_len },
+                true -> {
+                    let pp: ParamRow = params[pi];
+                    let ap: ParamRow = params[ai];
+                    match pp.access == ap.access && pp.meta_tag == ap.meta_tag {
+                        false -> PushOutcome { ok: false, pending_len: pending_len },
+                        true -> {
+                            let w_hit: LookupU64 = lookup_witness(pub_w, act_w, pp.structural_type);
+                            match w_hit.found {
+                                true ->
+                                    match pp.access == ACCESS_OWNED {
+                                        true -> PushOutcome { ok: false, pending_len: pending_len },
+                                        false ->
+                                            match w_hit.value == ap.structural_type && proj_quals_equal_loop(
+                                                    proj_quals,
+                                                    pp.proj_start,
+                                                    proj_quals,
+                                                    ap.proj_start,
+                                                    pp.proj_len,
+                                                    0u64
+                                                ) && pp.proj_len == ap.proj_len && proj_quals_equal_loop(
+                                                    proj_quals,
+                                                    pp.add_start,
+                                                    proj_quals,
+                                                    ap.add_start,
+                                                    pp.add_len,
+                                                    0u64
+                                                ) && pp.add_len == ap.add_len {
+                                                false -> PushOutcome { ok: false, pending_len: pending_len },
+                                                true ->
+                                                    check_params_loop(
+                                                        types,
+                                                        params,
+                                                        proj_quals,
+                                                        domain_pairs,
+                                                        pub_w,
+                                                        act_w,
+                                                        pub_start,
+                                                        act_start,
+                                                        len,
+                                                        off + 1u64,
+                                                        pending,
+                                                        pending_len
+                                                    )
+                                            }
+                                    },
+                                false -> {
+                                    let t_hit: LookupU64 = find_type_loop(types, pp.structural_type, 0u64);
+                                    let carrier_uses: bool = match t_hit.found && t_hit.value < types.length {
+                                        true -> types[t_hit.value].uses_witness,
+                                        false -> false
+                                    };
+                                    match carrier_uses {
+                                        true ->
+                                            match match_projected_quals(
+                                                    domain_pairs,
+                                                    proj_quals,
+                                                    pp.proj_start,
+                                                    pp.proj_len,
+                                                    proj_quals,
+                                                    ap.proj_start,
+                                                    ap.proj_len
+                                                ) && match_projected_quals(
+                                                    domain_pairs,
+                                                    proj_quals,
+                                                    pp.add_start,
+                                                    pp.add_len,
+                                                    proj_quals,
+                                                    ap.add_start,
+                                                    ap.add_len
+                                                ) {
+                                                false -> PushOutcome { ok: false, pending_len: pending_len },
+                                                true -> {
+                                                    let pushed: PushOutcome = push_pending(
+                                                        pending,
+                                                        pending_len,
+                                                        Comparison {
+                                                            kind: CMP_STORAGE,
+                                                            from_id: pp.structural_type,
+                                                            to_id: ap.structural_type
+                                                        }
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> pushed,
+                                                        true ->
+                                                            check_params_loop(
+                                                                types,
+                                                                params,
+                                                                proj_quals,
+                                                                domain_pairs,
+                                                                pub_w,
+                                                                act_w,
+                                                                pub_start,
+                                                                act_start,
+                                                                len,
+                                                                off + 1u64,
+                                                                pending,
+                                                                pushed.pending_len
+                                                            )
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match pp.structural_type == ap.structural_type && pp.proj_len == ap.proj_len && proj_quals_equal_loop(
+                                                    proj_quals,
+                                                    pp.proj_start,
+                                                    proj_quals,
+                                                    ap.proj_start,
+                                                    pp.proj_len,
+                                                    0u64
+                                                ) && pp.add_len == ap.add_len && proj_quals_equal_loop(
+                                                    proj_quals,
+                                                    pp.add_start,
+                                                    proj_quals,
+                                                    ap.add_start,
+                                                    pp.add_len,
+                                                    0u64
+                                                ) {
+                                                false -> PushOutcome { ok: false, pending_len: pending_len },
+                                                true ->
+                                                    check_params_loop(
+                                                        types,
+                                                        params,
+                                                        proj_quals,
+                                                        domain_pairs,
+                                                        pub_w,
+                                                        act_w,
+                                                        pub_start,
+                                                        act_start,
+                                                        len,
+                                                        off + 1u64,
+                                                        pending,
+                                                        pending_len
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_callable_pair(
+    types: @[TypeRow],
+    callables: @[CallableRow],
+    params: @[ParamRow],
+    whole_domains: @[u64],
+    proj_quals: @[PathQualRow],
+    domain_pairs: @[DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    from_id: u64,
+    to_id: u64,
+    pending: @mutable [Comparison],
+    pending_len: u64
+) -> PushOutcome {
+    let p_hit: LookupU64 = find_callable_loop(callables, from_id, 0u64);
+    let a_hit: LookupU64 = find_callable_loop(callables, to_id, 0u64);
+    match p_hit.found && a_hit.found && p_hit.value < callables.length && a_hit.value < callables.length {
+        false -> PushOutcome { ok: false, pending_len: pending_len },
+        true -> {
+            let pc: CallableRow = callables[p_hit.value];
+            let ac: CallableRow = callables[a_hit.value];
+            match pc.params_len == ac.params_len && pc.ensures_len == ac.ensures_len && pc.meta_tag == ac.meta_tag && pc.has_struct_result == ac.has_struct_result {
+                false -> PushOutcome { ok: false, pending_len: pending_len },
+                true -> {
+                    let pres: PushOutcome = check_params_loop(
+                        types,
+                        params,
+                        proj_quals,
+                        domain_pairs,
+                        pub_w,
+                        act_w,
+                        pc.params_start,
+                        ac.params_start,
+                        pc.params_len,
+                        0u64,
+                        pending,
+                        pending_len
+                    );
+                    match pres.ok {
+                        false -> pres,
+                        true ->
+                            match pc.has_struct_result {
+                                false -> pres,
+                                true ->
+                                    match pc.res_type == ac.res_type {
+                                        true ->
+                                            PushOutcome {
+                                                ok: pc.res_place == ac.res_place && pc.res_mult == ac.res_mult && pc.res_ref_sources == ac.res_ref_sources
+                                                    && pc.res_whole_len == ac.res_whole_len && whole_domains_equal_loop(
+                                                    whole_domains,
+                                                    pc.res_whole_start,
+                                                    whole_domains,
+                                                    ac.res_whole_start,
+                                                    pc.res_whole_len,
+                                                    0u64
+                                                ) && pc.res_proj_len == ac.res_proj_len && proj_quals_equal_loop(
+                                                    proj_quals,
+                                                    pc.res_proj_start,
+                                                    proj_quals,
+                                                    ac.res_proj_start,
+                                                    pc.res_proj_len,
+                                                    0u64
+                                                ),
+                                                pending_len: pres.pending_len
+                                            },
+                                        false -> {
+                                            let rt_hit: LookupU64 = find_type_loop(types, pc.res_type, 0u64);
+                                            let res_uses: bool = match rt_hit.found && rt_hit.value < types.length {
+                                                true -> types[rt_hit.value].uses_witness,
+                                                false -> false
+                                            };
+                                            match res_uses && pc.res_place == ac.res_place && pc.res_mult == ac.res_mult && pc.res_ref_sources == ac.res_ref_sources
+                                                    && match_whole_domains(
+                                                    domain_pairs,
+                                                    whole_domains,
+                                                    pc.res_whole_start,
+                                                    pc.res_whole_len,
+                                                    whole_domains,
+                                                    ac.res_whole_start,
+                                                    ac.res_whole_len
+                                                ) && match_projected_quals(
+                                                    domain_pairs,
+                                                    proj_quals,
+                                                    pc.res_proj_start,
+                                                    pc.res_proj_len,
+                                                    proj_quals,
+                                                    ac.res_proj_start,
+                                                    ac.res_proj_len
+                                                ) {
+                                                false -> PushOutcome { ok: false, pending_len: pres.pending_len },
+                                                true ->
+                                                    push_pending(
+                                                        pending,
+                                                        pres.pending_len,
+                                                        Comparison { kind: CMP_STORAGE, from_id: pc.res_type, to_id: ac.res_type }
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_seen(
+    seen: @[Comparison],
+    target: Comparison,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> LookupU64
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> LookupU64 { found: false, value: lo },
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < seen.length {
+                false -> LookupU64 { found: false, value: lo },
+                true -> {
+                    let cur: Comparison = seen[mid];
+                    match cmp_eq(cur, target) {
+                        true -> LookupU64 { found: true, value: mid },
+                        false ->
+                            match cmp_lt(cur, target) {
+                                true -> bsearch_seen(seen, target, mid +% 1u64, hi, fuel - 1u64),
+                                false -> bsearch_seen(seen, target, lo, mid, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_seen_right(
+    seen: @mutable [Comparison],
+    insert_at: u64,
+    cur: u64
+)
+    requires cur >= insert_at
+    terminates by cur - insert_at
+{
+    match cur == insert_at {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = cur - 1u64;
+            match cur < seen.length && prev < seen.length {
+                true -> {
+                    seen[cur] = seen[prev];
+                    shift_seen_right(seen, insert_at, prev)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine substitution_dfs(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    reqs: @[ReqClause],
+    callables: @[CallableRow],
+    params: @[ParamRow],
+    whole_domains: @[u64],
+    proj_quals: @[PathQualRow],
+    domain_pairs: @[DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    pending: @mutable [Comparison],
+    pending_len: u64,
+    seen: @mutable [Comparison],
+    seen_len: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match pending_len == 0u64 {
+        true -> true,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = pending_len - 1u64;
+                    match top_idx < pending.length {
+                        false -> false,
+                        true -> {
+                            let pair: Comparison = pending[top_idx];
+                            let next_pending_len: u64 = top_idx;
+                            let s_hit: LookupU64 = bsearch_seen(seen, pair, 0u64, seen_len, 64u64);
+                            match s_hit.found {
+                                true ->
+                                    substitution_dfs(
+                                        types,
+                                        fields,
+                                        reqs,
+                                        callables,
+                                        params,
+                                        whole_domains,
+                                        proj_quals,
+                                        domain_pairs,
+                                        pub_w,
+                                        act_w,
+                                        pending,
+                                        next_pending_len,
+                                        seen,
+                                        seen_len,
+                                        fuel - 1u64
+                                    ),
+                                false ->
+                                    match seen_len < seen.length && s_hit.value <= seen_len {
+                                        false -> false,
+                                        true -> {
+                                            shift_seen_right(seen, s_hit.value, seen_len);
+                                            seen[s_hit.value] = pair;
+                                            let next_seen_len: u64 = seen_len + 1u64;
+                                            let res: PushOutcome = match pair.kind == CMP_STORAGE {
+                                                true ->
+                                                    check_storage_pair(types, fields, reqs, pub_w, act_w, pair.from_id, pair.to_id, pending, next_pending_len),
+                                                false ->
+                                                    check_callable_pair(
+                                                        types,
+                                                        callables,
+                                                        params,
+                                                        whole_domains,
+                                                        proj_quals,
+                                                        domain_pairs,
+                                                        pub_w,
+                                                        act_w,
+                                                        pair.from_id,
+                                                        pair.to_id,
+                                                        pending,
+                                                        next_pending_len
+                                                    )
+                                            };
+                                            match res.ok {
+                                                false -> false,
+                                                true ->
+                                                    substitution_dfs(
+                                                        types,
+                                                        fields,
+                                                        reqs,
+                                                        callables,
+                                                        params,
+                                                        whole_domains,
+                                                        proj_quals,
+                                                        domain_pairs,
+                                                        pub_w,
+                                                        act_w,
+                                                        pending,
+                                                        res.pending_len,
+                                                        seen,
+                                                        next_seen_len,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine substitution_admits_field(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    reqs: @[ReqClause],
+    callables: @[CallableRow],
+    params: @[ParamRow],
+    whole_domains: @[u64],
+    proj_quals: @[PathQualRow],
+    domain_pairs: @[DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    pub_field: FieldRow,
+    act_field: FieldRow,
+    pending: @mutable [Comparison],
+    seen: @mutable [Comparison]
+) -> bool {
+    let init: PushOutcome = check_field_type(pub_field, act_field, pending, 0u64);
+    match init.ok {
+        false -> false,
+        true ->
+            substitution_dfs(
+                types,
+                fields,
+                reqs,
+                callables,
+                params,
+                whole_domains,
+                proj_quals,
+                domain_pairs,
+                pub_w,
+                act_w,
+                pending,
+                init.pending_len,
+                seen,
+                0u64,
+                128u64
+            )
+    }
+}
+
+public machine substitution_admits_callable(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    reqs: @[ReqClause],
+    callables: @[CallableRow],
+    params: @[ParamRow],
+    whole_domains: @[u64],
+    proj_quals: @[PathQualRow],
+    domain_pairs: @[DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    from_callable: u64,
+    to_callable: u64,
+    pending: @mutable [Comparison],
+    seen: @mutable [Comparison]
+) -> bool {
+    let init: PushOutcome = push_pending(pending, 0u64, Comparison { kind: CMP_CALLABLE, from_id: from_callable, to_id: to_callable });
+    match init.ok {
+        false -> false,
+        true ->
+            substitution_dfs(
+                types,
+                fields,
+                reqs,
+                callables,
+                params,
+                whole_domains,
+                proj_quals,
+                domain_pairs,
+                pub_w,
+                act_w,
+                pending,
+                init.pending_len,
+                seen,
+                0u64,
+                128u64
+            )
+    }
+}

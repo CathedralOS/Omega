@@ -84,18 +84,42 @@ impl Substitution<'_> {
         public: &crate::structural_qualifications::Memberships,
         actual: &crate::structural_qualifications::Memberships,
     ) -> bool {
-        let mut remaining = actual.whole.clone();
-        for &domain in &public.whole {
-            let Some(index) = remaining
-                .iter()
-                .position(|&other| self.domain(module, domain, other))
-            else {
-                return false;
-            };
-            remaining.swap_remove(index);
+        self.membership_slices(
+            module,
+            &public.whole,
+            &public.projected,
+            &actual.whole,
+            &actual.projected,
+        )
+    }
+
+    fn membership_slices(
+        &self,
+        module: &TerminalModule,
+        public_whole: &[semantic_vocabulary::StructuralDomainId],
+        public_projected: &[terminal_psi::StructuralPathQualification],
+        actual_whole: &[semantic_vocabulary::StructuralDomainId],
+        actual_projected: &[terminal_psi::StructuralPathQualification],
+    ) -> bool {
+        if public_whole.len() != actual_whole.len() {
+            return false;
         }
-        remaining.is_empty()
-            && self.projected_qualifications(module, &public.projected, &actual.projected)
+        if public_whole != actual_whole {
+            let mut remaining = actual_whole.to_vec();
+            for &domain in public_whole {
+                let Some(index) = remaining
+                    .iter()
+                    .position(|&other| self.domain(module, domain, other))
+                else {
+                    return false;
+                };
+                remaining.swap_remove(index);
+            }
+            if !remaining.is_empty() {
+                return false;
+            }
+        }
+        self.projected_qualifications(module, public_projected, actual_projected)
     }
 
     fn projected_qualifications(
@@ -208,13 +232,13 @@ impl Substitution<'_> {
         {
             return false;
         }
-        let memberships = |result: &terminal_psi::StructuralResultDeclaration| {
-            crate::structural_qualifications::Memberships {
-                whole: result.qualifications.clone(),
-                projected: result.projected_qualifications.clone(),
-            }
-        };
-        if !self.memberships(module, &memberships(public), &memberships(supplied)) {
+        if !self.membership_slices(
+            module,
+            &public.qualifications,
+            &public.projected_qualifications,
+            &supplied.qualifications,
+            &supplied.projected_qualifications,
+        ) {
             return false;
         }
         nested.push(Comparison::Storage(
@@ -238,6 +262,12 @@ impl Substitution<'_> {
         let (Some(public), Some(actual)) = (catalog.contract(from), catalog.contract(to)) else {
             return false;
         };
+        if public.structural_parameters.len() != actual.structural_parameters.len()
+            || public.proof.structural_parameters.len() != actual.proof.structural_parameters.len()
+            || public.proof.ensures.len() != actual.proof.ensures.len()
+        {
+            return false;
+        }
         let mut expected = public.clone();
         expected.id = actual.id;
         expected.identity = actual.identity;
@@ -289,10 +319,11 @@ impl Substitution<'_> {
     fn check(&self, module: &TerminalModule, mut pending: Vec<Comparison>) -> bool {
         // Shared subtypes occur in multiple fields and in both contract headers.
         // Each pair denotes the same comparison throughout this substitution.
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = Vec::new();
         while let Some(pair) = pending.pop() {
-            if !seen.insert(pair) {
-                continue;
+            match seen.binary_search(&pair) {
+                Ok(_) => continue,
+                Err(index) => seen.insert(index, pair),
             }
             let matches = match pair {
                 Comparison::Storage(from, to) => self.storage(module, from, to, &mut pending),

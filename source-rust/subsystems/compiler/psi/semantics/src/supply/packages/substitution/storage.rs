@@ -18,7 +18,8 @@ impl Substitution<'_> {
         if self.witness(from).is_some() {
             return false;
         }
-        let mut expected = public.clone();
+        let mut replace_declaration_identity = false;
+        let mut replace_requires = false;
         match (&public.shape, &actual.shape) {
             (
                 StructuralTypeShape::Reference { referent, access },
@@ -39,7 +40,7 @@ impl Substitution<'_> {
                 } else {
                     nested.push(Comparison::Storage(*referent, *supplied));
                 }
-                expected.declaration_identity = actual.declaration_identity;
+                replace_declaration_identity = true;
             }
             (
                 StructuralTypeShape::FixedArray { element, length },
@@ -88,22 +89,31 @@ impl Substitution<'_> {
                 {
                     return false;
                 }
-                expected.requires.clone_from(&actual.requires);
                 for (field, supplied) in fields.iter().zip(supplied) {
                     if field.declaration_identity.is_absent()
                         || !Self::field(&field.field_type, &supplied.field_type, nested)
                     {
                         return false;
                     }
-                    let mut expected = field.clone();
-                    expected.id = supplied.id;
-                    expected.field_type = supplied.field_type.clone();
-                    if expected != *supplied {
-                        return false;
+                    if field != supplied {
+                        let mut expected = field.clone();
+                        expected.id = supplied.id;
+                        expected.field_type = supplied.field_type.clone();
+                        if expected != *supplied {
+                            return false;
+                        }
                     }
                 }
+                replace_requires = true;
             }
             _ => return from == to,
+        }
+        let mut expected = public.clone();
+        if replace_declaration_identity {
+            expected.declaration_identity = actual.declaration_identity;
+        }
+        if replace_requires {
+            expected.requires.clone_from(&actual.requires);
         }
         expected.id = actual.id;
         expected.identity = actual.identity;

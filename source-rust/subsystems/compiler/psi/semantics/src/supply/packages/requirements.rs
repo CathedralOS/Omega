@@ -13,7 +13,13 @@ pub(super) fn same(
     fields: &[StructuralFieldDeclaration],
     supplied: &[StructuralFieldDeclaration],
 ) -> bool {
-    if fields.iter().zip(supplied).all(|(a, b)| a.id == b.id) {
+    if public.len() != actual.len() {
+        return false;
+    }
+    if public.is_empty() {
+        return true;
+    }
+    if fields.len() == supplied.len() && fields.iter().zip(supplied).all(|(a, b)| a.id == b.id) {
         return public == actual;
     }
     let mut bindings = MemberFields { fields, supplied };
