@@ -1,0 +1,80 @@
+use inlining_policy.omg as ip;
+
+public trait CallInliningTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_inline_budgets_and_small_leaf()
+    satisfies CallInliningTests::run
+    crashes? Trap
+    terminates?
+{
+    // Small leaf callee (100 insts, 4 blocks, 0 calls) is admitted even into a
+    // 25000-inst caller that already crossed the 24576 general limit.
+    let small: |ip|::BudgetDecision = |ip|::evaluate_inline_budget(25000u64, 100u64, 4u64, 0u64, 4096u64, 1024u64);
+    require_true(small.admitted && small.is_small_leaf && small.new_slot_budget == 7168u64);
+
+    // Same size non-leaf callee (1 call) is rejected above the 24576 general caller limit.
+    let non_leaf: |ip|::BudgetDecision = |ip|::evaluate_inline_budget(25000u64, 100u64, 4u64, 1u64, 4096u64, 1024u64);
+    require_true(!non_leaf.admitted && !non_leaf.is_small_leaf);
+
+    // Local frame budget cap: caller has 30000B -> remaining 2768B -> callee with 3000B rejected.
+    let over_frame: |ip|::BudgetDecision = |ip|::evaluate_inline_budget(100u64, 50u64, 2u64, 0u64, 30000u64, 3000u64);
+    require_true(!over_frame.admitted);
+}
+
+public machine test_callee_cycles_and_parallel_copy_hazards()
+    satisfies CallInliningTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG:
+    //   B0 -> B1 (acyclic entry)
+    //   B1 -> B2, B3 (loop header)
+    //   B2 -> B1 (backedge to B1: {B1, B2} is a cycle!)
+    //   B3 -> return (acyclic exit)
+    let blocks: [|ip|::CfgBlock; 4] = [
+        |ip|::CfgBlock { succ_0: 1u64, succ_1: 0u64, succ_count: 1u64 },
+        |ip|::CfgBlock { succ_0: 2u64, succ_1: 3u64, succ_count: 2u64 },
+        |ip|::CfgBlock { succ_0: 1u64, succ_1: 0u64, succ_count: 1u64 },
+        |ip|::CfgBlock { succ_0: 0u64, succ_1: 0u64, succ_count: 0u64 }
+    ];
+    mutable preds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable in_cycle: [bool; 4] = [false, false, false, false];
+    require_true(|ip|::analyze_callee_cycles(@blocks[..], 4u64, @mutable preds[..], @mutable in_cycle[..]));
+    require_true(preds[0u64] == 0u64 && preds[1u64] == 2u64 && preds[2u64] == 1u64 && preds[3u64] == 1u64);
+    require_true(!in_cycle[0u64] && in_cycle[1u64] && in_cycle[2u64] && !in_cycle[3u64]);
+
+    // Parallel copy swap (r1 -> r2, r2 -> r1) + self-copy (r3 -> r3) + disjoint (r4 -> r5):
+    // 2 hazard temporaries (r1 and r2), 6 total copies.
+    let pairs: [|ip|::EdgeCopyPair; 4] = [
+        |ip|::EdgeCopyPair { src_reg: 1u32, dst_reg: 2u32 },
+        |ip|::EdgeCopyPair { src_reg: 2u32, dst_reg: 1u32 },
+        |ip|::EdgeCopyPair { src_reg: 3u32, dst_reg: 3u32 },
+        |ip|::EdgeCopyPair { src_reg: 4u32, dst_reg: 5u32 }
+    ];
+    let haz: |ip|::CopyHazardSummary = |ip|::analyze_parallel_copy_hazards(@pairs[..], 4u64);
+    require_true(haz.temp_count == 2u64 && haz.total_copies == 6u64);
+}

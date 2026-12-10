@@ -1,0 +1,355 @@
+// Acyclic internal-call inlining budgets, constraint row validation,
+// callee CFG cycle detection, and parallel-copy hazard resolution.
+// Mirrors `selected_rewrites/call_inlining/call_inlining.rs`.
+
+public const MAX_INLINED_CALLEE_INSTRUCTIONS: u64 = 1536u64;
+public const MAX_INLINED_CALLEE_BLOCKS: u64 = 96u64;
+public const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: u64 = 24576u64;
+public const SMALL_LEAF_CALLEE_INSTRUCTIONS: u64 = 256u64;
+public const SMALL_LEAF_CALLEE_BLOCKS: u64 = 24u64;
+public const MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE: u64 = 32768u64;
+public const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192u64;
+public const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768u64;
+
+public const MAX_CFG_BLOCKS: u64 = 16u64;
+
+public data BudgetDecision [copy] {
+    admitted: bool;
+    is_small_leaf: bool;
+    new_slot_budget: u64;
+}
+
+public data CfgBlock [copy] {
+    succ_0: u64;
+    succ_1: u64;
+    succ_count: u64;
+}
+
+public data EdgeCopyPair [copy] {
+    src_reg: u32;
+    dst_reg: u32;
+}
+
+public data CopyHazardSummary [copy] {
+    temp_count: u64;
+    total_copies: u64;
+}
+
+// Evaluates caller/callee instruction, block, and local-frame byte budgets.
+// Mirrors `call_inlining.rs::check_inline_eligibility` budget checks.
+public machine evaluate_inline_budget(
+    caller_insts: u64,
+    callee_insts: u64,
+    callee_blocks: u64,
+    callee_calls: u64,
+    caller_local_bytes: u64,
+    callee_local_bytes: u64
+) -> BudgetDecision {
+    let is_small_leaf: bool = callee_calls == 0u64 && callee_insts <= SMALL_LEAF_CALLEE_INSTRUCTIONS && callee_blocks <= SMALL_LEAF_CALLEE_BLOCKS;
+    let caller_limit: u64 = match is_small_leaf {
+        true -> MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE,
+        _ -> MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
+    };
+    let inst_ok: bool = callee_insts <= MAX_INLINED_CALLEE_INSTRUCTIONS && callee_blocks <= MAX_INLINED_CALLEE_BLOCKS && callee_insts <= caller_limit
+        && caller_insts <= caller_limit - callee_insts;
+    match !inst_ok || caller_local_bytes > MAX_CALLER_LOCAL_BYTES_AFTER_INLINE {
+        true -> BudgetDecision {
+                admitted: false,
+                is_small_leaf: is_small_leaf,
+                new_slot_budget: 0u64
+            },
+        _ -> {
+            let caller_rem: u64 = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE - caller_local_bytes;
+            let capped: u64 = match caller_rem < MAX_INLINED_CALLEE_LOCAL_BYTES {
+                true -> caller_rem,
+                _ -> MAX_INLINED_CALLEE_LOCAL_BYTES
+            };
+            match callee_local_bytes > capped {
+                true -> BudgetDecision {
+                        admitted: false,
+                        is_small_leaf: is_small_leaf,
+                        new_slot_budget: 0u64
+                    },
+                _ -> BudgetDecision {
+                        admitted: true,
+                        is_small_leaf: is_small_leaf,
+                        new_slot_budget: capped - callee_local_bytes
+                    }
+            }
+        }
+    }
+}
+
+// Computes predecessor counts and detects every block participating in any cycle
+// (either a self-loop or a multi-block cycle where `u` can reach `u` in >= 1 step).
+// Mirrors `call_inlining.rs::compute_callee_cycles`.
+public machine analyze_callee_cycles(
+    blocks: @[CfgBlock],
+    count: u64,
+    out_preds: @mutable [u64],
+    out_in_cycle: @mutable [bool]
+) -> bool
+    requires count <=
+    blocks.length && count <= out_preds.length && count <= out_in_cycle.length
+{
+    match count > MAX_CFG_BLOCKS {
+        true -> false,
+        _ -> run_bounded(blocks, count, out_preds, out_in_cycle)
+    }
+
+    machine run_bounded(
+        blocks: @[CfgBlock],
+        count: u64,
+        out_preds: @mutable [u64],
+        out_in_cycle: @mutable [bool]
+    ) -> bool
+        requires count <= MAX_CFG_BLOCKS && count <=
+        blocks.length && count <= out_preds.length && count <= out_in_cycle.length
+    {
+        zero_outputs(out_preds, out_in_cycle, 0u64, count);
+        let preds_ok: bool = count_preds(blocks, 0u64, count, out_preds);
+        match !preds_ok {
+            true -> false,
+            _ -> {
+                mark_cycles(blocks, 0u64, count, out_in_cycle);
+                true
+            }
+        }
+    }
+
+    machine zero_outputs(
+        out_preds: @mutable [u64],
+        out_in_cycle: @mutable [bool],
+        i: u64,
+        n: u64
+    )
+        requires n <= out_preds.length && n <= out_in_cycle.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                out_preds[i] = 0u64;
+                out_in_cycle[i] = false;
+                zero_outputs(out_preds, out_in_cycle, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine inc_pred(
+        target: u64,
+        count: u64,
+        out_preds: @mutable [u64]
+    ) -> bool
+        requires count <= out_preds.length
+    {
+        match target >= count {
+            true -> false,
+            _ -> {
+                let cur: u64 = out_preds[target];
+                match cur < 18446744073709551615u64 {
+                    true -> {
+                        out_preds[target] = cur + 1u64;
+                        true
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine count_preds(
+        blocks: @[CfgBlock],
+        i: u64,
+        count: u64,
+        out_preds: @mutable [u64]
+    ) -> bool
+        requires count <=
+        blocks.length && count <= out_preds.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let blk: CfgBlock = blocks[i];
+                let ok0: bool = match blk.succ_count >= 1u64 {
+                    true -> inc_pred(blk.succ_0, count, out_preds),
+                    _ -> true
+                };
+                let ok1: bool = match ok0 && blk.succ_count >= 2u64 {
+                    true -> inc_pred(blk.succ_1, count, out_preds),
+                    _ -> ok0
+                };
+                match !ok1 {
+                    true -> false,
+                    _ -> count_preds(blocks, i + 1u64, count, out_preds)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine push_node(
+        target: u64,
+        count: u64,
+        visited: @mutable [bool; 16],
+        queue: @mutable [u64; 16],
+        q_len: u64
+    ) -> u64
+        requires count <= MAX_CFG_BLOCKS && q_len <= MAX_CFG_BLOCKS
+        ensures result >= q_len && result <= MAX_CFG_BLOCKS
+    {
+        match target < count && !visited[target] && q_len < MAX_CFG_BLOCKS {
+            true -> {
+                visited[target] = true;
+                queue[q_len] = target;
+                q_len + 1u64
+            },
+            _ -> q_len
+        }
+    }
+
+    machine can_reach_self(
+        blocks: @[CfgBlock],
+        count: u64,
+        start: u64
+    ) -> bool
+        requires count <= MAX_CFG_BLOCKS && count <=
+        blocks.length && start < count
+    {
+        mutable visited: [bool; 16];
+        mutable queue: [u64; 16];
+        let b0: CfgBlock = blocks[start];
+        let q1: u64 = match b0.succ_count >= 1u64 {
+            true -> push_node(b0.succ_0, count, @mutable visited, @mutable queue, 0u64),
+            _ -> 0u64
+        };
+        let q2: u64 = match b0.succ_count >= 2u64 {
+            true -> push_node(b0.succ_1, count, @mutable visited, @mutable queue, q1),
+            _ -> q1
+        };
+        bfs_self(blocks, count, start, @mutable visited, @mutable queue, 0u64, q2, MAX_CFG_BLOCKS)
+    }
+
+    machine bfs_self(
+        blocks: @[CfgBlock],
+        count: u64,
+        target_self: u64,
+        visited: @mutable [bool; 16],
+        queue: @mutable [u64; 16],
+        q_head: u64,
+        q_len: u64,
+        rem: u64
+    ) -> bool
+        requires count <= MAX_CFG_BLOCKS && count <=
+        blocks.length && q_head <= q_len && q_len <= MAX_CFG_BLOCKS
+        terminates by rem
+    {
+        transition q_head < q_len && rem > 0u64 {
+            true -> {
+                let cur: u64 = queue[q_head];
+                match cur == target_self {
+                    true -> true,
+                    _ ->
+                        match cur >= count {
+                            true -> false,
+                            _ -> {
+                                let blk: CfgBlock = blocks[cur];
+                                let q1: u64 = match blk.succ_count >= 1u64 {
+                                    true -> push_node(blk.succ_0, count, visited, queue, q_len),
+                                    _ -> q_len
+                                };
+                                let q2: u64 = match blk.succ_count >= 2u64 {
+                                    true -> push_node(blk.succ_1, count, visited, queue, q1),
+                                    _ -> q1
+                                };
+                                bfs_self(blocks, count, target_self, visited, queue, q_head + 1u64, q2, rem - 1u64)
+                            }
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine mark_cycles(
+        blocks: @[CfgBlock],
+        i: u64,
+        count: u64,
+        out_in_cycle: @mutable [bool]
+    )
+        requires count <= MAX_CFG_BLOCKS && count <=
+        blocks.length && count <= out_in_cycle.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                out_in_cycle[i] = can_reach_self(blocks, count, i);
+                mark_cycles(blocks, i + 1u64, count, out_in_cycle)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Counts parallel-copy hazard temporaries required for single-predecessor
+// block-parameter edge transfers: any transfer whose `src_reg` also appears as
+// another transfer's `dst_reg` (with `src_reg != dst_reg`) requires a scratch
+// copy before the final assignment. Mirrors `call_inlining.rs:1840-1906`.
+public machine analyze_parallel_copy_hazards(
+    pairs: @[EdgeCopyPair],
+    count: u64
+) -> CopyHazardSummary
+    requires count <= pairs.length
+{
+    let temps: u64 = count_hazards(pairs, 0u64, count, 0u64);
+    let total: u64 = match temps <= 18446744073709551615u64 - count {
+        true -> count + temps,
+        _ -> 18446744073709551615u64
+    };
+    CopyHazardSummary { temp_count: temps, total_copies: total }
+
+    machine is_any_dst(
+        pairs: @[EdgeCopyPair],
+        j: u64,
+        n: u64,
+        reg: u32
+    ) -> bool
+        requires n <= pairs.length && j <= n
+        terminates by n - j
+    {
+        transition j < n {
+            true ->
+                match pairs[j].dst_reg == reg {
+                    true -> true,
+                    _ -> is_any_dst(pairs, j + 1u64, n, reg)
+                },
+            _ -> false
+        }
+    }
+
+    machine count_hazards(
+        pairs: @[EdgeCopyPair],
+        i: u64,
+        n: u64,
+        acc: u64
+    ) -> u64
+        requires n <= pairs.length && i <= n && acc <= i
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let p: EdgeCopyPair = pairs[i];
+                let hazard: bool = p.src_reg != p.dst_reg && is_any_dst(pairs, 0u64, n, p.src_reg);
+                let next_acc: u64 = match hazard {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_hazards(pairs, i + 1u64, n, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
