@@ -68,19 +68,41 @@ fn bind(
     let machine = arguments.map(|args| args.machine.id);
     validate_roster(machine, rows)?;
     let mut facts = Vec::with_capacity(rows.len());
+    let invalid = || {
+        unavailable(
+            machine,
+            "input membership must name its exact supplied formal",
+        )
+    };
     for row in rows {
         // A reference a runtime selector picks from a fixed array, such as
         // `values[index]`, may be any element: the call requires the
         // membership of every element the selector can choose.
         if let Some(args) = arguments
-            && let Some(alternatives) = selected_alternatives(type_index, places, row, args)
+            && let Some((index, split, length)) =
+                selected_alternative_span(type_index, places, row, args)
         {
-            for actuals in &alternatives {
-                let arguments = Some(Arguments {
-                    places: actuals,
-                    ..args
-                });
-                let (_, _, binding) = formal_binding(type_index, values, places, row, arguments)?;
+            if args.values.len() != values.len() || args.places.len() != places.len() {
+                return Err(invalid());
+            }
+            let formal = &places[index];
+            let argument = &args.places[index];
+            let carrier = args
+                .machine
+                .structural_place_type(argument.place)
+                .ok_or_else(invalid)?;
+            let mut path = argument.path.clone();
+            facts.reserve((length as usize).saturating_sub(1));
+            for position in 0..length {
+                path[split] = terminal_psi::StructuralPathSegment::FixedIndex(position);
+                let location = type_index
+                    .descriptor_location(argument.place, carrier, &path, None)
+                    .ok_or_else(invalid)?;
+                let binding = SubjectBinding::Structural {
+                    formal: formal.place,
+                    carrier: formal.structural_type,
+                    actual: location,
+                };
                 facts.push(binding.membership(module, type_index, machine, row)?);
             }
             continue;
@@ -91,15 +113,15 @@ fn bind(
     Ok(facts)
 }
 
-/// Each actual argument list a runtime selector in the argument of `row`'s
-/// formal can produce, one per element of the fixed array it indexes.
-/// `None` when that argument has no runtime selector.
-fn selected_alternatives(
+/// Identifies the formal index, runtime-index path position, and fixed-array
+/// length for a runtime-selected argument, so callers can substitute each
+/// `FixedIndex(0..length)` in place without cloning the full argument list.
+fn selected_alternative_span(
     type_index: &StructuralTypeIndex<'_>,
     formals: &[StructuralParameterDeclaration],
     row: &RuntimeDomainMembership,
     arguments: Arguments<'_>,
-) -> Option<Vec<Vec<StructuralArgument>>> {
+) -> Option<(usize, usize, u64)> {
     // A selected element adds one alternative per array element; large
     // arrays stay refused rather than multiplying every requirement.
     const MAX_SELECTED_ALTERNATIVES: u64 = 64;
@@ -126,16 +148,7 @@ fn selected_alternatives(
     if length == 0 || length > MAX_SELECTED_ALTERNATIVES {
         return None;
     }
-    Some(
-        (0..length)
-            .map(|position| {
-                let mut actuals = arguments.places.to_vec();
-                actuals[index].path[split] =
-                    terminal_psi::StructuralPathSegment::FixedIndex(position);
-                actuals
-            })
-            .collect(),
-    )
+    Some((index, split, length))
 }
 
 /// The progress premises a call's callee publishes, bound to its actual
@@ -397,24 +410,33 @@ pub(super) fn entails(
         let query = binding
             .membership(module, type_index, None, row)
             .map_err(|e| e.detail)?;
-        if let (Domain::Scalar(_), Subject::Storage { location, .. }) =
-            (query.domain, &query.subject)
-            && !query.has_case_projection()
-            && let Some(promised) = required.places.get(index)
-            && let Some(domains) =
-                declared_scalar_domains(module, type_index, promised.structural_type, location)
-        {
-            for domain in domains {
-                provided.insert(
-                    Fact {
-                        subject: query.subject.clone(),
-                        domain: Domain::Scalar(*domain),
-                    },
-                    Some(BTreeSet::new()),
-                );
-            }
+        if provided.proves(module, &query) {
+            continue;
         }
-        if !provided.proves(module, &query) {
+        let supplied_by_type = match (query.domain, &query.subject) {
+            (Domain::Scalar(_), Subject::Storage { location, .. })
+                if !query.has_case_projection() =>
+            {
+                required
+                    .places
+                    .get(index)
+                    .and_then(|promised| {
+                        declared_scalar_domains(
+                            module,
+                            type_index,
+                            promised.structural_type,
+                            location,
+                        )
+                    })
+                    .is_some_and(|domains| {
+                        domains.iter().any(|&domain| {
+                            domain_supplies(module, Domain::Scalar(domain), query.domain)
+                        })
+                    })
+            }
+            _ => false,
+        };
+        if !supplied_by_type {
             return Err(
                 "selected callable requires a routed input membership absent from its public contract",
             );

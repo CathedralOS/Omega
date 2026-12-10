@@ -1,0 +1,152 @@
+use membership_inputs.omg as mi;
+
+public trait MembershipInputsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_formal_binding_and_runtime_index_expansion()
+    satisfies MembershipInputsTests::run
+    crashes? Trap
+{
+    let formal_vals: [u64; 2] = [10u64, 20u64];
+    let formal_places: [u64; 2] = [100u64, 200u64];
+    let actual_vals: [u64; 2] = [1u64, 2u64];
+    let actual_places: [u64; 2] = [50u64, 60u64];
+    let short_vals: [u64; 1] = [1u64];
+
+    // Scalar formal 20 -> index 1 -> actual 2.
+    let s_row: |mi|::MembershipRow = |mi|::MembershipRow {
+        is_scalar_value: true,
+        formal_id: 20u64,
+        domain_kind: |mi|::DOM_SCALAR,
+        domain_id: 1u64,
+        has_case_projection: false
+    };
+    let s_bind: |mi|::FormalBindingResult = |mi|::bind_formal_input(@formal_vals[..], @formal_places[..], s_row, true, @actual_vals[..], @actual_places[..]);
+    require_true(s_bind.ok && s_bind.param_kind == |mi|::PARAM_SCALAR && s_bind.param_index == 1u64 && s_bind.actual_id == 2u64);
+
+    // Arity mismatch -> refused.
+    let bad_arity: |mi|::FormalBindingResult = |mi|::bind_formal_input(@formal_vals[..], @formal_places[..], s_row, true, @short_vals[..], @actual_places[..]);
+    require_true(!bad_arity.ok);
+
+    // Runtime-index expansion on formal place 200 (index 1) with FixedArray[4] at path[1].
+    let p_row: |mi|::MembershipRow = |mi|::MembershipRow {
+        is_scalar_value: false,
+        formal_id: 200u64,
+        domain_kind: |mi|::DOM_STRUCTURAL,
+        domain_id: 3u64,
+        has_case_projection: false
+    };
+    mutable arg_path: [|mi|::ArgPathSeg; 2] = [
+        |mi|::ArgPathSeg { kind: |mi|::SEG_FIELD, value: 7u64 },
+        |mi|::ArgPathSeg { kind: |mi|::SEG_RUNTIME_INDEX, value: 99u64 }
+    ];
+    let span: |mi|::SelectedSpan = |mi|::selected_alternative_span(@formal_places[..], p_row, @arg_path[..], true, 4u64);
+    require_true(span.found && span.param_index == 1u64 && span.split_pos == 1u64 && span.array_len == 4u64);
+
+    // Oversized array (65 > MAX_SELECTED_ALTERNATIVES) and empty array (0) are refused.
+    require_true(!|mi|::selected_alternative_span(@formal_places[..], p_row, @arg_path[..], true, 65u64).found);
+    require_true(!|mi|::selected_alternative_span(@formal_places[..], p_row, @arg_path[..], true, 0u64).found);
+
+    // In-place expansion emits 0, 1, 2, 3.
+    mutable emitted: [u64; 4] = [9u64, 9u64, 9u64, 9u64];
+    let count: u64 = |mi|::expand_selected_alternatives(span, @mutable arg_path[..], @mutable emitted[..]);
+    require_true(count == 4u64 && emitted[0u64] == 0u64 && emitted[1u64] == 1u64 && emitted[2u64] == 2u64 && emitted[3u64] == 3u64);
+}
+
+public machine test_input_refinement_entailment()
+    satisfies MembershipInputsTests::run
+    crashes? Trap
+{
+    // Public signature formals: values [1, 2], places [10, 20].
+    // Selected body formals:    values [7, 8], places [70, 80].
+    let req_vals: [u64; 2] = [1u64, 2u64];
+    let req_places: [u64; 2] = [10u64, 20u64];
+    let sel_vals: [u64; 2] = [7u64, 8u64];
+    let sel_places: [u64; 2] = [70u64, 80u64];
+
+    // Public provides: scalar value 2 has Scalar(1); place 10 has declared Scalar(5).
+    // Domain implication: Scalar(1) -> Scalar(2), Scalar(5) -> Scalar(6).
+    let provided: [|mi|::ProvidedFact; 1] = [|mi|::ProvidedFact { param_kind: |mi|::PARAM_SCALAR, actual_id: 2u64, domain_kind: |mi|::DOM_SCALAR, domain_id: 1u64 }];
+    let edges: [|mi|::DomainEdge; 2] = [
+        |mi|::DomainEdge { domain_kind: |mi|::DOM_SCALAR, from_id: 1u64, req_id: 2u64 },
+        |mi|::DomainEdge { domain_kind: |mi|::DOM_SCALAR, from_id: 5u64, req_id: 6u64 }
+    ];
+    let declared_scalars: [|mi|::DeclaredScalarDomain; 1] = [|mi|::DeclaredScalarDomain { place_id: 10u64, domain_id: 5u64 }];
+
+    // Selected requires: scalar formal 8 (rebased -> 2) has Scalar(2), and place 70 (rebased -> 10) has Scalar(6) without Case.
+    let sel_ok: [|mi|::MembershipRow; 2] = [
+        |mi|::MembershipRow {
+            is_scalar_value: true,
+            formal_id: 8u64,
+            domain_kind: |mi|::DOM_SCALAR,
+            domain_id: 2u64,
+            has_case_projection: false
+        },
+        |mi|::MembershipRow {
+            is_scalar_value: false,
+            formal_id: 70u64,
+            domain_kind: |mi|::DOM_SCALAR,
+            domain_id: 6u64,
+            has_case_projection: false
+        }
+    ];
+    require_true(|mi|::check_input_entailment(
+        @req_vals[..],
+        @req_places[..],
+        @sel_vals[..],
+        @sel_places[..],
+        @sel_ok[..],
+        @provided[..],
+        @edges[..],
+        @declared_scalars[..]
+    ));
+
+    // Same place 70 requirement WITH has_case_projection = true cannot rely on declared_scalar_domains -> refused!
+    let sel_case: [|mi|::MembershipRow; 1] = [|mi|::MembershipRow { is_scalar_value: false, formal_id: 70u64, domain_kind: |mi|::DOM_SCALAR, domain_id: 6u64, has_case_projection: true }];
+    require_true(!|mi|::check_input_entailment(
+        @req_vals[..],
+        @req_places[..],
+        @sel_vals[..],
+        @sel_places[..],
+        @sel_case[..],
+        @provided[..],
+        @edges[..],
+        @declared_scalars[..]
+    ));
+
+    // Unmet requirement on scalar formal 7 (rebased -> 1, which has no facts) -> refused!
+    let sel_unmet: [|mi|::MembershipRow; 1] = [|mi|::MembershipRow { is_scalar_value: true, formal_id: 7u64, domain_kind: |mi|::DOM_SCALAR, domain_id: 2u64, has_case_projection: false }];
+    require_true(!|mi|::check_input_entailment(
+        @req_vals[..],
+        @req_places[..],
+        @sel_vals[..],
+        @sel_places[..],
+        @sel_unmet[..],
+        @provided[..],
+        @edges[..],
+        @declared_scalars[..]
+    ));
+}
