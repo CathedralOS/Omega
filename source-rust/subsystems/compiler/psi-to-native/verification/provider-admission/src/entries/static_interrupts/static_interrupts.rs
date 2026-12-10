@@ -16,8 +16,6 @@ neither root memory nor permission to publish IDTR until the native
 implementation executes its guarded installation.
 */
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use diagnostics::Diagnostic;
 use language_core::static_interrupts::StaticInterruptOperation;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
@@ -34,6 +32,20 @@ type OperationSite = (MachineId, OperationId);
 
 mod arrival_helpers;
 mod scopes;
+
+fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_some_and(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(index) => {
+            values.insert(index, value);
+            true
+        }
+    }
+}
 
 fn require_helper_associations(
     reached: &[OperationSite],
@@ -72,10 +84,12 @@ fn require_helper_associations(
             },
         )?
     };
-    let covered: BTreeSet<_> = uses
+    let mut covered: Vec<_> = uses
         .iter()
         .map(|row| (row.machine(), row.operation()))
         .collect();
+    covered.sort_unstable();
+    covered.dedup();
     for (machine, operation) in input
         .module()
         .machines
@@ -96,7 +110,7 @@ fn require_helper_associations(
             .and_then(|boundary| boundary.declaration.as_ref())
             .and_then(|declaration| declaration.execution.static_interrupt_operation());
         if kind.is_some_and(|kind| kind != StaticInterruptOperation::Install)
-            && !covered.contains(&(machine, operation.id))
+            && covered.binary_search(&(machine, operation.id)).is_err()
         {
             return Err(vec![Diagnostic::error(format!(
                 "installed interrupt arrival: helper {:?} has no exact registered arrival association",
@@ -166,37 +180,38 @@ pub(crate) fn admit(
     if operations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(fail("Terminal operation identity is duplicated".into()));
     }
-    let mut registrations = BTreeMap::new();
-    let mut callbacks = BTreeMap::new();
+    let mut registrations =
+        Vec::with_capacity(module.interfaces.installed_interrupt_registrations.len());
+    let mut callbacks = Vec::new();
     for registration in &module.interfaces.installed_interrupt_registrations {
-        if registrations
-            .insert((registration.machine, registration.operation), registration)
-            .is_some()
-        {
-            return Err(fail("checked installation occurrence is duplicated".into()));
-        }
+        registrations.push(((registration.machine, registration.operation), registration));
         for callback in &registration.callbacks {
-            if callbacks
-                .insert(
-                    (
-                        (registration.machine, registration.operation),
-                        callback.application_index,
-                    ),
-                    callback,
-                )
-                .is_some()
-            {
-                return Err(fail("checked installation callback is duplicated".into()));
-            }
+            callbacks.push((
+                (
+                    (registration.machine, registration.operation),
+                    callback.application_index,
+                ),
+                callback,
+            ));
         }
     }
-    let mut admitted = Vec::new();
-    let mut applications = BTreeSet::new();
-    let mut placements = BTreeSet::new();
+    registrations.sort_unstable_by_key(|(key, _)| *key);
+    if registrations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(fail("checked installation occurrence is duplicated".into()));
+    }
+    callbacks.sort_unstable_by_key(|(key, _)| *key);
+    if callbacks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(fail("checked installation callback is duplicated".into()));
+    }
+    let mut admitted = Vec::with_capacity(request.installed_interrupts.len());
+    let mut applications = Vec::with_capacity(request.installed_interrupts.len());
+    let mut placements = Vec::with_capacity(request.installed_interrupts.len());
     for proposal in request.installed_interrupts {
         let check = || -> Result<crate::AdmittedCallbackEntry, String> {
             let registration = registrations
-                .get(&(proposal.machine, proposal.operation))
+                .binary_search_by_key(&(proposal.machine, proposal.operation), |(key, _)| *key)
+                .ok()
+                .map(|index| registrations[index].1)
                 .ok_or("entry has no checked installation occurrence")?;
             let operation = operations
                 .binary_search_by_key(&(proposal.machine, proposal.operation), |(id, _)| *id)
@@ -209,10 +224,15 @@ pub(crate) fn admit(
                 return Err("installation changed its checked boundary occurrence".into());
             }
             let callback = callbacks
-                .get(&(
-                    (proposal.machine, proposal.operation),
-                    proposal.placement.application_index,
-                ))
+                .binary_search_by_key(
+                    &(
+                        (proposal.machine, proposal.operation),
+                        proposal.placement.application_index,
+                    ),
+                    |(key, _)| *key,
+                )
+                .ok()
+                .map(|index| callbacks[index].1)
                 .ok_or("entry is absent from the checked installation roster")?;
             if !callback.entry_admitted
                 || callback.registrar_machine != proposal.machine
@@ -304,8 +324,8 @@ pub(crate) fn admit(
             Ok(admitted_entry)
         };
         let admitted_entry = check().map_err(fail)?;
-        if !applications.insert(proposal.placement.application_index)
-            || !placements.insert(proposal.placement_index)
+        if !insert_unique_sorted(&mut applications, proposal.placement.application_index)
+            || !insert_unique_sorted(&mut placements, proposal.placement_index)
         {
             return Err(fail(
                 "entry repeats a checked application or private placement".into(),
@@ -324,7 +344,7 @@ pub(crate) fn admit(
             && registration
                 .callbacks
                 .iter()
-                .any(|row| !applications.contains(&row.application_index))
+                .any(|row| applications.binary_search(&row.application_index).is_err())
         {
             return Err(fail(
                 "reached installation is missing a selected handler entry".into(),

@@ -715,59 +715,97 @@ struct BlockState {
 impl BlockState {
     fn bit_clear_mask(&self, value: ValueId) -> u64 {
         self.bits_clear
-            .iter()
-            .find_map(|&(v, mask)| (v == value).then_some(mask))
-            .unwrap_or(0)
+            .binary_search_by_key(&value, |&(v, _)| v)
+            .ok()
+            .map_or(0, |index| self.bits_clear[index].1)
     }
 
     fn record_bits_clear(&mut self, value: ValueId, mask: u64) {
-        if let Some((_, existing)) = self.bits_clear.iter_mut().find(|(v, _)| *v == value) {
-            *existing |= mask;
-        } else {
-            self.bits_clear.push((value, mask));
-            self.bits_clear.sort_by_key(|&(v, _)| v);
+        match self.bits_clear.binary_search_by_key(&value, |&(v, _)| v) {
+            Ok(index) => self.bits_clear[index].1 |= mask,
+            Err(index) => self.bits_clear.insert(index, (value, mask)),
         }
     }
 
     fn known_bool(&self, value: ValueId) -> Option<bool> {
         self.known_bools
-            .iter()
-            .find_map(|&(v, b)| (v == value).then_some(b))
+            .binary_search_by_key(&value, |&(v, _)| v)
+            .ok()
+            .map(|index| self.known_bools[index].1)
     }
 
     fn set_known_bool(&mut self, value: ValueId, truth: bool) {
-        if let Some((_, existing)) = self.known_bools.iter_mut().find(|(v, _)| *v == value) {
-            *existing = truth;
-        } else {
-            self.known_bools.push((value, truth));
-            self.known_bools.sort_by_key(|&(v, _)| v);
+        match self.known_bools.binary_search_by_key(&value, |&(v, _)| v) {
+            Ok(index) => self.known_bools[index].1 = truth,
+            Err(index) => self.known_bools.insert(index, (value, truth)),
         }
     }
 
     fn join(&self, other: &Self) -> Self {
         let mut handles = BTreeMap::new();
-        let all_keys: BTreeSet<_> = self
-            .handles
-            .keys()
-            .chain(other.handles.keys())
-            .copied()
-            .collect();
-        for key in all_keys {
-            let left = self.handles.get(&key).unwrap_or(&HandleState::Unacquired);
-            let right = other.handles.get(&key).unwrap_or(&HandleState::Unacquired);
-            handles.insert(key, left.join(right));
+        let mut left_iter = self.handles.iter().peekable();
+        let mut right_iter = other.handles.iter().peekable();
+        loop {
+            match (left_iter.peek().copied(), right_iter.peek().copied()) {
+                (Some((&lk, l_state)), Some((&rk, r_state))) => match lk.cmp(&rk) {
+                    std::cmp::Ordering::Equal => {
+                        left_iter.next();
+                        right_iter.next();
+                        handles.insert(lk, l_state.join(r_state));
+                    }
+                    std::cmp::Ordering::Less => {
+                        left_iter.next();
+                        handles.insert(lk, l_state.join(&HandleState::Unacquired));
+                    }
+                    std::cmp::Ordering::Greater => {
+                        right_iter.next();
+                        handles.insert(rk, HandleState::Unacquired.join(r_state));
+                    }
+                },
+                (Some((&lk, l_state)), None) => {
+                    left_iter.next();
+                    handles.insert(lk, l_state.join(&HandleState::Unacquired));
+                }
+                (None, Some((&rk, r_state))) => {
+                    right_iter.next();
+                    handles.insert(rk, HandleState::Unacquired.join(r_state));
+                }
+                (None, None) => break,
+            }
         }
         let mut bits_clear = Vec::new();
-        for &(val, mask_a) in &self.bits_clear {
-            let both = mask_a & other.bit_clear_mask(val);
-            if both != 0 {
-                bits_clear.push((val, both));
+        let (mut li, mut ri) = (0usize, 0usize);
+        while li < self.bits_clear.len() && ri < other.bits_clear.len() {
+            let (lv, lmask) = self.bits_clear[li];
+            let (rv, rmask) = other.bits_clear[ri];
+            match lv.cmp(&rv) {
+                std::cmp::Ordering::Equal => {
+                    let both = lmask & rmask;
+                    if both != 0 {
+                        bits_clear.push((lv, both));
+                    }
+                    li += 1;
+                    ri += 1;
+                }
+                std::cmp::Ordering::Less => li += 1,
+                std::cmp::Ordering::Greater => ri += 1,
             }
         }
         let mut known_bools = Vec::new();
-        for &(val, bool_a) in &self.known_bools {
-            if other.known_bool(val) == Some(bool_a) {
-                known_bools.push((val, bool_a));
+        let (mut li, mut ri) = (0usize, 0usize);
+        while li < self.known_bools.len() && ri < other.known_bools.len() {
+            let (lv, lbool) = self.known_bools[li];
+            let (rv, rbool) = other.known_bools[ri];
+            match lv.cmp(&rv) {
+                std::cmp::Ordering::Equal => {
+                    if lbool == rbool {
+                        known_bools.push((lv, lbool));
+                    }
+                    li += 1;
+                    ri += 1;
+                }
+                std::cmp::Ordering::Less => li += 1,
+                std::cmp::Ordering::Greater => ri += 1,
             }
         }
         Self {

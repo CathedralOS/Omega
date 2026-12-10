@@ -10,7 +10,6 @@ without ever admitting equal arity as a replacement.
 */
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow};
 use build_providers::selections::SelectedProviderPlanFacts;
@@ -70,16 +69,22 @@ impl<'a> ReviewContext<'a> {
     ) -> Result<Self, String> {
         let plan = input.plan();
         let mut boundaries = Vec::with_capacity(plan.boundary_machines.len());
-        let mut boundary_identities = BTreeSet::new();
+        let mut boundary_identities = Vec::with_capacity(plan.boundary_machines.len());
         for boundary in &plan.boundary_machines {
-            if boundary.identity == terminal_psi::TerminalIdentityIndex::ABSENT
-                || !boundary_identities.insert(boundary.identity)
-            {
+            if boundary.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
                 return Err(
                     "abstract operation plan has duplicate or empty boundary identity".into(),
                 );
             }
+            boundary_identities.push(boundary.identity);
             boundaries.push((boundary.id, boundary));
+        }
+        boundary_identities.sort_unstable();
+        if boundary_identities
+            .windows(2)
+            .any(|pair| pair[0] == pair[1])
+        {
+            return Err("abstract operation plan has duplicate or empty boundary identity".into());
         }
         boundaries.sort_unstable_by_key(|(id, _)| *id);
         if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -96,7 +101,7 @@ impl<'a> ReviewContext<'a> {
                 },
             ));
         }
-        mechanism_map.sort_by_key(|(boundary, _)| *boundary);
+        mechanism_map.sort_unstable_by_key(|(boundary, _)| *boundary);
         if let Some(pair) = mechanism_map.windows(2).find(|pair| pair[0].0 == pair[1].0) {
             return Err(format!(
                 "native settlement repeats terminal mechanism for boundary {:?}",
