@@ -260,11 +260,13 @@ fn a_saved_domain_distinguishes_unrestricted_denied_and_named_issuance() {
         trait_identity: identity("TableSource"),
         requirement_identity: identity("TableSource::provide"),
     }];
-    let mut encoded = std::collections::BTreeSet::new();
+    let mut encoded = Vec::with_capacity(3);
     for issuance in [None, Some(vec![]), Some(issuers)] {
         base.public_api.domains[0].issuance = issuance;
         assert_eq!(recover(&base), Ok(base.clone()));
-        assert!(encoded.insert(base.canonical_bytes().unwrap()));
+        let bytes = base.canonical_bytes().unwrap();
+        assert!(!encoded.contains(&bytes));
+        encoded.push(bytes);
     }
 }
 
@@ -284,7 +286,7 @@ fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declar
         }]),
         access_plan: None,
     };
-    let mut encodings = std::collections::BTreeSet::new();
+    let mut encodings = Vec::with_capacity(3);
     for requirements in [
         Inherited(vec![]),
         Inherited(vec![atom.clone()]),
@@ -292,7 +294,9 @@ fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declar
     ] {
         baseline.public_api.domains[0].requirements = requirements;
         assert_eq!(recover(&baseline), Ok(baseline.clone()));
-        assert!(encodings.insert(baseline.canonical_bytes().unwrap()));
+        let bytes = baseline.canonical_bytes().unwrap();
+        assert!(!encodings.contains(&bytes));
+        encodings.push(bytes);
     }
     baseline.public_api.domains[0].requirements = Alias(vec![atom.clone()]);
     baseline.public_api.domains[0].issuance = Some(Vec::new());
@@ -315,7 +319,9 @@ fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declar
     for legacy in [None, Some(vec![atom.declaration])] {
         baseline.public_api.domains[0].requirements = Legacy(legacy);
         assert_eq!(recover(&baseline), Ok(baseline.clone()));
-        assert!(encodings.insert(baseline.canonical_bytes().unwrap()));
+        let bytes = baseline.canonical_bytes().unwrap();
+        assert!(!encodings.contains(&bytes));
+        encodings.push(bytes);
     }
     let domain_row = |policy: &PackagePolicyBaseline| {
         policy

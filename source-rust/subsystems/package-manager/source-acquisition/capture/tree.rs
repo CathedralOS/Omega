@@ -1,6 +1,6 @@
 //! A package-relative source tree with explicit parents and contained link resolution.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -13,31 +13,74 @@ pub enum CapturedSourceNode {
     Symlink { target: PathBuf },
 }
 
-#[derive(Debug, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct CapturedSourceTree {
-    entries: BTreeMap<PathBuf, CapturedSourceNode>,
+    entries: Vec<(PathBuf, CapturedSourceNode)>,
+}
+
+impl record_storage::Record for CapturedSourceTree {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.sequence(self.entries.len())?;
+        for (path, node) in &self.entries {
+            path.write(output)?;
+            node.write(output)?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let length = input.sequence::<(PathBuf, CapturedSourceNode)>()?;
+        let mut entries: Vec<(PathBuf, CapturedSourceNode)> = Vec::with_capacity(length);
+        for _ in 0..length {
+            let path = PathBuf::read(input)?;
+            let node = CapturedSourceNode::read(input)?;
+            match entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
+                Ok(_) => return Err(input.error("duplicate map key")),
+                Err(slot) => entries.insert(slot, (path, node)),
+            }
+        }
+        Ok(Self { entries })
+    }
 }
 
 impl CapturedSourceTree {
+    fn get(&self, path: &Path) -> Option<&CapturedSourceNode> {
+        self.entries
+            .binary_search_by(|(existing, _)| existing.as_path().cmp(path))
+            .ok()
+            .map(|slot| &self.entries[slot].1)
+    }
+
     pub fn new(
         entries: impl IntoIterator<Item = (PathBuf, CapturedSourceNode)>,
     ) -> io::Result<Self> {
-        let mut captured_entries = BTreeMap::new();
+        let mut captured_entries: Vec<(PathBuf, CapturedSourceNode)> = Vec::new();
         for (path, node) in entries {
             validate_entry_path(&path)?;
-            if captured_entries.insert(path.clone(), node).is_some() {
-                return Err(path_error(
-                    io::ErrorKind::AlreadyExists,
-                    &path,
-                    "duplicate captured entry",
-                ));
+            match captured_entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
+                Ok(_) => {
+                    return Err(path_error(
+                        io::ErrorKind::AlreadyExists,
+                        &path,
+                        "duplicate captured entry",
+                    ));
+                }
+                Err(slot) => captured_entries.insert(slot, (path, node)),
             }
         }
-        for path in captured_entries.keys() {
+        for (path, _) in &captured_entries {
             if let Some(parent) = path.parent()
                 && !parent.as_os_str().is_empty()
                 && !matches!(
-                    captured_entries.get(parent),
+                    captured_entries
+                        .binary_search_by(|(existing, _)| existing.as_path().cmp(parent))
+                        .ok()
+                        .map(|slot| &captured_entries[slot].1),
                     Some(CapturedSourceNode::Directory)
                 )
             {
@@ -89,7 +132,7 @@ impl CapturedSourceTree {
                 continue;
             }
             resolved.push(component);
-            match self.entries.get(&resolved) {
+            match self.get(&resolved) {
                 Some(CapturedSourceNode::Directory) => {}
                 Some(CapturedSourceNode::File { .. }) => {
                     if !remaining.is_empty() {
@@ -145,26 +188,20 @@ impl CapturedSourceTree {
 
     pub fn is_file(&self, path: &Path) -> bool {
         self.canonicalize(path).is_ok_and(|resolved| {
-            matches!(
-                self.entries.get(&resolved),
-                Some(CapturedSourceNode::File { .. })
-            )
+            matches!(self.get(&resolved), Some(CapturedSourceNode::File { .. }))
         })
     }
 
     pub fn is_dir(&self, path: &Path) -> bool {
         self.canonicalize(path).is_ok_and(|resolved| {
             resolved.as_os_str().is_empty()
-                || matches!(
-                    self.entries.get(&resolved),
-                    Some(CapturedSourceNode::Directory)
-                )
+                || matches!(self.get(&resolved), Some(CapturedSourceNode::Directory))
         })
     }
 
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
         let resolved = self.canonicalize(path)?;
-        match self.entries.get(&resolved) {
+        match self.get(&resolved) {
             Some(CapturedSourceNode::File { bytes, .. }) => {
                 let text = std::str::from_utf8(bytes).map_err(|_| {
                     io::Error::new(
