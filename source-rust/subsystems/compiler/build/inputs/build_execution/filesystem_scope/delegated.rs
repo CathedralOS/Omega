@@ -8,12 +8,11 @@
 //! and private staging for all runtime filesystem operations.
 
 use super::runtime_directory::{BuildDirectory, FileReader};
-use build_model::accounting::EvaluationInvocationAccount;
 use build_consent::filesystem_authority::{
     FilesystemObservationProvider, filesystem_root_relative_path_is_canonical,
 };
+use build_model::accounting::EvaluationInvocationAccount;
 use platform_custody::directory_mappings::DirectoryAccess;
-use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Cursor, ErrorKind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,8 +25,8 @@ fn next_id() -> u64 {
 
 #[derive(Debug, Default, Clone)]
 pub struct MemoryFilesystemTree {
-    files: BTreeMap<Vec<u8>, Arc<[u8]>>,
-    directories: BTreeSet<Vec<u8>>,
+    files: Vec<(Vec<u8>, Arc<[u8]>)>,
+    directories: Vec<Vec<u8>>,
 }
 
 impl MemoryFilesystemTree {
@@ -35,18 +34,39 @@ impl MemoryFilesystemTree {
         Self::default()
     }
 
+    fn contains_dir(&self, path: &[u8]) -> bool {
+        self.directories
+            .binary_search_by(|existing| existing.as_slice().cmp(path))
+            .is_ok()
+    }
+
+    fn contains_file(&self, path: &[u8]) -> bool {
+        self.files
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+            .is_ok()
+    }
+
+    fn insert_dir(&mut self, path: &[u8]) {
+        if let Err(index) = self
+            .directories
+            .binary_search_by(|existing| existing.as_slice().cmp(path))
+        {
+            self.directories.insert(index, path.to_vec());
+        }
+    }
+
     pub fn write_file(&mut self, path: &[u8], bytes: &[u8]) -> Result<(), ErrorKind> {
         if !filesystem_root_relative_path_is_canonical(path, false) {
             return Err(ErrorKind::InvalidInput);
         }
-        if self.directories.contains(path) {
+        if self.contains_dir(path) {
             return Err(ErrorKind::IsADirectory);
         }
         // Reject if any ancestor component is an existing file.
         for (idx, &byte) in path.iter().enumerate() {
             if byte == b'/' {
                 let ancestor = &path[..idx];
-                if self.files.contains_key(ancestor) {
+                if self.contains_file(ancestor) {
                     return Err(ErrorKind::InvalidInput);
                 }
             }
@@ -54,10 +74,17 @@ impl MemoryFilesystemTree {
         // Ensure parent directories are recorded so directory lookups agree.
         for (idx, &byte) in path.iter().enumerate() {
             if byte == b'/' {
-                self.directories.insert(path[..idx].to_vec());
+                self.insert_dir(&path[..idx]);
             }
         }
-        self.files.insert(path.to_vec(), Arc::from(bytes));
+        let content = Arc::from(bytes);
+        match self
+            .files
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+        {
+            Ok(index) => self.files[index].1 = content,
+            Err(index) => self.files.insert(index, (path.to_vec(), content)),
+        }
         Ok(())
     }
 
@@ -65,18 +92,18 @@ impl MemoryFilesystemTree {
         if !filesystem_root_relative_path_is_canonical(path, false) {
             return Err(ErrorKind::InvalidInput);
         }
-        if self.files.contains_key(path) {
+        if self.contains_file(path) {
             return Err(ErrorKind::AlreadyExists);
         }
         for (idx, &byte) in path.iter().enumerate() {
             if byte == b'/' {
                 let ancestor = &path[..idx];
-                if self.files.contains_key(ancestor) {
+                if self.contains_file(ancestor) {
                     return Err(ErrorKind::InvalidInput);
                 }
             }
         }
-        self.directories.insert(path.to_vec());
+        self.insert_dir(path);
         Ok(())
     }
 
@@ -84,12 +111,13 @@ impl MemoryFilesystemTree {
         if !filesystem_root_relative_path_is_canonical(path, false) {
             return Err(ErrorKind::InvalidInput);
         }
-        if self.directories.contains(path) {
+        if self.contains_dir(path) {
             return Err(ErrorKind::IsADirectory);
         }
         self.files
-            .get(path)
-            .map(Arc::clone)
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+            .ok()
+            .map(|index| Arc::clone(&self.files[index].1))
             .ok_or(ErrorKind::NotFound)
     }
 }

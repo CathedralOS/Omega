@@ -4,6 +4,7 @@
 use portable_paths.omg as pp;
 use staged_output_tree.omg as sot;
 use captured_source.omg as cs;
+use namespace_and_memory_tree.omg as nmt;
 
 public trait BuildInputTreesTests {
     machine run()
@@ -347,4 +348,84 @@ public machine test_captured_source_snapshot_and_subset()
     let alt_payloads: [u8; 21] = "abdeepOTHER BYTES0dir";
     require_true(!|cs|::captured_source_is_subset_of(@sub_entries[..], @paths[..], @alt_payloads[..], @entries[..], @paths[..], @payloads[..]));
     require_true(!|cs|::captured_source_is_subset_of(@entries[..], @paths[..], @payloads[..], @sub_entries[..], @paths[..], @payloads[..]));
+}
+
+public machine test_namespace_digest_and_memory_tree()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool: "gen"(0..3) + "gen/a.bin"(3..12) + "tool"(12..16) + "tool/sub"(16..24) + "gen/sub/x"(24..33)
+    let pool: [u8; 33] = "gengen/a.bintooltool/subgen/sub/x";
+    let p_gen: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 3u64 };
+    let p_gen_a: |nmt|::PathSpan = |nmt|::PathSpan { start: 3u64, len: 9u64 };
+    let p_tool: |nmt|::PathSpan = |nmt|::PathSpan { start: 12u64, len: 4u64 };
+    let p_tool_sub: |nmt|::PathSpan = |nmt|::PathSpan { start: 16u64, len: 8u64 };
+    let p_gen_sub_x: |nmt|::PathSpan = |nmt|::PathSpan { start: 24u64, len: 9u64 };
+    let empty_span: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 0u64 };
+
+    // 1. Namespace parent-before-child & duplicate/non-dir-parent checks.
+    let empty_ns: |nmt|::NamespaceEntry = |nmt|::NamespaceEntry { path: empty_span, kind: 0u8 };
+    mutable ns: [|nmt|::NamespaceEntry; 4] = [empty_ns, empty_ns, empty_ns, empty_ns];
+    // Child before parent rejected.
+    let n_missing: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable ns[..], 0u64, p_gen_a, |nmt|::NS_KIND_FILE);
+    require_true(n_missing.status == |nmt|::NS_ERR_MISSING_PARENT && n_missing.new_len == 0u64);
+    // Admit dir "gen", file "gen/a.bin", file "tool".
+    let n1: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable ns[..], 0u64, p_gen, |nmt|::NS_KIND_DIR);
+    require_true(n1.status == |nmt|::NS_OK && n1.new_len == 1u64);
+    let n2: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable ns[..], 1u64, p_gen_a, |nmt|::NS_KIND_FILE);
+    require_true(n2.status == |nmt|::NS_OK && n2.new_len == 2u64);
+    let n3: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable ns[..], 2u64, p_tool, |nmt|::NS_KIND_FILE);
+    require_true(n3.status == |nmt|::NS_OK && n3.new_len == 3u64);
+    // Duplicate rejected.
+    let n_dup: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable ns[..], 3u64, p_gen_a, |nmt|::NS_KIND_FILE);
+    require_true(n_dup.status == |nmt|::NS_ERR_DUPLICATE && n_dup.new_len == 3u64);
+    // Child under regular file "tool" rejected.
+    let n_ndir: |nmt|::NamespaceInsertResult = |nmt|::admit_namespace_entry(@pool[..], @mutable ns[..], 3u64, p_tool_sub, |nmt|::NS_KIND_FILE);
+    require_true(n_ndir.status == |nmt|::NS_ERR_NON_DIR_PARENT && n_ndir.new_len == 3u64);
+
+    // 2. Direct-indexed open-addressed digest table (with hash collision probe!).
+    let empty_dk: |nmt|::ContentDigestKey = |nmt|::ContentDigestKey { prefix_lo: 0u64, prefix_hi: 0u64, length: 0u64 };
+    mutable dk_rows: [|nmt|::ContentDigestKey; 4] = [empty_dk, empty_dk, empty_dk, empty_dk];
+    mutable dk_slots: [u32; 8] = [
+        |nmt|::EMPTY_SLOT,
+        |nmt|::EMPTY_SLOT,
+        |nmt|::EMPTY_SLOT,
+        |nmt|::EMPTY_SLOT,
+        |nmt|::EMPTY_SLOT,
+        |nmt|::EMPTY_SLOT,
+        |nmt|::EMPTY_SLOT,
+        |nmt|::EMPTY_SLOT
+    ];
+    let k1: |nmt|::ContentDigestKey = |nmt|::ContentDigestKey { prefix_lo: 7u64, prefix_hi: 100u64, length: 16u64 };
+    let k2_collide: |nmt|::ContentDigestKey = |nmt|::ContentDigestKey { prefix_lo: 15u64, prefix_hi: 200u64, length: 32u64 }; // 15 % 8 == 7 % 8
+    let d1: |nmt|::DigestInsertResult = |nmt|::insert_distinct_content(@mutable dk_rows[..], 0u64, @mutable dk_slots[..], k1);
+    require_true(d1.status == |nmt|::DIGEST_INSERTED_NEW && d1.new_len == 1u64);
+    let d2: |nmt|::DigestInsertResult = |nmt|::insert_distinct_content(@mutable dk_rows[..], 1u64, @mutable dk_slots[..], k2_collide);
+    require_true(d2.status == |nmt|::DIGEST_INSERTED_NEW && d2.new_len == 2u64);
+    let d_dup: |nmt|::DigestInsertResult = |nmt|::insert_distinct_content(@mutable dk_rows[..], 2u64, @mutable dk_slots[..], k2_collide);
+    require_true(d_dup.status == |nmt|::DIGEST_ALREADY_PRESENT && d_dup.new_len == 2u64);
+
+    // 3. Sorted MemoryFilesystemTree: auto-creates parent dirs, rejects IsADirectory & file ancestors, overwrites cleanly.
+    let empty_mf: |nmt|::MemFileEntry = |nmt|::MemFileEntry { path: empty_span, content_id: 0u32 };
+    mutable m_files: [|nmt|::MemFileEntry; 4] = [empty_mf, empty_mf, empty_mf, empty_mf];
+    mutable m_dirs: [|nmt|::PathSpan; 4] = [empty_span, empty_span, empty_span, empty_span];
+
+    let w1: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable m_files[..], 0u64, @mutable m_dirs[..], 0u64, p_gen_sub_x, 42u32);
+    require_true(w1.status == |nmt|::MEMFS_OK && w1.new_files == 1u64 && w1.new_dirs == 2u64);
+    let w2: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable m_files[..], 1u64, @mutable m_dirs[..], 2u64, p_tool, 99u32);
+    require_true(w2.status == |nmt|::MEMFS_OK && w2.new_files == 2u64 && w2.new_dirs == 2u64);
+    // Writing over auto-created dir "gen" rejected as IsADirectory.
+    let w_dir: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable m_files[..], 2u64, @mutable m_dirs[..], 2u64, p_gen, 1u32);
+    require_true(w_dir.status == |nmt|::MEMFS_ERR_IS_A_DIR);
+    // Writing under file "tool" rejected as file ancestor.
+    let w_anc: |nmt|::MemFsResult = |nmt|::memfs_write_file(@pool[..], @mutable m_files[..], 2u64, @mutable m_dirs[..], 2u64, p_tool_sub, 1u32);
+    require_true(w_anc.status == |nmt|::MEMFS_ERR_FILE_ANCESTOR);
+    // Read back exact content_id and verify dir/missing errors.
+    let r_ok: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @m_files[..], 2u64, @m_dirs[..], 2u64, p_gen_sub_x);
+    require_true(r_ok.status == |nmt|::MEMFS_OK && r_ok.content_id == 42u32);
+    let r_dir: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @m_files[..], 2u64, @m_dirs[..], 2u64, p_gen);
+    require_true(r_dir.status == |nmt|::MEMFS_ERR_IS_A_DIR);
+    let r_miss: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @m_files[..], 2u64, @m_dirs[..], 2u64, p_gen_a);
+    require_true(r_miss.status == |nmt|::MEMFS_ERR_NOT_FOUND);
 }

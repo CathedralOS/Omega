@@ -1,0 +1,636 @@
+// Direct-indexed open-addressed unique-content digest table, parent-before-child
+// namespace validation, and flat sorted `MemoryFilesystemTree` operations.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/trees/tree_from_entries.rs`
+// and `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/delegated.rs`.
+
+public const EMPTY_SLOT: u32 = 4294967295u32;
+
+public const NS_KIND_DIR: u8 = 0u8;
+public const NS_KIND_FILE: u8 = 1u8;
+public const NS_KIND_SYMLINK: u8 = 2u8;
+
+public const NS_OK: u8 = 0u8;
+public const NS_ERR_DUPLICATE: u8 = 1u8;
+public const NS_ERR_MISSING_PARENT: u8 = 2u8;
+public const NS_ERR_NON_DIR_PARENT: u8 = 3u8;
+public const NS_ERR_CAPACITY: u8 = 4u8;
+
+public const DIGEST_INSERTED_NEW: u8 = 0u8;
+public const DIGEST_ALREADY_PRESENT: u8 = 1u8;
+public const DIGEST_ERR_CAPACITY: u8 = 2u8;
+
+public const MEMFS_OK: u8 = 0u8;
+public const MEMFS_ERR_IS_A_DIR: u8 = 1u8;
+public const MEMFS_ERR_ALREADY_EXISTS: u8 = 2u8;
+public const MEMFS_ERR_FILE_ANCESTOR: u8 = 3u8;
+public const MEMFS_ERR_NOT_FOUND: u8 = 4u8;
+public const MEMFS_ERR_CAPACITY: u8 = 5u8;
+
+public data PathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data NamespaceEntry [copy] {
+    path: PathSpan;
+    kind: u8;
+}
+
+public data NamespaceInsertResult [copy] {
+    status: u8;
+    new_len: u64;
+}
+
+public data ContentDigestKey [copy] {
+    prefix_lo: u64;
+    prefix_hi: u64;
+    length: u64;
+}
+
+public data DigestInsertResult [copy] {
+    status: u8;
+    new_len: u64;
+}
+
+public data MemFileEntry [copy] {
+    path: PathSpan;
+    content_id: u32;
+}
+
+public data MemFsResult [copy] {
+    status: u8;
+    new_files: u64;
+    new_dirs: u64;
+    content_id: u32;
+}
+
+data SearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine compare_spans_at(
+    pool: @[u8],
+    a: PathSpan,
+    b: PathSpan,
+    offset: u64
+) -> i8
+    requires a.start <= pool.length
+    requires a.len <= pool.length - a.start
+    requires b.start <= pool.length
+    requires b.len <= pool.length - b.start
+    requires offset <= a.len
+    requires offset <= b.len
+    terminates by a.len - offset
+{
+    match offset < a.len && offset < b.len {
+        true -> {
+            let ba: u8 = pool[a.start + offset];
+            let bb: u8 = pool[b.start + offset];
+            match ba < bb {
+                true -> -1i8,
+                false ->
+                    match ba > bb {
+                        true -> 1i8,
+                        false -> compare_spans_at(pool, a, b, offset + 1u64)
+                    }
+            }
+        },
+        false ->
+            match a.len < b.len {
+                true -> -1i8,
+                false ->
+                    match a.len > b.len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+machine find_last_slash(
+    bytes: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    terminates by cursor
+{
+    match cursor == 0u64 {
+        true -> bytes.length,
+        false -> {
+            let prev: u64 = cursor - 1u64;
+            match bytes[prev] == 47u8 {
+                true -> prev,
+                false -> find_last_slash(bytes, prev)
+            }
+        }
+    }
+}
+
+machine search_namespace(
+    pool: @[u8],
+    rows: @[NamespaceEntry],
+    target: PathSpan,
+    lo: u64,
+    len: u64
+) -> SearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires lo <= rows.length
+    requires len <= rows.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: PathSpan = rows[mid].path;
+                    match entry.start <= pool.length && entry.len <= pool.length - entry.start {
+                        true -> {
+                            let ord: i8 = compare_spans_at(pool, entry, target, 0u64);
+                            match ord == 0i8 {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> search_namespace(pool, rows, target, mid + 1u64, rem - 1u64),
+                                                false -> SearchResult { found: false, index: mid + 1u64 }
+                                            }
+                                        },
+                                        false -> search_namespace(pool, rows, target, lo, half)
+                                    }
+                            }
+                        },
+                        false -> SearchResult { found: false, index: lo }
+                    }
+                },
+                false -> SearchResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine shift_namespace_right(
+    rows: @mutable [NamespaceEntry],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < rows.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            rows[cursor] = rows[prev];
+            shift_namespace_right(rows, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine admit_namespace_entry(
+    pool: @[u8],
+    rows: @mutable [NamespaceEntry],
+    len: u64,
+    path: PathSpan,
+    kind: u8
+) -> NamespaceInsertResult
+    requires len <= rows.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+{
+    let existing: SearchResult = search_namespace(pool, @rows[0u64..len], path, 0u64, len);
+    match existing.found {
+        true -> NamespaceInsertResult { status: NS_ERR_DUPLICATE, new_len: len },
+        false -> {
+            let slash: u64 = find_last_slash(@pool[path.start..path.start + path.len], path.len);
+            let parent_status: u8 = match slash < path.len {
+                true -> {
+                    let parent: PathSpan = PathSpan { start: path.start, len: slash };
+                    match parent.start <= pool.length && parent.len <= pool.length - parent.start {
+                        true -> {
+                            let pf: SearchResult = search_namespace(pool, @rows[0u64..len], parent, 0u64, len);
+                            match pf.found && pf.index < len {
+                                true ->
+                                    match rows[pf.index].kind == NS_KIND_DIR {
+                                        true -> NS_OK,
+                                        false -> NS_ERR_NON_DIR_PARENT
+                                    },
+                                false -> NS_ERR_MISSING_PARENT
+                            }
+                        },
+                        false -> NS_ERR_MISSING_PARENT
+                    }
+                },
+                false -> NS_OK
+            };
+            match parent_status != NS_OK {
+                true -> NamespaceInsertResult { status: parent_status, new_len: len },
+                false ->
+                    match len < rows.length && existing.index <= len {
+                        true -> {
+                            shift_namespace_right(rows, existing.index, len);
+                            rows[existing.index] = NamespaceEntry { path: path, kind: kind };
+                            NamespaceInsertResult { status: NS_OK, new_len: len + 1u64 }
+                        },
+                        false -> NamespaceInsertResult { status: NS_ERR_CAPACITY, new_len: len }
+                    }
+            }
+        }
+    }
+}
+
+// Direct-indexed open-addressed digest deduplication (`DistinctContentTable` in `tree_from_entries.rs`).
+machine probe_digest_slot(
+    rows: @[ContentDigestKey],
+    len: u64,
+    slots: @[u32],
+    key: ContentDigestKey,
+    slot_idx: u64,
+    steps_left: u64
+) -> SearchResult
+    requires len <= rows.length
+    requires slots.length > 0u64
+    requires slot_idx < slots.length
+    terminates by steps_left
+{
+    match steps_left == 0u64 {
+        true -> SearchResult { found: false, index: slots.length },
+        false -> {
+            let slot: u32 = slots[slot_idx];
+            match slot == EMPTY_SLOT {
+                true -> SearchResult { found: false, index: slot_idx },
+                false -> {
+                    let r_idx: u64 = slot as u64;
+                    match r_idx < len && r_idx < rows.length {
+                        true -> {
+                            let cur: ContentDigestKey = rows[r_idx];
+                            match cur.prefix_lo == key.prefix_lo && cur.prefix_hi == key.prefix_hi && cur.length == key.length {
+                                true -> SearchResult { found: true, index: r_idx },
+                                false -> {
+                                    let next_slot: u64 = match slot_idx + 1u64 < slots.length {
+                                        true -> slot_idx + 1u64,
+                                        false -> 0u64
+                                    };
+                                    probe_digest_slot(rows, len, slots, key, next_slot, steps_left - 1u64)
+                                }
+                            }
+                        },
+                        false -> SearchResult { found: false, index: slots.length }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine insert_distinct_content(
+    rows: @mutable [ContentDigestKey],
+    len: u64,
+    slots: @mutable [u32],
+    key: ContentDigestKey
+) -> DigestInsertResult
+    requires len <= rows.length
+    requires slots.length > 0u64
+{
+    let slots_len: u64 = slots.length;
+    let start_slot: u64 = key.prefix_lo % slots_len;
+    let probe: SearchResult = probe_digest_slot(@rows[..], len, @slots[..], key, start_slot, slots_len);
+    match probe.found {
+        true -> DigestInsertResult { status: DIGEST_ALREADY_PRESENT, new_len: len },
+        false ->
+            match len < rows.length && probe.index < slots_len && len < 4294967295u64 {
+                true -> {
+                    rows[len] = key;
+                    slots[probe.index] = len as u32;
+                    DigestInsertResult { status: DIGEST_INSERTED_NEW, new_len: len + 1u64 }
+                },
+                false -> DigestInsertResult { status: DIGEST_ERR_CAPACITY, new_len: len }
+            }
+    }
+}
+
+// Sorted flat `MemoryFilesystemTree` operations mirroring `filesystem_scope/delegated.rs`.
+machine search_dirs(
+    pool: @[u8],
+    dirs: @[PathSpan],
+    target: PathSpan,
+    lo: u64,
+    len: u64
+) -> SearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires lo <= dirs.length
+    requires len <= dirs.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= dirs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: PathSpan = dirs[mid];
+                    match entry.start <= pool.length && entry.len <= pool.length - entry.start {
+                        true -> {
+                            let ord: i8 = compare_spans_at(pool, entry, target, 0u64);
+                            match ord == 0i8 {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> search_dirs(pool, dirs, target, mid + 1u64, rem - 1u64),
+                                                false -> SearchResult { found: false, index: mid + 1u64 }
+                                            }
+                                        },
+                                        false -> search_dirs(pool, dirs, target, lo, half)
+                                    }
+                            }
+                        },
+                        false -> SearchResult { found: false, index: lo }
+                    }
+                },
+                false -> SearchResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine search_files(
+    pool: @[u8],
+    files: @[MemFileEntry],
+    target: PathSpan,
+    lo: u64,
+    len: u64
+) -> SearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires lo <= files.length
+    requires len <= files.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= files.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: PathSpan = files[mid].path;
+                    match entry.start <= pool.length && entry.len <= pool.length - entry.start {
+                        true -> {
+                            let ord: i8 = compare_spans_at(pool, entry, target, 0u64);
+                            match ord == 0i8 {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> search_files(pool, files, target, mid + 1u64, rem - 1u64),
+                                                false -> SearchResult { found: false, index: mid + 1u64 }
+                                            }
+                                        },
+                                        false -> search_files(pool, files, target, lo, half)
+                                    }
+                            }
+                        },
+                        false -> SearchResult { found: false, index: lo }
+                    }
+                },
+                false -> SearchResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine has_file_ancestor(
+    pool: @[u8],
+    files: @[MemFileEntry],
+    path: PathSpan,
+    offset: u64
+) -> bool
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+    requires offset <= path.len
+    terminates by path.len - offset
+{
+    match offset < path.len {
+        true ->
+            match pool[path.start + offset] == 47u8 {
+                true -> {
+                    let prefix: PathSpan = PathSpan { start: path.start, len: offset };
+                    match prefix.start <= pool.length && prefix.len <= pool.length - prefix.start {
+                        true -> {
+                            let found: SearchResult = search_files(pool, files, prefix, 0u64, files.length);
+                            match found.found {
+                                true -> true,
+                                false -> has_file_ancestor(pool, files, path, offset + 1u64)
+                            }
+                        },
+                        false -> false
+                    }
+                },
+                false -> has_file_ancestor(pool, files, path, offset + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine shift_dirs_right(
+    dirs: @mutable [PathSpan],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < dirs.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            dirs[cursor] = dirs[prev];
+            shift_dirs_right(dirs, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+machine shift_files_right(
+    files: @mutable [MemFileEntry],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < files.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            files[cursor] = files[prev];
+            shift_files_right(files, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+machine insert_parent_dirs(
+    pool: @[u8],
+    dirs: @mutable [PathSpan],
+    dirs_len: u64,
+    path: PathSpan,
+    offset: u64
+) -> u64
+    requires dirs_len <= dirs.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+    requires offset <= path.len
+    terminates by path.len - offset
+{
+    match offset < path.len {
+        true ->
+            match pool[path.start + offset] == 47u8 {
+                true -> {
+                    let prefix: PathSpan = PathSpan { start: path.start, len: offset };
+                    match prefix.start <= pool.length && prefix.len <= pool.length - prefix.start {
+                        true -> {
+                            let found: SearchResult = search_dirs(pool, @dirs[0u64..dirs_len], prefix, 0u64, dirs_len);
+                            match !found.found && dirs_len < dirs.length && found.index <= dirs_len {
+                                true -> {
+                                    shift_dirs_right(dirs, found.index, dirs_len);
+                                    dirs[found.index] = prefix;
+                                    insert_parent_dirs(pool, dirs, dirs_len + 1u64, path, offset + 1u64)
+                                },
+                                false -> insert_parent_dirs(pool, dirs, dirs_len, path, offset + 1u64)
+                            }
+                        },
+                        false -> dirs_len
+                    }
+                },
+                false -> insert_parent_dirs(pool, dirs, dirs_len, path, offset + 1u64)
+            },
+        false -> dirs_len
+    }
+}
+
+public machine memfs_write_file(
+    pool: @[u8],
+    files: @mutable [MemFileEntry],
+    files_len: u64,
+    dirs: @mutable [PathSpan],
+    dirs_len: u64,
+    path: PathSpan,
+    content_id: u32
+) -> MemFsResult
+    requires files_len <= files.length
+    requires dirs_len <= dirs.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+{
+    let is_dir: SearchResult = search_dirs(pool, @dirs[0u64..dirs_len], path, 0u64, dirs_len);
+    match is_dir.found {
+        true -> MemFsResult {
+                status: MEMFS_ERR_IS_A_DIR,
+                new_files: files_len,
+                new_dirs: dirs_len,
+                content_id: 0u32
+            },
+        false ->
+            match has_file_ancestor(pool, @files[0u64..files_len], path, 0u64) {
+                true -> MemFsResult {
+                        status: MEMFS_ERR_FILE_ANCESTOR,
+                        new_files: files_len,
+                        new_dirs: dirs_len,
+                        content_id: 0u32
+                    },
+                false -> {
+                    let next_dirs: u64 = insert_parent_dirs(pool, dirs, dirs_len, path, 0u64);
+                    let found: SearchResult = search_files(pool, @files[0u64..files_len], path, 0u64, files_len);
+                    match found.found && found.index < files_len {
+                        true -> {
+                            files[found.index] = MemFileEntry { path: path, content_id: content_id };
+                            MemFsResult {
+                                status: MEMFS_OK,
+                                new_files: files_len,
+                                new_dirs: next_dirs,
+                                content_id: content_id
+                            }
+                        },
+                        false ->
+                            match files_len < files.length && found.index <= files_len {
+                                true -> {
+                                    shift_files_right(files, found.index, files_len);
+                                    files[found.index] = MemFileEntry { path: path, content_id: content_id };
+                                    MemFsResult {
+                                        status: MEMFS_OK,
+                                        new_files: files_len + 1u64,
+                                        new_dirs: next_dirs,
+                                        content_id: content_id
+                                    }
+                                },
+                                false -> MemFsResult {
+                                        status: MEMFS_ERR_CAPACITY,
+                                        new_files: files_len,
+                                        new_dirs: next_dirs,
+                                        content_id: 0u32
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine memfs_read_file(
+    pool: @[u8],
+    files: @[MemFileEntry],
+    files_len: u64,
+    dirs: @[PathSpan],
+    dirs_len: u64,
+    path: PathSpan
+) -> MemFsResult
+    requires files_len <= files.length
+    requires dirs_len <= dirs.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+{
+    let is_dir: SearchResult = search_dirs(pool, @dirs[0u64..dirs_len], path, 0u64, dirs_len);
+    match is_dir.found {
+        true -> MemFsResult {
+                status: MEMFS_ERR_IS_A_DIR,
+                new_files: files_len,
+                new_dirs: dirs_len,
+                content_id: 0u32
+            },
+        false -> {
+            let found: SearchResult = search_files(pool, @files[0u64..files_len], path, 0u64, files_len);
+            match found.found && found.index < files_len {
+                true -> MemFsResult {
+                        status: MEMFS_OK,
+                        new_files: files_len,
+                        new_dirs: dirs_len,
+                        content_id: files[found.index].content_id
+                    },
+                false -> MemFsResult {
+                        status: MEMFS_ERR_NOT_FOUND,
+                        new_files: files_len,
+                        new_dirs: dirs_len,
+                        content_id: 0u32
+                    }
+            }
+        }
+    }
+}
