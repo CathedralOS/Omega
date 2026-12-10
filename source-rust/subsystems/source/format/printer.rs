@@ -100,83 +100,89 @@ impl<'a> Printer<'a> {
 
     fn emit_leading_comments_and_blank(
         &mut self,
-        idx: usize,
+        token_index: usize,
         indent: usize,
         allow_leading_blank: bool,
     ) {
-        let tok = &self.tokens[idx];
-        let leading = self.model.leading_comments(idx);
-        if !leading.is_empty() {
-            for (ci, c) in leading.iter().enumerate() {
-                if (ci > 0 || allow_leading_blank) && c.blank_line_before {
+        let token = &self.tokens[token_index];
+        let leading_comments = self.model.leading_comments(token_index);
+        if !leading_comments.is_empty() {
+            for (comment_index, comment) in leading_comments.iter().enumerate() {
+                if (comment_index > 0 || allow_leading_blank) && comment.blank_line_before {
                     self.ensure_blank_line();
                 }
                 self.start_line(indent);
-                self.out.push_str(c.text);
+                self.out.push_str(comment.text);
                 self.push_newline();
             }
-            if tok.blank_line_before() {
+            if token.blank_line_before() {
                 self.ensure_blank_line();
             }
-        } else if allow_leading_blank && tok.blank_line_before() {
+        } else if allow_leading_blank && token.blank_line_before() {
             self.ensure_blank_line();
         }
     }
 
-    fn emit_inline_comments_before(&mut self, idx: usize) {
-        let comments = self.model.inline_comments_before(idx);
-        for c in comments {
+    fn emit_inline_comments_before(&mut self, token_index: usize) {
+        let comments = self.model.inline_comments_before(token_index);
+        for comment in comments {
             if !self.out.is_empty() && !self.out.ends_with([' ', '\n', '(', '[']) {
                 self.out.push(' ');
             }
-            self.out.push_str(c.text);
+            self.out.push_str(comment.text);
             self.out.push(' ');
         }
     }
 
-    fn emit_trailing_comment(&mut self, idx: usize) {
-        if let Some(c) = self.model.trailing_comment(idx) {
+    fn emit_trailing_comment(&mut self, token_index: usize) {
+        if let Some(comment) = self.model.trailing_comment(token_index) {
             self.out.push(' ');
-            self.out.push_str(c.text);
+            self.out.push_str(comment.text);
         }
     }
 
     fn emit_eof_comments(&mut self, comments: &[Comment<'a>]) {
-        for c in comments {
-            if c.blank_line_before {
+        for comment in comments {
+            if comment.blank_line_before {
                 self.ensure_blank_line();
             } else if !self.out.is_empty() && !self.out.ends_with('\n') {
                 self.push_newline();
             }
-            self.out.push_str(c.text);
+            self.out.push_str(comment.text);
             self.push_newline();
         }
     }
 
     /// Emit a single code token's raw text plus any inline comments before it.
-    fn emit_token_text(&mut self, idx: usize) {
-        self.emit_inline_comments_before(idx);
-        self.out.push_str(self.tokens[idx].text);
+    fn emit_token_text(&mut self, token_index: usize) {
+        self.emit_inline_comments_before(token_index);
+        self.out.push_str(self.tokens[token_index].text);
     }
 
-    /// Emit any trailing comment on `prev_idx`, any leading comments on `cur_idx`,
+    /// Emit any trailing comment on `previous_token_index`, any leading comments on `token_index`,
     /// or the appropriate inline spacing between them. Never drops a comment.
-    fn emit_gap(&mut self, prev_idx: Option<usize>, cur_idx: usize, indent: usize, is_first: bool) {
-        let mut broke = false;
-        if let Some(prev) = prev_idx
-            && self.tokens[prev].has_trailing_comment()
+    fn emit_gap(
+        &mut self,
+        previous_token_index: Option<usize>,
+        token_index: usize,
+        indent: usize,
+        is_first: bool,
+    ) {
+        let mut needs_line_break = false;
+        if let Some(previous_index) = previous_token_index
+            && self.tokens[previous_index].has_trailing_comment()
         {
-            self.emit_trailing_comment(prev);
-            broke = true;
+            self.emit_trailing_comment(previous_index);
+            needs_line_break = true;
         }
-        if !is_first && self.tokens[cur_idx].has_leading_comments() {
-            self.emit_leading_comments_and_blank(cur_idx, indent, false);
-            broke = true;
+        if !is_first && self.tokens[token_index].has_leading_comments() {
+            self.emit_leading_comments_and_blank(token_index, indent, false);
+            needs_line_break = true;
         }
-        if broke {
+        if needs_line_break {
             self.start_line(indent);
-        } else if let Some(prev) = prev_idx
-            && self.needs_space(prev, cur_idx)
+        } else if let Some(previous_index) = previous_token_index
+            && self.needs_space(previous_index, token_index)
         {
             self.out.push(' ');
         }
@@ -186,13 +192,13 @@ impl<'a> Printer<'a> {
     /// comments safely onto their own line so no comment is ever lost.
     fn emit_token_in_expr(
         &mut self,
-        idx: usize,
-        prev_idx: Option<usize>,
+        token_index: usize,
+        previous_token_index: Option<usize>,
         indent: usize,
         is_first: bool,
     ) {
-        self.emit_gap(prev_idx, idx, indent, is_first);
-        self.emit_token_text(idx);
+        self.emit_gap(previous_token_index, token_index, indent, is_first);
+        self.emit_token_text(token_index);
     }
 
     // --- Block formatting ---------------------------------------------------
