@@ -88,6 +88,8 @@ fn validate_function(
     architecture: Architecture,
     controls: &EncodedControlIndex,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let source = crate::post_alloc_opt::replay_optimized_source(source, architecture)?;
+    let source = &source;
     validate_widths(source, candidate, prologue.len(), epilogue.len(), controls)?;
     if prologue.is_empty() != epilogue.is_empty()
         || source.machine != candidate.machine
