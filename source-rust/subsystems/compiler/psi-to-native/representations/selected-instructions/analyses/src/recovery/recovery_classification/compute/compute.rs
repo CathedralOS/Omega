@@ -54,18 +54,23 @@ fn validate_roots(
     legality: &ValidatedAllocationLegality,
     spill_choices: &ValidatedSpillChoices,
 ) -> Result<(), RecoveryClassificationError> {
-    if *ranges.plan().selected != *selected.selected_plan()
-        || ranges.receipt().optimization_unit() != selected.optimization_unit_identity()
+    let selected_shared = selected.shared_selected_plan();
+    let fn_len = selected.selected_plan().functions.len();
+    if ranges.receipt().optimization_unit() != selected.optimization_unit_identity()
         || ranges.receipt().work_schedule() != selected.work_schedule_identity()
-        || legality.plan().selected != ranges.plan().selected
-        || spill_choices.plan().selected != ranges.plan().selected
         || spill_choices.receipt().allocator_availability()
             != legality.receipt().allocator_availability()
         || spill_choices.receipt().register_environment()
             != legality.receipt().register_environment()
-        || selected.selected_plan().functions.len() != ranges.plan().functions.len()
-        || selected.selected_plan().functions.len() != legality.plan().functions.len()
-        || selected.selected_plan().functions.len() != spill_choices.plan().functions.len()
+        || fn_len != ranges.plan().functions.len()
+        || fn_len != legality.plan().functions.len()
+        || fn_len != spill_choices.plan().functions.len()
+        || (!std::sync::Arc::ptr_eq(&ranges.plan().selected, &selected_shared)
+            && *ranges.plan().selected != *selected.selected_plan())
+        || (!std::sync::Arc::ptr_eq(&legality.plan().selected, &ranges.plan().selected)
+            && legality.plan().selected != ranges.plan().selected)
+        || (!std::sync::Arc::ptr_eq(&spill_choices.plan().selected, &ranges.plan().selected)
+            && spill_choices.plan().selected != ranges.plan().selected)
     {
         return Err(RecoveryClassificationError::RootMismatch);
     }

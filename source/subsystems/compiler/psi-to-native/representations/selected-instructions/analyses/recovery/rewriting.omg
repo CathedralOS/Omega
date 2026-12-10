@@ -1,0 +1,189 @@
+// Shared rewriting primitives: PreAllocationPolicy bitset, operand probes, occurrence checks, and settlement shifting.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/recovery/rewriting/` 1:1.
+
+public const POLICY_SAME_BLOCK_COPY_I64: u32 = 1u32;
+public const POLICY_REDUNDANT_EXTENSION: u32 = 2u32;
+public const POLICY_ADDRESS_FOLD: u32 = 4u32;
+public const POLICY_CONSTANT_BOOLEAN: u32 = 8u32;
+public const POLICY_CONSTANT_BRANCH: u32 = 16u32;
+public const POLICY_DEAD_COMPARE: u32 = 32u32;
+public const POLICY_REDUNDANT_COMPARE: u32 = 64u32;
+public const POLICY_EQUIVALENT_COMPARE: u32 = 128u32;
+public const POLICY_COPIED_CALL_OPERAND: u32 = 256u32;
+public const POLICY_STORED_LOAD_FORWARDING: u32 = 512u32;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const SHIFT_OK: u8 = 0u8;
+public const SHIFT_ERR_SOURCE_MISMATCH: u8 = 1u8;
+
+public data PreAllocationPolicy [copy] {
+    enabled: u32;
+}
+
+public data OperandEntry [copy] {
+    instruction_index: u64;
+    virtual_register: u32;
+    access: u8;
+}
+
+public data BoundarySettlementRow [copy] {
+    block: u32;
+    instruction_index: u32;
+}
+
+public data EffectDeclFlags [copy] {
+    memory_none: bool;
+    trap_never: bool;
+    barrier_none: bool;
+    call_none: bool;
+    cleanup_none: bool;
+}
+
+public data LastDefResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+public machine policy_empty(
+) -> PreAllocationPolicy {
+    PreAllocationPolicy { enabled: 0u32 }
+}
+
+public machine policy_union(
+    a: PreAllocationPolicy,
+    b: PreAllocationPolicy
+) -> PreAllocationPolicy {
+    PreAllocationPolicy { enabled: a.enabled | b.enabled }
+}
+
+public machine policy_contains(
+    a: PreAllocationPolicy,
+    other: PreAllocationPolicy
+) -> bool {
+    (a.enabled & other.enabled) == other.enabled
+}
+
+public machine isolated_declaration(
+    flags: EffectDeclFlags
+) -> bool {
+    flags.memory_none && flags.trap_never && flags.barrier_none && flags.call_none && flags.cleanup_none
+}
+
+machine last_def_scan_loop(
+    operands: @[OperandEntry],
+    op_len: u64,
+    idx: u64,
+    position: u64,
+    register: u32,
+    found: bool,
+    best_pos: u64
+) -> LastDefResult
+    terminates?
+{
+    transition (idx >= op_len || idx >= operands.length) {
+        true -> LastDefResult { found: found, position: best_pos },
+        false -> {
+            let op: OperandEntry = operands[idx];
+            let is_def_before: bool = op.instruction_index < position && op.access != ACCESS_USE && op.virtual_register == register;
+            transition (is_def_before && (!found || op.instruction_index >= best_pos)) {
+                true -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, true, op.instruction_index),
+                false -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, found, best_pos)
+            }
+        }
+    }
+}
+
+public machine last_definition_before(
+    operands: @[OperandEntry],
+    op_len: u64,
+    position: u64,
+    register: u32
+) -> LastDefResult
+    terminates?
+{
+    last_def_scan_loop(operands, op_len, 0u64, position, register, false, 0u64)
+}
+
+machine count_register_occurrences_capped(
+    operands: @[OperandEntry],
+    op_len: u64,
+    idx: u64,
+    register: u32,
+    count: u64
+) -> u64
+    requires count <= 2u64
+    terminates?
+{
+    transition (count > 1u64 || idx >= op_len || idx >= operands.length) {
+        true -> count,
+        false -> {
+            transition (operands[idx].virtual_register == register) {
+                true -> count_register_occurrences_capped(operands, op_len, idx + 1u64, register, count + 1u64),
+                false -> count_register_occurrences_capped(operands, op_len, idx + 1u64, register, count)
+            }
+        }
+    }
+}
+
+public machine register_occurs_once(
+    operands: @[OperandEntry],
+    op_len: u64,
+    register: u32
+) -> bool
+    terminates?
+{
+    count_register_occurrences_capped(operands, op_len, 0u64, register, 0u64) == 1u64
+}
+
+machine shift_settlements_loop(
+    rows: @mutable [BoundarySettlementRow],
+    len: u64,
+    idx: u64,
+    block: u32,
+    body_len: u32,
+    removed: u32
+) -> u8
+    terminates?
+{
+    transition (idx >= len || idx >= rows.length) {
+        true -> SHIFT_OK,
+        false -> {
+            let s: BoundarySettlementRow = rows[idx];
+            transition (s.block != block) {
+                true -> shift_settlements_loop(rows, len, idx + 1u64, block, body_len, removed),
+                false -> {
+                    transition (s.instruction_index > body_len) {
+                        true -> SHIFT_ERR_SOURCE_MISMATCH,
+                        false -> {
+                            transition (s.instruction_index > removed) {
+                                true -> {
+                                    rows[idx] = BoundarySettlementRow {
+                                        block: s.block,
+                                        instruction_index: s.instruction_index - 1u32
+                                    };
+                                    shift_settlements_loop(rows, len, idx + 1u64, block, body_len, removed)
+                                },
+                                false -> shift_settlements_loop(rows, len, idx + 1u64, block, body_len, removed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine shift_boundary_settlements(
+    rows: @mutable [BoundarySettlementRow],
+    len: u64,
+    block: u32,
+    body_len: u32,
+    removed: u32
+) -> u8
+    terminates?
+{
+    shift_settlements_loop(rows, len, 0u64, block, body_len, removed)
+}

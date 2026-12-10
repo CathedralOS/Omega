@@ -1,0 +1,609 @@
+// Single-block linear-scan spill-choice analysis (farthest-end then highest-vreg victim policy).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/recovery/spill_choice/` 1:1.
+
+public const SPILL_OK_NO_PRESSURE: u8 = 0u8;
+public const SPILL_OK_CHOICE: u8 = 1u8;
+public const SPILL_ERR_UNSUPPORTED_TIED: u8 = 2u8;
+public const SPILL_ERR_NO_COMMON_CANDIDATE: u8 = 3u8;
+public const SPILL_ERR_CAPACITY: u8 = 4u8;
+
+public data VregInterval [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    block: u32;
+    start: u32;
+    end: u32;
+    cands_start: u64;
+    cands_len: u64;
+}
+
+public data ActiveHome [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    start: u32;
+    end: u32;
+    view: u16;
+}
+
+public data ContenderRow [copy] {
+    virtual_register: u32;
+    exclusive_end: u32;
+    has_reclaimed: bool;
+    reclaimed_view: u16;
+}
+
+public data InterferencePair [copy] {
+    lower: u32;
+    higher: u32;
+}
+
+public data FreeViewChoice [copy] {
+    found: bool;
+    view: u16;
+}
+
+public data SpillChoiceResult [copy] {
+    status: u8;
+    block: u32;
+    point: u32;
+    incoming: u32;
+    selected_victim: u32;
+    active_count: u64;
+    contender_count: u64;
+}
+
+machine binary_search_u16_slice_loop(
+    buf: @[u16],
+    start: u64,
+    lo: u64,
+    hi: u64,
+    needle: u16
+) -> bool
+    terminates?
+{
+    transition (lo >= hi || start > buf.length || hi > buf.length - start) {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let val: u16 = buf[start + mid];
+            transition (val == needle) {
+                true -> true,
+                false -> {
+                    transition (val < needle) {
+                        true -> binary_search_u16_slice_loop(buf, start, mid + 1u64, hi, needle),
+                        false -> binary_search_u16_slice_loop(buf, start, lo, mid, needle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine binary_search_u16_slice(
+    buf: @[u16],
+    start: u64,
+    len: u64,
+    needle: u16
+) -> bool
+    terminates?
+{
+    transition (len == 0u64 || start > buf.length || len > buf.length - start) {
+        true -> false,
+        false -> binary_search_u16_slice_loop(buf, start, 0u64, len, needle)
+    }
+}
+
+public machine retain_common_candidates(
+    common: @mutable [u16],
+    common_len: u64,
+    other: @[u16],
+    o_start: u64,
+    o_len: u64
+) -> u64
+    requires common_len <= common.length
+    terminates?
+{
+    retain_common_loop(common, common_len, 0u64, 0u64, other, o_start, o_len)
+}
+
+machine retain_common_loop(
+    common: @mutable [u16],
+    common_len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    other: @[u16],
+    o_start: u64,
+    o_len: u64
+) -> u64
+    requires write_idx <= read_idx && common_len <= common.length
+    terminates?
+{
+    transition (read_idx >= common_len) {
+        true -> write_idx,
+        false -> {
+            let v: u16 = common[read_idx];
+            transition (binary_search_u16_slice(other, o_start, o_len, v)) {
+                true -> {
+                    common[write_idx] = v;
+                    retain_common_loop(common, common_len, read_idx + 1u64, write_idx + 1u64, other, o_start, o_len)
+                },
+                false -> retain_common_loop(common, common_len, read_idx + 1u64, write_idx, other, o_start, o_len)
+            }
+        }
+    }
+}
+
+machine pair_less(
+    a_lo: u32,
+    a_hi: u32,
+    b_lo: u32,
+    b_hi: u32
+) -> bool {
+    transition (a_lo != b_lo) {
+        true -> {
+            a_lo < b_lo
+        },
+        false -> {
+            a_hi < b_hi
+        }
+    }
+}
+
+machine interferes_bs_loop(
+    pairs: @[InterferencePair],
+    lo: u64,
+    hi: u64,
+    target_lo: u32,
+    target_hi: u32
+) -> bool
+    terminates?
+{
+    transition (lo >= hi || hi > pairs.length) {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let p: InterferencePair = pairs[mid];
+            transition (p.lower == target_lo && p.higher == target_hi) {
+                true -> true,
+                false -> {
+                    transition (pair_less(p.lower, p.higher, target_lo, target_hi)) {
+                        true -> interferes_bs_loop(pairs, mid + 1u64, hi, target_lo, target_hi),
+                        false -> interferes_bs_loop(pairs, lo, mid, target_lo, target_hi)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine registers_interfere(
+    left: u32,
+    right: u32,
+    pairs: @[InterferencePair],
+    pair_len: u64
+) -> bool
+    terminates?
+{
+    transition (left == right || pair_len == 0u64 || pair_len > pairs.length) {
+        true -> false,
+        false -> {
+            transition (left < right) {
+                true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right),
+                false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left)
+            }
+        }
+    }
+}
+
+machine footprints_overlap(
+    view_masks: @[u64],
+    a: u16,
+    b: u16
+) -> bool {
+    let ai: u64 = a as u64;
+    let bi: u64 = b as u64;
+    transition (ai < view_masks.length && bi < view_masks.length) {
+        true -> {
+            (view_masks[ai] & view_masks[bi]) != 0u64
+        },
+        false -> {
+            a == b
+        }
+    }
+}
+
+machine view_blocked_by_active(
+    incoming: u32,
+    cand_view: u16,
+    active: @[ActiveHome],
+    active_len: u64,
+    idx: u64,
+    has_omitted: bool,
+    omitted: u32,
+    pairs: @[InterferencePair],
+    pair_len: u64,
+    view_masks: @[u64]
+) -> bool
+    terminates?
+{
+    transition (idx >= active_len || idx >= active.length) {
+        true -> false,
+        false -> {
+            let entry: ActiveHome = active[idx];
+            let skip: bool = has_omitted && entry.virtual_register == omitted;
+            transition (skip) {
+                true -> view_blocked_by_active(incoming, cand_view, active, active_len, idx + 1u64, has_omitted, omitted, pairs, pair_len, view_masks),
+                false -> {
+                    transition (registers_interfere(incoming, entry.virtual_register, pairs, pair_len) && footprints_overlap(view_masks, cand_view, entry.view)) {
+                        true -> true,
+                        false -> view_blocked_by_active(incoming, cand_view, active, active_len, idx + 1u64, has_omitted, omitted, pairs, pair_len, view_masks)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine first_free_view(
+    incoming: u32,
+    cand_pool: @[u16],
+    c_start: u64,
+    c_len: u64,
+    active: @[ActiveHome],
+    active_len: u64,
+    has_omitted: bool,
+    omitted: u32,
+    pairs: @[InterferencePair],
+    pair_len: u64,
+    view_masks: @[u64]
+) -> FreeViewChoice
+    terminates?
+{
+    first_free_view_loop(incoming, cand_pool, c_start, c_len, 0u64, active, active_len, has_omitted, omitted, pairs, pair_len, view_masks)
+}
+
+machine first_free_view_loop(
+    incoming: u32,
+    cand_pool: @[u16],
+    c_start: u64,
+    c_len: u64,
+    offset: u64,
+    active: @[ActiveHome],
+    active_len: u64,
+    has_omitted: bool,
+    omitted: u32,
+    pairs: @[InterferencePair],
+    pair_len: u64,
+    view_masks: @[u64]
+) -> FreeViewChoice
+    terminates?
+{
+    transition (offset >= c_len || c_start > cand_pool.length || offset >= cand_pool.length - c_start) {
+        true -> FreeViewChoice { found: false, view: 0u16 },
+        false -> {
+            let v: u16 = cand_pool[c_start + offset];
+            transition (!view_blocked_by_active(incoming, v, active, active_len, 0u64, has_omitted, omitted, pairs, pair_len, view_masks)) {
+                true -> FreeViewChoice { found: true, view: v },
+                false ->
+                    first_free_view_loop(
+                        incoming,
+                        cand_pool,
+                        c_start,
+                        c_len,
+                        offset + 1u64,
+                        active,
+                        active_len,
+                        has_omitted,
+                        omitted,
+                        pairs,
+                        pair_len,
+                        view_masks
+                    )
+            }
+        }
+    }
+}
+
+machine expire_active_loop(
+    active: @mutable [ActiveHome],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    start: u32
+) -> u64
+    requires write_idx <= read_idx && len <= active.length
+    terminates?
+{
+    transition (read_idx >= len) {
+        true -> write_idx,
+        false -> {
+            let entry: ActiveHome = active[read_idx];
+            transition (entry.end > start) {
+                true -> {
+                    active[write_idx] = entry;
+                    expire_active_loop(active, len, read_idx + 1u64, write_idx + 1u64, start)
+                },
+                false -> expire_active_loop(active, len, read_idx + 1u64, write_idx, start)
+            }
+        }
+    }
+}
+
+machine active_less(
+    a: ActiveHome,
+    b: ActiveHome
+) -> bool {
+    transition (a.end != b.end) {
+        true -> {
+            a.end < b.end
+        },
+        false -> {
+            a.virtual_register < b.virtual_register
+        }
+    }
+}
+
+machine insert_active_sorted(
+    active: @mutable [ActiveHome],
+    pos: u64
+)
+    requires pos < active.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: ActiveHome = active[pos - 1u64];
+            let cur: ActiveHome = active[pos];
+            transition (active_less(cur, prev)) {
+                true -> {
+                    active[pos - 1u64] = cur;
+                    active[pos] = prev;
+                    insert_active_sorted(active, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine collect_contenders_loop(
+    incoming: VregInterval,
+    cand_pool: @[u16],
+    active: @[ActiveHome],
+    active_len: u64,
+    a_idx: u64,
+    pairs: @[InterferencePair],
+    pair_len: u64,
+    view_masks: @[u64],
+    out_contenders: @mutable [ContenderRow],
+    out_len: u64
+) -> u64
+    terminates?
+{
+    transition (a_idx >= active_len || a_idx >= active.length) {
+        true -> out_len,
+        false -> {
+            let res: ActiveHome = active[a_idx];
+            let rec: FreeViewChoice = first_free_view(
+                incoming.virtual_register,
+                cand_pool,
+                incoming.cands_start,
+                incoming.cands_len,
+                active,
+                active_len,
+                true,
+                res.virtual_register,
+                pairs,
+                pair_len,
+                view_masks
+            );
+            transition (rec.found && out_len < out_contenders.length) {
+                true -> {
+                    out_contenders[out_len] = ContenderRow {
+                        virtual_register: res.virtual_register,
+                        exclusive_end: res.end,
+                        has_reclaimed: true,
+                        reclaimed_view: rec.view
+                    };
+                    collect_contenders_loop(incoming, cand_pool, active, active_len, a_idx + 1u64, pairs, pair_len, view_masks, out_contenders, out_len + 1u64)
+                },
+                false -> collect_contenders_loop(incoming, cand_pool, active, active_len, a_idx + 1u64, pairs, pair_len, view_masks, out_contenders, out_len)
+            }
+        }
+    }
+}
+
+machine pick_victim_loop(
+    contenders: @[ContenderRow],
+    len: u64,
+    idx: u64,
+    best_end: u32,
+    best_vreg: u32
+) -> u32
+    terminates?
+{
+    transition (idx >= len || idx >= contenders.length) {
+        true -> best_vreg,
+        false -> {
+            let c: ContenderRow = contenders[idx];
+            let better: bool = c.exclusive_end > best_end || (c.exclusive_end == best_end && c.virtual_register > best_vreg);
+            transition (better) {
+                true -> pick_victim_loop(contenders, len, idx + 1u64, c.exclusive_end, c.virtual_register),
+                false -> pick_victim_loop(contenders, len, idx + 1u64, best_end, best_vreg)
+            }
+        }
+    }
+}
+
+machine scan_intervals_loop(
+    intervals: @[VregInterval],
+    int_len: u64,
+    idx: u64,
+    cand_pool: @[u16],
+    pairs: @[InterferencePair],
+    pair_len: u64,
+    view_masks: @[u64],
+    active: @mutable [ActiveHome],
+    active_len: u64,
+    out_contenders: @mutable [ContenderRow]
+) -> SpillChoiceResult
+    requires active_len <= active.length
+    terminates?
+{
+    transition (idx >= int_len || idx >= intervals.length) {
+        true ->
+            SpillChoiceResult {
+                status: SPILL_OK_NO_PRESSURE,
+                block: 0u32,
+                point: 0u32,
+                incoming: 0u32,
+                selected_victim: 0u32,
+                active_count: active_len,
+                contender_count: 0u64
+            },
+        false -> {
+            let row: VregInterval = intervals[idx];
+            transition (row.cands_len == 0u64) {
+                true ->
+                    SpillChoiceResult {
+                        status: SPILL_ERR_NO_COMMON_CANDIDATE,
+                        block: row.block,
+                        point: row.start,
+                        incoming: row.virtual_register,
+                        selected_victim: 0u32,
+                        active_count: active_len,
+                        contender_count: 0u64
+                    },
+                false -> {
+                    let next_active: u64 = expire_active_loop(active, active_len, 0u64, 0u64, row.start);
+                    let free: FreeViewChoice = first_free_view(
+                        row.virtual_register,
+                        cand_pool,
+                        row.cands_start,
+                        row.cands_len,
+                        active,
+                        next_active,
+                        false,
+                        0u32,
+                        pairs,
+                        pair_len,
+                        view_masks
+                    );
+                    transition (free.found) {
+                        true -> {
+                            transition (next_active >= active.length) {
+                                true ->
+                                    SpillChoiceResult {
+                                        status: SPILL_ERR_CAPACITY,
+                                        block: row.block,
+                                        point: row.start,
+                                        incoming: row.virtual_register,
+                                        selected_victim: 0u32,
+                                        active_count: next_active,
+                                        contender_count: 0u64
+                                    },
+                                false -> {
+                                    active[next_active] = ActiveHome {
+                                        virtual_register: row.virtual_register,
+                                        class_id: row.class_id,
+                                        start: row.start,
+                                        end: row.end,
+                                        view: free.view
+                                    };
+                                    insert_active_sorted(active, next_active);
+                                    scan_intervals_loop(
+                                        intervals,
+                                        int_len,
+                                        idx + 1u64,
+                                        cand_pool,
+                                        pairs,
+                                        pair_len,
+                                        view_masks,
+                                        active,
+                                        next_active + 1u64,
+                                        out_contenders
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (out_contenders.length == 0u64) {
+                                true ->
+                                    SpillChoiceResult {
+                                        status: SPILL_ERR_CAPACITY,
+                                        block: row.block,
+                                        point: row.start,
+                                        incoming: row.virtual_register,
+                                        selected_victim: 0u32,
+                                        active_count: next_active,
+                                        contender_count: 0u64
+                                    },
+                                false -> {
+                                    out_contenders[0u64] = ContenderRow {
+                                        virtual_register: row.virtual_register,
+                                        exclusive_end: row.end,
+                                        has_reclaimed: false,
+                                        reclaimed_view: 0u16
+                                    };
+                                    let c_count: u64 = collect_contenders_loop(
+                                        row,
+                                        cand_pool,
+                                        active,
+                                        next_active,
+                                        0u64,
+                                        pairs,
+                                        pair_len,
+                                        view_masks,
+                                        out_contenders,
+                                        1u64
+                                    );
+                                    let victim: u32 = pick_victim_loop(out_contenders, c_count, 1u64, row.end, row.virtual_register);
+                                    SpillChoiceResult {
+                                        status: SPILL_OK_CHOICE,
+                                        block: row.block,
+                                        point: row.start,
+                                        incoming: row.virtual_register,
+                                        selected_victim: victim,
+                                        active_count: next_active,
+                                        contender_count: c_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_function_spill_choice(
+    has_tied_pairs: bool,
+    sorted_intervals: @[VregInterval],
+    int_len: u64,
+    cand_pool: @[u16],
+    pairs: @[InterferencePair],
+    pair_len: u64,
+    view_masks: @[u64],
+    active_buf: @mutable [ActiveHome],
+    out_contenders: @mutable [ContenderRow]
+) -> SpillChoiceResult
+    terminates?
+{
+    transition (has_tied_pairs) {
+        true ->
+            SpillChoiceResult {
+                status: SPILL_ERR_UNSUPPORTED_TIED,
+                block: 0u32,
+                point: 0u32,
+                incoming: 0u32,
+                selected_victim: 0u32,
+                active_count: 0u64,
+                contender_count: 0u64
+            },
+        false -> scan_intervals_loop(sorted_intervals, int_len, 0u64, cand_pool, pairs, pair_len, view_masks, active_buf, 0u64, out_contenders)
+    }
+}

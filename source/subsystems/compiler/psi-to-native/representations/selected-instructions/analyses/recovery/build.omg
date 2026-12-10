@@ -1,0 +1,8 @@
+use recovery_test.omg as rt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_analyses_recovery" };
+    _ = builder.tests.group::<|rt|::RecoveryTests::run, |rt|::with_recovery_bufs>();
+}

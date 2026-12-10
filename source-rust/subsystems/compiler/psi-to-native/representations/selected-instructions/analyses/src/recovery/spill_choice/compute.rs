@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterView, RegisterViewId,
@@ -103,9 +101,11 @@ fn validate_roots(
     reservations: &ValidatedRegisterReservationProfile,
     selected_keys: &TargetRegisterEnvironmentConstraintKeys,
 ) -> Result<(), SpillChoiceError> {
-    if legality.plan().selected != ranges.plan().selected
-        || legality.receipt().register_environment() != register_environment
+    if legality.receipt().register_environment() != register_environment
         || ranges.plan().target.architecture != physical.model().architecture
+        || legality.plan().functions.len() != ranges.plan().functions.len()
+        || (!std::sync::Arc::ptr_eq(&legality.plan().selected, &ranges.plan().selected)
+            && legality.plan().selected != ranges.plan().selected)
         || !infrastructure_environment_agrees(
             ranges.plan().target,
             physical,
@@ -114,7 +114,6 @@ fn validate_roots(
             selected_keys,
             register_environment,
         )
-        || legality.plan().functions.len() != ranges.plan().functions.len()
     {
         return Err(SpillChoiceError::RootMismatch);
     }
@@ -143,12 +142,14 @@ fn compute_function(
             interval_bounds(function_index, register).map(|(start, end)| (position, start, end))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    order.sort_by_key(|(position, start, _)| {
-        (
-            start.0,
-            legality.virtual_registers[*position].virtual_register,
-        )
-    });
+    if order.len() > 1 {
+        order.sort_by_key(|(position, start, _)| {
+            (
+                start.0,
+                legality.virtual_registers[*position].virtual_register,
+            )
+        });
+    }
     let mut active = Vec::<ActiveHome>::new();
     let mut assigned = Vec::<(VirtualRegisterId, RegisterViewId)>::new();
     for (position, start, end) in order {
@@ -191,7 +192,9 @@ fn compute_function(
                 end,
                 view,
             });
-            active.sort_by_key(|entry| (entry.end, entry.register));
+            if active.len() > 1 {
+                active.sort_by_key(|entry| (entry.end, entry.register));
+            }
             assigned.push((register.virtual_register, view));
             continue;
         }
@@ -282,7 +285,9 @@ fn compute_function(
                 });
             }
         }
-        contenders.sort_by_key(|contender| contender.virtual_register);
+        if contenders.len() > 1 {
+            contenders.sort_by_key(|contender| contender.virtual_register);
+        }
         work.candidates(count(contenders.len())?)?;
         work.commits(1)?;
         let selected_victim = contenders
@@ -297,7 +302,7 @@ fn compute_function(
                 point: start,
                 incoming: register.virtual_register,
                 incoming_class: register.class,
-                incoming_common_candidates: candidates.into_iter().collect(),
+                incoming_common_candidates: candidates,
                 active_residents,
                 contenders,
                 selected_victim,
@@ -352,7 +357,7 @@ fn interval_bounds(
 fn common_candidates(
     function: usize,
     register: &register_homes::VirtualRegisterAllocationLegality,
-) -> Result<BTreeSet<RegisterViewId>, SpillChoiceError> {
+) -> Result<Vec<RegisterViewId>, SpillChoiceError> {
     let first = register
         .spans
         .first()
@@ -360,7 +365,11 @@ fn common_candidates(
             function,
             register: register.virtual_register.0,
         })?;
-    let mut common = first.candidates.iter().copied().collect::<BTreeSet<_>>();
+    let mut common = first.candidates.to_vec();
+    if common.windows(2).any(|pair| pair[0] >= pair[1]) {
+        common.sort_unstable();
+        common.dedup();
+    }
     for point in &register.spans[1..] {
         common.retain(|candidate| point.candidates.binary_search(candidate).is_ok());
     }
@@ -383,6 +392,9 @@ fn early_clobber_conflicts(
     ranges: &selected_instructions::FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,
 ) -> bool {
+    if ranges.early_clobbers.is_empty() {
+        return false;
+    }
     assigned.iter().any(|(seated, seated_view_id)| {
         let seated_view = &physical.model().views[usize::from(seated_view_id.0)];
         ranges.early_clobbers.iter().any(|early| {
@@ -430,7 +442,7 @@ fn checked_view<'a>(
 fn first_free(
     function: usize,
     register: &register_homes::VirtualRegisterAllocationLegality,
-    candidates: &BTreeSet<RegisterViewId>,
+    candidates: &[RegisterViewId],
     active: &[ActiveHome],
     ranges: &selected_instructions::FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,

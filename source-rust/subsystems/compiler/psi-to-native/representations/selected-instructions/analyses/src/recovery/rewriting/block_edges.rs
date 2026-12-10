@@ -53,7 +53,7 @@ pub fn local_slot_mentions(slot: LocalStorageSlotId, register: VirtualRegisterId
 }
 
 pub fn successor_mentions(successor: &SelectedSuccessor, register: VirtualRegisterId) -> bool {
-    let binding_mentions = successor
+    successor
         .bindings
         .iter()
         .any(|binding| match binding.transport {
@@ -62,9 +62,8 @@ pub fn successor_mentions(successor: &SelectedSuccessor, register: VirtualRegist
                 parameter,
             } => argument == register || parameter == register,
             SelectedValueTransport::Unused => false,
-        });
-    let structural_mentions =
-        successor
+        })
+        || successor
             .structural_bindings
             .iter()
             .any(|binding| match binding.transport {
@@ -90,19 +89,20 @@ pub fn successor_mentions(successor: &SelectedSuccessor, register: VirtualRegist
                         }
                 }
                 SelectedStructuralTransport::Unused => false,
-            });
-    let case_mentions = successor.structural_case.as_ref().is_some_and(|case| {
-        case.source
-            .local_slot()
-            .is_some_and(|slot| local_slot_mentions(slot, register))
-            || case.payloads.iter().any(|payload| match payload.transport {
-                SelectedCasePayloadTransport::Unmaterialized { parameter } => parameter == register,
-                SelectedCasePayloadTransport::Registers {
-                    argument,
-                    parameter,
-                } => argument == register || parameter == register,
-                SelectedCasePayloadTransport::Unused => false,
             })
-    });
-    binding_mentions || structural_mentions || case_mentions
+        || successor.structural_case.as_ref().is_some_and(|case| {
+            case.source
+                .local_slot()
+                .is_some_and(|slot| local_slot_mentions(slot, register))
+                || case.payloads.iter().any(|payload| match payload.transport {
+                    SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                        parameter == register
+                    }
+                    SelectedCasePayloadTransport::Registers {
+                        argument,
+                        parameter,
+                    } => argument == register || parameter == register,
+                    SelectedCasePayloadTransport::Unused => false,
+                })
+        })
 }

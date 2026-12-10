@@ -113,7 +113,7 @@ fn unique_definition(
     victim: VirtualRegisterId,
     expected: selected_instructions::SelectedInstructionId,
 ) -> Result<&SelectedInstruction, RecoveryClassificationError> {
-    let mut definitions = Vec::new();
+    let mut found = None;
     for block in &selected.blocks {
         for instruction in block_instructions(block) {
             if instruction.operands.iter().any(|operand| {
@@ -123,17 +123,23 @@ fn unique_definition(
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     )
             }) {
-                definitions.push(instruction);
+                if found.is_some() {
+                    return Err(RecoveryClassificationError::VictimMismatch {
+                        function,
+                        register: victim.0,
+                    });
+                }
+                found = Some(instruction);
             }
         }
     }
-    if definitions.len() != 1 || definitions[0].id != expected {
-        return Err(RecoveryClassificationError::VictimMismatch {
+    match found {
+        Some(instruction) if instruction.id == expected => Ok(instruction),
+        _ => Err(RecoveryClassificationError::VictimMismatch {
             function,
             register: victim.0,
-        });
+        }),
     }
-    Ok(definitions[0])
 }
 
 fn future_uses(
@@ -144,6 +150,10 @@ fn future_uses(
     victim: VirtualRegisterId,
     range: &selected_instructions::VirtualLiveRange,
 ) -> Result<Vec<RecoveryFutureUse>, RecoveryClassificationError> {
+    let choice_block = selected
+        .blocks
+        .iter()
+        .find(|candidate| candidate.id == choice.block);
     let mut uses = Vec::new();
     for occurrence in &range.occurrences {
         if occurrence.point < choice.point || occurrence.access != RegisterOperandAccess::Use {
@@ -157,22 +167,21 @@ fn future_uses(
                 function,
                 register: victim.0,
             })?;
-        if block.block != choice.block
-            || !selected.blocks.iter().any(|candidate| {
-                candidate.id == block.block
-                    && block_instructions(candidate)
-                        .into_iter()
-                        .any(|instruction| {
-                            instruction.id == occurrence.instruction
-                                && instruction.operands.iter().any(|operand| {
-                                    operand.operand == occurrence.operand
-                                        && operand.virtual_register == victim
-                                        && operand.access == RegisterOperandAccess::Use
-                                        && operand.fixed_view.is_none()
-                                })
-                        })
-            })
-        {
+        let Some(candidate) = choice_block.filter(|_| block.block == choice.block) else {
+            return Err(RecoveryClassificationError::VictimMismatch {
+                function,
+                register: victim.0,
+            });
+        };
+        if !block_instructions(candidate).any(|instruction| {
+            instruction.id == occurrence.instruction
+                && instruction.operands.iter().any(|operand| {
+                    operand.operand == occurrence.operand
+                        && operand.virtual_register == victim
+                        && operand.access == RegisterOperandAccess::Use
+                        && operand.fixed_view.is_none()
+                })
+        }) {
             return Err(RecoveryClassificationError::VictimMismatch {
                 function,
                 register: victim.0,
@@ -185,18 +194,18 @@ fn future_uses(
             operand: occurrence.operand,
         });
     }
-    uses.sort_unstable();
-    uses.dedup();
+    if uses.len() > 1 {
+        uses.sort_unstable();
+        uses.dedup();
+    }
     Ok(uses)
 }
 
-fn block_instructions(block: &selected_instructions::SelectedBlock) -> Vec<&SelectedInstruction> {
+fn block_instructions(
+    block: &selected_instructions::SelectedBlock,
+) -> impl Iterator<Item = &SelectedInstruction> {
     let terminator = selected_instructions::terminator_instruction(&block.terminator);
-    block
-        .instructions
-        .iter()
-        .chain(std::iter::once(terminator))
-        .collect()
+    block.instructions.iter().chain(std::iter::once(terminator))
 }
 
 fn is_fixed_unsigned_u64(scalar: ScalarType) -> bool {
