@@ -203,41 +203,57 @@ impl<'a> Printer<'a> {
 
     // --- Block formatting ---------------------------------------------------
 
-    fn format_block_items(&mut self, start: usize, end: usize, indent: usize, kind: BlockKind) {
-        match kind {
+    fn format_block_items(
+        &mut self,
+        first_token_index: usize,
+        end_token_index: usize,
+        indent: usize,
+        block_kind: BlockKind,
+    ) {
+        match block_kind {
             BlockKind::AsmBody => {
-                self.format_asm_body(start, end, indent);
+                self.format_asm_body(first_token_index, end_token_index, indent);
                 return;
             }
             BlockKind::File | BlockKind::MachineBody | BlockKind::DeclBody => {}
         }
 
-        let mut pos = start;
-        let mut first_item = true;
-        while pos < end {
-            self.emit_leading_comments_and_blank(pos, indent, !first_item);
-            first_item = false;
+        let mut item_start_index = first_token_index;
+        let mut is_first_item = true;
+        while item_start_index < end_token_index {
+            self.emit_leading_comments_and_blank(item_start_index, indent, !is_first_item);
+            is_first_item = false;
 
-            if self.is_use_item(pos, end) {
-                pos = self.format_use_item(pos, end, indent);
-            } else if let Some(machine_kw) = self.detect_machine_decl(pos, end) {
-                pos = self.format_machine_decl(pos, machine_kw, end, indent);
-            } else if self.is_transition_or_match(pos, end) {
-                pos = self.format_transition_stmt(pos, end, indent);
-            } else if self.is_asm_stmt(pos, end) {
-                pos = self.format_asm_stmt(pos, end, indent);
-            } else if self.is_decl_with_block(pos, end) {
-                pos = self.format_decl_block_item(pos, end, indent);
+            if self.is_use_item(item_start_index, end_token_index) {
+                item_start_index = self.format_use_item(item_start_index, end_token_index, indent);
+            } else if let Some(machine_keyword_index) =
+                self.detect_machine_decl(item_start_index, end_token_index)
+            {
+                item_start_index = self.format_machine_decl(
+                    item_start_index,
+                    machine_keyword_index,
+                    end_token_index,
+                    indent,
+                );
+            } else if self.is_transition_or_match(item_start_index, end_token_index) {
+                item_start_index =
+                    self.format_transition_stmt(item_start_index, end_token_index, indent);
+            } else if self.is_asm_stmt(item_start_index, end_token_index) {
+                item_start_index = self.format_asm_stmt(item_start_index, end_token_index, indent);
+            } else if self.is_decl_with_block(item_start_index, end_token_index) {
+                item_start_index =
+                    self.format_decl_block_item(item_start_index, end_token_index, indent);
             } else {
-                pos = self.format_statement(pos, end, indent);
+                item_start_index = self.format_statement(item_start_index, end_token_index, indent);
             }
         }
     }
 
     // --- `use ...;` ---------------------------------------------------------
 
-    fn is_use_item(&self, pos: usize, end: usize) -> bool {
-        pos < end && self.tokens[pos].kind == TokenKind::Keyword(KeywordKind::Use)
+    fn is_use_item(&self, item_start_index: usize, end_token_index: usize) -> bool {
+        item_start_index < end_token_index
+            && self.tokens[item_start_index].kind == TokenKind::Keyword(KeywordKind::Use)
     }
 
     fn redundant_import_alias_start(&self, start: usize, item_end: usize) -> Option<usize> {
