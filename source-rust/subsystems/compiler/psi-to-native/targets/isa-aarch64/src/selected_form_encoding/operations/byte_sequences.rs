@@ -46,11 +46,17 @@ fn scan_layout(
             (None, Step::BCond(cond, target)),
         ]
     };
-    let mut out = vec![
+    let capacity = match predicate {
+        ByteSequencePredicate::NonEmpty => 6,
+        ByteSequencePredicate::NoNul | ByteSequencePredicate::AsciiOnly => 13,
+        ByteSequencePredicate::ValidUtf8 => 164,
+    };
+    let mut out = Vec::with_capacity(capacity);
+    out.extend([
         (None, Step::Zero(cursor)),
         (None, Step::Zero(byte)),
         (None, Step::Zero(result)),
-    ];
+    ]);
     if predicate == ByteSequencePredicate::NonEmpty {
         out.extend([
             (None, Step::Cbz(count, L::Done)),
@@ -358,36 +364,34 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 Ok(r) => r,
                 Err(e) => return Some(Err(e)),
             };
-            let mut words = Vec::with_capacity(32);
+            let mut words = enc::WordBuf::<48>::new();
             if load {
                 let [address, codec, _cursor, count, _byte, result] = regs;
                 let slow_steps = codec_plan(true, regs, CodecStep::Compare(regs[2], regs[3]));
                 let slow_len = slow_steps.len() as i32;
                 // Fast paths for canonical LE 8-byte (signed or unsigned) and unsigned 4/2/1-byte loads.
-                words.push(enc::ubfm(true, count, codec, 0, 7)); // 0: count = codec & 0xff
-                words.push(enc::cmp_imm(true, count, 8)); // 1: count == 8?
-                words.push(enc::b_cond(enc::NE, 3)); // 2: if != 8 -> check 4 (5)
-                words.push(enc::ldst_imm(0xf940_0000, result, address, 0)); // 3: ldr result, [address]
-                words.push(enc::b(10 + slow_len)); // 4: -> done
-                // check_u4 (5):
-                words.push(enc::cmp_imm(true, codec, 4)); // 5: codec == 4 (u32 LE)?
-                words.push(enc::b_cond(enc::NE, 3)); // 6: -> check u2 (9)
-                words.push(enc::ldst_imm(0xb940_0000, result, address, 0)); // 7: ldr w(result), [address]
-                words.push(enc::b(6 + slow_len)); // 8: -> done
-                // check_u2 (9):
-                words.push(enc::cmp_imm(true, codec, 2)); // 9: codec == 2 (u16 LE)?
-                words.push(enc::b_cond(enc::NE, 3)); // 10: -> check u1 (13)
-                words.push(enc::ldst_imm(0x7940_0000, result, address, 0)); // 11: ldrh w(result), [address]
-                words.push(enc::b(2 + slow_len)); // 12: -> done
-                // check_u1 (13):
-                words.push(enc::cmp_imm(true, codec, 1)); // 13: codec == 1 (u8)?
-                words.push(enc::b_cond(enc::NE, 3)); // 14: -> slow (17) -> wait: 14+3=17
-                words.push(enc::ldst_imm(0x3940_0000, result, address, 0)); // 15: ldrb w(result), [address]
-                words.push(enc::b(1 + slow_len)); // 16: -> done (17 + slow_len)
-                // Fix earlier branch offsets to land at 17 + slow_len:
-                words[4] = enc::b(13 + slow_len);
-                words[8] = enc::b(9 + slow_len);
-                words[12] = enc::b(5 + slow_len);
+                words.extend_slice(&[
+                    enc::ubfm(true, count, codec, 0, 7), // 0: count = codec & 0xff
+                    enc::cmp_imm(true, count, 8),        // 1: count == 8?
+                    enc::b_cond(enc::NE, 3),             // 2: if != 8 -> check 4 (5)
+                    enc::ldst_imm(0xf940_0000, result, address, 0), // 3: ldr result, [address]
+                    enc::b(13 + slow_len),               // 4: -> done (17 + slow_len)
+                    // check_u4 (5):
+                    enc::cmp_imm(true, codec, 4), // 5: codec == 4 (u32 LE)?
+                    enc::b_cond(enc::NE, 3),      // 6: -> check u2 (9)
+                    enc::ldst_imm(0xb940_0000, result, address, 0), // 7: ldr w(result), [address]
+                    enc::b(9 + slow_len),         // 8: -> done
+                    // check_u2 (9):
+                    enc::cmp_imm(true, codec, 2), // 9: codec == 2 (u16 LE)?
+                    enc::b_cond(enc::NE, 3),      // 10: -> check u1 (13)
+                    enc::ldst_imm(0x7940_0000, result, address, 0), // 11: ldrh w(result), [address]
+                    enc::b(5 + slow_len),         // 12: -> done
+                    // check_u1 (13):
+                    enc::cmp_imm(true, codec, 1), // 13: codec == 1 (u8)?
+                    enc::b_cond(enc::NE, 3),      // 14: -> slow (17)
+                    enc::ldst_imm(0x3940_0000, result, address, 0), // 15: ldrb w(result), [address]
+                    enc::b(1 + slow_len),         // 16: -> done (17 + slow_len)
+                ]);
                 for (pos, step) in slow_steps.into_iter().enumerate() {
                     match encode_codec_word(step, pos) {
                         Ok(w) => words.push(w),
@@ -399,26 +403,28 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 let slow_steps = codec_plan(false, regs, CodecStep::Compare(regs[2], regs[3]));
                 let slow_len = slow_steps.len() as i32;
                 // Fast paths for canonical LE 8/4/2/1-byte stores (CB-01).
-                words.push(enc::ubfm(true, count, codec, 0, 7)); // 0: count = codec & 0xff
-                words.push(enc::cmp_imm(true, count, 8)); // 1: count == 8?
-                words.push(enc::b_cond(enc::NE, 3)); // 2: -> check 4 (5)
-                words.push(enc::ldst_imm(0xf900_0000, value, address, 0)); // 3: str value, [address]
-                words.push(enc::b(13 + slow_len)); // 4: -> done (17 + slow_len)
-                // check 4 (5):
-                words.push(enc::cmp_imm(true, count, 4)); // 5
-                words.push(enc::b_cond(enc::NE, 3)); // 6: -> check 2 (9)
-                words.push(enc::ldst_imm(0xb900_0000, value, address, 0)); // 7: str w(value), [address]
-                words.push(enc::b(9 + slow_len)); // 8: -> done
-                // check 2 (9):
-                words.push(enc::cmp_imm(true, count, 2)); // 9
-                words.push(enc::b_cond(enc::NE, 3)); // 10: -> check 1 (13)
-                words.push(enc::ldst_imm(0x7900_0000, value, address, 0)); // 11: strh w(value), [address]
-                words.push(enc::b(5 + slow_len)); // 12: -> done
-                // check 1 (13):
-                words.push(enc::cmp_imm(true, count, 1)); // 13
-                words.push(enc::b_cond(enc::NE, 3)); // 14: -> slow (17)
-                words.push(enc::ldst_imm(0x3900_0000, value, address, 0)); // 15: strb w(value), [address]
-                words.push(enc::b(1 + slow_len)); // 16: -> done
+                words.extend_slice(&[
+                    enc::ubfm(true, count, codec, 0, 7), // 0: count = codec & 0xff
+                    enc::cmp_imm(true, count, 8),        // 1: count == 8?
+                    enc::b_cond(enc::NE, 3),             // 2: -> check 4 (5)
+                    enc::ldst_imm(0xf900_0000, value, address, 0), // 3: str value, [address]
+                    enc::b(13 + slow_len),               // 4: -> done (17 + slow_len)
+                    // check 4 (5):
+                    enc::cmp_imm(true, count, 4),                  // 5
+                    enc::b_cond(enc::NE, 3),                       // 6: -> check 2 (9)
+                    enc::ldst_imm(0xb900_0000, value, address, 0), // 7: str w(value), [address]
+                    enc::b(9 + slow_len),                          // 8: -> done
+                    // check 2 (9):
+                    enc::cmp_imm(true, count, 2),                  // 9
+                    enc::b_cond(enc::NE, 3),                       // 10: -> check 1 (13)
+                    enc::ldst_imm(0x7900_0000, value, address, 0), // 11: strh w(value), [address]
+                    enc::b(5 + slow_len),                          // 12: -> done
+                    // check 1 (13):
+                    enc::cmp_imm(true, count, 1),                  // 13
+                    enc::b_cond(enc::NE, 3),                       // 14: -> slow (17)
+                    enc::ldst_imm(0x3900_0000, value, address, 0), // 15: strb w(value), [address]
+                    enc::b(1 + slow_len),                          // 16: -> done
+                ]);
                 for (pos, step) in slow_steps.into_iter().enumerate() {
                     match encode_codec_word(step, pos) {
                         Ok(w) => words.push(w),
@@ -426,7 +432,7 @@ pub(in crate::selected_form_encoding) fn try_encode(
                     }
                 }
             }
-            let bytes = enc::to_bytes(&words);
+            let bytes = words.into_bytes();
             let mem = if load {
                 MemEff::ReadEncodedScalarV1 {
                     pointer_operand: 0,
@@ -442,7 +448,5 @@ pub(in crate::selected_form_encoding) fn try_encode(
         }
         _ => return None,
     };
-    Some(nzcv_effects_encoding(
-        physical, operands, &bytes, reads, mem,
-    ))
+    Some(nzcv_effects_encoding(physical, operands, bytes, reads, mem))
 }

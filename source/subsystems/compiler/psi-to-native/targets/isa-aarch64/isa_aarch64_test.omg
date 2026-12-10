@@ -15,6 +15,7 @@ use hosted_sequences.omg as hs;
 use frame_protocol.omg as fp;
 use selected_form_encoding.omg as sfe;
 use scalar_float_and_system_forms.omg as sfs;
+use byte_loops_and_ieee_float.omg as blf;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -24,6 +25,7 @@ public data IsaAarch64Bufs {
     p_steps: [|fu|::FrameProtocolStep; 64];
     e_steps: [|fu|::FrameProtocolStep; 64];
     cb_fixups: [|sfe|::CallbackMatFixup; 16];
+    scan_steps: [|sfe|::PlanStep; 192];
 }
 
 public trait IsaAarch64Tests {
@@ -779,4 +781,340 @@ machine test_call_and_hosted_forms(
     assert_true(hw_short.ok && hw_short.next_len == 36u64 && word_at(@bufs.buf_a[0u64..36u64], 32u64) == |sfe|::BRK_0);
     let hw_mac_big: |io|::AppendBytesResult = |sfs|::encode_hosted_write_byte_form(true, 4u8, 8192u32, @mutable bufs.buf_a[..]);
     assert_true(hw_mac_big.ok && hw_mac_big.next_len == 44u64 && word_at(@bufs.buf_a[0u64..44u64], 40u64) == |sfe|::BRK_0);
+}
+
+machine test_byte_sequence_loops(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // CopyBytes: 17 words = 68B; aliasing cursor/byte with inputs rejected.
+    let cp: |io|::AppendBytesResult = |blf|::encode_copy_bytes_a64(0u8, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(cp.ok && cp.next_len == 68u64 && word_at(@bufs.buf_a[0u64..68u64], 0u64) == |sfe|::word_movz(3u8, 8u16, 0u8));
+    assert_true(!|blf|::encode_copy_bytes_a64(0u8, 1u8, 2u8, 2u8, 4u8, @mutable bufs.buf_a[..]).ok);
+
+    // ZeroBytes: 31 words = 124B; aliasing rejected.
+    let zb: |io|::AppendBytesResult = |blf|::encode_zero_bytes_a64(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(zb.ok && zb.next_len == 124u64 && word_at(@bufs.buf_a[0u64..124u64], 0u64) == |sfe|::word_movz(2u8, 32u16, 0u8));
+    assert_true(!|blf|::encode_zero_bytes_a64(0u8, 1u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    // CompareByteSequences: 16 words = 64B; aliasing rejected.
+    let cmp: |io|::AppendBytesResult = |blf|::encode_compare_byte_sequences_a64(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, @mutable bufs.buf_a[..]);
+    assert_true(cmp.ok && cmp.next_len == 64u64 && word_at(@bufs.buf_a[0u64..64u64], 0u64) == |sfe|::word_movz(4u8, 0u16, 0u8) && word_at(
+        @bufs.buf_a[0u64..64u64],
+        16u64
+    ) == |sfe|::word_cmp_reg(1u8, 3u8));
+    assert_true(!|blf|::encode_compare_byte_sequences_a64(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 5u8, 7u8, @mutable bufs.buf_a[..]).ok);
+
+    // ScanByteSequence: NonEmpty (24B), NoNul (52B), AsciiOnly (52B), ValidUtf8 (RFC-3629 DFA).
+    let s_ne: |io|::AppendBytesResult = |blf|::encode_scan_byte_sequence_a64(
+        |blf|::SCAN_NON_EMPTY,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        @mutable bufs.scan_steps[..],
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(s_ne.ok && s_ne.next_len == 24u64);
+    let s_nn: |io|::AppendBytesResult = |blf|::encode_scan_byte_sequence_a64(
+        |blf|::SCAN_NO_NUL,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        @mutable bufs.scan_steps[..],
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(s_nn.ok && s_nn.next_len == 52u64);
+    let s_asc: |io|::AppendBytesResult = |blf|::encode_scan_byte_sequence_a64(
+        |blf|::SCAN_ASCII_ONLY,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        @mutable bufs.scan_steps[..],
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(s_asc.ok && s_asc.next_len == 52u64);
+    let s_utf8: |io|::AppendBytesResult = |blf|::encode_scan_byte_sequence_a64(
+        |blf|::SCAN_VALID_UTF8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        @mutable bufs.scan_steps[..],
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(s_utf8.ok && s_utf8.next_len == 652u64);
+    assert_true(!|blf|::encode_scan_byte_sequence_a64(|blf|::SCAN_NON_EMPTY, 0u8, 1u8, 1u8, 3u8, 4u8, @mutable bufs.scan_steps[..], @mutable bufs.buf_a[..]).ok);
+
+    // LoadEncodedScalar / StoreEncodedScalar fast-path prefix (17 words = 68B) & codec step words.
+    let fp_ld: |io|::AppendBytesResult = |blf|::encode_encoded_scalar_fast_prefix(true, 0u8, 1u8, 2u8, 3u8, 12i64, @mutable bufs.buf_a[..]);
+    assert_true(fp_ld.ok && fp_ld.next_len == 68u64 && word_at(@bufs.buf_a[0u64..68u64], 0u64) == |sfs|::word_ubfm(true, 3u8, 1u8, 0u8, 7u8));
+    let fp_st: |io|::AppendBytesResult = |blf|::encode_encoded_scalar_fast_prefix(false, 0u8, 1u8, 2u8, 3u8, 12i64, @mutable bufs.buf_a[..]);
+    assert_true(fp_st.ok && fp_st.next_len == 68u64 && word_at(@bufs.buf_a[0u64..68u64], 0u64) == |sfs|::word_ubfm(true, 3u8, 1u8, 0u8, 7u8));
+
+    let cw0: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_ZERO, 4u8, 0u8, 0u8, 0u64, 0u64);
+    assert_true(cw0.ok && cw0.word == |sfe|::word_movz(4u8, 0u16, 0u8));
+    let cw_br: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_BRANCH, 0u8, 0u8, 0u8, 10u64, 4u64);
+    assert_true(cw_br.ok && cw_br.word == |sfe|::word_b(6i64));
+    let cw_lb: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_LOAD_BYTE, 5u8, 0u8, 3u8, 0u64, 0u64);
+    assert_true(cw_lb.ok && cw_lb.word == |sfe|::word_rrr(945842176u32, 5u8, 0u8, 3u8));
+    let cw_sb: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_SIGN_BYTE, 5u8, 0u8, 3u8, 0u64, 0u64);
+    assert_true(cw_sb.ok && cw_sb.word == |blf|::word_sbfm(true, 5u8, 5u8, 0u8, 7u8));
+}
+
+machine test_ieee_float_arithmetic(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Basic binary (fadd/fsub/fmul/fdiv -> 16B) and directed rounding (40B).
+    let add64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_ADD, true, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(add64.ok && add64.next_len == 16u64);
+    let dadd32: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_DIRECTED_ADD,
+        false,
+        |blf|::ROUND_TOWARD_POS_INF,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(dadd32.ok && dadd32.next_len == 40u64);
+    let dsqrt: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_DIRECTED_SQRT,
+        true,
+        |blf|::ROUND_TOWARD_NEG_INF,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(dsqrt.ok && dsqrt.next_len == 36u64);
+
+    // Classification & predicates: IsNan (80B), Classify (112B), Compare EQ (20B) & NE (28B).
+    let isn: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_IS_NAN, true, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(isn.ok && isn.next_len == 80u64);
+    let cls: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_CLASSIFY,
+        false,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cls.ok && cls.next_len == 112u64);
+    let ceq: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_COMPARE,
+        true,
+        0u8,
+        |sfs|::FLOAT_REL_EQ,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ceq.ok && ceq.next_len == 20u64);
+    let cne: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_COMPARE,
+        true,
+        0u8,
+        |sfs|::FLOAT_REL_NE,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cne.ok && cne.next_len == 28u64);
+
+    // FMA (20B), Directed FMA (44B), MulThenAdd (24B), Min/Max (20B), Negate/Sqrt/ConvertFormat (12B).
+    let fma: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_FMA, true, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(fma.ok && fma.next_len == 20u64);
+    let dfma: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_DIRECTED_FMA,
+        false,
+        |blf|::ROUND_TOWARD_ZERO,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(dfma.ok && dfma.next_len == 44u64);
+    let mta: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_MUL_THEN_ADD,
+        true,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(mta.ok && mta.next_len == 24u64);
+    let fmin: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_MIN, true, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(fmin.ok && fmin.next_len == 20u64);
+    let fcv: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_CONVERT_FORMAT,
+        true,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fcv.ok && fcv.next_len == 12u64);
+}
+
+machine test_ieee_float_trunc_and_from_int(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Truncations (trapping f64->i64, f64->u8, f32->u64; saturating i8/i32/u64) & FromInt (i8/u16/i64).
+    let tt_i64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_TRUNC_TRAPPING,
+        true,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_I64,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tt_i64.ok && tt_i64.next_len > 24u64 && word_at(@bufs.buf_a[0u64..tt_i64.next_len], tt_i64.next_len - 4u64) == |blf|::word_f_to_i(
+        true,
+        true,
+        false,
+        1u8,
+        16u8
+    ));
+    let tt_u8: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_TRUNC_TRAPPING,
+        true,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_U8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tt_u8.ok && tt_u8.next_len > 24u64);
+    let tt_f32_u64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_TRUNC_TRAPPING,
+        false,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_U64,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tt_f32_u64.ok && tt_f32_u64.next_len > 24u64);
+
+    let ts_i8: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_TRUNC_SATURATING,
+        true,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_I8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ts_i8.ok && ts_i8.next_len == 40u64);
+    let ts_i32: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_TRUNC_SATURATING,
+        false,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_I32,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ts_i32.ok && ts_i32.next_len == 12u64);
+    let ts_u64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_TRUNC_SATURATING,
+        true,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_U64,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ts_u64.ok && ts_u64.next_len == 8u64);
+
+    let fi_i8: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_FROM_INT,
+        true,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_I8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fi_i8.ok && fi_i8.next_len == 12u64);
+    let fi_i64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_FROM_INT,
+        false,
+        0u8,
+        0u8,
+        |sfs|::CARRIER_I64,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fi_i64.ok && fi_i64.next_len == 8u64);
 }

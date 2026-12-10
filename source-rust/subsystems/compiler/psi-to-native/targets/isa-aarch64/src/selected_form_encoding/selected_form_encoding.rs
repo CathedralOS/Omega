@@ -70,7 +70,7 @@ pub use table_call::{
 fn nzcv_effects_encoding(
     physical: &register_model::ValidatedPhysicalRegisterModel,
     operands: &[register_model::RegisterViewId],
-    bytes: &[u8],
+    bytes: Vec<u8>,
     read_count: usize,
     memory: selected_instructions::MachineEncodedMemoryEffect,
 ) -> Result<ValidatedAarch64SelectedFormEncoding, Aarch64SelectedFormEncodingError> {
@@ -81,7 +81,7 @@ fn nzcv_effects_encoding(
         .units
         .clone();
     Ok(ValidatedAarch64SelectedFormEncoding {
-        bytes: bytes.to_vec(),
+        bytes,
         footprint: Aarch64SelectedFormFootprint {
             register_reads: operands[..read_count].to_vec(),
             register_writes: operands[read_count..].to_vec(),
