@@ -222,3 +222,160 @@ public machine test_function_field_resolution()
     let bad_owner: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(false, 100, 8, true, @fields[..]);
     require_true(bad_owner.status == |ff|::FF_OWNER_MISMATCH);
 }
+
+public machine test_native_calling_realization_and_opaque_roster()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Calling application gates: dispatch_only_formal requires function_field binding;
+    // retained calling apps must match commitment and promise; callback binders must be closed.
+    let retained_apps: [|bd|::RetainedCallingAppEntry; 1] = [|bd|::RetainedCallingAppEntry { requirement_hash: 77u64, abi_hash: 10u64, report_fingerprint: 20u64, commitment_hash: 30u64, promise_hash: 40u64 }];
+    let good_call: |bd|::CallingApplicationCheck = |bd|::CallingApplicationCheck {
+        abi_matches: true,
+        target_matches: true,
+        has_dispatch_only_formal: true,
+        is_function_field_binding: true,
+        requirement_hash: 77u64,
+        abi_hash: 10u64,
+        report_fingerprint: 20u64,
+        commitment_hash: 30u64,
+        promise_hash: 40u64,
+        telescope_matches: true,
+        expected_binder_count: 1u64,
+        callback_context_closed: true,
+        actual_binder_count: 1u64,
+        binders_match: true,
+        callback_materialization_count: 1u64,
+        commitments_complete: true
+    };
+    require_true(|bd|::validate_native_calling_gates(good_call, @retained_apps[..]) == |bd|::CALL_OK);
+
+    mutable bad_disp: |bd|::CallingApplicationCheck = good_call;
+    bad_disp.is_function_field_binding = false;
+    require_true(|bd|::validate_native_calling_gates(bad_disp, @retained_apps[..]) == |bd|::CALL_ERR_ABI_TARGET_DISPATCH);
+
+    mutable bad_prom: |bd|::CallingApplicationCheck = good_call;
+    bad_prom.promise_hash = 99u64;
+    require_true(|bd|::validate_native_calling_gates(bad_prom, @retained_apps[..]) == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
+
+    mutable open_cb: |bd|::CallingApplicationCheck = good_call;
+    open_cb.callback_context_closed = false;
+    require_true(|bd|::validate_native_calling_gates(open_cb, @retained_apps[..]) == |bd|::CALL_ERR_CALLBACK_BINDERS);
+
+    // 2. Realization checks across Import, FunctionField, and Syscall mechanisms.
+    let good_ff: |bd|::BindingRealizationCheck = |bd|::BindingRealizationCheck {
+        entry_plan_matches: true,
+        entry_mechanism_valid: true,
+        binding_kind: |bd|::MECH_FUNCTION_FIELD,
+        mechanism_kind: |bd|::MECH_FUNCTION_FIELD,
+        stack_matches: true,
+        target_matches: true,
+        receipt_matches: true,
+        requirement_identity_matches: true,
+        locator_or_syscall_matches: true,
+        byte_offset_matches: true,
+        table_operand_matches: true,
+        dispatch_only_matches: true,
+        execution_matches: true
+    };
+    require_true(|bd|::validate_native_binding_realization(good_ff) == |bd|::REALIZE_OK);
+    mutable bad_off: |bd|::BindingRealizationCheck = good_ff;
+    bad_off.byte_offset_matches = false;
+    require_true(|bd|::validate_native_binding_realization(bad_off) == |bd|::REALIZE_ERR_MECHANISM_MISMATCH);
+
+    // 3. Foreign reference shape: scalar referent uses 8-byte address; non-scalar keeps 16-byte descriptor.
+    require_true(|bd|::validate_foreign_reference_shape(|bd|::VALUE_CLASS_REFERENCE, 8u32, 8u16, true, 8u32, 8u16, 16u32, 8u16));
+    require_true(!|bd|::validate_foreign_reference_shape(|bd|::VALUE_CLASS_REFERENCE, 16u32, 8u16, true, 8u32, 8u16, 16u32, 8u16));
+    require_true(|bd|::validate_foreign_reference_shape(|bd|::VALUE_CLASS_REFERENCE, 16u32, 8u16, false, 8u32, 8u16, 16u32, 8u16));
+
+    // 4. Opaque custody roster: empty fast path, reordered match, and duplicate rejection.
+    let empty_op: [|bd|::OpaqueCustodyRow; 0] = [];
+    require_true(|bd|::validate_opaque_applications_roster(@empty_op[..], @empty_op[..]) == |bd|::OPAQUE_OK);
+
+    let o1: |bd|::OpaqueCustodyRow = |bd|::OpaqueCustodyRow {
+        shape_root: 1u16,
+        report_fingerprint: 11u64,
+        selected_commitment: 12u64,
+        conformance_commitment: 13u64,
+        schema_version: 1u32,
+        checked_semantic_copy: true
+    };
+    let o2: |bd|::OpaqueCustodyRow = |bd|::OpaqueCustodyRow {
+        shape_root: 2u16,
+        report_fingerprint: 21u64,
+        selected_commitment: 22u64,
+        conformance_commitment: 23u64,
+        schema_version: 1u32,
+        checked_semantic_copy: false
+    };
+    let exp_op: [|bd|::OpaqueCustodyRow; 2] = [o1, o2];
+    let act_reordered: [|bd|::OpaqueCustodyRow; 2] = [o2, o1];
+    let act_dup: [|bd|::OpaqueCustodyRow; 2] = [o1, o1];
+    require_true(|bd|::validate_opaque_applications_roster(@exp_op[..], @act_reordered[..]) == |bd|::OPAQUE_OK);
+    require_true(|bd|::validate_opaque_applications_roster(@exp_op[..], @act_dup[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
+}
+
+public machine test_function_field_dispatch_and_issuer_provenance()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Interleaved scalar/structural parameter_order -> structural lane selection.
+    let order: [u8; 4] = [
+        |ff|::PARAM_KIND_SCALAR,
+        |ff|::PARAM_KIND_STRUCTURAL,
+        |ff|::PARAM_KIND_SCALAR,
+        |ff|::PARAM_KIND_STRUCTURAL
+    ];
+    let sparams: [|ff|::StructuralParamSlot; 2] = [
+        |ff|::StructuralParamSlot {
+            position: 0u32,
+            is_readable_borrow: false,
+            structural_type: 10u32
+        },
+        |ff|::StructuralParamSlot {
+            position: 1u32,
+            is_readable_borrow: true,
+            structural_type: 20u32
+        }
+    ];
+    let sel_ok: |ff|::TableFormalSelection = |ff|::select_table_formal(true, 3u64, @order[..], @sparams[..]);
+    require_true(sel_ok.status == |ff|::SEL_OK && sel_ok.formal == 3u32 && sel_ok.structural_lane == 1u64 && sel_ok.structural_type == 20u32);
+    require_true(|ff|::select_table_formal(true, 2u64, @order[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
+    require_true(|ff|::select_table_formal(true, 1u64, @order[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_READABLE_BORROW);
+
+    // 2. Dispatch calculation refuses omitting a different formal.
+    let d_ok: |ff|::FunctionFieldDispatchResult = |ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 3u32);
+    require_true(d_ok.status == |ff|::DISPATCH_OK && d_ok.dispatch_only && d_ok.byte_offset == 16u32 && d_ok.table_operand == 2u32);
+    require_true(|ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 1u32).status == |ff|::DISPATCH_ERR_OMITS_OTHER_FORMAL);
+
+    // 3. Wrapper closure safety: allows approved view boundary, rejects BorrowAt and fresh Extent construction.
+    let safe_ops: [|ff|::WrapperClosureOp; 1] = [|ff|::WrapperClosureOp { is_indirect_call_or_borrow_at: false, constructs_extent: false, is_boundary_call: true, boundary_returns_extent: false, boundary_returns_carrier: true, boundary_is_allowed_view: true }];
+    require_true(|ff|::verify_wrapper_closure_ops(@safe_ops[..]));
+
+    let bad_borrow: [|ff|::WrapperClosureOp; 2] = [
+        safe_ops[0u64],
+        |ff|::WrapperClosureOp {
+            is_indirect_call_or_borrow_at: true,
+            constructs_extent: false,
+            is_boundary_call: false,
+            boundary_returns_extent: false,
+            boundary_returns_carrier: false,
+            boundary_is_allowed_view: false
+        }
+    ];
+    require_true(!|ff|::verify_wrapper_closure_ops(@bad_borrow[..]));
+
+    // 4. Sealed table domain provenance: unrestricted rejected; empty routes need external entry;
+    // handoff route rejected if any checked body exists.
+    let empty_routes: [|ff|::SealedIssuerRoute; 0] = [];
+    require_true(!|ff|::admits_sealed_table_domain(true, false, true, @empty_routes[..]));
+    require_true(|ff|::admits_sealed_table_domain(true, true, true, @empty_routes[..]));
+    require_true(!|ff|::admits_sealed_table_domain(true, true, false, @empty_routes[..]));
+
+    let handoff_clean: [|ff|::SealedIssuerRoute; 1] = [|ff|::SealedIssuerRoute { kind: |ff|::ROUTE_BOUNDARY_HANDOFF_ENTRY, authorizes_checked_body: false, external_entry_supplies: true, native_binding_admitted: false, extent_provenance_admitted: false, wrapper_closure_valid: false }];
+    let handoff_hijacked: [|ff|::SealedIssuerRoute; 1] = [|ff|::SealedIssuerRoute { kind: |ff|::ROUTE_BOUNDARY_HANDOFF_ENTRY, authorizes_checked_body: true, external_entry_supplies: true, native_binding_admitted: false, extent_provenance_admitted: false, wrapper_closure_valid: false }];
+    require_true(|ff|::admits_sealed_table_domain(true, true, false, @handoff_clean[..]));
+    require_true(!|ff|::admits_sealed_table_domain(true, true, false, @handoff_hijacked[..]));
+}

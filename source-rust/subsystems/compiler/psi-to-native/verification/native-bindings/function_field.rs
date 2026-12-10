@@ -261,8 +261,9 @@ pub(super) fn check_table_issuers(
         .iter()
         .filter(|q| q.path.is_empty())
         .map(|q| q.domain);
+    let mut visited = Vec::new();
     for id in table.qualifications.iter().copied().chain(required) {
-        let mut visited = Vec::new();
+        visited.clear();
         if admits_table_domain(
             module,
             retained,
@@ -280,20 +281,33 @@ pub(super) fn check_table_issuers(
     Err("native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address".into())
 }
 
-/// Return the exact sealed establishment routes governing `domain`, whether
+/// Evaluate the exact sealed establishment routes governing `domain`, whether
 /// recorded directly in `establishment_routes` or in a checked `access_policy`
-/// (`Issuance::Only { routes }`). Returns `None` when issuance is unrestricted
-/// or unevaluated.
-fn domain_establishment_routes(
+/// (`Issuance::Only { routes }`), without allocating a temporary `Vec`.
+/// Returns `false` when issuance is unrestricted or unevaluated.
+fn check_domain_routes(
     domain: &terminal_psi::StructuralDomainDeclaration,
-) -> Option<Vec<&terminal_psi::StructuralEstablishmentRoute>> {
-    let direct = domain.establishment_routes.as_ref()?;
+    mut on_empty: impl FnMut() -> bool,
+    mut on_route: impl FnMut(&terminal_psi::StructuralEstablishmentRoute) -> bool,
+) -> bool {
+    let Some(direct) = domain.establishment_routes.as_ref() else {
+        return false;
+    };
     if !direct.is_empty() {
-        return Some(direct.iter().collect());
+        return direct.iter().all(&mut on_route);
     }
-    let plan = domain.access_policy.as_ref()?;
-    let plan_routes = plan.issuance.as_ref()?;
-    Some(plan_routes.iter().map(|(_, route)| route).collect())
+    let Some(plan_routes) = domain
+        .access_policy
+        .as_ref()
+        .and_then(|plan| plan.issuance.as_ref())
+    else {
+        return false;
+    };
+    if plan_routes.is_empty() {
+        on_empty()
+    } else {
+        plan_routes.iter().all(|(_, route)| on_route(route))
+    }
 }
 
 fn admits_table_domain(
@@ -313,17 +327,12 @@ fn admits_table_domain(
     if domain.carrier != carrier {
         return false;
     }
-    let Some(routes) = domain_establishment_routes(domain) else {
-        return false;
-    };
     visited.push(id);
-    let admitted = if routes.is_empty() {
-        admits_external_entry_table_supplier(module, retained, profile, id)
-    } else {
-        routes.iter().all(|route| {
-            admits_table_issuer(module, retained, profile, carrier, id, route, visited)
-        })
-    };
+    let admitted = check_domain_routes(
+        domain,
+        || admits_external_entry_table_supplier(module, retained, profile, id),
+        |route| admits_table_issuer(module, retained, profile, carrier, id, route, visited),
+    );
     visited.pop();
     admitted
 }
@@ -641,9 +650,10 @@ fn admits_view_extent_wrapper_machine(
         return false;
     }
     issuers.into_iter().all(|issuer| {
+        let mut seen = Vec::new();
         // Prevent laundering an existing unsealed AccessView or schema record.
         for parameter in &issuer.structural_parameters {
-            let mut seen = Vec::new();
+            seen.clear();
             if structural_type_contains(module, parameter.structural_type, carrier, &mut seen) {
                 return false;
             }
@@ -658,7 +668,7 @@ fn admits_view_extent_wrapper_machine(
         // and at least one direct readable Extent parameter must be present.
         let mut saw_admitted_extent = false;
         for parameter in &issuer.structural_parameters {
-            let mut seen = Vec::new();
+            seen.clear();
             if !structural_type_contains(
                 module,
                 parameter.structural_type,
@@ -676,7 +686,15 @@ fn admits_view_extent_wrapper_machine(
             {
                 return false;
             }
-            let domains: Vec<_> = parameter
+            let has_granted = parameter.qualifications.contains(&granted)
+                || parameter
+                    .additional_input_qualifications
+                    .iter()
+                    .any(|q| q.path.is_empty() && q.domain == granted);
+            if !has_granted {
+                return false;
+            }
+            let has_admitted_extent = parameter
                 .qualifications
                 .iter()
                 .copied()
@@ -687,20 +705,17 @@ fn admits_view_extent_wrapper_machine(
                         .filter(|q| q.path.is_empty())
                         .map(|q| q.domain),
                 )
-                .collect();
-            if !domains.contains(&granted) {
-                return false;
-            }
-            if !domains.iter().any(|&extent_domain| {
-                admits_extent_domain(
-                    module,
-                    retained,
-                    profile,
-                    extent_carrier,
-                    extent_domain,
-                    visited,
-                )
-            }) {
+                .any(|extent_domain| {
+                    admits_extent_domain(
+                        module,
+                        retained,
+                        profile,
+                        extent_carrier,
+                        extent_domain,
+                        visited,
+                    )
+                });
+            if !has_admitted_extent {
                 return false;
             }
             saw_admitted_extent = true;
@@ -727,6 +742,7 @@ fn wrapper_closure_only_views_input_extent(
 ) -> bool {
     let mut stack = vec![root_machine];
     let mut visited = Vec::new();
+    let mut seen = Vec::new();
     let mut invoked_view_boundary = false;
 
     while let Some(machine_id) = stack.pop() {
@@ -761,7 +777,7 @@ fn wrapper_closure_only_views_input_extent(
                         if let terminal_psi::BoundaryMachineResult::Structural(result) =
                             &decl.result
                         {
-                            let mut seen = Vec::new();
+                            seen.clear();
                             if structural_type_contains(
                                 module,
                                 result.structural_type,
@@ -794,7 +810,7 @@ fn wrapper_closure_only_views_input_extent(
                     | terminal_psi::OperationKind::EstablishStructuralCase { .. }
                     | terminal_psi::OperationKind::EstablishStructuralArray { .. } => {
                         if let Some(result) = op.result.structural() {
-                            let mut seen = Vec::new();
+                            seen.clear();
                             if structural_type_contains(
                                 module,
                                 result.structural_type,
@@ -914,11 +930,12 @@ fn admits_access_view_table(
     if matching_plans.peek().is_none() {
         return false;
     }
+    let mut visited = Vec::new();
     matching_plans.all(|plan| {
         let Some(issuer) = module.boundary_machine(plan.boundary) else {
             return false;
         };
-        let mut visited = Vec::new();
+        visited.clear();
         admits_view_extent_plan(module, retained, profile, issuer, plan, &mut visited)
     })
 }
@@ -994,7 +1011,15 @@ fn admits_view_extent_plan(
     {
         return false;
     }
-    let storage_domains: Vec<_> = storage
+    let has_granted = storage.qualifications.contains(&plan.storage.granted)
+        || storage
+            .additional_input_qualifications
+            .iter()
+            .any(|q| q.path.is_empty() && q.domain == plan.storage.granted);
+    if !has_granted {
+        return false;
+    }
+    storage
         .qualifications
         .iter()
         .copied()
@@ -1005,20 +1030,16 @@ fn admits_view_extent_plan(
                 .filter(|q| q.path.is_empty())
                 .map(|q| q.domain),
         )
-        .collect();
-    if !storage_domains.contains(&plan.storage.granted) {
-        return false;
-    }
-    storage_domains.iter().any(|&extent_domain| {
-        admits_extent_domain(
-            module,
-            retained,
-            profile,
-            plan.storage.carrier,
-            extent_domain,
-            visited,
-        )
-    })
+        .any(|extent_domain| {
+            admits_extent_domain(
+                module,
+                retained,
+                profile,
+                plan.storage.carrier,
+                extent_domain,
+                visited,
+            )
+        })
 }
 
 /// Verify that an `Extent` domain (either `Extent::Granted` itself or a
@@ -1041,17 +1062,12 @@ fn admits_extent_domain(
     if domain.carrier != extent_carrier {
         return false;
     }
-    let Some(routes) = domain_establishment_routes(domain) else {
-        return false;
-    };
     visited.push(id);
-    let admitted = if routes.is_empty() {
-        admits_external_entry_table_supplier(module, retained, profile, id)
-    } else {
-        routes
-            .iter()
-            .all(|route| admits_extent_issuer(module, retained, profile, id, route, visited))
-    };
+    let admitted = check_domain_routes(
+        domain,
+        || admits_external_entry_table_supplier(module, retained, profile, id),
+        |route| admits_extent_issuer(module, retained, profile, id, route, visited),
+    );
     visited.pop();
     admitted
 }

@@ -261,3 +261,274 @@ public machine validate_erased_structural_result(
 {
     erased_by_external || proved_empty
 }
+
+public const CALL_OK: u8 = 0u8;
+public const CALL_ERR_ABI_TARGET_DISPATCH: u8 = 1u8;
+public const CALL_ERR_RETAINED_CALLING_MISMATCH: u8 = 2u8;
+public const CALL_ERR_TELESCOPE_MISMATCH: u8 = 3u8;
+public const CALL_ERR_CALLBACK_BINDERS: u8 = 4u8;
+public const CALL_ERR_INCOMPLETE_COMMITMENT: u8 = 5u8;
+
+public const MECH_IMPORT: u8 = 0u8;
+public const MECH_FUNCTION_FIELD: u8 = 1u8;
+public const MECH_SYSCALL: u8 = 2u8;
+
+public const REALIZE_OK: u8 = 0u8;
+public const REALIZE_ERR_PLAN_INVALID: u8 = 1u8;
+public const REALIZE_ERR_MECHANISM_MISMATCH: u8 = 2u8;
+
+public const OPAQUE_OK: u8 = 0u8;
+public const OPAQUE_ERR_LEN_MISMATCH: u8 = 1u8;
+public const OPAQUE_ERR_MISSING_CUSTODY: u8 = 2u8;
+public const OPAQUE_ERR_DUP_OR_UNMATCHED: u8 = 3u8;
+
+public const VALUE_CLASS_INTEGER: u8 = 0u8;
+public const VALUE_CLASS_FLOAT: u8 = 1u8;
+public const VALUE_CLASS_REFERENCE: u8 = 2u8;
+
+public data RetainedCallingAppEntry [copy] {
+    requirement_hash: u64;
+    abi_hash: u64;
+    report_fingerprint: u64;
+    commitment_hash: u64;
+    promise_hash: u64;
+}
+
+public data CallingApplicationCheck [copy] {
+    abi_matches: bool;
+    target_matches: bool;
+    has_dispatch_only_formal: bool;
+    is_function_field_binding: bool;
+    requirement_hash: u64;
+    abi_hash: u64;
+    report_fingerprint: u64;
+    commitment_hash: u64;
+    promise_hash: u64;
+    telescope_matches: bool;
+    expected_binder_count: u64;
+    callback_context_closed: bool;
+    actual_binder_count: u64;
+    binders_match: bool;
+    callback_materialization_count: u64;
+    commitments_complete: bool;
+}
+
+public data BindingRealizationCheck [copy] {
+    entry_plan_matches: bool;
+    entry_mechanism_valid: bool;
+    binding_kind: u8;
+    mechanism_kind: u8;
+    stack_matches: bool;
+    target_matches: bool;
+    receipt_matches: bool;
+    requirement_identity_matches: bool;
+    locator_or_syscall_matches: bool;
+    byte_offset_matches: bool;
+    table_operand_matches: bool;
+    dispatch_only_matches: bool;
+    execution_matches: bool;
+}
+
+public data OpaqueCustodyRow [copy] {
+    shape_root: u16;
+    report_fingerprint: u64;
+    selected_commitment: u64;
+    conformance_commitment: u64;
+    schema_version: u32;
+    checked_semantic_copy: bool;
+}
+
+// Mirrors `bindings.rs::validate_native_calling`.
+public machine validate_native_calling_gates(
+    c: CallingApplicationCheck,
+    retained_apps: @[RetainedCallingAppEntry]
+) -> u8
+    terminates?
+{
+    match !c.abi_matches || !c.target_matches || (c.has_dispatch_only_formal && !c.is_function_field_binding) {
+        true -> CALL_ERR_ABI_TARGET_DISPATCH,
+        _ ->
+            match !check_retained_apps(c, retained_apps, 0u64) {
+                true -> CALL_ERR_RETAINED_CALLING_MISMATCH,
+                _ ->
+                    match !c.telescope_matches {
+                        true -> CALL_ERR_TELESCOPE_MISMATCH,
+                        _ ->
+                            match c.expected_binder_count > 0u64 && (!c.callback_context_closed || c.actual_binder_count != c.expected_binder_count
+                                    || !c.binders_match || c.callback_materialization_count != c.expected_binder_count) {
+                                true -> CALL_ERR_CALLBACK_BINDERS,
+                                _ ->
+                                    match !c.commitments_complete {
+                                        true -> CALL_ERR_INCOMPLETE_COMMITMENT,
+                                        _ -> CALL_OK
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine check_retained_apps(
+        c: CallingApplicationCheck,
+        apps: @[RetainedCallingAppEntry],
+        i: u64
+    ) -> bool
+        requires i <= apps.length
+        terminates?
+    {
+        transition i < apps.length {
+            true -> {
+                let r: RetainedCallingAppEntry = apps[i];
+                match r.requirement_hash == c.requirement_hash {
+                    true ->
+                        match r.abi_hash == c.abi_hash && r.report_fingerprint == c.report_fingerprint && r.commitment_hash == c.commitment_hash
+                                && r.promise_hash == c.promise_hash {
+                            false -> false,
+                            _ -> check_retained_apps(c, apps, i + 1u64)
+                        },
+                    _ -> check_retained_apps(c, apps, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `bindings.rs::validate_native_binding_realization`.
+public machine validate_native_binding_realization(
+    r: BindingRealizationCheck
+) -> u8 {
+    match !r.entry_plan_matches || !r.entry_mechanism_valid {
+        true -> REALIZE_ERR_PLAN_INVALID,
+        _ -> {
+            let mech_ok: bool = match r.binding_kind == r.mechanism_kind {
+                false -> false,
+                _ ->
+                    match r.binding_kind {
+                        0u8 -> r.stack_matches && r.locator_or_syscall_matches && r.receipt_matches && r.requirement_identity_matches,
+                        1u8 ->
+                            r.stack_matches && r.target_matches && r.receipt_matches && r.requirement_identity_matches && r.byte_offset_matches
+                                && r.table_operand_matches && r.dispatch_only_matches,
+                        2u8 -> r.target_matches && r.locator_or_syscall_matches && r.requirement_identity_matches,
+                        _ -> false
+                    }
+            };
+            match mech_ok && r.execution_matches {
+                true -> REALIZE_OK,
+                _ -> REALIZE_ERR_MECHANISM_MISMATCH
+            }
+        }
+    }
+}
+
+// Mirrors `bindings.rs::foreign_reference_matches`: scalar references cross as a raw
+// address (`native_addr_bytes`, `native_addr_align`); other references keep canonical geometry.
+public machine validate_foreign_reference_shape(
+    actual_class: u8,
+    actual_byte_size: u32,
+    actual_alignment: u16,
+    is_scalar_referent: bool,
+    native_addr_bytes: u32,
+    native_addr_align: u16,
+    canonical_byte_size: u32,
+    canonical_alignment: u16
+) -> bool {
+    let expected_size: u32 = match is_scalar_referent {
+        true -> native_addr_bytes,
+        _ -> canonical_byte_size
+    };
+    let expected_align: u16 = match is_scalar_referent {
+        true -> native_addr_align,
+        _ -> canonical_alignment
+    };
+    actual_class == VALUE_CLASS_REFERENCE && actual_byte_size == expected_size && actual_alignment == expected_align
+}
+
+// Mirrors `bindings.rs::validate_opaque_applications`: exact bijective custody match with
+// zero-work fast path when empty and length mismatch rejection before scanning.
+public machine validate_opaque_applications_roster(
+    expected: @[OpaqueCustodyRow],
+    actual: @[OpaqueCustodyRow]
+) -> u8
+    terminates?
+{
+    match actual.length != expected.length {
+        true -> OPAQUE_ERR_LEN_MISMATCH,
+        _ ->
+            match actual.length == 0u64 {
+                true -> OPAQUE_OK,
+                _ ->
+                    match !all_expected_present(expected, actual, 0u64) {
+                        true -> OPAQUE_ERR_MISSING_CUSTODY,
+                        _ ->
+                            match !all_actual_unique_and_matched(actual, expected, 0u64) {
+                                true -> OPAQUE_ERR_DUP_OR_UNMATCHED,
+                                _ -> OPAQUE_OK
+                            }
+                    }
+            }
+    }
+
+    machine row_eq(
+        a: OpaqueCustodyRow,
+        b: OpaqueCustodyRow
+    ) -> bool {
+        a.shape_root == b.shape_root && a.report_fingerprint == b.report_fingerprint && a.selected_commitment == b.selected_commitment && a.conformance_commitment == b.conformance_commitment
+            && a.schema_version == b.schema_version && a.checked_semantic_copy == b.checked_semantic_copy
+    }
+
+    machine contains_row(
+        xs: @[OpaqueCustodyRow],
+        target: OpaqueCustodyRow,
+        i: u64
+    ) -> bool
+        requires i <= xs.length
+        terminates?
+    {
+        transition i < xs.length {
+            true ->
+                match row_eq(xs[i], target) {
+                    true -> true,
+                    _ -> contains_row(xs, target, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine all_expected_present(
+        expected: @[OpaqueCustodyRow],
+        actual: @[OpaqueCustodyRow],
+        i: u64
+    ) -> bool
+        requires i <= expected.length
+        terminates?
+    {
+        transition i < expected.length {
+            true ->
+                match contains_row(actual, expected[i], 0u64) {
+                    false -> false,
+                    _ -> all_expected_present(expected, actual, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine all_actual_unique_and_matched(
+        actual: @[OpaqueCustodyRow],
+        expected: @[OpaqueCustodyRow],
+        i: u64
+    ) -> bool
+        requires i <= actual.length
+        terminates?
+    {
+        transition i < actual.length {
+            true -> {
+                let row: OpaqueCustodyRow = actual[i];
+                match contains_row(actual, row, i + 1u64) || !contains_row(expected, row, 0u64) {
+                    true -> false,
+                    _ -> all_actual_unique_and_matched(actual, expected, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
