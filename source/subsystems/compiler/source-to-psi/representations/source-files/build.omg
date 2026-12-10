@@ -1,0 +1,8 @@
+use source_files_test.omg as sftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_files" };
+    _ = builder.tests.group::<|sftest|::SourceFilesTests::run, |sftest|::with_source_files_bufs>();
+}

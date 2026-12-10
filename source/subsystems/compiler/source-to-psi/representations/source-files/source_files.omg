@@ -1,0 +1,214 @@
+// Loaded source files supplied to the lexer (`LoadedSource`, `LoadedSources`, `SourceOrigin`).
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs` 1:1
+// using flat byte arenas for paths and source text.
+
+public const SOURCE_FILES_MAX_ITEMS: u64 = 64u64;
+public const SOURCE_FILES_MAX_PATH_BYTES: u64 = 2048u64;
+public const SOURCE_FILES_MAX_TEXT_BYTES: u64 = 8192u64;
+
+public const DEPENDENCY_SCOPE_PRODUCT: u8 = 0u8;
+public const DEPENDENCY_SCOPE_BUILD: u8 = 1u8;
+
+public const SOURCE_ORIGIN_NONE: u8 = 0u8;
+public const SOURCE_ORIGIN_USER: u8 = 1u8;
+public const SOURCE_ORIGIN_TOOLCHAIN: u8 = 2u8;
+public const SOURCE_ORIGIN_TOOLCHAIN_CONTRACT: u8 = 3u8;
+public const SOURCE_ORIGIN_TOOLCHAIN_LIBRARY: u8 = 4u8;
+
+public data ByteSliceRange [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public data LoadedSourceRecord [copy] {
+    source_id: u32;
+    path: ByteSliceRange;
+    text: ByteSliceRange;
+    origin: u8;
+    scope: u8;
+}
+
+public data HandleSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data LoadedSources {
+    count: u64;
+    batch: HandleSpan;
+    items: [LoadedSourceRecord; 64];
+    path_bytes_len: u64;
+    path_bytes: [u8; 2048];
+    text_bytes_len: u64;
+    text_bytes: [u8; 8192];
+}
+
+public machine source_origin_is_toolchain(
+    origin: u8
+) -> bool {
+    origin == SOURCE_ORIGIN_TOOLCHAIN || origin == SOURCE_ORIGIN_TOOLCHAIN_CONTRACT || origin == SOURCE_ORIGIN_TOOLCHAIN_LIBRARY
+}
+
+public machine loaded_source_default(
+) -> LoadedSourceRecord {
+    LoadedSourceRecord {
+        source_id: 0u32,
+        path: ByteSliceRange { offset: 0u64, len: 0u64 },
+        text: ByteSliceRange { offset: 0u64, len: 0u64 },
+        origin: SOURCE_ORIGIN_NONE,
+        scope: DEPENDENCY_SCOPE_PRODUCT
+    }
+}
+
+public machine loaded_sources_init(
+    s: @mutable LoadedSources
+) {
+    s.count = 0u64;
+    s.batch = HandleSpan { start: 0u64, len: 0u64 };
+    s.path_bytes_len = 0u64;
+    s.text_bytes_len = 0u64;
+}
+
+machine copy_bytes_2048(
+    dst: @mutable [u8; 2048],
+    base: u64,
+    src: @[u8],
+    i: u64
+)
+    requires i <= src.length && base <= 2048u64 && src.length <= 2048u64 - base
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[base + i] = src[i];
+            copy_bytes_2048(dst, base, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_bytes_8192(
+    dst: @mutable [u8; 8192],
+    base: u64,
+    src: @[u8],
+    i: u64
+)
+    requires i <= src.length && base <= 8192u64 && src.length <= 8192u64 - base
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[base + i] = src[i];
+            copy_bytes_8192(dst, base, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine loaded_sources_push(
+    s: @mutable LoadedSources,
+    source_id: u32,
+    path: @[u8],
+    text: @[u8],
+    origin: u8,
+    scope: u8
+) -> bool
+    terminates?
+{
+    let n: u64 = s.count;
+    let plen: u64 = s.path_bytes_len;
+    let tlen: u64 = s.text_bytes_len;
+    match n < SOURCE_FILES_MAX_ITEMS && plen <= SOURCE_FILES_MAX_PATH_BYTES && path.length <= SOURCE_FILES_MAX_PATH_BYTES - plen && tlen <= SOURCE_FILES_MAX_TEXT_BYTES
+            && text.length <= SOURCE_FILES_MAX_TEXT_BYTES - tlen {
+        true -> {
+            copy_bytes_2048(@mutable s.path_bytes, plen, path, 0u64);
+            copy_bytes_8192(@mutable s.text_bytes, tlen, text, 0u64);
+            s.items[n] = LoadedSourceRecord {
+                source_id: source_id,
+                path: ByteSliceRange { offset: plen, len: path.length },
+                text: ByteSliceRange { offset: tlen, len: text.length },
+                origin: origin,
+                scope: scope
+            };
+            s.path_bytes_len = plen + path.length;
+            s.text_bytes_len = tlen + text.length;
+            s.count = n + 1u64;
+            s.batch = HandleSpan { start: 0u64, len: n + 1u64 };
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine loaded_sources_find_by_id(
+    s: @LoadedSources,
+    source_id: u32
+) -> u64
+    terminates?
+{
+    let n: u64 = s.count;
+    match n <= SOURCE_FILES_MAX_ITEMS {
+        true -> scan(s, 0u64, n, source_id),
+        _ -> SOURCE_FILES_MAX_ITEMS
+    }
+
+    machine scan(
+        s: @LoadedSources,
+        i: u64,
+        n: u64,
+        target: u32
+    ) -> u64
+        requires i <= n && n <= SOURCE_FILES_MAX_ITEMS
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match s.items[i].source_id == target {
+                    true -> i,
+                    _ -> scan(s, i + 1u64, n, target)
+                },
+            _ -> SOURCE_FILES_MAX_ITEMS
+        }
+    }
+}
+
+public machine loaded_sources_text_matches(
+    s: @LoadedSources,
+    index: u64,
+    expected: @[u8]
+) -> bool
+    terminates?
+{
+    let n: u64 = s.count;
+    match index < n && n <= SOURCE_FILES_MAX_ITEMS {
+        true -> {
+            let r: ByteSliceRange = s.items[index].text;
+            match r.len == expected.length && r.offset <= SOURCE_FILES_MAX_TEXT_BYTES && r.len <= SOURCE_FILES_MAX_TEXT_BYTES - r.offset {
+                true -> eq_bytes(@s.text_bytes, r.offset, expected, 0u64),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine eq_bytes(
+        buf: @[u8; 8192],
+        base: u64,
+        expected: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= expected.length && base <= 8192u64 && expected.length <= 8192u64 - base
+        terminates?
+    {
+        transition i < expected.length {
+            true ->
+                match buf[base + i] == expected[i] {
+                    true -> eq_bytes(buf, base, expected, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

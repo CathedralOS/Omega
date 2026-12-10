@@ -5,9 +5,14 @@
 use arena::{Arena, HandleSpan};
 use source_text::SourceId;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub use source_provenance::DependencyScope;
+
+fn empty_source_text() -> Arc<str> {
+    static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from("")))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedSource {
@@ -23,7 +28,7 @@ impl Default for LoadedSource {
         Self {
             source_id: SourceId::default(),
             path: PathBuf::default(),
-            source: Arc::from(""),
+            source: empty_source_text(),
             origin: None,
             scope: DependencyScope::Product,
         }
@@ -63,5 +68,54 @@ impl SourceOrigin {
             self,
             Self::Toolchain | Self::ToolchainContract | Self::ToolchainLibrary
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DependencyScope, LoadedSource, LoadedSources, SourceOrigin};
+    use source_text::SourceId;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    #[test]
+    fn default_loaded_source_shares_empty_arc_storage() {
+        let first = LoadedSource::default();
+        let second = LoadedSource::default();
+        assert!(Arc::ptr_eq(&first.source, &second.source));
+        assert!(first.source.is_empty());
+        assert_eq!(first.origin, None);
+        assert_eq!(first.scope, DependencyScope::Product);
+    }
+
+    #[test]
+    fn loaded_sources_from_iter_and_origin_classification() {
+        assert!(!SourceOrigin::User.is_toolchain());
+        assert!(SourceOrigin::Toolchain.is_toolchain());
+        assert!(SourceOrigin::ToolchainContract.is_toolchain());
+        assert!(SourceOrigin::ToolchainLibrary.is_toolchain());
+
+        let loaded: LoadedSources = [
+            LoadedSource {
+                source_id: SourceId(1),
+                path: PathBuf::from("main.omg"),
+                source: Arc::from("data"),
+                origin: Some(SourceOrigin::User),
+                scope: DependencyScope::Product,
+            },
+            LoadedSource {
+                source_id: SourceId(2),
+                path: PathBuf::from("core.omg"),
+                source: Arc::from(""),
+                origin: Some(SourceOrigin::ToolchainLibrary),
+                scope: DependencyScope::Build,
+            },
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(loaded.batch.len(), 2);
+        let items = loaded.sources.span_or_empty(loaded.batch);
+        assert_eq!(items[0].source.as_ref(), "data");
+        assert_eq!(items[1].origin, Some(SourceOrigin::ToolchainLibrary));
     }
 }
