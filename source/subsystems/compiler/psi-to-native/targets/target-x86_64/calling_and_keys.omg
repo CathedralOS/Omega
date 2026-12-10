@@ -1,0 +1,1390 @@
+// x86-64 ABI selection, constraint-key inventories, and calling-convention
+// constraint-row generators (System V / Microsoft mixed unit calls, mixed
+// aggregate calls, indirect-result calls, vector128 calls, Linux system calls,
+// and packed memory rows).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/constraint_keys.rs`,
+// `register_model/calling/*.rs`, `register_model/operation_keys.rs`, and `register_model/packed_memory.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/constraint_catalog.omg as cc;
+use hosted_kernel.omg as hk;
+use physical_model.omg as pm;
+use form_effects.omg as fe;
+
+// X86_64SelectedAbi tags (`constraint_keys.rs`).
+public const ABI_NONE: u8 = 0u8;
+public const ABI_SYSTEM_V: u8 = 1u8;
+public const ABI_MICROSOFT: u8 = 2u8;
+
+// Pinned key counts (`operation_keys.rs` & `calling/*.rs`).
+public const X86_64_ORDINARY_CONSTRAINT_COUNT: u64 = 414u64;
+public const SYSV_REG_CALL_KEY_COUNT: u64 = 7u64;
+public const MS_REG_CALL_KEY_COUNT: u64 = 5u64;
+public const SYSV_UNIT_CALL_KEY_COUNT: u64 = 7u64;
+public const MS_UNIT_CALL_KEY_COUNT: u64 = 5u64;
+public const SYSV_AGG_CALL_KEY_COUNT: u64 = 14u64;
+public const SYSV_AGG_RET_KEY_COUNT: u64 = 2u64;
+public const MS_AGG_CALL_KEY_COUNT: u64 = 5u64;
+public const MS_AGG_RET_KEY_COUNT: u64 = 1u64;
+public const SYSV_MIXED_UNIT_KEY_COUNT: u64 = 56u64;
+public const MS_MIXED_UNIT_KEY_COUNT: u64 = 26u64;
+public const SYSV_MIXED_AGG_KEY_COUNT: u64 = 112u64;
+public const MS_MIXED_AGG_KEY_COUNT: u64 = 26u64;
+public const SYSV_FLOAT_CALL_KEY_COUNT: u64 = 119u64;
+public const MS_FLOAT_CALL_KEY_COUNT: u64 = 57u64;
+public const SYSV_INDIRECT_AGG_KEY_COUNT: u64 = 54u64;
+public const MS_INDIRECT_AGG_KEY_COUNT: u64 = 15u64;
+public const SYSV_VEC128_AGG_KEY_COUNT: u64 = 63u64;
+public const LINUX_SYSCALL_KEY_COUNT: u64 = 14u64;
+
+// Key constructors.
+public machine key_call(
+    variant: u32
+) -> |cc|::RegisterConstraintKey {
+    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, variant)
+}
+
+public machine key_ret(
+    variant: u32
+) -> |cc|::RegisterConstraintKey {
+    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_RETURN, variant)
+}
+
+public machine key_syscall(
+    variant: u32
+) -> |cc|::RegisterConstraintKey {
+    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, variant)
+}
+
+public machine key_insn(
+    variant: u32
+) -> |cc|::RegisterConstraintKey {
+    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, variant)
+}
+
+public machine key_inline_asm(
+    variant: u32
+) -> |cc|::RegisterConstraintKey {
+    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INLINE_ASSEMBLY, variant)
+}
+
+// Core call/return/instruction variants (`call_keys.rs`, `operation_keys.rs`, `packed_memory.rs`).
+public const CALL_SYSTEM_V_BASE: u32 = 0u32;
+public const CALL_MICROSOFT_BASE: u32 = 1u32;
+public const CALL_SYSTEM_V_I64_PAIR_TO_I64: u32 = 3u32;
+public const CALL_MICROSOFT_UNIT_2: u32 = 700u32;
+public const CALL_NORM_FOREIGN_SYSV: u32 = 3000u32;
+public const CALL_NORM_FOREIGN_MS: u32 = 3300u32;
+
+public const RET_SYSTEM_V_I64: u32 = 0u32;
+public const RET_MICROSOFT_I64: u32 = 1u32;
+public const RET_SYSTEM_V_UNIT: u32 = 2u32;
+public const RET_MICROSOFT_UNIT: u32 = 3u32;
+public const RET_FLOAT_SYSV: u32 = 1600u32;
+public const RET_FLOAT_MS: u32 = 1601u32;
+public const RET_VEC128_SYSV: u32 = 4000u32;
+
+public const INSN_MATERIALIZE_I64: u32 = 0u32;
+public const INSN_COPY_I64: u32 = 1u32;
+public const INSN_COMPARE_I64_ZERO: u32 = 2u32;
+public const INSN_CONDITIONAL_BRANCH: u32 = 3u32;
+public const INSN_ADD_I64: u32 = 4u32;
+public const INSN_ADD_I64_IMM: u32 = 5u32;
+public const INSN_SUBTRACT_I64: u32 = 6u32;
+public const INSN_SUBTRACT_I64_IMM: u32 = 7u32;
+public const INSN_COMPARE_I64: u32 = 8u32;
+public const INSN_JUMP: u32 = 9u32;
+public const INSN_LOAD64: u32 = 700u32;
+public const INSN_HOSTED_WRITE_BYTE: u32 = 704u32;
+public const INSN_HOSTED_EXIT_PROCESS: u32 = 715u32;
+public const INSN_HOSTED_READ_BYTE: u32 = 717u32;
+public const INSN_LOAD_PACKED: u32 = 734u32;
+public const INSN_STORE_PACKED: u32 = 735u32;
+public const INSN_CRASH: u32 = 780u32;
+public const INSN_ATOMIC_FENCE: u32 = 800u32;
+public const INSN_MEMORY_FENCE: u32 = 801u32;
+public const INSN_ACCESSOR_READ: u32 = 900u32;
+public const INSN_ACCESSOR_WRITE: u32 = 901u32;
+public const INSN_FLAGS_SNAPSHOT: u32 = 902u32;
+public const INSN_FLAGS_RESTORE: u32 = 905u32;
+public const INSN_PRIVILEGED_CRASH: u32 = 915u32;
+
+public data OptKey [copy] {
+    some: bool;
+    key: |cc|::RegisterConstraintKey;
+}
+
+public data TargetX86KeyCounts [copy] {
+    valid: bool;
+    abi: u8;
+    has_hosted_io: bool;
+    has_linux_syscalls: bool;
+    call_unit_count: u64;
+    call_unit_mixed_count: u64;
+    call_scalar_count: u64;
+    call_normalized_foreign_count: u64;
+    call_aggregate_count: u64;
+    return_aggregate_count: u64;
+    return_float_count: u64;
+    return_i64: |cc|::RegisterConstraintKey;
+    return_unit: |cc|::RegisterConstraintKey;
+}
+
+public data CallRowPoolCursor [copy] {
+    ok: bool;
+    row_len: u64;
+    op_len: u64;
+    unit_len: u64;
+}
+
+// --- ABI & key-inventory queries (`constraint_keys.rs` & `operation_keys.rs`) ---
+
+public machine x86_64_selected_abi(
+    target: |tp|::NativeTarget
+) -> u8 {
+    transition target.architecture != |tp|::ARCH_X86_64 {
+        true -> ABI_NONE,
+        _ -> {
+            transition target.object_format == |tp|::FMT_ELF || target.object_format == |tp|::FMT_MACHO {
+                true -> ABI_SYSTEM_V,
+                _ -> {
+                    match target.object_format == |tp|::FMT_COFF {
+                        true -> ABI_MICROSOFT,
+                        _ -> ABI_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine x86_64_required_constraint_total(
+) -> u64 {
+    X86_64_ORDINARY_CONSTRAINT_COUNT + SYSV_REG_CALL_KEY_COUNT + MS_REG_CALL_KEY_COUNT + SYSV_UNIT_CALL_KEY_COUNT + MS_UNIT_CALL_KEY_COUNT + SYSV_AGG_CALL_KEY_COUNT + SYSV_AGG_RET_KEY_COUNT + MS_AGG_CALL_KEY_COUNT + MS_AGG_RET_KEY_COUNT + 2u64 + SYSV_MIXED_UNIT_KEY_COUNT + MS_MIXED_UNIT_KEY_COUNT + SYSV_MIXED_AGG_KEY_COUNT + MS_MIXED_AGG_KEY_COUNT + SYSV_FLOAT_CALL_KEY_COUNT + MS_FLOAT_CALL_KEY_COUNT + 2u64 + SYSV_INDIRECT_AGG_KEY_COUNT + MS_INDIRECT_AGG_KEY_COUNT + SYSV_VEC128_AGG_KEY_COUNT + 1u64 + LINUX_SYSCALL_KEY_COUNT + 2u64
+}
+
+public machine x86_64_selected_key_counts(
+    target: |tp|::NativeTarget
+) -> TargetX86KeyCounts {
+    let abi: u8 = x86_64_selected_abi(target);
+    transition abi == ABI_NONE {
+        true ->
+            TargetX86KeyCounts {
+                valid: false,
+                abi: ABI_NONE,
+                has_hosted_io: false,
+                has_linux_syscalls: false,
+                call_unit_count: 0u64,
+                call_unit_mixed_count: 0u64,
+                call_scalar_count: 0u64,
+                call_normalized_foreign_count: 0u64,
+                call_aggregate_count: 0u64,
+                return_aggregate_count: 0u64,
+                return_float_count: 0u64,
+                return_i64: key_ret(0u32),
+                return_unit: key_ret(0u32)
+            },
+        _ -> {
+            let is_ms: bool = abi == ABI_MICROSOFT;
+            let hosted: bool = |hk|::hosted_syscall_target(target);
+            let linux_sc: bool = target.object_format == |tp|::FMT_ELF;
+            let extra_sc: u64 = match linux_sc {
+                true -> LINUX_SYSCALL_KEY_COUNT,
+                _ -> 0u64
+            };
+            transition is_ms {
+                true ->
+                    TargetX86KeyCounts {
+                        valid: true,
+                        abi: ABI_MICROSOFT,
+                        has_hosted_io: hosted,
+                        has_linux_syscalls: false,
+                        call_unit_count: MS_UNIT_CALL_KEY_COUNT,
+                        call_unit_mixed_count: MS_MIXED_UNIT_KEY_COUNT,
+                        call_scalar_count: MS_REG_CALL_KEY_COUNT + MS_FLOAT_CALL_KEY_COUNT,
+                        call_normalized_foreign_count: 1u64,
+                        call_aggregate_count: MS_AGG_CALL_KEY_COUNT + MS_MIXED_AGG_KEY_COUNT + MS_INDIRECT_AGG_KEY_COUNT,
+                        return_aggregate_count: MS_AGG_RET_KEY_COUNT,
+                        return_float_count: 1u64,
+                        return_i64: key_ret(RET_MICROSOFT_I64),
+                        return_unit: key_ret(RET_MICROSOFT_UNIT)
+                    },
+                _ ->
+                    TargetX86KeyCounts {
+                        valid: true,
+                        abi: ABI_SYSTEM_V,
+                        has_hosted_io: hosted,
+                        has_linux_syscalls: linux_sc,
+                        call_unit_count: SYSV_UNIT_CALL_KEY_COUNT,
+                        call_unit_mixed_count: SYSV_MIXED_UNIT_KEY_COUNT,
+                        call_scalar_count: SYSV_REG_CALL_KEY_COUNT + SYSV_FLOAT_CALL_KEY_COUNT,
+                        call_normalized_foreign_count: 1u64 + extra_sc,
+                        call_aggregate_count: SYSV_AGG_CALL_KEY_COUNT + SYSV_MIXED_AGG_KEY_COUNT + SYSV_INDIRECT_AGG_KEY_COUNT + SYSV_VEC128_AGG_KEY_COUNT,
+                        return_aggregate_count: SYSV_AGG_RET_KEY_COUNT + 1u64,
+                        return_float_count: 1u64,
+                        return_i64: key_ret(RET_SYSTEM_V_I64),
+                        return_unit: key_ret(RET_SYSTEM_V_UNIT)
+                    }
+            }
+        }
+    }
+}
+
+// --- Indexed key lookup helpers (`calling/*.rs`) ---
+
+public machine system_v_register_call_key_at(
+    idx: u64
+) -> OptKey {
+    match idx {
+        0u64 -> OptKey { some: true, key: key_call(4u32) },
+        1u64 -> OptKey { some: true, key: key_call(5u32) },
+        2u64 -> OptKey { some: true, key: key_call(3u32) },
+        3u64 -> OptKey { some: true, key: key_call(6u32) },
+        4u64 -> OptKey { some: true, key: key_call(7u32) },
+        5u64 -> OptKey { some: true, key: key_call(8u32) },
+        6u64 -> OptKey { some: true, key: key_call(9u32) },
+        _ -> OptKey { some: false, key: key_call(0u32) }
+    }
+}
+
+public machine microsoft_register_call_key_at(
+    idx: u64
+) -> OptKey {
+    transition idx < MS_REG_CALL_KEY_COUNT {
+        true -> OptKey { some: true, key: key_call(10u32 + (idx as u32)) },
+        _ -> OptKey { some: false, key: key_call(0u32) }
+    }
+}
+
+public machine system_v_register_unit_call_key_at(
+    arity: u64
+) -> OptKey {
+    transition arity < SYSV_UNIT_CALL_KEY_COUNT {
+        true -> OptKey { some: true, key: key_call(740u32 + (arity as u32)) },
+        _ -> OptKey { some: false, key: key_call(0u32) }
+    }
+}
+
+public machine microsoft_register_unit_call_key_at(
+    arity: u64
+) -> OptKey {
+    transition arity < MS_UNIT_CALL_KEY_COUNT {
+        true -> {
+            let v: u32 = match arity == 2u64 {
+                true -> 700u32,
+                _ -> {
+                    720u32 + (arity as u32)
+                }
+            };
+            OptKey { some: true, key: key_call(v) }
+        },
+        _ -> OptKey { some: false, key: key_call(0u32) }
+    }
+}
+
+public machine mixed_unit_call_key_at(
+    microsoft: bool,
+    idx: u64
+) -> OptKey {
+    transition microsoft {
+        true -> {
+            match idx < MS_MIXED_UNIT_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(900u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        },
+        _ -> {
+            match idx < SYSV_MIXED_UNIT_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(800u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        }
+    }
+}
+
+public machine mixed_aggregate_call_key_at(
+    microsoft: bool,
+    idx: u64
+) -> OptKey {
+    transition microsoft {
+        true -> {
+            match idx < MS_MIXED_AGG_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(1220u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        },
+        _ -> {
+            match idx < SYSV_MIXED_AGG_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(1100u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        }
+    }
+}
+
+public machine float_scalar_call_key_at(
+    microsoft: bool,
+    idx: u64
+) -> OptKey {
+    transition microsoft {
+        true -> {
+            match idx < MS_FLOAT_CALL_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(1800u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        },
+        _ -> {
+            match idx < SYSV_FLOAT_CALL_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(1600u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        }
+    }
+}
+
+public machine indirect_aggregate_call_key_at(
+    microsoft: bool,
+    idx: u64
+) -> OptKey {
+    transition microsoft {
+        true -> {
+            match idx < MS_INDIRECT_AGG_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(2300u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        },
+        _ -> {
+            match idx < SYSV_INDIRECT_AGG_KEY_COUNT {
+                true -> OptKey { some: true, key: key_call(2200u32 + (idx as u32)) },
+                _ -> OptKey { some: false, key: key_call(0u32) }
+            }
+        }
+    }
+}
+
+public machine system_v_vector128_aggregate_call_key_at(
+    idx: u64
+) -> OptKey {
+    transition idx < SYSV_VEC128_AGG_KEY_COUNT {
+        true -> OptKey { some: true, key: key_call(4000u32 + (idx as u32)) },
+        _ -> OptKey { some: false, key: key_call(0u32) }
+    }
+}
+
+public machine linux_system_call_key_at(
+    idx: u64
+) -> OptKey {
+    transition idx < LINUX_SYSCALL_KEY_COUNT {
+        true -> OptKey { some: true, key: key_syscall(100u32 + (idx as u32)) },
+        _ -> OptKey { some: false, key: key_syscall(0u32) }
+    }
+}
+
+// --- Flat-pool RegisterInstructionConstraint row builders (`calling/*.rs`, `packed_memory.rs`) ---
+
+machine fixed_op(
+    operand: u16,
+    access: u8,
+    class_id: u16,
+    view_id: u16
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: class_id,
+        has_fixed_view: true,
+        fixed_view: view_id,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    }
+}
+
+machine alloc_early_op(
+    operand: u16,
+    access: u8,
+    early_clobber: bool
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: |pm|::CLASS_GPR64,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: early_clobber
+    }
+}
+
+machine sysv_gpr_view(
+    pos: u64
+) -> u16 {
+    match pos {
+        0u64 -> |pm|::VIEW_RDI,
+        1u64 -> |pm|::VIEW_RSI,
+        2u64 -> |pm|::VIEW_RDX,
+        3u64 -> |pm|::VIEW_RCX,
+        4u64 -> |pm|::VIEW_R8,
+        _ -> |pm|::VIEW_R9
+    }
+}
+
+machine ms_gpr_view(
+    pos: u64
+) -> u16 {
+    match pos {
+        0u64 -> |pm|::VIEW_RCX,
+        1u64 -> |pm|::VIEW_RDX,
+        2u64 -> |pm|::VIEW_R8,
+        _ -> |pm|::VIEW_R9
+    }
+}
+
+machine xmm_view(
+    pos: u64
+) -> u16
+    requires pos < 8u64
+{
+    |pm|::VIEW_XMM0_BASE + (pos as u16)
+}
+
+machine syscall_arg_view(
+    pos: u64
+) -> u16 {
+    match pos {
+        0u64 -> |pm|::VIEW_RDI,
+        1u64 -> |pm|::VIEW_RSI,
+        2u64 -> |pm|::VIEW_RDX,
+        3u64 -> |pm|::VIEW_R10,
+        4u64 -> |pm|::VIEW_R8,
+        _ -> |pm|::VIEW_R9
+    }
+}
+
+public machine op_def_rax(
+) -> |cc|::RegisterOperandConstraint {
+    fixed_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, |pm|::VIEW_RAX)
+}
+
+public machine op_def_rdx(
+) -> |cc|::RegisterOperandConstraint {
+    fixed_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, |pm|::VIEW_RDX)
+}
+
+public machine op_def_xmm0(
+) -> |cc|::RegisterOperandConstraint {
+    fixed_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, |pm|::VIEW_XMM0_BASE)
+}
+
+// Appends all 56 System V mixed unit call rows (keys `call(800..856)`) into flat pools.
+public machine append_system_v_mixed_unit_call_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    cur: CallRowPoolCursor,
+    base: |cc|::RegisterInstructionConstraint
+) -> CallRowPoolCursor
+    terminates?
+{
+    transition !cur.ok {
+        true -> cur,
+        _ -> outer(rows, op_pool, cur, base, 0u64, 0u32)
+    }
+
+    machine outer(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        cur: CallRowPoolCursor,
+        base: |cc|::RegisterInstructionConstraint,
+        g: u64,
+        ord: u32
+    ) -> CallRowPoolCursor
+        requires g <= 7u64 && ord <= 56u32
+        terminates?
+    {
+        transition g < 7u64 && cur.ok {
+            true -> {
+                let next: CallRowPoolCursor = inner(rows, op_pool, cur, base, g, 1u64, ord);
+                transition ord <= 48u32 {
+                    true -> outer(rows, op_pool, next, base, g + 1u64, ord + 8u32),
+                    _ -> next
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine inner(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        cur: CallRowPoolCursor,
+        base: |cc|::RegisterInstructionConstraint,
+        g: u64,
+        f: u64,
+        ord: u32
+    ) -> CallRowPoolCursor
+        requires g <= 6u64 && f >= 1u64 && f <= 9u64 && ord <= 56u32
+        terminates?
+    {
+        transition f <= 8u64 && cur.ok && ord < 56u32 {
+            true -> {
+                let needed: u64 = g + f;
+                transition cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.op_len + needed > op_pool.length {
+                    true -> CallRowPoolCursor {
+                            ok: false,
+                            row_len: cur.row_len,
+                            op_len: cur.op_len,
+                            unit_len: cur.unit_len
+                        },
+                    _ -> {
+                        let start: u64 = cur.op_len;
+                        write_gprs(op_pool, start, 0u64, g);
+                        write_xmms(op_pool, start + g, g, 0u64, f);
+                        let end: u64 = start + needed;
+                        rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
+                            id: cur.row_len as u16,
+                            key: key_call(800u32 + ord),
+                            operands: |rv|::SliceRange { start: start, end: end },
+                            implicit_uses: base.implicit_uses,
+                            implicit_defs: base.implicit_defs,
+                            clobbers: base.clobbers
+                        };
+                        let next_cur: CallRowPoolCursor = CallRowPoolCursor {
+                            ok: true,
+                            row_len: cur.row_len + 1u64,
+                            op_len: end,
+                            unit_len: cur.unit_len
+                        };
+                        inner(rows, op_pool, next_cur, base, g, f + 1u64, ord + 1u32)
+                    }
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine write_gprs(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        base: u64,
+        i: u64,
+        count: u64
+    )
+        requires i <= count && count <= 6u64 && base <= 1000000000u64 && base + count <= op_pool.length
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                op_pool[base + i] = fixed_op(i as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, sysv_gpr_view(i));
+                write_gprs(op_pool, base, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_xmms(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        base: u64,
+        op_base: u64,
+        i: u64,
+        count: u64
+    )
+        requires i <= count && count <= 8u64 && op_base <= 6u64 && base <= 1000000006u64 && base + count <= op_pool.length
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                op_pool[base + i] = fixed_op((op_base + i) as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, xmm_view(i));
+                write_xmms(op_pool, base, op_base, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Appends all 26 Microsoft x64 mixed unit call rows (keys `call(900..926)`) into flat pools.
+public machine append_microsoft_mixed_unit_call_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    cur: CallRowPoolCursor,
+    base: |cc|::RegisterInstructionConstraint
+) -> CallRowPoolCursor
+    terminates?
+{
+    transition !cur.ok {
+        true -> cur,
+        _ -> walk_arity(rows, op_pool, cur, base, 1u64, 0u32)
+    }
+
+    machine mask_limit(
+        arity: u64
+    ) -> u32
+        ensures result >= 2u32 && result <= 16u32
+    {
+        match arity {
+            1u64 -> 2u32,
+            2u64 -> 4u32,
+            3u64 -> 8u32,
+            _ -> 16u32
+        }
+    }
+
+    machine bit_set(
+        mask: u32,
+        pos: u64
+    ) -> bool {
+        let bit: u32 = match pos {
+            0u64 -> 1u32,
+            1u64 -> 2u32,
+            2u64 -> 4u32,
+            _ -> 8u32
+        };
+        ((mask / bit) % 2u32) == 1u32
+    }
+
+    machine walk_arity(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        cur: CallRowPoolCursor,
+        base: |cc|::RegisterInstructionConstraint,
+        arity: u64,
+        ord: u32
+    ) -> CallRowPoolCursor
+        requires arity >= 1u64 && arity <= 5u64 && ord <= 26u32
+        terminates?
+    {
+        transition arity <= 4u64 && cur.ok {
+            true -> {
+                let lim: u32 = mask_limit(arity);
+                let next: CallRowPoolCursor = walk_mask(rows, op_pool, cur, base, arity, 1u32, lim, ord);
+                let delta: u32 = lim - 1u32;
+                transition ord + delta <= 26u32 {
+                    true -> walk_arity(rows, op_pool, next, base, arity + 1u64, ord + delta),
+                    _ -> next
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine walk_mask(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        cur: CallRowPoolCursor,
+        base: |cc|::RegisterInstructionConstraint,
+        arity: u64,
+        mask: u32,
+        lim: u32,
+        ord: u32
+    ) -> CallRowPoolCursor
+        requires arity >= 1u64 && arity <= 4u64 && mask >= 1u32 && mask <= lim && lim <= 16u32 && ord <= 26u32
+        terminates?
+    {
+        transition mask < lim && cur.ok && ord < 26u32 {
+            true -> {
+                transition cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.op_len + arity > op_pool.length {
+                    true -> CallRowPoolCursor {
+                            ok: false,
+                            row_len: cur.row_len,
+                            op_len: cur.op_len,
+                            unit_len: cur.unit_len
+                        },
+                    _ -> {
+                        let start: u64 = cur.op_len;
+                        let after_g: u64 = emit_ms_pass(op_pool, start, arity, mask, false, 0u64, 0u64);
+                        let total: u64 = emit_ms_pass(op_pool, start, arity, mask, true, 0u64, after_g);
+                        let end: u64 = start + total;
+                        rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
+                            id: cur.row_len as u16,
+                            key: key_call(900u32 + ord),
+                            operands: |rv|::SliceRange { start: start, end: end },
+                            implicit_uses: base.implicit_uses,
+                            implicit_defs: base.implicit_defs,
+                            clobbers: base.clobbers
+                        };
+                        let next_cur: CallRowPoolCursor = CallRowPoolCursor {
+                            ok: true,
+                            row_len: cur.row_len + 1u64,
+                            op_len: end,
+                            unit_len: cur.unit_len
+                        };
+                        walk_mask(rows, op_pool, next_cur, base, arity, mask + 1u32, lim, ord + 1u32)
+                    }
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine emit_ms_pass(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        start: u64,
+        arity: u64,
+        mask: u32,
+        want_float: bool,
+        pos: u64,
+        written: u64
+    ) -> u64
+        requires arity <= 4u64 && pos <= arity && written <= arity && start <= 1000000000u64 && start + arity <= op_pool.length
+        ensures result <= arity
+        terminates?
+    {
+        transition pos < arity {
+            true -> {
+                let is_f: bool = bit_set(mask, pos);
+                transition is_f == want_float && written < arity {
+                    true -> {
+                        let cls: u16 = match want_float {
+                            true -> |pm|::CLASS_VECTOR128,
+                            _ -> |pm|::CLASS_GPR64
+                        };
+                        let vid: u16 = match want_float {
+                            true -> xmm_view(pos),
+                            _ -> ms_gpr_view(pos)
+                        };
+                        op_pool[start + written] = fixed_op(written as u16, |cc|::OP_ACCESS_USE, cls, vid);
+                        emit_ms_pass(op_pool, start, arity, mask, want_float, pos + 1u64, written + 1u64)
+                    },
+                    _ -> emit_ms_pass(op_pool, start, arity, mask, want_float, pos + 1u64, written)
+                }
+            },
+            _ -> written
+        }
+    }
+}
+
+// Derives a call row by appending 1 or 2 fixed Def result operands (e.g., `rax`, `rax+rdx`, or `xmm0`)
+// and filtering out the corresponding result unit ranges from clobbers (`mixed_aggregate_calls.rs`, `vector_calls.rs`).
+public machine derive_call_row_with_result_defs(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: CallRowPoolCursor,
+    src: |cc|::RegisterInstructionConstraint,
+    new_key: |cc|::RegisterConstraintKey,
+    extra_count: u8,
+    extra0: |cc|::RegisterOperandConstraint,
+    extra1: |cc|::RegisterOperandConstraint,
+    strip_lo0: u16,
+    strip_hi0: u16,
+    strip_lo1: u16,
+    strip_hi1: u16
+) -> CallRowPoolCursor
+    terminates?
+{
+    let row_i: u64 = cur.row_len;
+    let op_start: u64 = cur.op_len;
+    let clob_start: u64 = cur.unit_len;
+    let src_op_start: u64 = src.operands.start;
+    let src_op_end: u64 = src.operands.end;
+    let src_clob_start: u64 = src.clobbers.start;
+    let src_clob_end: u64 = src.clobbers.end;
+    let fail: CallRowPoolCursor = CallRowPoolCursor {
+        ok: false,
+        row_len: row_i,
+        op_len: op_start,
+        unit_len: clob_start
+    };
+    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && src_op_start <= src_op_end && src_op_start <= 1000000000u64 && src_op_end <= op_pool.length
+            && src_clob_start <= src_clob_end && src_clob_end <= unit_pool.length && op_start <= 1000000000u64 && clob_start <= 1000000000u64 {
+        true -> {
+            let src_ops: u64 = src_op_end - src_op_start;
+            let ec: u64 = match extra_count >= 2u8 {
+                true -> 2u64,
+                _ -> {
+                    match extra_count == 1u8 {
+                        true -> 1u64,
+                        _ -> 0u64
+                    }
+                }
+            };
+            let src_clobs: u64 = src_clob_end - src_clob_start;
+            transition src_ops <= 64u64 && src_clobs <= 128u64 {
+                true ->
+                    apply(
+                        rows,
+                        op_pool,
+                        unit_pool,
+                        row_i,
+                        op_start,
+                        clob_start,
+                        src,
+                        new_key,
+                        src_op_start,
+                        src_ops,
+                        ec,
+                        src_clob_start,
+                        src_clob_end,
+                        src_clobs,
+                        extra0,
+                        extra1,
+                        strip_lo0,
+                        strip_hi0,
+                        strip_lo1,
+                        strip_hi1
+                    ),
+                _ -> fail
+            }
+        },
+        _ -> fail
+    }
+
+    machine apply(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_pool: @mutable [u16],
+        row_i: u64,
+        op_start: u64,
+        clob_start: u64,
+        src: |cc|::RegisterInstructionConstraint,
+        new_key: |cc|::RegisterConstraintKey,
+        src_op_start: u64,
+        src_ops: u64,
+        ec: u64,
+        src_clob_start: u64,
+        src_clob_end: u64,
+        src_clobs: u64,
+        extra0: |cc|::RegisterOperandConstraint,
+        extra1: |cc|::RegisterOperandConstraint,
+        strip_lo0: u16,
+        strip_hi0: u16,
+        strip_lo1: u16,
+        strip_hi1: u16
+    ) -> CallRowPoolCursor
+        requires row_i < rows.length
+            && row_i <= 65535u64
+            && op_start <= 1000000000u64
+            && clob_start <= 1000000000u64
+            && src_op_start <= 1000000000u64
+            && src_ops <= 64u64
+            && ec <= 2u64
+            && src_clobs <= 128u64
+            && src_op_start + src_ops <= op_pool.length
+            && src_clob_start <= src_clob_end
+            && src_clob_end <= unit_pool.length
+        terminates?
+    {
+        let mid: u64 = op_start + src_ops;
+        let op_end: u64 = mid + ec;
+        let clob_cap: u64 = clob_start + src_clobs;
+        transition op_end <= op_pool.length && clob_cap <= unit_pool.length {
+            true -> {
+                copy_ops(op_pool, src_op_start, op_start, 0u64, src_ops);
+                write_extra_defs(op_pool, mid, src_ops, ec, extra0, extra1);
+                let clob_end: u64 = filter_clobs(unit_pool, src_clob_start, src_clob_end, clob_start, strip_lo0, strip_hi0, strip_lo1, strip_hi1, clob_cap);
+                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                    id: row_i as u16,
+                    key: new_key,
+                    operands: |rv|::SliceRange { start: op_start, end: op_end },
+                    implicit_uses: src.implicit_uses,
+                    implicit_defs: src.implicit_defs,
+                    clobbers: |rv|::SliceRange { start: clob_start, end: clob_end }
+                };
+                CallRowPoolCursor {
+                    ok: true,
+                    row_len: row_i + 1u64,
+                    op_len: op_end,
+                    unit_len: clob_end
+                }
+            },
+            _ -> CallRowPoolCursor {
+                    ok: false,
+                    row_len: row_i,
+                    op_len: op_start,
+                    unit_len: clob_start
+                }
+        }
+    }
+
+    machine write_extra_defs(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        mid: u64,
+        src_ops: u64,
+        ec: u64,
+        extra0: |cc|::RegisterOperandConstraint,
+        extra1: |cc|::RegisterOperandConstraint
+    )
+        requires src_ops <= 64u64 && ec <= 2u64 && mid <= 1000000064u64
+    {
+        transition ec >= 1u64 && mid < op_pool.length {
+            true -> {
+                op_pool[mid] = |cc|::RegisterOperandConstraint {
+                    operand: src_ops as u16,
+                    access: extra0.access,
+                    class_id: extra0.class_id,
+                    has_fixed_view: extra0.has_fixed_view,
+                    fixed_view: extra0.fixed_view,
+                    has_tied_to: extra0.has_tied_to,
+                    tied_to: extra0.tied_to,
+                    early_clobber: extra0.early_clobber
+                };
+                transition ec == 2u64 && mid + 1u64 < op_pool.length {
+                    true -> {
+                        op_pool[mid + 1u64] = |cc|::RegisterOperandConstraint {
+                            operand: (src_ops + 1u64) as u16,
+                            access: extra1.access,
+                            class_id: extra1.class_id,
+                            has_fixed_view: extra1.has_fixed_view,
+                            fixed_view: extra1.fixed_view,
+                            has_tied_to: extra1.has_tied_to,
+                            tied_to: extra1.tied_to,
+                            early_clobber: extra1.early_clobber
+                        };
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_ops(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        src_base: u64,
+        dst_base: u64,
+        i: u64,
+        count: u64
+    )
+        requires i <= count
+            && count <= 64u64
+            && src_base <= 1000000000u64
+            && src_base + count <= op_pool.length
+            && dst_base <= 1000000000u64
+            && dst_base + count <= op_pool.length
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                op_pool[dst_base + i] = op_pool[src_base + i];
+                copy_ops(op_pool, src_base, dst_base, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine filter_clobs(
+        unit_pool: @mutable [u16],
+        src_pos: u64,
+        src_end: u64,
+        dst_pos: u64,
+        lo0: u16,
+        hi0: u16,
+        lo1: u16,
+        hi1: u16,
+        dst_cap: u64
+    ) -> u64
+        requires src_pos <= src_end && src_end <= unit_pool.length && dst_pos <= dst_cap && dst_cap <= unit_pool.length
+        ensures result <= dst_cap
+        terminates?
+    {
+        transition src_pos < src_end {
+            true -> {
+                let u: u16 = unit_pool[src_pos];
+                let drop0: bool = lo0 <= hi0 && u >= lo0 && u <= hi0;
+                let drop1: bool = lo1 <= hi1 && u >= lo1 && u <= hi1;
+                transition !drop0 && !drop1 && dst_pos < dst_cap {
+                    true -> {
+                        unit_pool[dst_pos] = u;
+                        filter_clobs(unit_pool, src_pos + 1u64, src_end, dst_pos + 1u64, lo0, hi0, lo1, hi1, dst_cap)
+                    },
+                    _ -> filter_clobs(unit_pool, src_pos + 1u64, src_end, dst_pos, lo0, hi0, lo1, hi1, dst_cap)
+                }
+            },
+            _ -> dst_pos
+        }
+    }
+}
+
+// Derives an indirect-aggregate call row by rotating the hidden pointer operand (`rdi` for System V,
+// `rcx` for Microsoft) to the end and renumbering operands `0..len` (`indirect_results.rs`).
+public machine derive_indirect_aggregate_call_row(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    cur: CallRowPoolCursor,
+    src: |cc|::RegisterInstructionConstraint,
+    new_key: |cc|::RegisterConstraintKey,
+    pointer_view: u16
+) -> CallRowPoolCursor
+    terminates?
+{
+    let row_i: u64 = cur.row_len;
+    let dst: u64 = cur.op_len;
+    let src_start: u64 = src.operands.start;
+    let src_end: u64 = src.operands.end;
+    let fail: CallRowPoolCursor = CallRowPoolCursor {
+        ok: false,
+        row_len: row_i,
+        op_len: dst,
+        unit_len: cur.unit_len
+    };
+    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && src_start <= src_end && src_start <= 1000000000u64 && src_end <= op_pool.length
+            && dst <= 1000000000u64 {
+        true -> {
+            let n: u64 = src_end - src_start;
+            transition n > 0u64 && n <= 64u64 {
+                true -> apply(rows, op_pool, cur.unit_len, row_i, dst, src, new_key, pointer_view, src_start, n),
+                _ -> fail
+            }
+        },
+        _ -> fail
+    }
+
+    machine apply(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_len: u64,
+        row_i: u64,
+        dst: u64,
+        src: |cc|::RegisterInstructionConstraint,
+        new_key: |cc|::RegisterConstraintKey,
+        pointer_view: u16,
+        src_start: u64,
+        n: u64
+    ) -> CallRowPoolCursor
+        requires row_i < rows.length
+            && row_i <= 65535u64
+            && dst <= 1000000000u64
+            && src_start <= 1000000000u64
+            && n >= 1u64
+            && n <= 64u64
+            && src_start + n <= op_pool.length
+        terminates?
+    {
+        let fail: CallRowPoolCursor = CallRowPoolCursor { ok: false, row_len: row_i, op_len: dst, unit_len: unit_len };
+        let op_end: u64 = dst + n;
+        transition op_end <= op_pool.length {
+            true -> {
+                let found: u64 = find_view(@op_pool[..], src_start, n, pointer_view, 0u64);
+                transition found < n {
+                    true -> {
+                        let last_i: u64 = n - 1u64;
+                        let src_idx: u64 = src_start + found;
+                        let dst_last: u64 = dst + last_i;
+                        transition src_idx < op_pool.length && dst_last < op_pool.length {
+                            true -> {
+                                emit_rotated(op_pool, src_start, dst, n, found, 0u64, 0u64);
+                                let h: |cc|::RegisterOperandConstraint = op_pool[src_idx];
+                                op_pool[dst_last] = |cc|::RegisterOperandConstraint {
+                                    operand: last_i as u16,
+                                    access: h.access,
+                                    class_id: h.class_id,
+                                    has_fixed_view: h.has_fixed_view,
+                                    fixed_view: h.fixed_view,
+                                    has_tied_to: h.has_tied_to,
+                                    tied_to: h.tied_to,
+                                    early_clobber: h.early_clobber
+                                };
+                                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                                    id: row_i as u16,
+                                    key: new_key,
+                                    operands: |rv|::SliceRange { start: dst, end: op_end },
+                                    implicit_uses: src.implicit_uses,
+                                    implicit_defs: src.implicit_defs,
+                                    clobbers: src.clobbers
+                                };
+                                CallRowPoolCursor {
+                                    ok: true,
+                                    row_len: row_i + 1u64,
+                                    op_len: op_end,
+                                    unit_len: unit_len
+                                }
+                            },
+                            _ -> fail
+                        }
+                    },
+                    _ -> fail
+                }
+            },
+            _ -> fail
+        }
+    }
+
+    machine find_view(
+        op_pool: @[|cc|::RegisterOperandConstraint],
+        base: u64,
+        n: u64,
+        vid: u16,
+        i: u64
+    ) -> u64
+        requires i <= n && n <= 64u64 && base <= 1000000000u64 && base + n <= op_pool.length
+        ensures result <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let op: |cc|::RegisterOperandConstraint = op_pool[base + i];
+                transition op.has_fixed_view && op.fixed_view == vid {
+                    true -> i,
+                    _ -> find_view(op_pool, base, n, vid, i + 1u64)
+                }
+            },
+            _ -> n
+        }
+    }
+
+    machine emit_rotated(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        src_base: u64,
+        dst_base: u64,
+        n: u64,
+        skip: u64,
+        i: u64,
+        out_i: u64
+    )
+        requires i <= n
+            && out_i <= n
+            && n <= 64u64
+            && src_base <= 1000000000u64
+            && src_base + n <= op_pool.length
+            && dst_base <= 1000000000u64
+            && dst_base + n <= op_pool.length
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                transition i != skip && out_i < n {
+                    true -> {
+                        let o: |cc|::RegisterOperandConstraint = op_pool[src_base + i];
+                        op_pool[dst_base + out_i] = |cc|::RegisterOperandConstraint {
+                            operand: out_i as u16,
+                            access: o.access,
+                            class_id: o.class_id,
+                            has_fixed_view: o.has_fixed_view,
+                            fixed_view: o.fixed_view,
+                            has_tied_to: o.has_tied_to,
+                            tied_to: o.tied_to,
+                            early_clobber: o.early_clobber
+                        };
+                        emit_rotated(op_pool, src_base, dst_base, n, skip, i + 1u64, out_i + 1u64)
+                    },
+                    _ -> emit_rotated(op_pool, src_base, dst_base, n, skip, i + 1u64, out_i)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Appends all 14 Linux x86-64 system call rows (`system_calls.rs`: 0..=6 args x {unit, rax result}).
+// Clobbers: `rax`(0..3), `rcx`(8..11), `r11`(44..47), `rflags`(96..97) -> 14 units (or 10 without `rax`).
+public machine append_linux_system_call_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: CallRowPoolCursor
+) -> CallRowPoolCursor
+    terminates?
+{
+    transition !cur.ok {
+        true -> cur,
+        _ -> walk(rows, op_pool, unit_pool, cur, 0u64)
+    }
+
+    machine walk(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_pool: @mutable [u16],
+        cur: CallRowPoolCursor,
+        idx: u64
+    ) -> CallRowPoolCursor
+        requires idx <= 14u64
+        terminates?
+    {
+        transition idx < 14u64 && cur.ok {
+            true -> {
+                let has_res: bool = idx >= 7u64;
+                let argc: u64 = match has_res {
+                    true -> {
+                        idx - 7u64
+                    },
+                    _ -> idx
+                };
+                let n_ops: u64 = match has_res {
+                    true -> {
+                        argc + 1u64
+                    },
+                    _ -> argc
+                };
+                let n_clobs: u64 = match has_res {
+                    true -> 10u64,
+                    _ -> 14u64
+                };
+                // 1 rip use + 1 rip def + n_clobs
+                let n_units: u64 = 2u64 + n_clobs;
+                transition cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.unit_len > 1000000000u64
+                        || cur.op_len + n_ops > op_pool.length || cur.unit_len + n_units > unit_pool.length {
+                    true -> CallRowPoolCursor {
+                            ok: false,
+                            row_len: cur.row_len,
+                            op_len: cur.op_len,
+                            unit_len: cur.unit_len
+                        },
+                    _ -> {
+                        let op_start: u64 = cur.op_len;
+                        write_args(op_pool, op_start, 0u64, argc);
+                        write_res_op(op_pool, op_start, argc, has_res);
+                        let op_end: u64 = op_start + n_ops;
+
+                        let u_start: u64 = cur.unit_len;
+                        unit_pool[u_start] = |fe|::UNIT_RIP;
+                        unit_pool[u_start + 1u64] = |fe|::UNIT_RIP;
+                        let clob_start: u64 = u_start + 2u64;
+                        let clob_end: u64 = write_syscall_clobs(unit_pool, clob_start, has_res);
+                        rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
+                            id: cur.row_len as u16,
+                            key: key_syscall(100u32 + (idx as u32)),
+                            operands: |rv|::SliceRange { start: op_start, end: op_end },
+                            implicit_uses: |rv|::SliceRange { start: u_start, end: u_start + 1u64 },
+                            implicit_defs: |rv|::SliceRange { start: u_start + 1u64, end: clob_start },
+                            clobbers: |rv|::SliceRange { start: clob_start, end: clob_end }
+                        };
+                        let next_cur: CallRowPoolCursor = CallRowPoolCursor {
+                            ok: true,
+                            row_len: cur.row_len + 1u64,
+                            op_len: op_end,
+                            unit_len: clob_end
+                        };
+                        walk(rows, op_pool, unit_pool, next_cur, idx + 1u64)
+                    }
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine write_res_op(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        base: u64,
+        argc: u64,
+        has_res: bool
+    )
+        requires argc <= 6u64 && base <= 1000000000u64
+    {
+        transition has_res && base + argc < op_pool.length {
+            true -> {
+                op_pool[base + argc] = fixed_op(argc as u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, |pm|::VIEW_RAX);
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_args(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        base: u64,
+        i: u64,
+        argc: u64
+    )
+        requires i <= argc && argc <= 6u64 && base <= 1000000000u64 && base + argc <= op_pool.length
+        terminates?
+    {
+        transition i < argc {
+            true -> {
+                op_pool[base + i] = fixed_op(i as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, syscall_arg_view(i));
+                write_args(op_pool, base, i + 1u64, argc)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_syscall_clobs(
+        unit_pool: @mutable [u16],
+        base: u64,
+        strip_rax: bool
+    ) -> u64
+        requires base <= 1000000002u64 && ((!strip_rax && base + 14u64 <= unit_pool.length) || (strip_rax && base + 10u64 <= unit_pool.length))
+    {
+        transition strip_rax {
+            true -> {
+                unit_pool[base] = 8u16;
+                unit_pool[base + 1u64] = 9u16;
+                unit_pool[base + 2u64] = 10u16;
+                unit_pool[base + 3u64] = 11u16;
+                unit_pool[base + 4u64] = 44u16;
+                unit_pool[base + 5u64] = 45u16;
+                unit_pool[base + 6u64] = 46u16;
+                unit_pool[base + 7u64] = 47u16;
+                unit_pool[base + 8u64] = |fe|::UNIT_CONDITION_FLAGS;
+                unit_pool[base + 9u64] = |fe|::UNIT_CONTROL_FLAGS;
+                base + 10u64
+            },
+            _ -> {
+                unit_pool[base] = 0u16;
+                unit_pool[base + 1u64] = 1u16;
+                unit_pool[base + 2u64] = 2u16;
+                unit_pool[base + 3u64] = 3u16;
+                unit_pool[base + 4u64] = 8u16;
+                unit_pool[base + 5u64] = 9u16;
+                unit_pool[base + 6u64] = 10u16;
+                unit_pool[base + 7u64] = 11u16;
+                unit_pool[base + 8u64] = 44u16;
+                unit_pool[base + 9u64] = 45u16;
+                unit_pool[base + 10u64] = 46u16;
+                unit_pool[base + 11u64] = 47u16;
+                unit_pool[base + 12u64] = |fe|::UNIT_CONDITION_FLAGS;
+                unit_pool[base + 13u64] = |fe|::UNIT_CONTROL_FLAGS;
+                base + 14u64
+            }
+        }
+    }
+}
+
+// Appends `X86_64_LOAD_PACKED` (734) and `X86_64_STORE_PACKED` (735) (`packed_memory.rs`).
+public machine append_packed_memory_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: CallRowPoolCursor
+) -> CallRowPoolCursor {
+    transition !cur.ok || cur.row_len > 65533u64 || cur.row_len + 2u64 > rows.length || cur.op_len > 1000000000u64 || cur.op_len + 6u64 > op_pool.length
+            || cur.unit_len > 1000000000u64 || cur.unit_len + 2u64 > unit_pool.length {
+        true -> CallRowPoolCursor {
+                ok: false,
+                row_len: cur.row_len,
+                op_len: cur.op_len,
+                unit_len: cur.unit_len
+            },
+        _ -> {
+            let op0: u64 = cur.op_len;
+            op_pool[op0] = alloc_early_op(0u16, |cc|::OP_ACCESS_USE, false);
+            op_pool[op0 + 1u64] = alloc_early_op(1u16, |cc|::OP_ACCESS_DEF, true);
+            op_pool[op0 + 2u64] = alloc_early_op(2u16, |cc|::OP_ACCESS_DEF, true);
+            op_pool[op0 + 3u64] = alloc_early_op(0u16, |cc|::OP_ACCESS_USE, false);
+            op_pool[op0 + 4u64] = alloc_early_op(1u16, |cc|::OP_ACCESS_USE, false);
+            op_pool[op0 + 5u64] = alloc_early_op(2u16, |cc|::OP_ACCESS_DEF, true);
+            let u0: u64 = cur.unit_len;
+            unit_pool[u0] = |fe|::UNIT_CONDITION_FLAGS;
+            unit_pool[u0 + 1u64] = |fe|::UNIT_CONDITION_FLAGS;
+            let empty: |rv|::SliceRange = |rv|::SliceRange { start: u0, end: u0 };
+            rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
+                id: cur.row_len as u16,
+                key: key_insn(INSN_LOAD_PACKED),
+                operands: |rv|::SliceRange { start: op0, end: op0 + 3u64 },
+                implicit_uses: empty,
+                implicit_defs: empty,
+                clobbers: |rv|::SliceRange { start: u0, end: u0 + 1u64 }
+            };
+            rows[cur.row_len + 1u64] = |cc|::RegisterInstructionConstraint {
+                id: (cur.row_len + 1u64) as u16,
+                key: key_insn(INSN_STORE_PACKED),
+                operands: |rv|::SliceRange { start: op0 + 3u64, end: op0 + 6u64 },
+                implicit_uses: empty,
+                implicit_defs: empty,
+                clobbers: |rv|::SliceRange { start: u0 + 1u64, end: u0 + 2u64 }
+            };
+            CallRowPoolCursor {
+                ok: true,
+                row_len: cur.row_len + 2u64,
+                op_len: op0 + 6u64,
+                unit_len: u0 + 2u64
+            }
+        }
+    }
+}

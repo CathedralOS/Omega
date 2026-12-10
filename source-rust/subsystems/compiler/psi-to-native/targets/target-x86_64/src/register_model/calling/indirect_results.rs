@@ -4,7 +4,6 @@ use super::{
 };
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, ValidatedPhysicalRegisterModel,
-    find_register_constraint,
 };
 pub fn x86_64_indirect_aggregate_call_keys(microsoft: bool) -> Vec<RegisterConstraintKey> {
     let first = if microsoft { 2300 } else { 2200 };
@@ -36,11 +35,22 @@ pub(super) fn append_constraints(
             x86_64_system_v_mixed_unit_call_keys()
         };
         let mut keys = x86_64_indirect_aggregate_call_keys(microsoft).into_iter();
+        let mut cursor = 0;
         for input in inputs.into_iter().chain(mixed) {
-            let Some(mut row) = find_register_constraint(constraints, input).cloned() else {
+            let Some(pos) = constraints[cursor..]
+                .iter()
+                .position(|row| row.key == input)
+                .map(|offset| cursor + offset)
+                .or_else(|| {
+                    constraints[..cursor]
+                        .iter()
+                        .position(|row| row.key == input)
+                })
+            else {
                 return;
             };
-            let Some(position) = row
+            cursor = pos + 1;
+            let Some(position) = constraints[pos]
                 .operands
                 .iter()
                 .position(|operand| operand.fixed_view == Some(pointer.id))
@@ -50,6 +60,7 @@ pub(super) fn append_constraints(
             let Some(key) = keys.next() else {
                 return;
             };
+            let mut row = constraints[pos].clone();
             row.key = key;
             let hidden = row.operands.remove(position);
             row.operands.push(hidden);

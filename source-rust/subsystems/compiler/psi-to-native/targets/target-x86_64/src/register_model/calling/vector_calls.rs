@@ -28,13 +28,25 @@ pub(super) fn append_constraints(
         .into_iter()
         .chain(x86_64_system_v_mixed_unit_call_keys());
     let mut keys = x86_64_system_v_vector128_aggregate_call_keys().into_iter();
+    let mut cursor = 0;
     for input_key in inputs {
-        let Some(mut row) = find_register_constraint(constraints, input_key).cloned() else {
+        let Some(pos) = constraints[cursor..]
+            .iter()
+            .position(|row| row.key == input_key)
+            .map(|offset| cursor + offset)
+            .or_else(|| {
+                constraints[..cursor]
+                    .iter()
+                    .position(|row| row.key == input_key)
+            })
+        else {
             return;
         };
+        cursor = pos + 1;
         let Some(key) = keys.next() else {
             return;
         };
+        let mut row = constraints[pos].clone();
         row.key = key;
         row.operands.push(RegisterOperandConstraint::fixed(
             row.operands.len() as u16,
