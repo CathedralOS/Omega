@@ -1,0 +1,8 @@
+use selections_test.omg as sel_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_selections" };
+    _ = builder.tests.group::<|sel_test|::Stage02SelectionsTests::run, |sel_test|::with_stage02_selections_bufs>();
+}

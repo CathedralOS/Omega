@@ -1,0 +1,403 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/selections/member_index.omg:
+1:1 Omega port of `Members` from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/static_arguments.rs`.
+
+Replaces per-conformance `HashMap<String, Vec<Member>>` with a single flat
+sorted table keyed by `(owner_index, owner_generation, name_slice)` where
+duplicate `(owner, name)` rows compact in-place to `MEMBER_SLOT_AMBIGUOUS`.
+*/
+
+public const MI_MAX_ROWS: u64 = 128u64;
+public const MI_MAX_NAME_BYTES: u64 = 4096u64;
+
+public const MEMBER_SLOT_UNIQUE: u8 = 1u8;
+public const MEMBER_SLOT_AMBIGUOUS: u8 = 2u8;
+
+public const MEMBER_LOOKUP_FOUND: u8 = 0u8;
+public const MEMBER_LOOKUP_INCOMPLETE: u8 = 1u8;
+public const MEMBER_LOOKUP_AMBIGUOUS: u8 = 2u8;
+public const MEMBER_LOOKUP_NOT_FOUND: u8 = 3u8;
+
+public data MemberKey [copy] {
+    owner_index: u32;
+    owner_generation: u32;
+    name_start: u32;
+    name_len: u32;
+}
+
+public data MemberRecord [copy] {
+    machine_index: u32;
+    machine_generation: u32;
+    entry_index: u32;
+    entry_generation: u32;
+    complete: bool;
+}
+
+public data MemberRow [copy] {
+    key: MemberKey;
+    slot_kind: u8;
+    member: MemberRecord;
+}
+
+public data MemberIndex [copy] {
+    rows: [MemberRow; 128];
+    len: u64;
+}
+
+public data MemberLookupResult [copy] {
+    status: u8;
+    member: MemberRecord;
+}
+
+machine mi_empty_member(
+) -> MemberRecord
+    reaches none
+    terminates?
+{
+    MemberRecord {
+        machine_index: 0u32,
+        machine_generation: 0u32,
+        entry_index: 0u32,
+        entry_generation: 0u32,
+        complete: false
+    }
+}
+
+machine mi_bytes_cmp_loop(
+    a_buf: @[u8],
+    sa: u64,
+    ea: u64,
+    b_buf: @[u8],
+    sb: u64,
+    eb: u64
+) -> i8
+    requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
+    reaches none
+    terminates?
+{
+    transition sa < ea && sb < eb {
+        true -> {
+            let ba: u8 = a_buf[sa];
+            let bb: u8 = b_buf[sb];
+            transition ba < bb {
+                true -> -1i8,
+                _ -> {
+                    transition ba > bb {
+                        true -> 1i8,
+                        _ -> mi_bytes_cmp_loop(a_buf, sa + 1u64, ea, b_buf, sb + 1u64, eb)
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition sa < ea {
+                true -> 1i8,
+                _ -> {
+                    transition sb < eb {
+                        true -> -1i8,
+                        _ -> 0i8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mi_key_cmp_slices(
+    a_owner_idx: u32,
+    a_owner_gen: u32,
+    a_buf: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b_owner_idx: u32,
+    b_owner_gen: u32,
+    b_buf: @[u8],
+    b_start: u64,
+    b_len: u64
+) -> i8
+    reaches none
+    terminates?
+{
+    transition a_owner_idx < b_owner_idx {
+        true -> -1i8,
+        _ -> {
+            transition a_owner_idx > b_owner_idx {
+                true -> 1i8,
+                _ -> {
+                    transition a_owner_gen < b_owner_gen {
+                        true -> -1i8,
+                        _ -> {
+                            transition a_owner_gen > b_owner_gen {
+                                true -> 1i8,
+                                _ -> {
+                                    let a_ok: bool = a_start <= a_buf.length && a_len <= a_buf.length - a_start;
+                                    let b_ok: bool = b_start <= b_buf.length && b_len <= b_buf.length - b_start;
+                                    transition a_ok && b_ok {
+                                        true -> mi_bytes_cmp_loop(a_buf, a_start, a_start + a_len, b_buf, b_start, b_start + b_len),
+                                        _ -> 0i8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mi_row_key_cmp(
+    a: MemberKey,
+    b: MemberKey,
+    names: @[u8]
+) -> i8
+    reaches none
+    terminates?
+{
+    mi_key_cmp_slices(
+        a.owner_index,
+        a.owner_generation,
+        names,
+        a.name_start as u64,
+        a.name_len as u64,
+        b.owner_index,
+        b.owner_generation,
+        names,
+        b.name_start as u64,
+        b.name_len as u64
+    )
+}
+
+public machine mi_reset(
+    idx: @mutable MemberIndex
+)
+    reaches none
+    terminates?
+{
+    idx.len = 0u64;
+}
+
+public machine mi_push_raw(
+    idx: @mutable MemberIndex,
+    key: MemberKey,
+    member: MemberRecord
+) -> bool
+    reaches none
+    terminates?
+{
+    let len: u64 = idx.len;
+    transition len < MI_MAX_ROWS {
+        true -> {
+            idx.rows[len] = MemberRow { key: key, slot_kind: MEMBER_SLOT_UNIQUE, member: member };
+            idx.len = len + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine mi_is_strictly_sorted(
+    idx: @MemberIndex,
+    names: @[u8],
+    i: u64,
+    len: u64
+) -> bool
+    requires len <= MI_MAX_ROWS && i <= len
+    reaches none
+    terminates?
+{
+    transition i + 1u64 < len {
+        true -> {
+            let cmp: i8 = mi_row_key_cmp(idx.rows[i].key, idx.rows[i + 1u64].key, names);
+            transition cmp < 0i8 {
+                true -> mi_is_strictly_sorted(idx, names, i + 1u64, len),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine mi_insert_into_prefix(
+    idx: @mutable MemberIndex,
+    names: @[u8],
+    j: u64,
+    row: MemberRow
+)
+    requires j < MI_MAX_ROWS
+    reaches none
+    terminates?
+{
+    transition j > 0u64 {
+        true -> {
+            let prev: MemberRow = idx.rows[j - 1u64];
+            let cmp: i8 = mi_row_key_cmp(row.key, prev.key, names);
+            transition cmp < 0i8 {
+                true -> {
+                    idx.rows[j] = prev;
+                    mi_insert_into_prefix(idx, names, j - 1u64, row)
+                },
+                _ -> {
+                    idx.rows[j] = row;
+                }
+            }
+        },
+        _ -> {
+            idx.rows[0u64] = row;
+        }
+    }
+}
+
+machine mi_insertion_sort(
+    idx: @mutable MemberIndex,
+    names: @[u8],
+    i: u64,
+    len: u64
+)
+    requires len <= MI_MAX_ROWS && i <= len
+    reaches none
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let row: MemberRow = idx.rows[i];
+            mi_insert_into_prefix(idx, names, i, row);
+            mi_insertion_sort(idx, names, i + 1u64, len)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Compact duplicate `(owner, name)` keys in-place by marking the retained
+// slot as `MEMBER_SLOT_AMBIGUOUS`.
+machine mi_compact_duplicates(
+    idx: @mutable MemberIndex,
+    names: @[u8],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= MI_MAX_ROWS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
+    ensures result <= len
+    reaches none
+    terminates?
+{
+    transition read_idx < len {
+        true -> {
+            let cur: MemberRow = idx.rows[read_idx];
+            let prev: MemberRow = idx.rows[write_idx - 1u64];
+            let cmp: i8 = mi_row_key_cmp(prev.key, cur.key, names);
+            transition cmp == 0i8 {
+                true -> {
+                    idx.rows[write_idx - 1u64].slot_kind = MEMBER_SLOT_AMBIGUOUS;
+                    mi_compact_duplicates(idx, names, read_idx + 1u64, write_idx, len)
+                },
+                _ -> {
+                    idx.rows[write_idx] = cur;
+                    mi_compact_duplicates(idx, names, read_idx + 1u64, write_idx + 1u64, len)
+                }
+            }
+        },
+        _ -> write_idx
+    }
+}
+
+public machine mi_finalize(
+    idx: @mutable MemberIndex,
+    names: @[u8]
+)
+    reaches none
+    terminates?
+{
+    let len: u64 = idx.len;
+    transition len > 1u64 && len <= MI_MAX_ROWS {
+        true -> {
+            transition mi_is_strictly_sorted(idx, names, 0u64, len) {
+                true -> {
+                },
+                _ -> {
+                    mi_insertion_sort(idx, names, 1u64, len);
+                    let compacted: u64 = mi_compact_duplicates(idx, names, 1u64, 1u64, len);
+                    idx.len = compacted;
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mi_bsearch(
+    idx: @MemberIndex,
+    names: @[u8],
+    lo: u64,
+    hi: u64,
+    owner_index: u32,
+    owner_generation: u32,
+    query: @[u8]
+) -> MemberLookupResult
+    requires lo <= hi && hi <= MI_MAX_ROWS
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let row: MemberRow = idx.rows[mid];
+            let cmp: i8 = mi_key_cmp_slices(
+                row.key.owner_index,
+                row.key.owner_generation,
+                names,
+                row.key.name_start as u64,
+                row.key.name_len as u64,
+                owner_index,
+                owner_generation,
+                query,
+                0u64,
+                query.length
+            );
+            transition cmp == 0i8 {
+                true -> {
+                    transition row.slot_kind == MEMBER_SLOT_UNIQUE {
+                        true -> {
+                            transition row.member.complete {
+                                true -> MemberLookupResult { status: MEMBER_LOOKUP_FOUND, member: row.member },
+                                _ -> MemberLookupResult { status: MEMBER_LOOKUP_INCOMPLETE, member: mi_empty_member() }
+                            }
+                        },
+                        _ -> MemberLookupResult { status: MEMBER_LOOKUP_AMBIGUOUS, member: mi_empty_member() }
+                    }
+                },
+                _ -> {
+                    transition cmp < 0i8 {
+                        true -> mi_bsearch(idx, names, mid + 1u64, hi, owner_index, owner_generation, query),
+                        _ -> mi_bsearch(idx, names, lo, mid, owner_index, owner_generation, query)
+                    }
+                }
+            }
+        },
+        _ -> MemberLookupResult { status: MEMBER_LOOKUP_NOT_FOUND, member: mi_empty_member() }
+    }
+}
+
+// Lookup `(owner, query)` matching Rust `Members::in_owner` semantics:
+// returns Found (unique complete), Incomplete (unique incomplete),
+// Ambiguous (multiple requirement overloads), or NotFound.
+public machine mi_lookup_in_owner(
+    idx: @MemberIndex,
+    names: @[u8],
+    owner_index: u32,
+    owner_generation: u32,
+    query: @[u8]
+) -> MemberLookupResult
+    reaches none
+    terminates?
+{
+    let len: u64 = idx.len;
+    transition len > 0u64 && len <= MI_MAX_ROWS {
+        true -> mi_bsearch(idx, names, 0u64, len, owner_index, owner_generation, query),
+        _ -> MemberLookupResult { status: MEMBER_LOOKUP_NOT_FOUND, member: mi_empty_member() }
+    }
+}
