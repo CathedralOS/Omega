@@ -17,7 +17,7 @@ use target::NativeTarget;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LivenessPosition(pub u32);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct LivenessPlan {
     pub selected: std::sync::Arc<crate::SelectedInstructionPlan>,
     pub optimization_unit: OptimizationUnitIdentity,
@@ -25,6 +25,24 @@ pub struct LivenessPlan {
     pub target: NativeTarget,
     pub functions: Vec<std::sync::Arc<FunctionLiveness>>,
 }
+
+impl PartialEq for LivenessPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.optimization_unit == other.optimization_unit
+            && self.work_schedule == other.work_schedule
+            && self.functions.len() == other.functions.len()
+            && (std::sync::Arc::ptr_eq(&self.selected, &other.selected)
+                || self.selected == other.selected)
+            && self
+                .functions
+                .iter()
+                .zip(&other.functions)
+                .all(|(left, right)| std::sync::Arc::ptr_eq(left, right) || left == right)
+    }
+}
+
+impl Eq for LivenessPlan {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionLiveness {

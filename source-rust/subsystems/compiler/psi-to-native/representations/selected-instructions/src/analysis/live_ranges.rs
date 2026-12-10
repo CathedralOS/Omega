@@ -19,7 +19,7 @@ use target::NativeTarget;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LiveRangePoint(pub u32);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct LiveRangePlan {
     pub selected: std::sync::Arc<crate::SelectedInstructionPlan>,
     pub optimization_unit: OptimizationUnitIdentity,
@@ -27,6 +27,24 @@ pub struct LiveRangePlan {
     pub target: NativeTarget,
     pub functions: Vec<std::sync::Arc<FunctionLiveRanges>>,
 }
+
+impl PartialEq for LiveRangePlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.optimization_unit == other.optimization_unit
+            && self.work_schedule == other.work_schedule
+            && self.functions.len() == other.functions.len()
+            && (std::sync::Arc::ptr_eq(&self.selected, &other.selected)
+                || self.selected == other.selected)
+            && self
+                .functions
+                .iter()
+                .zip(&other.functions)
+                .all(|(left, right)| std::sync::Arc::ptr_eq(left, right) || left == right)
+    }
+}
+
+impl Eq for LiveRangePlan {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionLiveRanges {

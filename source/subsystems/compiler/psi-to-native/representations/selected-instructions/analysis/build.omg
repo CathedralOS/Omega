@@ -1,6 +1,7 @@
 use compaction_test.omg as ctest;
 use interference_test.omg as itest;
 use scratch_test.omg as stest;
+use plans_test.omg as pltest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     _ = builder.tests.group::<|ctest|::CompactionTests::run, |ctest|::with_compaction_bufs>();
     _ = builder.tests.group::<|itest|::InterferenceTests::run, |itest|::with_interference_bufs>();
     _ = builder.tests.group::<|stest|::ScratchTests::run, |stest|::with_scratch_bufs>();
+    _ = builder.tests.group::<|pltest|::PlansTests::run, |pltest|::with_plans_bufs>();
 }
