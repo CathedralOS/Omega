@@ -121,37 +121,72 @@ use register_model::{
     sorted_units,
 };
 
-const NONE: &[&str] = &[];
-const RAX: &[&str] = &["rax"];
-const XMM0: &[&str] = &["xmm0"];
-const XMM01: &[&str] = &["xmm0", "xmm1"];
-const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
-const XMM0123: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3"];
-const XMM01234: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"];
-const XMM012345: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
-const XMM0123456: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6"];
-const DEINTERLEAVE3_MEM_CLOBBERS: &[&str] = &[
-    "rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-];
-const DEINTERLEAVE3_REG_CLOBBERS: &[&str] = &[
-    "rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-];
-const INTERLEAVE3_REG_CLOBBERS: &[&str] =
-    &["rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum PackedClobberSet {
+    None = 0,
+    Rax = 1,
+    Xmm0 = 2,
+    Xmm01 = 3,
+    Xmm012 = 4,
+    Xmm0123 = 5,
+    Xmm01234 = 6,
+    Xmm012345 = 7,
+    Xmm0123456 = 8,
+    Deinterleave3Mem = 9,
+    Deinterleave3Reg = 10,
+    Interleave3Reg = 11,
+}
+
+impl PackedClobberSet {
+    const COUNT: usize = 12;
+
+    const NAMES: [&'static [&'static str]; Self::COUNT] = [
+        &[],
+        &["rax"],
+        &["xmm0"],
+        &["xmm0", "xmm1"],
+        &["xmm0", "xmm1", "xmm2"],
+        &["xmm0", "xmm1", "xmm2", "xmm3"],
+        &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"],
+        &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"],
+        &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6"],
+        &[
+            "rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+        ],
+        &[
+            "rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+        ],
+        &["rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"],
+    ];
+}
+
+const NONE: PackedClobberSet = PackedClobberSet::None;
+const RAX: PackedClobberSet = PackedClobberSet::Rax;
+const XMM0: PackedClobberSet = PackedClobberSet::Xmm0;
+const XMM01: PackedClobberSet = PackedClobberSet::Xmm01;
+const XMM012: PackedClobberSet = PackedClobberSet::Xmm012;
+const XMM0123: PackedClobberSet = PackedClobberSet::Xmm0123;
+const XMM01234: PackedClobberSet = PackedClobberSet::Xmm01234;
+const XMM012345: PackedClobberSet = PackedClobberSet::Xmm012345;
+const XMM0123456: PackedClobberSet = PackedClobberSet::Xmm0123456;
+const DEINTERLEAVE3_MEM_CLOBBERS: PackedClobberSet = PackedClobberSet::Deinterleave3Mem;
+const DEINTERLEAVE3_REG_CLOBBERS: PackedClobberSet = PackedClobberSet::Deinterleave3Reg;
+const INTERLEAVE3_REG_CLOBBERS: PackedClobberSet = PackedClobberSet::Interleave3Reg;
 
 #[derive(Clone, Copy)]
 struct PackedLaneSpec {
     key: RegisterConstraintKey,
     operands: u16,
     inputs: u16,
-    clobbers: &'static [&'static str],
+    clobbers: PackedClobberSet,
 }
 
 const fn lane(
     key: RegisterConstraintKey,
     operands: u16,
     inputs: u16,
-    clobbers: &'static [&'static str],
+    clobbers: PackedClobberSet,
 ) -> PackedLaneSpec {
     PackedLaneSpec {
         key,
@@ -343,13 +378,13 @@ enum PackedRegShape {
 struct PackedRegSpec {
     key: RegisterConstraintKey,
     shape: PackedRegShape,
-    clobbers: &'static [&'static str],
+    clobbers: PackedClobberSet,
 }
 
 const fn reg(
     key: RegisterConstraintKey,
     shape: PackedRegShape,
-    clobbers: &'static [&'static str],
+    clobbers: PackedClobberSet,
 ) -> PackedRegSpec {
     PackedRegSpec {
         key,
@@ -1226,20 +1261,23 @@ pub(super) fn append_constraints(
     model: &ValidatedPhysicalRegisterModel,
 ) {
     let physical = model.model();
-    let clobbers_for = |names: &[&str]| {
-        if names.is_empty() {
-            return Vec::new();
-        }
-        sorted_units(names.iter().flat_map(|name| {
-            physical
-                .view_named(name)
-                .unwrap_or_else(|| panic!("validated x86-64 model must define {name}"))
-                .units
-                .iter()
-                .copied()
-        }))
-    };
+    let clobber_sets: [Vec<register_model::RegisterUnitId>; PackedClobberSet::COUNT] =
+        std::array::from_fn(|index| {
+            let names = PackedClobberSet::NAMES[index];
+            if names.is_empty() {
+                return Vec::new();
+            }
+            sorted_units(names.iter().flat_map(|name| {
+                physical
+                    .view_named(name)
+                    .unwrap_or_else(|| panic!("validated x86-64 model must define {name}"))
+                    .units
+                    .iter()
+                    .copied()
+            }))
+        });
 
+    constraints.reserve(PACKED_LANE_SPECS.len() + PACKED_REG_SPECS.len() + 1);
     for &spec in PACKED_LANE_SPECS {
         constraints.push(RegisterInstructionConstraint {
             id: RegisterConstraintId(0),
@@ -1247,7 +1285,7 @@ pub(super) fn append_constraints(
             operands: super::operand_lane(spec.operands, spec.inputs),
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: clobbers_for(spec.clobbers),
+            clobbers: clobber_sets[spec.clobbers as usize].clone(),
         });
     }
     for &spec in PACKED_REG_SPECS {
@@ -1257,7 +1295,7 @@ pub(super) fn append_constraints(
             operands: shape_operands(spec.shape),
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: clobbers_for(spec.clobbers),
+            clobbers: clobber_sets[spec.clobbers as usize].clone(),
         });
     }
     constraints.push(RegisterInstructionConstraint {

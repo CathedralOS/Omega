@@ -1,0 +1,2206 @@
+// x86-64 register-constraint catalog builders, packed SIMD constraint builders,
+// scalar/normalized-foreign call declarations, and machine-effect classification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/register_model/{constraint_catalog.rs,packed_constraints.rs}`
+// and `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/machine_effects/{machine_effects.rs,memory.rs,scalar_call.rs}` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/constraint_catalog.omg as cc;
+use physical_model.omg as pm;
+use form_effects.omg as fe;
+use calling_and_keys.omg as ck;
+
+// --- Validation error codes (`constraint_catalog.rs` & `machine_effects.rs`) ---
+
+public const CAT_ERR_NONE: u8 = 0u8;
+public const CAT_ERR_ARCH_MISMATCH: u8 = 1u8;
+public const CAT_ERR_NON_CANONICAL_MODEL: u8 = 2u8;
+public const CAT_ERR_STRUCTURAL: u8 = 3u8;
+public const CAT_ERR_TARGET_SEMANTICS: u8 = 4u8;
+
+public const EFF_ERR_NONE: u8 = 0u8;
+public const EFF_ERR_ARCH_MISMATCH: u8 = 1u8;
+public const EFF_ERR_UNSUPPORTED_ABI: u8 = 2u8;
+public const EFF_ERR_TARGET_SEMANTIC_MISMATCH: u8 = 3u8;
+public const EFF_ERR_STRUCTURAL: u8 = 4u8;
+
+// Additional MachineMemoryEffect / MachineEncodedMemoryEffect tags (extending `form_effects.omg`).
+public const MEM_READ_POINTER: u8 = 1u8;
+public const MEM_WRITE_POINTER: u8 = 2u8;
+public const MEM_COPY_BYTES: u8 = 3u8;
+public const MEM_ZERO_BYTES: u8 = 5u8;
+public const MEM_READ_ENCODED_SCALAR: u8 = 7u8;
+public const MEM_WRITE_ENCODED_SCALAR: u8 = 9u8;
+public const MEM_SCAN_BYTE_SEQUENCE: u8 = 19u8;
+public const MEM_COMPARE_BYTE_SEQUENCES: u8 = 20u8;
+public const MEM_READ_INDEXED_POINTER: u8 = 21u8;
+public const MEM_WRITE_INDEXED_POINTER: u8 = 22u8;
+public const MEM_PRIVATE_CALLBACK_MAT: u8 = 23u8;
+public const MEM_READ_TABLE_FIELD: u8 = 24u8;
+public const MEM_WRITE_RET_ADDR_BELOW_SP: u8 = 25u8;
+public const MEM_READ_ACTIVATION_STACK: u8 = 26u8;
+public const MEM_PACKED_VEC_LOAD: u8 = 27u8;
+public const MEM_PACKED_VEC_STORE: u8 = 29u8;
+
+// MachineEncodedStackEffect tags.
+public const STACK_UNCHANGED: u8 = 0u8;
+public const STACK_CALL_RET_ADDR_LIFECYCLE: u8 = 1u8;
+public const STACK_POP_BYTES: u8 = 2u8;
+
+// Additional MachineBarrier tags (extending `form_effects.omg`).
+public const BARRIER_CALL: u8 = 3u8;
+
+// MachineCallEffect tags (`machine_effects.rs` & `scalar_call.rs`).
+public const CALL_EFFECT_NONE: u8 = 0u8;
+public const CALL_EFFECT_EXTERNAL_NORMAL: u8 = 1u8;
+public const CALL_EFFECT_SUPERVISOR_NORMAL: u8 = 2u8;
+
+// Additional MachineEncodedControlEffect tags (extending `form_effects.omg`).
+public const CTRL_UNCONDITIONAL_BRANCH: u8 = 1u8;
+public const CTRL_CONDITIONAL_BRANCH: u8 = 2u8;
+public const CTRL_RETURN_ACTIVATION_STACK: u8 = 3u8;
+public const CTRL_DIRECT_CALL: u8 = 4u8;
+public const CTRL_DIRECT_TAIL_CALL: u8 = 5u8;
+public const CTRL_INDIRECT_EXTERNAL_CALL: u8 = 14u8;
+public const CTRL_SUPERVISOR_CALL: u8 = 15u8;
+
+// --- Compact PackedClobberSet tags (`packed_constraints.rs`) ---
+
+public const PACKED_CLOB_NONE: u8 = 0u8;
+public const PACKED_CLOB_RAX: u8 = 1u8;
+public const PACKED_CLOB_XMM0: u8 = 2u8;
+public const PACKED_CLOB_XMM01: u8 = 3u8;
+public const PACKED_CLOB_XMM012: u8 = 4u8;
+public const PACKED_CLOB_XMM0123: u8 = 5u8;
+public const PACKED_CLOB_XMM01234: u8 = 6u8;
+public const PACKED_CLOB_XMM012345: u8 = 7u8;
+public const PACKED_CLOB_XMM0123456: u8 = 8u8;
+public const PACKED_CLOB_DEINTERLEAVE3_MEM: u8 = 9u8;
+public const PACKED_CLOB_DEINTERLEAVE3_REG: u8 = 10u8;
+public const PACKED_CLOB_INTERLEAVE3_REG: u8 = 11u8;
+
+// --- Compact PackedRegShape tags (`packed_constraints.rs`) ---
+
+public const PACKED_SHAPE_VEC128_ZERO: u8 = 0u8;
+public const PACKED_SHAPE_VEC128_UNARY: u8 = 1u8;
+public const PACKED_SHAPE_VEC128_UNARY_EARLY_DEF: u8 = 2u8;
+public const PACKED_SHAPE_VEC128_BINARY: u8 = 3u8;
+public const PACKED_SHAPE_VEC128_BINARY_EARLY_DEF: u8 = 4u8;
+public const PACKED_SHAPE_VEC128_TERNARY: u8 = 5u8;
+public const PACKED_SHAPE_GPR_TO_VEC128: u8 = 6u8;
+public const PACKED_SHAPE_GPR_VEC128_STORE: u8 = 7u8;
+public const PACKED_SHAPE_VEC128_TO_GPR: u8 = 8u8;
+public const PACKED_SHAPE_GPR_PAIR_TO_VEC128: u8 = 9u8;
+public const PACKED_SHAPE_GPR_PAIR_VEC128_STORE: u8 = 10u8;
+public const PACKED_SHAPE_GPR_TO_VEC256: u8 = 11u8;
+public const PACKED_SHAPE_GPR_VEC256_STORE: u8 = 12u8;
+public const PACKED_SHAPE_VEC256_UNARY: u8 = 13u8;
+public const PACKED_SHAPE_VEC256_BINARY: u8 = 14u8;
+public const PACKED_SHAPE_VEC256_TERNARY: u8 = 15u8;
+public const PACKED_SHAPE_VEC128_TO_VEC256: u8 = 16u8;
+public const PACKED_SHAPE_VEC256_TO_VEC128: u8 = 17u8;
+public const PACKED_SHAPE_DEINTERLEAVE3_MEM_TO_REGS: u8 = 18u8;
+public const PACKED_SHAPE_DEINTERLEAVE4_MEM_TO_REGS: u8 = 19u8;
+public const PACKED_SHAPE_INTERLEAVE3_REGS_TO_MEM: u8 = 20u8;
+public const PACKED_SHAPE_INTERLEAVE4_REGS_TO_MEM: u8 = 21u8;
+
+// --- Core operand-shape & implicit/clobber template tags (`constraint_catalog.rs`) ---
+
+public const OP_SHAPE_NONE: u8 = 0u8;
+public const OP_SHAPE_DEF_GPR: u8 = 1u8;
+public const OP_SHAPE_USE_GPR: u8 = 2u8;
+public const OP_SHAPE_USE_DEF_GPR: u8 = 3u8;
+public const OP_SHAPE_USE_USE_GPR: u8 = 4u8;
+public const OP_SHAPE_USE_USE_DEF_GPR: u8 = 5u8;
+public const OP_SHAPE_RET_RAX: u8 = 6u8;
+public const OP_SHAPE_USE_EARLY_DEF_GPR: u8 = 7u8;
+public const OP_SHAPE_USE_USE_EARLY_DEF_GPR: u8 = 8u8;
+public const OP_SHAPE_SHIFT_RCX: u8 = 9u8;
+public const OP_SHAPE_DIV_RAX_RDX: u8 = 10u8;
+public const OP_SHAPE_FLOAT_BIN_REG: u8 = 11u8;
+public const OP_SHAPE_FLOAT_UN_REG: u8 = 12u8;
+public const OP_SHAPE_FLOAT_CMP_REG: u8 = 13u8;
+public const OP_SHAPE_ATOMIC_BITWISE: u8 = 14u8;
+
+public const IMP_NONE: u8 = 0u8;
+public const IMP_COND_DEF: u8 = 1u8;
+public const IMP_COND_USE: u8 = 2u8;
+public const IMP_RIP_USE_DEF: u8 = 3u8;
+public const IMP_COND_RIP_USE_RIP_DEF: u8 = 4u8;
+public const IMP_RSP_USE_RSP_RIP_DEF: u8 = 5u8;
+public const IMP_MXCSR_USE: u8 = 6u8;
+public const IMP_RSP_MXCSR_USE: u8 = 7u8;
+public const IMP_RSP_USE_MXCSR_DEF: u8 = 8u8;
+public const IMP_CTRL_USE_DEF: u8 = 9u8;
+
+public const CLOB_NONE: u8 = 0u8;
+public const CLOB_COND_FLAGS: u8 = 1u8;
+public const CLOB_CTRL_FLAGS: u8 = 2u8;
+public const CLOB_RAX_COND: u8 = 3u8;
+public const CLOB_RDX_COND: u8 = 4u8;
+public const CLOB_RAX_RDX: u8 = 5u8;
+public const CLOB_RAX_RDX_R10_R11: u8 = 6u8;
+
+// --- x86-64 MachineSemanticKind tags (`machine_effects.rs` & `memory.rs`) ---
+
+public const MSEM_MATERIALIZE_I64: u16 = 1u16;
+public const MSEM_IMAGE_ADDRESS: u16 = 2u16;
+public const MSEM_COPY_I64: u16 = 3u16;
+public const MSEM_EXACT_ADD_I64: u16 = 4u16;
+public const MSEM_WRAPPING_ADD_I64: u16 = 5u16;
+public const MSEM_EXACT_SUBTRACT_I64: u16 = 6u16;
+public const MSEM_WRAPPING_SUBTRACT_I64: u16 = 7u16;
+public const MSEM_EXACT_MULTIPLY_I64: u16 = 8u16;
+public const MSEM_WRAPPING_MULTIPLY_I64: u16 = 9u16;
+public const MSEM_EXACT_DIVIDE_U64: u16 = 10u16;
+public const MSEM_EXACT_DIVIDE_I64: u16 = 11u16;
+public const MSEM_WRAPPING_REMAINDER_I64: u16 = 12u16;
+public const MSEM_COMPARE_I64: u16 = 13u16;
+public const MSEM_COMPARE_I64_ZERO: u16 = 14u16;
+public const MSEM_COMPARE_I64_IMMEDIATE: u16 = 15u16;
+public const MSEM_MATERIALIZE_BOOL_EQ: u16 = 16u16;
+public const MSEM_SELECT_I64: u16 = 17u16;
+public const MSEM_JUMP: u16 = 18u16;
+public const MSEM_COND_BRANCH_NZ: u16 = 19u16;
+public const MSEM_COND_BRANCH_U64_LT: u16 = 20u16;
+public const MSEM_RETURN_SCALAR: u16 = 21u16;
+public const MSEM_RETURN_UNIT: u16 = 22u16;
+public const MSEM_SCALAR_FLOAT_BIN_REG: u16 = 23u16;
+public const MSEM_SCALAR_FLOAT_UN_REG: u16 = 24u16;
+public const MSEM_SCALAR_FLOAT_CMP_REG: u16 = 25u16;
+public const MSEM_SCALAR_FLOAT_CMP_FLAGS: u16 = 26u16;
+public const MSEM_VZEROUPPER: u16 = 27u16;
+public const MSEM_CRASH: u16 = 28u16;
+public const MSEM_PRIVILEGED_CRASH: u16 = 29u16;
+public const MSEM_MEMORY_FENCE: u16 = 30u16;
+public const MSEM_ATOMIC_FENCE: u16 = 31u16;
+public const MSEM_PORT_WRITE: u16 = 32u16;
+public const MSEM_SHIFT_LEFT_I64: u16 = 33u16;
+public const MSEM_LOAD64: u16 = 34u16;
+public const MSEM_STORE64: u16 = 35u16;
+public const MSEM_LOAD64_FRAME: u16 = 36u16;
+public const MSEM_PACKED_LOAD_128_FRAME: u16 = 37u16;
+public const MSEM_COPY_BYTES: u16 = 38u16;
+public const MSEM_ZERO_BYTES: u16 = 39u16;
+public const MSEM_SCAN_BYTE_SEQUENCE: u16 = 40u16;
+public const MSEM_COMPARE_BYTE_SEQUENCES: u16 = 41u16;
+public const MSEM_PACKED_LOAD_128: u16 = 42u16;
+public const MSEM_PACKED_STORE_128: u16 = 43u16;
+public const MSEM_PACKED_LOAD_256: u16 = 44u16;
+public const MSEM_PACKED_STORE_256: u16 = 45u16;
+
+// Core x86-64 RegisterConstraintKey instruction indices (`constraint_catalog.rs`).
+public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
+public const KEY_MICROSOFT_RETURN_IDX: u32 = 1u32;
+public const KEY_SYSTEM_V_RETURN_UNIT_IDX: u32 = 2u32;
+public const KEY_MICROSOFT_RETURN_UNIT_IDX: u32 = 3u32;
+
+public const KEY_MATERIALIZE_I64_IDX: u32 = 0u32;
+public const KEY_COPY_I64_IDX: u32 = 1u32;
+public const KEY_ADD_I64_IDX: u32 = 2u32;
+public const KEY_SUBTRACT_I64_IDX: u32 = 3u32;
+public const KEY_MULTIPLY_I64_IDX: u32 = 4u32;
+public const KEY_DIVIDE_I64_IDX: u32 = 5u32;
+public const KEY_SHIFT_I64_IDX: u32 = 6u32;
+public const KEY_COMPARE_I64_IDX: u32 = 7u32;
+public const KEY_CONDITIONAL_BRANCH_IDX: u32 = 8u32;
+public const KEY_JUMP_IDX: u32 = 9u32;
+public const KEY_VZEROUPPER_IDX: u32 = 720u32;
+public const KEY_ATOMIC_LOAD_IDX: u32 = 740u32;
+public const KEY_ATOMIC_STORE_IDX: u32 = 741u32;
+public const KEY_ATOMIC_UPDATE_IDX: u32 = 742u32;
+public const KEY_ATOMIC_BITWISE_IDX: u32 = 743u32;
+public const KEY_MEMORY_FENCE_IDX: u32 = 750u32;
+public const KEY_ATOMIC_FENCE_IDX: u32 = 751u32;
+public const KEY_CRASH_IDX: u32 = 752u32;
+public const KEY_PRIVILEGED_CRASH_IDX: u32 = 753u32;
+public const KEY_SCALAR_FLOAT_BIN_IDX: u32 = 760u32;
+public const KEY_SCALAR_FLOAT_UN_IDX: u32 = 761u32;
+public const KEY_SCALAR_FLOAT_CMP_IDX: u32 = 762u32;
+public const KEY_SAVE_FLOAT_CTRL_IDX: u32 = 770u32;
+public const KEY_RESTORE_FLOAT_CTRL_IDX: u32 = 771u32;
+
+// --- Summary records ---
+
+public data X86MachineEffectDecl [copy] {
+    ok: bool;
+    error_code: u8;
+    semantic: u16;
+    variant: u32;
+    alt_count: u8;
+    memory: u8;
+    trap: u8;
+    barrier: u8;
+    call_effect: u8;
+    stack_effect: u8;
+    control: u8;
+    size_kind: u8;
+    min_bytes: u16;
+    has_max: bool;
+    max_bytes: u16;
+    read_mask: u16;
+    write_mask: u16;
+    implicit_use_count: u8;
+    implicit_def_count: u8;
+    clobber_count: u8;
+    clobbers_cond_flags: bool;
+    uses_mxcsr: bool;
+}
+
+public data X86ScalarCallDecl [copy] {
+    ok: bool;
+    is_tail: bool;
+    is_supervisor: bool;
+    is_table_dispatch: bool;
+    variant: u32;
+    pre_call_stack_alignment: u16;
+    byte_count: u16;
+    memory: u8;
+    encoded_memory: u8;
+    stack_effect: u8;
+    trap: u8;
+    barrier: u8;
+    call_effect: u8;
+    control: u8;
+    stack_pointer_view: u16;
+    ret_addr_bytes: u16;
+    read_count: u16;
+    write_count: u16;
+}
+
+public data ForeignCallbackSpec [copy] {
+    op_matches: bool;
+    is_field: bool;
+    is_stack: bool;
+    stack_byte_offset: u32;
+    field_bytes: u16;
+}
+
+// --- Model & target guards (`constraint_catalog.rs` & `machine_effects.rs`) ---
+
+public machine check_x86_64_catalog_model(
+    arch: u8,
+    is_canonical_identity: bool
+) -> u8 {
+    transition arch != |tp|::ARCH_X86_64 {
+        true -> CAT_ERR_ARCH_MISMATCH,
+        _ -> {
+            match is_canonical_identity {
+                true -> CAT_ERR_NONE,
+                _ -> CAT_ERR_NON_CANONICAL_MODEL
+            }
+        }
+    }
+}
+
+public machine validate_x86_64_machine_effect_target(
+    target: |tp|::NativeTarget,
+    catalog_arch: u8
+) -> u8 {
+    transition target.architecture != |tp|::ARCH_X86_64 || catalog_arch != |tp|::ARCH_X86_64 {
+        true -> EFF_ERR_ARCH_MISMATCH,
+        _ -> {
+            let abi: u8 = |ck|::x86_64_selected_abi(target);
+            match abi == |ck|::ABI_NONE {
+                true -> EFF_ERR_UNSUPPORTED_ABI,
+                _ -> EFF_ERR_NONE
+            }
+        }
+    }
+}
+
+// --- Packed constraint builders (`packed_constraints.rs`) ---
+
+machine alloc_op(
+    operand: u16,
+    access: u8,
+    class_id: u16,
+    early: bool
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: class_id,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: early
+    }
+}
+
+machine fixed_op(
+    operand: u16,
+    access: u8,
+    class_id: u16,
+    view_id: u16
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: class_id,
+        has_fixed_view: true,
+        fixed_view: view_id,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    }
+}
+
+public machine packed_clobber_unit_count(
+    clob_set: u8
+) -> u64
+    ensures result <= 24u64
+{
+    match clob_set {
+        0u8 -> 0u64,
+        1u8 -> 4u64,
+        2u8 -> 2u64,
+        3u8 -> 4u64,
+        4u8 -> 6u64,
+        5u8 -> 8u64,
+        6u8 -> 10u64,
+        7u8 -> 12u64,
+        8u8 -> 14u64,
+        9u8 -> 24u64,
+        10u8 -> 20u64,
+        11u8 -> 20u64,
+        _ -> 0u64
+    }
+}
+
+machine write_xmm_range_units(
+    unit_pool: @mutable [u16],
+    base: u64,
+    i: u64,
+    xmm_count: u64
+)
+    requires i <= xmm_count && xmm_count <= 8u64 && base <= 1000000008u64 && base + xmm_count * 2u64 <= unit_pool.length
+    terminates?
+{
+    transition i < xmm_count {
+        true -> {
+            let dst: u64 = base + i * 2u64;
+            transition dst < unit_pool.length && dst + 1u64 < unit_pool.length {
+                true -> {
+                    let u_lo: u16 = (64u64 + i * 2u64) as u16;
+                    unit_pool[dst] = u_lo;
+                    unit_pool[dst + 1u64] = u_lo + 1u16;
+                    write_xmm_range_units(unit_pool, base, i + 1u64, xmm_count)
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine write_packed_clobbers(
+    unit_pool: @mutable [u16],
+    base: u64,
+    clob_set: u8
+) -> u64
+    requires base <= 1000000000u64 && base + 24u64 <= unit_pool.length
+    ensures result >= base && result <= base + 24u64
+    terminates?
+{
+    match clob_set {
+        0u8 -> base,
+        1u8 -> {
+            unit_pool[base] = 0u16;
+            unit_pool[base + 1u64] = 1u16;
+            unit_pool[base + 2u64] = 2u16;
+            unit_pool[base + 3u64] = 3u16;
+            base + 4u64
+        },
+        2u8 -> {
+            write_xmm_range_units(unit_pool, base, 0u64, 1u64);
+            base + 2u64
+        },
+        3u8 -> {
+            write_xmm_range_units(unit_pool, base, 0u64, 2u64);
+            base + 4u64
+        },
+        4u8 -> {
+            write_xmm_range_units(unit_pool, base, 0u64, 3u64);
+            base + 6u64
+        },
+        5u8 -> {
+            write_xmm_range_units(unit_pool, base, 0u64, 4u64);
+            base + 8u64
+        },
+        6u8 -> {
+            write_xmm_range_units(unit_pool, base, 0u64, 5u64);
+            base + 10u64
+        },
+        7u8 -> {
+            write_xmm_range_units(unit_pool, base, 0u64, 6u64);
+            base + 12u64
+        },
+        8u8 -> {
+            write_xmm_range_units(unit_pool, base, 0u64, 7u64);
+            base + 14u64
+        },
+        9u8 -> {
+            // rax (0..3), r10 (40..43), xmm0..xmm7 (64..79) in ascending unit order.
+            unit_pool[base] = 0u16;
+            unit_pool[base + 1u64] = 1u16;
+            unit_pool[base + 2u64] = 2u16;
+            unit_pool[base + 3u64] = 3u16;
+            unit_pool[base + 4u64] = 40u16;
+            unit_pool[base + 5u64] = 41u16;
+            unit_pool[base + 6u64] = 42u16;
+            unit_pool[base + 7u64] = 43u16;
+            write_xmm_range_units(unit_pool, base + 8u64, 0u64, 8u64);
+            base + 24u64
+        },
+        10u8 -> {
+            // rax (0..3), xmm0..xmm7 (64..79).
+            unit_pool[base] = 0u16;
+            unit_pool[base + 1u64] = 1u16;
+            unit_pool[base + 2u64] = 2u16;
+            unit_pool[base + 3u64] = 3u16;
+            write_xmm_range_units(unit_pool, base + 4u64, 0u64, 8u64);
+            base + 20u64
+        },
+        11u8 -> {
+            // rax (0..3), r10 (40..43), xmm0..xmm5 (64..75).
+            unit_pool[base] = 0u16;
+            unit_pool[base + 1u64] = 1u16;
+            unit_pool[base + 2u64] = 2u16;
+            unit_pool[base + 3u64] = 3u16;
+            unit_pool[base + 4u64] = 40u16;
+            unit_pool[base + 5u64] = 41u16;
+            unit_pool[base + 6u64] = 42u16;
+            unit_pool[base + 7u64] = 43u16;
+            write_xmm_range_units(unit_pool, base + 8u64, 0u64, 6u64);
+            base + 20u64
+        },
+        _ -> base
+    }
+}
+
+public machine packed_reg_shape_operand_count(
+    shape: u8
+) -> u64
+    ensures result >= 1u64 && result <= 5u64
+{
+    match shape {
+        0u8 -> 1u64,
+        1u8 -> 2u64,
+        2u8 -> 2u64,
+        3u8 -> 3u64,
+        4u8 -> 3u64,
+        5u8 -> 4u64,
+        6u8 -> 2u64,
+        7u8 -> 2u64,
+        8u8 -> 2u64,
+        9u8 -> 3u64,
+        10u8 -> 3u64,
+        11u8 -> 2u64,
+        12u8 -> 2u64,
+        13u8 -> 2u64,
+        14u8 -> 3u64,
+        15u8 -> 4u64,
+        16u8 -> 2u64,
+        17u8 -> 2u64,
+        18u8 -> 4u64,
+        19u8 -> 5u64,
+        20u8 -> 4u64,
+        21u8 -> 5u64,
+        _ -> 1u64
+    }
+}
+
+// Appends a GPR-lane packed memory row (`PACKED_LANE_SPECS` in `packed_constraints.rs`).
+public machine append_packed_lane_row(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: |ck|::CallRowPoolCursor,
+    key: |cc|::RegisterConstraintKey,
+    operands: u64,
+    inputs: u64,
+    clob_set: u8
+) -> |ck|::CallRowPoolCursor
+    terminates?
+{
+    let row_i: u64 = cur.row_len;
+    let op_s: u64 = cur.op_len;
+    let u_s: u64 = cur.unit_len;
+    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 && operands <= 16u64 && inputs <= operands {
+        true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, operands, inputs, clob_set),
+        _ -> fail
+    }
+
+    machine apply(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_pool: @mutable [u16],
+        row_i: u64,
+        op_s: u64,
+        u_s: u64,
+        key: |cc|::RegisterConstraintKey,
+        operands: u64,
+        inputs: u64,
+        clob_set: u8
+    ) -> |ck|::CallRowPoolCursor
+        requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 && operands <= 16u64 && inputs <= operands
+        terminates?
+    {
+        let op_e: u64 = op_s + operands;
+        transition op_e <= op_pool.length && u_s + 24u64 <= unit_pool.length {
+            true -> {
+                write_lane_ops(op_pool, op_s, 0u64, operands, inputs);
+                let clob_e: u64 = write_packed_clobbers(unit_pool, u_s, clob_set);
+                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                    id: row_i as u16,
+                    key: key,
+                    operands: |rv|::SliceRange { start: op_s, end: op_e },
+                    implicit_uses: |rv|::SliceRange { start: u_s, end: u_s },
+                    implicit_defs: |rv|::SliceRange { start: u_s, end: u_s },
+                    clobbers: |rv|::SliceRange { start: u_s, end: clob_e }
+                };
+                |ck|::CallRowPoolCursor {
+                    ok: true,
+                    row_len: row_i + 1u64,
+                    op_len: op_e,
+                    unit_len: clob_e
+                }
+            },
+            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+        }
+    }
+
+    machine write_lane_ops(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        base: u64,
+        i: u64,
+        operands: u64,
+        inputs: u64
+    )
+        requires i <= operands && operands <= 16u64 && inputs <= operands && base <= 1000000000u64 && base + operands <= op_pool.length
+        terminates?
+    {
+        transition i < operands {
+            true -> {
+                let acc: u8 = match i < inputs {
+                    true -> |cc|::OP_ACCESS_USE,
+                    _ -> |cc|::OP_ACCESS_DEF
+                };
+                op_pool[base + i] = alloc_op(i as u16, acc, |pm|::CLASS_GPR64, false);
+                write_lane_ops(op_pool, base, i + 1u64, operands, inputs)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Appends a register-form packed SIMD row (`PACKED_REG_SPECS` in `packed_constraints.rs`).
+public machine append_packed_reg_row(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: |ck|::CallRowPoolCursor,
+    key: |cc|::RegisterConstraintKey,
+    shape: u8,
+    clob_set: u8
+) -> |ck|::CallRowPoolCursor
+    terminates?
+{
+    let row_i: u64 = cur.row_len;
+    let op_s: u64 = cur.op_len;
+    let u_s: u64 = cur.unit_len;
+    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
+        true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, shape, clob_set),
+        _ -> fail
+    }
+
+    machine apply(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_pool: @mutable [u16],
+        row_i: u64,
+        op_s: u64,
+        u_s: u64,
+        key: |cc|::RegisterConstraintKey,
+        shape: u8,
+        clob_set: u8
+    ) -> |ck|::CallRowPoolCursor
+        requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
+        terminates?
+    {
+        let n_ops: u64 = packed_reg_shape_operand_count(shape);
+        let op_e: u64 = op_s + n_ops;
+        transition op_s + 5u64 <= op_pool.length && u_s + 24u64 <= unit_pool.length {
+            true -> {
+                write_shape_ops(op_pool, op_s, shape);
+                let clob_e: u64 = write_packed_clobbers(unit_pool, u_s, clob_set);
+                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                    id: row_i as u16,
+                    key: key,
+                    operands: |rv|::SliceRange { start: op_s, end: op_e },
+                    implicit_uses: |rv|::SliceRange { start: u_s, end: u_s },
+                    implicit_defs: |rv|::SliceRange { start: u_s, end: u_s },
+                    clobbers: |rv|::SliceRange { start: u_s, end: clob_e }
+                };
+                |ck|::CallRowPoolCursor {
+                    ok: true,
+                    row_len: row_i + 1u64,
+                    op_len: op_e,
+                    unit_len: clob_e
+                }
+            },
+            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+        }
+    }
+
+    machine write_shape_ops(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        b: u64,
+        shape: u8
+    )
+        requires b <= 1000000000u64 && b + 5u64 <= op_pool.length
+    {
+        let u: u8 = |cc|::OP_ACCESS_USE;
+        let d: u8 = |cc|::OP_ACCESS_DEF;
+        let g: u16 = |pm|::CLASS_GPR64;
+        let v128: u16 = |pm|::CLASS_VECTOR128;
+        let v256: u16 = |pm|::CLASS_VECTOR256;
+        match shape {
+            0u8 -> {
+                op_pool[b] = alloc_op(0u16, d, v128, false);
+            },
+            1u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v128, false);
+            },
+            2u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v128, true);
+            },
+            3u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v128, false);
+            },
+            4u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v128, true);
+            },
+            5u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
+                op_pool[b + 3u64] = alloc_op(3u16, d, v128, false);
+            },
+            6u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v128, false);
+            },
+            7u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+            },
+            8u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, g, false);
+            },
+            9u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v128, false);
+            },
+            10u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
+            },
+            11u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v256, false);
+            },
+            12u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
+            },
+            13u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v256, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v256, false);
+            },
+            14u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v256, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v256, false);
+            },
+            15u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v256, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v256, false);
+                op_pool[b + 3u64] = alloc_op(3u16, d, v256, false);
+            },
+            16u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v128, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v256, false);
+            },
+            17u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v256, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v128, false);
+            },
+            18u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v128, true);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v128, true);
+                op_pool[b + 3u64] = alloc_op(3u16, d, v128, true);
+            },
+            19u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v128, true);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v128, true);
+                op_pool[b + 3u64] = alloc_op(3u16, d, v128, true);
+                op_pool[b + 4u64] = alloc_op(4u16, d, v128, true);
+            },
+            20u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
+                op_pool[b + 3u64] = alloc_op(3u16, u, v128, false);
+            },
+            21u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
+                op_pool[b + 3u64] = alloc_op(3u16, u, v128, false);
+                op_pool[b + 4u64] = alloc_op(4u16, u, v128, false);
+            },
+            _ -> {
+                op_pool[b] = alloc_op(0u16, d, v128, false);
+            }
+        }
+    }
+}
+
+// Appends the `X86_64_VZEROUPPER` row clobbering all 16 ymm0..ymm15 upper-128 units (65, 67, ..., 95).
+public machine append_vzeroupper_row(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    unit_pool: @mutable [u16],
+    cur: |ck|::CallRowPoolCursor
+) -> |ck|::CallRowPoolCursor
+    terminates?
+{
+    let row_i: u64 = cur.row_len;
+    let op_s: u64 = cur.op_len;
+    let u_s: u64 = cur.unit_len;
+    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64 {
+        true -> apply(rows, unit_pool, row_i, op_s, u_s),
+        _ -> fail
+    }
+
+    machine apply(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        unit_pool: @mutable [u16],
+        row_i: u64,
+        op_s: u64,
+        u_s: u64
+    ) -> |ck|::CallRowPoolCursor
+        requires row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64
+        terminates?
+    {
+        transition u_s + 16u64 <= unit_pool.length {
+            true -> {
+                write_ymm_high(unit_pool, u_s, 0u64);
+                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                    id: row_i as u16,
+                    key: |ck|::key_insn(KEY_VZEROUPPER_IDX),
+                    operands: |rv|::SliceRange { start: op_s, end: op_s },
+                    implicit_uses: |rv|::SliceRange { start: u_s, end: u_s },
+                    implicit_defs: |rv|::SliceRange { start: u_s, end: u_s },
+                    clobbers: |rv|::SliceRange { start: u_s, end: u_s + 16u64 }
+                };
+                |ck|::CallRowPoolCursor {
+                    ok: true,
+                    row_len: row_i + 1u64,
+                    op_len: op_s,
+                    unit_len: u_s + 16u64
+                }
+            },
+            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+        }
+    }
+
+    machine write_ymm_high(
+        unit_pool: @mutable [u16],
+        base: u64,
+        i: u64
+    )
+        requires i <= 16u64 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
+        terminates?
+    {
+        transition i < 16u64 {
+            true -> {
+                unit_pool[base + i] = (65u64 + i * 2u64) as u16;
+                write_ymm_high(unit_pool, base, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// --- Core instruction constraint row builder (`constraint_catalog.rs`) ---
+
+machine core_op_shape_count(
+    op_shape: u8
+) -> u64
+    ensures result <= 4u64
+{
+    match op_shape {
+        0u8 -> 0u64,
+        1u8 -> 1u64,
+        2u8 -> 1u64,
+        3u8 -> 2u64,
+        4u8 -> 2u64,
+        5u8 -> 3u64,
+        6u8 -> 1u64,
+        7u8 -> 2u64,
+        8u8 -> 3u64,
+        9u8 -> 3u64,
+        10u8 -> 4u64,
+        11u8 -> 3u64,
+        12u8 -> 2u64,
+        13u8 -> 3u64,
+        14u8 -> 3u64,
+        _ -> 0u64
+    }
+}
+
+public machine append_core_instruction_row(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: |ck|::CallRowPoolCursor,
+    key: |cc|::RegisterConstraintKey,
+    op_shape: u8,
+    imp_tag: u8,
+    clob_tag: u8
+) -> |ck|::CallRowPoolCursor
+    terminates?
+{
+    let row_i: u64 = cur.row_len;
+    let op_s: u64 = cur.op_len;
+    let u_s: u64 = cur.unit_len;
+    let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
+    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
+        true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, op_shape, imp_tag, clob_tag),
+        _ -> fail
+    }
+
+    machine apply(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_pool: @mutable [u16],
+        row_i: u64,
+        op_s: u64,
+        u_s: u64,
+        key: |cc|::RegisterConstraintKey,
+        op_shape: u8,
+        imp_tag: u8,
+        clob_tag: u8
+    ) -> |ck|::CallRowPoolCursor
+        requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
+    {
+        let n_ops: u64 = core_op_shape_count(op_shape);
+        let op_e: u64 = op_s + n_ops;
+        transition op_s + 4u64 <= op_pool.length && u_s + 32u64 <= unit_pool.length {
+            true -> {
+                write_core_ops(op_pool, op_s, op_shape);
+                let use_e: u64 = write_imp_uses(unit_pool, u_s, imp_tag);
+                let def_e: u64 = write_imp_defs(unit_pool, use_e, imp_tag);
+                let clob_e: u64 = write_core_clobs(unit_pool, def_e, clob_tag);
+                rows[row_i] = |cc|::RegisterInstructionConstraint {
+                    id: row_i as u16,
+                    key: key,
+                    operands: |rv|::SliceRange { start: op_s, end: op_e },
+                    implicit_uses: |rv|::SliceRange { start: u_s, end: use_e },
+                    implicit_defs: |rv|::SliceRange { start: use_e, end: def_e },
+                    clobbers: |rv|::SliceRange { start: def_e, end: clob_e }
+                };
+                |ck|::CallRowPoolCursor {
+                    ok: true,
+                    row_len: row_i + 1u64,
+                    op_len: op_e,
+                    unit_len: clob_e
+                }
+            },
+            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+        }
+    }
+
+    machine write_core_ops(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        b: u64,
+        op_shape: u8
+    )
+        requires b <= 1000000000u64 && b + 4u64 <= op_pool.length
+    {
+        let u: u8 = |cc|::OP_ACCESS_USE;
+        let d: u8 = |cc|::OP_ACCESS_DEF;
+        let g: u16 = |pm|::CLASS_GPR64;
+        let v: u16 = |pm|::CLASS_VECTOR128;
+        match op_shape {
+            0u8 -> {
+            },
+            1u8 -> {
+                op_pool[b] = alloc_op(0u16, d, g, false);
+            },
+            2u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+            },
+            3u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, g, false);
+            },
+            4u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+            },
+            5u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+            },
+            6u8 -> {
+                op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RAX);
+            },
+            7u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, g, true);
+            },
+            8u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, g, true);
+            },
+            9u8 -> {
+                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
+                op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+            },
+            10u8 -> {
+                op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RAX);
+                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_RAX);
+                op_pool[b + 3u64] = fixed_op(3u16, d, g, |pm|::VIEW_RDX);
+            },
+            11u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, v, false);
+            },
+            12u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v, false);
+                op_pool[b + 1u64] = alloc_op(1u16, d, v, false);
+            },
+            13u8 -> {
+                op_pool[b] = alloc_op(0u16, u, v, false);
+                op_pool[b + 1u64] = alloc_op(1u16, u, v, false);
+                op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+            },
+            14u8 -> {
+                op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RDX);
+                op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
+                op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_R8);
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_imp_uses(
+        unit_pool: @mutable [u16],
+        b: u64,
+        imp_tag: u8
+    ) -> u64
+        requires b <= 1000000000u64 && b + 8u64 <= unit_pool.length
+        ensures result >= b && result <= b + 5u64
+    {
+        match imp_tag {
+            2u8 -> {
+                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
+                b + 1u64
+            },
+            3u8 -> {
+                unit_pool[b] = |fe|::UNIT_RIP;
+                b + 1u64
+            },
+            4u8 -> {
+                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
+                unit_pool[b + 1u64] = |fe|::UNIT_RIP;
+                b + 2u64
+            },
+            5u8 -> {
+                // rsp = units 28..31
+                unit_pool[b] = 28u16;
+                unit_pool[b + 1u64] = 29u16;
+                unit_pool[b + 2u64] = 30u16;
+                unit_pool[b + 3u64] = 31u16;
+                b + 4u64
+            },
+            6u8 -> {
+                unit_pool[b] = |fe|::UNIT_MXCSR;
+                b + 1u64
+            },
+            7u8 -> {
+                unit_pool[b] = 28u16;
+                unit_pool[b + 1u64] = 29u16;
+                unit_pool[b + 2u64] = 30u16;
+                unit_pool[b + 3u64] = 31u16;
+                unit_pool[b + 4u64] = |fe|::UNIT_MXCSR;
+                b + 5u64
+            },
+            8u8 -> {
+                unit_pool[b] = 28u16;
+                unit_pool[b + 1u64] = 29u16;
+                unit_pool[b + 2u64] = 30u16;
+                unit_pool[b + 3u64] = 31u16;
+                b + 4u64
+            },
+            9u8 -> {
+                unit_pool[b] = |fe|::UNIT_CONTROL_FLAGS;
+                b + 1u64
+            },
+            _ -> b
+        }
+    }
+
+    machine write_imp_defs(
+        unit_pool: @mutable [u16],
+        b: u64,
+        imp_tag: u8
+    ) -> u64
+        requires b <= 1000000005u64 && b + 8u64 <= unit_pool.length
+        ensures result >= b && result <= b + 5u64
+    {
+        match imp_tag {
+            1u8 -> {
+                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
+                b + 1u64
+            },
+            3u8 -> {
+                unit_pool[b] = |fe|::UNIT_RIP;
+                b + 1u64
+            },
+            4u8 -> {
+                unit_pool[b] = |fe|::UNIT_RIP;
+                b + 1u64
+            },
+            5u8 -> {
+                unit_pool[b] = 28u16;
+                unit_pool[b + 1u64] = 29u16;
+                unit_pool[b + 2u64] = 30u16;
+                unit_pool[b + 3u64] = 31u16;
+                unit_pool[b + 4u64] = |fe|::UNIT_RIP;
+                b + 5u64
+            },
+            8u8 -> {
+                unit_pool[b] = |fe|::UNIT_MXCSR;
+                b + 1u64
+            },
+            9u8 -> {
+                unit_pool[b] = |fe|::UNIT_CONTROL_FLAGS;
+                b + 1u64
+            },
+            _ -> b
+        }
+    }
+
+    machine write_core_clobs(
+        unit_pool: @mutable [u16],
+        b: u64,
+        clob_tag: u8
+    ) -> u64
+        requires b <= 1000000010u64 && b + 16u64 <= unit_pool.length
+        ensures result >= b && result <= b + 16u64
+    {
+        match clob_tag {
+            1u8 -> {
+                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
+                b + 1u64
+            },
+            2u8 -> {
+                unit_pool[b] = |fe|::UNIT_CONTROL_FLAGS;
+                b + 1u64
+            },
+            3u8 -> {
+                unit_pool[b] = 0u16;
+                unit_pool[b + 1u64] = 1u16;
+                unit_pool[b + 2u64] = 2u16;
+                unit_pool[b + 3u64] = 3u16;
+                unit_pool[b + 4u64] = |fe|::UNIT_CONDITION_FLAGS;
+                b + 5u64
+            },
+            4u8 -> {
+                unit_pool[b] = 12u16;
+                unit_pool[b + 1u64] = 13u16;
+                unit_pool[b + 2u64] = 14u16;
+                unit_pool[b + 3u64] = 15u16;
+                unit_pool[b + 4u64] = |fe|::UNIT_CONDITION_FLAGS;
+                b + 5u64
+            },
+            5u8 -> {
+                unit_pool[b] = 0u16;
+                unit_pool[b + 1u64] = 1u16;
+                unit_pool[b + 2u64] = 2u16;
+                unit_pool[b + 3u64] = 3u16;
+                unit_pool[b + 4u64] = 12u16;
+                unit_pool[b + 5u64] = 13u16;
+                unit_pool[b + 6u64] = 14u16;
+                unit_pool[b + 7u64] = 15u16;
+                b + 8u64
+            },
+            6u8 -> {
+                unit_pool[b] = 0u16;
+                unit_pool[b + 1u64] = 1u16;
+                unit_pool[b + 2u64] = 2u16;
+                unit_pool[b + 3u64] = 3u16;
+                unit_pool[b + 4u64] = 12u16;
+                unit_pool[b + 5u64] = 13u16;
+                unit_pool[b + 6u64] = 14u16;
+                unit_pool[b + 7u64] = 15u16;
+                unit_pool[b + 8u64] = 40u16;
+                unit_pool[b + 9u64] = 41u16;
+                unit_pool[b + 10u64] = 42u16;
+                unit_pool[b + 11u64] = 43u16;
+                unit_pool[b + 12u64] = 44u16;
+                unit_pool[b + 13u64] = 45u16;
+                unit_pool[b + 14u64] = 46u16;
+                unit_pool[b + 15u64] = 47u16;
+                b + 16u64
+            },
+            _ -> b
+        }
+    }
+}
+
+// Builds a canonical key-sorted core x86-64 catalog slice (Return < Instruction)
+// suitable for direct validation via `validate_register_constraint_catalog`.
+public machine build_x86_64_core_catalog_sample(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    required: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::CallRowPoolCursor
+    terminates?
+{
+    let k_ret: |cc|::RegisterConstraintKey = |ck|::key_ret(KEY_SYSTEM_V_RETURN_IDX);
+    let k_ret_u: |cc|::RegisterConstraintKey = |ck|::key_ret(KEY_SYSTEM_V_RETURN_UNIT_IDX);
+    let k_mat: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_MATERIALIZE_I64_IDX);
+    let k_copy: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_COPY_I64_IDX);
+    let k_add: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_ADD_I64_IDX);
+    let k_sub: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_SUBTRACT_I64_IDX);
+    let k_div: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_DIVIDE_I64_IDX);
+    let k_sh: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_SHIFT_I64_IDX);
+    let k_cmp: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_COMPARE_I64_IDX);
+    let k_br: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_CONDITIONAL_BRANCH_IDX);
+    let k_jmp: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_JUMP_IDX);
+    let k_vzu: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_VZEROUPPER_IDX);
+    let k_aload: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_ATOMIC_LOAD_IDX);
+    let k_abit: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_ATOMIC_BITWISE_IDX);
+    let k_crash: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_CRASH_IDX);
+    let k_pcrash: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_PRIVILEGED_CRASH_IDX);
+    let k_fbin: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_SCALAR_FLOAT_BIN_IDX);
+    let k_fcmp: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_SCALAR_FLOAT_CMP_IDX);
+    let k_savefc: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_SAVE_FLOAT_CTRL_IDX);
+    let k_restfc: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_RESTORE_FLOAT_CTRL_IDX);
+    transition required.length < 20u64 {
+        true -> |ck|::CallRowPoolCursor { ok: false, row_len: 0u64, op_len: 0u64, unit_len: 0u64 },
+        _ -> {
+            required[0u64] = k_ret;
+            required[1u64] = k_ret_u;
+            required[2u64] = k_mat;
+            required[3u64] = k_copy;
+            required[4u64] = k_add;
+            required[5u64] = k_sub;
+            required[6u64] = k_div;
+            required[7u64] = k_sh;
+            required[8u64] = k_cmp;
+            required[9u64] = k_br;
+            required[10u64] = k_jmp;
+            required[11u64] = k_vzu;
+            required[12u64] = k_aload;
+            required[13u64] = k_abit;
+            required[14u64] = k_crash;
+            required[15u64] = k_pcrash;
+            required[16u64] = k_fbin;
+            required[17u64] = k_fcmp;
+            required[18u64] = k_savefc;
+            required[19u64] = k_restfc;
+            let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+            let c1: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c0,
+                k_ret,
+                OP_SHAPE_RET_RAX,
+                IMP_RSP_USE_RSP_RIP_DEF,
+                CLOB_NONE
+            );
+            let c2: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c1,
+                k_ret_u,
+                OP_SHAPE_NONE,
+                IMP_RSP_USE_RSP_RIP_DEF,
+                CLOB_NONE
+            );
+            let c3: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c2, k_mat, OP_SHAPE_DEF_GPR, IMP_NONE, CLOB_COND_FLAGS);
+            let c4: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c3, k_copy, OP_SHAPE_USE_DEF_GPR, IMP_NONE, CLOB_NONE);
+            let c5: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c4, k_add, OP_SHAPE_USE_USE_DEF_GPR, IMP_NONE, CLOB_NONE);
+            let c6: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c5,
+                k_sub,
+                OP_SHAPE_USE_USE_DEF_GPR,
+                IMP_NONE,
+                CLOB_COND_FLAGS
+            );
+            let c7: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c6, k_div, OP_SHAPE_DIV_RAX_RDX, IMP_NONE, CLOB_COND_FLAGS);
+            let c8: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c7, k_sh, OP_SHAPE_SHIFT_RCX, IMP_NONE, CLOB_COND_FLAGS);
+            let c9: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c8, k_cmp, OP_SHAPE_USE_USE_GPR, IMP_COND_DEF, CLOB_NONE);
+            let c10: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c9,
+                k_br,
+                OP_SHAPE_NONE,
+                IMP_COND_RIP_USE_RIP_DEF,
+                CLOB_NONE
+            );
+            let c11: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c10, k_jmp, OP_SHAPE_NONE, IMP_RIP_USE_DEF, CLOB_NONE);
+            let c12: |ck|::CallRowPoolCursor = append_vzeroupper_row(rows, unit_pool, c11);
+            let c13: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c12,
+                k_aload,
+                OP_SHAPE_USE_EARLY_DEF_GPR,
+                IMP_NONE,
+                CLOB_NONE
+            );
+            let c14: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c13,
+                k_abit,
+                OP_SHAPE_ATOMIC_BITWISE,
+                IMP_NONE,
+                CLOB_RAX_COND
+            );
+            let c15: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c14, k_crash, OP_SHAPE_NONE, IMP_RIP_USE_DEF, CLOB_NONE);
+            let c16: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c15,
+                k_pcrash,
+                OP_SHAPE_NONE,
+                IMP_RIP_USE_DEF,
+                CLOB_CTRL_FLAGS
+            );
+            let c17: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c16,
+                k_fbin,
+                OP_SHAPE_FLOAT_BIN_REG,
+                IMP_MXCSR_USE,
+                CLOB_NONE
+            );
+            let c18: |ck|::CallRowPoolCursor = append_core_instruction_row(
+                rows,
+                op_pool,
+                unit_pool,
+                c17,
+                k_fcmp,
+                OP_SHAPE_FLOAT_CMP_REG,
+                IMP_MXCSR_USE,
+                CLOB_COND_FLAGS
+            );
+            let c19: |ck|::CallRowPoolCursor = append_core_instruction_row(rows, op_pool, unit_pool, c18, k_savefc, OP_SHAPE_NONE, IMP_RSP_MXCSR_USE, CLOB_NONE);
+            append_core_instruction_row(rows, op_pool, unit_pool, c19, k_restfc, OP_SHAPE_NONE, IMP_RSP_USE_MXCSR_DEF, CLOB_NONE)
+        }
+    }
+}
+
+// --- Machine-effect classification (`machine_effects.rs` & `memory.rs`) ---
+
+machine make_decl(
+    semantic: u16,
+    variant: u32,
+    alt_count: u8,
+    memory: u8,
+    trap: u8,
+    barrier: u8,
+    stack_effect: u8,
+    control: u8,
+    size_kind: u8,
+    min_bytes: u16,
+    has_max: bool,
+    max_bytes: u16,
+    read_mask: u16,
+    write_mask: u16,
+    imp_use: u8,
+    imp_def: u8,
+    clob: u8,
+    clob_flags: bool,
+    uses_mxcsr: bool
+) -> X86MachineEffectDecl {
+    X86MachineEffectDecl {
+        ok: true,
+        error_code: EFF_ERR_NONE,
+        semantic: semantic,
+        variant: variant,
+        alt_count: alt_count,
+        memory: memory,
+        trap: trap,
+        barrier: barrier,
+        call_effect: CALL_EFFECT_NONE,
+        stack_effect: stack_effect,
+        control: control,
+        size_kind: size_kind,
+        min_bytes: min_bytes,
+        has_max: has_max,
+        max_bytes: max_bytes,
+        read_mask: read_mask,
+        write_mask: write_mask,
+        implicit_use_count: imp_use,
+        implicit_def_count: imp_def,
+        clobber_count: clob,
+        clobbers_cond_flags: clob_flags,
+        uses_mxcsr: uses_mxcsr
+    }
+}
+
+machine fail_decl(
+    semantic: u16,
+    variant: u32,
+    err: u8
+) -> X86MachineEffectDecl {
+    X86MachineEffectDecl {
+        ok: false,
+        error_code: err,
+        semantic: semantic,
+        variant: variant,
+        alt_count: 0u8,
+        memory: |fe|::MEM_NONE,
+        trap: |fe|::TRAP_NEVER,
+        barrier: |fe|::BARRIER_NONE,
+        call_effect: CALL_EFFECT_NONE,
+        stack_effect: STACK_UNCHANGED,
+        control: |fe|::CTRL_FALL_THROUGH,
+        size_kind: |fe|::SIZE_EXACT,
+        min_bytes: 0u16,
+        has_max: false,
+        max_bytes: 0u16,
+        read_mask: 0u16,
+        write_mask: 0u16,
+        implicit_use_count: 0u8,
+        implicit_def_count: 0u8,
+        clobber_count: 0u8,
+        clobbers_cond_flags: false,
+        uses_mxcsr: false
+    }
+}
+
+// Mirrors `machine_effects::declaration` + `memory::declaration` for x86-64.
+public machine x86_64_machine_effect_decl(
+    semantic: u16,
+    variant: u32
+) -> X86MachineEffectDecl {
+    let mn: u8 = |fe|::MEM_NONE;
+    let tn: u8 = |fe|::TRAP_NEVER;
+    let tf: u8 = |fe|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    let bn: u8 = |fe|::BARRIER_NONE;
+    let bc: u8 = |fe|::BARRIER_CONTROL_FLOW;
+    let be: u8 = |fe|::BARRIER_EXTERNAL_EFFECT;
+    let su: u8 = STACK_UNCHANGED;
+    let cf: u8 = |fe|::CTRL_FALL_THROUGH;
+    let ex: u8 = |fe|::SIZE_EXACT;
+    let er: u8 = |fe|::SIZE_ENCODER_RESOLVED;
+    match semantic {
+        1u16 -> {
+            match variant {
+                0u32 -> make_decl(semantic, 0u32, 2u8, mn, tn, bn, su, cf, er, 5u16, true, 10u16, 0u16, 1u16, 0u8, 0u8, 0u8, false, false),
+                1u32 -> make_decl(semantic, 1u32, 2u8, mn, tn, bn, su, cf, er, 2u16, true, 3u16, 0u16, 1u16, 0u8, 0u8, 1u8, true, false),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        2u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 7u16, true, 7u16, 0u16, 1u16, 0u8, 0u8, 0u8, false, false),
+        3u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 0u16, true, 3u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+        4u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 5u16, 3u16, 4u16, 0u8, 0u8, 0u8, false, false),
+        5u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 5u16, 3u16, 4u16, 0u8, 0u8, 0u8, false, false),
+        6u16 -> subtract_ladder(semantic, variant),
+        7u16 -> subtract_ladder(semantic, variant),
+        8u16 -> multiply_ladder(semantic, variant),
+        9u16 -> multiply_ladder(semantic, variant),
+        10u16 -> make_decl(semantic, 0u32, 1u8, mn, tf, bn, su, cf, er, 3u16, true, 6u16, 11u16, 4u16, 0u8, 0u8, 5u8, true, false),
+        11u16 -> make_decl(semantic, 0u32, 1u8, mn, tf, bn, su, cf, er, 5u16, true, 8u16, 3u16, 12u16, 0u8, 0u8, 1u8, true, false),
+        12u16 -> make_decl(semantic, 0u32, 1u8, mn, tf, bn, su, cf, er, 5u16, true, 8u16, 3u16, 12u16, 0u8, 0u8, 1u8, true, false),
+        13u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 3u16, true, 3u16, 3u16, 0u16, 0u8, 1u8, 0u8, false, false),
+        14u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 3u16, true, 3u16, 1u16, 0u16, 0u8, 1u8, 0u8, false, false),
+        15u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 7u16, 1u16, 0u16, 0u8, 1u8, 0u8, false, false),
+        16u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 6u16, true, 8u16, 0u16, 1u16, 1u8, 0u8, 0u8, false, false),
+        17u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 7u16, 3u16, 4u16, 1u8, 0u8, 0u8, false, false),
+        18u16 -> make_decl(semantic, 0u32, 1u8, mn, tf, bc, su, CTRL_UNCONDITIONAL_BRANCH, ex, 5u16, true, 5u16, 0u16, 0u16, 1u8, 1u8, 0u8, false, false),
+        19u16 -> make_decl(semantic, 0u32, 1u8, mn, tf, bc, su, CTRL_CONDITIONAL_BRANCH, ex, 6u16, true, 6u16, 0u16, 0u16, 2u8, 1u8, 0u8, false, false),
+        20u16 -> make_decl(semantic, 0u32, 1u8, mn, tf, bc, su, CTRL_CONDITIONAL_BRANCH, ex, 6u16, true, 6u16, 0u16, 0u16, 2u8, 1u8, 0u8, false, false),
+        21u16 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                MEM_READ_ACTIVATION_STACK,
+                tf,
+                bc,
+                STACK_POP_BYTES,
+                CTRL_RETURN_ACTIVATION_STACK,
+                ex,
+                1u16,
+                true,
+                1u16,
+                0u16,
+                0u16,
+                4u8,
+                5u8,
+                0u8,
+                false,
+                false
+            ),
+        22u16 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                MEM_READ_ACTIVATION_STACK,
+                tf,
+                bc,
+                STACK_POP_BYTES,
+                CTRL_RETURN_ACTIVATION_STACK,
+                ex,
+                1u16,
+                true,
+                1u16,
+                0u16,
+                0u16,
+                4u8,
+                5u8,
+                0u8,
+                false,
+                false
+            ),
+        23u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 5u16, 3u16, 4u16, 1u8, 0u8, 0u8, false, true),
+        24u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 5u16, 1u16, 2u16, 1u8, 0u8, 0u8, false, true),
+        25u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 9u16, true, 17u16, 3u16, 4u16, 1u8, 0u8, 1u8, true, true),
+        26u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 5u16, 3u16, 0u16, 1u8, 1u8, 0u8, false, true),
+        27u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 16u8, false, false),
+        28u16 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                mn,
+                |fe|::TRAP_EXPLICIT_CRASH,
+                bc,
+                su,
+                |fe|::CTRL_CRASH,
+                ex,
+                2u16,
+                true,
+                2u16,
+                0u16,
+                0u16,
+                1u8,
+                1u8,
+                0u8,
+                false,
+                false
+            ),
+        29u16 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                mn,
+                |fe|::TRAP_EXPLICIT_CRASH,
+                bc,
+                su,
+                |fe|::CTRL_PRIVILEGED_STOP,
+                ex,
+                4u16,
+                true,
+                4u16,
+                0u16,
+                0u16,
+                1u8,
+                1u8,
+                1u8,
+                false,
+                false
+            ),
+        30u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_CATALOG_FENCE, tn, be, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        31u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_ATOMIC_FENCE, tn, be, su, cf, ex, 3u16, true, 3u16, 0u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        32u16 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                mn,
+                tn,
+                be,
+                su,
+                cf,
+                ex,
+                |fe|::IMMEDIATE_PORT_WRITE_WIDTH as u16,
+                true,
+                |fe|::IMMEDIATE_PORT_WRITE_WIDTH as u16,
+                0u16,
+                0u16,
+                0u8,
+                0u8,
+                16u8,
+                false,
+                false
+            ),
+        33u16 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 5u16, true, 5u16, 3u16, 4u16, 0u8, 0u8, 0u8, false, false),
+        34u16 -> make_decl(semantic, 0u32, 1u8, MEM_READ_POINTER, tf, bn, su, cf, er, 3u16, true, 8u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+        35u16 -> make_decl(semantic, 0u32, 1u8, MEM_WRITE_POINTER, tf, bn, su, cf, er, 3u16, true, 8u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        36u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_READ_FRAME_STORAGE, tf, bn, su, cf, er, 4u16, true, 8u16, 0u16, 1u16, 4u8, 0u8, 0u8, false, false),
+        37u16 -> make_decl(semantic, 0u32, 1u8, |fe|::MEM_READ_FRAME_STORAGE, tf, bn, su, cf, er, 5u16, true, 9u16, 0u16, 1u16, 4u8, 0u8, 0u8, false, false),
+        38u16 -> make_decl(semantic, 0u32, 1u8, MEM_COPY_BYTES, tf, bn, su, cf, er, 1u16, false, 0u16, 7u16, 24u16, 0u8, 0u8, 1u8, true, false),
+        39u16 -> make_decl(semantic, 0u32, 1u8, MEM_ZERO_BYTES, tf, bn, su, cf, er, 1u16, false, 0u16, 3u16, 4u16, 0u8, 0u8, 1u8, true, false),
+        40u16 -> make_decl(semantic, 0u32, 1u8, MEM_SCAN_BYTE_SEQUENCE, tf, bn, su, cf, er, 16u16, true, 48u16, 3u16, 28u16, 0u8, 0u8, 1u8, true, false),
+        41u16 -> make_decl(semantic, 0u32, 1u8, MEM_COMPARE_BYTE_SEQUENCES, tf, bn, su, cf, er, 1u16, false, 0u16, 15u16, 240u16, 0u8, 0u8, 1u8, true, false),
+        42u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 9u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+        43u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 9u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        44u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 10u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+        45u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 10u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+
+    machine subtract_ladder(
+        sem: u16,
+        v: u32
+    ) -> X86MachineEffectDecl {
+        match v {
+            0u32 ->
+                make_decl(
+                    sem,
+                    0u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_ENCODER_RESOLVED,
+                    2u16,
+                    true,
+                    3u16,
+                    0u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            1u32 ->
+                make_decl(
+                    sem,
+                    1u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_EXACT,
+                    3u16,
+                    true,
+                    3u16,
+                    3u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            2u32 ->
+                make_decl(
+                    sem,
+                    2u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_EXACT,
+                    6u16,
+                    true,
+                    6u16,
+                    3u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            3u32 ->
+                make_decl(
+                    sem,
+                    3u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_EXACT,
+                    6u16,
+                    true,
+                    6u16,
+                    3u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            _ -> fail_decl(sem, v, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+        }
+    }
+
+    machine multiply_ladder(
+        sem: u16,
+        v: u32
+    ) -> X86MachineEffectDecl {
+        match v {
+            0u32 ->
+                make_decl(
+                    sem,
+                    0u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_EXACT,
+                    4u16,
+                    true,
+                    4u16,
+                    3u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            1u32 ->
+                make_decl(
+                    sem,
+                    1u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_EXACT,
+                    4u16,
+                    true,
+                    4u16,
+                    3u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            2u32 ->
+                make_decl(
+                    sem,
+                    2u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_EXACT,
+                    4u16,
+                    true,
+                    4u16,
+                    3u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            3u32 ->
+                make_decl(
+                    sem,
+                    3u32,
+                    4u8,
+                    |fe|::MEM_NONE,
+                    |fe|::TRAP_NEVER,
+                    |fe|::BARRIER_NONE,
+                    STACK_UNCHANGED,
+                    |fe|::CTRL_FALL_THROUGH,
+                    |fe|::SIZE_EXACT,
+                    7u16,
+                    true,
+                    7u16,
+                    3u16,
+                    4u16,
+                    0u8,
+                    0u8,
+                    1u8,
+                    true,
+                    false
+                ),
+            _ -> fail_decl(sem, v, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+        }
+    }
+}
+
+// Mirrors `memory::declaration` for `Semantic::AccessorScalarAccess` (`memory.rs:223-250`).
+public machine x86_64_accessor_scalar_effect(
+    write: bool,
+    bytes: u8
+) -> X86MachineEffectDecl {
+    let mem: u8 = match write {
+        true -> MEM_WRITE_POINTER,
+        _ -> MEM_READ_POINTER
+    };
+    let reads: u16 = match write {
+        true -> 3u16,
+        _ -> 1u16
+    };
+    let writes: u16 = match write {
+        true -> 0u16,
+        _ -> 2u16
+    };
+    let min_b: u16 = match write {
+        false -> {
+            match bytes {
+                1u8 -> 3u16,
+                2u8 -> 3u16,
+                4u8 -> 2u16,
+                8u8 -> 3u16,
+                _ -> 2u16
+            }
+        },
+        _ -> {
+            match bytes {
+                1u8 -> 2u16,
+                2u8 -> 3u16,
+                4u8 -> 2u16,
+                8u8 -> 3u16,
+                _ -> 2u16
+            }
+        }
+    };
+    let max_b: u16 = match write {
+        false -> {
+            match bytes {
+                1u8 -> 9u16,
+                2u8 -> 9u16,
+                4u8 -> 8u16,
+                8u8 -> 8u16,
+                _ -> 9u16
+            }
+        },
+        _ -> {
+            match bytes {
+                1u8 -> 8u16,
+                2u8 -> 9u16,
+                4u8 -> 8u16,
+                8u8 -> 8u16,
+                _ -> 9u16
+            }
+        }
+    };
+    make_decl(
+        0u16,
+        0u32,
+        1u8,
+        mem,
+        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        |fe|::BARRIER_NONE,
+        STACK_UNCHANGED,
+        |fe|::CTRL_FALL_THROUGH,
+        |fe|::SIZE_ENCODER_RESOLVED,
+        min_b,
+        true,
+        max_b,
+        reads,
+        writes,
+        0u8,
+        0u8,
+        0u8,
+        false,
+        false
+    )
+}
+
+// --- Scalar & normalized-foreign call declarations (`scalar_call.rs`) ---
+
+public machine x86_64_user_direct_call_decl(
+    is_tail: bool,
+    read_count: u16,
+    write_count: u16
+) -> X86ScalarCallDecl {
+    match is_tail {
+        true ->
+            X86ScalarCallDecl {
+                ok: true,
+                is_tail: true,
+                is_supervisor: false,
+                is_table_dispatch: false,
+                variant: 0u32,
+                pre_call_stack_alignment: 16u16,
+                byte_count: 5u16,
+                memory: |fe|::MEM_NONE,
+                encoded_memory: |fe|::MEM_NONE,
+                stack_effect: STACK_UNCHANGED,
+                trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                barrier: BARRIER_CALL,
+                call_effect: CALL_EFFECT_EXTERNAL_NORMAL,
+                control: CTRL_DIRECT_TAIL_CALL,
+                stack_pointer_view: |pm|::VIEW_RSP,
+                ret_addr_bytes: 0u16,
+                read_count: read_count,
+                write_count: write_count
+            },
+        _ ->
+            X86ScalarCallDecl {
+                ok: true,
+                is_tail: false,
+                is_supervisor: false,
+                is_table_dispatch: false,
+                variant: 0u32,
+                pre_call_stack_alignment: 16u16,
+                byte_count: 5u16,
+                memory: |fe|::MEM_NONE,
+                encoded_memory: MEM_WRITE_RET_ADDR_BELOW_SP,
+                stack_effect: STACK_CALL_RET_ADDR_LIFECYCLE,
+                trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                barrier: BARRIER_CALL,
+                call_effect: CALL_EFFECT_EXTERNAL_NORMAL,
+                control: CTRL_DIRECT_CALL,
+                stack_pointer_view: |pm|::VIEW_RSP,
+                ret_addr_bytes: 8u16,
+                read_count: read_count,
+                write_count: write_count
+            }
+    }
+}
+
+// Mirrors `x86_64_normalized_foreign_call_declaration` (`scalar_call.rs:77-208`).
+public machine x86_64_normalized_foreign_call_decl(
+    supervisor: bool,
+    table_dispatch: bool,
+    callbacks: @[ForeignCallbackSpec],
+    read_count: u16,
+    write_count: u16
+) -> X86ScalarCallDecl
+    terminates?
+{
+    let fail: X86ScalarCallDecl = X86ScalarCallDecl {
+        ok: false,
+        is_tail: false,
+        is_supervisor: supervisor,
+        is_table_dispatch: table_dispatch,
+        variant: 0u32,
+        pre_call_stack_alignment: 0u16,
+        byte_count: 0u16,
+        memory: |fe|::MEM_NONE,
+        encoded_memory: |fe|::MEM_NONE,
+        stack_effect: STACK_UNCHANGED,
+        trap: |fe|::TRAP_NEVER,
+        barrier: |fe|::BARRIER_NONE,
+        call_effect: CALL_EFFECT_NONE,
+        control: |fe|::CTRL_FALL_THROUGH,
+        stack_pointer_view: |pm|::VIEW_RSP,
+        ret_addr_bytes: 0u16,
+        read_count: 0u16,
+        write_count: 0u16
+    };
+    transition supervisor && callbacks.length > 0u64 {
+        true -> fail,
+        _ -> walk_cb(callbacks, 0u64, 0u16, 0u16, 0u16, 0u16, supervisor, table_dispatch, read_count, write_count, fail)
+    }
+
+    machine walk_cb(
+        callbacks: @[ForeignCallbackSpec],
+        i: u64,
+        reg_d: u16,
+        fld_d: u16,
+        stk_d: u16,
+        cb_bytes: u16,
+        supervisor: bool,
+        table_dispatch: bool,
+        read_count: u16,
+        write_count: u16,
+        fail: X86ScalarCallDecl
+    ) -> X86ScalarCallDecl
+        requires i <= callbacks.length
+        terminates?
+    {
+        transition i < callbacks.length {
+            true -> {
+                let cb: ForeignCallbackSpec = callbacks[i];
+                transition !cb.op_matches {
+                    true -> fail,
+                    _ -> {
+                        match cb.is_field {
+                            true -> {
+                                transition fld_d >= 65535u16 || cb.field_bytes == 0u16 || cb_bytes > 65535u16 - cb.field_bytes {
+                                    true -> fail,
+                                    _ ->
+                                        walk_cb(
+                                            callbacks,
+                                            i + 1u64,
+                                            reg_d,
+                                            fld_d + 1u16,
+                                            stk_d,
+                                            cb_bytes + cb.field_bytes,
+                                            supervisor,
+                                            table_dispatch,
+                                            read_count,
+                                            write_count,
+                                            fail
+                                        )
+                                }
+                            },
+                            _ -> {
+                                match cb.is_stack {
+                                    true -> {
+                                        transition stk_d >= 65535u16 || cb.stack_byte_offset > 2147483647u32 {
+                                            true -> fail,
+                                            _ -> {
+                                                let sb: u16 = match cb.stack_byte_offset <= 127u32 {
+                                                    true -> 12u16,
+                                                    _ -> 15u16
+                                                };
+                                                transition cb_bytes > 65535u16 - sb {
+                                                    true -> fail,
+                                                    _ ->
+                                                        walk_cb(
+                                                            callbacks,
+                                                            i + 1u64,
+                                                            reg_d,
+                                                            fld_d,
+                                                            stk_d + 1u16,
+                                                            cb_bytes + sb,
+                                                            supervisor,
+                                                            table_dispatch,
+                                                            read_count,
+                                                            write_count,
+                                                            fail
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        transition reg_d >= 65535u16 || cb_bytes > 65528u16 {
+                                            true -> fail,
+                                            _ ->
+                                                walk_cb(
+                                                    callbacks,
+                                                    i + 1u64,
+                                                    reg_d + 1u16,
+                                                    fld_d,
+                                                    stk_d,
+                                                    cb_bytes + 7u16,
+                                                    supervisor,
+                                                    table_dispatch,
+                                                    read_count,
+                                                    write_count,
+                                                    fail
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> finalize(reg_d, fld_d, stk_d, cb_bytes, supervisor, table_dispatch, read_count, write_count, fail)
+        }
+    }
+
+    machine finalize(
+        reg_d: u16,
+        fld_d: u16,
+        stk_d: u16,
+        cb_bytes: u16,
+        supervisor: bool,
+        table_dispatch: bool,
+        read_count: u16,
+        write_count: u16,
+        fail: X86ScalarCallDecl
+    ) -> X86ScalarCallDecl {
+        transition !supervisor && !table_dispatch && cb_bytes > 65530u16 {
+            true -> fail,
+            _ -> {
+                let v0: u32 = match reg_d != 0u16 {
+                    true -> 1u32,
+                    _ -> 0u32
+                };
+                let v1: u32 = match fld_d != 0u16 {
+                    true -> 2u32,
+                    _ -> 0u32
+                };
+                let v2: u32 = match stk_d != 0u16 {
+                    true -> 4u32,
+                    _ -> 0u32
+                };
+                let variant: u32 = v0 | v1 | v2;
+                let byte_count: u16 = match supervisor {
+                    true -> 12u16,
+                    _ -> {
+                        match table_dispatch {
+                            true -> 10u16,
+                            _ -> {
+                                5u16 + cb_bytes
+                            }
+                        }
+                    }
+                };
+                let has_priv: bool = fld_d != 0u16 || stk_d != 0u16;
+                let mem: u8 = match has_priv {
+                    true -> MEM_PRIVATE_CALLBACK_MAT,
+                    _ -> {
+                        match table_dispatch {
+                            true -> MEM_READ_POINTER,
+                            _ -> |fe|::MEM_NONE
+                        }
+                    }
+                };
+                let enc_mem: u8 = match supervisor {
+                    true -> |fe|::MEM_NONE,
+                    _ -> {
+                        match table_dispatch {
+                            true -> MEM_READ_TABLE_FIELD,
+                            _ -> {
+                                match has_priv {
+                                    true -> MEM_PRIVATE_CALLBACK_MAT,
+                                    _ -> MEM_WRITE_RET_ADDR_BELOW_SP
+                                }
+                            }
+                        }
+                    }
+                };
+                let trap: u8 = match has_priv || table_dispatch {
+                    true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                    _ -> |fe|::TRAP_NEVER
+                };
+                let stack_eff: u8 = match supervisor {
+                    true -> STACK_UNCHANGED,
+                    _ -> STACK_CALL_RET_ADDR_LIFECYCLE
+                };
+                let call_eff: u8 = match supervisor {
+                    true -> CALL_EFFECT_SUPERVISOR_NORMAL,
+                    _ -> CALL_EFFECT_EXTERNAL_NORMAL
+                };
+                let ctrl: u8 = match supervisor {
+                    true -> CTRL_SUPERVISOR_CALL,
+                    _ -> {
+                        match table_dispatch {
+                            true -> CTRL_INDIRECT_EXTERNAL_CALL,
+                            _ -> CTRL_DIRECT_CALL
+                        }
+                    }
+                };
+                let align: u16 = match supervisor {
+                    true -> 0u16,
+                    _ -> 16u16
+                };
+                let ret_b: u16 = match supervisor {
+                    true -> 0u16,
+                    _ -> 8u16
+                };
+                X86ScalarCallDecl {
+                    ok: true,
+                    is_tail: false,
+                    is_supervisor: supervisor,
+                    is_table_dispatch: table_dispatch,
+                    variant: variant,
+                    pre_call_stack_alignment: align,
+                    byte_count: byte_count,
+                    memory: mem,
+                    encoded_memory: enc_mem,
+                    stack_effect: stack_eff,
+                    trap: trap,
+                    barrier: BARRIER_CALL,
+                    call_effect: call_eff,
+                    control: ctrl,
+                    stack_pointer_view: |pm|::VIEW_RSP,
+                    ret_addr_bytes: ret_b,
+                    read_count: read_count,
+                    write_count: write_count
+                }
+            }
+        }
+    }
+}
+
+// Selects the canonical normalized-foreign-call base key (`scalar_call.rs:normalized_foreign_constraint`).
+public machine x86_64_normalized_foreign_call_base_key(
+    target: |tp|::NativeTarget,
+    is_supervisor: bool
+) -> |ck|::OptKey {
+    let abi: u8 = |ck|::x86_64_selected_abi(target);
+    transition abi == |ck|::ABI_NONE {
+        true -> |ck|::OptKey { some: false, key: |ck|::key_call(0u32) },
+        _ -> {
+            match is_supervisor {
+                true -> |ck|::OptKey { some: true, key: |ck|::key_syscall(100u32) },
+                _ -> {
+                    match abi == |ck|::ABI_SYSTEM_V {
+                        true -> |ck|::OptKey { some: true, key: |ck|::key_call(3000u32) },
+                        _ -> |ck|::OptKey { some: true, key: |ck|::key_call(3300u32) }
+                    }
+                }
+            }
+        }
+    }
+}
