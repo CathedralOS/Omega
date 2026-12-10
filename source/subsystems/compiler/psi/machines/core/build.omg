@@ -1,0 +1,8 @@
+use machines_core_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_machines_core" };
+    _ = builder.tests.group::<|test|::MachinesCoreTests::run, |test|::with_bufs>();
+}

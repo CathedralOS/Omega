@@ -20,13 +20,19 @@ impl TerminalNaturalCycle {
     ) -> Option<&[TerminalIntegerRankValue]> {
         let signature = self.observations.span(self.ranks.first()?.values)?;
         let values = self.observations.span(values)?;
-        (!signature.is_empty()
-            && values.len() == signature.len()
-            && values
+        if signature.is_empty() || values.len() != signature.len() {
+            return None;
+        }
+        if std::ptr::eq(values.as_ptr(), signature.as_ptr())
+            || values
                 .iter()
                 .zip(signature)
-                .all(|(value, expected)| value.integer_type == expected.integer_type))
-        .then_some(values)
+                .all(|(value, expected)| value.integer_type == expected.integer_type)
+        {
+            Some(values)
+        } else {
+            None
+        }
     }
 
     pub fn scalar_rank_value(
