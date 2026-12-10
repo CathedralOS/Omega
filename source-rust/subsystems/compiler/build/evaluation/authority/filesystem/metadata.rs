@@ -129,11 +129,50 @@ impl std::fmt::Display for CanonicalFilesystemMetadataIndexError {
 
 impl std::error::Error for CanonicalFilesystemMetadataIndexError {}
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalFilesystemMetadataIndex {
     policy_version: u32,
     source_content_commitment: [u8; 32],
-    rows: std::collections::BTreeMap<Vec<u8>, CanonicalFilesystemMetadataRowKind>,
+    rows: Vec<(Vec<u8>, CanonicalFilesystemMetadataRowKind)>,
+}
+
+impl record_storage::Record for CanonicalFilesystemMetadataIndex {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.policy_version.write(output)?;
+        self.source_content_commitment.write(output)?;
+        output.sequence(self.rows.len())?;
+        for (path, kind) in &self.rows {
+            path.write(output)?;
+            kind.write(output)?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let policy_version = u32::read(input)?;
+        let source_content_commitment = <[u8; 32]>::read(input)?;
+        let length = input.sequence::<(Vec<u8>, CanonicalFilesystemMetadataRowKind)>()?;
+        let mut rows: Vec<(Vec<u8>, CanonicalFilesystemMetadataRowKind)> =
+            Vec::with_capacity(length);
+        for _ in 0..length {
+            let path = Vec::<u8>::read(input)?;
+            let kind = CanonicalFilesystemMetadataRowKind::read(input)?;
+            match rows.binary_search_by(|(existing, _)| existing.cmp(&path)) {
+                Ok(_) => return Err(input.error("duplicate map key")),
+                Err(slot) => rows.insert(slot, (path, kind)),
+            }
+        }
+        Ok(Self {
+            policy_version,
+            source_content_commitment,
+            rows,
+        })
+    }
 }
 
 impl CanonicalFilesystemMetadataIndex {
@@ -159,7 +198,7 @@ impl CanonicalFilesystemMetadataIndex {
             );
         }
         let mut total_path_bytes = 0usize;
-        let mut canonical_rows = std::collections::BTreeMap::new();
+        let mut canonical_rows: Vec<(Vec<u8>, CanonicalFilesystemMetadataRowKind)> = Vec::new();
         for (row_index, row) in rows.into_iter().enumerate() {
             if row_index >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
                 return Err(CanonicalFilesystemMetadataIndexError::RowLimitExceeded {
@@ -188,30 +227,35 @@ impl CanonicalFilesystemMetadataIndex {
                     ),
                 );
             }
-            match canonical_rows.entry(row.relative_path) {
-                std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert(row.kind);
-                }
-                std::collections::btree_map::Entry::Occupied(occupied) => {
+            match canonical_rows.binary_search_by(|(existing, _)| existing.cmp(&row.relative_path))
+            {
+                Ok(slot) => {
                     return Err(
                         CanonicalFilesystemMetadataIndexError::DuplicateRelativePath(
-                            occupied.key().clone(),
+                            canonical_rows[slot].0.clone(),
                         ),
                     );
                 }
+                Err(slot) => canonical_rows.insert(slot, (row.relative_path, row.kind)),
             }
         }
-        match canonical_rows.get(b"".as_slice()) {
-            None => return Err(CanonicalFilesystemMetadataIndexError::MissingRootDirectory),
-            Some(CanonicalFilesystemMetadataRowKind::Directory) => {}
-            Some(_) => return Err(CanonicalFilesystemMetadataIndexError::RootIsNotDirectory),
+        match canonical_rows.first() {
+            Some((path, CanonicalFilesystemMetadataRowKind::Directory)) if path.is_empty() => {}
+            Some((path, _)) if path.is_empty() => {
+                return Err(CanonicalFilesystemMetadataIndexError::RootIsNotDirectory);
+            }
+            _ => return Err(CanonicalFilesystemMetadataIndexError::MissingRootDirectory),
         }
-        for path in canonical_rows.keys().filter(|path| !path.is_empty()) {
+        for (path, _) in canonical_rows.iter().filter(|(path, _)| !path.is_empty()) {
             let parent = path
                 .iter()
                 .rposition(|byte| *byte == b'/')
                 .map_or(b"".as_slice(), |separator| &path[..separator]);
-            match canonical_rows.get(parent) {
+            match canonical_rows
+                .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
+                .ok()
+                .map(|slot| canonical_rows[slot].1)
+            {
                 None => {
                     return Err(
                         CanonicalFilesystemMetadataIndexError::MissingParentDirectory(path.clone()),
@@ -247,6 +291,61 @@ impl CanonicalFilesystemMetadataIndex {
     }
 
     pub fn row(&self, relative_path: &[u8]) -> Option<CanonicalFilesystemMetadataRowKind> {
-        self.rows.get(relative_path).copied()
+        self.rows
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(relative_path))
+            .ok()
+            .map(|slot| self.rows[slot].1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+
+    #[test]
+    fn canonical_metadata_index_sorts_looks_up_and_roundtrips_record_bytes() {
+        let index = CanonicalFilesystemMetadataIndex::version_1(
+            [7u8; 32],
+            [
+                CanonicalFilesystemMetadataRow::new(
+                    b"src/main.omg".to_vec(),
+                    CanonicalFilesystemMetadataRowKind::File {
+                        executable: false,
+                        logical_byte_length: 42,
+                    },
+                ),
+                CanonicalFilesystemMetadataRow::new(
+                    b"src".to_vec(),
+                    CanonicalFilesystemMetadataRowKind::Directory,
+                ),
+                CanonicalFilesystemMetadataRow::new(
+                    Vec::new(),
+                    CanonicalFilesystemMetadataRowKind::Directory,
+                ),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(
+            index.row(b""),
+            Some(CanonicalFilesystemMetadataRowKind::Directory)
+        );
+        assert_eq!(
+            index.row(b"src/main.omg"),
+            Some(CanonicalFilesystemMetadataRowKind::File {
+                executable: false,
+                logical_byte_length: 42,
+            })
+        );
+        assert_eq!(index.row(b"missing"), None);
+
+        let mut writer = RecordWriter::new(RecordLimits::default());
+        index.write(&mut writer).unwrap();
+        let bytes = writer.finish();
+        let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+        let restored = CanonicalFilesystemMetadataIndex::read(&mut reader).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(restored, index);
     }
 }

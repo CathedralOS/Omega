@@ -1,8 +1,7 @@
 //! Immutable workspace member lists held by the original Build invocation.
-use package_compilation::build_declarations::WorkspaceMemberPath;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
+use package_compilation::build_declarations::WorkspaceMemberPath;
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
 use std::sync::Mutex;
 use terminal_interpreter::{TerminalEffectRejection, TerminalStructuralValue};
 
@@ -89,13 +88,14 @@ impl WorkspaceCatalogs {
                 .ok_or("workspace catalog was not issued by this Build")?,
         );
         let mut selected = Vec::new();
-        let mut unique = BTreeSet::new();
+        let mut unique: Vec<&str> = Vec::new();
         while let Some(index) = next {
             let member = &members[index];
             let text = std::str::from_utf8(&member.path)
                 .map_err(|_| "workspace member path must be UTF-8")?;
-            if !unique.insert(text) {
-                return Err(format!("Build repeated workspace member `{text}`"));
+            match unique.binary_search(&text) {
+                Ok(_) => return Err(format!("Build repeated workspace member `{text}`")),
+                Err(slot) => unique.insert(slot, text),
             }
             selected.push(WorkspaceMemberPath::parse(text).map_err(|error| error.to_string())?);
             next = member.prior;
