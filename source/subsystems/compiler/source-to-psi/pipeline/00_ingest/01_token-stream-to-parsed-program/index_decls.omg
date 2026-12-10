@@ -2501,7 +2501,8 @@ machine step_contract_token(
         k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, true, first_p, p_cnt, eff, term, se_s, se_l, prog),
         k == |lex|::TOK_SUSPENDS ->
             do_bool_eff(ts, cur + 1, is_refinement, |arena|::EFF_HAS_SUSPENDS, |arena|::EFF_SUSPENDS, |arena|::EFF_MUST_SUSPENDS, eff, term, se_s, se_l),
-        k == |lex|::TOK_BLOCKS -> do_bool_eff(ts, cur + 1, is_refinement, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, |arena|::EFF_MUST_BLOCKS, eff, term, se_s, se_l),
+        k == |lex|::TOK_BLOCKS ->
+            do_bool_eff(ts, cur + 1, is_refinement, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, |arena|::EFF_MUST_BLOCKS, eff, term, se_s, se_l),
         k == |lex|::TOK_INVOKES -> do_invokes(src, ts, cur + 1, true, eff, term, se_s, se_l),
         k == |lex|::TOK_SATISFIES && se_l == 0 -> do_sat(src, ts, cur + 1, true, eff, term),
         k == |lex|::TOK_TERMINATES -> do_term(src, ts, cur, true, eff, term, se_s, se_l, prog),
@@ -2915,7 +2916,11 @@ machine step_contract_token(
         let invalid: bool = nk == |lex|::TOK_TRUE || (nk == |lex|::TOK_FALSE && !is_never) || (is_refinement && (eff.op_flags & has_bit) != 0);
         let adv: u64 = match invalid {
             true -> 0,
-            _ -> match is_q || is_never { true -> next_i + 1, _ -> next_i }
+            _ ->
+                match is_q || is_never {
+                    true -> next_i + 1,
+                    _ -> next_i
+                }
         };
         let ne: |icor|::EffectClauseData = |icor|::EffectClauseData {
             op_flags: nf,
@@ -3181,7 +3186,24 @@ machine scan_contracts_ex(
         requires cc < 32, rc < 32, grp < 8, cur < 4092
         terminates?
     {
-        let r: |icor|::ContractStepRes = step_contract_token(src, ts, cur, k, cur_kind, is_refinement, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog);
+        let r: |icor|::ContractStepRes = step_contract_token(
+            src,
+            ts,
+            cur,
+            k,
+            cur_kind,
+            is_refinement,
+            first_p,
+            p_cnt,
+            fgp,
+            gpc,
+            grp,
+            eff,
+            term,
+            se_s,
+            se_l,
+            prog
+        );
         transition r.next_tok > cur && r.add_req <= 16 && r.add_con <= 1 && r.add_grp <= 1 {
             true ->
                 walk(
@@ -5599,8 +5621,14 @@ public machine validate_one_conformance(
     transition sat_did > 0 && sat_did <= prog.decl_count && sat_did < |arena|::MAX_DECLS {
         true -> {
             let sd: |ptab|::Decl = prog.decls[sat_did];
-            validate_conformance_rows(src, prog, sat_did, sd)
-                && |ilay|::validate_sat_trait_args(src, prog, sat_did, sd.const_val, sd.alias_type_start, sd.alias_type_len)
+            validate_conformance_rows(src, prog, sat_did, sd) && |ilay|::validate_sat_trait_args(
+                src,
+                prog,
+                sat_did,
+                sd.const_val,
+                sd.alias_type_start,
+                sd.alias_type_len
+            )
         },
         _ -> false
     }
@@ -5714,9 +5742,10 @@ public machine validate_conformances(
     terminates?
 {
     // A refinement binder can name a later conformance with selected or default members.
-    transition prog.decl_count == 0 {
-        true -> true,
-        _ -> walk(src, prog, 1, false) && walk(src, prog, 1, true)
+    let rows_bound: bool = walk(src, prog, 1, false);
+    transition rows_bound {
+        true -> walk(src, prog, 1, true),
+        _ -> false
     }
     machine walk(
         src: @[u8],
