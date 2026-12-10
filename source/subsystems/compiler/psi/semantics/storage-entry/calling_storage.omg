@@ -1,0 +1,734 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/calling_storage.rs`.
+
+public const CS_SHAPE_SCALAR_OR_REF: u8 = 0u8;
+public const CS_SHAPE_TYPE_PARAM: u8 = 1u8;
+public const CS_SHAPE_OPAQUE: u8 = 2u8;
+public const CS_SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const CS_SHAPE_RECORD: u8 = 4u8;
+public const CS_SHAPE_SUM: u8 = 5u8;
+
+public const CS_OK: u8 = 0u8;
+public const CS_ERR_CYCLE: u8 = 1u8;
+public const CS_ERR_MISSING_DECL: u8 = 2u8;
+public const CS_ERR_TYPE_PARAM: u8 = 3u8;
+public const CS_ERR_OPAQUE: u8 = 4u8;
+public const CS_ERR_SUM: u8 = 5u8;
+public const CS_ERR_CAPACITY: u8 = 6u8;
+
+public const CB_NO_SLOTS: u8 = 0u8;
+public const CB_HAS_SLOTS: u8 = 1u8;
+public const CB_ERR_CYCLE: u8 = 2u8;
+public const CB_ERR_MISSING_DECL: u8 = 3u8;
+
+const VISIT_ACTIVE: u8 = 1u8;
+const VISIT_COMPLETE: u8 = 2u8;
+
+public data CallingTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    has_opaque_carrier: bool;
+    opaque_carrier_id: u32;
+    has_extent_app: bool;
+    extent_app_id: u32;
+    element_type_id: u32;
+    fields_start: u64;
+    fields_len: u64;
+    has_private_cb_demands: bool;
+}
+
+public data CallingFieldRow [copy] {
+    is_erased: bool;
+    has_stored_scalar: bool;
+    is_structural: bool;
+    child_type_id: u32;
+}
+
+public data ExtentDepsResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+data DfsEntry [copy] {
+    is_finish: bool;
+    type_idx: u64;
+}
+
+machine find_type_idx_step(
+    types: @[CallingTypeRow],
+    idx: u64,
+    len: u64,
+    target: u32
+) -> u64
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> types.length,
+        false -> {
+            transition types[idx].type_id == target {
+                true -> idx,
+                false -> find_type_idx_step(types, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+machine push_record_children_step(
+    types: @[CallingTypeRow],
+    types_len: u64,
+    fields: @[CallingFieldRow],
+    idx: u64,
+    end: u64,
+    stack: @mutable [DfsEntry],
+    sp: u64
+) -> ExtentDepsResult
+    requires types_len <= types.length
+    requires idx <= end
+    requires end <= fields.length
+    requires sp <= stack.length
+    terminates?
+{
+    transition idx == end {
+        true -> ExtentDepsResult { status: CS_OK, count: sp },
+        false -> {
+            let f: CallingFieldRow = fields[idx];
+            transition f.is_erased || f.has_stored_scalar || !f.is_structural {
+                true -> push_record_children_step(types, types_len, fields, idx + 1u64, end, stack, sp),
+                false -> {
+                    let cidx: u64 = find_type_idx_step(types, 0u64, types_len, f.child_type_id);
+                    transition cidx < types_len {
+                        false -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: sp },
+                        true -> {
+                            transition sp < stack.length {
+                                false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: sp },
+                                true -> {
+                                    stack[sp] = DfsEntry { is_finish: false, type_idx: cidx };
+                                    push_record_children_step(types, types_len, fields, idx + 1u64, end, stack, sp + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine extent_dfs_step(
+    types: @[CallingTypeRow],
+    types_len: u64,
+    fields: @[CallingFieldRow],
+    visit: @mutable [u8],
+    stack: @mutable [DfsEntry],
+    sp: u64,
+    apps: @mutable [u32],
+    apps_len: u64,
+    fuel: u64
+) -> ExtentDepsResult
+    requires types_len <= types.length
+    requires types_len <= visit.length
+    requires sp <= stack.length
+    requires apps_len <= apps.length
+    terminates?
+{
+    transition fuel == 0u64 {
+        true -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: apps_len },
+        false -> {
+            transition sp == 0u64 {
+                true -> ExtentDepsResult { status: CS_OK, count: apps_len },
+                false -> {
+                    let top: DfsEntry = stack[sp - 1u64];
+                    let next_sp: u64 = sp - 1u64;
+                    transition top.type_idx < types_len {
+                        false -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: apps_len },
+                        true -> {
+                            transition top.is_finish {
+                                true -> {
+                                    visit[top.type_idx] = VISIT_COMPLETE;
+                                    extent_dfs_step(types, types_len, fields, visit, stack, next_sp, apps, apps_len, fuel - 1u64)
+                                },
+                                false -> {
+                                    let st: u8 = visit[top.type_idx];
+                                    transition st == VISIT_COMPLETE {
+                                        true -> extent_dfs_step(types, types_len, fields, visit, stack, next_sp, apps, apps_len, fuel - 1u64),
+                                        false -> {
+                                            transition st == VISIT_ACTIVE {
+                                                true -> ExtentDepsResult { status: CS_ERR_CYCLE, count: apps_len },
+                                                false -> {
+                                                    let row: CallingTypeRow = types[top.type_idx];
+                                                    visit[top.type_idx] = VISIT_ACTIVE;
+                                                    stack[next_sp] = DfsEntry { is_finish: true, type_idx: top.type_idx };
+                                                    let sp1: u64 = next_sp + 1u64;
+                                                    transition row.has_opaque_carrier {
+                                                        true -> {
+                                                            let cidx: u64 = find_type_idx_step(types, 0u64, types_len, row.opaque_carrier_id);
+                                                            transition cidx < types_len {
+                                                                false -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: apps_len },
+                                                                true -> {
+                                                                    transition sp1 < stack.length {
+                                                                        false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: apps_len },
+                                                                        true -> {
+                                                                            stack[sp1] = DfsEntry { is_finish: false, type_idx: cidx };
+                                                                            extent_dfs_step(
+                                                                                types,
+                                                                                types_len,
+                                                                                fields,
+                                                                                visit,
+                                                                                stack,
+                                                                                sp1 + 1u64,
+                                                                                apps,
+                                                                                apps_len,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition row.shape == CS_SHAPE_TYPE_PARAM {
+                                                                true -> ExtentDepsResult { status: CS_ERR_TYPE_PARAM, count: apps_len },
+                                                                false -> {
+                                                                    transition row.shape == CS_SHAPE_OPAQUE {
+                                                                        true -> ExtentDepsResult { status: CS_ERR_OPAQUE, count: apps_len },
+                                                                        false -> {
+                                                                            transition row.shape == CS_SHAPE_SUM {
+                                                                                true -> ExtentDepsResult { status: CS_ERR_SUM, count: apps_len },
+                                                                                false -> {
+                                                                                    transition row.shape == CS_SHAPE_SCALAR_OR_REF {
+                                                                                        true ->
+                                                                                            extent_dfs_step(
+                                                                                                types,
+                                                                                                types_len,
+                                                                                                fields,
+                                                                                                visit,
+                                                                                                stack,
+                                                                                                sp1,
+                                                                                                apps,
+                                                                                                apps_len,
+                                                                                                fuel - 1u64
+                                                                                            ),
+                                                                                        false -> {
+                                                                                            transition row.shape == CS_SHAPE_FIXED_ARRAY {
+                                                                                                true -> {
+                                                                                                    let cidx: u64 = find_type_idx_step(
+                                                                                                        types,
+                                                                                                        0u64,
+                                                                                                        types_len,
+                                                                                                        row.element_type_id
+                                                                                                    );
+                                                                                                    transition cidx < types_len {
+                                                                                                        false ->
+                                                                                                            ExtentDepsResult {
+                                                                                                                status: CS_ERR_MISSING_DECL,
+                                                                                                                count: apps_len
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            transition sp1 < stack.length {
+                                                                                                                false ->
+                                                                                                                    ExtentDepsResult {
+                                                                                                                        status: CS_ERR_CAPACITY,
+                                                                                                                        count: apps_len
+                                                                                                                    },
+                                                                                                                true -> {
+                                                                                                                    stack[sp1] = DfsEntry {
+                                                                                                                        is_finish: false,
+                                                                                                                        type_idx: cidx
+                                                                                                                    };
+                                                                                                                    transition row.has_extent_app {
+                                                                                                                        false ->
+                                                                                                                            extent_dfs_step(
+                                                                                                                                types,
+                                                                                                                                types_len,
+                                                                                                                                fields,
+                                                                                                                                visit,
+                                                                                                                                stack,
+                                                                                                                                sp1 + 1u64,
+                                                                                                                                apps,
+                                                                                                                                apps_len,
+                                                                                                                                fuel - 1u64
+                                                                                                                            ),
+                                                                                                                        true -> {
+                                                                                                                            transition apps_len < apps.length {
+                                                                                                                                false ->
+                                                                                                                                    ExtentDepsResult {
+                                                                                                                                        status: CS_ERR_CAPACITY,
+                                                                                                                                        count: apps_len
+                                                                                                                                    },
+                                                                                                                                true -> {
+                                                                                                                                    apps[apps_len] = row.extent_app_id;
+                                                                                                                                    extent_dfs_step(
+                                                                                                                                        types,
+                                                                                                                                        types_len,
+                                                                                                                                        fields,
+                                                                                                                                        visit,
+                                                                                                                                        stack,
+                                                                                                                                        sp1 + 1u64,
+                                                                                                                                        apps,
+                                                                                                                                        apps_len + 1u64,
+                                                                                                                                        fuel - 1u64
+                                                                                                                                    )
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    transition row.fields_start <= fields.length {
+                                                                                                        false ->
+                                                                                                            ExtentDepsResult {
+                                                                                                                status: CS_ERR_CAPACITY,
+                                                                                                                count: apps_len
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            transition row.fields_len <= fields.length - row.fields_start {
+                                                                                                                false ->
+                                                                                                                    ExtentDepsResult {
+                                                                                                                        status: CS_ERR_CAPACITY,
+                                                                                                                        count: apps_len
+                                                                                                                    },
+                                                                                                                true -> {
+                                                                                                                    let pushed: ExtentDepsResult = push_record_children_step(
+                                                                                                                        types,
+                                                                                                                        types_len,
+                                                                                                                        fields,
+                                                                                                                        row.fields_start,
+                                                                                                                        row.fields_start + row.fields_len,
+                                                                                                                        stack,
+                                                                                                                        sp1
+                                                                                                                    );
+                                                                                                                    transition pushed.status != CS_OK {
+                                                                                                                        true ->
+                                                                                                                            ExtentDepsResult {
+                                                                                                                                status: pushed.status,
+                                                                                                                                count: apps_len
+                                                                                                                            },
+                                                                                                                        false -> {
+                                                                                                                            transition pushed.count <= stack.length {
+                                                                                                                                false ->
+                                                                                                                                    ExtentDepsResult {
+                                                                                                                                        status: CS_ERR_CAPACITY,
+                                                                                                                                        count: apps_len
+                                                                                                                                    },
+                                                                                                                                true ->
+                                                                                                                                    extent_dfs_step(
+                                                                                                                                        types,
+                                                                                                                                        types_len,
+                                                                                                                                        fields,
+                                                                                                                                        visit,
+                                                                                                                                        stack,
+                                                                                                                                        pushed.count,
+                                                                                                                                        apps,
+                                                                                                                                        apps_len,
+                                                                                                                                        fuel - 1u64
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_roots_step(
+    types: @[CallingTypeRow],
+    types_len: u64,
+    fields: @[CallingFieldRow],
+    roots: @[u32],
+    ridx: u64,
+    roots_len: u64,
+    visit: @mutable [u8],
+    stack: @mutable [DfsEntry],
+    apps: @mutable [u32],
+    apps_len: u64
+) -> ExtentDepsResult
+    requires types_len <= types.length
+    requires types_len <= visit.length
+    requires ridx <= roots_len
+    requires roots_len <= roots.length
+    requires apps_len <= apps.length
+    requires stack.length >= 1u64
+    terminates?
+{
+    transition ridx == roots_len {
+        true -> ExtentDepsResult { status: CS_OK, count: apps_len },
+        false -> {
+            let tidx: u64 = find_type_idx_step(types, 0u64, types_len, roots[ridx]);
+            transition tidx < types_len {
+                false -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: apps_len },
+                true -> {
+                    stack[0u64] = DfsEntry { is_finish: false, type_idx: tidx };
+                    let sub: ExtentDepsResult = extent_dfs_step(types, types_len, fields, visit, stack, 1u64, apps, apps_len, 1024u64);
+                    transition sub.status != CS_OK {
+                        true -> sub,
+                        false -> {
+                            transition sub.count <= apps.length {
+                                false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: apps_len },
+                                true -> walk_roots_step(types, types_len, fields, roots, ridx + 1u64, roots_len, visit, stack, apps, sub.count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_u32_sorted_step(
+    arr: @mutable [u32],
+    pos: u64,
+    key: u32
+)
+    requires pos < arr.length
+    terminates?
+{
+    transition pos == 0u64 {
+        true -> {
+            arr[0u64] = key;
+        },
+        false -> {
+            let prev: u32 = arr[pos - 1u64];
+            transition prev <= key {
+                true -> {
+                    arr[pos] = key;
+                },
+                false -> {
+                    arr[pos] = prev;
+                    insert_u32_sorted_step(arr, pos - 1u64, key)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_step(
+    arr: @mutable [u32],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len
+    requires len <= arr.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+        },
+        false -> {
+            let key: u32 = arr[idx];
+            insert_u32_sorted_step(arr, idx, key);
+            sort_u32_step(arr, idx + 1u64, len)
+        }
+    }
+}
+
+machine dedup_u32_step(
+    arr: @mutable [u32],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires read_idx <= len
+    requires write_idx <= len
+    requires len <= arr.length
+    requires write_idx >= 1u64
+    terminates?
+{
+    transition read_idx == len {
+        true -> write_idx,
+        false -> {
+            let v: u32 = arr[read_idx];
+            let prev: u32 = arr[write_idx - 1u64];
+            transition v == prev {
+                true -> dedup_u32_step(arr, read_idx + 1u64, write_idx, len),
+                false -> {
+                    transition write_idx < len {
+                        false -> write_idx,
+                        true -> {
+                            arr[write_idx] = v;
+                            dedup_u32_step(arr, read_idx + 1u64, write_idx + 1u64, len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `foreign_storage_extent_dependencies`.
+public machine collect_foreign_extent_dependencies(
+    types: @[CallingTypeRow],
+    types_len: u64,
+    fields: @[CallingFieldRow],
+    roots: @[u32],
+    roots_len: u64,
+    out_apps: @mutable [u32]
+) -> ExtentDepsResult
+    requires types_len <= types.length
+    requires roots_len <= roots.length
+    terminates?
+{
+    transition roots_len == 0u64 {
+        true -> ExtentDepsResult { status: CS_OK, count: 0u64 },
+        false -> {
+            transition types_len <= 64u64 {
+                false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: 0u64 },
+                true -> {
+                    mutable visit: [u8; 64];
+                    mutable stack: [DfsEntry; 64];
+                    let res: ExtentDepsResult = walk_roots_step(
+                        types,
+                        types_len,
+                        fields,
+                        roots,
+                        0u64,
+                        roots_len,
+                        @mutable visit[..],
+                        @mutable stack[..],
+                        out_apps,
+                        0u64
+                    );
+                    transition res.status != CS_OK {
+                        true -> res,
+                        false -> {
+                            transition res.count <= 1u64 {
+                                true -> res,
+                                false -> {
+                                    transition res.count <= out_apps.length {
+                                        false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: 0u64 },
+                                        true -> {
+                                            sort_u32_step(out_apps, 1u64, res.count);
+                                            let unique_len: u64 = dedup_u32_step(out_apps, 1u64, 1u64, res.count);
+                                            ExtentDepsResult { status: CS_OK, count: unique_len }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CbFrame [copy] {
+    type_idx: u64;
+    next_field: u64;
+    end_field: u64;
+}
+
+machine cb_active_contains_step(
+    frames: @[CbFrame],
+    idx: u64,
+    sp: u64,
+    tidx: u64
+) -> bool
+    requires idx <= sp
+    requires sp <= frames.length
+    terminates?
+{
+    transition idx == sp {
+        true -> false,
+        false -> {
+            transition frames[idx].type_idx == tidx {
+                true -> true,
+                false -> cb_active_contains_step(frames, idx + 1u64, sp, tidx)
+            }
+        }
+    }
+}
+
+machine cb_slots_dfs_step(
+    types: @[CallingTypeRow],
+    types_len: u64,
+    fields: @[CallingFieldRow],
+    clear: @mutable [bool],
+    frames: @mutable [CbFrame],
+    sp: u64,
+    fuel: u64
+) -> u8
+    requires types_len <= types.length
+    requires types_len <= clear.length
+    requires sp <= frames.length
+    terminates?
+{
+    transition fuel == 0u64 {
+        true -> CB_ERR_CYCLE,
+        false -> {
+            transition sp == 0u64 {
+                true -> CB_NO_SLOTS,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let top: CbFrame = frames[top_idx];
+                    transition top.next_field >= top.end_field {
+                        true -> {
+                            transition top.type_idx < types_len {
+                                true -> {
+                                    clear[top.type_idx] = true;
+                                    cb_slots_dfs_step(types, types_len, fields, clear, frames, top_idx, fuel - 1u64)
+                                },
+                                false -> CB_ERR_MISSING_DECL
+                            }
+                        },
+                        false -> {
+                            transition top.next_field < fields.length {
+                                false -> CB_ERR_MISSING_DECL,
+                                true -> {
+                                    let f: CallingFieldRow = fields[top.next_field];
+                                    frames[top_idx] = CbFrame {
+                                        type_idx: top.type_idx,
+                                        next_field: top.next_field + 1u64,
+                                        end_field: top.end_field
+                                    };
+                                    transition f.is_erased || !f.is_structural {
+                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, fuel - 1u64),
+                                        false -> {
+                                            let cidx: u64 = find_type_idx_step(types, 0u64, types_len, f.child_type_id);
+                                            transition cidx < types_len {
+                                                false -> CB_ERR_MISSING_DECL,
+                                                true -> {
+                                                    let child: CallingTypeRow = types[cidx];
+                                                    transition child.shape != CS_SHAPE_RECORD {
+                                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, fuel - 1u64),
+                                                        false -> {
+                                                            transition cb_active_contains_step(frames, 0u64, sp, cidx) {
+                                                                true -> CB_ERR_CYCLE,
+                                                                false -> {
+                                                                    transition clear[cidx] {
+                                                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, fuel - 1u64),
+                                                                        false -> {
+                                                                            transition child.has_private_cb_demands {
+                                                                                true -> CB_HAS_SLOTS,
+                                                                                false -> {
+                                                                                    transition sp < frames.length {
+                                                                                        false -> CB_ERR_CYCLE,
+                                                                                        true -> {
+                                                                                            transition child.fields_start <= fields.length {
+                                                                                                false -> CB_ERR_MISSING_DECL,
+                                                                                                true -> {
+                                                                                                    transition child.fields_len <= fields.length - child.fields_start {
+                                                                                                        false -> CB_ERR_MISSING_DECL,
+                                                                                                        true -> {
+                                                                                                            frames[sp] = CbFrame {
+                                                                                                                type_idx: cidx,
+                                                                                                                next_field: child.fields_start,
+                                                                                                                end_field: child.fields_start + child.fields_len
+                                                                                                            };
+                                                                                                            cb_slots_dfs_step(
+                                                                                                                types,
+                                                                                                                types_len,
+                                                                                                                fields,
+                                                                                                                clear,
+                                                                                                                frames,
+                                                                                                                sp + 1u64,
+                                                                                                                fuel - 1u64
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `callback_storage_has_slots`.
+public machine callback_storage_has_slots(
+    types: @[CallingTypeRow],
+    types_len: u64,
+    fields: @[CallingFieldRow],
+    root_type_id: u32
+) -> u8
+    requires types_len <= types.length
+    terminates?
+{
+    let ridx: u64 = find_type_idx_step(types, 0u64, types_len, root_type_id);
+    transition ridx < types_len {
+        false -> CB_ERR_MISSING_DECL,
+        true -> {
+            let root: CallingTypeRow = types[ridx];
+            transition root.shape != CS_SHAPE_RECORD {
+                true -> CB_NO_SLOTS,
+                false -> {
+                    transition root.has_private_cb_demands {
+                        true -> CB_HAS_SLOTS,
+                        false -> {
+                            transition types_len <= 64u64 {
+                                false -> CB_ERR_MISSING_DECL,
+                                true -> {
+                                    transition root.fields_start <= fields.length {
+                                        false -> CB_ERR_MISSING_DECL,
+                                        true -> {
+                                            transition root.fields_len <= fields.length - root.fields_start {
+                                                false -> CB_ERR_MISSING_DECL,
+                                                true -> {
+                                                    mutable clear: [bool; 64];
+                                                    mutable frames: [CbFrame; 64];
+                                                    frames[0u64] = CbFrame {
+                                                        type_idx: ridx,
+                                                        next_field: root.fields_start,
+                                                        end_field: root.fields_start + root.fields_len
+                                                    };
+                                                    cb_slots_dfs_step(types, types_len, fields, @mutable clear[..], @mutable frames[..], 1u64, 1024u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

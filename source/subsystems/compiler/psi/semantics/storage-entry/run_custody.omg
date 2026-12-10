@@ -1,0 +1,344 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/run_custody.rs`.
+
+public const ZERO_OK: u8 = 0u8;
+public const ZERO_ERR_CYCLE: u8 = 1u8;
+public const ZERO_ERR_MISSING_DECL: u8 = 2u8;
+public const ZERO_ERR_RESTRICTED: u8 = 3u8;
+public const ZERO_ERR_SCALAR: u8 = 4u8;
+public const ZERO_ERR_FIELD: u8 = 5u8;
+public const ZERO_ERR_EMPTY_SUM: u8 = 6u8;
+public const ZERO_ERR_UNSUPPORTED_SHAPE: u8 = 7u8;
+
+public const RC_SHAPE_SCALAR_ZEROABLE: u8 = 0u8;
+public const RC_SHAPE_SCALAR_CALLABLE: u8 = 1u8;
+public const RC_SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const RC_SHAPE_RECORD: u8 = 3u8;
+public const RC_SHAPE_SUM: u8 = 4u8;
+public const RC_SHAPE_OTHER: u8 = 5u8;
+
+public const RC_FIELD_ZEROABLE_SCALAR: u8 = 0u8;
+public const RC_FIELD_CALLABLE_SCALAR: u8 = 1u8;
+public const RC_FIELD_STRUCTURAL: u8 = 2u8;
+public const RC_FIELD_OTHER: u8 = 3u8;
+
+public data ZeroInitTypeRow [copy] {
+    type_id: u32;
+    is_plain_unrestricted: bool;
+    shape: u8;
+    array_elem_type_id: u32;
+    first_case_present: bool;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data ZeroInitFieldRow [copy] {
+    is_erased: bool;
+    kind: u8;
+    child_type_id: u32;
+}
+
+data ZeroFrame [copy] {
+    type_id: u32;
+    array_pending: bool;
+    array_elem_id: u32;
+    next_field: u64;
+    end_field: u64;
+}
+
+machine find_zero_type_step(
+    types: @[ZeroInitTypeRow],
+    idx: u64,
+    len: u64,
+    target: u32
+) -> u64
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> types.length,
+        false -> {
+            transition types[idx].type_id == target {
+                true -> idx,
+                false -> find_zero_type_step(types, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+machine zero_active_contains_step(
+    frames: @[ZeroFrame],
+    idx: u64,
+    sp: u64,
+    target: u32
+) -> bool
+    requires idx <= sp
+    requires sp <= frames.length
+    terminates?
+{
+    transition idx == sp {
+        true -> false,
+        false -> {
+            transition frames[idx].type_id == target {
+                true -> true,
+                false -> zero_active_contains_step(frames, idx + 1u64, sp, target)
+            }
+        }
+    }
+}
+
+// Returns ZERO_OK / error for leaves, or 255 when composite frame must be pushed.
+machine classify_zero_leaf(
+    row: ZeroInitTypeRow
+) -> u8
+    terminates?
+{
+    transition !row.is_plain_unrestricted {
+        true -> ZERO_ERR_RESTRICTED,
+        false -> {
+            transition row.shape == RC_SHAPE_SCALAR_ZEROABLE {
+                true -> ZERO_OK,
+                false -> {
+                    transition row.shape == RC_SHAPE_SCALAR_CALLABLE {
+                        true -> ZERO_ERR_SCALAR,
+                        false -> {
+                            transition row.shape == RC_SHAPE_OTHER {
+                                true -> ZERO_ERR_UNSUPPORTED_SHAPE,
+                                false -> {
+                                    transition row.shape == RC_SHAPE_SUM && !row.first_case_present {
+                                        true -> ZERO_ERR_EMPTY_SUM,
+                                        false -> 255u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_zero_frame(
+    row: ZeroInitTypeRow,
+    fields_cap: u64,
+    frames: @mutable [ZeroFrame],
+    sp: u64
+) -> bool
+    requires sp < frames.length
+    terminates?
+{
+    transition row.shape == RC_SHAPE_FIXED_ARRAY {
+        true -> {
+            frames[sp] = ZeroFrame {
+                type_id: row.type_id,
+                array_pending: true,
+                array_elem_id: row.array_elem_type_id,
+                next_field: 0u64,
+                end_field: 0u64
+            };
+            true
+        },
+        false -> {
+            transition row.fields_start <= fields_cap {
+                false -> false,
+                true -> {
+                    transition row.fields_len <= fields_cap - row.fields_start {
+                        false -> false,
+                        true -> {
+                            frames[sp] = ZeroFrame {
+                                type_id: row.type_id,
+                                array_pending: false,
+                                array_elem_id: 0u32,
+                                next_field: row.fields_start,
+                                end_field: row.fields_start + row.fields_len
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_dfs_step(
+    types: @[ZeroInitTypeRow],
+    types_len: u64,
+    fields: @[ZeroInitFieldRow],
+    frames: @mutable [ZeroFrame],
+    sp: u64,
+    fuel: u64
+) -> u8
+    requires types_len <= types.length
+    requires sp <= frames.length
+    terminates?
+{
+    transition fuel == 0u64 {
+        true -> ZERO_ERR_CYCLE,
+        false -> {
+            transition sp == 0u64 {
+                true -> ZERO_OK,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let top: ZeroFrame = frames[top_idx];
+                    transition top.array_pending {
+                        true -> {
+                            let cid: u32 = top.array_elem_id;
+                            frames[top_idx] = ZeroFrame {
+                                type_id: top.type_id,
+                                array_pending: false,
+                                array_elem_id: 0u32,
+                                next_field: top.next_field,
+                                end_field: top.end_field
+                            };
+                            transition zero_active_contains_step(frames, 0u64, sp, cid) {
+                                true -> ZERO_ERR_CYCLE,
+                                false -> {
+                                    let pos: u64 = find_zero_type_step(types, 0u64, types_len, cid);
+                                    transition pos < types.length {
+                                        false -> ZERO_ERR_MISSING_DECL,
+                                        true -> {
+                                            let child: ZeroInitTypeRow = types[pos];
+                                            let leaf: u8 = classify_zero_leaf(child);
+                                            transition leaf == ZERO_OK {
+                                                true -> zero_dfs_step(types, types_len, fields, frames, sp, fuel - 1u64),
+                                                false -> {
+                                                    transition leaf != 255u8 {
+                                                        true -> leaf,
+                                                        false -> {
+                                                            transition sp < frames.length {
+                                                                false -> ZERO_ERR_CYCLE,
+                                                                true -> {
+                                                                    transition push_zero_frame(child, fields.length, frames, sp) {
+                                                                        false -> ZERO_ERR_UNSUPPORTED_SHAPE,
+                                                                        true -> zero_dfs_step(types, types_len, fields, frames, sp + 1u64, fuel - 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition top.next_field >= top.end_field {
+                                true -> zero_dfs_step(types, types_len, fields, frames, top_idx, fuel - 1u64),
+                                false -> {
+                                    transition top.next_field < fields.length {
+                                        false -> ZERO_ERR_FIELD,
+                                        true -> {
+                                            let f: ZeroInitFieldRow = fields[top.next_field];
+                                            frames[top_idx] = ZeroFrame {
+                                                type_id: top.type_id,
+                                                array_pending: false,
+                                                array_elem_id: 0u32,
+                                                next_field: top.next_field + 1u64,
+                                                end_field: top.end_field
+                                            };
+                                            transition f.is_erased || f.kind == RC_FIELD_ZEROABLE_SCALAR {
+                                                true -> zero_dfs_step(types, types_len, fields, frames, sp, fuel - 1u64),
+                                                false -> {
+                                                    transition f.kind == RC_FIELD_CALLABLE_SCALAR {
+                                                        true -> ZERO_ERR_SCALAR,
+                                                        false -> {
+                                                            transition f.kind != RC_FIELD_STRUCTURAL {
+                                                                true -> ZERO_ERR_FIELD,
+                                                                false -> {
+                                                                    let cid: u32 = f.child_type_id;
+                                                                    transition zero_active_contains_step(frames, 0u64, sp, cid) {
+                                                                        true -> ZERO_ERR_CYCLE,
+                                                                        false -> {
+                                                                            let pos: u64 = find_zero_type_step(types, 0u64, types_len, cid);
+                                                                            transition pos < types.length {
+                                                                                false -> ZERO_ERR_MISSING_DECL,
+                                                                                true -> {
+                                                                                    let child: ZeroInitTypeRow = types[pos];
+                                                                                    let leaf: u8 = classify_zero_leaf(child);
+                                                                                    transition leaf == ZERO_OK {
+                                                                                        true -> zero_dfs_step(types, types_len, fields, frames, sp, fuel - 1u64),
+                                                                                        false -> {
+                                                                                            transition leaf != 255u8 {
+                                                                                                true -> leaf,
+                                                                                                false -> {
+                                                                                                    transition sp < frames.length {
+                                                                                                        false -> ZERO_ERR_CYCLE,
+                                                                                                        true -> {
+                                                                                                            transition push_zero_frame(
+                                                                                                                    child,
+                                                                                                                    fields.length,
+                                                                                                                    frames,
+                                                                                                                    sp
+                                                                                                                ) {
+                                                                                                                false -> ZERO_ERR_UNSUPPORTED_SHAPE,
+                                                                                                                true ->
+                                                                                                                    zero_dfs_step(
+                                                                                                                        types,
+                                                                                                                        types_len,
+                                                                                                                        fields,
+                                                                                                                        frames,
+                                                                                                                        sp + 1u64,
+                                                                                                                        fuel - 1u64
+                                                                                                                    )
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_zero_initializable_type(types, element)`.
+public machine validate_zero_initializable_type(
+    types: @[ZeroInitTypeRow],
+    types_len: u64,
+    fields: @[ZeroInitFieldRow],
+    root_type_id: u32
+) -> u8
+    requires types_len <= types.length
+    terminates?
+{
+    let pos: u64 = find_zero_type_step(types, 0u64, types_len, root_type_id);
+    transition pos < types.length {
+        false -> ZERO_ERR_MISSING_DECL,
+        true -> {
+            let root: ZeroInitTypeRow = types[pos];
+            let leaf: u8 = classify_zero_leaf(root);
+            transition leaf != 255u8 {
+                true -> leaf,
+                false -> {
+                    mutable frames: [ZeroFrame; 32];
+                    transition push_zero_frame(root, fields.length, @mutable frames[..], 0u64) {
+                        false -> ZERO_ERR_UNSUPPORTED_SHAPE,
+                        true -> zero_dfs_step(types, types_len, fields, @mutable frames[..], 1u64, 1024u64)
+                    }
+                }
+            }
+        }
+    }
+}

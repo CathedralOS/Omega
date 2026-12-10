@@ -1,0 +1,331 @@
+use program_storage_entry.omg as pse;
+use calling_storage.omg as cs;
+use run_custody.omg as rc;
+
+public trait PsiSemanticsStorageEntryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine program_storage_grant_and_extent_validation_test()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable carriers: [|pse|::ExtentCarrierRow; 1];
+    carriers[0u64] = |pse|::ExtentCarrierRow {
+        type_id: 10u32,
+        owns_linear_claim: true,
+        multiplicity: |pse|::MULT_LINEAR,
+        decl_identity_matches_extent: true,
+        identity_matches_carrier: true,
+        identity_id: 500u32,
+        is_record: true,
+        field_count: 2u8,
+        base_field: |pse|::ExtentFieldSpec {
+            field_id: 1u32,
+            is_erased: false,
+            name_id: 101u32,
+            is_addr64: true,
+            is_u64: false
+        },
+        length_field: |pse|::ExtentFieldSpec {
+            field_id: 2u32,
+            is_erased: false,
+            name_id: 102u32,
+            is_addr64: false,
+            is_u64: true
+        }
+    };
+    mutable domains: [|pse|::GrantDomainRow; 1];
+    domains[0u64] = |pse|::GrantDomainRow {
+        domain_id: 20u32,
+        identity_id: 700u32,
+        carrier_type_id: 10u32,
+        subject_identity_id: 500u32,
+        authorizes_requirement: true,
+        complete_predicate_theory: true,
+        has_matching_no_wrap: true
+    };
+
+    let grant: |pse|::ProgramStorageGrantRow = |pse|::resolve_program_storage_grant(@domains[..], 1u64, @carriers[..], 1u64, 700u32, 101u32, 102u32);
+    expect(grant.status == |pse|::GRANT_OK && grant.carrier_type_id == 10u32 && grant.domain_id == 20u32);
+
+    let formal_ok: |pse|::FormalStructuralParamRow = |pse|::FormalStructuralParamRow {
+        position: 0u32,
+        structural_type_id: 10u32,
+        multiplicity: |pse|::MULT_LINEAR,
+        access: |pse|::ACCESS_OWNED,
+        qual_count: 1u8,
+        first_qual_id: 20u32,
+        has_projected_quals: false,
+        has_additional_input_quals: false
+    };
+    expect(|pse|::grant_accepts_formal(grant, 0u32, formal_ok));
+    expect(!|pse|::grant_accepts_formal(grant, 1u32, formal_ok));
+
+    // Missing no-wrap predicate must fail.
+    domains[0u64] = |pse|::GrantDomainRow {
+        domain_id: 20u32,
+        identity_id: 700u32,
+        carrier_type_id: 10u32,
+        subject_identity_id: 500u32,
+        authorizes_requirement: true,
+        complete_predicate_theory: true,
+        has_matching_no_wrap: false
+    };
+    expect(|pse|::resolve_program_storage_grant(@domains[..], 1u64, @carriers[..], 1u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_PREDICATE);
+}
+
+machine foreign_extent_deps_and_callback_slots_test()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    // T1: scalar
+    // T2: FixedArray(T1, app=9)
+    // T3: FixedArray(T2, app=4)
+    // T4: Record { T3, T2 } -> collects [4, 9] deduplicated & sorted; no private cb demands
+    // T5: Record { T6 } where T6 has private_cb_demands=true
+    mutable types: [|cs|::CallingTypeRow; 6];
+    types[0u64] = |cs|::CallingTypeRow {
+        type_id: 1u32,
+        shape: |cs|::CS_SHAPE_SCALAR_OR_REF,
+        has_opaque_carrier: false,
+        opaque_carrier_id: 0u32,
+        has_extent_app: false,
+        extent_app_id: 0u32,
+        element_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        has_private_cb_demands: false
+    };
+    types[1u64] = |cs|::CallingTypeRow {
+        type_id: 2u32,
+        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+        has_opaque_carrier: false,
+        opaque_carrier_id: 0u32,
+        has_extent_app: true,
+        extent_app_id: 9u32,
+        element_type_id: 1u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        has_private_cb_demands: false
+    };
+    types[2u64] = |cs|::CallingTypeRow {
+        type_id: 3u32,
+        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+        has_opaque_carrier: false,
+        opaque_carrier_id: 0u32,
+        has_extent_app: true,
+        extent_app_id: 4u32,
+        element_type_id: 2u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        has_private_cb_demands: false
+    };
+    types[3u64] = |cs|::CallingTypeRow {
+        type_id: 4u32,
+        shape: |cs|::CS_SHAPE_RECORD,
+        has_opaque_carrier: false,
+        opaque_carrier_id: 0u32,
+        has_extent_app: false,
+        extent_app_id: 0u32,
+        element_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 2u64,
+        has_private_cb_demands: false
+    };
+    types[4u64] = |cs|::CallingTypeRow {
+        type_id: 5u32,
+        shape: |cs|::CS_SHAPE_RECORD,
+        has_opaque_carrier: false,
+        opaque_carrier_id: 0u32,
+        has_extent_app: false,
+        extent_app_id: 0u32,
+        element_type_id: 0u32,
+        fields_start: 2u64,
+        fields_len: 1u64,
+        has_private_cb_demands: false
+    };
+    types[5u64] = |cs|::CallingTypeRow {
+        type_id: 6u32,
+        shape: |cs|::CS_SHAPE_RECORD,
+        has_opaque_carrier: false,
+        opaque_carrier_id: 0u32,
+        has_extent_app: false,
+        extent_app_id: 0u32,
+        element_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        has_private_cb_demands: true
+    };
+
+    mutable fields: [|cs|::CallingFieldRow; 3];
+    fields[0u64] = |cs|::CallingFieldRow {
+        is_erased: false,
+        has_stored_scalar: false,
+        is_structural: true,
+        child_type_id: 3u32
+    };
+    fields[1u64] = |cs|::CallingFieldRow {
+        is_erased: false,
+        has_stored_scalar: false,
+        is_structural: true,
+        child_type_id: 2u32
+    };
+    fields[2u64] = |cs|::CallingFieldRow {
+        is_erased: false,
+        has_stored_scalar: false,
+        is_structural: true,
+        child_type_id: 6u32
+    };
+
+    mutable roots: [u32; 1];
+    roots[0u64] = 4u32;
+    mutable out_apps: [u32; 8];
+
+    // Empty roots fast-path.
+    let empty: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(@types[..], 6u64, @fields[..], @roots[..], 0u64, @mutable out_apps[..]);
+    expect(empty.status == |cs|::CS_OK && empty.count == 0u64);
+
+    // T4 collects apps 4 and 9 sorted & deduplicated.
+    let res: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(@types[..], 6u64, @fields[..], @roots[..], 1u64, @mutable out_apps[..]);
+    expect(res.status == |cs|::CS_OK && res.count == 2u64 && out_apps[0u64] == 4u32 && out_apps[1u64] == 9u32);
+
+    // Callback storage slots: T4 -> NO_SLOTS, T5 -> HAS_SLOTS (via T6).
+    expect(|cs|::callback_storage_has_slots(@types[..], 6u64, @fields[..], 4u32) == |cs|::CB_NO_SLOTS);
+    expect(|cs|::callback_storage_has_slots(@types[..], 6u64, @fields[..], 5u32) == |cs|::CB_HAS_SLOTS);
+}
+
+machine run_custody_contracts_and_zero_initializable_test()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    // T1: plain f32 scalar -> OK
+    // T2: callable scalar -> ZERO_ERR_SCALAR
+    // T3: FixedArray(T1) -> OK
+    // T4: FixedArray(T2) -> ZERO_ERR_SCALAR
+    // T5: Record { T1, T3 } -> OK
+    // T6: Record { T7 } <-> T7: Record { T6 } -> ZERO_ERR_CYCLE
+    // T8: restricted type -> ZERO_ERR_RESTRICTED
+    mutable types: [|rc|::ZeroInitTypeRow; 8];
+    types[0u64] = |rc|::ZeroInitTypeRow {
+        type_id: 1u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_SCALAR_ZEROABLE,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[1u64] = |rc|::ZeroInitTypeRow {
+        type_id: 2u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_SCALAR_CALLABLE,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[2u64] = |rc|::ZeroInitTypeRow {
+        type_id: 3u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_FIXED_ARRAY,
+        array_elem_type_id: 1u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[3u64] = |rc|::ZeroInitTypeRow {
+        type_id: 4u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_FIXED_ARRAY,
+        array_elem_type_id: 2u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[4u64] = |rc|::ZeroInitTypeRow {
+        type_id: 5u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_RECORD,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 2u64
+    };
+    types[5u64] = |rc|::ZeroInitTypeRow {
+        type_id: 6u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_RECORD,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 2u64,
+        fields_len: 1u64
+    };
+    types[6u64] = |rc|::ZeroInitTypeRow {
+        type_id: 7u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_RECORD,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 3u64,
+        fields_len: 1u64
+    };
+    types[7u64] = |rc|::ZeroInitTypeRow {
+        type_id: 8u32,
+        is_plain_unrestricted: false,
+        shape: |rc|::RC_SHAPE_SCALAR_ZEROABLE,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    mutable fields: [|rc|::ZeroInitFieldRow; 4];
+    fields[0u64] = |rc|::ZeroInitFieldRow {
+        is_erased: false,
+        kind: |rc|::RC_FIELD_ZEROABLE_SCALAR,
+        child_type_id: 0u32
+    };
+    fields[1u64] = |rc|::ZeroInitFieldRow {
+        is_erased: false,
+        kind: |rc|::RC_FIELD_STRUCTURAL,
+        child_type_id: 3u32
+    };
+    fields[2u64] = |rc|::ZeroInitFieldRow {
+        is_erased: false,
+        kind: |rc|::RC_FIELD_STRUCTURAL,
+        child_type_id: 7u32
+    };
+    fields[3u64] = |rc|::ZeroInitFieldRow {
+        is_erased: false,
+        kind: |rc|::RC_FIELD_STRUCTURAL,
+        child_type_id: 6u32
+    };
+
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 1u32) == |rc|::ZERO_OK);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 2u32) == |rc|::ZERO_ERR_SCALAR);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 3u32) == |rc|::ZERO_OK);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 4u32) == |rc|::ZERO_ERR_SCALAR);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 5u32) == |rc|::ZERO_OK);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 6u32) == |rc|::ZERO_ERR_CYCLE);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 8u32) == |rc|::ZERO_ERR_RESTRICTED);
+}
