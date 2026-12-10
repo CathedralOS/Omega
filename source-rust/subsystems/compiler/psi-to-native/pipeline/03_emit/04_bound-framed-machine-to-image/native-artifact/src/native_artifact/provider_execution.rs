@@ -7,8 +7,6 @@ selected plan commitments, and confirm that the artifact's reported
 `NativeProviderExecution` roster matches the required set in canonical order.
 */
 
-use std::collections::BTreeSet;
-
 use image_emission::{ObjectBoundarySettlement, ObjectForeignCall};
 use provider_admission::ProviderExecutionEvidence;
 
@@ -26,7 +24,7 @@ pub(super) fn replay_provider_executions(
     native_bindings: &native_binding_admission::RetainedNativeBindings,
     native_calling: &[calling_conventions::BoundaryCallingApplication],
 ) -> Result<(), ProviderExecutionReplayError> {
-    let mut required_executions = BTreeSet::new();
+    let mut required_executions = Vec::new();
     for installed in boundary_settlements {
         if matches!(
             installed.settlement.execution,
@@ -51,7 +49,7 @@ pub(super) fn replay_provider_executions(
             .text(boundary.identity)
             .unwrap_or_default();
         let key = required_report_key(requirement, execution, selected_provider_plans)?;
-        required_executions.insert(key);
+        required_executions.push(key);
     }
     for foreign in foreign_calls {
         let (boundary_id, completion) = match foreign.owner {
@@ -157,8 +155,10 @@ pub(super) fn replay_provider_executions(
         )
         .map_err(ProviderExecutionReplayError::Shared)?;
         let key = required_report_key(requirement, execution, selected_provider_plans)?;
-        required_executions.insert(key);
+        required_executions.push(key);
     }
+    required_executions.sort_unstable();
+    required_executions.dedup();
     validate_provider_execution_reports(
         selected_provider_plans,
         provider_executions,
@@ -538,7 +538,7 @@ fn required_report_key(
 pub(super) fn validate_provider_execution_reports(
     selected_provider_plans: &[NativeSelectedProviderPlan],
     provider_executions: &[NativeProviderExecution],
-    required_executions: &BTreeSet<ProviderExecutionReportKey>,
+    required_executions: &[ProviderExecutionReportKey],
 ) -> Result<(), &'static str> {
     let mut prior_plan = None;
     for plan in selected_provider_plans {
@@ -561,22 +561,23 @@ pub(super) fn validate_provider_execution_reports(
         }
     }
 
-    let mut prior_execution = None;
-    let mut seen_requirements = BTreeSet::new();
-    let mut reported_executions = BTreeSet::new();
+    let mut prior_execution: Option<(&str, u64, u64)> = None;
+    let mut reported_executions = Vec::with_capacity(provider_executions.len());
     for execution in provider_executions {
         let key = (
             execution.requirement_identity(),
             execution.provider_plan_report_identity(),
             execution.provider_execution_report_identity(),
         );
-        if prior_execution.is_some_and(|prior| prior >= key) {
-            return Err("native artifact provider executions are not in canonical order");
+        if let Some(prior) = prior_execution {
+            if prior >= key {
+                return Err("native artifact provider executions are not in canonical order");
+            }
+            if prior.0 == key.0 {
+                return Err("native artifact contains duplicate provider requirement executions");
+            }
         }
         prior_execution = Some(key);
-        if !seen_requirements.insert(execution.requirement_identity()) {
-            return Err("native artifact contains duplicate provider requirement executions");
-        }
         let Some(plan) = selected_provider_plans
             .iter()
             .find(|plan| plan.report_identity == execution.provider_plan_report_identity())
@@ -588,7 +589,7 @@ pub(super) fn validate_provider_execution_reports(
         }) {
             return Err("native artifact provider execution is absent from its selected plan");
         }
-        reported_executions.insert((
+        reported_executions.push((
             execution.requirement_identity().to_owned(),
             execution.provider_plan_report_identity(),
             execution.provider_execution_report_identity(),
@@ -597,7 +598,7 @@ pub(super) fn validate_provider_execution_reports(
             execution.boundary_contract_report_fingerprint(),
         ));
     }
-    if reported_executions != *required_executions {
+    if reported_executions.as_slice() != required_executions {
         return Err("native artifact provider execution reports disagree with its image");
     }
     Ok(())

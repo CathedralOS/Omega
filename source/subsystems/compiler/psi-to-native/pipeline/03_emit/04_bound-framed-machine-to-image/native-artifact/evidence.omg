@@ -1,0 +1,517 @@
+// Physical evidence custody, surviving occurrence bijection, and canonical
+// provider execution report verification for native-artifact.
+
+public const EVIDENCE_OK: u8 = 0u8;
+public const EVIDENCE_DUP_SETTLEMENT: u8 = 1u8;
+public const EVIDENCE_STALE_SETTLEMENT: u8 = 2u8;
+public const EVIDENCE_DUP_FOREIGN: u8 = 3u8;
+public const EVIDENCE_STALE_FOREIGN: u8 = 4u8;
+public const EVIDENCE_DUP_EXPECTED: u8 = 5u8;
+public const EVIDENCE_DETACHED_PROJECTION: u8 = 6u8;
+public const EVIDENCE_ROLE_MISMATCH: u8 = 7u8;
+public const EVIDENCE_DUP_OBSERVED: u8 = 8u8;
+public const EVIDENCE_MISSING_OCCURRENCE: u8 = 9u8;
+public const EVIDENCE_PLAN_ORDER: u8 = 10u8;
+public const EVIDENCE_EXEC_ORDER: u8 = 11u8;
+public const EVIDENCE_DUP_REQ_EXEC: u8 = 12u8;
+public const EVIDENCE_UNSELECTED_PLAN: u8 = 13u8;
+public const EVIDENCE_ABSENT_REQ: u8 = 14u8;
+public const EVIDENCE_REPORT_MISMATCH: u8 = 15u8;
+
+public const ROLE_OPERATOR: u8 = 1u8;
+public const ROLE_BOUNDARY: u8 = 2u8;
+
+public data SettlementKey [copy] {
+    machine: u64;
+    site_kind: u8;
+    site_id: u64;
+    boundary: u64;
+    operation_ordinal: u64;
+}
+
+public data ForeignCallKey [copy] {
+    machine: u64;
+    site_kind: u8;
+    site_id: u64;
+}
+
+public data PhysicalOccurrence [copy] {
+    role_tag: u8;
+    identity: u64;
+}
+
+public data PhysicalChildCoord [copy] {
+    projection_id: u64;
+    occurrence: PhysicalOccurrence;
+    parent_role: u8;
+}
+
+public data SelectedPlanRow [copy] {
+    report_identity: u64;
+    req_id: u64;
+}
+
+public data ProviderExecutionRow [copy] {
+    req_id: u64;
+    plan_report_id: u64;
+    exec_report_id: u64;
+    exec_fingerprint: u64;
+    root_report_id: u64;
+    contract_fingerprint: u64;
+}
+
+public machine settlement_key_eq(
+    a: SettlementKey,
+    b: SettlementKey
+) -> bool {
+    a.
+    machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id && a.boundary == b.boundary && a.operation_ordinal == b.operation_ordinal
+}
+
+public machine foreign_key_eq(
+    a: ForeignCallKey,
+    b: ForeignCallKey
+) -> bool {
+    a.
+    machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id
+}
+
+public machine occurrence_eq(
+    a: PhysicalOccurrence,
+    b: PhysicalOccurrence
+) -> bool {
+    a.role_tag == b.role_tag && a.identity == b.identity
+}
+
+public machine execution_row_eq(
+    a: ProviderExecutionRow,
+    b: ProviderExecutionRow
+) -> bool {
+    a.req_id == b.req_id && a.plan_report_id == b.plan_report_id && a.exec_report_id == b.exec_report_id && a.exec_fingerprint == b.exec_fingerprint
+        && a.root_report_id == b.root_report_id && a.contract_fingerprint == b.contract_fingerprint
+}
+
+public machine validate_realization_uniqueness(
+    has_settlement: bool,
+    has_foreign: bool,
+    has_internal: bool
+) -> bool {
+    let c0: u8 = match has_settlement {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let c1: u8 = match has_foreign {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let c2: u8 = match has_internal {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    c0 + c1 + c2 <= 1u8
+}
+
+machine has_settlement_from(
+    rows: @[SettlementKey],
+    i: u64,
+    needle: SettlementKey
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> false,
+        _ ->
+            match settlement_key_eq(rows[i], needle) {
+                true -> true,
+                _ -> has_settlement_from(rows, i + 1u64, needle)
+            }
+    }
+}
+
+machine validate_settlements_loop(
+    settlements: @[SettlementKey],
+    expected_occurrences: @[SettlementKey],
+    i: u64
+) -> u8
+    requires i <= settlements.length
+    terminates by settlements.length - i
+{
+    transition i < settlements.length {
+        false -> EVIDENCE_OK,
+        _ -> {
+            let cur: SettlementKey = settlements[i];
+            match has_settlement_from(settlements, i + 1u64, cur) {
+                true -> EVIDENCE_DUP_SETTLEMENT,
+                _ ->
+                    match has_settlement_from(expected_occurrences, 0u64, cur) {
+                        false -> EVIDENCE_STALE_SETTLEMENT,
+                        _ -> validate_settlements_loop(settlements, expected_occurrences, i + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_settlements(
+    settlements: @[SettlementKey],
+    expected_occurrences: @[SettlementKey]
+) -> u8 {
+    validate_settlements_loop(settlements, expected_occurrences, 0u64)
+}
+
+machine has_foreign_from(
+    rows: @[ForeignCallKey],
+    i: u64,
+    needle: ForeignCallKey
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> false,
+        _ ->
+            match foreign_key_eq(rows[i], needle) {
+                true -> true,
+                _ -> has_foreign_from(rows, i + 1u64, needle)
+            }
+    }
+}
+
+machine contains_foreign_in_occurrences(
+    expected_occurrences: @[SettlementKey],
+    i: u64,
+    needle: ForeignCallKey
+) -> bool
+    requires i <= expected_occurrences.length
+    terminates by expected_occurrences.length - i
+{
+    transition i < expected_occurrences.length {
+        false -> false,
+        _ -> {
+            let occ: SettlementKey = expected_occurrences[i];
+            match occ.machine == needle.machine && occ.site_kind == needle.site_kind && occ.site_id == needle.site_id {
+                true -> true,
+                _ -> contains_foreign_in_occurrences(expected_occurrences, i + 1u64, needle)
+            }
+        }
+    }
+}
+
+machine validate_foreign_calls_loop(
+    foreign_calls: @[ForeignCallKey],
+    expected_occurrences: @[SettlementKey],
+    i: u64
+) -> u8
+    requires i <= foreign_calls.length
+    terminates by foreign_calls.length - i
+{
+    transition i < foreign_calls.length {
+        false -> EVIDENCE_OK,
+        _ -> {
+            let cur: ForeignCallKey = foreign_calls[i];
+            match has_foreign_from(foreign_calls, i + 1u64, cur) {
+                true -> EVIDENCE_DUP_FOREIGN,
+                _ ->
+                    match contains_foreign_in_occurrences(expected_occurrences, 0u64, cur) {
+                        false -> EVIDENCE_STALE_FOREIGN,
+                        _ -> validate_foreign_calls_loop(foreign_calls, expected_occurrences, i + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_foreign_calls(
+    foreign_calls: @[ForeignCallKey],
+    expected_occurrences: @[SettlementKey]
+) -> u8 {
+    validate_foreign_calls_loop(foreign_calls, expected_occurrences, 0u64)
+}
+
+machine find_occurrence_from(
+    expected: @[PhysicalOccurrence],
+    i: u64,
+    needle: PhysicalOccurrence
+) -> u64
+    requires i <= expected.length
+    ensures result <= expected.length
+    terminates by expected.length - i
+{
+    transition i < expected.length {
+        false -> expected.length,
+        _ ->
+            match occurrence_eq(expected[i], needle) {
+                true -> i,
+                _ -> find_occurrence_from(expected, i + 1u64, needle)
+            }
+    }
+}
+
+machine has_duplicate_expected_loop(
+    expected: @[PhysicalOccurrence],
+    i: u64
+) -> bool
+    requires i <= expected.length
+    terminates by expected.length - i
+{
+    transition i < expected.length {
+        false -> false,
+        _ -> {
+            let found: u64 = find_occurrence_from(expected, i + 1u64, expected[i]);
+            match found < expected.length {
+                true -> true,
+                _ -> has_duplicate_expected_loop(expected, i + 1u64)
+            }
+        }
+    }
+}
+
+machine clear_seen_loop(
+    seen: @mutable [u8],
+    count: u64,
+    i: u64
+)
+    requires count <= seen.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {
+        },
+        _ -> {
+            seen[i] = 0u8;
+            clear_seen_loop(seen, count, i + 1u64)
+        }
+    }
+}
+
+machine check_children_loop(
+    projection_id: u64,
+    expected: @[PhysicalOccurrence],
+    children: @[PhysicalChildCoord],
+    seen: @mutable [u8],
+    i: u64,
+    seen_count: u64
+) -> u8
+    requires expected.length <= seen.length
+    requires children.length <= 4096u64
+    requires i <= children.length
+    requires seen_count <= i
+    terminates by children.length - i
+{
+    transition i < children.length {
+        false ->
+            match seen_count == expected.length {
+                true -> EVIDENCE_OK,
+                _ -> EVIDENCE_MISSING_OCCURRENCE
+            },
+        _ -> {
+            let child: PhysicalChildCoord = children[i];
+            match child.projection_id == projection_id {
+                false -> EVIDENCE_DETACHED_PROJECTION,
+                _ ->
+                    match child.parent_role == child.occurrence.role_tag {
+                        false -> EVIDENCE_ROLE_MISMATCH,
+                        _ -> {
+                            let idx: u64 = find_occurrence_from(expected, 0u64, child.occurrence);
+                            match idx < expected.length {
+                                false -> EVIDENCE_ROLE_MISMATCH,
+                                _ ->
+                                    match seen[idx] != 0u8 {
+                                        true -> EVIDENCE_DUP_OBSERVED,
+                                        _ -> {
+                                            seen[idx] = 1u8;
+                                            check_children_loop(projection_id, expected, children, seen, i + 1u64, seen_count + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_exact_physical_child_coordinates(
+    projection_id: u64,
+    expected: @[PhysicalOccurrence],
+    children: @[PhysicalChildCoord],
+    seen: @mutable [u8]
+) -> u8
+    requires expected.length <= seen.length
+    requires children.length <= 4096u64
+{
+    match has_duplicate_expected_loop(expected, 0u64) {
+        true -> EVIDENCE_DUP_EXPECTED,
+        _ -> {
+            clear_seen_loop(seen, expected.length, 0u64);
+            check_children_loop(projection_id, expected, children, seen, 0u64, 0u64)
+        }
+    }
+}
+
+machine exec_key_lt(
+    a: ProviderExecutionRow,
+    b: ProviderExecutionRow
+) -> bool {
+    match a.req_id != b.req_id {
+        true -> a.req_id < b.req_id,
+        _ ->
+            match a.plan_report_id != b.plan_report_id {
+                true -> a.plan_report_id < b.plan_report_id,
+                _ -> a.exec_report_id < b.exec_report_id
+            }
+    }
+}
+
+machine plan_row_lt(
+    a: SelectedPlanRow,
+    b: SelectedPlanRow
+) -> bool {
+    match a.report_identity != b.report_identity {
+        true -> a.report_identity < b.report_identity,
+        _ -> a.req_id < b.req_id
+    }
+}
+
+machine plans_have_id(
+    plans: @[SelectedPlanRow],
+    plan_id: u64,
+    i: u64
+) -> bool
+    requires i <= plans.length
+    terminates by plans.length - i
+{
+    transition i < plans.length {
+        false -> false,
+        _ ->
+            match plans[i].report_identity == plan_id {
+                true -> true,
+                _ -> plans_have_id(plans, plan_id, i + 1u64)
+            }
+    }
+}
+
+machine plans_have_pair(
+    plans: @[SelectedPlanRow],
+    plan_id: u64,
+    req_id: u64,
+    i: u64
+) -> bool
+    requires i <= plans.length
+    terminates by plans.length - i
+{
+    transition i < plans.length {
+        false -> false,
+        _ ->
+            match plans[i].report_identity == plan_id && plans[i].req_id == req_id {
+                true -> true,
+                _ -> plans_have_pair(plans, plan_id, req_id, i + 1u64)
+            }
+    }
+}
+
+machine validate_plan_rows_loop(
+    plans: @[SelectedPlanRow],
+    i: u64
+) -> bool
+    requires i <= plans.length
+    terminates by plans.length - i
+{
+    transition i < plans.length {
+        false -> true,
+        _ ->
+            match plans[i].report_identity == 0u64 {
+                true -> false,
+                _ ->
+                    match i > 0u64 {
+                        true ->
+                            match plan_row_lt(plans[i - 1u64], plans[i]) {
+                                false -> false,
+                                _ -> validate_plan_rows_loop(plans, i + 1u64)
+                            },
+                        _ -> validate_plan_rows_loop(plans, i + 1u64)
+                    }
+            }
+    }
+}
+
+machine execution_slices_eq_loop(
+    a: @[ProviderExecutionRow],
+    b: @[ProviderExecutionRow],
+    i: u64
+) -> bool
+    requires a.length == b.length && i <= a.length
+    terminates by a.length - i
+{
+    transition i < a.length {
+        false -> true,
+        _ ->
+            match execution_row_eq(a[i], b[i]) {
+                false -> false,
+                _ -> execution_slices_eq_loop(a, b, i + 1u64)
+            }
+    }
+}
+
+machine validate_reports_loop(
+    plans: @[SelectedPlanRow],
+    reported: @[ProviderExecutionRow],
+    required: @[ProviderExecutionRow],
+    i: u64
+) -> u8
+    requires i <= reported.length
+    terminates by reported.length - i
+{
+    transition i < reported.length {
+        false ->
+            match reported.length == required.length {
+                false -> EVIDENCE_REPORT_MISMATCH,
+                _ ->
+                    match execution_slices_eq_loop(reported, required, 0u64) {
+                        true -> EVIDENCE_OK,
+                        _ -> EVIDENCE_REPORT_MISMATCH
+                    }
+            },
+        _ -> {
+            let cur: ProviderExecutionRow = reported[i];
+            let order_err: u8 = match i > 0u64 {
+                true -> {
+                    let prev: ProviderExecutionRow = reported[i - 1u64];
+                    match exec_key_lt(prev, cur) {
+                        false -> EVIDENCE_EXEC_ORDER,
+                        _ ->
+                            match prev.req_id == cur.req_id {
+                                true -> EVIDENCE_DUP_REQ_EXEC,
+                                _ -> EVIDENCE_OK
+                            }
+                    }
+                },
+                _ -> EVIDENCE_OK
+            };
+            match order_err != EVIDENCE_OK {
+                true -> order_err,
+                _ ->
+                    match plans_have_id(plans, cur.plan_report_id, 0u64) {
+                        false -> EVIDENCE_UNSELECTED_PLAN,
+                        _ ->
+                            match plans_have_pair(plans, cur.plan_report_id, cur.req_id, 0u64) {
+                                false -> EVIDENCE_ABSENT_REQ,
+                                _ -> validate_reports_loop(plans, reported, required, i + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_provider_execution_reports(
+    plans: @[SelectedPlanRow],
+    reported: @[ProviderExecutionRow],
+    required: @[ProviderExecutionRow]
+) -> u8 {
+    match validate_plan_rows_loop(plans, 0u64) {
+        false -> EVIDENCE_PLAN_ORDER,
+        _ -> validate_reports_loop(plans, reported, required, 0u64)
+    }
+}

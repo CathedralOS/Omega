@@ -1,5 +1,6 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/digest_encoder.omg as de;
+use evidence.omg as ev;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;
 
@@ -7,6 +8,7 @@ public data NaTestBufs {
     enc: |de|::DomainDigestEncoder;
     id_buf: [u8; 64];
     data_buf: [u8; 128];
+    seen_buf: [u8; 16];
     layout: |rl|::RuntimeCodeLayout;
     seals: |pi|::SealedProviderTable;
 }
@@ -189,4 +191,159 @@ public machine test_sealed_provider_classification(
     require_ok(r200.found && |pi|::bytes32_eq(r200.plan_digest, d1));
     require_ok(r100.found && |pi|::bytes32_eq(r100.plan_digest, d2));
     require_ok(!r300.found);
+}
+
+public machine test_physical_evidence_custody_and_bijection(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+    terminates?
+{
+    let occs: [|ev|::SettlementKey; 2] = [
+        |ev|::SettlementKey {
+            machine: 1u64,
+            site_kind: 1u8,
+            site_id: 10u64,
+            boundary: 5u64,
+            operation_ordinal: 0u64
+        },
+        |ev|::SettlementKey {
+            machine: 1u64,
+            site_kind: 2u8,
+            site_id: 20u64,
+            boundary: 6u64,
+            operation_ordinal: 1u64
+        }
+    ];
+    let good_settle: [|ev|::SettlementKey; 1] = [occs[0u64]];
+    let dup_settle: [|ev|::SettlementKey; 2] = [occs[0u64], occs[0u64]];
+    let stale_settle: [|ev|::SettlementKey; 1] = [|ev|::SettlementKey { machine: 2u64, site_kind: 1u8, site_id: 10u64, boundary: 5u64, operation_ordinal: 0u64 }];
+    require_ok(|ev|::validate_settlements(@good_settle[..], @occs[..]) == |ev|::EVIDENCE_OK);
+    require_ok(|ev|::validate_settlements(@dup_settle[..], @occs[..]) == |ev|::EVIDENCE_DUP_SETTLEMENT);
+    require_ok(|ev|::validate_settlements(@stale_settle[..], @occs[..]) == |ev|::EVIDENCE_STALE_SETTLEMENT);
+
+    let good_foreign: [|ev|::ForeignCallKey; 1] = [|ev|::ForeignCallKey { machine: 1u64, site_kind: 2u8, site_id: 20u64 }];
+    let dup_foreign: [|ev|::ForeignCallKey; 2] = [good_foreign[0u64], good_foreign[0u64]];
+    let stale_foreign: [|ev|::ForeignCallKey; 1] = [|ev|::ForeignCallKey { machine: 1u64, site_kind: 2u8, site_id: 99u64 }];
+    require_ok(|ev|::validate_foreign_calls(@good_foreign[..], @occs[..]) == |ev|::EVIDENCE_OK);
+    require_ok(|ev|::validate_foreign_calls(@dup_foreign[..], @occs[..]) == |ev|::EVIDENCE_DUP_FOREIGN);
+    require_ok(|ev|::validate_foreign_calls(@stale_foreign[..], @occs[..]) == |ev|::EVIDENCE_STALE_FOREIGN);
+
+    require_ok(|ev|::validate_realization_uniqueness(true, false, false));
+    require_ok(|ev|::validate_realization_uniqueness(false, false, false));
+    require_ok(!|ev|::validate_realization_uniqueness(true, true, false));
+    require_ok(!|ev|::validate_realization_uniqueness(false, true, true));
+
+    let expected: [|ev|::PhysicalOccurrence; 2] = [
+        |ev|::PhysicalOccurrence { role_tag: |ev|::ROLE_OPERATOR, identity: 101u64 },
+        |ev|::PhysicalOccurrence { role_tag: |ev|::ROLE_BOUNDARY, identity: 202u64 }
+    ];
+    let good_children: [|ev|::PhysicalChildCoord; 2] = [
+        |ev|::PhysicalChildCoord {
+            projection_id: 77u64,
+            occurrence: expected[1u64],
+            parent_role: |ev|::ROLE_BOUNDARY
+        },
+        |ev|::PhysicalChildCoord {
+            projection_id: 77u64,
+            occurrence: expected[0u64],
+            parent_role: |ev|::ROLE_OPERATOR
+        }
+    ];
+    require_ok(|ev|::validate_exact_physical_child_coordinates(77u64, @expected[..], @good_children[..], @mutable bufs.seen_buf[..]) == |ev|::EVIDENCE_OK);
+
+    // Detached projection, swapped role, duplicate observed, missing occurrence, duplicate expected.
+    let detached: [|ev|::PhysicalChildCoord; 2] = [
+        |ev|::PhysicalChildCoord {
+            projection_id: 78u64,
+            occurrence: expected[0u64],
+            parent_role: |ev|::ROLE_OPERATOR
+        },
+        good_children[0u64]
+    ];
+    require_ok(|ev|::validate_exact_physical_child_coordinates(77u64, @expected[..], @detached[..], @mutable bufs.seen_buf[..]) == |ev|::EVIDENCE_DETACHED_PROJECTION);
+
+    let swapped_role: [|ev|::PhysicalChildCoord; 2] = [
+        |ev|::PhysicalChildCoord {
+            projection_id: 77u64,
+            occurrence: expected[0u64],
+            parent_role: |ev|::ROLE_BOUNDARY
+        },
+        good_children[0u64]
+    ];
+    require_ok(|ev|::validate_exact_physical_child_coordinates(77u64, @expected[..], @swapped_role[..], @mutable bufs.seen_buf[..]) == |ev|::EVIDENCE_ROLE_MISMATCH);
+
+    let dup_obs: [|ev|::PhysicalChildCoord; 2] = [good_children[0u64], good_children[0u64]];
+    require_ok(|ev|::validate_exact_physical_child_coordinates(77u64, @expected[..], @dup_obs[..], @mutable bufs.seen_buf[..]) == |ev|::EVIDENCE_DUP_OBSERVED);
+
+    let partial: [|ev|::PhysicalChildCoord; 1] = [good_children[0u64]];
+    require_ok(|ev|::validate_exact_physical_child_coordinates(77u64, @expected[..], @partial[..], @mutable bufs.seen_buf[..]) == |ev|::EVIDENCE_MISSING_OCCURRENCE);
+
+    let dup_exp: [|ev|::PhysicalOccurrence; 2] = [expected[0u64], expected[0u64]];
+    require_ok(|ev|::validate_exact_physical_child_coordinates(77u64, @dup_exp[..], @good_children[..], @mutable bufs.seen_buf[..]) == |ev|::EVIDENCE_DUP_EXPECTED);
+}
+
+public machine test_provider_execution_report_validation(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+    terminates?
+{
+    let plans: [|ev|::SelectedPlanRow; 2] = [
+        |ev|::SelectedPlanRow { report_identity: 7u64, req_id: 10u64 },
+        |ev|::SelectedPlanRow { report_identity: 7u64, req_id: 20u64 }
+    ];
+    let exec_a: |ev|::ProviderExecutionRow = |ev|::ProviderExecutionRow {
+        req_id: 10u64,
+        plan_report_id: 7u64,
+        exec_report_id: 11u64,
+        exec_fingerprint: 12u64,
+        root_report_id: 13u64,
+        contract_fingerprint: 14u64
+    };
+    let exec_b: |ev|::ProviderExecutionRow = |ev|::ProviderExecutionRow {
+        req_id: 20u64,
+        plan_report_id: 7u64,
+        exec_report_id: 21u64,
+        exec_fingerprint: 22u64,
+        root_report_id: 23u64,
+        contract_fingerprint: 24u64
+    };
+    let good_execs: [|ev|::ProviderExecutionRow; 2] = [exec_a, exec_b];
+    require_ok(|ev|::validate_provider_execution_reports(@plans[..], @good_execs[..], @good_execs[..]) == |ev|::EVIDENCE_OK);
+
+    // Non-canonical plan order (zero id or descending).
+    let bad_plans: [|ev|::SelectedPlanRow; 2] = [plans[1u64], plans[0u64]];
+    require_ok(|ev|::validate_provider_execution_reports(@bad_plans[..], @good_execs[..], @good_execs[..]) == |ev|::EVIDENCE_PLAN_ORDER);
+
+    // Non-canonical execution order.
+    let bad_order: [|ev|::ProviderExecutionRow; 2] = [exec_b, exec_a];
+    require_ok(|ev|::validate_provider_execution_reports(@plans[..], @bad_order[..], @good_execs[..]) == |ev|::EVIDENCE_EXEC_ORDER);
+
+    // Duplicate requirement execution with strictly increasing exec_report_id.
+    let exec_a2: |ev|::ProviderExecutionRow = |ev|::ProviderExecutionRow {
+        req_id: 10u64,
+        plan_report_id: 7u64,
+        exec_report_id: 99u64,
+        exec_fingerprint: 12u64,
+        root_report_id: 13u64,
+        contract_fingerprint: 14u64
+    };
+    let dup_req: [|ev|::ProviderExecutionRow; 2] = [exec_a, exec_a2];
+    require_ok(|ev|::validate_provider_execution_reports(@plans[..], @dup_req[..], @dup_req[..]) == |ev|::EVIDENCE_DUP_REQ_EXEC);
+
+    // Unselected plan id.
+    let bad_plan_exec: [|ev|::ProviderExecutionRow; 1] = [|ev|::ProviderExecutionRow { req_id: 10u64, plan_report_id: 99u64, exec_report_id: 11u64, exec_fingerprint: 12u64, root_report_id: 13u64, contract_fingerprint: 14u64 }];
+    require_ok(|ev|::validate_provider_execution_reports(@plans[..], @bad_plan_exec[..], @bad_plan_exec[..]) == |ev|::EVIDENCE_UNSELECTED_PLAN);
+
+    // Requirement absent from its selected plan.
+    let absent_req: [|ev|::ProviderExecutionRow; 1] = [|ev|::ProviderExecutionRow { req_id: 30u64, plan_report_id: 7u64, exec_report_id: 11u64, exec_fingerprint: 12u64, root_report_id: 13u64, contract_fingerprint: 14u64 }];
+    require_ok(|ev|::validate_provider_execution_reports(@plans[..], @absent_req[..], @absent_req[..]) == |ev|::EVIDENCE_ABSENT_REQ);
+
+    // Reported disagrees with required.
+    let partial_req: [|ev|::ProviderExecutionRow; 1] = [exec_a];
+    require_ok(|ev|::validate_provider_execution_reports(@plans[..], @good_execs[..], @partial_req[..]) == |ev|::EVIDENCE_REPORT_MISMATCH);
+    require_ok(bufs.seen_buf.length == 16u64);
 }
