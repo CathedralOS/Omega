@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use closed_predicates_test.omg as cptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_closed_predicates" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/bignum" }));
+    _ = builder.tests.group::<|cptest|::ClosedPredicatesTests::run, |cptest|::with_closed_test_bufs>();
+}

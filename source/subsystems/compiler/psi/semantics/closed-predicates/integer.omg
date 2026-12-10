@@ -1,0 +1,825 @@
+// Evaluate closed mathematical integers within per-invocation node,
+// allocation, and work limits using explicit iterative stacks (zero host
+// recursion).
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/closed-predicates/integer.rs` 1:1.
+
+use {omega_bignum}/bignum.omg as bn;
+use budget.omg as bud;
+
+public const MAXIMUM_TERM_NODES: u64 = 8192u64;
+public const MAXIMUM_TERM_DEPTH: u64 = 128u64;
+public const MAXIMUM_RESULT_BITS: u64 = 65536u64;
+public const MAXIMUM_ALLOCATION_LIMBS: u64 = 262144u64;
+public const MAXIMUM_LIMB_WORK: u64 = 1048576u64;
+
+public const EVAL_OK: u8 = 0u8;
+public const EVAL_UNKNOWN: u8 = 1u8;
+public const EVAL_RESOURCE_LIMIT: u8 = 2u8;
+
+public const SCALAR_TYPE_OPEN: u8 = 0u8;
+public const SCALAR_TYPE_BOOL: u8 = 1u8;
+public const SCALAR_TYPE_UINT: u8 = 2u8;
+public const SCALAR_TYPE_SINT: u8 = 3u8;
+public const SCALAR_TYPE_F32: u8 = 4u8;
+public const SCALAR_TYPE_F64: u8 = 5u8;
+
+const FRAME_MATH_ENTER: u8 = 0u8;
+const FRAME_MATH_APPLY: u8 = 1u8;
+const FRAME_SCALAR_ENTER: u8 = 2u8;
+const FRAME_SCALAR_APPLY: u8 = 3u8;
+const FRAME_EMBED_FINISH: u8 = 4u8;
+
+public data ClosedIntegerEvaluator [copy] {
+    term_nodes: u64;
+    allocation_limbs: u64;
+    limb_work: u64;
+}
+
+public data SizeWorkItem [copy] {
+    is_scalar: bool;
+    id: u32;
+    depth: u64;
+}
+
+public data EvalFrame [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data EvalValueResult [copy] {
+    status: u8;
+    value: |bn|::BigInt;
+}
+
+public data EvalCompareResult [copy] {
+    status: u8;
+    ordering: u8; // bn::CMP_LT / CMP_EQ / CMP_GT
+}
+
+public machine evaluator_new(
+) -> ClosedIntegerEvaluator {
+    ClosedIntegerEvaluator { term_nodes: 0u64, allocation_limbs: 0u64, limb_work: 0u64 }
+}
+
+public machine big_integer_literal(
+    mag_hi: u64,
+    mag_lo: u64,
+    neg: bool
+) -> |bn|::BigInt
+    terminates?
+{
+    let mag: |bn|::BigInt = |bn|::bi_from_u128_parts(mag_hi, mag_lo);
+    match neg {
+        true -> |bn|::bi_negate(mag),
+        _ -> mag
+    }
+}
+
+machine div_ceil_64(
+    bits: u64
+) -> u64 {
+    match bits == 0u64 {
+        true -> 0u64,
+        _ -> (bits - 1u64) / 64u64 + 1u64
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine evaluator_charge(
+    eval: @mutable ClosedIntegerEvaluator,
+    alloc_limbs: u64,
+    work: u64
+) -> bool {
+    transition eval.allocation_limbs <= MAXIMUM_ALLOCATION_LIMBS && alloc_limbs <= MAXIMUM_ALLOCATION_LIMBS - eval.allocation_limbs && eval.limb_work <= MAXIMUM_LIMB_WORK
+            && work <= MAXIMUM_LIMB_WORK - eval.limb_work {
+        true -> {
+            eval.allocation_limbs = eval.allocation_limbs + alloc_limbs;
+            eval.limb_work = eval.limb_work + work;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine charge_node(
+    eval: @mutable ClosedIntegerEvaluator
+) -> bool {
+    transition eval.term_nodes < MAXIMUM_TERM_NODES {
+        true -> {
+            eval.term_nodes = eval.term_nodes + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+// Wrap a BigInt into an unsigned or two's-complement signed `bits`-wide integer carrier.
+public machine wrap_bigint_to_width(
+    value: |bn|::BigInt,
+    is_signed: bool,
+    bits: u16
+) -> |bn|::BigInt
+    terminates?
+{
+    transition bits == 0u16 || bits > 1024u16 || value.overflow != 0u8 {
+        true -> |bn|::bi_overflow(),
+        _ -> {
+            let modulus: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), bits as u64);
+            let dr: |bn|::BigDivRem = |bn|::bi_div_rem(value, modulus);
+            transition dr.ok {
+                true -> {
+                    let rem_nonneg: |bn|::BigInt = match |bn|::bi_is_neg(dr.r) {
+                        true -> |bn|::bi_add(dr.r, modulus),
+                        _ -> dr.r
+                    };
+                    match is_signed {
+                        true -> {
+                            let half: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), (bits - 1u16) as u64);
+                            match |bn|::bi_cmp(rem_nonneg, half) == |bn|::CMP_LT {
+                                true -> rem_nonneg,
+                                _ -> |bn|::bi_sub(rem_nonneg, modulus)
+                            }
+                        },
+                        _ -> rem_nonneg
+                    }
+                },
+                _ -> |bn|::bi_overflow()
+            }
+        }
+    }
+}
+
+// Iterative depth & node-budget checker over math + embedded scalar trees.
+public machine evaluator_check_term_size(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|bud|::MathNode],
+    scalars: @[|bud|::ScalarNode],
+    id: u32
+) -> bool
+    terminates?
+{
+    // Depth <= 128 binary tree DFS stack never holds more than 130 pending right siblings!
+    mutable stack: [SizeWorkItem; 260];
+    stack[0u64] = SizeWorkItem { is_scalar: false, id: id, depth: 1u64 };
+    drain(eval, maths, scalars, @mutable stack[..], 1u64)
+
+    machine drain(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        stack: @mutable [SizeWorkItem],
+        sp: u64
+    ) -> bool
+        requires sp <= stack.length
+        terminates?
+    {
+        transition sp > 0u64 {
+            true -> {
+                let next_sp: u64 = sp - 1u64;
+                let item: SizeWorkItem = stack[next_sp];
+                transition item.depth <= MAXIMUM_TERM_DEPTH {
+                    true -> {
+                        transition charge_node(eval) {
+                            true -> {
+                                let next_d: u64 = item.depth + 1u64;
+                                let idx: u64 = item.id as u64;
+                                transition item.is_scalar {
+                                    true -> step_scalar(eval, maths, scalars, stack, next_sp, idx, next_d),
+                                    _ -> step_math(eval, maths, scalars, stack, next_sp, idx, next_d)
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine step_math(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        stack: @mutable [SizeWorkItem],
+        sp: u64,
+        idx: u64,
+        next_d: u64
+    ) -> bool
+        requires sp <= stack.length
+        terminates?
+    {
+        transition idx < maths.length {
+            true -> {
+                let m: |bud|::MathNode = maths[idx];
+                transition m.kind == |bud|::MATH_VALUE || m.kind == |bud|::MATH_LITERAL {
+                    true -> drain(eval, maths, scalars, stack, sp),
+                    _ -> {
+                        transition m.kind == |bud|::MATH_EMBED {
+                            true -> {
+                                transition sp < stack.length {
+                                    true -> {
+                                        stack[sp] = SizeWorkItem { is_scalar: true, id: m.left, depth: next_d };
+                                        drain(eval, maths, scalars, stack, sp + 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                transition stack.length >= 2u64 && sp <= stack.length - 2u64 {
+                                    true -> {
+                                        stack[sp] = SizeWorkItem { is_scalar: false, id: m.right, depth: next_d };
+                                        stack[sp + 1u64] = SizeWorkItem { is_scalar: false, id: m.left, depth: next_d };
+                                        drain(eval, maths, scalars, stack, sp + 2u64)
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine step_scalar(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        stack: @mutable [SizeWorkItem],
+        sp: u64,
+        idx: u64,
+        next_d: u64
+    ) -> bool
+        requires sp <= stack.length
+        terminates?
+    {
+        transition idx < scalars.length {
+            true -> {
+                let s: |bud|::ScalarNode = scalars[idx];
+                let k: u8 = s.kind;
+                transition k == |bud|::SCALAR_UNARY {
+                    true -> {
+                        transition sp < stack.length {
+                            true -> {
+                                stack[sp] = SizeWorkItem { is_scalar: true, id: s.left, depth: next_d };
+                                drain(eval, maths, scalars, stack, sp + 1u64)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> {
+                        transition k == |bud|::SCALAR_BINARY || k == |bud|::SCALAR_WRAPPING_ADD || k == |bud|::SCALAR_WRAPPING_SUB || k == |bud|::SCALAR_WRAPPING_MUL {
+                            true -> {
+                                transition stack.length >= 2u64 && sp <= stack.length - 2u64 {
+                                    true -> {
+                                        stack[sp] = SizeWorkItem { is_scalar: true, id: s.right, depth: next_d };
+                                        stack[sp + 1u64] = SizeWorkItem { is_scalar: true, id: s.left, depth: next_d };
+                                        drain(eval, maths, scalars, stack, sp + 2u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> drain(eval, maths, scalars, stack, sp)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine check_integer_math_term_size(
+    maths: @[|bud|::MathNode],
+    scalars: @[|bud|::ScalarNode],
+    left: u32,
+    right: u32
+) -> bool
+    terminates?
+{
+    mutable eval: ClosedIntegerEvaluator = evaluator_new();
+    transition evaluator_check_term_size(@mutable eval, maths, scalars, left) {
+        true -> evaluator_check_term_size(@mutable eval, maths, scalars, right),
+        _ -> false
+    }
+}
+
+machine apply_math_binary(
+    eval: @mutable ClosedIntegerEvaluator,
+    kind: u8,
+    left: |bn|::BigInt,
+    right: |bn|::BigInt
+) -> EvalValueResult
+    terminates?
+{
+    let left_bits: u64 = |bn|::bi_bit_length(left);
+    let right_bits: u64 = |bn|::bi_bit_length(right);
+    let left_limbs: u64 = div_ceil_64(left_bits);
+    let right_limbs: u64 = div_ceil_64(right_bits);
+    transition kind == |bud|::MATH_SHL {
+        true -> apply_shl(eval, left, right, left_bits, left_limbs, right_limbs),
+        _ -> apply_arith(eval, kind, left, right, left_bits, right_bits, left_limbs, right_limbs)
+    }
+
+    machine apply_shl(
+        eval: @mutable ClosedIntegerEvaluator,
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        left_bits: u64,
+        left_limbs: u64,
+        right_limbs: u64
+    ) -> EvalValueResult
+        terminates?
+    {
+        transition |bn|::bi_is_neg(right) {
+            true -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() },
+            _ -> {
+                mutable count: u64 = 0u64;
+                let fits_u64: bool = |bn|::bi_to_u64(right, @mutable count);
+                transition fits_u64 && left_bits <= MAXIMUM_RESULT_BITS && count <= MAXIMUM_RESULT_BITS - left_bits {
+                    true -> {
+                        let result_bits: u64 = left_bits + count;
+                        let res_limbs: u64 = div_ceil_64(result_bits);
+                        transition left_limbs <= MAXIMUM_ALLOCATION_LIMBS && right_limbs <= MAXIMUM_ALLOCATION_LIMBS && res_limbs <= MAXIMUM_ALLOCATION_LIMBS {
+                            true -> {
+                                let cost: u64 = 4u64 * (res_limbs + left_limbs + right_limbs + 1u64);
+                                transition evaluator_charge(eval, cost, cost) {
+                                    true -> {
+                                        let shifted: |bn|::BigInt = |bn|::bi_shl_bits(left, count);
+                                        match shifted.overflow == 0u8 {
+                                            true -> EvalValueResult { status: EVAL_OK, value: shifted },
+                                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                        }
+                                    },
+                                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                }
+                            },
+                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                        }
+                    },
+                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                }
+            }
+        }
+    }
+
+    machine apply_arith(
+        eval: @mutable ClosedIntegerEvaluator,
+        kind: u8,
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        left_bits: u64,
+        right_bits: u64,
+        left_limbs: u64,
+        right_limbs: u64
+    ) -> EvalValueResult
+        terminates?
+    {
+        transition (kind == |bud|::MATH_QUOT || kind == |bud|::MATH_REM) && |bn|::bi_is_zero(right) {
+            true -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() },
+            _ -> {
+                transition left_bits <= MAXIMUM_RESULT_BITS && right_bits <= MAXIMUM_RESULT_BITS {
+                    true -> {
+                        let max_bits: u64 = match left_bits >= right_bits {
+                            true -> left_bits,
+                            _ -> right_bits
+                        };
+                        let result_bits: u64 = match kind == |bud|::MATH_MUL {
+                            true -> left_bits + right_bits,
+                            _ -> max_bits + 1u64
+                        };
+                        transition result_bits <= MAXIMUM_RESULT_BITS {
+                            true -> {
+                                let res_limbs: u64 = div_ceil_64(result_bits);
+                                transition left_limbs <= 1024u64 && right_limbs <= 1024u64 && res_limbs <= 1024u64 {
+                                    true -> {
+                                        let alloc_limbs: u64 = 4u64 * (left_limbs + right_limbs + res_limbs + 1u64);
+                                        let work: u64 = match kind == |bud|::MATH_MUL || kind == |bud|::MATH_QUOT || kind == |bud|::MATH_REM {
+                                            true -> 2u64 * left_limbs * right_limbs + 2u64 * (left_limbs + right_limbs + 1u64),
+                                            _ -> 4u64 * (left_limbs + right_limbs + 1u64)
+                                        };
+                                        transition evaluator_charge(eval, alloc_limbs, work) {
+                                            true -> execute_arith(kind, left, right),
+                                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                        }
+                                    },
+                                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                }
+                            },
+                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                        }
+                    },
+                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                }
+            }
+        }
+    }
+
+    machine execute_arith(
+        kind: u8,
+        left: |bn|::BigInt,
+        right: |bn|::BigInt
+    ) -> EvalValueResult
+        terminates?
+    {
+        transition kind == |bud|::MATH_QUOT || kind == |bud|::MATH_REM {
+            true -> {
+                let dr: |bn|::BigDivRem = |bn|::bi_div_rem(left, right);
+                transition dr.ok {
+                    true -> {
+                        let picked: |bn|::BigInt = match kind == |bud|::MATH_QUOT {
+                            true -> dr.q,
+                            _ -> dr.r
+                        };
+                        match picked.overflow == 0u8 {
+                            true -> EvalValueResult { status: EVAL_OK, value: picked },
+                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                        }
+                    },
+                    _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+                }
+            },
+            _ -> {
+                let res: |bn|::BigInt = match kind {
+                    3u8 -> |bn|::bi_add(left, right),
+                    4u8 -> |bn|::bi_sub(left, right),
+                    5u8 -> |bn|::bi_mul(left, right),
+                    _ -> |bn|::bi_overflow()
+                };
+                match res.overflow == 0u8 {
+                    true -> EvalValueResult { status: EVAL_OK, value: res },
+                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                }
+            }
+        }
+    }
+}
+
+// Iterative post-order evaluator for both closed scalar integers and math terms.
+machine run_eval_machine(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|bud|::MathNode],
+    scalars: @[|bud|::ScalarNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    start_kind: u8,
+    start_id: u32
+) -> EvalValueResult
+    terminates?
+{
+    mutable frames: [EvalFrame; 264];
+    frames[0u64] = EvalFrame { kind: start_kind, id: start_id };
+    step(eval, maths, scalars, wide_pool, @mutable frames[..], 1u64, val_stack, 0u64)
+
+    machine step(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        frames: @mutable [EvalFrame],
+        fp: u64,
+        vals: @mutable [|bn|::BigInt],
+        vp: u64
+    ) -> EvalValueResult
+        requires fp <= frames.length, vp <= vals.length
+        terminates?
+    {
+        transition fp > 0u64 {
+            true -> {
+                let nfp: u64 = fp - 1u64;
+                let fr: EvalFrame = frames[nfp];
+                transition fr.kind == FRAME_MATH_ENTER {
+                    true -> on_math_enter(eval, maths, scalars, wide_pool, frames, nfp, vals, vp, fr.id),
+                    _ -> {
+                        transition fr.kind == FRAME_MATH_APPLY {
+                            true -> on_math_apply(eval, maths, scalars, wide_pool, frames, nfp, vals, vp, fr.id),
+                            _ -> {
+                                transition fr.kind == FRAME_SCALAR_ENTER {
+                                    true -> on_scalar_enter(eval, maths, scalars, wide_pool, frames, nfp, vals, vp, fr.id),
+                                    _ -> {
+                                        transition fr.kind == FRAME_SCALAR_APPLY {
+                                            true -> on_scalar_apply(eval, maths, scalars, wide_pool, frames, nfp, vals, vp, fr.id),
+                                            _ -> on_embed_finish(eval, maths, scalars, wide_pool, frames, nfp, vals, vp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                transition vp == 1u64 {
+                    true -> EvalValueResult { status: EVAL_OK, value: vals[0u64] },
+                    _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+                }
+            }
+        }
+    }
+
+    machine on_math_enter(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        frames: @mutable [EvalFrame],
+        fp: u64,
+        vals: @mutable [|bn|::BigInt],
+        vp: u64,
+        id: u32
+    ) -> EvalValueResult
+        requires fp <= frames.length, vp <= vals.length
+        terminates?
+    {
+        let idx: u64 = id as u64;
+        transition idx < maths.length {
+            true -> {
+                let m: |bud|::MathNode = maths[idx];
+                transition m.kind == |bud|::MATH_VALUE {
+                    true -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() },
+                    _ -> {
+                        transition m.kind == |bud|::MATH_LITERAL {
+                            true -> {
+                                transition evaluator_charge(eval, 8u64, 8u64) && vp < vals.length {
+                                    true -> {
+                                        vals[vp] = big_integer_literal(m.mag_hi, m.mag_lo, m.neg);
+                                        step(eval, maths, scalars, wide_pool, frames, fp, vals, vp + 1u64)
+                                    },
+                                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                }
+                            },
+                            _ -> {
+                                transition m.kind == |bud|::MATH_EMBED {
+                                    true -> {
+                                        transition frames.length >= 2u64 && fp <= frames.length - 2u64 {
+                                            true -> {
+                                                frames[fp] = EvalFrame { kind: FRAME_EMBED_FINISH, id: 0u32 };
+                                                frames[fp + 1u64] = EvalFrame { kind: FRAME_SCALAR_ENTER, id: m.left };
+                                                step(eval, maths, scalars, wide_pool, frames, fp + 2u64, vals, vp)
+                                            },
+                                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                        }
+                                    },
+                                    _ -> {
+                                        transition frames.length >= 3u64 && fp <= frames.length - 3u64 {
+                                            true -> {
+                                                frames[fp] = EvalFrame { kind: FRAME_MATH_APPLY, id: id };
+                                                frames[fp + 1u64] = EvalFrame { kind: FRAME_MATH_ENTER, id: m.right };
+                                                frames[fp + 2u64] = EvalFrame { kind: FRAME_MATH_ENTER, id: m.left };
+                                                step(eval, maths, scalars, wide_pool, frames, fp + 3u64, vals, vp)
+                                            },
+                                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+        }
+    }
+
+    machine on_math_apply(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        frames: @mutable [EvalFrame],
+        fp: u64,
+        vals: @mutable [|bn|::BigInt],
+        vp: u64,
+        id: u32
+    ) -> EvalValueResult
+        requires fp <= frames.length, vp <= vals.length
+        terminates?
+    {
+        let idx: u64 = id as u64;
+        transition idx < maths.length && vp >= 2u64 {
+            true -> {
+                let left: |bn|::BigInt = vals[vp - 2u64];
+                let right: |bn|::BigInt = vals[vp - 1u64];
+                let res: EvalValueResult = apply_math_binary(eval, maths[idx].kind, left, right);
+                transition res.status == EVAL_OK {
+                    true -> {
+                        vals[vp - 2u64] = res.value;
+                        step(eval, maths, scalars, wide_pool, frames, fp, vals, vp - 1u64)
+                    },
+                    _ -> res
+                }
+            },
+            _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+        }
+    }
+
+    machine on_embed_finish(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        frames: @mutable [EvalFrame],
+        fp: u64,
+        vals: @mutable [|bn|::BigInt],
+        vp: u64
+    ) -> EvalValueResult
+        requires fp <= frames.length, vp <= vals.length
+        terminates?
+    {
+        transition vp >= 1u64 {
+            true -> {
+                let v: |bn|::BigInt = vals[vp - 1u64];
+                let bits: u64 = |bn|::bi_bit_length(v);
+                transition bits <= MAXIMUM_RESULT_BITS {
+                    true -> {
+                        let limbs: u64 = max_u64(v.len as u64, 1u64);
+                        let cost: u64 = max_u64(limbs, 8u64);
+                        transition evaluator_charge(eval, cost, cost) {
+                            true -> step(eval, maths, scalars, wide_pool, frames, fp, vals, vp),
+                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                        }
+                    },
+                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                }
+            },
+            _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+        }
+    }
+
+    machine on_scalar_enter(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        frames: @mutable [EvalFrame],
+        fp: u64,
+        vals: @mutable [|bn|::BigInt],
+        vp: u64,
+        id: u32
+    ) -> EvalValueResult
+        requires fp <= frames.length, vp <= vals.length
+        terminates?
+    {
+        let idx: u64 = id as u64;
+        transition idx < scalars.length {
+            true -> {
+                let s: |bud|::ScalarNode = scalars[idx];
+                transition s.kind == |bud|::SCALAR_INT {
+                    true -> {
+                        transition vp < vals.length {
+                            true -> {
+                                vals[vp] = big_integer_literal(s.val_hi, s.val_lo, s.int_neg);
+                                step(eval, maths, scalars, wide_pool, frames, fp, vals, vp + 1u64)
+                            },
+                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                        }
+                    },
+                    _ -> {
+                        transition s.kind == |bud|::SCALAR_WIDE_INT {
+                            true -> {
+                                transition s.val_lo < wide_pool.length && vp < vals.length {
+                                    true -> {
+                                        vals[vp] = wide_pool[s.val_lo];
+                                        step(eval, maths, scalars, wide_pool, frames, fp, vals, vp + 1u64)
+                                    },
+                                    _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+                                }
+                            },
+                            _ -> {
+                                transition s.kind == |bud|::SCALAR_WRAPPING_ADD || s.kind == |bud|::SCALAR_WRAPPING_SUB || s.kind == |bud|::SCALAR_WRAPPING_MUL {
+                                    true -> {
+                                        transition frames.length >= 3u64 && fp <= frames.length - 3u64 {
+                                            true -> {
+                                                frames[fp] = EvalFrame { kind: FRAME_SCALAR_APPLY, id: id };
+                                                frames[fp + 1u64] = EvalFrame { kind: FRAME_SCALAR_ENTER, id: s.right };
+                                                frames[fp + 2u64] = EvalFrame { kind: FRAME_SCALAR_ENTER, id: s.left };
+                                                step(eval, maths, scalars, wide_pool, frames, fp + 3u64, vals, vp)
+                                            },
+                                            _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                                        }
+                                    },
+                                    _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+        }
+    }
+
+    machine on_scalar_apply(
+        eval: @mutable ClosedIntegerEvaluator,
+        maths: @[|bud|::MathNode],
+        scalars: @[|bud|::ScalarNode],
+        wide_pool: @[|bn|::BigInt],
+        frames: @mutable [EvalFrame],
+        fp: u64,
+        vals: @mutable [|bn|::BigInt],
+        vp: u64,
+        id: u32
+    ) -> EvalValueResult
+        requires fp <= frames.length, vp <= vals.length
+        terminates?
+    {
+        let idx: u64 = id as u64;
+        transition idx < scalars.length && vp >= 2u64 {
+            true -> {
+                let s: |bud|::ScalarNode = scalars[idx];
+                let left: |bn|::BigInt = vals[vp - 2u64];
+                let right: |bn|::BigInt = vals[vp - 1u64];
+                let raw: |bn|::BigInt = match s.kind {
+                    7u8 -> |bn|::bi_add(left, right),
+                    8u8 -> |bn|::bi_sub(left, right),
+                    _ -> |bn|::bi_mul(left, right)
+                };
+                let wrapped: |bn|::BigInt = wrap_bigint_to_width(raw, s.type_kind == SCALAR_TYPE_SINT, s.bit_width);
+                transition wrapped.overflow == 0u8 {
+                    true -> {
+                        vals[vp - 2u64] = wrapped;
+                        step(eval, maths, scalars, wide_pool, frames, fp, vals, vp - 1u64)
+                    },
+                    _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+                }
+            },
+            _ -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() }
+        }
+    }
+}
+
+public machine scalar_integer_big(
+    scalars: @[|bud|::ScalarNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    id: u32
+) -> EvalValueResult
+    terminates?
+{
+    let no_maths: [|bud|::MathNode; 0] = [];
+    mutable dummy: ClosedIntegerEvaluator = evaluator_new();
+    run_eval_machine(@mutable dummy, @no_maths[..], scalars, wide_pool, val_stack, FRAME_SCALAR_ENTER, id)
+}
+
+public machine evaluator_evaluate_closed(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|bud|::MathNode],
+    scalars: @[|bud|::ScalarNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    id: u32
+) -> EvalValueResult
+    terminates?
+{
+    transition evaluator_check_term_size(eval, maths, scalars, id) {
+        true -> run_eval_machine(eval, maths, scalars, wide_pool, val_stack, FRAME_MATH_ENTER, id),
+        _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
+    }
+}
+
+public machine evaluator_compare(
+    eval: @mutable ClosedIntegerEvaluator,
+    maths: @[|bud|::MathNode],
+    scalars: @[|bud|::ScalarNode],
+    wide_pool: @[|bn|::BigInt],
+    val_stack: @mutable [|bn|::BigInt],
+    left: u32,
+    right: u32
+) -> EvalCompareResult
+    terminates?
+{
+    transition evaluator_check_term_size(eval, maths, scalars, left) && evaluator_check_term_size(eval, maths, scalars, right) {
+        true -> {
+            let lv: EvalValueResult = run_eval_machine(eval, maths, scalars, wide_pool, val_stack, FRAME_MATH_ENTER, left);
+            transition lv.status == EVAL_OK {
+                true -> {
+                    let rv: EvalValueResult = run_eval_machine(eval, maths, scalars, wide_pool, val_stack, FRAME_MATH_ENTER, right);
+                    transition rv.status == EVAL_OK {
+                        true -> {
+                            let cmp_limbs: u64 = div_ceil_64(max_u64(|bn|::bi_bit_length(lv.value), |bn|::bi_bit_length(rv.value)));
+                            transition evaluator_charge(eval, 0u64, cmp_limbs) {
+                                true -> EvalCompareResult { status: EVAL_OK, ordering: |bn|::bi_cmp(lv.value, rv.value) },
+                                _ -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bn|::CMP_EQ }
+                            }
+                        },
+                        _ -> EvalCompareResult { status: rv.status, ordering: |bn|::CMP_EQ }
+                    }
+                },
+                _ -> EvalCompareResult { status: lv.status, ordering: |bn|::CMP_EQ }
+            }
+        },
+        _ -> EvalCompareResult { status: EVAL_RESOURCE_LIMIT, ordering: |bn|::CMP_EQ }
+    }
+}
