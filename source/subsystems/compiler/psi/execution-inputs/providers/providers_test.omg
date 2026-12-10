@@ -1,0 +1,326 @@
+// Parity and behavioral tests for `psi_provider_selections`.
+// Ports `provider_admission_enforces_boundary_termination_guarantee` from
+// `source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs`
+// plus duplicate/unknown/subset, component admission/progress-scope, and call-path tests.
+
+use providers.omg as prov;
+use component.omg as comp;
+use call_paths.omg as cp;
+
+const REQ_WORK_RUN: [u8; 14] = "pkg::Work::run";
+const PROV_IMPL_RUN: [u8; 14] = "pkg::Impl::run";
+const PROV_IMPL_DECL: [u8; 9] = "pkg::Impl";
+const OWNER_WORK: [u8; 9] = "pkg::Work";
+const OTHER_IMPL_RUN: [u8; 15] = "pkg::Other::run";
+const OTHER_IMPL_DECL: [u8; 10] = "pkg::Other";
+const EMPTY_TEXT: [u8; 0] = "";
+
+public data ProviderTestBufs {
+    recv_mod: |prov|::ProviderModule;
+    prov_mod: |prov|::ProviderModule;
+    admitted_a: |prov|::AdmittedProviderSelections;
+    admitted_b: |prov|::AdmittedProviderSelections;
+    component: |comp|::AdmittedComponentProvider;
+    graph: |cp|::FlatCallGraph;
+    paths: |cp|::PathTable;
+    roots: |cp|::PathTable;
+    queue: |cp|::BfsQueue;
+    reached: [|cp|::CallableId; 64];
+    path_out: [|cp|::CallableId; 64];
+}
+
+public trait ProviderSelectionsTests {
+    machine run(
+        bufs: @mutable ProviderTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ProviderSelectionsTestFn = machine(bufs: @mutable ProviderTestBufs) crashes? Trap terminates?;
+
+public machine with_provider_selections_bufs<const Test: ProviderSelectionsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ProviderTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_exec_id(
+    tag: u8
+) -> |prov|::TerminalExecutionIdentity {
+    mutable id: |prov|::TerminalExecutionIdentity = |prov|::TerminalExecutionIdentity { is_portable: true, custody_tag: 0u64, .. };
+    id.semantic[0u64] = tag;
+    id.semantic[31u64] = tag;
+    id
+}
+
+machine setup_fixture(
+    m: @mutable |prov|::ProviderModule,
+    boundary_terminates: bool,
+    candidate_terminates: bool
+) -> |prov|::ProviderInstallationSelection
+    terminates?
+{
+    m.identities.byte_len = 0u64;
+    m.identities.count = 0u64;
+    let req_id: u32 = |prov|::intern_identity(@mutable m.identities, @REQ_WORK_RUN[..]);
+    let prov_id: u32 = |prov|::intern_identity(@mutable m.identities, @PROV_IMPL_RUN[..]);
+    let prov_decl: u32 = |prov|::intern_identity(@mutable m.identities, @PROV_IMPL_DECL[..]);
+    let owner_id: u32 = |prov|::intern_identity(@mutable m.identities, @OWNER_WORK[..]);
+
+    m.boundary_count = 1u64;
+    m.boundaries[0u64] = |prov|::BoundaryMachineDecl {
+        id: 1u32,
+        identity: req_id,
+        owner: owner_id,
+        role: |prov|::ROLE_CALLABLE,
+        unconditional_termination: boundary_terminates,
+        has_declaration: true,
+        completion: 0u8,
+        contract_hash: 42u64,
+        memberships_ok: true,
+        lifetimes_ok: true
+    };
+
+    m.machine_count = 1u64;
+    m.machines[0u64] = |prov|::MachineDecl {
+        id: 1u32,
+        terminates: candidate_terminates,
+        has_callable_formal: false
+    };
+
+    m.region_arg_count = 2u64;
+    m.region_args[0u64] = 100u32;
+    m.region_args[1u64] = 200u32;
+
+    m.candidate_count = 1u64;
+    m.candidates[0u64] = |prov|::ProviderCandidateConformance {
+        boundary: 1u32,
+        requirement_identity: req_id,
+        source_requirement_identity: req_id,
+        declaration_application: 7u32,
+        receiving_application: 9u32,
+        region_arg_start: 0u32,
+        region_arg_len: 2u32,
+        provider_identity: prov_id,
+        provider_declaration: prov_decl,
+        candidate: 1u32,
+        conservation_ok: true
+    };
+
+    |prov|::make_selection(1u32, @PROV_IMPL_RUN[..], @PROV_IMPL_DECL[..], 1u32)
+}
+
+public machine test_provider_admission_enforces_boundary_termination_guarantee(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let id: |prov|::TerminalExecutionIdentity = make_exec_id(1u8);
+    mutable sels: [|prov|::ProviderInstallationSelection; 1];
+
+    // Terminating candidate satisfies terminating boundary.
+    sels[0u64] = setup_fixture(@mutable bufs.prov_mod, true, true);
+    let r1: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @sels[..], 1u64, @mutable bufs.admitted_a);
+    require_true(r1.error == |prov|::PROV_OK);
+    require_true(|prov|::admitted_receiving_application(@bufs.admitted_a, 1u32) == 9u32);
+
+    // Non-terminating candidate is refused for terminating boundary.
+    sels[0u64] = setup_fixture(@mutable bufs.prov_mod, true, false);
+    let r2: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @sels[..], 1u64, @mutable bufs.admitted_a);
+    require_true(r2.error == |prov|::PROV_ERR_TERMINATION_GUARANTEE);
+
+    // Terminating candidate satisfies a terminates? boundary.
+    sels[0u64] = setup_fixture(@mutable bufs.prov_mod, false, true);
+    let r3: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @sels[..], 1u64, @mutable bufs.admitted_a);
+    require_true(r3.error == |prov|::PROV_OK);
+}
+
+public machine test_admit_provider_selections_duplicate_unknown_and_subset(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let id: |prov|::TerminalExecutionIdentity = make_exec_id(3u8);
+    let sel1: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
+
+    // Add a second boundary (id 5) and candidate (machine 5) so we can test sorted install & subset.
+    let other_prov: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @OTHER_IMPL_RUN[..]);
+    let other_decl: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @OTHER_IMPL_DECL[..]);
+    bufs.prov_mod.boundary_count = 2u64;
+    bufs.prov_mod.boundaries[1u64] = |prov|::BoundaryMachineDecl {
+        id: 5u32,
+        identity: 0u32,
+        owner: 3u32,
+        role: |prov|::ROLE_CALLABLE,
+        unconditional_termination: false,
+        has_declaration: true,
+        completion: 0u8,
+        contract_hash: 42u64,
+        memberships_ok: true,
+        lifetimes_ok: true
+    };
+    bufs.prov_mod.machine_count = 2u64;
+    bufs.prov_mod.machines[1u64] = |prov|::MachineDecl { id: 5u32, terminates: true, has_callable_formal: false };
+    bufs.prov_mod.candidate_count = 2u64;
+    bufs.prov_mod.candidates[1u64] = |prov|::ProviderCandidateConformance {
+        boundary: 5u32,
+        requirement_identity: 0u32,
+        source_requirement_identity: 0u32,
+        declaration_application: 11u32,
+        receiving_application: 12u32,
+        region_arg_start: 0u32,
+        region_arg_len: 0u32,
+        provider_identity: other_prov,
+        provider_declaration: other_decl,
+        candidate: 5u32,
+        conservation_ok: true
+    };
+    let sel5: |prov|::ProviderInstallationSelection = |prov|::make_selection(5u32, @OTHER_IMPL_RUN[..], @OTHER_IMPL_DECL[..], 5u32);
+
+    // Install in reverse order (5 then 1) to verify sorted insertion.
+    mutable pair: [|prov|::ProviderInstallationSelection; 2];
+    pair[0u64] = sel5;
+    pair[1u64] = sel1;
+    let res_pair: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @pair[..], 2u64, @mutable bufs.admitted_b);
+    require_true(res_pair.error == |prov|::PROV_OK);
+    require_true(bufs.admitted_b.provider_count == 2u64);
+    require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
+    require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
+    require_true(|prov|::admitted_contains_candidate(@bufs.admitted_b, @bufs.prov_mod.candidates[0u64], @bufs.prov_mod.region_args[..]));
+
+    // Install single selection and verify subset relation is asymmetric.
+    mutable single: [|prov|::ProviderInstallationSelection; 1];
+    single[0u64] = sel1;
+    let res_single: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @single[..], 1u64, @mutable bufs.admitted_a);
+    require_true(res_single.error == |prov|::PROV_OK);
+    require_true(|prov|::admitted_is_subset_of(@bufs.admitted_a, @bufs.admitted_b));
+    require_true(!|prov|::admitted_is_subset_of(@bufs.admitted_b, @bufs.admitted_a));
+
+    // Duplicate selection for boundary 1 is rejected.
+    pair[0u64] = sel1;
+    pair[1u64] = sel1;
+    let res_dup: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @pair[..], 2u64, @mutable bufs.admitted_a);
+    require_true(res_dup.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+
+    // Empty provider identity is rejected.
+    single[0u64] = |prov|::make_selection(1u32, @EMPTY_TEXT[..], @PROV_IMPL_DECL[..], 1u32);
+    let res_empty: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @single[..], 1u64, @mutable bufs.admitted_a);
+    require_true(res_empty.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+}
+
+public machine test_component_provider_admission_and_invocation_scope(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let recv_id: |prov|::TerminalExecutionIdentity = make_exec_id(10u8);
+    let prov_id: |prov|::TerminalExecutionIdentity = make_exec_id(20u8);
+    _ = setup_fixture(@mutable bufs.recv_mod, true, true);
+    let sel: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
+
+    let ok_code: u8 = |comp|::admit_component_provider(@bufs.recv_mod, recv_id, 1u32, @bufs.prov_mod, prov_id, sel, @mutable bufs.component);
+    require_true(ok_code == |comp|::COMP_OK);
+    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_EXECUTABLE);
+
+    // Waiting and Effects-with-progress both escalate to OpenInterface.
+    bufs.component.progress_kind = |comp|::PROGRESS_WAITING;
+    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_OPEN_INTERFACE);
+
+    bufs.component.progress_kind = |comp|::PROGRESS_EFFECTS;
+    bufs.component.effects_require_progress = false;
+    bufs.component.has_lock_order = true;
+    bufs.component.lock_order_has_progress = true;
+    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_OPEN_INTERFACE);
+
+    bufs.component.lock_order_has_progress = false;
+    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_EXECUTABLE);
+
+    // Input and result membership lookup.
+    bufs.component.input_membership_count = 1u64;
+    bufs.component.input_memberships[0u64] = |comp|::MembershipMapEntry {
+        input_index: 0u32,
+        source_domain: 11u32,
+        target_domain: 22u32
+    };
+    let im: |comp|::OptDomainId = |comp|::component_input_membership(@bufs.component, 0u32, 11u32);
+    require_true(im.found && im.domain == 22u32);
+
+    // Contract mismatch is refused.
+    bufs.prov_mod.boundaries[0u64].contract_hash = 999u64;
+    let bad_code: u8 = |comp|::admit_component_provider(@bufs.recv_mod, recv_id, 1u32, @bufs.prov_mod, prov_id, sel, @mutable bufs.component);
+    require_true(bad_code == |comp|::COMP_ERR_CONTRACT_MISMATCH);
+}
+
+public machine test_dependency_reach_complete_paths_and_call_path(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let n_entry: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
+    let n_mid: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 2u32 };
+    let n_dep_entry: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
+    let n_leaf: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 4u32 };
+
+    // Graph: entry(1) -> boundary(2) -> dep_entry(3) -> leaf(4).
+    bufs.graph.edge_count = 3u64;
+    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: n_entry, callee: n_mid };
+    bufs.graph.edges[1u64] = |cp|::CallEdge { caller: n_mid, callee: n_dep_entry };
+    bufs.graph.edges[2u64] = |cp|::CallEdge { caller: n_dep_entry, callee: n_leaf };
+
+    // Build root_paths from n_entry.
+    bufs.roots.count = 0u64;
+    bufs.queue.head = 0u64;
+    bufs.queue.tail = 0u64;
+    _ = |cp|::path_table_insert_if_vacant(@mutable bufs.roots, n_entry, |cp|::VIA_IMPORT_ROOT, n_entry);
+    _ = |cp|::queue_push(@mutable bufs.queue, n_entry);
+    let root_reached: u64 = |cp|::complete_paths(@bufs.graph, @mutable bufs.roots, @mutable bufs.queue, @mutable bufs.reached[..]);
+    require_true(root_reached == 4u64);
+
+    // Build edge-scoped paths imported at n_dep_entry via requester n_mid.
+    bufs.paths.count = 0u64;
+    bufs.queue.head = 0u64;
+    bufs.queue.tail = 0u64;
+    _ = |cp|::path_table_insert_if_vacant(@mutable bufs.paths, n_dep_entry, |cp|::VIA_IMPORT_REQUESTER, n_mid);
+    _ = |cp|::queue_push(@mutable bufs.queue, n_dep_entry);
+    let dep_reached: u64 = |cp|::complete_paths(@bufs.graph, @mutable bufs.paths, @mutable bufs.queue, @mutable bufs.reached[..]);
+    require_true(dep_reached == 2u64);
+
+    // Reconstruct full call path from n_leaf bridging across Via::Import(Some(n_mid)) into roots.
+    let plen: u64 = |cp|::call_path(@bufs.paths, @bufs.roots, n_leaf, @mutable bufs.path_out[..]);
+    require_true(plen == 4u64);
+    require_true(|cp|::callable_eq(bufs.path_out[0u64], n_entry));
+    require_true(|cp|::callable_eq(bufs.path_out[1u64], n_mid));
+    require_true(|cp|::callable_eq(bufs.path_out[2u64], n_dep_entry));
+    require_true(|cp|::callable_eq(bufs.path_out[3u64], n_leaf));
+}
