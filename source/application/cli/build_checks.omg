@@ -7,6 +7,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
 
@@ -1538,7 +1539,8 @@ public machine pol_resolve_all_nat(
             true -> {
                 apply_nat_bind(prog, prov, slot_did, req_did, tgt);
                 let sym: u8 = cfg.nat_sym_kind[k];
-                match !check_dead && sym > 0 {
+                let supports_host_call: bool = sym != |sa_cor|::NAT_SYM_LLDIV || has_division_parameters(psrc, prog, req_did);
+                match !check_dead && sym > 0 && supports_host_call {
                     true -> record_ffi_sym(ffi_req_dids, ffi_syms, ffi_cnt, req_did, sym, 0),
                     _ -> {
                     }
@@ -1547,6 +1549,39 @@ public machine pol_resolve_all_nat(
             _ -> {
             }
         };
+    }
+
+    machine has_division_parameters(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        req_did: u64
+    ) -> bool
+        requires req_did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let sig: |ptab|::Decl = prog.decls[req_did];
+        let first: u64 = sig.first_param;
+        transition sig.param_count == 2 && first > 0 && first < |arena|::MAX_PARAMS - 1 {
+            true -> {
+                is_signed_word(src, prog, sig.file_id, prog.params[first]) && is_signed_word(src, prog, sig.file_id, prog.params[first + 1])
+            },
+            _ -> false
+        }
+        machine is_signed_word(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            file_id: u64,
+            param: |ptab|::Param
+        ) -> bool
+            terminates?
+        {
+            // Ordinary source parameters retain a type span until lowering.
+            let ty: u16 = match param.type_len > 0 {
+                true -> |lcor|::resolve_base_type_in_file(src, prog, file_id, param.type_start, param.type_len),
+                _ -> param.type_id
+            };
+            ty == |fir|::TY_I64
+        }
     }
 
     machine record_ffi_sym(
