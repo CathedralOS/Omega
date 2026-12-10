@@ -1,0 +1,8 @@
+use syntax_trees_test.omg as sttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "syntax_trees_text" };
+    _ = builder.tests.group::<|sttest|::SyntaxTreesTests::run, |sttest|::with_syntax_trees_bufs>();
+}
