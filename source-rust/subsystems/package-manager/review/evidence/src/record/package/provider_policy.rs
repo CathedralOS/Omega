@@ -78,7 +78,7 @@ impl PackagePolicyServiceProgressRoute {}
 impl self::PackagePolicyServiceMethod {
     pub(super) fn validate_authority(&self) -> Result<(), &'static str> {
         let authority = &self.authority;
-        ordered(&authority.service_reach)?;
+        service_set(&authority.service_reach)?;
         ordered(&authority.synchronous_invocations)?;
         ordered(&authority.progress_premises)?;
         ServiceSynchronousInvocation::validate_entries(
@@ -101,7 +101,6 @@ impl self::PackagePolicyServiceMethod {
         {
             return Err("provider authority detaches its progress premises");
         }
-        service_set(&authority.service_reach)?;
         for invocation in &authority.synchronous_invocations {
             invocation.validate_parameter(self.parameter_count)?;
             if let Some(service) = invocation.service() {

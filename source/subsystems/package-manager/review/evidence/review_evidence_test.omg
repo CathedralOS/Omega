@@ -6,6 +6,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use policy_rows.omg as pr;
 use permission_acceptance.omg as pa;
 use baseline_validation.omg as bv;
+use provider_and_boundary_validation.omg as pbv;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -514,4 +515,237 @@ public machine test_baseline_semantic_demands_assumptions_and_audits(
     assert_true(res.dangerous_count == 2u64 && res.slack_count == 1u64);
     assert_true(dangerous_buf[0].class == |bv|::DANGEROUS_CLASS_FILESYSTEM && dangerous_buf[1].class == |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT && dangerous_buf[1].service_id == 20u64);
     assert_true(slack_buf[0].class == |bv|::DANGEROUS_CLASS_CONSUMER_AUDIT && slack_buf[0].callable_id == 100u64 && slack_buf[0].service_id == 20u64);
+}
+
+public machine test_provider_plans_families_and_foreign_locators(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Foreign locator checks across Linux ELF, Windows PE, macOS Mach-O, and NUL rejection.
+    let bytes: [u8; 10] = [
+        108u8,
+        105u8,
+        98u8,
+        102u8,
+        111u8,
+        111u8,
+        118u8,
+        49u8,
+        0u8,
+        120u8
+    ];
+    let elf_ok: |pbv|::ForeignLocatorSummary = |pbv|::ForeignLocatorSummary {
+        kind: |pbv|::LOCATOR_ELF_VERSIONED,
+        field1_start: 0u64,
+        field1_len: 3u64,
+        field2_start: 3u64,
+        field2_len: 3u64,
+        field3_start: 6u64,
+        field3_len: 2u64,
+        ordinal: 0u16
+    };
+    assert_true(|pbv|::validate_foreign_locator(elf_ok, |pbv|::TARGET_LINUX_X64, @bytes[..]) == |pbv|::PROV_OK);
+    assert_true(|pbv|::validate_foreign_locator(elf_ok, |pbv|::TARGET_MACOS_ARM64, @bytes[..]) == |pbv|::PROV_ERR_LOCATOR_INVALID);
+    let pe_ord_zero: |pbv|::ForeignLocatorSummary = |pbv|::ForeignLocatorSummary {
+        kind: |pbv|::LOCATOR_PE_BY_ORDINAL,
+        field1_start: 0u64,
+        field1_len: 3u64,
+        field2_start: 0u64,
+        field2_len: 0u64,
+        field3_start: 0u64,
+        field3_len: 0u64,
+        ordinal: 0u16
+    };
+    assert_true(|pbv|::validate_foreign_locator(pe_ord_zero, |pbv|::TARGET_WINDOWS_X64, @bytes[..]) == |pbv|::PROV_ERR_LOCATOR_INVALID);
+    let nul_loc: |pbv|::ForeignLocatorSummary = |pbv|::ForeignLocatorSummary {
+        kind: |pbv|::LOCATOR_MACHO_DYLIB_SYMBOL,
+        field1_start: 0u64,
+        field1_len: 3u64,
+        field2_start: 7u64,
+        field2_len: 2u64,
+        field3_start: 0u64,
+        field3_len: 0u64,
+        ordinal: 0u16
+    };
+    assert_true(|pbv|::validate_foreign_locator(nul_loc, |pbv|::TARGET_MACOS_ARM64, @bytes[..]) == |pbv|::PROV_ERR_LOCATOR_INVALID);
+
+    // Valid selected provider plan + 2 sorted rows + family coverage.
+    let service_pool: [u64; 3] = [10u64, 20u64, 10u64];
+    let methods: [|pbv|::ProviderMethodSummary; 2] = [
+        |pbv|::ProviderMethodSummary { requirement_id: 200u64, method_name_hash: 22u64 },
+        |pbv|::ProviderMethodSummary { requirement_id: 100u64, method_name_hash: 11u64 }
+    ];
+    let r0: |pbv|::ProviderRowSummary = |pbv|::ProviderRowSummary {
+        requirement_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        requirement_owner_pkg: 7u64,
+        requirement_id: 100u64,
+        method_name_hash: 11u64,
+        has_realization: true,
+        realization_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        realization_owner_pkg: 7u64,
+        realization_id: 1001u64,
+        has_native_build: false,
+        native_build_pkg: 0u64,
+        has_intrinsic_exec: false,
+        intrinsic_exec_id: 0u64,
+        has_lifetime_partition: false,
+        has_installation_reach: true,
+        reach_upper_start: 0u64,
+        reach_upper_len: 2u64,
+        reach_resolved_start: 2u64,
+        reach_resolved_len: 1u64,
+        binding_kind: |pbv|::BINDING_CHECKED_ADAPTER,
+        binding_target: |pbv|::TARGET_LINUX_X64,
+        binding_syscall_number: 0i64,
+        binding_has_evaluated: false,
+        binding_vtable_slot: 0i64,
+        binding_nonempty: true,
+        binding_adapter_has_pkg: true,
+        binding_adapter_pkg: 7u64
+    };
+    let r1: |pbv|::ProviderRowSummary = |pbv|::ProviderRowSummary {
+        requirement_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        requirement_owner_pkg: 7u64,
+        requirement_id: 200u64,
+        method_name_hash: 22u64,
+        has_realization: true,
+        realization_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        realization_owner_pkg: 7u64,
+        realization_id: 1002u64,
+        has_native_build: false,
+        native_build_pkg: 0u64,
+        has_intrinsic_exec: true,
+        intrinsic_exec_id: 55u64,
+        has_lifetime_partition: false,
+        has_installation_reach: false,
+        reach_upper_start: 0u64,
+        reach_upper_len: 0u64,
+        reach_resolved_start: 0u64,
+        reach_resolved_len: 0u64,
+        binding_kind: |pbv|::BINDING_COMPILER_INTRINSIC,
+        binding_target: |pbv|::TARGET_LINUX_X64,
+        binding_syscall_number: 0i64,
+        binding_has_evaluated: false,
+        binding_vtable_slot: 0i64,
+        binding_nonempty: true,
+        binding_adapter_has_pkg: false,
+        binding_adapter_pkg: 0u64
+    };
+    let rows_ok: [|pbv|::ProviderRowSummary; 2] = [r0, r1];
+    let plans_ok: [|pbv|::ProviderPlanSummary; 1] = [|pbv|::ProviderPlanSummary { plan_order_key: 1u64, has_realizing_pkg: true, realizing_pkg: 7u64, has_provider_decl: true, provider_decl_id: 42u64, has_provider_app: false, schema_decl_owner_kind: |bv|::OWNER_KIND_PACKAGE, schema_decl_owner_pkg: 7u64, schema_decl_id: 99u64, target: |pbv|::TARGET_LINUX_X64, plan_name_nonempty: true, method_start: 0u64, method_len: 2u64, row_start: 0u64, row_len: 2u64 }];
+    let coords_ok: [|pbv|::ProviderFamilyCoordinateSummary; 2] = [
+        |pbv|::ProviderFamilyCoordinateSummary {
+            requirement_id: 100u64,
+            operator_decl_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+            operator_decl_owner_pkg: 7u64,
+            operator_decl_id: 99u64,
+            plan_index: 0u32
+        },
+        |pbv|::ProviderFamilyCoordinateSummary {
+            requirement_id: 200u64,
+            operator_decl_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+            operator_decl_owner_pkg: 7u64,
+            operator_decl_id: 99u64,
+            plan_index: 0u32
+        }
+    ];
+    let families_ok: [|pbv|::ProviderFamilySummary; 1] = [|pbv|::ProviderFamilySummary { family_order_key: 1u64, family_decl_owner_kind: |bv|::OWNER_KIND_PACKAGE, family_decl_owner_pkg: 7u64, family_decl_id: 99u64, provider_decl_id: 42u64, target: |pbv|::TARGET_LINUX_X64, coord_start: 0u64, coord_len: 2u64 }];
+    assert_true(|pbv|::validate_selected_providers(
+        |pbv|::TARGET_LINUX_X64,
+        @plans_ok[..],
+        @methods[..],
+        @rows_ok[..],
+        @service_pool[..],
+        @families_ok[..],
+        @coords_ok[..]
+    ) == |pbv|::PROV_OK);
+
+    // Family omitting requirement 200 -> PROV_ERR_FAMILY_MISSING_DECL.
+    let families_missing: [|pbv|::ProviderFamilySummary; 1] = [|pbv|::ProviderFamilySummary { family_order_key: 1u64, family_decl_owner_kind: |bv|::OWNER_KIND_PACKAGE, family_decl_owner_pkg: 7u64, family_decl_id: 99u64, provider_decl_id: 42u64, target: |pbv|::TARGET_LINUX_X64, coord_start: 0u64, coord_len: 1u64 }];
+    assert_true(|pbv|::validate_selected_providers(
+        |pbv|::TARGET_LINUX_X64,
+        @plans_ok[..],
+        @methods[..],
+        @rows_ok[..],
+        @service_pool[..],
+        @families_missing[..],
+        @coords_ok[..]
+    ) == |pbv|::PROV_ERR_FAMILY_MISSING_DECL);
+
+    // Resolved installation reach outside upper bound -> PROV_ERR_REACH_EXCEEDS_UPPER_BOUND.
+    let bad_pool: [u64; 3] = [10u64, 20u64, 99u64];
+    assert_true(|pbv|::validate_selected_providers(
+        |pbv|::TARGET_LINUX_X64,
+        @plans_ok[..],
+        @methods[..],
+        @rows_ok[..],
+        @bad_pool[..],
+        @families_ok[..],
+        @coords_ok[..]
+    ) == |pbv|::PROV_ERR_REACH_EXCEEDS_UPPER_BOUND);
+}
+
+public machine test_terminal_permissions_and_boundary_applications(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Terminal permissions + network authority detection.
+    let method_reqs: [u64; 2] = [200u64, 100u64];
+    let classes_net: [u8; 2] = [
+        |pbv|::AUTHORITY_CLASS_OTHER,
+        |pbv|::AUTHORITY_CLASS_HOST_NETWORK_STACK
+    ];
+    let classes_nonet: [u8; 1] = [|pbv|::AUTHORITY_CLASS_OTHER];
+    let perms_ok: [|pbv|::TerminalPermissionSummary; 2] = [
+        |pbv|::TerminalPermissionSummary { requirement_id: 100u64, class_start: 0u64, class_len: 1u64 },
+        |pbv|::TerminalPermissionSummary { requirement_id: 200u64, class_start: 1u64, class_len: 1u64 }
+    ];
+    let services_ok: [|pbv|::TerminalServiceSummary; 1] = [|pbv|::TerminalServiceSummary { service_id: 1u64, method_start: 0u64, method_len: 2u64, perm_start: 0u64, perm_len: 2u64 }];
+    assert_true(|pbv|::validate_terminal_permissions(@services_ok[..], @method_reqs[..], @perms_ok[..]) == |pbv|::PROV_OK);
+    assert_true(|pbv|::terminal_permissions_has_network_authority(@services_ok[..], @perms_ok[..], @classes_net[..]));
+    let perms_nonet: [|pbv|::TerminalPermissionSummary; 1] = [|pbv|::TerminalPermissionSummary { requirement_id: 100u64, class_start: 0u64, class_len: 1u64 }];
+    let services_nonet: [|pbv|::TerminalServiceSummary; 1] = [|pbv|::TerminalServiceSummary { service_id: 1u64, method_start: 0u64, method_len: 2u64, perm_start: 0u64, perm_len: 1u64 }];
+    assert_true(!|pbv|::terminal_permissions_has_network_authority(@services_nonet[..], @perms_nonet[..], @classes_nonet[..]));
+
+    // Detached permission (requirement 999 not in service schema) -> rejected.
+    let perms_bad: [|pbv|::TerminalPermissionSummary; 1] = [|pbv|::TerminalPermissionSummary { requirement_id: 999u64, class_start: 0u64, class_len: 1u64 }];
+    assert_true(|pbv|::validate_terminal_permissions(@services_nonet[..], @method_reqs[..], @perms_bad[..]) == |pbv|::PROV_ERR_TERM_DETACHED_PERM);
+
+    // Boundary applications: valid demand + intrinsic realization + binder-order refusal.
+    let rows: [|pbv|::ProviderRowSummary; 1] = [|pbv|::ProviderRowSummary { requirement_owner_kind: |bv|::OWNER_KIND_PACKAGE, requirement_owner_pkg: 7u64, requirement_id: 200u64, method_name_hash: 22u64, has_realization: false, realization_owner_kind: |bv|::OWNER_KIND_TOOLCHAIN, realization_owner_pkg: 0u64, realization_id: 0u64, has_native_build: false, native_build_pkg: 0u64, has_intrinsic_exec: true, intrinsic_exec_id: 55u64, has_lifetime_partition: false, has_installation_reach: false, reach_upper_start: 0u64, reach_upper_len: 0u64, reach_resolved_start: 0u64, reach_resolved_len: 0u64, binding_kind: |pbv|::BINDING_COMPILER_INTRINSIC, binding_target: |pbv|::TARGET_LINUX_X64, binding_syscall_number: 0i64, binding_has_evaluated: false, binding_vtable_slot: 0i64, binding_nonempty: true, binding_adapter_has_pkg: false, binding_adapter_pkg: 0u64 }];
+    let plans: [|pbv|::ProviderPlanSummary; 1] = [|pbv|::ProviderPlanSummary { plan_order_key: 1u64, has_realizing_pkg: false, realizing_pkg: 0u64, has_provider_decl: false, provider_decl_id: 0u64, has_provider_app: false, schema_decl_owner_kind: |bv|::OWNER_KIND_PACKAGE, schema_decl_owner_pkg: 7u64, schema_decl_id: 99u64, target: |pbv|::TARGET_LINUX_X64, plan_name_nonempty: true, method_start: 0u64, method_len: 1u64, row_start: 0u64, row_len: 1u64 }];
+    let demands: [|pbv|::BoundaryDemandSummary; 1] = [|pbv|::BoundaryDemandSummary { order_key: 1u64, producer_owner_kind: |bv|::OWNER_KIND_PACKAGE, producer_owner_pkg: 7u64, arg_start: 0u64, arg_len: 2u64 }];
+    let ords_ok: [u32; 2] = [0u32, 1u32];
+    let ords_bad: [u32; 2] = [1u32, 0u32];
+    let real_ok: [|pbv|::BoundaryRealizationSummary; 1] = [|pbv|::BoundaryRealizationSummary { order_key: 1u64, operator_owner_kind: |bv|::OWNER_KIND_PACKAGE, operator_owner_pkg: 7u64, operator_decl_id: 99u64, requirement_id: 200u64, has_empty_application: true, selected_plan_index: 0u32, kind: |pbv|::BOUNDARY_REALIZATION_INTRINSIC, declaration_id: 0u64, callable_owner_matches: false, intrinsic_exec_id: 55u64 }];
+    assert_true(|pbv|::validate_boundary_applications(
+        7u64,
+        |pbv|::TARGET_LINUX_X64,
+        7u64,
+        |pbv|::TARGET_LINUX_X64,
+        @plans[..],
+        @rows[..],
+        @demands[..],
+        @ords_ok[..],
+        @real_ok[..]
+    ) == |pbv|::PROV_OK);
+    assert_true(|pbv|::validate_boundary_applications(
+        7u64,
+        |pbv|::TARGET_LINUX_X64,
+        7u64,
+        |pbv|::TARGET_LINUX_X64,
+        @plans[..],
+        @rows[..],
+        @demands[..],
+        @ords_bad[..],
+        @real_ok[..]
+    ) == |pbv|::PROV_ERR_BOUNDARY_DEMAND_BINDER_ORDER);
 }
