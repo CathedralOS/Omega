@@ -1,0 +1,965 @@
+// Self-host Omega port of 32-byte (AVX2 / VECTOR256) stack-slot promotion:
+// O(1) overlap masks, escape analysis, backward 32-byte chunk liveness,
+// and per-block symbolic PackedStore256 / PackedLoad256 / qword forwarding.
+
+public const OP_LOCAL_ADDR: u8 = 0u8;
+public const OP_COPY: u8 = 1u8;
+public const OP_ADDR_OFFSET: u8 = 2u8;
+public const OP_LOAD64: u8 = 3u8;
+public const OP_STORE64: u8 = 4u8;
+public const OP_PACKED_LOAD256: u8 = 5u8;
+public const OP_PACKED_STORE256: u8 = 6u8;
+public const OP_ESCAPE_USE: u8 = 7u8;
+public const OP_SCALAR_CLOBBER: u8 = 8u8;
+
+public const ACTION_KEEP: u8 = 0u8;
+public const ACTION_FORWARD_COPY256: u8 = 1u8;
+public const ACTION_DELETE_DEAD_STORE: u8 = 2u8;
+public const ACTION_FLUSH_AND_KEEP: u8 = 3u8;
+public const ACTION_REASSEMBLE_QWORDS: u8 = 4u8;
+
+public const MAX_VEC256_SLOTS: u32 = 32u32;
+public const MAX_VEC256_CHUNKS: u32 = 64u32;
+public const MAX_VEC256_VREGS: u32 = 64u32;
+public const MAX_VEC256_BLOCKS: u32 = 32u32;
+public const NO_SLOT: u32 = 4294967295u32;
+public const NO_VREG: u32 = 4294967295u32;
+
+public data SlotSpec [copy] {
+    slot_id: u32;
+    size_bytes: u32;
+    is_foreign_result_home: bool;
+    is_dedicated_local: bool;
+}
+
+public data InstOp [copy] {
+    kind: u8;
+    dst: u32;
+    src0: u32;
+    src1: u32;
+    slot_id: u32;
+    offset: u32;
+    access_bytes: u32;
+}
+
+public data BlockSpan [copy] {
+    inst_start: u32;
+    inst_count: u32;
+    succ0: u32;
+    succ1: u32;
+    succ_count: u32;
+    edge_read_mask: u64;
+    escape_mask: u32;
+}
+
+public data ChunkDesc [copy] {
+    slot_id: u32;
+    chunk_offset: u32;
+}
+
+public data EscapeResult [copy] {
+    eligible_mask: u32;
+    escaped_mask: u32;
+    promotable_mask: u32;
+}
+
+public data RewriteOutcome [copy] {
+    action: u8;
+    forwarded_vreg: u32;
+    flushed_before: bool;
+}
+
+public data BlockPromoSummary [copy] {
+    forwarded_loads: u32;
+    reassembled_loads: u32;
+    flushes_emitted: u32;
+    dead_stores_removed: u32;
+    pending_flush_mask: u64;
+}
+
+machine safe_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a <= 1000000000u32 && b <= 1000000000u32 {
+        true -> a + b,
+        false -> 4294967295u32
+    }
+}
+
+machine low_bits_u64(
+    n: u32
+) -> u64 {
+    match n >= 32u32 {
+        true -> 4294967295u64,
+        false -> {
+            let b: u64 = 1u64 << (n as u64);
+            match b > 0u64 {
+                true -> b - 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine overlap_mask_32(
+    chunk_offset: u32,
+    access_offset: u32,
+    access_size: u32
+) -> u32 {
+    let chunk_end: u32 = safe_add_u32(chunk_offset, 32u32);
+    let access_end: u32 = safe_add_u32(access_offset, access_size);
+    let lo: u32 = match chunk_offset >= access_offset {
+        true -> chunk_offset,
+        false -> access_offset
+    };
+    let hi: u32 = match chunk_end <= access_end {
+        true -> chunk_end,
+        false -> access_end
+    };
+    match lo >= hi {
+        true -> 0u32,
+        false -> {
+            let lo_bit: u32 = lo - chunk_offset;
+            let hi_bit: u32 = hi - chunk_offset;
+            let raw: u64 = (low_bits_u64(hi_bit) ^ low_bits_u64(lo_bit)) & 4294967295u64;
+            raw as u32
+        }
+    }
+}
+
+machine bit_u32(
+    idx: u32
+) -> u32 {
+    match idx < 32u32 {
+        true -> 1u32 << idx,
+        false -> 0u32
+    }
+}
+
+machine bit_u64(
+    idx: u32
+) -> u64 {
+    match idx < 64u32 {
+        true -> 1u64 << idx,
+        false -> 0u64
+    }
+}
+
+machine is_eligible_slot(
+    spec: SlotSpec
+) -> bool {
+    spec.slot_id < MAX_VEC256_SLOTS && spec.size_bytes >= 32u32 && spec.size_bytes <= 512u32 && !spec.is_foreign_result_home && !spec.is_dedicated_local
+}
+
+machine collect_eligible_mask(
+    slots: @[SlotSpec],
+    idx: u64,
+    acc: u32
+) -> u32
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition (idx < slots.length) {
+        false -> acc,
+        true -> {
+            let spec: SlotSpec = slots[idx];
+            let next_acc: u32 = match is_eligible_slot(spec) {
+                true -> acc | bit_u32(spec.slot_id),
+                false -> acc
+            };
+            collect_eligible_mask(slots, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine propagate_inst_origins(
+    insts: @[InstOp],
+    idx: u64,
+    vreg_slot: @mutable [u32],
+    vreg_offset: @mutable [u32],
+    escaped_mask: u32
+) -> u32
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition (idx < insts.length) {
+        false -> escaped_mask,
+        true -> {
+            let op: InstOp = insts[idx];
+            mutable next_escaped: u32 = escaped_mask;
+            match op.kind == OP_LOCAL_ADDR {
+                true -> {
+                    match op.dst < MAX_VEC256_VREGS && (op.dst as u64) < vreg_slot.length && (op.dst as u64) < vreg_offset.length {
+                        true -> {
+                            vreg_slot[op.dst as u64] = op.slot_id;
+                            vreg_offset[op.dst as u64] = op.offset;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                    match op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET {
+                        true -> {
+                            match op.src0 < MAX_VEC256_VREGS && op.dst < MAX_VEC256_VREGS && (op.src0 as u64) < vreg_slot.length && (op.src0 as u64) < vreg_offset.length
+                                    && (op.dst as u64) < vreg_slot.length && (op.dst as u64) < vreg_offset.length {
+                                true -> {
+                                    let s: u32 = vreg_slot[op.src0 as u64];
+                                    match s != NO_SLOT {
+                                        true -> {
+                                            vreg_slot[op.dst as u64] = s;
+                                            let base_off: u32 = vreg_offset[op.src0 as u64];
+                                            let new_off: u32 = match op.kind == OP_ADDR_OFFSET {
+                                                true -> safe_add_u32(base_off, op.offset),
+                                                false -> base_off
+                                            };
+                                            vreg_offset[op.dst as u64] = new_off;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                            match op.kind == OP_ESCAPE_USE {
+                                true -> {
+                                    match op.src0 < MAX_VEC256_VREGS && (op.src0 as u64) < vreg_slot.length {
+                                        true -> {
+                                            let s: u32 = vreg_slot[op.src0 as u64];
+                                            match s < MAX_VEC256_SLOTS {
+                                                true -> {
+                                                    next_escaped = next_escaped | bit_u32(s);
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                    // Storing a tracked pointer as the stored value escapes its slot.
+                                    match op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE256 {
+                                        true -> {
+                                            match op.src1 < MAX_VEC256_VREGS && (op.src1 as u64) < vreg_slot.length {
+                                                true -> {
+                                                    let val_slot: u32 = vreg_slot[op.src1 as u64];
+                                                    match val_slot < MAX_VEC256_SLOTS {
+                                                        true -> {
+                                                            next_escaped = next_escaped | bit_u32(val_slot);
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+            propagate_inst_origins(insts, idx + 1u64, vreg_slot, vreg_offset, next_escaped)
+        }
+    }
+}
+
+machine collect_block_escapes(
+    blocks: @[BlockSpan],
+    idx: u64,
+    acc: u32
+) -> u32
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition (idx < blocks.length) {
+        false -> acc,
+        true -> {
+            let b: BlockSpan = blocks[idx];
+            collect_block_escapes(blocks, idx + 1u64, acc | b.escape_mask)
+        }
+    }
+}
+
+machine init_u32_slice(
+    buf: @mutable [u32],
+    idx: u64,
+    val: u32
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition (idx < buf.length) {
+        false -> {
+        },
+        true -> {
+            buf[idx] = val;
+            init_u32_slice(buf, idx + 1u64, val)
+        }
+    }
+}
+
+machine init_u64_slice(
+    buf: @mutable [u64],
+    idx: u64,
+    val: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition (idx < buf.length) {
+        false -> {
+        },
+        true -> {
+            buf[idx] = val;
+            init_u64_slice(buf, idx + 1u64, val)
+        }
+    }
+}
+
+public machine analyze_vec256_slots(
+    slots: @[SlotSpec],
+    blocks: @[BlockSpan],
+    insts: @[InstOp],
+    vreg_slot_scratch: @mutable [u32],
+    vreg_offset_scratch: @mutable [u32]
+) -> EscapeResult {
+    let eligible: u32 = collect_eligible_mask(slots, 0u64, 0u32);
+    init_u32_slice(vreg_slot_scratch, 0u64, NO_SLOT);
+    init_u32_slice(vreg_offset_scratch, 0u64, 0u32);
+    let inst_escapes: u32 = propagate_inst_origins(insts, 0u64, vreg_slot_scratch, vreg_offset_scratch, 0u32);
+    let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
+    let escaped: u32 = block_escapes & eligible;
+    let promotable: u32 = eligible & (4294967295u32 ^ escaped);
+    EscapeResult {
+        eligible_mask: eligible,
+        escaped_mask: escaped,
+        promotable_mask: promotable
+    }
+}
+
+machine apply_inst_liveness_chunks(
+    op: InstOp,
+    chunks: @[ChunkDesc],
+    c_idx: u64,
+    written_masks: @mutable [u32],
+    use_mask: u64,
+    kill_mask: u64
+) -> u64
+    requires c_idx <= chunks.length
+    terminates by chunks.length - c_idx
+{
+    // Returns updated use_mask; kill_mask updates written_masks in place.
+    transition (c_idx < chunks.length) {
+        false -> use_mask,
+        true -> {
+            let ch: ChunkDesc = chunks[c_idx];
+            mutable next_use: u64 = use_mask;
+            match ch.slot_id == op.slot_id && c_idx < 64u64 && c_idx < written_masks.length {
+                true -> {
+                    let ov: u32 = overlap_mask_32(ch.chunk_offset, op.offset, op.access_bytes);
+                    match ov != 0u32 {
+                        true -> {
+                            let is_load: bool = op.kind == OP_LOAD64 || op.kind == OP_PACKED_LOAD256;
+                            let is_store: bool = op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE256;
+                            match is_load {
+                                true -> {
+                                    // Read before full overwrite makes chunk live-in.
+                                    let prev_written: u32 = written_masks[c_idx];
+                                    let uncovered: u32 = ov & (4294967295u32 ^ prev_written);
+                                    match uncovered != 0u32 {
+                                        true -> {
+                                            next_use = next_use | bit_u64(c_idx as u32);
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                    match is_store {
+                                        true -> {
+                                            written_masks[c_idx] = written_masks[c_idx] | ov;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            apply_inst_liveness_chunks(op, chunks, c_idx + 1u64, written_masks, next_use, kill_mask)
+        }
+    }
+}
+
+machine scan_block_use_kill(
+    insts: @[InstOp],
+    cur: u64,
+    end_idx: u64,
+    chunks: @[ChunkDesc],
+    written_masks: @mutable [u32],
+    use_mask: u64
+) -> u64
+    requires cur <= end_idx
+    requires end_idx <= insts.length
+    terminates by end_idx - cur
+{
+    transition (cur < end_idx) {
+        false -> use_mask,
+        true -> {
+            let op: InstOp = insts[cur];
+            let next_use: u64 = apply_inst_liveness_chunks(op, chunks, 0u64, written_masks, use_mask, 0u64);
+            scan_block_use_kill(insts, cur + 1u64, end_idx, chunks, written_masks, next_use)
+        }
+    }
+}
+
+machine collect_full_kill_mask(
+    written_masks: @[u32],
+    chunk_count: u64,
+    c_idx: u64,
+    acc: u64
+) -> u64
+    requires c_idx <= chunk_count
+    requires chunk_count <= written_masks.length
+    terminates by chunk_count - c_idx
+{
+    transition (c_idx < chunk_count) {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match c_idx < 64u64 && written_masks[c_idx] == 4294967295u32 {
+                true -> acc | bit_u64(c_idx as u32),
+                false -> acc
+            };
+            collect_full_kill_mask(written_masks, chunk_count, c_idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine compute_block_summaries(
+    blocks: @[BlockSpan],
+    insts: @[InstOp],
+    chunks: @[ChunkDesc],
+    b_idx: u64,
+    written_scratch: @mutable [u32],
+    use_masks: @mutable [u64],
+    kill_masks: @mutable [u64]
+)
+    requires b_idx <=
+    blocks.length
+    terminates by
+    blocks.length - b_idx
+{
+    transition (b_idx < blocks.length) {
+        false -> {
+        },
+        true -> {
+            let b: BlockSpan = blocks[b_idx];
+            init_u32_slice(written_scratch, 0u64, 0u32);
+            let start: u64 = b.inst_start as u64;
+            let count: u64 = b.inst_count as u64;
+            let end_idx: u64 = match start <= insts.length && count <= insts.length - start {
+                true -> start + count,
+                false -> start
+            };
+            let u_mask: u64 = match start <= end_idx && end_idx <= insts.length {
+                true -> scan_block_use_kill(insts, start, end_idx, chunks, written_scratch, 0u64),
+                false -> 0u64
+            };
+            let chunk_limit: u64 = match chunks.length <= written_scratch.length {
+                true -> chunks.length,
+                false -> written_scratch.length
+            };
+            let k_mask: u64 = collect_full_kill_mask(written_scratch, chunk_limit, 0u64, 0u64);
+            match b_idx < use_masks.length && b_idx < kill_masks.length {
+                true -> {
+                    use_masks[b_idx] = u_mask | b.edge_read_mask;
+                    kill_masks[b_idx] = k_mask;
+                },
+                false -> {
+                }
+            };
+            compute_block_summaries(blocks, insts, chunks, b_idx + 1u64, written_scratch, use_masks, kill_masks)
+        }
+    }
+}
+
+machine liveness_sweep(
+    blocks: @[BlockSpan],
+    use_masks: @[u64],
+    kill_masks: @[u64],
+    live_in: @mutable [u64],
+    b_idx: u64,
+    changed: bool
+) -> bool
+    requires b_idx <=
+    blocks.length
+    terminates by
+    blocks.length - b_idx
+{
+    transition (b_idx < blocks.length) {
+        false -> changed,
+        true -> {
+            let b: BlockSpan = blocks[b_idx];
+            mutable out_mask: u64 = 0u64;
+            match b.succ_count >= 1u32 && (b.succ0 as u64) < live_in.length {
+                true -> {
+                    out_mask = out_mask | live_in[b.succ0 as u64];
+                },
+                false -> {
+                }
+            };
+            match b.succ_count >= 2u32 && (b.succ1 as u64) < live_in.length {
+                true -> {
+                    out_mask = out_mask | live_in[b.succ1 as u64];
+                },
+                false -> {
+                }
+            };
+            mutable next_changed: bool = changed;
+            match b_idx < use_masks.length && b_idx < kill_masks.length && b_idx < live_in.length {
+                true -> {
+                    let u: u64 = use_masks[b_idx];
+                    let k: u64 = kill_masks[b_idx];
+                    let new_in: u64 = u | (out_mask & (18446744073709551615u64 ^ k));
+                    match new_in != live_in[b_idx] {
+                        true -> {
+                            live_in[b_idx] = new_in;
+                            next_changed = true;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            liveness_sweep(blocks, use_masks, kill_masks, live_in, b_idx + 1u64, next_changed)
+        }
+    }
+}
+
+machine liveness_fixpoint(
+    blocks: @[BlockSpan],
+    use_masks: @[u64],
+    kill_masks: @[u64],
+    live_in: @mutable [u64],
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel > 0u64) {
+        false -> 0u64,
+        true -> {
+            let changed: bool = liveness_sweep(blocks, use_masks, kill_masks, live_in, 0u64, false);
+            match changed {
+                false -> fuel,
+                true -> liveness_fixpoint(blocks, use_masks, kill_masks, live_in, fuel - 1u64)
+            }
+        }
+    }
+}
+
+public machine compute_vec256_chunk_liveness(
+    blocks: @[BlockSpan],
+    insts: @[InstOp],
+    chunks: @[ChunkDesc],
+    written_scratch: @mutable [u32],
+    use_masks: @mutable [u64],
+    kill_masks: @mutable [u64],
+    live_in: @mutable [u64]
+) {
+    init_u64_slice(use_masks, 0u64, 0u64);
+    init_u64_slice(kill_masks, 0u64, 0u64);
+    init_u64_slice(live_in, 0u64, 0u64);
+    compute_block_summaries(blocks, insts, chunks, 0u64, written_scratch, use_masks, kill_masks);
+    let max_iters: u64 = match blocks.length <= 64u64 {
+        true -> blocks.length + 2u64,
+        false -> 66u64
+    };
+    _ = liveness_fixpoint(blocks, use_masks, kill_masks, live_in, max_iters);
+}
+
+machine find_chunk(
+    chunks: @[ChunkDesc],
+    slot_id: u32,
+    chunk_offset: u32,
+    idx: u64
+) -> u64
+    requires idx <= chunks.length
+    terminates by chunks.length - idx
+{
+    transition (idx < chunks.length) {
+        false -> chunks.length,
+        true -> {
+            let ch: ChunkDesc = chunks[idx];
+            match ch.slot_id == slot_id && ch.chunk_offset == chunk_offset {
+                true -> idx,
+                false -> find_chunk(chunks, slot_id, chunk_offset, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine invalidate_overlapping_chunks(
+    chunks: @[ChunkDesc],
+    slot_id: u32,
+    access_offset: u32,
+    access_bytes: u32,
+    c_idx: u64,
+    cached_vec: @mutable [u32],
+    qword_valid_mask: @mutable [u32],
+    pending_flush_mask: u64,
+    flushes_count: u32
+) -> u64
+    requires c_idx <= chunks.length
+    terminates by chunks.length - c_idx
+{
+    // Returns updated pending_flush_mask (clears flushed overlapping chunks).
+    transition (c_idx < chunks.length) {
+        false -> pending_flush_mask,
+        true -> {
+            let ch: ChunkDesc = chunks[c_idx];
+            mutable next_pending: u64 = pending_flush_mask;
+            match ch.slot_id == slot_id && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
+                true -> {
+                    let ov: u32 = overlap_mask_32(ch.chunk_offset, access_offset, access_bytes);
+                    match ov != 0u32 {
+                        true -> {
+                            let c_bit: u64 = bit_u64(c_idx as u32);
+                            next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
+                            cached_vec[c_idx] = NO_VREG;
+                            qword_valid_mask[c_idx] = 0u32;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            invalidate_overlapping_chunks(chunks, slot_id, access_offset, access_bytes, c_idx + 1u64, cached_vec, qword_valid_mask, next_pending, flushes_count)
+        }
+    }
+}
+
+machine count_overlapping_pending(
+    chunks: @[ChunkDesc],
+    slot_id: u32,
+    access_offset: u32,
+    access_bytes: u32,
+    c_idx: u64,
+    pending_flush_mask: u64,
+    acc: u32
+) -> u32
+    requires c_idx <= chunks.length
+    terminates by chunks.length - c_idx
+{
+    transition (c_idx < chunks.length) {
+        false -> acc,
+        true -> {
+            let ch: ChunkDesc = chunks[c_idx];
+            mutable next_acc: u32 = acc;
+            match ch.slot_id == slot_id && c_idx < 64u64 {
+                true -> {
+                    let ov: u32 = overlap_mask_32(ch.chunk_offset, access_offset, access_bytes);
+                    let c_bit: u64 = bit_u64(c_idx as u32);
+                    match ov != 0u32 && (pending_flush_mask & c_bit) != 0u64 {
+                        true -> {
+                            next_acc = safe_add_u32(next_acc, 1u32);
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            count_overlapping_pending(chunks, slot_id, access_offset, access_bytes, c_idx + 1u64, pending_flush_mask, next_acc)
+        }
+    }
+}
+
+machine step_block_promo(
+    insts: @[InstOp],
+    idx: u64,
+    chunks: @[ChunkDesc],
+    live_out_mask: u64,
+    cached_vec: @mutable [u32],
+    qword_valid_mask: @mutable [u32],
+    outcomes: @mutable [RewriteOutcome],
+    pending_flush_mask: u64,
+    forwarded_loads: u32,
+    reassembled_loads: u32,
+    flushes_emitted: u32,
+    dead_stores_removed: u32
+) -> BlockPromoSummary
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition (idx < insts.length) {
+        false ->
+            BlockPromoSummary {
+                forwarded_loads: forwarded_loads,
+                reassembled_loads: reassembled_loads,
+                flushes_emitted: flushes_emitted,
+                dead_stores_removed: dead_stores_removed,
+                pending_flush_mask: pending_flush_mask
+            },
+        true -> {
+            let op: InstOp = insts[idx];
+            mutable next_pending: u64 = pending_flush_mask;
+            mutable next_fwd: u32 = forwarded_loads;
+            mutable next_reasm: u32 = reassembled_loads;
+            mutable next_flushes: u32 = flushes_emitted;
+            mutable next_dead: u32 = dead_stores_removed;
+            mutable outcome: RewriteOutcome = RewriteOutcome {
+                action: ACTION_KEEP,
+                forwarded_vreg: NO_VREG,
+                flushed_before: false
+            };
+
+            match op.kind == OP_PACKED_STORE256 {
+                true -> {
+                    let c_idx: u64 = find_chunk(chunks, op.slot_id, op.offset, 0u64);
+                    match c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
+                        true -> {
+                            let c_bit: u64 = bit_u64(c_idx as u32);
+                            let was_pending: bool = (next_pending & c_bit) != 0u64;
+                            cached_vec[c_idx] = op.src1;
+                            qword_valid_mask[c_idx] = 15u32;
+                            // Defer store if chunk is live-out; mark dead if overwritten or not live-out.
+                            match (live_out_mask & c_bit) != 0u64 {
+                                true -> {
+                                    next_pending = next_pending | c_bit;
+                                },
+                                false -> {
+                                    next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
+                                }
+                            };
+                            match was_pending || (live_out_mask & c_bit) == 0u64 {
+                                true -> {
+                                    next_dead = safe_add_u32(next_dead, 1u32);
+                                    outcome = RewriteOutcome {
+                                        action: ACTION_DELETE_DEAD_STORE,
+                                        forwarded_vreg: op.src1,
+                                        flushed_before: false
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                    match op.kind == OP_PACKED_LOAD256 {
+                        true -> {
+                            let c_idx: u64 = find_chunk(chunks, op.slot_id, op.offset, 0u64);
+                            match c_idx < chunks.length && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
+                                true -> {
+                                    let cv: u32 = cached_vec[c_idx];
+                                    match cv != NO_VREG {
+                                        true -> {
+                                            next_fwd = safe_add_u32(next_fwd, 1u32);
+                                            outcome = RewriteOutcome {
+                                                action: ACTION_FORWARD_COPY256,
+                                                forwarded_vreg: cv,
+                                                flushed_before: false
+                                            };
+                                        },
+                                        false -> {
+                                            match qword_valid_mask[c_idx] == 15u32 {
+                                                true -> {
+                                                    next_reasm = safe_add_u32(next_reasm, 1u32);
+                                                    cached_vec[c_idx] = op.dst;
+                                                    outcome = RewriteOutcome {
+                                                        action: ACTION_REASSEMBLE_QWORDS,
+                                                        forwarded_vreg: op.dst,
+                                                        flushed_before: false
+                                                    };
+                                                },
+                                                false -> {
+                                                    cached_vec[c_idx] = op.dst;
+                                                }
+                                            };
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                            match op.kind == OP_STORE64 {
+                                true -> {
+                                    // Aligned 8-byte store inside a 32-byte chunk updates its qword lane.
+                                    let rem: u32 = op.offset % 32u32;
+                                    let chunk_off: u32 = match op.offset >= rem {
+                                        true -> op.offset - rem,
+                                        false -> 0u32
+                                    };
+                                    let lane: u32 = rem / 8u32;
+                                    let is_aligned_qword: bool = (op.offset % 8u32) == 0u32 && op.access_bytes == 8u32 && lane < 4u32;
+                                    let c_idx: u64 = find_chunk(chunks, op.slot_id, chunk_off, 0u64);
+                                    match is_aligned_qword && c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
+                                        true -> {
+                                            let c_bit: u64 = bit_u64(c_idx as u32);
+                                            let had_pending: bool = (next_pending & c_bit) != 0u64;
+                                            match had_pending {
+                                                true -> {
+                                                    next_flushes = safe_add_u32(next_flushes, 1u32);
+                                                    next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
+                                                    outcome = RewriteOutcome {
+                                                        action: ACTION_FLUSH_AND_KEEP,
+                                                        forwarded_vreg: NO_VREG,
+                                                        flushed_before: true
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            cached_vec[c_idx] = NO_VREG;
+                                            qword_valid_mask[c_idx] = qword_valid_mask[c_idx] | bit_u32(lane);
+                                        },
+                                        false -> {
+                                            let needed: u32 = count_overlapping_pending(
+                                                chunks,
+                                                op.slot_id,
+                                                op.offset,
+                                                op.access_bytes,
+                                                0u64,
+                                                next_pending,
+                                                0u32
+                                            );
+                                            next_flushes = safe_add_u32(next_flushes, needed);
+                                            next_pending = invalidate_overlapping_chunks(
+                                                chunks,
+                                                op.slot_id,
+                                                op.offset,
+                                                op.access_bytes,
+                                                0u64,
+                                                cached_vec,
+                                                qword_valid_mask,
+                                                next_pending,
+                                                needed
+                                            );
+                                            match needed > 0u32 {
+                                                true -> {
+                                                    outcome = RewriteOutcome {
+                                                        action: ACTION_FLUSH_AND_KEEP,
+                                                        forwarded_vreg: NO_VREG,
+                                                        flushed_before: true
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        }
+                                    };
+                                },
+                                false -> {
+                                    match op.kind == OP_LOAD64 || op.kind == OP_SCALAR_CLOBBER {
+                                        true -> {
+                                            let needed: u32 = count_overlapping_pending(
+                                                chunks,
+                                                op.slot_id,
+                                                op.offset,
+                                                op.access_bytes,
+                                                0u64,
+                                                next_pending,
+                                                0u32
+                                            );
+                                            next_flushes = safe_add_u32(next_flushes, needed);
+                                            next_pending = invalidate_overlapping_chunks(
+                                                chunks,
+                                                op.slot_id,
+                                                op.offset,
+                                                op.access_bytes,
+                                                0u64,
+                                                cached_vec,
+                                                qword_valid_mask,
+                                                next_pending,
+                                                needed
+                                            );
+                                            match needed > 0u32 {
+                                                true -> {
+                                                    outcome = RewriteOutcome {
+                                                        action: ACTION_FLUSH_AND_KEEP,
+                                                        forwarded_vreg: NO_VREG,
+                                                        flushed_before: true
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+
+            match idx < outcomes.length {
+                true -> {
+                    outcomes[idx] = outcome;
+                },
+                false -> {
+                }
+            };
+
+            step_block_promo(
+                insts,
+                idx + 1u64,
+                chunks,
+                live_out_mask,
+                cached_vec,
+                qword_valid_mask,
+                outcomes,
+                next_pending,
+                next_fwd,
+                next_reasm,
+                next_flushes,
+                next_dead
+            )
+        }
+    }
+}
+
+public machine promote_vec256_block(
+    insts: @[InstOp],
+    chunks: @[ChunkDesc],
+    live_out_mask: u64,
+    cached_vec_scratch: @mutable [u32],
+    qword_valid_scratch: @mutable [u32],
+    outcomes: @mutable [RewriteOutcome]
+) -> BlockPromoSummary {
+    init_u32_slice(cached_vec_scratch, 0u64, NO_VREG);
+    init_u32_slice(qword_valid_scratch, 0u64, 0u32);
+    step_block_promo(insts, 0u64, chunks, live_out_mask, cached_vec_scratch, qword_valid_scratch, outcomes, 0u64, 0u32, 0u32, 0u32, 0u32)
+}
