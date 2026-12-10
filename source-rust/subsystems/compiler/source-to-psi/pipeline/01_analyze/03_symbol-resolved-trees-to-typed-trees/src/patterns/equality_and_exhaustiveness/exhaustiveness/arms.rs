@@ -63,49 +63,55 @@ pub(super) fn boolean_constraint(
         })
 }
 
+fn classify_single_conjunct(scope: &DispatchScope<'_>, conjunct: ExpressionHandle) -> ArmShape {
+    let program = scope.program;
+    if let Some(claim) = classify_membership_union(scope, conjunct) {
+        return if claim.covered.is_some() {
+            ArmShape::Finite(vec![FiniteConstraint::Case(claim)])
+        } else {
+            ArmShape::UncountedCase(claim)
+        };
+    }
+    if let Some(value) = closed_boolean_guard(program, conjunct) {
+        return if value {
+            ArmShape::Default
+        } else {
+            ArmShape::Opaque
+        };
+    }
+    if let ExpressionNode::Binary(binary) = program.tables.bodies.expressions.expression(conjunct) {
+        if let Some(constraint) = boolean_constraint(program, binary) {
+            return ArmShape::Finite(vec![constraint]);
+        }
+        if matches!(
+            binary.operator,
+            BinaryOperator::Equal | BinaryOperator::NotEqual
+        ) {
+            return ArmShape::Compare {
+                left: binary.left,
+                right: binary.right,
+                negated: binary.operator == BinaryOperator::NotEqual,
+            };
+        }
+    }
+    ArmShape::Opaque
+}
+
 pub(super) fn classify_arm(scope: &DispatchScope<'_>, guard: &TransitionGuardNode) -> ArmShape {
     let program = scope.program;
     let TransitionGuardNode::When(expression) = guard else {
         return ArmShape::Default;
     };
 
+    if !matches!(
+        program.tables.bodies.expressions.expression(*expression),
+        ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And
+    ) {
+        return classify_single_conjunct(scope, *expression);
+    }
+
     let mut conjuncts = Vec::new();
     flatten_binary(program, *expression, BinaryOperator::And, &mut conjuncts);
-
-    if let [conjunct] = conjuncts[..] {
-        if let Some(claim) = classify_membership_union(scope, conjunct) {
-            return if claim.covered.is_some() {
-                ArmShape::Finite(vec![FiniteConstraint::Case(claim)])
-            } else {
-                ArmShape::UncountedCase(claim)
-            };
-        }
-        if let Some(value) = closed_boolean_guard(program, conjunct) {
-            return if value {
-                ArmShape::Default
-            } else {
-                ArmShape::Opaque
-            };
-        }
-        if let ExpressionNode::Binary(binary) =
-            program.tables.bodies.expressions.expression(conjunct)
-        {
-            if let Some(constraint) = boolean_constraint(program, binary) {
-                return ArmShape::Finite(vec![constraint]);
-            }
-            if matches!(
-                binary.operator,
-                BinaryOperator::Equal | BinaryOperator::NotEqual
-            ) {
-                return ArmShape::Compare {
-                    left: binary.left,
-                    right: binary.right,
-                    negated: binary.operator == BinaryOperator::NotEqual,
-                };
-            }
-        }
-        return ArmShape::Opaque;
-    }
 
     let mut constraints = Vec::new();
     let mut first_case_claim = None;
@@ -152,10 +158,35 @@ fn classify_membership_union(
     expression: ExpressionHandle,
 ) -> Option<CaseClaim> {
     let program = scope.program;
+    let expressions = &program.tables.bodies.expressions;
+    match expressions.expression(expression) {
+        ExpressionNode::Membership(membership) => {
+            return match classify_membership_leaf(scope, membership) {
+                LeafContribution::Tags {
+                    data_index,
+                    variants,
+                } => Some(CaseClaim {
+                    data_index,
+                    subject: membership.value,
+                    epoch: 0,
+                    covered: Some(variants),
+                }),
+                LeafContribution::Predicate { data_index } => Some(CaseClaim {
+                    data_index,
+                    subject: membership.value,
+                    epoch: 0,
+                    covered: None,
+                }),
+                LeafContribution::NotCase => None,
+            };
+        }
+        ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::Or => {}
+        _ => return None,
+    }
+
     let mut leaves = Vec::new();
     flatten_binary(program, expression, BinaryOperator::Or, &mut leaves);
 
-    let expressions = &program.tables.bodies.expressions;
     let mut subject = ExpressionHandle::invalid();
     let mut data_index: Option<usize> = None;
     let mut variants: Vec<usize> = Vec::new();
@@ -395,10 +426,11 @@ pub(super) fn uncovered_case_names(
         .data_members(definition.members)
         .iter()
         .filter_map(|member| match member {
-            DataMember::Variant(variant) => Some(variant.name.as_str().to_owned()),
+            DataMember::Variant(variant) => Some(variant.name.as_str()),
             DataMember::Field(_) => None,
         })
         .zip(covered.iter())
-        .filter_map(|(name, covered)| (!covered).then_some(name))
+        .filter(|&(_, covered)| !covered)
+        .map(|(name, _)| name.to_owned())
         .collect()
 }

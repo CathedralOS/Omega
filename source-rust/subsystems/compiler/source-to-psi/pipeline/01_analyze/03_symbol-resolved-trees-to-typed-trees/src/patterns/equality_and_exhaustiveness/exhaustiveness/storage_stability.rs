@@ -17,8 +17,9 @@ use resolved::types::TypeReference;
 pub(super) fn guard_may_change_storage(scope: &DispatchScope<'_>, root: ExpressionHandle) -> bool {
     let program = scope.program;
     let expressions = &program.tables.bodies.expressions;
-    let mut pending = vec![root];
-    while let Some(expression) = pending.pop() {
+    let mut current = Some(root);
+    let mut pending = Vec::new();
+    while let Some(expression) = current.take().or_else(|| pending.pop()) {
         match expressions.expression(expression) {
             ExpressionNode::Call(_)
             | ExpressionNode::Atomic(_)
@@ -46,35 +47,42 @@ pub(super) fn guard_may_change_storage(scope: &DispatchScope<'_>, root: Expressi
                 } else if !builtin_binary_subject(scope, binary) {
                     return true;
                 }
-                pending.extend([binary.left, binary.right]);
+                current = Some(binary.left);
+                pending.push(binary.right);
             }
-            ExpressionNode::RequirementBinding(binding) => pending.push(binding.machine),
-            ExpressionNode::Unary(unary) => pending.push(unary.operand),
+            ExpressionNode::RequirementBinding(binding) => current = Some(binding.machine),
+            ExpressionNode::Unary(unary) => current = Some(unary.operand),
             ExpressionNode::Cast(cast) => {
                 if builtin_conversion_type(program, cast).is_none() {
                     return true;
                 }
-                pending.push(cast.value);
+                current = Some(cast.value);
             }
             ExpressionNode::Member(member) => {
                 if !live_symbol(program, coverage_member_symbol(scope, member)) {
                     return true;
                 }
-                pending.push(member.receiver);
+                current = Some(member.receiver);
             }
             ExpressionNode::Indexed(indexed) => {
                 if builtin_index_element_type(scope, indexed).is_none() {
                     return true;
                 }
-                pending.extend([indexed.collection, indexed.index]);
+                current = Some(indexed.collection);
+                pending.push(indexed.index);
             }
-            ExpressionNode::Membership(membership) => pending.push(membership.value),
-            ExpressionNode::Borrow(borrow) => pending.push(borrow.target),
-            ExpressionNode::Range(range) => pending.extend(
-                [range.start, range.end]
-                    .into_iter()
-                    .filter(|child| child.is_valid()),
-            ),
+            ExpressionNode::Membership(membership) => current = Some(membership.value),
+            ExpressionNode::Borrow(borrow) => current = Some(borrow.target),
+            ExpressionNode::Range(range) => {
+                if range.start.is_valid() {
+                    current = Some(range.start);
+                    if range.end.is_valid() {
+                        pending.push(range.end);
+                    }
+                } else if range.end.is_valid() {
+                    current = Some(range.end);
+                }
+            }
             // Saved subjects were evaluated by their capture, not by this guard.
             ExpressionNode::SavedSubject(_)
             | ExpressionNode::Boolean(_)

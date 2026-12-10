@@ -1,0 +1,305 @@
+use matrix_search.omg as ms;
+use arm_dispatch.omg as ad;
+
+public trait ExhaustivenessTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_matrix_search_and_short_circuit_clause_pruning()
+    satisfies ExhaustivenessTests::run
+    crashes? Trap
+{
+    // 2 axes: axis 0 is Bool (arity 2), axis 1 is 3-case sum (arity 3).
+    let axes: [|ms|::FiniteAxis; 2] = [
+        |ms|::FiniteAxis { subject_id: 1u32, epoch: 0u32, is_bool: true, arity: 2u64 },
+        |ms|::FiniteAxis { subject_id: 2u32, epoch: 0u32, is_bool: false, arity: 3u64 }
+    ];
+    // Complete matrix:
+    // arm 0: false && (case 0 | case 1 | case 2) -> mask 0b111 = 7
+    // arm 1: true && (case 0 | case 1) -> mask 0b011 = 3
+    // arm 2: true && (case 2) -> mask 0b100 = 4
+    let ranges_ok: [|ms|::ArmRange; 3] = [
+        |ms|::ArmRange { start: 0u64, end: 2u64 },
+        |ms|::ArmRange { start: 2u64, end: 4u64 },
+        |ms|::ArmRange { start: 4u64, end: 6u64 }
+    ];
+    let cons_ok: [|ms|::ArmConstraint; 6] = [
+        |ms|::ArmConstraint {
+            arm_id: 0u32,
+            axis_idx: 0u64,
+            is_bool: true,
+            expected_bool: false,
+            variant_mask: 0u64
+        },
+        |ms|::ArmConstraint {
+            arm_id: 0u32,
+            axis_idx: 1u64,
+            is_bool: false,
+            expected_bool: false,
+            variant_mask: 7u64
+        },
+        |ms|::ArmConstraint {
+            arm_id: 1u32,
+            axis_idx: 0u64,
+            is_bool: true,
+            expected_bool: true,
+            variant_mask: 0u64
+        },
+        |ms|::ArmConstraint {
+            arm_id: 1u32,
+            axis_idx: 1u64,
+            is_bool: false,
+            expected_bool: false,
+            variant_mask: 3u64
+        },
+        |ms|::ArmConstraint {
+            arm_id: 2u32,
+            axis_idx: 0u64,
+            is_bool: true,
+            expected_bool: true,
+            variant_mask: 0u64
+        },
+        |ms|::ArmConstraint {
+            arm_id: 2u32,
+            axis_idx: 1u64,
+            is_bool: false,
+            expected_bool: false,
+            variant_mask: 4u64
+        }
+    ];
+    mutable assign: [u64; 2] = [0u64, 0u64];
+    let res_ok: |ms|::MatrixResult = |ms|::first_uncovered_assignment(@axes[..], @ranges_ok[..], @cons_ok[..], @mutable assign[..], 1024u64);
+    require_true(res_ok.status == 0u8);
+
+    // Drop arm 2 -> (true, case 2) => [1, 2] must be reported uncovered.
+    let ranges_miss: [|ms|::ArmRange; 2] = [
+        |ms|::ArmRange { start: 0u64, end: 2u64 },
+        |ms|::ArmRange { start: 2u64, end: 4u64 }
+    ];
+    let res_miss: |ms|::MatrixResult = |ms|::first_uncovered_assignment(@axes[..], @ranges_miss[..], @cons_ok[..], @mutable assign[..], 1024u64);
+    require_true(res_miss.status == 1u8);
+    require_true(assign[0u64] == 1u64 && assign[1u64] == 2u64);
+
+    // Uninhabited axis (arity 0) is immediately Complete.
+    let empty_axes: [|ms|::FiniteAxis; 1] = [|ms|::FiniteAxis { subject_id: 1u32, epoch: 0u32, is_bool: false, arity: 0u64 }];
+    let res_empty: |ms|::MatrixResult = |ms|::first_uncovered_assignment(@empty_axes[..], @ranges_miss[..], @cons_ok[..], @mutable assign[..], 1024u64);
+    require_true(res_empty.status == 0u8);
+
+    // Default-domain clause refutation:
+    // ((self in case 10) && (type 1 == type 2)) || ((self in case 20) && (type 2 == type 2))
+    // For case 10: (T && F) || (F && T) -> False (1u8) => case 10 is excluded!
+    // For case 20: (F && F) || (T && T) -> True (2u8) => case 20 stays possible!
+    let nodes: [|ms|::ClauseNode; 7] = [
+        |ms|::ClauseNode {
+            kind: 5u8,
+            left: 0u64,
+            right: 0u64,
+            bool_val: false,
+            case_id: 10u32,
+            type_a: 0u32,
+            type_b: 0u32
+        },
+        |ms|::ClauseNode {
+            kind: 3u8,
+            left: 0u64,
+            right: 0u64,
+            bool_val: false,
+            case_id: 0u32,
+            type_a: 1u32,
+            type_b: 2u32
+        },
+        |ms|::ClauseNode {
+            kind: 1u8,
+            left: 0u64,
+            right: 1u64,
+            bool_val: false,
+            case_id: 0u32,
+            type_a: 0u32,
+            type_b: 0u32
+        },
+        |ms|::ClauseNode {
+            kind: 5u8,
+            left: 0u64,
+            right: 0u64,
+            bool_val: false,
+            case_id: 20u32,
+            type_a: 0u32,
+            type_b: 0u32
+        },
+        |ms|::ClauseNode {
+            kind: 3u8,
+            left: 0u64,
+            right: 0u64,
+            bool_val: false,
+            case_id: 0u32,
+            type_a: 2u32,
+            type_b: 2u32
+        },
+        |ms|::ClauseNode {
+            kind: 1u8,
+            left: 3u64,
+            right: 4u64,
+            bool_val: false,
+            case_id: 0u32,
+            type_a: 0u32,
+            type_b: 0u32
+        },
+        |ms|::ClauseNode {
+            kind: 2u8,
+            left: 2u64,
+            right: 5u64,
+            bool_val: false,
+            case_id: 0u32,
+            type_a: 0u32,
+            type_b: 0u32
+        }
+    ];
+    mutable clause_vals: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(|ms|::eval_clauses_for_case(@nodes[..], @mutable clause_vals[..], 6u64, 10u32) == 1u8);
+    require_true(|ms|::eval_clauses_for_case(@nodes[..], @mutable clause_vals[..], 6u64, 20u32) == 2u8);
+}
+
+public machine test_arm_dispatch_default_fast_path_compare_pair_and_storage_epochs()
+    satisfies ExhaustivenessTests::run
+    crashes? Trap
+{
+    let empty_c: |ad|::CompareRecord = |ad|::CompareRecord {
+        left_id: 0u32,
+        right_id: 0u32,
+        left_epoch: 0u32,
+        right_epoch: 0u32,
+        negated: false
+    };
+    mutable scratch: [|ad|::CompareRecord; 4] = [empty_c, empty_c, empty_c, empty_c];
+
+    // 1. Default arm fast-path closes immediately.
+    let with_default: [|ad|::GuardArm; 2] = [
+        |ad|::GuardArm {
+            kind: 3u8,
+            may_change_storage: true,
+            subject_id: 0u32,
+            rhs_id: 0u32,
+            subject_unchanged: false,
+            rhs_unchanged: false,
+            negated: false,
+            variant_mask: 0u64
+        },
+        |ad|::GuardArm {
+            kind: 0u8,
+            may_change_storage: false,
+            subject_id: 0u32,
+            rhs_id: 0u32,
+            subject_unchanged: false,
+            rhs_unchanged: false,
+            negated: false,
+            variant_mask: 0u64
+        }
+    ];
+    let v_def: |ad|::DispatchVerdict = |ad|::check_single_subject_dispatch(@with_default[..], 7u64, @mutable scratch[..]);
+    require_true(v_def.status == 0u8);
+
+    // 2. Complementary compare pair on same storage epoch closes.
+    let cmp_same: [|ad|::GuardArm; 2] = [
+        |ad|::GuardArm {
+            kind: 2u8,
+            may_change_storage: false,
+            subject_id: 1u32,
+            rhs_id: 2u32,
+            subject_unchanged: false,
+            rhs_unchanged: false,
+            negated: false,
+            variant_mask: 0u64
+        },
+        |ad|::GuardArm {
+            kind: 2u8,
+            may_change_storage: false,
+            subject_id: 1u32,
+            rhs_id: 2u32,
+            subject_unchanged: false,
+            rhs_unchanged: false,
+            negated: true,
+            variant_mask: 0u64
+        }
+    ];
+    let v_cmp_ok: |ad|::DispatchVerdict = |ad|::check_single_subject_dispatch(@cmp_same[..], 0u64, @mutable scratch[..]);
+    require_true(v_cmp_ok.status == 0u8);
+
+    // 3. Storage-mutating guard between == and != splits epochs -> FallThrough (3u8).
+    let cmp_split: [|ad|::GuardArm; 3] = [
+        |ad|::GuardArm {
+            kind: 2u8,
+            may_change_storage: false,
+            subject_id: 1u32,
+            rhs_id: 2u32,
+            subject_unchanged: false,
+            rhs_unchanged: false,
+            negated: false,
+            variant_mask: 0u64
+        },
+        |ad|::GuardArm {
+            kind: 3u8,
+            may_change_storage: true,
+            subject_id: 0u32,
+            rhs_id: 0u32,
+            subject_unchanged: false,
+            rhs_unchanged: false,
+            negated: false,
+            variant_mask: 0u64
+        },
+        |ad|::GuardArm {
+            kind: 2u8,
+            may_change_storage: false,
+            subject_id: 1u32,
+            rhs_id: 2u32,
+            subject_unchanged: false,
+            rhs_unchanged: false,
+            negated: true,
+            variant_mask: 0u64
+        }
+    ];
+    let v_cmp_bad: |ad|::DispatchVerdict = |ad|::check_single_subject_dispatch(@cmp_split[..], 0u64, @mutable scratch[..]);
+    require_true(v_cmp_bad.status == 3u8);
+
+    // 4. Single-axis sum coverage missing case 2 (bit 2 = 4) -> UncoveredCase (1u8) with missing_mask == 4.
+    let partial_cases: [|ad|::GuardArm; 2] = [
+        |ad|::GuardArm {
+            kind: 1u8,
+            may_change_storage: false,
+            subject_id: 5u32,
+            rhs_id: 0u32,
+            subject_unchanged: true,
+            rhs_unchanged: false,
+            negated: false,
+            variant_mask: 1u64
+        },
+        |ad|::GuardArm {
+            kind: 1u8,
+            may_change_storage: false,
+            subject_id: 5u32,
+            rhs_id: 0u32,
+            subject_unchanged: true,
+            rhs_unchanged: false,
+            negated: false,
+            variant_mask: 2u64
+        }
+    ];
+    let v_miss: |ad|::DispatchVerdict = |ad|::check_single_subject_dispatch(@partial_cases[..], 7u64, @mutable scratch[..]);
+    require_true(v_miss.status == 1u8);
+    require_true(v_miss.missing_mask == 4u64);
+}

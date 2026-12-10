@@ -29,59 +29,81 @@ pub(crate) fn validate_case_dispatch_exhaustiveness_in(
     program: &SymbolResolvedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
 ) -> Result<(), Diagnostic> {
+    let mut run = Vec::new();
     for (ordinal, machine) in program.machines.iter().enumerate() {
         if ordinal < cohort.machines && !cohort.completes(machine.symbol) {
             continue;
         }
         for state_handle in program.machine_state_handles(machine.states) {
             let state = program.machine_state(*state_handle);
+            let statements = program.state_body(state);
+            if !statements
+                .iter()
+                .any(|statement| matches!(statement, StatementNode::Transition(_)))
+            {
+                continue;
+            }
             let mut scope = DispatchScope {
                 program,
                 machine,
                 state,
                 bindings: Vec::new(),
             };
-            scope.bindings = coverage_bindings(&scope);
-            // A local typed from its initializer can read another local, as
-            // the hoisted subject `items[index]` reads `index`. Its type is
-            // only known once that local has a binding, so repeat until no
-            // binding changes; each pass can settle at least one more local.
-            for _ in 0..program.state_locals(state).count() {
-                let next = coverage_bindings(&scope);
-                if next == scope.bindings {
-                    break;
-                }
-                scope.bindings = next;
-            }
-            let statements = program.state_body(state);
-            let location = if machine.name.as_str().rsplit("::").next() == Some(state.name.as_str())
-            {
-                machine.name.as_str().to_owned()
-            } else {
-                format!("{}::{}", machine.name, state.name)
-            };
+            let mut bindings_ready = false;
 
-            let mut run = Vec::new();
+            run.clear();
             for statement in statements {
                 match statement {
                     StatementNode::Transition(transition) => {
                         run.push(&transition.guard);
                         if transition.ends_dispatch {
-                            check_dispatch_run(&scope, &run, &location)?;
+                            check_dispatch_run(&mut scope, &mut bindings_ready, &run)?;
                             run.clear();
                         }
                     }
                     _ => {
-                        check_dispatch_run(&scope, &run, &location)?;
-                        run.clear();
+                        if !run.is_empty() {
+                            check_dispatch_run(&mut scope, &mut bindings_ready, &run)?;
+                            run.clear();
+                        }
                     }
                 }
             }
-            check_dispatch_run(&scope, &run, &location)?;
+            if !run.is_empty() {
+                check_dispatch_run(&mut scope, &mut bindings_ready, &run)?;
+                run.clear();
+            }
         }
     }
 
     Ok(())
+}
+
+fn ensure_coverage_bindings(scope: &mut DispatchScope<'_>, ready: &mut bool) {
+    if *ready {
+        return;
+    }
+    *ready = true;
+    scope.bindings = coverage_bindings(scope);
+    // A local typed from its initializer can read another local, as
+    // the hoisted subject `items[index]` reads `index`. Its type is
+    // only known once that local has a binding, so repeat until no
+    // binding changes; each pass can settle at least one more local.
+    for _ in 0..scope.program.state_locals(scope.state).count() {
+        let next = coverage_bindings(scope);
+        if next == scope.bindings {
+            break;
+        }
+        scope.bindings = next;
+    }
+}
+
+fn format_dispatch_location(scope: &DispatchScope<'_>) -> String {
+    if scope.machine.name.as_str().rsplit("::").next() == Some(scope.state.name.as_str()) {
+        scope.machine.name.as_str().to_owned()
+    } else {
+        format!("{}::{}", scope.machine.name, scope.state.name)
+    }
 }
 
 enum ArmShape {
@@ -131,14 +153,20 @@ struct DispatchScope<'a> {
 }
 
 fn check_dispatch_run(
-    scope: &DispatchScope<'_>,
+    scope: &mut DispatchScope<'_>,
+    bindings_ready: &mut bool,
     run: &[&TransitionGuardNode],
-    location: &str,
 ) -> Result<(), Diagnostic> {
-    let program = scope.program;
-    if run.is_empty() {
+    if run.is_empty()
+        || run
+            .iter()
+            .any(|guard| !matches!(guard, TransitionGuardNode::When(_)))
+    {
         return Ok(());
     }
+    ensure_coverage_bindings(scope, bindings_ready);
+    let scope: &DispatchScope<'_> = scope;
+    let program = scope.program;
     // Target or continuation metadata cannot prove that a guard matches.
     // Only the arms inside this authored dispatch contribute coverage.
     let mut finite_arms: Vec<Vec<FiniteConstraint>> = Vec::new();
@@ -232,6 +260,7 @@ fn check_dispatch_run(
         match first_uncovered_assignment(scope, &axes, &finite_arms) {
             MatrixCoverage::Complete => return Ok(()),
             MatrixCoverage::TooLarge => {
+                let location = format_dispatch_location(scope);
                 return Err(Diagnostic::error(format!(
                     "transition pattern matrix in `{location}` is too large for the exhaustiveness proof; add a `_` arm"
                 ))
@@ -242,6 +271,7 @@ fn check_dispatch_run(
                     .iter()
                     .all(|axis| matches!(axis.kind, FiniteAxisKind::Bool))
                 {
+                    let location = format_dispatch_location(scope);
                     return Err(Diagnostic::error(format!(
                         "transition dispatch in `{location}` can fall through: no arm matches when every guard is false, and no `_` arm exists; add a `_ ->` arm (or complete the `true`/`false` pair)"
                     ))
@@ -288,6 +318,7 @@ fn check_dispatch_run(
                     .with_refusal_kind(TypingRefusalKind::DispatchUncoveredSubject));
                 }
 
+                let location = format_dispatch_location(scope);
                 if !uncounted_claims.is_empty() || has_opaque_arm {
                     return Err(Diagnostic::error(format!(
                         "transition pattern matrix in `{location}` is not exhaustive: it relies on arms the compiler cannot count (predicate domains, guarded patterns, or value compares); add a `_` arm"
@@ -303,6 +334,7 @@ fn check_dispatch_run(
         }
     }
 
+    let location = format_dispatch_location(scope);
     Err(Diagnostic::error(format!(
         "transition dispatch in `{location}` can fall through: no arm matches when every \
      guard is false, and no `_` arm exists; add a `_ ->` arm (or complete the \

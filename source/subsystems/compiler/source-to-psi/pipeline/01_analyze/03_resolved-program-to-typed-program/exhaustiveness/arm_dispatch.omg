@@ -1,0 +1,318 @@
+// Stage 03 transition dispatch run exhaustiveness checking:
+// default-arm fast path, storage-epoch advancement, complementary compare-pair closure,
+// and single-axis variant bitmask coverage.
+// Mirrors: `03_symbol-resolved-trees-to-typed-trees/src/patterns/equality_and_exhaustiveness/exhaustiveness/{exhaustiveness,arms,storage_stability}.rs`
+// GuardArm kind codes: 0 = Default, 1 = Case, 2 = Compare, 3 = Opaque
+// DispatchVerdict status codes:
+// 0 = Exhaustive, 1 = UncoveredCase, 2 = UncountableWithOpaque, 3 = FallThrough
+public data GuardArm [copy] {
+    kind: u8;
+    may_change_storage: bool;
+    subject_id: u32;
+    rhs_id: u32;
+    subject_unchanged: bool;
+    rhs_unchanged: bool;
+    negated: bool;
+    variant_mask: u64;
+}
+
+public data CompareRecord [copy] {
+    left_id: u32;
+    right_id: u32;
+    left_epoch: u32;
+    right_epoch: u32;
+    negated: bool;
+}
+
+public data DispatchVerdict [copy] {
+    status: u8;
+    missing_mask: u64;
+}
+
+machine run_has_default(
+    arms: @[GuardArm]
+) -> bool {
+    walk(arms, arms.length)
+
+    machine walk(
+        arms: @[GuardArm],
+        remaining: u64
+    ) -> bool
+        requires remaining <= arms.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = arms.length - remaining;
+                let a: GuardArm = arms[idx];
+                match !a.may_change_storage && a.kind == 0u8 {
+                    true -> true,
+                    false -> walk(arms, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_matching_negated_compare(
+    compares: @[CompareRecord],
+    count: u64,
+    left_id: u32,
+    right_id: u32,
+    left_epoch: u32,
+    right_epoch: u32
+) -> bool {
+    let bound: u64 = match count <= compares.length {
+        true -> count,
+        false -> compares.length
+    };
+    walk(compares, bound, left_id, right_id, left_epoch, right_epoch, bound)
+
+    machine walk(
+        compares: @[CompareRecord],
+        bound: u64,
+        left_id: u32,
+        right_id: u32,
+        left_epoch: u32,
+        right_epoch: u32,
+        remaining: u64
+    ) -> bool
+        requires bound <= compares.length
+        requires remaining <= bound
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = bound - remaining;
+                let c: CompareRecord = compares[idx];
+                match c.negated && c.left_id == left_id && c.right_id == right_id && c.left_epoch == left_epoch && c.right_epoch == right_epoch {
+                    true -> true,
+                    false -> walk(compares, bound, left_id, right_id, left_epoch, right_epoch, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine compare_pair_closes(
+    compares: @[CompareRecord],
+    count: u64
+) -> bool {
+    let bound: u64 = match count <= compares.length {
+        true -> count,
+        false -> compares.length
+    };
+    walk(compares, bound, bound)
+
+    machine walk(
+        compares: @[CompareRecord],
+        bound: u64,
+        remaining: u64
+    ) -> bool
+        requires bound <= compares.length
+        requires remaining <= bound
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = bound - remaining;
+                let c: CompareRecord = compares[idx];
+                match !c.negated && has_matching_negated_compare(compares, bound, c.left_id, c.right_id, c.left_epoch, c.right_epoch) {
+                    true -> true,
+                    false -> walk(compares, bound, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine check_single_subject_dispatch(
+    arms: @[GuardArm],
+    possible_variant_mask: u64,
+    compare_scratch: @mutable [CompareRecord]
+) -> DispatchVerdict {
+    match arms.length == 0u64 {
+        true -> DispatchVerdict { status: 0u8, missing_mask: 0u64 },
+        false ->
+            match run_has_default(arms) {
+                true -> DispatchVerdict { status: 0u8, missing_mask: 0u64 },
+                false -> scan(arms, possible_variant_mask, compare_scratch, arms.length, 1u32, 0u64, 0u64, 0u32, 0u32, false, false)
+            }
+    }
+
+    machine scan(
+        arms: @[GuardArm],
+        possible_variant_mask: u64,
+        compares: @mutable [CompareRecord],
+        remaining: u64,
+        epoch: u32,
+        compare_count: u64,
+        covered_mask: u64,
+        case_subject: u32,
+        case_epoch: u32,
+        has_case: bool,
+        has_opaque: bool
+    ) -> DispatchVerdict
+        requires remaining <= arms.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false ->
+                match compare_pair_closes(@compares[..], compare_count) {
+                    true -> DispatchVerdict { status: 0u8, missing_mask: 0u64 },
+                    false ->
+                        match has_case {
+                            true -> {
+                                let missing: u64 = possible_variant_mask & (~covered_mask);
+                                match missing == 0u64 {
+                                    true -> DispatchVerdict { status: 0u8, missing_mask: 0u64 },
+                                    false ->
+                                        match has_opaque {
+                                            true -> DispatchVerdict { status: 2u8, missing_mask: missing },
+                                            false -> DispatchVerdict { status: 1u8, missing_mask: missing }
+                                        }
+                                }
+                            },
+                            false -> DispatchVerdict { status: 3u8, missing_mask: 0u64 }
+                        }
+                },
+            true -> {
+                let idx: u64 = arms.length - remaining;
+                let a: GuardArm = arms[idx];
+                match a.may_change_storage {
+                    true -> {
+                        let next_ep: u32 = match epoch < 4294967295u32 {
+                            true -> epoch + 1u32,
+                            false -> epoch
+                        };
+                        scan(
+                            arms,
+                            possible_variant_mask,
+                            compares,
+                            remaining - 1u64,
+                            next_ep,
+                            compare_count,
+                            covered_mask,
+                            case_subject,
+                            case_epoch,
+                            has_case,
+                            true
+                        )
+                    },
+                    false ->
+                        match a.kind == 1u8 {
+                            true -> {
+                                let ep: u32 = match a.subject_unchanged {
+                                    true -> 0u32,
+                                    false -> epoch
+                                };
+                                match has_case {
+                                    false ->
+                                        scan(
+                                            arms,
+                                            possible_variant_mask,
+                                            compares,
+                                            remaining - 1u64,
+                                            epoch,
+                                            compare_count,
+                                            a.variant_mask,
+                                            a.subject_id,
+                                            ep,
+                                            true,
+                                            has_opaque
+                                        ),
+                                    true ->
+                                        match a.subject_id == case_subject && ep == case_epoch {
+                                            true ->
+                                                scan(
+                                                    arms,
+                                                    possible_variant_mask,
+                                                    compares,
+                                                    remaining - 1u64,
+                                                    epoch,
+                                                    compare_count,
+                                                    covered_mask | a.variant_mask,
+                                                    case_subject,
+                                                    case_epoch,
+                                                    true,
+                                                    has_opaque
+                                                ),
+                                            false ->
+                                                scan(
+                                                    arms,
+                                                    possible_variant_mask,
+                                                    compares,
+                                                    remaining - 1u64,
+                                                    epoch,
+                                                    compare_count,
+                                                    covered_mask,
+                                                    case_subject,
+                                                    case_epoch,
+                                                    true,
+                                                    true
+                                                )
+                                        }
+                                }
+                            },
+                            false ->
+                                match a.kind == 2u8 {
+                                    true -> {
+                                        let l_ep: u32 = match a.subject_unchanged {
+                                            true -> 0u32,
+                                            false -> epoch
+                                        };
+                                        let r_ep: u32 = match a.rhs_unchanged {
+                                            true -> 0u32,
+                                            false -> epoch
+                                        };
+                                        let next_cnt: u64 = match compare_count < compares.length {
+                                            true -> {
+                                                compares[compare_count] = CompareRecord {
+                                                    left_id: a.subject_id,
+                                                    right_id: a.rhs_id,
+                                                    left_epoch: l_ep,
+                                                    right_epoch: r_ep,
+                                                    negated: a.negated
+                                                };
+                                                compare_count + 1u64
+                                            },
+                                            false -> compare_count
+                                        };
+                                        scan(
+                                            arms,
+                                            possible_variant_mask,
+                                            compares,
+                                            remaining - 1u64,
+                                            epoch,
+                                            next_cnt,
+                                            covered_mask,
+                                            case_subject,
+                                            case_epoch,
+                                            has_case,
+                                            has_opaque
+                                        )
+                                    },
+                                    false ->
+                                        scan(
+                                            arms,
+                                            possible_variant_mask,
+                                            compares,
+                                            remaining - 1u64,
+                                            epoch,
+                                            compare_count,
+                                            covered_mask,
+                                            case_subject,
+                                            case_epoch,
+                                            has_case,
+                                            true
+                                        )
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

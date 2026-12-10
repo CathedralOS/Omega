@@ -1,0 +1,8 @@
+use exhaustiveness_test.omg as et;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "exhaustiveness" };
+    _ = builder.tests.group::<|et|::ExhaustivenessTests::run>();
+}
