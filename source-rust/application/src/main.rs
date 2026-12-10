@@ -116,25 +116,32 @@ fn run_on_execution_budget(
             return ExitCode::FAILURE;
         }
     };
-    budget.run(move || match invocation {
-        Invocation::Compile(request) => commands::compile::run(request, output),
-        Invocation::Run(request) => commands::run::run(request, output),
-        Invocation::InspectTerminal(request @ InspectTerminalArguments::Source { .. }) => {
-            commands::inspect::run(request, output);
+    budget.run(move || {
+        if matches!(invocation, Invocation::Compile(_) | Invocation::Run(_))
+            && worker_budget::current_workers() > 1
+        {
+            worker_budget::spawn(compiler::warm_integer_proof_prefix);
         }
-        Invocation::Package {
-            command,
-            options,
-            accept_all,
-        } => commands::packages::run(command, options, accept_all, output),
-        Invocation::AuditPackages(request) => commands::packages::run_audit(request),
-        Invocation::Help(_)
-        | Invocation::Version
-        | Invocation::ParseSource(_)
-        | Invocation::FormatSource { .. }
-        | Invocation::InspectTerminal(InspectTerminalArguments::Artifact { .. })
-        | Invocation::AuditSource(_) => {
-            unreachable!("handled before worker startup")
+        match invocation {
+            Invocation::Compile(request) => commands::compile::run(request, output),
+            Invocation::Run(request) => commands::run::run(request, output),
+            Invocation::InspectTerminal(request @ InspectTerminalArguments::Source { .. }) => {
+                commands::inspect::run(request, output);
+            }
+            Invocation::Package {
+                command,
+                options,
+                accept_all,
+            } => commands::packages::run(command, options, accept_all, output),
+            Invocation::AuditPackages(request) => commands::packages::run_audit(request),
+            Invocation::Help(_)
+            | Invocation::Version
+            | Invocation::ParseSource(_)
+            | Invocation::FormatSource { .. }
+            | Invocation::InspectTerminal(InspectTerminalArguments::Artifact { .. })
+            | Invocation::AuditSource(_) => {
+                unreachable!("handled before worker startup")
+            }
         }
     });
     package_compilation::flush_pending_core_store_writes();

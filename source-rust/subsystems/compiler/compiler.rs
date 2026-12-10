@@ -199,6 +199,8 @@ fn authorize_current_compilation(
     })
 }
 
+pub use source_to_psi::warm_integer_proof_prefix;
+
 pub enum CompileRequest<'a> {
     Psi(StageSource<'a>),
     /// Admit the chosen entry and providers for execution on the Psi interpreter.
