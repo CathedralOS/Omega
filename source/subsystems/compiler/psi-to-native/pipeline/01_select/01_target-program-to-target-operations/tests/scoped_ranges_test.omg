@@ -1,0 +1,541 @@
+// Positive and negative twin tests for Greenfield v2-B (`#10817`):
+// - Closed-interval transfer algebra in `operation-evidence/value_ranges.omg`
+// - Dominance-scoped SSA propagation, branch-guard refinement, loop induction
+//   widening/narrowing, CFG convex-hull union soundness, and mutable-place reset
+//   in `01_target-program-to-target-operations/scoped_ranges.omg` &
+//   `range_strength_reduce.omg`.
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/scoped_ranges.omg as sr;
+use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/range_strength_reduce.omg as rsr;
+use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/select.omg as sel01;
+
+public trait ScopedRangesTests {
+    machine run(
+        ir: @mutable |fir|::FlatIR,
+        scoped: @mutable |sr|::ScopedValueRanges,
+        ranges: @mutable |vr|::MachineValueRanges
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ScopedRangesTestFn = machine(ir: @mutable |fir|::FlatIR, scoped: @mutable |sr|::ScopedValueRanges, ranges: @mutable |vr|::MachineValueRanges) crashes? Trap terminates?;
+
+public machine with_scoped_arenas<const Test: ScopedRangesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable ir: |fir|::FlatIR;
+    mutable scoped: |sr|::ScopedValueRanges;
+    mutable ranges: |vr|::MachineValueRanges;
+    Test(@mutable ir, @mutable scoped, @mutable ranges);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine ok_header(
+) -> |tp|::TargetProgramHeader {
+    |tp|::TargetProgramHeader {
+        ok: true,
+        err_code: |tp|::NATIVE_OK,
+        target_id: |tp|::TARGET_MACOS_ARM64,
+        arch: |tp|::ARCH_AARCH64,
+        abi: |tp|::ABI_MACOS_ARM64,
+        image_format: |tp|::IMG_FMT_MACHO64,
+        regalloc_arch: |tp|::ARCH_AARCH64,
+        decl_id: 1u32,
+        place_count: 1u32,
+        val_count: 1u32,
+        block_count: 1u32,
+        inst_count: 1u32
+    }
+}
+
+machine add_place(
+    ir: @mutable |fir|::FlatIR,
+    kind: u8,
+    ty: u16,
+    mut_flag: u8
+) -> u64
+    terminates?
+{
+    |fir|::push_place(
+        ir,
+        |fir|::Place {
+            kind: kind,
+            mutable_flag: mut_flag,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: ty,
+            elem_type: |fir|::TY_NONE,
+            name_start: 0u64,
+            name_len: 0u64,
+            byte_offset: 0u64,
+            check_slot: 1u64,
+            field_count: 1u64
+        },
+        0u64
+    )
+}
+
+machine emit_raw(
+    ir: @mutable |fir|::FlatIR,
+    ins: |fir|::Inst
+) -> u64
+    terminates?
+{
+    let id: u64 = |fir|::push_inst(ir, ins, 0u64);
+    match id > 0u64 && id < |fir|::MAX_INSTS {
+        true -> {
+            ir.inst_flags[id] = 0u8;
+        },
+        _ -> {
+        }
+    };
+    id
+}
+
+machine emit_val(
+    ir: @mutable |fir|::FlatIR,
+    op: u8,
+    ty: u16,
+    arg0: u64,
+    arg1: u64,
+    imm: u64
+) -> u64
+    terminates?
+{
+    let next_i: u64 = match ir.inst_count < |fir|::MAX_INSTS {
+        true -> ir.inst_count + 1u64,
+        _ -> 0u64
+    };
+    let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: next_i, src_tok: 0u64 }, 0u64);
+    _ = emit_raw(ir, |fir|::Inst { op: op, type_id: ty, dst: v, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0u64 });
+    v
+}
+
+machine next_inst_id(
+    ir: @|fir|::FlatIR
+) -> u64 {
+    match ir.inst_count < |fir|::MAX_INSTS {
+        true -> ir.inst_count + 1u64,
+        _ -> 0u64
+    }
+}
+
+machine set_block(
+    ir: @mutable |fir|::FlatIR,
+    b: u64,
+    first: u64,
+    last: u64
+) {
+    match b > 0u64 && b < |fir|::MAX_BLOCKS && last >= first && last < |fir|::MAX_INSTS {
+        true -> {
+            ir.blocks[b] = |fir|::Block {
+                first_inst: first,
+                inst_count: (last - first) + 1u64,
+                term_inst: last
+            };
+            match b > ir.block_count {
+                true -> {
+                    ir.block_count = b;
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
+machine vr_of(
+    lo: i64,
+    hi: i64
+) -> |vr|::ValueRange {
+    |vr|::ValueRange { min: |vr|::i128_from_i64(lo), max: |vr|::i128_from_i64(hi) }
+}
+
+// Test 1: Closed-interval transfer algebra & sound joins (mirrors Rust `value_ranges.rs`).
+machine t1_value_range_transfer_algebra(
+    ir: @mutable |fir|::FlatIR,
+    scoped: @mutable |sr|::ScopedValueRanges,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    let _u1: u64 = ir.inst_count;
+    let _u2: u64 = scoped.val_count;
+    let _u3: u64 = ranges.param_count;
+
+    let i64_car: |vr|::OptValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8);
+    let u64_car: |vr|::OptValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8);
+    require_true(i64_car.some && u64_car.some);
+    let ic: |vr|::ValueRange = i64_car.value;
+    let uc: |vr|::ValueRange = u64_car.value;
+
+    // Convex-hull union: [-5, 10] U [0, 20] = [-5, 20] (NEVER [0, 10]!).
+    let neg_arm: |vr|::ValueRange = vr_of(-5i64, 10i64);
+    let pos_arm: |vr|::ValueRange = vr_of(0i64, 20i64);
+    let joined: |vr|::ValueRange = |vr|::value_range_union(neg_arm, pos_arm);
+    let union_ok: bool = |vr|::value_range_eq(joined, vr_of(-5i64, 20i64)) && !|vr|::value_range_is_non_negative(joined);
+
+    // Widening: [0, 0] -> [0, 1] widens to [0, i64::MAX].
+    let widened: |vr|::ValueRange = |vr|::value_range_widen(vr_of(0i64, 0i64), vr_of(0i64, 1i64), ic);
+    let widen_ok: bool = |vr|::value_range_eq(widened, vr_of(0i64, 9223372036854775807i64)) && |vr|::value_range_is_non_negative(widened);
+
+    // Bitwise AND: i64 & 255 -> [0, 255]; negative & negative -> carrier.
+    let masked: |vr|::ValueRange = |vr|::value_range_bitwise_and(ic, vr_of(255i64, 255i64), ic);
+    let neg_and: |vr|::ValueRange = |vr|::value_range_bitwise_and(neg_arm, vr_of(-16i64, 15i64), ic);
+    let and_ok: bool = |vr|::value_range_eq(masked, vr_of(0i64, 255i64)) && |vr|::value_range_eq(neg_and, ic);
+
+    // Bitwise OR & XOR on non-negative intervals.
+    let bor: |vr|::ValueRange = |vr|::value_range_bitwise_or(vr_of(1i64, 3i64), vr_of(4i64, 7i64), ic);
+    let bxor: |vr|::ValueRange = |vr|::value_range_bitwise_xor(vr_of(0i64, 7i64), vr_of(0i64, 15i64), ic);
+    let or_xor_ok: bool = |vr|::value_range_eq(bor, vr_of(4i64, 7i64)) && |vr|::value_range_eq(bxor, vr_of(0i64, 15i64));
+
+    // Shift right: [0, 255] >> 3 = [0, 31]; [-16, -8] >> [1, 2] = [-8, -2].
+    let shr_pos: |vr|::OptValueRange = |vr|::value_range_shift_right(masked, vr_of(3i64, 3i64), 64u8, true);
+    let shr_neg: |vr|::OptValueRange = |vr|::value_range_shift_right(vr_of(-16i64, -8i64), vr_of(1i64, 2i64), 64u8, true);
+    let shr_ok: bool = shr_pos.some && |vr|::value_range_eq(shr_pos.value, vr_of(0i64, 31i64)) && shr_neg.some && |vr|::value_range_eq(
+        shr_neg.value,
+        vr_of(-8i64, -2i64)
+    );
+
+    // Exact vs wrapping add/sub/mul + checked shl + div/rem.
+    let near_max: |vr|::ValueRange = vr_of(0i64, 9223372036854775807i64);
+    let one: |vr|::ValueRange = vr_of(1i64, 1i64);
+    let add_w_ovf: |vr|::ValueRange = |vr|::value_range_add_wrapping(near_max, one, ic);
+    let add_w_ok: |vr|::ValueRange = |vr|::value_range_add_wrapping(vr_of(0i64, 63i64), one, ic);
+    let add_e_ok: |vr|::OptValueRange = |vr|::value_range_add_exact(near_max, one, ic);
+    let sub_e_ok: |vr|::OptValueRange = |vr|::value_range_sub_exact(vr_of(10i64, 20i64), vr_of(1i64, 5i64), ic);
+    let mul_e_ok: |vr|::OptValueRange = |vr|::value_range_mul_exact(vr_of(-2i64, 3i64), vr_of(4i64, 5i64), ic);
+    let div_ok: |vr|::OptValueRange = |vr|::value_range_div_by_positive(vr_of(0i64, 255i64), vr_of(8i64, 8i64), ic);
+    let rem_ok: |vr|::OptValueRange = |vr|::value_range_rem_by_positive(vr_of(0i64, 255i64), vr_of(8i64, 8i64), ic);
+    let shl_ok: |vr|::ValueRange = |vr|::value_range_shift_left_checked(vr_of(0i64, 255i64), vr_of(2i64, 2i64), uc, 64u8);
+    let shl_ovf: |vr|::ValueRange = |vr|::value_range_shift_left_checked(uc, one, uc, 64u8);
+    let arith_ok: bool = |vr|::value_range_eq(add_w_ovf, ic) && |vr|::value_range_eq(add_w_ok, vr_of(1i64, 64i64)) && add_e_ok.some && |vr|::value_range_eq(
+        add_e_ok.value,
+        vr_of(1i64, 9223372036854775807i64)
+    ) && sub_e_ok.some && |vr|::value_range_eq(sub_e_ok.value, vr_of(5i64, 19i64)) && mul_e_ok.some && |vr|::value_range_eq(
+        mul_e_ok.value,
+        vr_of(-10i64, 15i64)
+    ) && div_ok.some && |vr|::value_range_eq(div_ok.value, vr_of(0i64, 31i64)) && rem_ok.some && |vr|::value_range_eq(rem_ok.value, vr_of(0i64, 7i64))
+        && |vr|::value_range_eq(shl_ok, vr_of(0i64, 1020i64)) && |vr|::value_range_eq(shl_ovf, uc);
+
+    // Branch-guard refinements.
+    let c0: |vr|::ValueRange = vr_of(0i64, 0i64);
+    let c255: |vr|::ValueRange = vr_of(255i64, 255i64);
+    let r_ge0: |vr|::RefinePair = |vr|::value_range_refine_less_than(ic, c0, false);
+    let r_le255: |vr|::RefinePair = |vr|::value_range_refine_less_or_equal(r_ge0.left, c255, true);
+    let r_gt255: |vr|::RefinePair = |vr|::value_range_refine_less_or_equal(r_ge0.left, c255, false);
+    let r_eq: |vr|::RefinePair = |vr|::value_range_refine_equal(r_le255.left, c0, false);
+    let refine_ok: bool = r_ge0.has_left && |vr|::value_range_eq(r_ge0.left, vr_of(0i64, 9223372036854775807i64)) && r_le255.has_left && |vr|::value_range_eq(
+        r_le255.left,
+        vr_of(0i64, 255i64)
+    ) && r_gt255.has_left && |vr|::value_range_eq(r_gt255.left, vr_of(256i64, 9223372036854775807i64)) && r_eq.has_left && |vr|::value_range_eq(
+        r_eq.left,
+        vr_of(1i64, 255i64)
+    );
+
+    require_true(union_ok && widen_ok && and_ok && or_xor_ok && shr_ok && arith_ok && refine_ok);
+}
+
+// Test 2: Masked & shifted SSA locals unlock `sdiv`/`srem` strength reduction,
+// while unmasked signed `x / 8` keeps exact signed lowering.
+machine t2_masked_and_shifted_ssa_div_rem_twins(
+    ir: @mutable |fir|::FlatIR,
+    scoped: @mutable |sr|::ScopedValueRanges,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    let _u: u64 = scoped.val_count;
+    |fir|::reset_flat_ir(ir);
+    |vr|::machine_ranges_init(ranges);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_I64;
+
+    let px: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_I64, 0u8);
+    let vx: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_I64, px, 0u64, 0u64);
+    let c255: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 255u64);
+    let vy: u64 = emit_val(ir, |fir|::OP_BIT_AND, |fir|::TY_I64, vx, c255, 0u64);
+    let c8a: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let q_pos: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vy, c8a, 0u64);
+    let div_pos_i: u64 = ir.inst_count;
+    let c8b: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let r_pos: u64 = emit_val(ir, |fir|::OP_MOD_TRAP, |fir|::TY_I64, vy, c8b, 0u64);
+    let mod_pos_i: u64 = ir.inst_count;
+    // Negative twin in the same function: unmasked `vx / 8` must NOT reduce!
+    let c8c: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let q_neg: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vx, c8c, 0u64);
+    let div_neg_i: u64 = ir.inst_count;
+    let s1: u64 = emit_val(ir, |fir|::OP_ADD_TRAP, |fir|::TY_I64, q_pos, r_pos, 0u64);
+    let s2: u64 = emit_val(ir, |fir|::OP_ADD_TRAP, |fir|::TY_I64, s1, q_neg, 0u64);
+    let ret_i: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_I64, dst: 0u64, arg0: s2, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 1u64, 1u64, ret_i);
+
+    let counts: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(ok_header(), ir, ranges, false);
+    let pos_ok: bool = counts.div_rem_reduced == 2u32 && div_pos_i < |fir|::MAX_INSTS && ir.insts[div_pos_i].op == |fir|::OP_SHR && mod_pos_i < |fir|::MAX_INSTS
+        && ir.insts[mod_pos_i].op == |fir|::OP_BIT_AND;
+    let neg_ok: bool = div_neg_i < |fir|::MAX_INSTS && ir.insts[div_neg_i].op == |fir|::OP_DIV_TRAP;
+    require_true(pos_ok && neg_ok);
+}
+
+// Test 3: Branch-guard `x >= 0 && x <= 255` folds clamp + `x / 8` in `then` arm
+// while `else` arm and post-merge join stay dynamic and sound.
+machine t3_branch_guard_clamp_and_div_twins(
+    ir: @mutable |fir|::FlatIR,
+    scoped: @mutable |sr|::ScopedValueRanges,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    let _u: u64 = scoped.val_count;
+    |fir|::reset_flat_ir(ir);
+    |vr|::machine_ranges_init(ranges);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_I64;
+
+    // B1 (entry): guard `cond = (0 <= x) && (x <= 255); branch(cond, B2, B3)`
+    let b1_first: u64 = 1u64;
+    let px: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_I64, 0u8);
+    let vx: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_I64, px, 0u64, 0u64);
+    let c0: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 0u64);
+    let c255: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 255u64);
+    let ge0: u64 = emit_val(ir, |fir|::OP_CMP_LE, |fir|::TY_BOOL, c0, vx, 0u64);
+    let le255: u64 = emit_val(ir, |fir|::OP_CMP_LE, |fir|::TY_BOOL, vx, c255, 0u64);
+    let cond: u64 = emit_val(ir, |fir|::OP_LOG_AND, |fir|::TY_BOOL, ge0, le255, 0u64);
+    let b1_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0u64, arg0: cond, arg1: 2u64, imm: 3u64, src_tok: 0u64 });
+    set_block(ir, 1u64, b1_first, b1_last);
+
+    // B2 (then: x in [0, 255]): `x / 8` reduces, `x < 0` and `255 < x` fold to 0, clamp collapses to `x`
+    let b2_first: u64 = next_inst_id(ir);
+    let c8_t: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let _div_t: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vx, c8_t, 0u64);
+    let div_then_i: u64 = ir.inst_count;
+    let cmp_lo_t: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, vx, c0, 0u64);
+    let cmp_lo_t_i: u64 = ir.inst_count;
+    let sel_lo_t: u64 = emit_val(ir, |fir|::OP_SELECT, |fir|::TY_I64, cmp_lo_t, c0, vx);
+    let sel_lo_t_i: u64 = ir.inst_count;
+    let cmp_hi_t: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, c255, vx, 0u64);
+    let cmp_hi_t_i: u64 = ir.inst_count;
+    let _sel_hi_t: u64 = emit_val(ir, |fir|::OP_SELECT, |fir|::TY_I64, cmp_hi_t, c255, sel_lo_t);
+    let sel_hi_t_i: u64 = ir.inst_count;
+    let b2_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0u64, arg0: 4u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 2u64, b2_first, b2_last);
+
+    // B3 (else: unrefined): `x / 8` and `x < 0` MUST stay dynamic!
+    let b3_first: u64 = next_inst_id(ir);
+    let c8_e: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let _div_e: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vx, c8_e, 0u64);
+    let div_else_i: u64 = ir.inst_count;
+    let cmp_lo_e: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, vx, c0, 0u64);
+    let cmp_lo_e_i: u64 = ir.inst_count;
+    let _sel_lo_e: u64 = emit_val(ir, |fir|::OP_SELECT, |fir|::TY_I64, cmp_lo_e, c0, vx);
+    let sel_lo_e_i: u64 = ir.inst_count;
+    let b3_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0u64, arg0: 4u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 3u64, b3_first, b3_last);
+
+    // B4 (join of B2 and B3): `x` is unrefined again -> `x / 8` and `x < 0` stay dynamic!
+    let b4_first: u64 = next_inst_id(ir);
+    let c8_j: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let div_j: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vx, c8_j, 0u64);
+    let div_join_i: u64 = ir.inst_count;
+    let _cmp_j: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, vx, c0, 0u64);
+    let cmp_join_i: u64 = ir.inst_count;
+    let b4_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_I64, dst: 0u64, arg0: div_j, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 4u64, b4_first, b4_last);
+
+    let counts: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(ok_header(), ir, ranges, false);
+    let then_ok: bool = counts.div_rem_reduced == 1u32 && counts.static_cmp_folded == 2u32 && counts.dead_branch_folded == 2u32 && div_then_i < |fir|::MAX_INSTS
+        && ir.insts[div_then_i].op == |fir|::OP_SHR && cmp_lo_t_i < |fir|::MAX_INSTS && ir.insts[cmp_lo_t_i].op == |fir|::OP_CONST_INT && ir.insts[cmp_lo_t_i].imm == 0u64
+        && cmp_hi_t_i < |fir|::MAX_INSTS && ir.insts[cmp_hi_t_i].op == |fir|::OP_CONST_INT && ir.insts[cmp_hi_t_i].imm == 0u64 && sel_lo_t_i < |fir|::MAX_INSTS
+        && ir.insts[sel_lo_t_i].op == |fir|::OP_CAST && ir.insts[sel_lo_t_i].arg0 == vx && sel_hi_t_i < |fir|::MAX_INSTS && ir.insts[sel_hi_t_i].op == |fir|::OP_CAST
+        && ir.insts[sel_hi_t_i].arg0 == sel_lo_t;
+    let else_join_ok: bool = div_else_i < |fir|::MAX_INSTS && ir.insts[div_else_i].op == |fir|::OP_DIV_TRAP && cmp_lo_e_i < |fir|::MAX_INSTS && ir.insts[cmp_lo_e_i].op == |fir|::OP_CMP_LT
+        && sel_lo_e_i < |fir|::MAX_INSTS && ir.insts[sel_lo_e_i].op == |fir|::OP_SELECT && div_join_i < |fir|::MAX_INSTS && ir.insts[div_join_i].op == |fir|::OP_DIV_TRAP
+        && cmp_join_i < |fir|::MAX_INSTS && ir.insts[cmp_join_i].op == |fir|::OP_CMP_LT;
+    require_true(then_ok && else_join_ok);
+}
+
+// Test 4: Loop induction widening + narrowing (`i = 0; i < 64; i += 1` -> `[0, 63]` in body).
+machine t4_loop_induction_widen_narrow_twins(
+    ir: @mutable |fir|::FlatIR,
+    scoped: @mutable |sr|::ScopedValueRanges,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    |fir|::reset_flat_ir(ir);
+    |vr|::machine_ranges_init(ranges);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_I64;
+
+    let pi: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_I64, 0u8);
+
+    // B1 (entry): i = 0; jump B2
+    let b1_first: u64 = 1u64;
+    let c0: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 0u64);
+    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_I64, dst: pi, arg0: c0, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b1_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 1u64, b1_first, b1_last);
+
+    // B2 (header): vi = read(pi); cond = vi < 64; branch(cond, B3, B4)
+    let b2_first: u64 = next_inst_id(ir);
+    let vi: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_I64, pi, 0u64, 0u64);
+    let c64: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 64u64);
+    let cond: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, vi, c64, 0u64);
+    let hdr_cmp_i: u64 = ir.inst_count;
+    let b2_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0u64, arg0: cond, arg1: 3u64, imm: 4u64, src_tok: 0u64 });
+    set_block(ir, 2u64, b2_first, b2_last);
+
+    // B3 (body): vi in [0, 63] -> `vi / 4`, `vi % 4` reduce; `vnext = vi + 1; store(pi, vnext); jump B2`
+    let b3_first: u64 = next_inst_id(ir);
+    let c4a: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 4u64);
+    let _q: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vi, c4a, 0u64);
+    let div_i: u64 = ir.inst_count;
+    let c4b: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 4u64);
+    let _r: u64 = emit_val(ir, |fir|::OP_MOD_TRAP, |fir|::TY_I64, vi, c4b, 0u64);
+    let mod_i: u64 = ir.inst_count;
+    let c1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 1u64);
+    let vnext: u64 = emit_val(ir, |fir|::OP_ADD_TRAP, |fir|::TY_I64, vi, c1, 0u64);
+    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_I64, dst: pi, arg0: vnext, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b3_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 3u64, b3_first, b3_last);
+
+    // B4 (exit): return vi
+    let b4_first: u64 = next_inst_id(ir);
+    let b4_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_I64, dst: 0u64, arg0: vi, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 4u64, b4_first, b4_last);
+
+    // Verify exact inferred intervals: header [0, 64], body [0, 63], exit [64, 64].
+    |sel01|::analyze_scoped_ranges(ir, ranges, scoped);
+    let r_hdr: |vr|::OptValueRange = |sr|::scoped_range_at_block(scoped, 2u64, vi);
+    let r_body: |vr|::OptValueRange = |sr|::scoped_range_at_block(scoped, 3u64, vi);
+    let r_exit: |vr|::OptValueRange = |sr|::scoped_range_at_block(scoped, 4u64, vi);
+    let ranges_ok: bool = r_hdr.some && |vr|::value_range_eq(r_hdr.value, vr_of(0i64, 64i64)) && r_body.some && |vr|::value_range_eq(
+        r_body.value,
+        vr_of(0i64, 63i64)
+    ) && r_exit.some && |vr|::value_range_eq(r_exit.value, vr_of(64i64, 64i64));
+
+    // Verify strength reduction reduces body `vi / 4` and `vi % 4` while keeping header `vi < 64` dynamic!
+    let counts: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(ok_header(), ir, ranges, false);
+    let sr_ok: bool = counts.div_rem_reduced == 2u32 && counts.static_cmp_folded == 0u32 && hdr_cmp_i < |fir|::MAX_INSTS && ir.insts[hdr_cmp_i].op == |fir|::OP_CMP_LT
+        && div_i < |fir|::MAX_INSTS && ir.insts[div_i].op == |fir|::OP_SHR && mod_i < |fir|::MAX_INSTS && ir.insts[mod_i].op == |fir|::OP_BIT_AND;
+    require_true(ranges_ok && sr_ok);
+}
+
+// Test 5: CFG join uses convex-hull `union` (`[-5, 10] U [0, 20] = [-5, 20]`, NEVER
+// intersection), and mutable place reads always reset to declared scalar carrier.
+machine t5_cfg_join_union_and_mutable_place_soundness(
+    ir: @mutable |fir|::FlatIR,
+    scoped: @mutable |sr|::ScopedValueRanges,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    |fir|::reset_flat_ir(ir);
+    |vr|::machine_ranges_init(ranges);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_I64;
+
+    let pc: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_BOOL, 0u8);
+    let px: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_I64, 0u8);
+    let py: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_I64, 0u8);
+    let pjoin: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_I64, 0u8);
+    let pmut: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_I64, 1u8);
+
+    // Seed px in [-5, 10] and py in [0, 20].
+    _ = |vr|::machine_ranges_push_param(ranges, px, vr_of(-5i64, 10i64));
+    _ = |vr|::machine_ranges_push_param(ranges, py, vr_of(0i64, 20i64));
+    |vr|::machine_ranges_sort_params(ranges);
+
+    // B1 (entry): branch(c, B2, B3)
+    let b1_first: u64 = 1u64;
+    let vc: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_BOOL, pc, 0u64, 0u64);
+    let b1_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0u64, arg0: vc, arg1: 2u64, imm: 3u64, src_tok: 0u64 });
+    set_block(ir, 1u64, b1_first, b1_last);
+
+    // B2: store(pjoin, vx) where vx in [-5, 10]; jump B4
+    let b2_first: u64 = next_inst_id(ir);
+    let vx: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_I64, px, 0u64, 0u64);
+    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_I64, dst: pjoin, arg0: vx, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b2_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0u64, arg0: 4u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 2u64, b2_first, b2_last);
+
+    // B3: store(pjoin, vy) where vy in [0, 20]; jump B4
+    let b3_first: u64 = next_inst_id(ir);
+    let vy: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_I64, py, 0u64, 0u64);
+    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_I64, dst: pjoin, arg0: vy, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b3_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0u64, arg0: 4u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 3u64, b3_first, b3_last);
+
+    // B4 (join):
+    //  - vj = read(pjoin) -> MUST be [-5, 20] (union!):
+    //    `vj / 8` MUST stay `OP_DIV_TRAP` (negative twin), `vj <= 20` folds to `1` (positive twin)!
+    //  - store(pmut, 0); vm = read(pmut) -> MUST reset to full i64 carrier:
+    //    `vm / 8` MUST stay `OP_DIV_TRAP`!
+    let b4_first: u64 = next_inst_id(ir);
+    let vj: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_I64, pjoin, 0u64, 0u64);
+    let c8a: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let qj: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vj, c8a, 0u64);
+    let div_j_i: u64 = ir.inst_count;
+    let c20: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 20u64);
+    let _le20: u64 = emit_val(ir, |fir|::OP_CMP_LE, |fir|::TY_BOOL, vj, c20, 0u64);
+    let cmp_le20_i: u64 = ir.inst_count;
+
+    let c0: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 0u64);
+    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_I64, dst: pmut, arg0: c0, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let vm: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_I64, pmut, 0u64, 0u64);
+    let c8b: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0u64, 0u64, 8u64);
+    let qm: u64 = emit_val(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vm, c8b, 0u64);
+    let div_m_i: u64 = ir.inst_count;
+    let sum: u64 = emit_val(ir, |fir|::OP_ADD_TRAP, |fir|::TY_I64, qj, qm, 0u64);
+    let b4_last: u64 = emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_I64, dst: 0u64, arg0: sum, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    set_block(ir, 4u64, b4_first, b4_last);
+
+    |sel01|::analyze_scoped_ranges(ir, ranges, scoped);
+    let r_j: |vr|::OptValueRange = |sr|::scoped_range_at_block(scoped, 4u64, vj);
+    let r_m: |vr|::OptValueRange = |sr|::scoped_range_at_block(scoped, 4u64, vm);
+    let i64_car: |vr|::OptValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8);
+    let inferred_ok: bool = r_j.some && |vr|::value_range_eq(r_j.value, vr_of(-5i64, 20i64)) && r_m.some && i64_car.some && |vr|::value_range_eq(
+        r_m.value,
+        i64_car.value
+    );
+
+    let counts: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(ok_header(), ir, ranges, false);
+    let sr_ok: bool = counts.div_rem_reduced == 0u32 && counts.static_cmp_folded == 1u32 && div_j_i < |fir|::MAX_INSTS && ir.insts[div_j_i].op == |fir|::OP_DIV_TRAP
+        && cmp_le20_i < |fir|::MAX_INSTS && ir.insts[cmp_le20_i].op == |fir|::OP_CONST_INT && ir.insts[cmp_le20_i].imm == 1u64 && div_m_i < |fir|::MAX_INSTS
+        && ir.insts[div_m_i].op == |fir|::OP_DIV_TRAP;
+    require_true(inferred_ok && sr_ok);
+}

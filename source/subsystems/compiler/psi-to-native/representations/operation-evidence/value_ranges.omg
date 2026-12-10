@@ -36,6 +36,23 @@ public data OptWidth [copy] {
     bits: u8;
 }
 
+public data OptI128 [copy] {
+    some: bool;
+    value: I128;
+}
+
+public data RefinePair [copy] {
+    has_left: bool;
+    left: ValueRange;
+    has_right: bool;
+    right: ValueRange;
+}
+
+data U128 [copy] {
+    hi: u64;
+    lo: u64;
+}
+
 public data ParamRangeEntry [copy] {
     value_id: u64;
     has_range: bool;
@@ -220,6 +237,926 @@ public machine value_range_intersect(
         _ -> b.max
     };
     value_range_new(lo, hi)
+}
+
+public machine value_range_eq(
+    a: ValueRange,
+    b: ValueRange
+) -> bool {
+    i128_eq(a.min, b.min) && i128_eq(a.max, b.max)
+}
+
+public machine value_range_is_non_negative(
+    r: ValueRange
+) -> bool {
+    !i128_lt(r.min, i128_from_u64(0u64))
+}
+
+machine i128_min2(
+    a: I128,
+    b: I128
+) -> I128 {
+    match i128_lt(a, b) {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine i128_max2(
+    a: I128,
+    b: I128
+) -> I128 {
+    match i128_gt(a, b) {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine i128_min4(
+    a: I128,
+    b: I128,
+    c: I128,
+    d: I128
+) -> I128 {
+    i128_min2(i128_min2(a, b), i128_min2(c, d))
+}
+
+machine i128_max4(
+    a: I128,
+    b: I128,
+    c: I128,
+    d: I128
+) -> I128 {
+    i128_max2(i128_max2(a, b), i128_max2(c, d))
+}
+
+machine i128_clamp(
+    v: I128,
+    lo: I128,
+    hi: I128
+) -> I128 {
+    match i128_lt(v, lo) {
+        true -> lo,
+        _ ->
+            match i128_gt(v, hi) {
+                true -> hi,
+                _ -> v
+            }
+    }
+}
+
+machine i128_none(
+) -> OptI128 {
+    OptI128 { some: false, value: i128_from_u64(0u64) }
+}
+
+public machine i128_checked_add(
+    a: I128,
+    b: I128
+) -> OptI128 {
+    let lo: u64 = a.lo +% b.lo;
+    let carry: i64 = match lo < a.lo {
+        true -> 1i64,
+        _ -> 0i64
+    };
+    let hi: i64 = (a.hi +% b.hi) +% carry;
+    let ovf_pos: bool = a.hi >= 0i64 && b.hi >= 0i64 && hi < 0i64;
+    let ovf_neg: bool = a.hi < 0i64 && b.hi < 0i64 && hi >= 0i64;
+    match ovf_pos || ovf_neg {
+        true -> i128_none(),
+        _ -> OptI128 { some: true, value: I128 { hi: hi, lo: lo } }
+    }
+}
+
+public machine i128_checked_sub(
+    a: I128,
+    b: I128
+) -> OptI128 {
+    let lo: u64 = a.lo -% b.lo;
+    let borrow: i64 = match a.lo < b.lo {
+        true -> 1i64,
+        _ -> 0i64
+    };
+    let hi: i64 = (a.hi -% b.hi) -% borrow;
+    let ovf_pos: bool = a.hi >= 0i64 && b.hi < 0i64 && hi < 0i64;
+    let ovf_neg: bool = a.hi < 0i64 && b.hi >= 0i64 && hi >= 0i64;
+    match ovf_pos || ovf_neg {
+        true -> i128_none(),
+        _ -> OptI128 { some: true, value: I128 { hi: hi, lo: lo } }
+    }
+}
+
+public machine i128_saturating_add(
+    a: I128,
+    b: I128
+) -> I128 {
+    let r: OptI128 = i128_checked_add(a, b);
+    match r.some {
+        true -> r.value,
+        _ ->
+            match a.hi >= 0i64 {
+                true -> i128_max_val(),
+                _ -> i128_min_val()
+            }
+    }
+}
+
+public machine i128_saturating_sub(
+    a: I128,
+    b: I128
+) -> I128 {
+    let r: OptI128 = i128_checked_sub(a, b);
+    match r.some {
+        true -> r.value,
+        _ ->
+            match a.hi >= 0i64 {
+                true -> i128_max_val(),
+                _ -> i128_min_val()
+            }
+    }
+}
+
+machine u64_mul_wide(
+    a: u64,
+    b: u64
+) -> U128 {
+    let mask32: u64 = 4294967295u64;
+    let a_lo: u64 = a & mask32;
+    let a_hi: u64 = a >> 32u64;
+    let b_lo: u64 = b & mask32;
+    let b_hi: u64 = b >> 32u64;
+    let p0: u64 = a_lo *% b_lo;
+    let p1: u64 = a_lo *% b_hi;
+    let p2: u64 = a_hi *% b_lo;
+    let p3: u64 = a_hi *% b_hi;
+    let mid: u64 = (p0 >> 32u64) +% (p1 & mask32) +% (p2 & mask32);
+    let lo: u64 = (p0 & mask32) | (mid <<% 32u64);
+    let hi: u64 = p3 +% (p1 >> 32u64) +% (p2 >> 32u64) +% (mid >> 32u64);
+    U128 { hi: hi, lo: lo }
+}
+
+machine i64_to_u64_bits(
+    x: i64
+) -> u64 {
+    match x < 0i64 {
+        true -> {
+            let neg_m1: i64 = -(x + 1i64);
+            let mag_m1: u64 = neg_m1 as u64;
+            18446744073709551615u64 - mag_m1
+        },
+        _ -> x as u64
+    }
+}
+
+machine u64_to_i64_bits(
+    x: u64
+) -> i64 {
+    let sign_bit: u64 = 9223372036854775808u64;
+    match x >= sign_bit {
+        true -> {
+            let diff: u64 = x - sign_bit;
+            (-9223372036854775807i64 -% 1i64) +% (diff as i64)
+        },
+        _ -> x as i64
+    }
+}
+
+machine i128_abs_u128(
+    a: I128
+) -> U128 {
+    match a.hi >= 0i64 {
+        true -> U128 { hi: a.hi as u64, lo: a.lo },
+        _ -> {
+            let max_u64: u64 = 18446744073709551615u64;
+            let inv_lo: u64 = a.lo ^ max_u64;
+            let inv_hi: u64 = i64_to_u64_bits(a.hi) ^ max_u64;
+            match inv_lo == max_u64 {
+                true -> U128 { hi: inv_hi +% 1u64, lo: 0u64 },
+                _ -> U128 { hi: inv_hi, lo: inv_lo +% 1u64 }
+            }
+        }
+    }
+}
+
+machine u128_to_i128(
+    mag: U128,
+    neg: bool
+) -> OptI128 {
+    let sign_bit: u64 = 9223372036854775808u64;
+    let max_u64: u64 = 18446744073709551615u64;
+    match neg {
+        false ->
+            match mag.hi < sign_bit {
+                true -> OptI128 { some: true, value: I128 { hi: mag.hi as i64, lo: mag.lo } },
+                _ -> i128_none()
+            },
+        _ ->
+            match mag.hi == 0u64 && mag.lo == 0u64 {
+                true -> OptI128 { some: true, value: i128_from_u64(0u64) },
+                _ ->
+                    match mag.hi == sign_bit && mag.lo == 0u64 {
+                        true -> OptI128 { some: true, value: i128_min_val() },
+                        _ ->
+                            match mag.hi < sign_bit {
+                                true -> {
+                                    let inv_lo: u64 = mag.lo ^ max_u64;
+                                    let inv_hi: u64 = mag.hi ^ max_u64;
+                                    let res: I128 = match inv_lo == max_u64 {
+                                        true -> I128 { hi: u64_to_i64_bits(inv_hi +% 1u64), lo: 0u64 },
+                                        _ -> I128 { hi: u64_to_i64_bits(inv_hi), lo: inv_lo +% 1u64 }
+                                    };
+                                    OptI128 { some: true, value: res }
+                                },
+                                _ -> i128_none()
+                            }
+                    }
+            }
+    }
+}
+
+public machine i128_checked_mul(
+    a: I128,
+    b: I128
+) -> OptI128 {
+    let ma: U128 = i128_abs_u128(a);
+    let mb: U128 = i128_abs_u128(b);
+    let neg: bool = (a.hi < 0i64) != (b.hi < 0i64);
+    match ma.hi != 0u64 && mb.hi != 0u64 {
+        true -> i128_none(),
+        _ -> {
+            let base: U128 = u64_mul_wide(ma.lo, mb.lo);
+            let cross_a: U128 = u64_mul_wide(ma.hi, mb.lo);
+            let cross_b: U128 = u64_mul_wide(ma.lo, mb.hi);
+            match cross_a.hi != 0u64 || cross_b.hi != 0u64 {
+                true -> i128_none(),
+                _ -> {
+                    let hi1: u64 = base.hi +% cross_a.lo;
+                    let ov1: bool = hi1 < base.hi;
+                    let hi2: u64 = hi1 +% cross_b.lo;
+                    let ov2: bool = hi2 < hi1;
+                    match ov1 || ov2 {
+                        true -> i128_none(),
+                        _ -> u128_to_i128(U128 { hi: hi2, lo: base.lo }, neg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u128_ge(
+    a: U128,
+    b: U128
+) -> bool {
+    a.hi > b.hi || (a.hi == b.hi && a.lo >= b.lo)
+}
+
+machine u128_sub(
+    a: U128,
+    b: U128
+) -> U128 {
+    let lo: u64 = a.lo -% b.lo;
+    let borrow: u64 = match a.lo < b.lo {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    U128 { hi: (a.hi -% b.hi) -% borrow, lo: lo }
+}
+
+machine u128_div(
+    num: U128,
+    den: U128
+) -> U128
+    terminates?
+{
+    match num.hi == 0u64 && den.hi == 0u64 && den.lo > 0u64 {
+        true -> U128 { hi: 0u64, lo: num.lo / den.lo },
+        _ -> div_loop(num, den, U128 { hi: 0u64, lo: 0u64 }, U128 { hi: 0u64, lo: 0u64 }, 0u8)
+    }
+
+    machine div_loop(
+        n: U128,
+        d: U128,
+        q: U128,
+        rem: U128,
+        step: u8
+    ) -> U128
+        requires step <= 128u8
+        terminates?
+    {
+        transition step < 128u8 {
+            true -> {
+                let top_bit: u64 = n.hi >> 63u64;
+                let n_next: U128 = U128 { hi: (n.hi <<% 1u64) | (n.lo >> 63u64), lo: n.lo <<% 1u64 };
+                let rem_sh: U128 = U128 {
+                    hi: (rem.hi <<% 1u64) | (rem.lo >> 63u64),
+                    lo: (rem.lo <<% 1u64) | top_bit
+                };
+                let q_sh: U128 = U128 { hi: (q.hi <<% 1u64) | (q.lo >> 63u64), lo: q.lo <<% 1u64 };
+                match u128_ge(rem_sh, d) {
+                    true -> div_loop(n_next, d, U128 { hi: q_sh.hi, lo: q_sh.lo | 1u64 }, u128_sub(rem_sh, d), step + 1u8),
+                    _ -> div_loop(n_next, d, q_sh, rem_sh, step + 1u8)
+                }
+            },
+            _ -> q
+        }
+    }
+}
+
+machine i128_div_by_pos(
+    a: I128,
+    d: I128
+) -> I128
+    terminates?
+{
+    let ma: U128 = i128_abs_u128(a);
+    let md: U128 = i128_abs_u128(d);
+    let qm: U128 = u128_div(ma, md);
+    let res: OptI128 = u128_to_i128(qm, a.hi < 0i64);
+    match res.some {
+        true -> res.value,
+        _ -> a
+    }
+}
+
+machine i128_shr_arith(
+    a: I128,
+    k: u8
+) -> I128 {
+    match k == 0u8 || k >= 64u8 {
+        true -> a,
+        _ -> {
+            let ku: u64 = k as u64;
+            let inv_k: u64 = 64u64 - ku;
+            let hi_u: u64 = i64_to_u64_bits(a.hi);
+            let lo: u64 = (a.lo >> ku) | (hi_u <<% inv_k);
+            let sign_fill: u64 = match a.hi < 0i64 {
+                true -> 18446744073709551615u64 <<% inv_k,
+                _ -> 0u64
+            };
+            let hi_next: u64 = (hi_u >> ku) | sign_fill;
+            I128 { hi: u64_to_i64_bits(hi_next), lo: lo }
+        }
+    }
+}
+
+machine i128_shl_nonneg(
+    a: I128,
+    k: u8
+) -> I128 {
+    match k == 0u8 || k >= 64u8 {
+        true -> a,
+        _ -> {
+            let ku: u64 = k as u64;
+            let inv_k: u64 = 64u64 - ku;
+            let hi_u: u64 = (i64_to_u64_bits(a.hi) <<% ku) | (a.lo >> inv_k);
+            let lo: u64 = a.lo <<% ku;
+            I128 { hi: u64_to_i64_bits(hi_u), lo: lo }
+        }
+    }
+}
+
+machine next_pow2_minus_1_nonneg(
+    v: I128
+) -> I128
+    terminates?
+{
+    let zero: I128 = i128_from_u64(0u64);
+    let umax: I128 = i128_from_u64(18446744073709551615u64);
+    match i128_le(v, zero) {
+        true -> zero,
+        _ ->
+            match !i128_lt(v, umax) {
+                true -> umax,
+                _ -> {
+                    let bits: u8 = u64_bit_width(v.lo);
+                    match bits >= 64u8 {
+                        true -> umax,
+                        _ -> i128_from_u64((1u64 <<% (bits as u64)) -% 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine exclude_point(
+    range: ValueRange,
+    c: I128
+) -> OptValueRange {
+    let min_eq: bool = i128_eq(range.min, c);
+    let max_eq: bool = i128_eq(range.max, c);
+    match min_eq && max_eq {
+        true -> vr_none(),
+        _ ->
+            match min_eq {
+                true ->
+                    match !i128_eq(c, i128_max_val()) {
+                        true -> value_range_new(i128_checked_add1(c), range.max),
+                        _ -> vr_none()
+                    },
+                _ ->
+                    match max_eq {
+                        true ->
+                            match !i128_eq(c, i128_min_val()) {
+                                true -> value_range_new(range.min, i128_checked_sub1(c)),
+                                _ -> vr_none()
+                            },
+                        _ -> OptValueRange { some: true, value: range }
+                    }
+            }
+    }
+}
+
+// Sound convex-hull union (least upper bound) at CFG joins: NEVER intersects!
+public machine value_range_union(
+    a: ValueRange,
+    b: ValueRange
+) -> ValueRange {
+    ValueRange { min: i128_min2(a.min, b.min), max: i128_max2(a.max, b.max) }
+}
+
+// Widening operator for loop-header fixpoint convergence within `carrier`.
+public machine value_range_widen(
+    previous: ValueRange,
+    next: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    let lo: I128 = match i128_lt(next.min, previous.min) {
+        true -> carrier.min,
+        _ -> previous.min
+    };
+    let hi: I128 = match i128_gt(next.max, previous.max) {
+        true -> carrier.max,
+        _ -> previous.max
+    };
+    ValueRange { min: lo, max: hi }
+}
+
+// Exact (Stage-03 overflow-checked) integer addition within `carrier`.
+public machine value_range_add_exact(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> OptValueRange {
+    let lo: OptI128 = i128_checked_add(a.min, b.min);
+    let hi: OptI128 = i128_checked_add(a.max, b.max);
+    match lo.some && hi.some {
+        true -> {
+            let sum: OptValueRange = value_range_new(lo.value, hi.value);
+            match sum.some {
+                true -> value_range_intersect(sum.value, carrier),
+                _ -> vr_none()
+            }
+        },
+        _ -> OptValueRange { some: true, value: carrier }
+    }
+}
+
+// Wrapping integer addition within `carrier`.
+public machine value_range_add_wrapping(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    let lo: OptI128 = i128_checked_add(a.min, b.min);
+    let hi: OptI128 = i128_checked_add(a.max, b.max);
+    match lo.some && hi.some && !i128_lt(lo.value, carrier.min) && i128_le(hi.value, carrier.max) {
+        true -> ValueRange { min: lo.value, max: hi.value },
+        _ -> carrier
+    }
+}
+
+// Exact (Stage-03 overflow-checked) integer subtraction within `carrier`.
+public machine value_range_sub_exact(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> OptValueRange {
+    let lo: OptI128 = i128_checked_sub(a.min, b.max);
+    let hi: OptI128 = i128_checked_sub(a.max, b.min);
+    match lo.some && hi.some {
+        true -> {
+            let diff: OptValueRange = value_range_new(lo.value, hi.value);
+            match diff.some {
+                true -> value_range_intersect(diff.value, carrier),
+                _ -> vr_none()
+            }
+        },
+        _ -> OptValueRange { some: true, value: carrier }
+    }
+}
+
+// Wrapping integer subtraction within `carrier`.
+public machine value_range_sub_wrapping(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    let lo: OptI128 = i128_checked_sub(a.min, b.max);
+    let hi: OptI128 = i128_checked_sub(a.max, b.min);
+    match lo.some && hi.some && !i128_lt(lo.value, carrier.min) && i128_le(hi.value, carrier.max) {
+        true -> ValueRange { min: lo.value, max: hi.value },
+        _ -> carrier
+    }
+}
+
+// Exact (Stage-03 overflow-checked) integer multiplication within `carrier`.
+public machine value_range_mul_exact(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> OptValueRange {
+    let p0: OptI128 = i128_checked_mul(a.min, b.min);
+    let p1: OptI128 = i128_checked_mul(a.min, b.max);
+    let p2: OptI128 = i128_checked_mul(a.max, b.min);
+    let p3: OptI128 = i128_checked_mul(a.max, b.max);
+    match p0.some && p1.some && p2.some && p3.some {
+        true -> {
+            let lo: I128 = i128_min4(p0.value, p1.value, p2.value, p3.value);
+            let hi: I128 = i128_max4(p0.value, p1.value, p2.value, p3.value);
+            let prod: OptValueRange = value_range_new(lo, hi);
+            match prod.some {
+                true -> value_range_intersect(prod.value, carrier),
+                _ -> vr_none()
+            }
+        },
+        _ -> OptValueRange { some: true, value: carrier }
+    }
+}
+
+// Wrapping integer multiplication within `carrier`.
+public machine value_range_mul_wrapping(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    let p0: OptI128 = i128_checked_mul(a.min, b.min);
+    let p1: OptI128 = i128_checked_mul(a.min, b.max);
+    let p2: OptI128 = i128_checked_mul(a.max, b.min);
+    let p3: OptI128 = i128_checked_mul(a.max, b.max);
+    match p0.some && p1.some && p2.some && p3.some {
+        true -> {
+            let lo: I128 = i128_min4(p0.value, p1.value, p2.value, p3.value);
+            let hi: I128 = i128_max4(p0.value, p1.value, p2.value, p3.value);
+            match !i128_lt(lo, carrier.min) && i128_le(hi, carrier.max) {
+                true -> ValueRange { min: lo, max: hi },
+                _ -> carrier
+            }
+        },
+        _ -> carrier
+    }
+}
+
+// Truncating integer division by a provably positive divisor (`b.min > 0`).
+public machine value_range_div_by_positive(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> OptValueRange
+    terminates?
+{
+    let zero: I128 = i128_from_u64(0u64);
+    match i128_le(b.min, zero) {
+        true -> vr_none(),
+        _ -> {
+            let q0: I128 = i128_div_by_pos(a.min, b.min);
+            let q1: I128 = i128_div_by_pos(a.min, b.max);
+            let q2: I128 = i128_div_by_pos(a.max, b.min);
+            let q3: I128 = i128_div_by_pos(a.max, b.max);
+            let lo: I128 = i128_min4(q0, q1, q2, q3);
+            let hi: I128 = i128_max4(q0, q1, q2, q3);
+            let quot: OptValueRange = value_range_new(lo, hi);
+            match quot.some {
+                true -> value_range_intersect(quot.value, carrier),
+                _ -> vr_none()
+            }
+        }
+    }
+}
+
+// Truncating integer remainder by a provably positive divisor (`b.min > 0`).
+public machine value_range_rem_by_positive(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> OptValueRange {
+    let zero: I128 = i128_from_u64(0u64);
+    match i128_le(b.min, zero) {
+        true -> vr_none(),
+        _ -> {
+            let max_mag: I128 = i128_checked_sub1(b.max);
+            let neg_mag_opt: OptI128 = i128_checked_sub(zero, max_mag);
+            let neg_mag: I128 = match neg_mag_opt.some {
+                true -> neg_mag_opt.value,
+                _ -> i128_min_val()
+            };
+            let lo: I128 = match !i128_lt(a.min, zero) {
+                true -> zero,
+                _ -> i128_max2(a.min, neg_mag)
+            };
+            let hi: I128 = match i128_le(a.max, zero) {
+                true -> zero,
+                _ -> i128_min2(a.max, max_mag)
+            };
+            let rem: OptValueRange = value_range_new(lo, hi);
+            match rem.some {
+                true -> value_range_intersect(rem.value, carrier),
+                _ -> vr_none()
+            }
+        }
+    }
+}
+
+// Bitwise AND transfer function within `carrier`.
+public machine value_range_bitwise_and(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    let zero: I128 = i128_from_u64(0u64);
+    let a_nn: bool = !i128_lt(a.min, zero);
+    let b_nn: bool = !i128_lt(b.min, zero);
+    match a_nn && b_nn {
+        true -> {
+            let tight: OptValueRange = value_range_intersect(ValueRange { min: zero, max: i128_min2(a.max, b.max) }, carrier);
+            match tight.some {
+                true -> tight.value,
+                _ -> carrier
+            }
+        },
+        _ ->
+            match b_nn {
+                true -> {
+                    let tight: OptValueRange = value_range_intersect(ValueRange { min: zero, max: b.max }, carrier);
+                    match tight.some {
+                        true -> tight.value,
+                        _ -> carrier
+                    }
+                },
+                _ ->
+                    match a_nn {
+                        true -> {
+                            let tight: OptValueRange = value_range_intersect(ValueRange { min: zero, max: a.max }, carrier);
+                            match tight.some {
+                                true -> tight.value,
+                                _ -> carrier
+                            }
+                        },
+                        _ -> carrier
+                    }
+            }
+    }
+}
+
+// Bitwise OR transfer function for non-negative intervals within `carrier`.
+public machine value_range_bitwise_or(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange
+    terminates?
+{
+    let zero: I128 = i128_from_u64(0u64);
+    match !i128_lt(a.min, zero) && !i128_lt(b.min, zero) {
+        true -> {
+            let lo: I128 = i128_max2(a.min, b.min);
+            let or_hi: u64 = i64_to_u64_bits(a.max.hi) | i64_to_u64_bits(b.max.hi);
+            let or_max: I128 = I128 { hi: u64_to_i64_bits(or_hi), lo: a.max.lo | b.max.lo };
+            let hi: I128 = i128_min2(next_pow2_minus_1_nonneg(or_max), carrier.max);
+            match i128_le(lo, hi) {
+                true -> ValueRange { min: lo, max: hi },
+                _ -> carrier
+            }
+        },
+        _ -> carrier
+    }
+}
+
+// Bitwise XOR transfer function for non-negative intervals within `carrier`.
+public machine value_range_bitwise_xor(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange
+    terminates?
+{
+    let zero: I128 = i128_from_u64(0u64);
+    match !i128_lt(a.min, zero) && !i128_lt(b.min, zero) {
+        true -> {
+            let or_hi: u64 = i64_to_u64_bits(a.max.hi) | i64_to_u64_bits(b.max.hi);
+            let or_max: I128 = I128 { hi: u64_to_i64_bits(or_hi), lo: a.max.lo | b.max.lo };
+            let hi: I128 = i128_min2(next_pow2_minus_1_nonneg(or_max), carrier.max);
+            match i128_le(zero, hi) {
+                true -> ValueRange { min: zero, max: hi },
+                _ -> carrier
+            }
+        },
+        _ -> carrier
+    }
+}
+
+// Right-shift transfer function for a shift count strictly within `0..carrier_bits`.
+public machine value_range_shift_right(
+    v: ValueRange,
+    shift: ValueRange,
+    carrier_bits: u8,
+    signed: bool
+) -> OptValueRange {
+    let zero: I128 = i128_from_u64(0u64);
+    let cb: I128 = i128_from_u64(carrier_bits as u64);
+    match i128_lt(shift.min, zero) || !i128_lt(shift.max, cb) {
+        true -> vr_none(),
+        _ -> {
+            let k_min: u8 = match shift.min.lo < 64u64 {
+                true -> shift.min.lo as u8,
+                _ -> 64u8
+            };
+            let k_max: u8 = match shift.max.lo < 64u64 {
+                true -> shift.max.lo as u8,
+                _ -> 64u8
+            };
+            match !signed || !i128_lt(v.min, zero) {
+                true -> value_range_new(i128_shr_arith(v.min, k_max), i128_shr_arith(v.max, k_min)),
+                _ -> {
+                    let lo: I128 = i128_shr_arith(v.min, k_min);
+                    let hi: I128 = match i128_lt(v.max, zero) {
+                        true -> i128_shr_arith(v.max, k_max),
+                        _ -> i128_shr_arith(v.max, k_min)
+                    };
+                    value_range_new(lo, hi)
+                }
+            }
+        }
+    }
+}
+
+// Left-shift transfer function for a non-negative value and shift count within `0..carrier_bits`.
+public machine value_range_shift_left_checked(
+    v: ValueRange,
+    shift: ValueRange,
+    carrier: ValueRange,
+    carrier_bits: u8
+) -> ValueRange {
+    let zero: I128 = i128_from_u64(0u64);
+    let cb: I128 = i128_from_u64(carrier_bits as u64);
+    match !i128_lt(v.min, zero) && !i128_lt(shift.min, zero) && i128_lt(shift.max, cb) && !i128_lt(carrier.max, zero) {
+        true -> {
+            let k_min: u8 = match shift.min.lo < 64u64 {
+                true -> shift.min.lo as u8,
+                _ -> 64u8
+            };
+            let k_max: u8 = match shift.max.lo < 64u64 {
+                true -> shift.max.lo as u8,
+                _ -> 64u8
+            };
+            let limit: I128 = i128_shr_arith(carrier.max, k_max);
+            match i128_le(v.max, limit) {
+                true -> {
+                    let lo: I128 = i128_shl_nonneg(v.min, k_min);
+                    let hi: I128 = i128_shl_nonneg(v.max, k_max);
+                    match !i128_lt(lo, carrier.min) && i128_le(hi, carrier.max) {
+                        true -> ValueRange { min: lo, max: hi },
+                        _ -> carrier
+                    }
+                },
+                _ -> carrier
+            }
+        },
+        _ -> carrier
+    }
+}
+
+// Saturating addition clamped to `carrier`.
+public machine value_range_saturating_add(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    ValueRange {
+        min: i128_clamp(i128_saturating_add(a.min, b.min), carrier.min, carrier.max),
+        max: i128_clamp(i128_saturating_add(a.max, b.max), carrier.min, carrier.max)
+    }
+}
+
+// Saturating subtraction clamped to `carrier`.
+public machine value_range_saturating_sub(
+    a: ValueRange,
+    b: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    ValueRange {
+        min: i128_clamp(i128_saturating_sub(a.min, b.max), carrier.min, carrier.max),
+        max: i128_clamp(i128_saturating_sub(a.max, b.min), carrier.min, carrier.max)
+    }
+}
+
+// Refines `(a, b)` along the `branch_taken` edge of `a == b`.
+public machine value_range_refine_equal(
+    a: ValueRange,
+    b: ValueRange,
+    branch_taken: bool
+) -> RefinePair {
+    match branch_taken {
+        true -> {
+            let common: OptValueRange = value_range_intersect(a, b);
+            RefinePair {
+                has_left: common.some,
+                left: common.value,
+                has_right: common.some,
+                right: common.value
+            }
+        },
+        _ -> {
+            let left: OptValueRange = match i128_eq(b.min, b.max) {
+                true -> exclude_point(a, b.min),
+                _ -> OptValueRange { some: true, value: a }
+            };
+            let right: OptValueRange = match i128_eq(a.min, a.max) {
+                true -> exclude_point(b, a.min),
+                _ -> OptValueRange { some: true, value: b }
+            };
+            RefinePair {
+                has_left: left.some,
+                left: left.value,
+                has_right: right.some,
+                right: right.value
+            }
+        }
+    }
+}
+
+// Refines `(a, b)` along the `branch_taken` edge of `a < b`.
+public machine value_range_refine_less_than(
+    a: ValueRange,
+    b: ValueRange,
+    branch_taken: bool
+) -> RefinePair {
+    match branch_taken {
+        true -> {
+            let left: OptValueRange = match !i128_eq(b.max, i128_min_val()) {
+                true -> value_range_intersect(a, ValueRange { min: i128_min_val(), max: i128_checked_sub1(b.max) }),
+                _ -> vr_none()
+            };
+            let right: OptValueRange = match !i128_eq(a.min, i128_max_val()) {
+                true -> value_range_intersect(b, ValueRange { min: i128_checked_add1(a.min), max: i128_max_val() }),
+                _ -> vr_none()
+            };
+            RefinePair {
+                has_left: left.some,
+                left: left.value,
+                has_right: right.some,
+                right: right.value
+            }
+        },
+        _ -> {
+            // !(a < b) <=> a >= b
+            let left: OptValueRange = value_range_intersect(a, ValueRange { min: b.min, max: i128_max_val() });
+            let right: OptValueRange = value_range_intersect(b, ValueRange { min: i128_min_val(), max: a.max });
+            RefinePair {
+                has_left: left.some,
+                left: left.value,
+                has_right: right.some,
+                right: right.value
+            }
+        }
+    }
+}
+
+// Refines `(a, b)` along the `branch_taken` edge of `a <= b`.
+public machine value_range_refine_less_or_equal(
+    a: ValueRange,
+    b: ValueRange,
+    branch_taken: bool
+) -> RefinePair {
+    match branch_taken {
+        true -> {
+            let left: OptValueRange = value_range_intersect(a, ValueRange { min: i128_min_val(), max: b.max });
+            let right: OptValueRange = value_range_intersect(b, ValueRange { min: a.min, max: i128_max_val() });
+            RefinePair {
+                has_left: left.some,
+                left: left.value,
+                has_right: right.some,
+                right: right.value
+            }
+        },
+        _ -> {
+            // !(a <= b) <=> a > b
+            let left: OptValueRange = match !i128_eq(b.min, i128_max_val()) {
+                true -> value_range_intersect(a, ValueRange { min: i128_checked_add1(b.min), max: i128_max_val() }),
+                _ -> vr_none()
+            };
+            let right: OptValueRange = match !i128_eq(a.max, i128_min_val()) {
+                true -> value_range_intersect(b, ValueRange { min: i128_min_val(), max: i128_checked_sub1(a.max) }),
+                _ -> vr_none()
+            };
+            RefinePair {
+                has_left: left.some,
+                left: left.value,
+                has_right: right.some,
+                right: right.value
+            }
+        }
+    }
 }
 
 machine u64_bit_width(
