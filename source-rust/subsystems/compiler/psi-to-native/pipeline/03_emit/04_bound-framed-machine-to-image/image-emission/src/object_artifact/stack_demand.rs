@@ -90,7 +90,9 @@ pub(crate) fn validate_carried_stack_facts(artifact: &ObjectArtifact) -> bool {
             function
                 .calls
                 .sort_unstable_by_key(|call| (call.owner, call.target, call.caller_live_bytes));
-            function.foreign_calls.sort_by_key(|call| call.owner);
+            function
+                .foreign_calls
+                .sort_unstable_by_key(|call| call.owner);
         }
         program
     };

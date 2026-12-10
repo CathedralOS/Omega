@@ -1,0 +1,603 @@
+// 1:1 port of three image-emission verification routines:
+// 1. function_fragments/evidence/attribution/attribution.rs (coalescing + canonical validation)
+// 2. object_artifact/replay/boundary/completion_receipts.rs (exact receipt custody)
+// 3. published_entry_bytes.rs (relocated entry bridge & stack switch byte verification)
+
+public data SemanticAttributionRow [copy] {
+    site_kind: u32;
+    site_id: u32;
+    operation_ordinal: u32;
+    code_offset: u64;
+    byte_count: u64;
+}
+
+public data CoalesceResult [copy] {
+    // 0 = Ok, 1 = Overlap, 2 = Overflow
+    status: u32;
+    count: u64;
+}
+
+public data StructuralArg [copy] {
+    place_id: u32;
+    has_path: bool;
+    path_hash: u64;
+}
+
+public data ClaimSource [copy] {
+    claim_id: u32;
+    input_place: u32;
+    has_entry: bool;
+    entry_path_hash: u64;
+    canonical: bool;
+}
+
+public data CompletionReceiptRow [copy] {
+    argument_index: u32;
+    claim_id: u32;
+}
+
+data MatchCheck [copy] {
+    ok: bool;
+    matched_count: u64;
+}
+
+machine attribution_row_lt(
+    a: SemanticAttributionRow,
+    b: SemanticAttributionRow
+) -> bool {
+    match a.operation_ordinal != b.operation_ordinal {
+        true -> a.operation_ordinal < b.operation_ordinal,
+        _ -> {
+            match a.code_offset != b.code_offset {
+                true -> a.code_offset < b.code_offset,
+                _ -> a.byte_count < b.byte_count
+            }
+        }
+    }
+}
+
+machine attribution_row_eq(
+    a: SemanticAttributionRow,
+    b: SemanticAttributionRow
+) -> bool {
+    a.site_kind == b.site_kind && a.site_id == b.site_id && a.operation_ordinal == b.operation_ordinal && a.code_offset == b.code_offset && a.byte_count == b.byte_count
+}
+
+machine same_site(
+    a: SemanticAttributionRow,
+    b: SemanticAttributionRow
+) -> bool {
+    a.site_kind == b.site_kind && a.site_id == b.site_id
+}
+
+machine insertion_shift_attr(
+    rows: @mutable [SemanticAttributionRow],
+    j: u64,
+    key: SemanticAttributionRow
+) -> u64
+    requires j < rows.length
+    ensures result <= j
+    terminates by j
+{
+    transition j > 0u64 {
+        true -> {
+            let prev: SemanticAttributionRow = rows[j - 1u64];
+            match attribution_row_lt(key, prev) {
+                true -> {
+                    rows[j] = prev;
+                    insertion_shift_attr(rows, j - 1u64, key)
+                },
+                _ -> j
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine sort_attributions_loop(
+    rows: @mutable [SemanticAttributionRow],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let key: SemanticAttributionRow = rows[idx];
+            let pos: u64 = insertion_shift_attr(rows, idx, key);
+            rows[pos] = key;
+            sort_attributions_loop(rows, len, idx + 1u64)
+        },
+        _ -> len
+    }
+}
+
+machine coalesce_sorted_loop(
+    rows: @mutable [SemanticAttributionRow],
+    len: u64,
+    idx: u64,
+    written: u64
+) -> CoalesceResult
+    requires len <= rows.length && idx <= len && written <= idx
+    ensures result.count <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let cur: SemanticAttributionRow = rows[idx];
+            match written == 0u64 {
+                true -> {
+                    rows[0u64] = cur;
+                    coalesce_sorted_loop(rows, len, idx + 1u64, 1u64)
+                },
+                _ -> {
+                    let prev: SemanticAttributionRow = rows[written - 1u64];
+                    match attribution_row_eq(prev, cur) {
+                        true -> coalesce_sorted_loop(rows, len, idx + 1u64, written),
+                        _ -> {
+                            match same_site(prev, cur) {
+                                true -> {
+                                    match prev.code_offset <= 18446744073709551615u64 - prev.byte_count {
+                                        true -> {
+                                            let end: u64 = prev.code_offset + prev.byte_count;
+                                            match cur.code_offset > end {
+                                                true -> {
+                                                    rows[written] = cur;
+                                                    coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
+                                                },
+                                                _ -> {
+                                                    match cur.code_offset < end {
+                                                        true -> CoalesceResult { status: 1u32, count: written },
+                                                        _ -> {
+                                                            match prev.byte_count <= 18446744073709551615u64 - cur.byte_count {
+                                                                true -> {
+                                                                    rows[written - 1u64] = SemanticAttributionRow {
+                                                                        site_kind: prev.site_kind,
+                                                                        site_id: prev.site_id,
+                                                                        operation_ordinal: prev.operation_ordinal,
+                                                                        code_offset: prev.code_offset,
+                                                                        byte_count: prev.byte_count + cur.byte_count
+                                                                    };
+                                                                    coalesce_sorted_loop(rows, len, idx + 1u64, written)
+                                                                },
+                                                                _ -> CoalesceResult { status: 2u32, count: written }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> CoalesceResult { status: 2u32, count: written }
+                                    }
+                                },
+                                _ -> {
+                                    rows[written] = cur;
+                                    coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> CoalesceResult { status: 0u32, count: written }
+    }
+}
+
+public machine coalesce_semantic_attributions(
+    rows: @mutable [SemanticAttributionRow],
+    len: u64
+) -> CoalesceResult
+    requires len <= rows.length
+    ensures result.count <= len
+{
+    match len <= 1u64 {
+        true -> CoalesceResult { status: 0u32, count: len },
+        _ -> {
+            _ = sort_attributions_loop(rows, len, 1u64);
+            coalesce_sorted_loop(rows, len, 0u64, 0u64)
+        }
+    }
+}
+
+machine prior_same_site_conflicts(
+    rows: @[SemanticAttributionRow],
+    cur: SemanticAttributionRow,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= rows.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            let prev: SemanticAttributionRow = rows[scan];
+            match same_site(prev, cur) {
+                true -> {
+                    match prev.code_offset <= 18446744073709551615u64 - prev.byte_count {
+                        true -> {
+                            let end: u64 = prev.code_offset + prev.byte_count;
+                            match end >= cur.code_offset {
+                                true -> true,
+                                _ -> prior_same_site_conflicts(rows, cur, limit, scan + 1u64)
+                            }
+                        },
+                        _ -> true
+                    }
+                },
+                _ -> prior_same_site_conflicts(rows, cur, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine validate_attributions_loop(
+    rows: @[SemanticAttributionRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let cur: SemanticAttributionRow = rows[idx];
+            let order_ok: bool = match idx == 0u64 {
+                true -> true,
+                _ -> {
+                    let prev: SemanticAttributionRow = rows[idx - 1u64];
+                    prev.operation_ordinal < cur.operation_ordinal || (prev.operation_ordinal == cur.operation_ordinal && prev.code_offset < cur.code_offset)
+                }
+            };
+            match order_ok && !prior_same_site_conflicts(rows, cur, idx, 0u64) {
+                true -> validate_attributions_loop(rows, len, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine validate_attributions_canonical(
+    rows: @[SemanticAttributionRow],
+    len: u64
+) -> bool
+    requires len <= rows.length
+{
+    validate_attributions_loop(rows, len, 0u64)
+}
+
+// =========================================================================
+// Completion receipt exact custody (completion_receipts.rs)
+// =========================================================================
+
+machine claim_source_lt(
+    a: ClaimSource,
+    b: ClaimSource
+) -> bool {
+    match a.claim_id != b.claim_id {
+        true -> a.claim_id < b.claim_id,
+        _ -> {
+            match a.input_place != b.input_place {
+                true -> a.input_place < b.input_place,
+                _ -> a.entry_path_hash < b.entry_path_hash
+            }
+        }
+    }
+}
+
+machine receipt_lt(
+    a: CompletionReceiptRow,
+    b: CompletionReceiptRow
+) -> bool {
+    match a.argument_index != b.argument_index {
+        true -> a.argument_index < b.argument_index,
+        _ -> a.claim_id < b.claim_id
+    }
+}
+
+machine source_claim_seen_earlier(
+    sources: @[ClaimSource],
+    claim_id: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= sources.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            match sources[scan].claim_id == claim_id {
+                true -> true,
+                _ -> source_claim_seen_earlier(sources, claim_id, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine sources_strictly_sorted_canonical(
+    sources: @[ClaimSource],
+    idx: u64
+) -> bool
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    transition idx < sources.length {
+        true -> {
+            let cur: ClaimSource = sources[idx];
+            let prev_ok: bool = match idx == 0u64 {
+                true -> true,
+                _ -> claim_source_lt(sources[idx - 1u64], cur)
+            };
+            let dup: bool = source_claim_seen_earlier(sources, cur.claim_id, idx, 0u64);
+            match cur.canonical && prev_ok && !dup {
+                true -> sources_strictly_sorted_canonical(sources, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine receipt_claim_seen_earlier(
+    receipts: @[CompletionReceiptRow],
+    claim_id: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= receipts.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            match receipts[scan].claim_id == claim_id {
+                true -> true,
+                _ -> receipt_claim_seen_earlier(receipts, claim_id, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine receipts_strictly_sorted_unique(
+    receipts: @[CompletionReceiptRow],
+    idx: u64
+) -> bool
+    requires idx <= receipts.length
+    terminates by receipts.length - idx
+{
+    transition idx < receipts.length {
+        true -> {
+            let cur: CompletionReceiptRow = receipts[idx];
+            let prev_ok: bool = match idx == 0u64 {
+                true -> true,
+                _ -> receipt_lt(receipts[idx - 1u64], cur)
+            };
+            let dup: bool = receipt_claim_seen_earlier(receipts, cur.claim_id, idx, 0u64);
+            match prev_ok && !dup {
+                true -> receipts_strictly_sorted_unique(receipts, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine source_matches_argument(
+    arg: StructuralArg,
+    src: ClaimSource
+) -> bool {
+    match src.input_place == arg.place_id {
+        true -> {
+            match src.has_entry {
+                true -> !arg.has_path || src.entry_path_hash == arg.path_hash,
+                _ -> true
+            }
+        },
+        _ -> false
+    }
+}
+
+machine receipts_contains_pair(
+    receipts: @[CompletionReceiptRow],
+    arg_idx: u32,
+    claim_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= receipts.length
+    terminates by receipts.length - idx
+{
+    transition idx < receipts.length {
+        true -> {
+            let r: CompletionReceiptRow = receipts[idx];
+            match r.argument_index == arg_idx && r.claim_id == claim_id {
+                true -> true,
+                _ -> receipts_contains_pair(receipts, arg_idx, claim_id, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_arg_sources_loop(
+    arg: StructuralArg,
+    arg_idx: u32,
+    sources: @[ClaimSource],
+    receipts: @[CompletionReceiptRow],
+    s_idx: u64,
+    matched: u64
+) -> MatchCheck
+    requires s_idx <= sources.length
+    terminates by sources.length - s_idx
+{
+    transition s_idx < sources.length {
+        true -> {
+            let src: ClaimSource = sources[s_idx];
+            match source_matches_argument(arg, src) {
+                true -> {
+                    match receipts_contains_pair(receipts, arg_idx, src.claim_id, 0u64) {
+                        true -> {
+                            match matched < 18446744073709551615u64 {
+                                true -> check_arg_sources_loop(arg, arg_idx, sources, receipts, s_idx + 1u64, matched + 1u64),
+                                _ -> MatchCheck { ok: false, matched_count: matched }
+                            }
+                        },
+                        _ -> MatchCheck { ok: false, matched_count: matched }
+                    }
+                },
+                _ -> check_arg_sources_loop(arg, arg_idx, sources, receipts, s_idx + 1u64, matched)
+            }
+        },
+        _ -> MatchCheck { ok: true, matched_count: matched }
+    }
+}
+
+machine check_all_args_loop(
+    args: @[StructuralArg],
+    sources: @[ClaimSource],
+    receipts: @[CompletionReceiptRow],
+    a_idx: u64,
+    total_expected: u64
+) -> MatchCheck
+    requires a_idx <= args.length
+    terminates by args.length - a_idx
+{
+    transition a_idx < args.length {
+        true -> {
+            match a_idx <= 4294967295u64 {
+                true -> {
+                    let arg_idx_u32: u32 = a_idx as u32;
+                    let step: MatchCheck = check_arg_sources_loop(args[a_idx], arg_idx_u32, sources, receipts, 0u64, total_expected);
+                    match step.ok {
+                        true -> check_all_args_loop(args, sources, receipts, a_idx + 1u64, step.matched_count),
+                        _ -> step
+                    }
+                },
+                _ -> MatchCheck { ok: false, matched_count: total_expected }
+            }
+        },
+        _ -> MatchCheck { ok: true, matched_count: total_expected }
+    }
+}
+
+public machine completion_receipts_have_exact_custody(
+    args: @[StructuralArg],
+    sources: @[ClaimSource],
+    receipts: @[CompletionReceiptRow]
+) -> bool {
+    match sources_strictly_sorted_canonical(sources, 0u64) && receipts_strictly_sorted_unique(receipts, 0u64) {
+        true -> {
+            let checked: MatchCheck = check_all_args_loop(args, sources, receipts, 0u64, 0u64);
+            checked.ok && checked.matched_count == receipts.length
+        },
+        _ -> false
+    }
+}
+
+// =========================================================================
+// Published entry bridge & stack-switch byte custody (published_entry_bytes.rs)
+// =========================================================================
+
+machine bytes_equal_range(
+    a: @[u8],
+    b: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires a.length == b.length && start <= end && end <= a.length
+    terminates by end - start
+{
+    transition start < end {
+        true -> {
+            match a[start] == b[start] {
+                true -> bytes_equal_range(a, b, start + 1u64, end),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> u32
+    requires buf.length >= 4u64 && offset <= buf.length - 4u64
+{
+    let b0: u32 = buf[offset] as u32;
+    let b1: u32 = buf[offset + 1u64] as u32;
+    let b2: u32 = buf[offset + 2u64] as u32;
+    let b3: u32 = buf[offset + 3u64] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+public machine verify_entry_bridge_bytes_raw(
+    expected: @[u8],
+    actual: @[u8],
+    call_field_offset: u64,
+    is_aarch64: bool
+) -> bool {
+    match expected.length == actual.length && actual.length >= 4u64 && call_field_offset <= actual.length - 4u64 {
+        true -> {
+            let end: u64 = call_field_offset + 4u64;
+            let prefix_ok: bool = bytes_equal_range(expected, actual, 0u64, call_field_offset);
+            let suffix_ok: bool = bytes_equal_range(expected, actual, end, actual.length);
+            let bl_ok: bool = match is_aarch64 {
+                true -> {
+                    let word: u32 = read_u32_le(actual, call_field_offset);
+                    (word & 4227858432u32) == 2483027968u32
+                },
+                _ -> true
+            };
+            prefix_ok && suffix_ok && bl_ok
+        },
+        _ -> false
+    }
+}
+
+machine verify_stack_switch_fixups_loop(
+    expected: @[u8],
+    actual: @[u8],
+    fixup_offsets: @[u64],
+    idx: u64,
+    cursor: u64
+) -> bool
+    requires expected.length == actual.length && idx <= fixup_offsets.length && cursor <= actual.length
+    terminates by fixup_offsets.length - idx
+{
+    transition idx < fixup_offsets.length {
+        true -> {
+            let field: u64 = fixup_offsets[idx];
+            match field <= 18446744073709551611u64 {
+                true -> {
+                    let next_cursor: u64 = field + 4u64;
+                    match cursor <= field && field <= expected.length && next_cursor <= actual.length {
+                        true -> {
+                            match bytes_equal_range(expected, actual, cursor, field) {
+                                true -> verify_stack_switch_fixups_loop(expected, actual, fixup_offsets, idx + 1u64, next_cursor),
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> bytes_equal_range(expected, actual, cursor, actual.length)
+    }
+}
+
+public machine verify_stack_switch_bytes_raw(
+    expected: @[u8],
+    actual: @[u8],
+    fixup_offsets: @[u64]
+) -> bool {
+    match expected.length == actual.length {
+        true -> verify_stack_switch_fixups_loop(expected, actual, fixup_offsets, 0u64, 0u64),
+        _ -> false
+    }
+}

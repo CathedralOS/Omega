@@ -159,7 +159,7 @@ pub(super) fn produce_current(
             }
         }
     }
-    rows.sort_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+    rows.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
     rows.dedup();
     let mut joined: Vec<SemanticCodeAttribution> = Vec::new();
     for row in rows {
@@ -196,12 +196,20 @@ pub(super) fn validate_current(
 ) -> Result<(), Error> {
     let physical = PhysicalSpans::prepare(fragment);
     let attributed = AttributionRows::new(rows);
-    let mut previous_ends = std::collections::BTreeMap::new();
+    let mut previous_ends: Vec<(SemanticCodeSite, usize)> = Vec::new();
     for row in rows {
+        let prev_end = if let Some(&(site, end)) = previous_ends.last()
+            && site == row.site
+        {
+            Some(end)
+        } else {
+            previous_ends
+                .binary_search_by_key(&row.site, |(site, _)| *site)
+                .ok()
+                .map(|index| previous_ends[index].1)
+        };
         if ordinal(source, row.site)? != row.operation_ordinal
-            || previous_ends
-                .get(&row.site)
-                .is_some_and(|end| *end >= row.code_offset)
+            || prev_end.is_some_and(|end| end >= row.code_offset)
             || !match &physical {
                 Some(physical) => physical.interval_is_exact(row)?,
                 None => interval_is_exact(fragment, row)?,
@@ -212,12 +220,25 @@ pub(super) fn validate_current(
             ));
         }
         // Only accepted rows enter this prefix; their interval ends are finite.
-        previous_ends.insert(
-            row.site,
-            row.code_offset
-                .checked_add(row.byte_count)
-                .ok_or(Error::Overflow)?,
-        );
+        let end = row
+            .code_offset
+            .checked_add(row.byte_count)
+            .ok_or(Error::Overflow)?;
+        if let Some((site, stored_end)) = previous_ends.last_mut()
+            && *site == row.site
+        {
+            *stored_end = end;
+        } else if previous_ends
+            .last()
+            .is_none_or(|(site, _)| *site < row.site)
+        {
+            previous_ends.push((row.site, end));
+        } else {
+            match previous_ends.binary_search_by_key(&row.site, |(site, _)| *site) {
+                Ok(index) => previous_ends[index].1 = end,
+                Err(index) => previous_ends.insert(index, (row.site, end)),
+            }
+        }
     }
     if !strictly_increasing(rows, |row| (row.operation_ordinal, row.code_offset)) {
         return Err(Error::Mismatch(
@@ -369,7 +390,7 @@ struct AttributionRows<'inputs> {
 impl<'inputs> AttributionRows<'inputs> {
     fn new(rows: &'inputs [SemanticCodeAttribution]) -> Self {
         let mut rows: Vec<_> = rows.iter().collect();
-        rows.sort_by_key(|row| row.site);
+        rows.sort_unstable_by_key(|row| row.site);
         Self { rows }
     }
 

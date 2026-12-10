@@ -29,14 +29,12 @@ pub(super) fn validate_selections(
         return Ok(());
     };
     if &pool.catalogs != catalogs
-        || pool.addresses
-            != artifact
-                .image_data
-                .addresses
-                .iter()
-                .filter(|address| address_source(address).is_some())
-                .copied()
-                .collect::<Vec<_>>()
+        || !pool.addresses.iter().copied().eq(artifact
+            .image_data
+            .addresses
+            .iter()
+            .filter(|address| address_source(address).is_some())
+            .copied())
     {
         return Err(Error::Mismatch(
             "code descriptor inputs differ from admitted source",

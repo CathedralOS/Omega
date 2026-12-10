@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use machine_code::{BoundarySettlementRecord, derive_completion_provider_custody};
 use semantic_vocabulary::{ClaimId, ContentPlaceSegment, ContentPlaceVersion};
 use target_vocabulary::CompletionClaimSource;
@@ -85,22 +83,46 @@ pub(crate) fn validate_completion_custody(
     Ok(())
 }
 
+fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_none_or(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(index) => {
+            values.insert(index, value);
+            true
+        }
+    }
+}
+
 pub fn completion_receipts_have_exact_custody(
     identities: &terminal_psi::TerminalIdentityTable,
     arguments: &[StructuralArgument],
     sources: &[CompletionClaimSource],
     receipts: &[CompletionReceipt],
 ) -> bool {
-    let mut source_claims = BTreeSet::<ClaimId>::new();
+    let mut seen_claims = Vec::<ClaimId>::with_capacity(sources.len().max(receipts.len()));
     if sources.windows(2).any(|pair| pair[0] >= pair[1])
         || sources.iter().any(|source| {
-            !source_claims.insert(source.claim()) || !claim_source_is_canonical(source, identities)
+            !insert_unique_sorted(&mut seen_claims, source.claim())
+                || !claim_source_is_canonical(source, identities)
         })
     {
         return false;
     }
 
-    let expected = arguments
+    seen_claims.clear();
+    if !receipts.windows(2).all(|pair| pair[0] < pair[1])
+        || !receipts
+            .iter()
+            .all(|receipt| insert_unique_sorted(&mut seen_claims, receipt.claim))
+    {
+        return false;
+    }
+
+    let mut expected: Vec<(u32, ClaimId)> = arguments
         .iter()
         .enumerate()
         .flat_map(|(index, argument)| {
@@ -114,17 +136,18 @@ pub fn completion_receipts_have_exact_custody(
                 .then_some((argument_index, source.claim()))
             })
         })
-        .collect::<BTreeSet<_>>();
-    let actual = receipts
+        .collect();
+    expected.sort_unstable();
+    expected.dedup();
+
+    let mut actual: Vec<(u32, ClaimId)> = receipts
         .iter()
         .map(|receipt| (receipt.argument_index, receipt.claim))
-        .collect::<BTreeSet<_>>();
-    let mut receipt_claims = BTreeSet::<ClaimId>::new();
-    receipts.windows(2).all(|pair| pair[0] < pair[1])
-        && receipts
-            .iter()
-            .all(|receipt| receipt_claims.insert(receipt.claim))
-        && actual == expected
+        .collect();
+    actual.sort_unstable();
+    actual.dedup();
+
+    actual == expected
 }
 
 fn claim_source_is_canonical(

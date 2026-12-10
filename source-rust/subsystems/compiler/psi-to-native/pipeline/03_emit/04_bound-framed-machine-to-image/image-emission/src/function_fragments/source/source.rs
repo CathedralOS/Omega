@@ -164,14 +164,15 @@ pub(super) fn decoded_temporary_stack_bytes_by_function(
         "encoding instruction roster changed for temporary stack replay",
     )?;
     let mut rows = source.readback().instruction_effects.iter();
-    let mut seen = std::collections::BTreeSet::new();
-    for &(machine, instruction) in &source.emission_facts().physical.cpu.instruction_roster {
+    let roster = &source.emission_facts().physical.cpu.instruction_roster;
+    let mut seen = Vec::with_capacity(roster.len());
+    for &(machine, instruction) in roster {
         let row = rows.next().ok_or(Error::Mismatch(
             "missing encoding row for temporary stack replay",
         ))?;
         if row.machine != machine
             || row.instruction != instruction
-            || !seen.insert((machine, instruction))
+            || !insert_unique_sorted(&mut seen, (machine, instruction))
         {
             return Err(Error::Mismatch(
                 "encoding instruction roster changed for temporary stack replay",
@@ -189,6 +190,20 @@ pub(super) fn decoded_temporary_stack_bytes_by_function(
         ));
     }
     Ok(peaks)
+}
+
+fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_none_or(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(index) => {
+            values.insert(index, value);
+            true
+        }
+    }
 }
 
 pub(super) fn replayed_temporary_stack_bytes_by_function(
@@ -226,7 +241,7 @@ fn temporary_stack_bytes_for_selected_functions<'function>(
 ) -> Result<Vec<FunctionTemporaryStack>, Error> {
     let mut encoded_rows = rows.iter();
     let mut peaks = Vec::new();
-    let mut identities = std::collections::BTreeSet::new();
+    let mut identities = Vec::new();
     let mut effects = Vec::new();
     for function in selected {
         identities.clear();
@@ -238,7 +253,9 @@ fn temporary_stack_bytes_for_selected_functions<'function>(
                 let row = encoded_rows.next().ok_or(Error::Mismatch(
                     "missing encoding row for temporary stack replay",
                 ))?;
-                if row.instruction != instruction.id || !identities.insert(row.instruction) {
+                if row.instruction != instruction.id
+                    || !insert_unique_sorted(&mut identities, row.instruction)
+                {
                     return Err(Error::Mismatch(
                         "encoding instruction roster changed for temporary stack replay",
                     ));
