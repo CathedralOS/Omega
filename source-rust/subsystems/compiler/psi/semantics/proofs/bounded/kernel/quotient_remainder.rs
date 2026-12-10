@@ -184,9 +184,13 @@ pub(crate) fn quotient_or_remainder_implication(
     if d.is_zero() {
         return Ok(false);
     }
-    let mut conjuncts = Vec::new();
-    collect_conjuncts(premise, &mut conjuncts);
-    let (lower, upper) = extract_dividend_bounds(dividend, &conjuncts)?;
+    let (lower, upper) = if matches!(premise, Proposition::Conjunction(_)) {
+        let mut conjuncts = Vec::new();
+        collect_conjuncts(premise, &mut conjuncts);
+        extract_dividend_bounds(dividend, &conjuncts)?
+    } else {
+        extract_dividend_bounds(dividend, &[premise])?
+    };
     if let (Some(lo), Some(hi)) = (&lower, &upper)
         && lo > hi
     {

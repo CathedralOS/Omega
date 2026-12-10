@@ -44,7 +44,12 @@ pub(crate) fn implies(
     let Some(bits) = carrier.bits() else {
         return Ok(false);
     };
-    if carrier.is_address() {
+    let expected_type = ScalarType::Integer(carrier);
+    if carrier.is_address()
+        || b.scalar_type() != expected_type
+        || c.scalar_type() != expected_type
+        || d.scalar_type() != expected_type
+    {
         return Ok(false);
     }
     let mut remaining = MAXIMUM_NODES;

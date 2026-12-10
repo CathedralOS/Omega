@@ -77,7 +77,8 @@ struct CheckedBranch {
     integer_type: IntegerType,
     coefficient: i128,
     offset: i128,
-    definition_axioms: Vec<usize>,
+    first_axiom: usize,
+    last_axiom: usize,
 }
 
 pub fn check_integer_correlated_forbidden_root_witness(
@@ -114,14 +115,9 @@ pub fn check_integer_correlated_forbidden_root_witness(
     if dividend.coefficient == 0 || divisor.coefficient == 0 {
         return Err(IntegerCorrelatedForbiddenRootWitnessError::ConstantBranch);
     }
-    let dividend_indices = &dividend.definition_axioms;
-    let divisor_indices = &divisor.definition_axioms;
-    if !dividend_indices
-        .iter()
-        .all(|index| !divisor_indices.contains(index))
-        || dividend_indices.last().expect("nonempty branch")
-            >= divisor_indices.first().expect("nonempty branch")
-    {
+    // Both branches are already verified strictly ascending, so `dividend.last < divisor.first`
+    // implies strict ordering and disjointness in O(1).
+    if dividend.last_axiom >= divisor.first_axiom {
         return Err(IntegerCorrelatedForbiddenRootWitnessError::BranchOrderMismatch);
     }
 
@@ -215,15 +211,25 @@ pub fn check_integer_correlated_forbidden_root_conversion(
         ScalarTerm::integer(integer_type, value)
             .expect("checked signed fixed literal belongs to its carrier")
     };
-    let expected = Proposition::Disjunction(vec![
-        Proposition::LessOrEqual(checked.divisor.clone(), integer(IntegerValue::Signed(-2))),
-        Proposition::LessOrEqual(integer(IntegerValue::Signed(1)), checked.divisor.clone()),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(checked.divisor.clone(), integer(IntegerValue::Signed(-1))),
-            Proposition::LessOrEqual(integer(minimum_plus_one), checked.dividend.clone()),
-        ]),
-    ]);
-    (conclusion == &expected)
+    let neg_two = integer(IntegerValue::Signed(-2));
+    let pos_one = integer(IntegerValue::Signed(1));
+    let neg_one = integer(IntegerValue::Signed(-1));
+    let min_plus_one = integer(minimum_plus_one);
+    let matches_expected = matches!(
+        conclusion,
+        Proposition::Disjunction(branches)
+            if branches.len() == 3
+                && matches!(&branches[0], Proposition::LessOrEqual(l, r) if l == &checked.divisor && r == &neg_two)
+                && matches!(&branches[1], Proposition::LessOrEqual(l, r) if l == &pos_one && r == &checked.divisor)
+                && matches!(
+                    &branches[2],
+                    Proposition::Conjunction(conjuncts)
+                        if conjuncts.len() == 2
+                            && matches!(&conjuncts[0], Proposition::LessOrEqual(l, r) if l == &checked.divisor && r == &neg_one)
+                            && matches!(&conjuncts[1], Proposition::LessOrEqual(l, r) if l == &min_plus_one && r == &checked.dividend)
+                )
+    );
+    matches_expected
         .then_some(())
         .ok_or(IntegerCorrelatedForbiddenRootConversionError::ConclusionMismatch)
 }
@@ -263,7 +269,7 @@ fn check_branch(
         return Err(IntegerCorrelatedForbiddenRootWitnessError::NonCanonicalBranchOrder(branch));
     }
 
-    let mut current = witness.target.clone();
+    let mut current: &ScalarTerm = &witness.target;
     let mut prior = definition_axiom_count;
     let mut coefficient = 1_i128;
     let mut offset = 0_i128;
@@ -276,7 +282,7 @@ fn check_branch(
         }
         let latest = semantic_axioms[..prior].iter().enumerate().rev().find_map(
             |(candidate, proposition)| match proposition {
-                Proposition::Equal(left, _) if left == &current => Some(candidate),
+                Proposition::Equal(left, _) if left == current => Some(candidate),
                 _ => None,
             },
         );
@@ -291,7 +297,7 @@ fn check_branch(
                 IntegerCorrelatedForbiddenRootWitnessError::DefinitionShape { branch, index },
             );
         };
-        if target != &current {
+        if target != current {
             return Err(
                 IntegerCorrelatedForbiddenRootWitnessError::DefinitionShape { branch, index },
             );
@@ -351,10 +357,10 @@ fn check_branch(
         coefficient = coefficient
             .checked_mul(step_coefficient)
             .ok_or(IntegerCorrelatedForbiddenRootWitnessError::ArithmeticOverflow)?;
-        current = (**next).clone();
+        current = next.as_ref();
         prior = index;
     }
-    if current != witness.root {
+    if current != &witness.root {
         return Err(IntegerCorrelatedForbiddenRootWitnessError::BranchRootDrift(
             branch,
         ));
@@ -363,11 +369,8 @@ fn check_branch(
         integer_type,
         coefficient,
         offset,
-        definition_axioms: witness
-            .steps
-            .iter()
-            .map(|step| step.definition_axiom)
-            .collect(),
+        first_axiom: witness.steps[0].definition_axiom,
+        last_axiom: witness.steps[witness.steps.len() - 1].definition_axiom,
     })
 }
 
@@ -442,21 +445,21 @@ fn landed_literal(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SelectedBounds {
+struct SelectedBounds<'a> {
     lower_axiom: usize,
     upper_axiom: usize,
-    lower: Proposition,
-    upper: Proposition,
+    lower: &'a Proposition,
+    upper: &'a Proposition,
     interval: (i128, i128),
 }
 
-fn selected_signature_bounds(
+fn selected_signature_bounds<'a>(
     context: &PropositionContext,
-    semantic_axioms: &[Proposition],
+    semantic_axioms: &'a [Proposition],
     definition_axiom_count: usize,
     root: &ScalarTerm,
     integer_type: IntegerType,
-) -> Result<SelectedBounds, IntegerCorrelatedForbiddenRootWitnessError> {
+) -> Result<SelectedBounds<'a>, IntegerCorrelatedForbiddenRootWitnessError> {
     let (mut minimum, mut maximum) = carrier_interval(integer_type)?;
     let mut lower = None;
     let mut upper = None;
@@ -476,7 +479,7 @@ fn selected_signature_bounds(
                 .validate(proposition)
                 .map_err(IntegerCorrelatedForbiddenRootWitnessError::MalformedProposition)?;
             minimum = candidate;
-            lower = Some((index, proposition.clone()));
+            lower = Some((index, proposition));
         }
         if left == root
             && let Some(candidate) = signed_literal(right, integer_type)
@@ -486,7 +489,7 @@ fn selected_signature_bounds(
                 .validate(proposition)
                 .map_err(IntegerCorrelatedForbiddenRootWitnessError::MalformedProposition)?;
             maximum = candidate;
-            upper = Some((index, proposition.clone()));
+            upper = Some((index, proposition));
         }
     }
     if minimum > maximum {

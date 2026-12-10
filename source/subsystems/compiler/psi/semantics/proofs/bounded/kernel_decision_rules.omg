@@ -1,0 +1,813 @@
+// Sound bounded-proof kernel decision procedures:
+// 1. Bit-parallel pointwise bitwise relation decider (`bitwise_relation.rs`)
+// 2. Carry/borrow LSB-to-MSB DFA additive comparison decider (`additive_comparison.rs`)
+// 3. Truncating quotient/remainder interval and same-bucket rules (`quotient_remainder.rs`)
+// Zero heap allocation throughout.
+
+public const REL_EQ: u8 = 0u8;
+public const REL_LT: u8 = 1u8;
+public const REL_LE: u8 = 2u8;
+
+public const BW_ATOM: u8 = 0u8;
+public const BW_CONST: u8 = 1u8;
+public const BW_NOT: u8 = 2u8;
+public const BW_AND: u8 = 3u8;
+public const BW_OR: u8 = 4u8;
+public const BW_XOR: u8 = 5u8;
+
+public const ADD_ATOM: u8 = 0u8;
+public const ADD_LITERAL: u8 = 1u8;
+public const ADD_WRAP_ADD: u8 = 2u8;
+public const ADD_WRAP_SUB: u8 = 3u8;
+
+public const KERNEL_DECIDE_FALSE: u8 = 0u8;
+public const KERNEL_DECIDE_TRUE: u8 = 1u8;
+public const KERNEL_DECIDE_LIMIT: u8 = 2u8;
+
+public data BitwiseOp [copy] {
+    kind: u8;
+    a: u8;
+    b: u8;
+    const_val: u64;
+}
+
+public data AdditiveOp [copy] {
+    kind: u8;
+    a: u8;
+    b: u8;
+    carry_bit: u16;
+    literal_val: u64;
+}
+
+public data AdditiveCmp [copy] {
+    rel: u8;
+    left: u8;
+    right: u8;
+    state_bit: u16;
+}
+
+public data BoundEndpoint [copy] {
+    present: bool;
+    value: i64;
+}
+
+machine width_mask_u64(
+    width: u16
+) -> u64
+    requires width >= 1u16 && width <= 64u16
+{
+    match width == 64u16 {
+        true -> 18446744073709551615u64,
+        _ -> {
+            let sh: u32 = width as u32;
+            (1u64 << sh) - 1u64
+        }
+    }
+}
+
+machine sign_bias_u64(
+    width: u16,
+    signed: bool
+) -> u64
+    requires width >= 1u16 && width <= 64u16
+{
+    match signed {
+        true -> {
+            let sh: u32 = (width - 1u16) as u32;
+            1u64 << sh
+        },
+        _ -> 0u64
+    }
+}
+
+// Pointwise bitwise relation decider over 1..=64-bit signed/unsigned words,
+// mirroring `kernel/bitwise_relation/bitwise_relation.rs::establishes` 1:1.
+public machine decide_bitwise_relation(
+    rel: u8,
+    width: u16,
+    signed: bool,
+    num_atoms: u8,
+    tape: @[BitwiseOp],
+    left_slot: u8,
+    right_slot: u8
+) -> u8
+    terminates?
+{
+    match width < 1u16 || width > 64u16 || num_atoms > 8u8 || tape.length == 0u64 || tape.length > 64u64 {
+        true -> KERNEL_DECIDE_LIMIT,
+        _ ->
+            match (left_slot as u64) >= tape.length || (right_slot as u64) >= tape.length {
+                true -> KERNEL_DECIDE_LIMIT,
+                _ -> {
+                    let mask: u64 = width_mask_u64(width);
+                    let bias: u64 = sign_bias_u64(width, signed);
+                    let rows: u64 = 1u64 << (num_atoms as u32);
+                    mutable values: [u64; 64];
+                    zero_u64(@mutable values[..], 0u64);
+                    eval_rows(rel, mask, bias, tape, left_slot as u64, right_slot as u64, @mutable values[..], 0u64, rows, 0u64, mask)
+                }
+            }
+    }
+
+    machine zero_u64(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u64;
+                zero_u64(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine eval_tape(
+        tape: @[BitwiseOp],
+        mask: u64,
+        row: u64,
+        values: @mutable [u64],
+        i: u64
+    )
+        requires tape.length <= 64u64 && values.length == 64u64 && i <= tape.length
+        terminates?
+    {
+        transition i < tape.length {
+            true -> {
+                let op: BitwiseOp = tape[i];
+                let val: u64 = match op.kind {
+                    0u8 -> {
+                        let bit: u32 = match op.a < 64u8 {
+                            true -> op.a as u32,
+                            _ -> 0u32
+                        };
+                        match (row & (1u64 << bit)) == 0u64 {
+                            true -> 0u64,
+                            _ -> mask
+                        }
+                    },
+                    1u8 -> op.const_val & mask,
+                    2u8 -> {
+                        let ai: u64 = match (op.a as u64) < 64u64 {
+                            true -> op.a as u64,
+                            _ -> 0u64
+                        };
+                        (values[ai] ^ mask) & mask
+                    },
+                    3u8 -> {
+                        let ai: u64 = match (op.a as u64) < 64u64 {
+                            true -> op.a as u64,
+                            _ -> 0u64
+                        };
+                        let bi: u64 = match (op.b as u64) < 64u64 {
+                            true -> op.b as u64,
+                            _ -> 0u64
+                        };
+                        values[ai] & values[bi]
+                    },
+                    4u8 -> {
+                        let ai: u64 = match (op.a as u64) < 64u64 {
+                            true -> op.a as u64,
+                            _ -> 0u64
+                        };
+                        let bi: u64 = match (op.b as u64) < 64u64 {
+                            true -> op.b as u64,
+                            _ -> 0u64
+                        };
+                        values[ai] | values[bi]
+                    },
+                    _ -> {
+                        let ai: u64 = match (op.a as u64) < 64u64 {
+                            true -> op.a as u64,
+                            _ -> 0u64
+                        };
+                        let bi: u64 = match (op.b as u64) < 64u64 {
+                            true -> op.b as u64,
+                            _ -> 0u64
+                        };
+                        values[ai] ^ values[bi]
+                    }
+                };
+                values[i] = val;
+                eval_tape(tape, mask, row, values, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine eval_rows(
+        rel: u8,
+        mask: u64,
+        bias: u64,
+        tape: @[BitwiseOp],
+        left_idx: u64,
+        right_idx: u64,
+        values: @mutable [u64],
+        row: u64,
+        rows: u64,
+        may_be_greater: u64,
+        must_be_less: u64
+    ) -> u8
+        requires tape.length <= 64u64 && values.length == 64u64
+        requires left_idx < 64u64 && right_idx < 64u64 && rows <= 256u64 && row <= rows
+        terminates?
+    {
+        transition row < rows {
+            true -> {
+                eval_tape(tape, mask, row, values, 0u64);
+                let lhs: u64 = values[left_idx] ^ bias;
+                let rhs: u64 = values[right_idx] ^ bias;
+                match rel == REL_EQ {
+                    true ->
+                        match lhs != rhs {
+                            true -> KERNEL_DECIDE_FALSE,
+                            _ -> eval_rows(rel, mask, bias, tape, left_idx, right_idx, values, row + 1u64, rows, may_be_greater, must_be_less)
+                        },
+                    _ -> {
+                        let not_rhs: u64 = rhs ^ mask;
+                        let not_lhs: u64 = lhs ^ mask;
+                        let next_mbg: u64 = may_be_greater | (lhs & not_rhs);
+                        let next_mbl: u64 = must_be_less & (not_lhs & rhs);
+                        eval_rows(rel, mask, bias, tape, left_idx, right_idx, values, row + 1u64, rows, next_mbg, next_mbl)
+                    }
+                }
+            },
+            _ ->
+                match rel {
+                    0u8 -> KERNEL_DECIDE_TRUE,
+                    1u8 ->
+                        match may_be_greater < must_be_less {
+                            true -> KERNEL_DECIDE_TRUE,
+                            _ -> KERNEL_DECIDE_FALSE
+                        },
+                    _ ->
+                        match may_be_greater <= must_be_less {
+                            true -> KERNEL_DECIDE_TRUE,
+                            _ -> KERNEL_DECIDE_FALSE
+                        }
+                }
+        }
+    }
+}
+
+// Carry/borrow LSB-to-MSB reachable-state DFA for fixed-width wrapping
+// addition/subtraction guarded comparisons, mirroring
+// `kernel/additive_comparison/additive_comparison.rs::establishes` 1:1.
+public machine decide_additive_dfa(
+    width: u16,
+    signed: bool,
+    num_atoms: u8,
+    state_bits: u8,
+    terms: @[AdditiveOp],
+    cmps: @[AdditiveCmp],
+    required_mask: u16,
+    goal_bit: u16
+) -> u8
+    terminates?
+{
+    match width < 1u16 || width > 64u16 || num_atoms > 6u8 || state_bits == 0u8 || state_bits > 10u8 {
+        true -> KERNEL_DECIDE_LIMIT,
+        _ ->
+            match terms.length == 0u64 || terms.length > 64u64 || cmps.length == 0u64 || cmps.length > 10u64 {
+                true -> KERNEL_DECIDE_LIMIT,
+                _ -> {
+                    let init_state: u16 = compute_initial_state(cmps, 0u64, 0u16);
+                    let rows: u64 = 1u64 << (num_atoms as u32);
+                    mutable cur_states: [u16; 1024];
+                    mutable next_states: [u16; 1024];
+                    mutable seen_bits: [u64; 16];
+                    mutable vals: [bool; 64];
+                    zero_u16(@mutable cur_states[..], 0u64);
+                    zero_u16(@mutable next_states[..], 0u64);
+                    zero_u64(@mutable seen_bits[..], 0u64);
+                    zero_bool(@mutable vals[..], 0u64);
+                    cur_states[0] = init_state;
+                    run_positions(
+                        width,
+                        signed,
+                        rows,
+                        terms,
+                        cmps,
+                        required_mask,
+                        goal_bit,
+                        @mutable cur_states[..],
+                        1u64,
+                        @mutable next_states[..],
+                        @mutable seen_bits[..],
+                        @mutable vals[..],
+                        0u16
+                    )
+                }
+            }
+    }
+
+    machine zero_u16(
+        buf: @mutable [u16],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u16;
+                zero_u16(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_u64(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u64;
+                zero_u64(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_bool(
+        buf: @mutable [bool],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = false;
+                zero_bool(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine compute_initial_state(
+        cmps: @[AdditiveCmp],
+        i: u64,
+        acc: u16
+    ) -> u16
+        requires i <= cmps.length
+        terminates?
+    {
+        transition i < cmps.length {
+            true -> {
+                let c: AdditiveCmp = cmps[i];
+                let next_acc: u16 = match c.rel == REL_LT {
+                    true -> acc,
+                    _ -> acc | c.state_bit
+                };
+                compute_initial_state(cmps, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine eval_step(
+        pos: u16,
+        sign_bit: bool,
+        row: u64,
+        before: u16,
+        terms: @[AdditiveOp],
+        cmps: @[AdditiveCmp],
+        vals: @mutable [bool]
+    ) -> u16
+        requires pos < 64u16 && terms.length <= 64u64 && vals.length == 64u64
+        terminates?
+    {
+        let after_terms: u16 = eval_terms(pos, row, before, terms, vals, 0u64, 0u16);
+        eval_cmps(sign_bit, before, cmps, vals, 0u64, after_terms)
+
+        machine eval_terms(
+            pos: u16,
+            row: u64,
+            before: u16,
+            terms: @[AdditiveOp],
+            vals: @mutable [bool],
+            i: u64,
+            after: u16
+        ) -> u16
+            requires pos < 64u16 && terms.length <= 64u64 && vals.length == 64u64 && i <= terms.length
+            terminates?
+        {
+            transition i < terms.length {
+                true -> {
+                    let op: AdditiveOp = terms[i];
+                    match op.kind {
+                        0u8 -> {
+                            let bit: u32 = match op.a < 64u8 {
+                                true -> op.a as u32,
+                                _ -> 0u32
+                            };
+                            vals[i] = (row & (1u64 << bit)) != 0u64;
+                            eval_terms(pos, row, before, terms, vals, i + 1u64, after)
+                        },
+                        1u8 -> {
+                            let sh: u32 = pos as u32;
+                            vals[i] = ((op.literal_val >> sh) & 1u64) != 0u64;
+                            eval_terms(pos, row, before, terms, vals, i + 1u64, after)
+                        },
+                        _ -> {
+                            let ai: u64 = match (op.a as u64) < 64u64 {
+                                true -> op.a as u64,
+                                _ -> 0u64
+                            };
+                            let bi: u64 = match (op.b as u64) < 64u64 {
+                                true -> op.b as u64,
+                                _ -> 0u64
+                            };
+                            let a: bool = vals[ai];
+                            let b: bool = vals[bi];
+                            let c: bool = (before & op.carry_bit) != 0u16;
+                            let ci: bool = match op.kind == ADD_WRAP_ADD {
+                                true -> a,
+                                _ -> !a
+                            };
+                            let next_carry: bool = (ci && b) || ((ci != b) && c);
+                            let next_after: u16 = match next_carry {
+                                true -> after | op.carry_bit,
+                                _ -> after
+                            };
+                            vals[i] = (a != b) != c;
+                            eval_terms(pos, row, before, terms, vals, i + 1u64, next_after)
+                        }
+                    }
+                },
+                _ -> after
+            }
+        }
+
+        machine eval_cmps(
+            sign_bit: bool,
+            before: u16,
+            cmps: @[AdditiveCmp],
+            vals: @[bool],
+            i: u64,
+            after: u16
+        ) -> u16
+            requires vals.length == 64u64 && i <= cmps.length
+            terminates?
+        {
+            transition i < cmps.length {
+                true -> {
+                    let cmp: AdditiveCmp = cmps[i];
+                    let li: u64 = match (cmp.left as u64) < 64u64 {
+                        true -> cmp.left as u64,
+                        _ -> 0u64
+                    };
+                    let ri: u64 = match (cmp.right as u64) < 64u64 {
+                        true -> cmp.right as u64,
+                        _ -> 0u64
+                    };
+                    let a: bool = vals[li] != sign_bit;
+                    let b: bool = vals[ri] != sign_bit;
+                    let prev: bool = (before & cmp.state_bit) != 0u16;
+                    let yes: bool = match cmp.rel == REL_EQ {
+                        true -> prev && (a == b),
+                        _ ->
+                            match a == b {
+                                true -> prev,
+                                _ -> b
+                            }
+                    };
+                    let next_after: u16 = match yes {
+                        true -> after | cmp.state_bit,
+                        _ -> after
+                    };
+                    eval_cmps(sign_bit, before, cmps, vals, i + 1u64, next_after)
+                },
+                _ -> after
+            }
+        }
+    }
+
+    machine expand_rows(
+        pos: u16,
+        sign_bit: bool,
+        before: u16,
+        rows: u64,
+        row: u64,
+        terms: @[AdditiveOp],
+        cmps: @[AdditiveCmp],
+        next_states: @mutable [u16],
+        next_len: u64,
+        seen_bits: @mutable [u64],
+        vals: @mutable [bool]
+    ) -> u64
+        requires pos < 64u16 && terms.length <= 64u64 && vals.length == 64u64
+        requires next_states.length == 1024u64 && seen_bits.length == 16u64
+        requires rows <= 64u64 && row <= rows && next_len <= 1024u64
+        ensures result <= 1024u64
+        terminates?
+    {
+        transition row < rows {
+            true -> {
+                let after: u16 = eval_step(pos, sign_bit, row, before, terms, cmps, vals);
+                let after_masked: u64 = (after as u64) & 1023u64;
+                let word_idx: u64 = after_masked >> 6u32;
+                let bit_mask: u64 = 1u64 << ((after_masked & 63u64) as u32);
+                match (seen_bits[word_idx] & bit_mask) != 0u64 {
+                    true -> expand_rows(pos, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals),
+                    _ ->
+                        match next_len < 1024u64 {
+                            true -> {
+                                seen_bits[word_idx] = seen_bits[word_idx] | bit_mask;
+                                next_states[next_len] = after_masked as u16;
+                                expand_rows(pos, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len + 1u64, seen_bits, vals)
+                            },
+                            _ -> expand_rows(pos, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals)
+                        }
+                }
+            },
+            _ -> next_len
+        }
+    }
+
+    machine expand_layer(
+        pos: u16,
+        sign_bit: bool,
+        rows: u64,
+        terms: @[AdditiveOp],
+        cmps: @[AdditiveCmp],
+        cur_states: @[u16],
+        cur_len: u64,
+        i: u64,
+        next_states: @mutable [u16],
+        next_len: u64,
+        seen_bits: @mutable [u64],
+        vals: @mutable [bool]
+    ) -> u64
+        requires pos < 64u16 && terms.length <= 64u64 && vals.length == 64u64
+        requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
+        requires rows <= 64u64 && cur_len <= 1024u64 && i <= cur_len && next_len <= 1024u64
+        ensures result <= 1024u64
+        terminates?
+    {
+        transition i < cur_len {
+            true -> {
+                let updated_len: u64 = expand_rows(pos, sign_bit, cur_states[i], rows, 0u64, terms, cmps, next_states, next_len, seen_bits, vals);
+                expand_layer(pos, sign_bit, rows, terms, cmps, cur_states, cur_len, i + 1u64, next_states, updated_len, seen_bits, vals)
+            },
+            _ -> next_len
+        }
+    }
+
+    machine copy_and_clear(
+        src: @[u16],
+        dst: @mutable [u16],
+        seen_bits: @mutable [u64],
+        len: u64,
+        i: u64
+    )
+        requires src.length == 1024u64 && dst.length == 1024u64 && seen_bits.length == 16u64
+        requires len <= 1024u64 && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let st: u16 = src[i];
+                dst[i] = st;
+                let w: u64 = ((st as u64) & 1023u64) >> 6u32;
+                seen_bits[w] = 0u64;
+                copy_and_clear(src, dst, seen_bits, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine verify_final_states(
+        states: @[u16],
+        len: u64,
+        i: u64,
+        required_mask: u16,
+        goal_bit: u16
+    ) -> u8
+        requires states.length == 1024u64 && len <= 1024u64 && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let s: u16 = states[i];
+                match (s & required_mask) == required_mask && (s & goal_bit) == 0u16 {
+                    true -> KERNEL_DECIDE_FALSE,
+                    _ -> verify_final_states(states, len, i + 1u64, required_mask, goal_bit)
+                }
+            },
+            _ -> KERNEL_DECIDE_TRUE
+        }
+    }
+
+    machine run_positions(
+        width: u16,
+        signed: bool,
+        rows: u64,
+        terms: @[AdditiveOp],
+        cmps: @[AdditiveCmp],
+        required_mask: u16,
+        goal_bit: u16,
+        cur_states: @mutable [u16],
+        cur_len: u64,
+        next_states: @mutable [u16],
+        seen_bits: @mutable [u64],
+        vals: @mutable [bool],
+        pos: u16
+    ) -> u8
+        requires width >= 1u16 && width <= 64u16 && pos <= width && rows <= 64u64
+        requires terms.length <= 64u64 && vals.length == 64u64
+        requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
+        requires cur_len <= 1024u64
+        terminates?
+    {
+        transition pos < width {
+            true -> {
+                let sign_bit: bool = (pos + 1u16 == width) && signed;
+                let nlen: u64 = expand_layer(pos, sign_bit, rows, terms, cmps, cur_states, cur_len, 0u64, next_states, 0u64, seen_bits, vals);
+                copy_and_clear(next_states, cur_states, seen_bits, nlen, 0u64);
+                run_positions(width, signed, rows, terms, cmps, required_mask, goal_bit, cur_states, nlen, next_states, seen_bits, vals, pos + 1u16)
+            },
+            _ -> verify_final_states(cur_states, cur_len, 0u64, required_mask, goal_bit)
+        }
+    }
+}
+
+machine abs_minus_one_i64(
+    d: i64
+) -> i64
+    requires d != 0i64 && d > - 9223372036854775807i64
+    ensures result >= 0i64
+{
+    match d < 0i64 {
+        true -> (0i64 - d) - 1i64,
+        _ -> d - 1i64
+    }
+}
+
+// Unconditional truncating remainder bound rule:
+// `-(|d| - 1) <= x % d <= |d| - 1` (and strict `<` equivalents).
+// Mirrors `kernel/quotient_remainder.rs::unconditional_remainder_bound`.
+public machine decide_unconditional_remainder_bound(
+    divisor: i64,
+    bound: i64,
+    term_on_left: bool,
+    strict: bool
+) -> bool {
+    match divisor == 0i64 || divisor <= -9223372036854775807i64 {
+        true -> false,
+        _ -> {
+            let max_rem: i64 = abs_minus_one_i64(divisor);
+            match term_on_left {
+                true ->
+                    match strict {
+                        true -> max_rem < bound,
+                        _ -> max_rem <= bound
+                    },
+                _ -> {
+                    let min_rem: i64 = 0i64 - max_rem;
+                    match strict {
+                        true -> bound < min_rem,
+                        _ -> bound <= min_rem
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Quotient monotonicity (d > 0) and antitonicity (d < 0) from dividend interval `[lo, hi]`,
+// plus remainder sign bounds and same-quotient-bucket monotonicity window.
+// Mirrors `kernel/quotient_remainder.rs::quotient_or_remainder_implication` 1:1.
+public machine decide_quotient_or_remainder_implication(
+    is_quotient: bool,
+    divisor: i64,
+    lower: BoundEndpoint,
+    upper: BoundEndpoint,
+    bound: i64,
+    term_on_left: bool,
+    strict: bool
+) -> bool {
+    match divisor == 0i64 || divisor <= -9223372036854775807i64 {
+        true -> false,
+        _ ->
+            match lower.present && upper.present && lower.value > upper.value {
+                true -> false,
+                _ ->
+                    match is_quotient {
+                        true -> {
+                            let positive: bool = divisor > 0i64;
+                            let ep: BoundEndpoint = match term_on_left {
+                                true ->
+                                    match positive {
+                                        true -> upper,
+                                        _ -> lower
+                                    },
+                                _ ->
+                                    match positive {
+                                        true -> lower,
+                                        _ -> upper
+                                    }
+                            };
+                            match !ep.present || ep.value <= -9223372036854775807i64 {
+                                true -> false,
+                                _ -> {
+                                    let q: i64 = ep.value / divisor;
+                                    match term_on_left {
+                                        true ->
+                                            match strict {
+                                                true -> q < bound,
+                                                _ -> q <= bound
+                                            },
+                                        _ ->
+                                            match strict {
+                                                true -> bound < q,
+                                                _ -> bound <= q
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let max_mag: i64 = abs_minus_one_i64(divisor);
+                            let neg_mag: i64 = 0i64 - max_mag;
+                            let rem_min: i64 = match lower.present && upper.present {
+                                true ->
+                                    match lower.value <= -9223372036854775807i64 || upper.value <= -9223372036854775807i64 {
+                                        true -> neg_mag,
+                                        _ -> {
+                                            let q_lo: i64 = lower.value / divisor;
+                                            let r_lo: i64 = lower.value % divisor;
+                                            let q_hi: i64 = upper.value / divisor;
+                                            let same_sign: bool = (lower.value >= 0i64 && upper.value >= 0i64) || (lower.value <= 0i64 && upper.value <= 0i64);
+                                            match same_sign && q_lo == q_hi {
+                                                true -> r_lo,
+                                                _ ->
+                                                    match lower.value >= 0i64 {
+                                                        true -> 0i64,
+                                                        _ -> neg_mag
+                                                    }
+                                            }
+                                        }
+                                    },
+                                _ ->
+                                    match lower.present && lower.value >= 0i64 {
+                                        true -> 0i64,
+                                        _ -> neg_mag
+                                    }
+                            };
+                            let rem_max: i64 = match lower.present && upper.present {
+                                true ->
+                                    match lower.value <= -9223372036854775807i64 || upper.value <= -9223372036854775807i64 {
+                                        true -> max_mag,
+                                        _ -> {
+                                            let q_lo: i64 = lower.value / divisor;
+                                            let q_hi: i64 = upper.value / divisor;
+                                            let r_hi: i64 = upper.value % divisor;
+                                            let same_sign: bool = (lower.value >= 0i64 && upper.value >= 0i64) || (lower.value <= 0i64 && upper.value <= 0i64);
+                                            match same_sign && q_lo == q_hi {
+                                                true -> r_hi,
+                                                _ ->
+                                                    match upper.value <= 0i64 {
+                                                        true -> 0i64,
+                                                        _ -> max_mag
+                                                    }
+                                            }
+                                        }
+                                    },
+                                _ ->
+                                    match upper.present && upper.value <= 0i64 {
+                                        true -> 0i64,
+                                        _ -> max_mag
+                                    }
+                            };
+                            match term_on_left {
+                                true ->
+                                    match strict {
+                                        true -> rem_max < bound,
+                                        _ -> rem_max <= bound
+                                    },
+                                _ ->
+                                    match strict {
+                                        true -> bound < rem_min,
+                                        _ -> bound <= rem_min
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
