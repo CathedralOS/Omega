@@ -1207,13 +1207,15 @@ public machine lower_inline_record_lit_by_did(
             ts,
             vi + 5
         ) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, vi + 6)) && |lcor|::tok_kind(ts, vi + 7) == |lex|::TOK_LPAREN;
+        let is_member_call: bool = vi < 4091 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_COLON2
+            && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, vi + 2)) && |lcor|::tok_kind(ts, vi + 3) == |lex|::TOK_LPAREN;
         let is_sub_rec: bool = is_q_rec || (cur < 4090 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LBRACE);
         let is_sub_sum: bool = is_q_sum || (cur < 4089 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_COLON2
             && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 3) != |lex|::TOK_LPAREN && |lcor|::is_sum_decl(
             prog,
             |fir|::data_decl_id(|fir|::strip_domains(prog, fi.type_id))
         ));
-        let is_sub_call: bool = !(is_q_tf || is_u_tf) && !is_sub_sum && cur < 4090 && (is_q_pcall || (|lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT
+        let is_sub_call: bool = !(is_q_tf || is_u_tf) && !is_sub_sum && cur < 4090 && (is_q_pcall || is_member_call || (|lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LPAREN) || |llfp|::is_qual_call_tok(ts, vi));
         let is_sub_match: bool = cur < 4088 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_MATCH;
         let is_sub_at: bool = |lcor|::tok_kind(ts, vi) == |lex|::TOK_AT;
@@ -1259,7 +1261,8 @@ public machine lower_inline_record_lit_by_did(
                     _ -> lower_inline_sum_case(src, prog, mono, prov, ts, vi, base, fi.type_id, ir)
                 },
             is_sub_rec -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, vi, base, fi.type_id, ir),
-            is_q_pcall && vi < 4086 -> lower_rec_field_qpath_call(src, prog, mono, prov, ts, vi, f_pos, base, sub_call_exp, ir),
+            is_q_pcall && vi < 4086 -> lower_rec_field_path_call(src, prog, mono, prov, ts, vi + 4, vi + 6, vi + 8, f_pos, base, sub_call_exp, ir),
+            is_member_call && vi < 4091 -> lower_rec_field_path_call(src, prog, mono, prov, ts, vi, vi + 2, vi + 4, f_pos, base, sub_call_exp, ir),
             is_sub_call -> |lcac|::lower_acyclic_call(src, prog, mono, ts, vi, base, sub_call_exp, ir),
             is_sub_match -> |lcac|::lower_rec_field_match(src, prog, mono, ts, vi, base, fi.type_id, ir),
             is_sub_at -> |lcst|::lower_borrow_expr(src, prog, ts, vi, base, fi.type_id, ir),
@@ -6116,20 +6119,21 @@ machine lower_qpath_leaf_call(
     }
 }
 
-// Acyclic record-field qualified path call `|alias|::Base::op(arg0, ...)` supporting 1-level nested `|a|::B::m(...)` args.
-machine lower_rec_field_qpath_call(
+// Lower a record-field member call through the selected operation and its contract.
+machine lower_rec_field_path_call(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     prov: @|ptab|::ProviderTable,
     ts: @|lex|::TokenStream,
-    vi: u64,
+    owner_tok: u64,
+    op_tok: u64,
+    arg_i: u64,
     pos: u64,
     base: u64,
     expected_ty: u16,
     ir: @mutable |fir|::FlatIR
 ) -> |lcor|::ExprResult
-    requires vi < 4086
     terminates?
 {
     let tgt: |lcor|::PathCallTarget = |llfp|::resolve_path_call(
@@ -6138,15 +6142,15 @@ machine lower_rec_field_qpath_call(
         mono,
         prov,
         ir.decl_id,
-        |lcor|::tok_abs_start(ts, vi + 4, base),
-        |lcor|::tok_len(ts, vi + 4),
-        |lcor|::tok_abs_start(ts, vi + 6, base),
-        |lcor|::tok_len(ts, vi + 6),
+        |lcor|::tok_abs_start(ts, owner_tok, base),
+        |lcor|::tok_len(ts, owner_tok),
+        |lcor|::tok_abs_start(ts, op_tok, base),
+        |lcor|::tok_len(ts, op_tok),
         0,
         pos
     );
     transition tgt.kind == 1 && tgt.callee_id > 0 && tgt.callee_id < |arena|::MAX_DECLS {
-        true -> run_rf_pcall(src, prog, mono, prov, ts, vi + 8, tgt.callee_id, tgt.contract_id, pos, base, expected_ty, ir),
+        true -> run_rf_pcall(src, prog, mono, prov, ts, arg_i, tgt.callee_id, tgt.contract_id, pos, base, expected_ty, ir),
         _ -> |lcor|::err_expr_d(ir, 134, pos)
     }
     machine run_rf_pcall(
@@ -6261,8 +6265,10 @@ machine lower_rec_field_qpath_call(
         let is_sub_qp: bool = cur < 4086 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT
             && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur + 6)) && |lcor|::tok_kind(ts, cur + 7) == |lex|::TOK_LPAREN;
-        let a: |lcor|::ExprResult = match is_sub_qp {
-            true -> lower_qpath_leaf_call(src, prog, mono, prov, ts, cur, |lcor|::tok_abs_start(ts, cur, base), base, pti.type_id, ir),
+        let is_record: bool = cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
+        let a: |lcor|::ExprResult = match {
+            is_sub_qp -> lower_qpath_leaf_call(src, prog, mono, prov, ts, cur, |lcor|::tok_abs_start(ts, cur, base), base, pti.type_id, ir),
+            is_record -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, cur, base, pti.type_id, ir),
             _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, cur, base, pti.type_id, ir)
         };
         let next_i: u64 = match |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_COMMA && a.next_tok < |lex|::TOK_LAST {
@@ -6270,7 +6276,7 @@ machine lower_rec_field_qpath_call(
             _ -> a.next_tok
         };
         arg_vals[idx] = a.val_id;
-        transition a.val_id > 0 && next_i > cur {
+        transition a.val_id > 0 && next_i > cur && |lcor|::arg_domain_matches(prog, a, pti.type_id, pti.elem_type, ir) {
             true -> walk_ra(src, prog, mono, prov, ts, next_i, callee_id, contract_id, c_sub, first_p, p_cnt, idx + 1, arg_vals, rty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }
