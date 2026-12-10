@@ -1,0 +1,232 @@
+use fixed_index_symmetry.omg as fis;
+
+public trait FixedIndexSymmetryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_range_mask_and_binding_tag()
+    satisfies FixedIndexSymmetryTests::run
+    crashes? Trap
+{
+    require_true(|fis|::range_mask(0u64, 0u64) == 0u64);
+    require_true(|fis|::range_mask(5u64, 3u64) == 0u64);
+    require_true(|fis|::range_mask(2u64, 5u64) == (|fis|::bit_u64(2u64) | |fis|::bit_u64(3u64) | |fis|::bit_u64(4u64)));
+    require_true(|fis|::range_mask(0u64, 64u64) == ~0u64);
+    require_true(|fis|::range_mask(64u64, 80u64) == 0u64);
+    require_true(|fis|::popcount_u64(|fis|::range_mask(2u64, 5u64)) == 3u32);
+    require_true(|fis|::popcount_u64(~0u64) == 64u32);
+
+    // binding_tag encoding: access | (source_access << 2) | (source_kind << 4).
+    let tag: u32 = |fis|::binding_tag(|fis|::ACCESS_MUTABLE_BORROW, |fis|::ACCESS_SHARED_BORROW, |fis|::SOURCE_LOCATION);
+    require_true(tag == (2u32 | (1u32 << 2u32) | (1u32 << 4u32)));
+}
+
+public machine test_partition_refinement_and_path_swap()
+    satisfies FixedIndexSymmetryTests::run
+    crashes? Trap
+{
+    // Replicate Rust unit test `asymmetric_index_and_off_diagonal_derivation_split_out_of_symmetry_class`:
+    // 1. Definitions on indices 0..8 -> refines {0..7} vs {8..63}.
+    // 2. Index 3 observed alone -> splits {3} out.
+    // 3. Off-diagonal derivation 5 -> 6 -> splits {5} and {6} out.
+    // Remaining {0, 1, 2, 4, 7} stay mutually symmetric (size 5)!
+    mutable classes: [u64; 64] = [
+        ~0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let c1: u64 = |fis|::refine_mask(@mutable classes[..], 1u64, |fis|::range_mask(0u64, 8u64));
+    let c2: u64 = |fis|::refine_mask(@mutable classes[..], c1, |fis|::bit_u64(3u64));
+    let c3: u64 = |fis|::split_singletons(@mutable classes[..], c2, |fis|::bit_u64(5u64) | |fis|::bit_u64(6u64));
+    require_true(c3 == 5u64);
+
+    mutable class_of: [u32; 64] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    |fis|::build_class_of(@classes[..], c3, @mutable class_of[..]);
+
+    require_true(class_of[0u64] == class_of[7u64]);
+    require_true(class_of[0u64] == class_of[4u64]);
+    require_true(class_of[0u64] != class_of[3u64]);
+    require_true(class_of[0u64] != class_of[5u64]);
+    require_true(class_of[5u64] != class_of[6u64]);
+    require_true(class_of[0u64] != class_of[8u64]);
+
+    let cid0: u64 = class_of[0u64] as u64;
+    let cid3: u64 = class_of[3u64] as u64;
+    let sz0: u32 = match cid0 < 64u64 {
+        true -> |fis|::popcount_u64(classes[cid0]),
+        _ -> 0u32
+    };
+    let sz3: u32 = match cid3 < 64u64 {
+        true -> |fis|::popcount_u64(classes[cid3]),
+        _ -> 0u32
+    };
+    require_true(sz0 == 5u32);
+    require_true(sz3 == 1u32);
+
+    // swap_fixed_index_path check.
+    let src: [|fis|::PathSeg; 4] = [
+        |fis|::PathSeg { kind: |fis|::SEG_OTHER, value: 1u64 },
+        |fis|::PathSeg { kind: |fis|::SEG_FIXED_INDEX, value: 0u64 },
+        |fis|::PathSeg { kind: |fis|::SEG_FIXED_INDEX, value: 7u64 },
+        |fis|::PathSeg { kind: |fis|::SEG_FIXED_INDEX, value: 2u64 }
+    ];
+    mutable dst: [|fis|::PathSeg; 4] = [
+        |fis|::PathSeg { kind: 0u32, value: 0u64 },
+        |fis|::PathSeg { kind: 0u32, value: 0u64 },
+        |fis|::PathSeg { kind: 0u32, value: 0u64 },
+        |fis|::PathSeg { kind: 0u32, value: 0u64 }
+    ];
+    |fis|::swap_fixed_index_path(@src[..], @mutable dst[..], 0u64, 7u64);
+    require_true(dst[0u64].kind == |fis|::SEG_OTHER && dst[0u64].value == 1u64);
+    require_true(dst[1u64].kind == |fis|::SEG_FIXED_INDEX && dst[1u64].value == 7u64);
+    require_true(dst[2u64].kind == |fis|::SEG_FIXED_INDEX && dst[2u64].value == 0u64);
+    require_true(dst[3u64].kind == |fis|::SEG_FIXED_INDEX && dst[3u64].value == 2u64);
+}
