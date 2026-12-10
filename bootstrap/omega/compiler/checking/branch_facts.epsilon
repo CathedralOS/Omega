@@ -17,10 +17,24 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             OmegaExpressionKind::Cast -> return self.stable_predicate(state, self.parser.cast_expressions[row.payload0].value)
             OmegaExpressionKind::Path -> path()
             OmegaExpressionKind::Projection -> scalar()
+            OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[row.payload0])
             OmegaExpressionKind::Integer -> return 1
             OmegaExpressionKind::Boolean -> return 1
             _ -> return 0
         }
+    }
+    machine indexed(row: OmegaIndexedExpressionSyntax) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::SliceRead -> indexed_slice(self.value_payloads[expression], row.index)
+            _ -> return 0
+        }
+    }
+    machine indexed_slice(slot: i32, index: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        return (slot >= first) && (slot - first < self.state_parameter_count(state)) &&
+            (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
+            (self.stable_predicate(state, index) == 1);
     }
     machine path() {
         transition self.cell_types[49152 + expression] == 1 {

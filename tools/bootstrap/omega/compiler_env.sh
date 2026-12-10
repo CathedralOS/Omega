@@ -18,9 +18,9 @@
 # implements Omega. Changing a member or the manifest invalidates the
 # dependent evidence and must update every record.
 OMEGA_COMPILER_MANIFEST_SIZE=12849
-OMEGA_COMPILER_MANIFEST_SHA256=4369db6648e577134e6f2968d190bc8f1d8c8df38cc6b24f44701406d0013aa6
-OMEGA_COMPILER_PACKED_SIZE=2321377
-OMEGA_COMPILER_PACKED_SHA256=c9b9a353f6063c8e00f9269f6588c4b832ef4fd939d79a5b609aaf74ba784557
+OMEGA_COMPILER_MANIFEST_SHA256=f458fd837ea797efd2a5f94f583a86bdaec401fca7cb6e61a9fdbc523a879cf0
+OMEGA_COMPILER_PACKED_SIZE=2322165
+OMEGA_COMPILER_PACKED_SHA256=60d1fb07bdf12ca154232733db9f09e024f021c5f0997edb844f2e66fadf01ba
 
 # Bound gate-local entries packed on top of the bound member bytes. Each
 # omega-* gate appends its own customer entry after the packed D closure —
