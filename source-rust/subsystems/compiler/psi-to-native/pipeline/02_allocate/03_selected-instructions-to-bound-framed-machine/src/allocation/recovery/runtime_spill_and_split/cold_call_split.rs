@@ -898,8 +898,6 @@ pub(crate) fn try_split_cold_call_register(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
     use crate::allocation::assignment::runtime_spill::recovery::recover_single_function;
     use crate::allocation::home_assignment::compute::compute_function;
@@ -1367,13 +1365,11 @@ mod tests {
 
             // 3. At least one of the `live_count` hot loop-carried registers
             //    must now live in a caller-saved register!
-            let callee_saved: BTreeSet<RegisterUnitId> = selected_abi_preservation(&env)
+            let callee_saved: Vec<RegisterUnitId> = selected_abi_preservation(&env)
                 .unwrap()
                 .convention
                 .callee_saved
-                .iter()
-                .copied()
-                .collect();
+                .clone();
             let any_caller_saved = (0..live_count).any(|i| {
                 let id = 2 + i * 2;
                 let view_id = recovered
@@ -1523,10 +1519,9 @@ mod tests {
         .expect("saturated cold-call loop must recover via PerUse fallback");
 
         let mut final_plan = (*program.plan).clone();
-        final_plan.functions =
-            selected_instructions::SelectedFunctions::from_single_shared(Arc::clone(
-                &recovered.function,
-            ));
+        final_plan.functions = selected_instructions::SelectedFunctions::from_single_shared(
+            Arc::clone(&recovered.function),
+        );
         let range_plan = selected_instructions::LiveRangePlan {
             selected: Arc::new(final_plan.clone()),
             optimization_unit: program.optimization_unit,

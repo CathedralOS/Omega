@@ -767,12 +767,15 @@ mod tests {
             &[],
         ] {
             let mut row = Vec::new();
-            let mut expected = std::collections::BTreeMap::new();
+            let mut expected: Vec<(u32, u32)> = Vec::new();
             for mask in [1u32, 2, 4] {
                 for &id in ids {
                     let relation = if id % 2 == 0 { mask } else { 2 };
                     row.push(PreparedNeighbor((id << 3) | relation));
-                    *expected.entry(id).or_insert(0) |= relation;
+                    match expected.binary_search_by_key(&id, |&(key, _)| key) {
+                        Ok(slot) => expected[slot].1 |= relation,
+                        Err(slot) => expected.insert(slot, (id, relation)),
+                    }
                 }
             }
             let count = scratch.merge_sorted(&mut row);
