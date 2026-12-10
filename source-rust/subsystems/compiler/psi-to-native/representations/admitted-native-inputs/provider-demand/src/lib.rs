@@ -36,7 +36,7 @@ pub enum ProviderDemandInputs {
 pub struct ProviderDemandAuthority<Publisher>(Publisher);
 
 impl<Publisher> ProviderDemandAuthority<Publisher> {
-    pub fn publisher(&self) -> &Publisher {
+    pub const fn publisher(&self) -> &Publisher {
         &self.0
     }
 }
@@ -117,7 +117,7 @@ impl<Publisher> IssuedProviderDemand<Publisher> {
         Ok(Self::issue(publisher, inputs))
     }
 
-    pub fn inputs(&self) -> &ProviderDemandInputs {
+    pub const fn inputs(&self) -> &ProviderDemandInputs {
         &self.inputs
     }
 
@@ -167,6 +167,7 @@ impl IssuedProviderDemand<()> {
             let requirement = schema.surface.identity_text(method.requirement_identity);
             // The environment calls a selected physical entry before the program's
             // semantic root. Its provider is an independent invocation root.
+            let candidates = &module.interfaces.provider_candidates;
             for choice in module
                 .interfaces
                 .provider_selections
@@ -177,32 +178,28 @@ impl IssuedProviderDemand<()> {
                     .service_schema(choice.schema_declaration, choice.schema_application)
                     .map_err(refuse)?
                     .surface;
-                if chosen
-                    .methods
-                    .iter()
-                    .any(|method| chosen.identity_text(method.requirement_identity) == requirement)
+                if !candidates.is_empty()
+                    && chosen.methods.iter().any(|method| {
+                        chosen.identity_text(method.requirement_identity) == requirement
+                    })
                 {
-                    requested_boundaries.extend(
-                        module
-                            .interfaces
-                            .provider_candidates
-                            .iter()
-                            .filter_map(|candidate| {
-                                (candidate.provider_identity == choice.provider_identity
-                                    && candidate.provider_declaration.identity()
-                                        == choice.provider_declaration
-                                    && module
-                                        .identities
-                                        .text(candidate.source_requirement_identity)
-                                        == Some(requirement))
-                                .then_some(candidate.boundary)
-                            }),
-                    );
+                    requested_boundaries.extend(candidates.iter().filter_map(|candidate| {
+                        (candidate.provider_identity == choice.provider_identity
+                            && candidate.provider_declaration.identity()
+                                == choice.provider_declaration
+                            && module
+                                .identities
+                                .text(candidate.source_requirement_identity)
+                                == Some(requirement))
+                        .then_some(candidate.boundary)
+                    }));
                 }
             }
         }
-        requested_boundaries.sort_unstable();
-        requested_boundaries.dedup();
+        if requested_boundaries.len() > 1 {
+            requested_boundaries.sort_unstable();
+            requested_boundaries.dedup();
+        }
         Self::close_saved_roots(
             artifact,
             profile,
@@ -239,8 +236,10 @@ impl IssuedProviderDemand<()> {
         let metadata = artifact.publication_metadata().ok_or_else(|| {
             refuse("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations".into())
         })?;
-        requested_boundaries.sort_unstable();
-        requested_boundaries.dedup();
+        if requested_boundaries.len() > 1 {
+            requested_boundaries.sort_unstable();
+            requested_boundaries.dedup();
+        }
         Self::close_saved_roots(
             artifact,
             profile,
@@ -274,14 +273,15 @@ impl IssuedProviderDemand<()> {
                 Some(&numeric_support),
             )?
             .into_parts();
-        let labels = logical
-            .requirements()
-            .iter()
-            .filter_map(|id| {
-                let boundary = module.boundary_machine(*id)?;
-                Some((*id, module.identities.text(boundary.identity)?.to_owned()))
-            })
-            .collect();
+        let requirements = logical.requirements();
+        let mut labels = Vec::with_capacity(requirements.len());
+        for id in requirements {
+            if let Some(boundary) = module.boundary_machine(*id)
+                && let Some(text) = module.identities.text(boundary.identity)
+            {
+                labels.push((*id, text.to_owned()));
+            }
+        }
         let facts = ProviderDemandInputs::Target {
             profile,
             logical,

@@ -38,7 +38,7 @@ pub struct InstalledPackageProviders {
 }
 
 impl InstalledPackageProviders {
-    pub fn new(
+    pub const fn new(
         profile: target::TargetProfile,
         bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
         package_permissions: ProductDeclarationScope,
@@ -78,7 +78,7 @@ pub struct TargetProviderInstallation {
 }
 
 impl TargetProviderInstallation {
-    pub fn new(
+    pub const fn new(
         artifact: terminal_codec::TerminalArtifactIdentity,
         profile: target::TargetProfile,
         inputs: ProviderInstallationInputs,
@@ -122,15 +122,15 @@ impl ProviderExecutionOrigins {
         }
     }
 
-    pub fn artifact(&self) -> &Arc<terminal_codec::CanonicalTerminalArtifact> {
+    pub const fn artifact(&self) -> &Arc<terminal_codec::CanonicalTerminalArtifact> {
         &self.artifact
     }
 
-    pub fn installation(&self) -> &TargetProviderInstallation {
+    pub const fn installation(&self) -> &TargetProviderInstallation {
         &self.installation
     }
 
-    pub fn inputs(&self) -> &ProviderInstallationInputs {
+    pub const fn inputs(&self) -> &ProviderInstallationInputs {
         &self.installation.inputs
     }
 
