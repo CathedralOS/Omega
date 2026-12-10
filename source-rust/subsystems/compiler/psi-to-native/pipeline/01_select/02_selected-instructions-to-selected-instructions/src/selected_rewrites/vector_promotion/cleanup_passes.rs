@@ -85,6 +85,16 @@ pub(super) fn fuse_packed_reg_ops(
     let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+        if is_aarch64 {
+            super::aarch64_bitops_pack::fold_block(
+                block,
+                environment,
+                packed_keys,
+                &use_counts,
+                &is_multi_def,
+                |producer, consumer| fused_transfers.push((b_idx, producer, consumer)),
+            );
+        }
         mul_defs.clear();
         mul16_defs.clear();
         umull_defs.clear();

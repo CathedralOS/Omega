@@ -2162,6 +2162,50 @@ fn u32x4_shift_and_bitwise_neon_words_match_golden() {
             &["q1", "q2", "q0"],
             &[0x4e22_1c20],
         ),
+        // XOR blend before and after, with the mask assigned to the destination.
+        (
+            Kind::PackedBitXorU32x4Reg,
+            Fam::PackedBitXorU32x4Reg,
+            &["q1", "q2", "q3"],
+            &[0x6e22_1c23],
+        ),
+        (
+            Kind::PackedBitAndU32x4Reg,
+            Fam::PackedBitAndU32x4Reg,
+            &["q3", "q0", "q3"],
+            &[0x4e20_1c63],
+        ),
+        (
+            Kind::PackedBitXorU32x4Reg,
+            Fam::PackedBitXorU32x4Reg,
+            &["q2", "q3", "q0"],
+            &[0x6e23_1c40],
+        ),
+        (
+            Kind::PackedBitSelectI16x8Reg,
+            Fam::PackedBitSelectI16x8Reg,
+            &["q0", "q1", "q2", "q0"],
+            &[0x6e62_1c20],
+        ),
+        // XOR with an all-ones vector, followed by AND.
+        (
+            Kind::PackedBitXorU32x4Reg,
+            Fam::PackedBitXorU32x4Reg,
+            &["q1", "q4", "q3"],
+            &[0x6e24_1c23],
+        ),
+        (
+            Kind::PackedBitAndU32x4Reg,
+            Fam::PackedBitAndU32x4Reg,
+            &["q2", "q3", "q0"],
+            &[0x4e23_1c40],
+        ),
+        (
+            Kind::PackedBitAndNotI16x8Reg,
+            Fam::PackedBitAndNotI16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e61_1c40],
+        ),
         // bic v0.16b, v2.16b, v1.16b (Rn=q2=value, Rm=q1=mask)
         (
             Kind::PackedBitAndNotU32x4Reg,
