@@ -1035,12 +1035,12 @@ impl<'a> Printer<'a> {
     fn format_inline_brace_block(
         &mut self,
         open_brace_index: usize,
-        arm_tokens_end_index: usize,
+        block_end_index: usize,
         indent: usize,
     ) {
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, end)
-            .unwrap_or(end - 1);
+            .find_matching_delimiter(open_brace_index, block_end_index)
+            .unwrap_or(block_end_index - 1);
         self.emit_token_text(open_brace_index);
         self.emit_trailing_comment(open_brace_index);
         self.push_newline();
