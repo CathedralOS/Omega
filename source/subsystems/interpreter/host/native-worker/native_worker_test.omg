@@ -1,0 +1,253 @@
+// Tests for native-worker IPC framing, geometry validation, POSIX stat/dirent
+// serialization, Darwin flag translation, and single-buffer path canonicalization.
+
+use {wire}/codec_bytes.omg as cb;
+use ipc_wire.omg as wire;
+use private_fs_abi.omg as fs;
+
+public trait NativeWorkerTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine slice_eq(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition a.length != b.length {
+        true -> false,
+        false -> {
+            transition idx < a.length {
+                false -> true,
+                true -> {
+                    transition a[idx] == b[idx] {
+                        false -> false,
+                        true -> slice_eq(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_ipc_wire_geometry_and_frames()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u8; 128];
+
+    // 1. Roundtrip Fixed borrow geometry and ByteView geometry in one packet.
+    let g_fixed: |wire|::Geometry = |wire|::Geometry {
+        extent: 8u64,
+        alignment: 8u64,
+        referent_kind: |wire|::BORROW_FIXED,
+        referent_extent: 24u64,
+        referent_alignment: 8u64
+    };
+    let g_view: |wire|::Geometry = |wire|::Geometry {
+        extent: 16u64,
+        alignment: 8u64,
+        referent_kind: |wire|::BORROW_BYTE_VIEW,
+        referent_extent: 0u64,
+        referent_alignment: 0u64
+    };
+    let w0: |wire|::PacketWriter = |wire|::packet_new(@mutable buf[..], 7u8);
+    let w1: |wire|::PacketWriter = |wire|::geometry_write(w0, @mutable buf[..], g_fixed);
+    let w2: |wire|::PacketWriter = |wire|::geometry_write(w1, @mutable buf[..], g_view);
+    require_true(w2.err == |wire|::WIRE_OK && w2.len == 51u64);
+
+    let c0: |wire|::PacketCursor = |wire|::cursor_new(w2.len);
+    let rt: |wire|::ByteReadResult = |wire|::cursor_byte(c0, @buf[..]);
+    require_true(rt.err == |wire|::WIRE_OK && rt.value == 7u8);
+    let r1: |wire|::GeometryReadResult = |wire|::geometry_read(rt.cursor, @buf[..]);
+    require_true(r1.err == |wire|::WIRE_OK && r1.geometry.extent == 8u64 && r1.geometry.referent_kind == |wire|::BORROW_FIXED && r1.geometry.referent_extent == 24u64
+        && r1.geometry.referent_alignment == 8u64);
+    let r2: |wire|::GeometryReadResult = |wire|::geometry_read(r1.cursor, @buf[..]);
+    require_true(r2.err == |wire|::WIRE_OK && r2.geometry.referent_kind == |wire|::BORROW_BYTE_VIEW);
+    require_true(|wire|::cursor_finish(r2.cursor) == |wire|::WIRE_OK);
+
+    // 2. Reject invalid alignment (not power of two), bad Fixed extent (!= 8), bad ByteView extent (!= 16).
+    let g_bad_align: |wire|::Geometry = |wire|::Geometry {
+        extent: 8u64,
+        alignment: 3u64,
+        referent_kind: |wire|::BORROW_NONE,
+        referent_extent: 0u64,
+        referent_alignment: 0u64
+    };
+    let wb1: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buf[..], g_bad_align);
+    require_true(|wire|::geometry_read(|wire|::cursor_new(wb1.len), @buf[..]).err == |wire|::WIRE_ERR_GEOMETRY_BUDGET);
+
+    let g_bad_fixed: |wire|::Geometry = |wire|::Geometry {
+        extent: 16u64,
+        alignment: 8u64,
+        referent_kind: |wire|::BORROW_FIXED,
+        referent_extent: 8u64,
+        referent_alignment: 8u64
+    };
+    let wb2: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buf[..], g_bad_fixed);
+    require_true(|wire|::geometry_read(|wire|::cursor_new(wb2.len), @buf[..]).err == |wire|::WIRE_ERR_BORROW_GEOMETRY);
+
+    let g_bad_view: |wire|::Geometry = |wire|::Geometry {
+        extent: 8u64,
+        alignment: 8u64,
+        referent_kind: |wire|::BORROW_BYTE_VIEW,
+        referent_extent: 0u64,
+        referent_alignment: 0u64
+    };
+    let wb3: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buf[..], g_bad_view);
+    require_true(|wire|::geometry_read(|wire|::cursor_new(wb3.len), @buf[..]).err == |wire|::WIRE_ERR_BYTE_VIEW_GEOMETRY);
+
+    // 3. Response frame validation: ok, trailing bytes rejected, remote error detected.
+    let payload: [u8; 3] = [10u8, 20u8, 30u8];
+    let wr0: |wire|::PacketWriter = |wire|::packet_new(@mutable buf[..], |wire|::RESPONSE_OK);
+    let wr1: |wire|::PacketWriter = |wire|::packet_bytes(wr0, @mutable buf[..], @payload[..]);
+    require_true(wr1.err == |wire|::WIRE_OK && wr1.len == 12u64);
+    let rf_ok: |wire|::ResponseFrameResult = |wire|::validate_response_frame(@buf[0..12]);
+    require_true(rf_ok.err == |wire|::WIRE_OK && rf_ok.payload_start == 9u64 && rf_ok.payload_len == 3u64);
+
+    let wr_trail: |wire|::PacketWriter = |wire|::packet_byte(wr1, @mutable buf[..], 99u8);
+    require_true(wr_trail.err == |wire|::WIRE_OK && wr_trail.len == 13u64);
+    require_true(|wire|::validate_response_frame(@buf[0..13]).err == |wire|::WIRE_ERR_TRAILING);
+
+    let we0: |wire|::PacketWriter = |wire|::packet_new(@mutable buf[..], |wire|::RESPONSE_ERROR);
+    let we1: |wire|::PacketWriter = |wire|::packet_bytes(we0, @mutable buf[..], @payload[..]);
+    require_true(we1.err == |wire|::WIRE_OK && we1.len == 12u64);
+    require_true(|wire|::validate_response_frame(@buf[0..12]).err == |wire|::WIRE_ERR_REMOTE);
+}
+
+public machine test_private_fs_abi_and_paths()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Darwin errno, AT_FDCWD, open/at flags translation.
+    require_true(|fs|::darwin_errno(|fs|::EAGAIN) == 35i32);
+    require_true(|fs|::darwin_errno(|fs|::EDEADLK) == 11i32);
+    require_true(|fs|::darwin_errno(|fs|::ENAMETOOLONG) == 63i32);
+    require_true(|fs|::darwin_errno(|fs|::ENOTEMPTY) == 66i32);
+    require_true(|fs|::darwin_errno(|fs|::ELOOP) == 62i32);
+    require_true(|fs|::darwin_errno(|fs|::ENOENT) == 2i32);
+    require_true(|fs|::darwin_at_fd(-2i32) == |fs|::LINUX_AT_FDCWD);
+    require_true(|fs|::darwin_at_fd(5i32) == 5i32);
+    require_true(|fs|::darwin_open_flags(2i32 | 512i32 | 1024i32) == (2i64 | |fs|::O_CREAT | |fs|::O_TRUNC));
+    require_true(|fs|::darwin_at_flags(32i32 | 128i32) == (|fs|::AT_SYMLINK_NOFOLLOW | |fs|::AT_REMOVEDIR));
+
+    // 2. Stat serialization across LinuxX64, LinuxArm64, DarwinArm64.
+    let st: |fs|::StatInput = |fs|::StatInput {
+        inode: 42u64,
+        mode: |fs|::S_IFREG | 420u32,
+        links: 2u64,
+        uid: 0u32,
+        gid: 0u32,
+        size: 1234i64,
+        blocks: 8i64,
+        accessed_sec: 100i64,
+        accessed_nsec: 1i64,
+        modified_sec: 200i64,
+        modified_nsec: 2i64,
+        changed_sec: 300i64,
+        changed_nsec: 3i64
+    };
+    mutable stat_buf: [u8; 144];
+    require_true(|fs|::encode_stat_record(|fs|::ABI_LINUX_X64, st, @mutable stat_buf[..]) == 0i64);
+    require_true(|cb|::u64_from_le_bytes(
+        stat_buf[8u64],
+        stat_buf[9u64],
+        stat_buf[10u64],
+        stat_buf[11u64],
+        stat_buf[12u64],
+        stat_buf[13u64],
+        stat_buf[14u64],
+        stat_buf[15u64]
+    ) == 42u64);
+    require_true(|cb|::i64_from_le_bytes(
+        stat_buf[48u64],
+        stat_buf[49u64],
+        stat_buf[50u64],
+        stat_buf[51u64],
+        stat_buf[52u64],
+        stat_buf[53u64],
+        stat_buf[54u64],
+        stat_buf[55u64]
+    ) == 1234i64);
+
+    require_true(|fs|::encode_stat_record(|fs|::ABI_LINUX_ARM64, st, @mutable stat_buf[0..128]) == 0i64);
+    require_true(|cb|::u32_from_le_bytes(stat_buf[16u64], stat_buf[17u64], stat_buf[18u64], stat_buf[19u64]) == (|fs|::S_IFREG | 420u32));
+
+    require_true(|fs|::encode_stat_record(|fs|::ABI_DARWIN_ARM64, st, @mutable stat_buf[..]) == 0i64);
+    require_true(|cb|::i64_from_le_bytes(
+        stat_buf[96u64],
+        stat_buf[97u64],
+        stat_buf[98u64],
+        stat_buf[99u64],
+        stat_buf[100u64],
+        stat_buf[101u64],
+        stat_buf[102u64],
+        stat_buf[103u64]
+    ) == 1234i64);
+
+    // 3. Dirent64 serialization alignment (Linux + Darwin).
+    let fname: [u8; 3] = [102u8, 111u8, 111u8];
+    mutable dbuf: [u8; 64];
+    let ld: |fs|::DirentWriteResult = |fs|::encode_linux_dirent64(7u64, 1i64, 8u8, @fname[..], @mutable dbuf[..]);
+    require_true(ld.errno == 0i64 && ld.bytes_written == 24u64 && dbuf[18u64] == 8u8 && dbuf[19u64] == 102u8);
+    let dd: |fs|::DirentWriteResult = |fs|::encode_darwin_dirent64(7u64, 1u64, 8u8, @fname[..], @mutable dbuf[..]);
+    require_true(dd.errno == 0i64 && dd.bytes_written == 32u64 && dbuf[20u64] == 8u8 && dbuf[21u64] == 102u8);
+
+    // 4. Single-buffer lexical path canonicalization: "///a/./b/../c" -> "/a/c", "/../.." -> "/".
+    let raw_p: [u8; 13] = [
+        47u8,
+        47u8,
+        47u8,
+        97u8,
+        47u8,
+        46u8,
+        47u8,
+        98u8,
+        47u8,
+        46u8,
+        46u8,
+        47u8,
+        99u8
+    ];
+    let exp_p: [u8; 4] = [47u8, 97u8, 47u8, 99u8];
+    mutable out_buf: [u8; 64];
+    mutable comp_starts: [u64; 32];
+    let r_p: |fs|::PathNormResult = |fs|::canonicalize_lexical_path(@raw_p[..], @mutable out_buf[..], @mutable comp_starts[..]);
+    require_true(r_p.errno == 0i64 && r_p.out_len == 4u64);
+    require_true(slice_eq(@out_buf[0..4], @exp_p[..], 0u64));
+
+    let root_up: [u8; 6] = [47u8, 46u8, 46u8, 47u8, 46u8, 46u8];
+    let exp_root: [u8; 1] = [47u8];
+    let r_up: |fs|::PathNormResult = |fs|::canonicalize_lexical_path(@root_up[..], @mutable out_buf[..], @mutable comp_starts[..]);
+    require_true(r_up.errno == 0i64 && r_up.out_len == 1u64);
+    require_true(slice_eq(@out_buf[0..1], @exp_root[..], 0u64));
+
+    // Empty path returns ENOENT.
+    require_true(|fs|::canonicalize_lexical_path(@raw_p[0..0], @mutable out_buf[..], @mutable comp_starts[..]).errno == |fs|::ENOENT);
+}

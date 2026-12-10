@@ -129,8 +129,8 @@ pub(super) fn compile_shared_library(
                 .unwrap_or_default();
             name.eq_ignore_ascii_case("cl") || name.eq_ignore_ascii_case("cl.exe")
         });
-        let clang_available = cc_env.is_none()
-            && Command::new("clang").arg("--version").output().is_ok();
+        let clang_available =
+            cc_env.is_none() && Command::new("clang").arg("--version").output().is_ok();
         if explicit_msvc || (cc_env.is_none() && !clang_available) {
             compile_msvc_dll(directory, library, sources);
             return;
@@ -160,6 +160,9 @@ pub(super) fn compile_shared_library(
         ObjectFormat::Coff => {
             command.arg("-shared");
         }
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            unreachable!("physical native worker tests target hosted native platforms")
+        }
     }
     for source in sources {
         command.arg(source);
@@ -182,9 +185,7 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let provider = manifest
         .ancestors()
-        .map(|dir| {
-            dir.join("samples/spec/build/foreign_retained_shared_borrow/fixture/provider.c")
-        })
+        .map(|dir| dir.join("samples/spec/build/foreign_retained_shared_borrow/fixture/provider.c"))
         .find(|path| path.is_file())
         .expect("shared retention provider fixture");
     let profile = TargetProfile::host();
@@ -193,6 +194,9 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
         ObjectFormat::MachO => "libomega_retention_fixture.dylib",
         ObjectFormat::Elf => "libomega_retention_fixture.so",
         ObjectFormat::Coff => "omega_retention_fixture.dll",
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            unreachable!("physical native worker tests target hosted native platforms")
+        }
     };
     let library = directory.join(name);
     let version_script = directory.join("provider.map");
@@ -251,6 +255,9 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
                 library: name.as_bytes().to_vec(),
                 export: function.as_bytes().to_vec(),
             },
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("physical native worker tests target hosted native platforms")
+            }
         };
         let request = NativeForeignBridgeRequest {
             target,
@@ -367,6 +374,9 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
             Some(match target.architecture {
                 target::Architecture::Aarch64 => 5,
                 target::Architecture::X86_64 => 4,
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                    unreachable!("physical native worker tests target hosted native platforms")
+                }
             })
         );
     }
@@ -481,7 +491,9 @@ fn guest_errno_survives_worker_housekeeping() {
         let extension = match target.object_format {
             ObjectFormat::MachO => "dylib",
             ObjectFormat::Elf => "so",
-            ObjectFormat::Coff => unreachable!("errno control targets POSIX hosts"),
+            ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("errno control targets POSIX hosts")
+            }
         };
         let library = directory.join(format!("liberrno-{image_ordinal}.{extension}"));
         let mut command = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
@@ -497,7 +509,9 @@ fn guest_errno_survives_worker_housekeeping() {
                     .args(["-shared", "-fPIC"])
                     .arg(format!("-Wl,--version-script={}", version_script.display()));
             }
-            ObjectFormat::Coff => unreachable!("errno control targets POSIX hosts"),
+            ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("errno control targets POSIX hosts")
+            }
         }
         compile(command.arg(&fixture).arg("-o").arg(&library));
         libraries.push(library);
@@ -505,7 +519,9 @@ fn guest_errno_survives_worker_housekeeping() {
     let system = match target.object_format {
         ObjectFormat::MachO => "/usr/lib/libSystem.B.dylib",
         ObjectFormat::Elf => "libc.so.6",
-        ObjectFormat::Coff => unreachable!("errno control targets POSIX hosts"),
+        ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            unreachable!("errno control targets POSIX hosts")
+        }
     };
     let product = |library: &str, symbol: &str, parameters: Vec<ValueShape>, result, tag| {
         let request = NativeForeignBridgeRequest {
@@ -535,7 +551,9 @@ fn guest_errno_survives_worker_housekeeping() {
                     b"ERRNO_1.0".to_vec()
                 },
             },
-            ObjectFormat::Coff => unreachable!("errno control targets POSIX hosts"),
+            ObjectFormat::Coff | ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("errno control targets POSIX hosts")
+            }
         };
         let locator = normalize_foreign_locator(candidate, profile).unwrap();
         image_emission::emit_native_foreign_adapter(

@@ -1,0 +1,590 @@
+// Private POSIX filesystem ABI translation, stat/dirent serialization, and
+// single-buffer lexical path canonicalization.
+// Mirrors `private_filesystem/{private_filesystem.rs, metadata.rs, paths.rs}` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+// Linux errno constants.
+public const EPERM: i64 = 1i64;
+public const ENOENT: i64 = 2i64;
+public const EBADF: i64 = 9i64;
+public const EAGAIN: i64 = 11i64;
+public const EACCES: i64 = 13i64;
+public const EBUSY: i64 = 16i64;
+public const EEXIST: i64 = 17i64;
+public const ENOTDIR: i64 = 20i64;
+public const EISDIR: i64 = 21i64;
+public const EINVAL: i64 = 22i64;
+public const EMFILE: i64 = 24i64;
+public const EFBIG: i64 = 27i64;
+public const ENOSPC: i64 = 28i64;
+public const EDEADLK: i64 = 35i64;
+public const ENAMETOOLONG: i64 = 36i64;
+public const ENOTEMPTY: i64 = 39i64;
+public const ELOOP: i64 = 40i64;
+
+// Linux x86-64 open/at flags.
+public const LINUX_AT_FDCWD: i32 = -100i32;
+public const O_ACCMODE: i64 = 3i64;
+public const O_CREAT: i64 = 64i64;
+public const O_EXCL: i64 = 128i64;
+public const O_TRUNC: i64 = 512i64;
+public const O_APPEND: i64 = 1024i64;
+public const O_DIRECTORY_X64: i64 = 65536i64;
+public const O_NOFOLLOW_X64: i64 = 131072i64;
+public const AT_SYMLINK_NOFOLLOW: i64 = 256i64;
+public const AT_REMOVEDIR: i64 = 512i64;
+
+// PrivatePosixAbi tags.
+public const ABI_LINUX_X64: u8 = 0u8;
+public const ABI_LINUX_ARM64: u8 = 1u8;
+public const ABI_DARWIN_ARM64: u8 = 2u8;
+
+// Filesystem limits.
+public const NAME_MAX: u64 = 255u64;
+public const PATH_MAX: u64 = 4096u64;
+public const PAGE_SIZE: u64 = 4096u64;
+
+// File mode kind bits.
+public const S_IFREG: u32 = 32768u32;
+public const S_IFDIR: u32 = 16384u32;
+public const S_IFLNK: u32 = 40960u32;
+
+public data StatInput [copy] {
+    inode: u64;
+    mode: u32;
+    links: u64;
+    uid: u32;
+    gid: u32;
+    size: i64;
+    blocks: i64;
+    accessed_sec: i64;
+    accessed_nsec: i64;
+    modified_sec: i64;
+    modified_nsec: i64;
+    changed_sec: i64;
+    changed_nsec: i64;
+}
+
+public data PathNormResult [copy] {
+    errno: i64;
+    out_len: u64;
+}
+
+public data DirentWriteResult [copy] {
+    errno: i64;
+    bytes_written: u64;
+}
+
+// Mirrors `PrivateLinuxFilesystem::darwin_errno`.
+public machine darwin_errno(
+    errno: i64
+) -> i32 {
+    match errno {
+        11i64 -> 35i32,
+        35i64 -> 11i32,
+        36i64 -> 63i32,
+        39i64 -> 66i32,
+        40i64 -> 62i32,
+        other ->
+            match other >= 0i64 && other <= 2147483647i64 {
+                true -> other as i32,
+                false -> 22i32
+            }
+    }
+}
+
+// Mirrors `PrivateLinuxFilesystem::darwin_at_fd`.
+public machine darwin_at_fd(
+    fd: i32
+) -> i32 {
+    match fd == -2i32 {
+        true -> LINUX_AT_FDCWD,
+        false -> fd
+    }
+}
+
+// Mirrors `PrivateLinuxFilesystem::darwin_open_flags`.
+public machine darwin_open_flags(
+    flags: i32
+) -> i64 {
+    mutable out: i64 = (flags as i64) & O_ACCMODE;
+    match (flags & 8i32) != 0i32 {
+        true -> {
+            out = out | O_APPEND;
+        },
+        false -> {
+        }
+    };
+    match (flags & 512i32) != 0i32 {
+        true -> {
+            out = out | O_CREAT;
+        },
+        false -> {
+        }
+    };
+    match (flags & 1024i32) != 0i32 {
+        true -> {
+            out = out | O_TRUNC;
+        },
+        false -> {
+        }
+    };
+    match (flags & 2048i32) != 0i32 {
+        true -> {
+            out = out | O_EXCL;
+        },
+        false -> {
+        }
+    };
+    match (flags & 256i32) != 0i32 {
+        true -> {
+            out = out | O_NOFOLLOW_X64;
+        },
+        false -> {
+        }
+    };
+    match (flags & 1048576i32) != 0i32 {
+        true -> {
+            out = out | O_DIRECTORY_X64;
+        },
+        false -> {
+        }
+    };
+    out
+}
+
+// Mirrors `PrivateLinuxFilesystem::darwin_at_flags`.
+public machine darwin_at_flags(
+    flags: i32
+) -> i64 {
+    mutable out: i64 = 0i64;
+    match (flags & 32i32) != 0i32 {
+        true -> {
+            out = out | AT_SYMLINK_NOFOLLOW;
+        },
+        false -> {
+        }
+    };
+    match (flags & 128i32) != 0i32 {
+        true -> {
+            out = out | AT_REMOVEDIR;
+        },
+        false -> {
+        }
+    };
+    out
+}
+
+// Mirrors `PrivateLinuxFilesystem::metadata_extent`.
+public machine stat_record_size(
+    abi: u8
+) -> u64 {
+    match abi == ABI_LINUX_ARM64 {
+        true -> 128u64,
+        false -> 144u64
+    }
+}
+
+machine zero_bytes(
+    buf: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition idx < count && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u8;
+            zero_bytes(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine copy_bytes_loop(
+    dst: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    terminates?
+{
+    transition idx < src.length && idx < dst.length {
+        false -> {
+        },
+        true -> {
+            dst[idx] = src[idx];
+            copy_bytes_loop(dst, src, idx + 1u64)
+        }
+    }
+}
+
+machine put_slice_at(
+    buf: @mutable [u8],
+    offset: u64,
+    src: @[u8],
+    _idx: u64
+)
+    terminates?
+{
+    transition src.length <= buf.length {
+        false -> {
+        },
+        true -> {
+            transition offset <= buf.length - src.length {
+                false -> {
+                },
+                true -> copy_bytes_loop(@mutable buf[offset..offset + src.length], src, 0u64)
+            }
+        }
+    }
+}
+
+machine put_u16(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u16
+)
+    terminates?
+{
+    let b: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    put_slice_at(buf, offset, @b[..], 0u64);
+}
+
+machine put_u32(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    terminates?
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    put_slice_at(buf, offset, @b[..], 0u64);
+}
+
+machine put_u64(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    terminates?
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    put_slice_at(buf, offset, @b[..], 0u64);
+}
+
+machine put_i64(
+    buf: @mutable [u8],
+    offset: u64,
+    value: i64
+)
+    terminates?
+{
+    let b: [u8; 8] = |cb|::i64_to_le_bytes(value);
+    put_slice_at(buf, offset, @b[..], 0u64);
+}
+
+// Mirrors `PrivateLinuxFilesystem::stat` exact field layouts across all 3 ABIs.
+public machine encode_stat_record(
+    abi: u8,
+    st: StatInput,
+    buf: @mutable [u8]
+) -> i64
+    terminates?
+{
+    let needed: u64 = stat_record_size(abi);
+    transition buf.length < needed {
+        true -> EINVAL,
+        false -> {
+            zero_bytes(buf, needed, 0u64);
+            match abi {
+                1u8 -> {
+                    // LinuxArm64 (128 bytes)
+                    put_u64(buf, 8u64, st.inode);
+                    put_u32(buf, 16u64, st.mode);
+                    put_u32(buf, 20u64, (st.links & 4294967295u64) as u32);
+                    put_u32(buf, 24u64, st.uid);
+                    put_u32(buf, 28u64, st.gid);
+                    put_i64(buf, 48u64, st.size);
+                    put_u32(buf, 56u64, PAGE_SIZE as u32);
+                    put_i64(buf, 64u64, st.blocks);
+                    put_i64(buf, 72u64, st.accessed_sec);
+                    put_i64(buf, 80u64, st.accessed_nsec);
+                    put_i64(buf, 88u64, st.modified_sec);
+                    put_i64(buf, 96u64, st.modified_nsec);
+                    put_i64(buf, 104u64, st.changed_sec);
+                    put_i64(buf, 112u64, st.changed_nsec);
+                },
+                2u8 -> {
+                    // DarwinArm64 LP64 (144 bytes)
+                    put_u16(buf, 4u64, (st.mode & 65535u32) as u16);
+                    put_u16(buf, 6u64, (st.links & 65535u64) as u16);
+                    put_u64(buf, 8u64, st.inode);
+                    put_u32(buf, 16u64, st.uid);
+                    put_u32(buf, 20u64, st.gid);
+                    put_i64(buf, 32u64, st.accessed_sec);
+                    put_i64(buf, 40u64, st.accessed_nsec);
+                    put_i64(buf, 48u64, st.modified_sec);
+                    put_i64(buf, 56u64, st.modified_nsec);
+                    put_i64(buf, 64u64, st.changed_sec);
+                    put_i64(buf, 72u64, st.changed_nsec);
+                    put_i64(buf, 80u64, st.changed_sec);
+                    put_i64(buf, 88u64, st.changed_nsec);
+                    put_i64(buf, 96u64, st.size);
+                    put_i64(buf, 104u64, st.blocks);
+                    put_u32(buf, 112u64, PAGE_SIZE as u32);
+                },
+                _ -> {
+                    // LinuxX64 (144 bytes)
+                    put_u64(buf, 8u64, st.inode);
+                    put_u64(buf, 16u64, st.links);
+                    put_u32(buf, 24u64, st.mode);
+                    put_u32(buf, 28u64, st.uid);
+                    put_u32(buf, 32u64, st.gid);
+                    put_i64(buf, 48u64, st.size);
+                    put_i64(buf, 56u64, PAGE_SIZE as i64);
+                    put_i64(buf, 64u64, st.blocks);
+                    put_i64(buf, 72u64, st.accessed_sec);
+                    put_i64(buf, 80u64, st.accessed_nsec);
+                    put_i64(buf, 88u64, st.modified_sec);
+                    put_i64(buf, 96u64, st.modified_nsec);
+                    put_i64(buf, 104u64, st.changed_sec);
+                    put_i64(buf, 112u64, st.changed_nsec);
+                }
+            };
+            0i64
+        }
+    }
+}
+
+machine align_up_8(
+    n: u64
+) -> u64 {
+    transition n <= 1048576u64 {
+        false -> n,
+        true -> ((n + 7u64) / 8u64) * 8u64
+    }
+}
+
+// Encodes one `linux_dirent64` entry at offset 0 of `buf`, mirroring `metadata.rs::getdents64`.
+public machine encode_linux_dirent64(
+    inode: u64,
+    next_offset: i64,
+    kind: u8,
+    name: @[u8],
+    buf: @mutable [u8]
+) -> DirentWriteResult
+    terminates?
+{
+    transition name.length > NAME_MAX {
+        true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
+        false -> {
+            let rec_len: u64 = align_up_8(20u64 + name.length);
+            transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
+                true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
+                false -> {
+                    zero_bytes(buf, rec_len, 0u64);
+                    put_u64(buf, 0u64, inode);
+                    put_i64(buf, 8u64, next_offset);
+                    put_u16(buf, 16u64, rec_len as u16);
+                    buf[18u64] = kind;
+                    put_slice_at(buf, 19u64, name, 0u64);
+                    DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                }
+            }
+        }
+    }
+}
+
+// Encodes one Darwin 64-bit `struct dirent` entry at offset 0 of `buf`,
+// mirroring `metadata.rs::getdirentries64`.
+public machine encode_darwin_dirent64(
+    inode: u64,
+    next_offset: u64,
+    kind: u8,
+    name: @[u8],
+    buf: @mutable [u8]
+) -> DirentWriteResult
+    terminates?
+{
+    transition name.length > NAME_MAX {
+        true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
+        false -> {
+            let rec_len: u64 = align_up_8(22u64 + name.length);
+            transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
+                true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
+                false -> {
+                    zero_bytes(buf, rec_len, 0u64);
+                    put_u64(buf, 0u64, inode);
+                    put_u64(buf, 8u64, next_offset);
+                    put_u16(buf, 16u64, rec_len as u16);
+                    put_u16(buf, 18u64, name.length as u16);
+                    buf[20u64] = kind;
+                    put_slice_at(buf, 21u64, name, 0u64);
+                    DirentWriteResult { errno: 0i64, bytes_written: rec_len }
+                }
+            }
+        }
+    }
+}
+
+machine skip_slashes(
+    input: @[u8],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx < input.length {
+        false -> idx,
+        true -> {
+            transition input[idx] == 47u8 {
+                true -> skip_slashes(input, idx + 1u64),
+                false -> idx
+            }
+        }
+    }
+}
+
+machine scan_component_end(
+    input: @[u8],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx < input.length {
+        false -> idx,
+        true -> {
+            transition input[idx] == 47u8 {
+                true -> idx,
+                false -> scan_component_end(input, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine append_component(
+    input: @[u8],
+    start: u64,
+    end: u64,
+    clen: u64,
+    out: @mutable [u8],
+    out_len: u64,
+    comp_starts: @mutable [u64],
+    depth: u64
+) -> PathNormResult
+    terminates?
+{
+    transition clen <= 255u64 {
+        false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+        true -> {
+            transition out_len < 4096u64 {
+                false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+                true -> {
+                    transition depth < 4096u64 {
+                        false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+                        true -> {
+                            let need: u64 = clen + 1u64;
+                            let next_len: u64 = out_len + need;
+                            transition next_len < 4096u64 && next_len <= out.length && depth < comp_starts.length && start <= end && end <= input.length {
+                                false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+                                true -> {
+                                    comp_starts[depth] = out_len;
+                                    out[out_len] = 47u8;
+                                    put_slice_at(out, out_len + 1u64, @input[start..end], 0u64);
+                                    norm_loop(input, end, out, next_len, comp_starts, depth + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine norm_loop(
+    input: @[u8],
+    idx: u64,
+    out: @mutable [u8],
+    out_len: u64,
+    comp_starts: @mutable [u64],
+    depth: u64
+) -> PathNormResult
+    terminates?
+{
+    let start: u64 = skip_slashes(input, idx);
+    transition start >= input.length {
+        true -> {
+            transition out_len == 0u64 {
+                true -> {
+                    transition out.length == 0u64 {
+                        true -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+                        false -> {
+                            out[0u64] = 47u8;
+                            PathNormResult { errno: 0i64, out_len: 1u64 }
+                        }
+                    }
+                },
+                false -> PathNormResult { errno: 0i64, out_len: out_len }
+            }
+        },
+        false -> {
+            let end: u64 = scan_component_end(input, start);
+            transition end <= input.length && start <= end {
+                false -> PathNormResult { errno: EINVAL, out_len: 0u64 },
+                true -> {
+                    let clen: u64 = end - start;
+                    transition clen <= 255u64 {
+                        false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+                        true -> {
+                            let is_dot: bool = clen == 1u64 && input[start] == 46u8;
+                            transition is_dot {
+                                true -> norm_loop(input, end, out, out_len, comp_starts, depth),
+                                false -> {
+                                    let is_dotdot: bool = clen == 2u64 && start + 1u64 < input.length && input[start] == 46u8 && input[start + 1u64] == 46u8;
+                                    transition is_dotdot {
+                                        true -> {
+                                            transition depth == 0u64 {
+                                                true -> norm_loop(input, end, out, out_len, comp_starts, 0u64),
+                                                false -> {
+                                                    let prev_depth: u64 = depth - 1u64;
+                                                    let prev_len: u64 = match prev_depth < comp_starts.length {
+                                                        true -> comp_starts[prev_depth],
+                                                        false -> 0u64
+                                                    };
+                                                    norm_loop(input, end, out, prev_len, comp_starts, prev_depth)
+                                                }
+                                            }
+                                        },
+                                        false -> append_component(input, start, end, clen, out, out_len, comp_starts, depth)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-buffer zero-allocation lexical path canonicalization from `/`,
+// matching `PrivateLinuxFilesystem::realpath` bounds (`ENOENT`, `ENAMETOOLONG`).
+public machine canonicalize_lexical_path(
+    input: @[u8],
+    out: @mutable [u8],
+    comp_starts: @mutable [u64]
+) -> PathNormResult
+    terminates?
+{
+    transition input.length == 0u64 {
+        true -> PathNormResult { errno: ENOENT, out_len: 0u64 },
+        false -> {
+            transition input.length >= PATH_MAX {
+                true -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
+                false -> norm_loop(input, 0u64, out, 0u64, comp_starts, 0u64)
+            }
+        }
+    }
+}

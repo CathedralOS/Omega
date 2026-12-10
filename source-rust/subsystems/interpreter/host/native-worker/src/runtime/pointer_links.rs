@@ -66,7 +66,7 @@ impl NativeProviderProcess {
             .get(&target.home.ordinal)
             .ok_or_else(|| invalid("returned pointer target has no home"))?
             .pointer(target.offset, target.byte_size, target.alignment)?;
-        let mut packet = Packet::new(7);
+        let mut packet = Packet::with_capacity(7, 48);
         packet.bytes(value)?;
         for number in [
             target.home.ordinal,
@@ -101,7 +101,7 @@ impl NativeProviderProcess {
             .get(&target.home.ordinal)
             .ok_or_else(|| invalid("native pointer target has no home"))?
             .pointer(target.offset, target.byte_size, target.alignment)?;
-        let mut packet = Packet::new(tag);
+        let mut packet = Packet::with_capacity(tag, 48);
         for number in [
             slot.home.ordinal,
             slot.offset as u64,
