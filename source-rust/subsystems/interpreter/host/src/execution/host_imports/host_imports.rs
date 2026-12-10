@@ -59,6 +59,7 @@ mod numerics;
 mod process;
 pub(super) mod program_launch;
 mod storage;
+mod topology;
 mod wasm;
 mod windows_gui;
 mod windows_network;
@@ -139,6 +140,37 @@ pub(super) fn admit_exact_foreign_call(
     binding: &target_vocabulary::NormalizedForeignCallBinding,
     native_signature: &calling_conventions::CallSignature,
 ) -> Result<(), TerminalRuntimeError> {
+    admit_exact_foreign_call_with_crash_policy(
+        signature,
+        declaration,
+        binding,
+        native_signature,
+        false,
+    )
+}
+
+pub(super) fn admit_exact_foreign_call_allowing_crash_routes(
+    signature: &TerminalImportSignature,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    binding: &target_vocabulary::NormalizedForeignCallBinding,
+    native_signature: &calling_conventions::CallSignature,
+) -> Result<(), TerminalRuntimeError> {
+    admit_exact_foreign_call_with_crash_policy(
+        signature,
+        declaration,
+        binding,
+        native_signature,
+        true,
+    )
+}
+
+fn admit_exact_foreign_call_with_crash_policy(
+    signature: &TerminalImportSignature,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    binding: &target_vocabulary::NormalizedForeignCallBinding,
+    native_signature: &calling_conventions::CallSignature,
+    allow_crash_routes: bool,
+) -> Result<(), TerminalRuntimeError> {
     if !binding.has_valid_entry_mechanism() {
         return Err(TerminalRuntimeError::InvalidProvision(
             "foreign call binding has no valid entry mechanism",
@@ -160,7 +192,7 @@ pub(super) fn admit_exact_foreign_call(
     if !declaration.normal_qualifications.is_empty()
         || !declaration.content_guarantees.is_empty()
         || !declaration.program_local_root_introductions.is_empty()
-        || !declaration.crash_routes.is_empty()
+        || (!allow_crash_routes && !declaration.crash_routes.is_empty())
     {
         return Err(TerminalRuntimeError::InvalidProvision(
             "foreign declaration retains residue obligations this runtime does not supply",
@@ -677,6 +709,12 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                     &context.guest_arguments,
+                ));
+                bind_admitted!(topology::SystemTopologyImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
                 ));
                 bind_admitted!(filesystem::linux::LinuxFilesystemImport::admit(
                     &context.filesystem,

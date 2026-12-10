@@ -121,6 +121,12 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
 
         machine noop() reaches none {}
     }
+
+    machine set_high_priority_hint() -> bool
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        true
+    }
 }
 
 public WindowsTaskThreadHost satisfies |thread|::TaskThreadHost {

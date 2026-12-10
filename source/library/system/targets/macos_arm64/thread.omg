@@ -4,8 +4,8 @@ use worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Darwin OS thread provider over `/usr/lib/libSystem.B.dylib` (`_pthread_create`,
-// `_pthread_join`, `_sysconf`), shared by `macos_arm64` and `macos_x86_64` with
-// target-keyed Build bindings.
+// `_pthread_join`, `_sysconf`, `_pthread_set_qos_class_self_np`), shared by
+// `macos_arm64` and `macos_x86_64` with target-keyed Build bindings.
 
 // POSIX start_routine: void *(*start_routine)(void *).
 public boundary trait DarwinThreadEntry {
@@ -22,6 +22,9 @@ public DarwinWorkerPoolEntry satisfies DarwinThreadEntry {
     blocks?
     terminates?
     crashes? Trap crashes? Abort {
+        // Request QOS_CLASS_USER_INTERACTIVE (0x21 = 33) so Apple Silicon
+        // schedules worker threads on Performance cores.
+        let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         blocks? |pool_state|::worker_pool_run_loop(pool);
         0u64
     }
@@ -33,6 +36,7 @@ public DarwinTaskWorkerEntry satisfies DarwinThreadEntry {
     blocks?
     terminates?
     crashes? Trap crashes? Abort {
+        let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         blocks? |pool_state|::worker_pool_run_task_loop(pool);
         0u64
     }
@@ -57,6 +61,12 @@ boundary trait DarwinThreadIo {
     machine sysconf(name: i32) -> i64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort;
+
+    // Darwin `pthread_set_qos_class_self_np(qos_class_t, int)`.
+    // `QOS_CLASS_USER_INTERACTIVE` is 0x21 (33).
+    machine pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
 }
 
 public DarwinThreadHost satisfies |thread|::ThreadHost {
@@ -73,6 +83,7 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
     machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
+        let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         mutable handle: u64 = 0u64;
         let rc: i32 = DarwinThreadIo::pthread_create::<DarwinWorkerPoolEntry::run>(
             @mutable handle,
@@ -103,12 +114,20 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
 
         machine noop() reaches none {}
     }
+
+    machine set_high_priority_hint() -> bool
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        let rc: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
+        rc == 0i32
+    }
 }
 
 public DarwinTaskThreadHost satisfies |thread|::TaskThreadHost {
     machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap crashes? Abort {
+        let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         mutable handle: u64 = 0u64;
         let rc: i32 = DarwinThreadIo::pthread_create::<DarwinTaskWorkerEntry::run>(
             @mutable handle,

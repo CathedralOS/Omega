@@ -49,6 +49,23 @@ crashes? Trap crashes? Abort {
     }
 }
 
+public machine performance_concurrency() -> u64
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
+crashes? Trap crashes? Abort {
+    let raw: u64 = |cpu_topology|::performance_core_count();
+    transition raw == 0u64 {
+        true -> 1u64,
+        false -> clamp_max(raw)
+    }
+
+    machine clamp_max(n: u64) -> u64 reaches none {
+        transition n > 64u64 {
+            true -> 64u64,
+            false -> n
+        }
+    }
+}
+
 public machine initialize(pool: @mutable |pool_state|::WorkerPoolState) reaches none {
     pool.next_worker_id.store(0u64, Publish);
     pool.epoch.store(0u64, Publish);

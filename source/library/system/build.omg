@@ -1387,6 +1387,14 @@ machine configure_threads(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysconf"
         } });
+    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_set_qos_class_self_np>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pthread_set_qos_class_self_np"
+        } });
+    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_set_qos_class_self_np>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pthread_set_qos_class_self_np"
+        } });
 }
 
 // Host CPU and cache topology providers and native bindings for all six hosted targets.
