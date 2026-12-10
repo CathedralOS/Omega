@@ -1,0 +1,333 @@
+use program_entry.omg as pe;
+
+public trait ProgramEntryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_linux_cli_and_uefi_entry_validation()
+    satisfies ProgramEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    let hosted_ok_header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
+        schema: |pe|::SCHEMA_HOSTED_UNIT,
+        has_extra_args: false,
+        all_params_structural: true,
+        checked_param_count: 0u64,
+        method_has_result: false,
+        method_param_count: 0u64,
+        machine_result_is_unit: true,
+        machine_result_size: 0u64,
+        machine_result_align: 1u64,
+        granted_declared_type: 0u32
+    };
+    require_ok(|pe|::validate_entry_result(hosted_ok_header) == |pe|::VERDICT_OK);
+
+    let cli_header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
+        schema: |pe|::SCHEMA_LINUX_CLI,
+        has_extra_args: false,
+        all_params_structural: true,
+        checked_param_count: 1u64,
+        method_has_result: false,
+        method_param_count: 1u64,
+        machine_result_is_unit: true,
+        machine_result_size: 0u64,
+        machine_result_align: 1u64,
+        granted_declared_type: 0u32
+    };
+    let cli_slots: [|pe|::EntrySlotArg; 1] = [|pe|::EntrySlotArg { role: |pe|::ROLE_PROCESS_ARGUMENTS, requirement_parameter: 0u32 }];
+    let cli_params: [|pe|::EntryStructuralParam; 1] = [|pe|::EntryStructuralParam { place_id: 1u32, access: |pe|::ACCESS_SHARED_BORROW, declared_type_id: 10u32, carrier_identity: 10u32, byte_size: 16u64, alignment: 8u64, is_shared_byte_slice_of_slices: true, base_offset: 0u64, base_size: 8u64, length_offset: 8u64, length_size: 8u64 }];
+    let empty_mclaims: [|pe|::MachineEntryClaim; 0] = [];
+    let empty_fclaims: [|pe|::MethodEntryClaim; 0] = [];
+    mutable sp: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable sm: [bool; 4] = [false, false, false, false];
+    let cli_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        cli_header,
+        @cli_slots[..],
+        @cli_params[..],
+        @empty_mclaims[..],
+        @empty_fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(cli_res.verdict == |pe|::VERDICT_OK);
+    require_ok(cli_res.accepted_count == 1u64);
+    require_ok(cli_res.total_extent_bytes == 16u64);
+
+    let uefi_header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
+        schema: |pe|::SCHEMA_UEFI_PHYSICAL,
+        has_extra_args: false,
+        all_params_structural: true,
+        checked_param_count: 2u64,
+        method_has_result: true,
+        method_param_count: 2u64,
+        machine_result_is_unit: false,
+        machine_result_size: 8u64,
+        machine_result_align: 8u64,
+        granted_declared_type: 0u32
+    };
+    require_ok(|pe|::validate_entry_result(uefi_header) == |pe|::VERDICT_OK);
+
+    let uefi_slots: [|pe|::EntrySlotArg; 2] = [
+        |pe|::EntrySlotArg {
+            role: |pe|::ROLE_EFI_BOOT_SESSION,
+            requirement_parameter: 0u32
+        },
+        |pe|::EntrySlotArg {
+            role: |pe|::ROLE_EFI_SYSTEM_TABLE,
+            requirement_parameter: 1u32
+        }
+    ];
+    let uefi_params: [|pe|::EntryStructuralParam; 2] = [
+        |pe|::EntryStructuralParam {
+            place_id: 5u32,
+            access: |pe|::ACCESS_OWNED,
+            declared_type_id: 20u32,
+            carrier_identity: 20u32,
+            byte_size: 8u64,
+            alignment: 8u64,
+            is_shared_byte_slice_of_slices: false,
+            base_offset: 0u64,
+            base_size: 8u64,
+            length_offset: 0u64,
+            length_size: 0u64
+        },
+        |pe|::EntryStructuralParam {
+            place_id: 6u32,
+            access: |pe|::ACCESS_SHARED_BORROW,
+            declared_type_id: 21u32,
+            carrier_identity: 21u32,
+            byte_size: 8u64,
+            alignment: 8u64,
+            is_shared_byte_slice_of_slices: false,
+            base_offset: 0u64,
+            base_size: 8u64,
+            length_offset: 0u64,
+            length_size: 0u64
+        }
+    ];
+    let uefi_claims: [|pe|::MachineEntryClaim; 1] = [|pe|::MachineEntryClaim { input_place: 5u32, claim_id: 100u32, path_len: 0u32 }];
+    let uefi_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        uefi_header,
+        @uefi_slots[..],
+        @uefi_params[..],
+        @uefi_claims[..],
+        @empty_fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(uefi_res.verdict == |pe|::VERDICT_OK);
+    require_ok(uefi_res.accepted_count == 2u64);
+
+    let bad_uefi_claims: [|pe|::MachineEntryClaim; 1] = [|pe|::MachineEntryClaim { input_place: 6u32, claim_id: 100u32, path_len: 0u32 }];
+    let bad_uefi: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        uefi_header,
+        @uefi_slots[..],
+        @uefi_params[..],
+        @bad_uefi_claims[..],
+        @empty_fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(bad_uefi.verdict == |pe|::VERDICT_UEFI_CLAIM);
+}
+
+public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
+    satisfies ProgramEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    let header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
+        schema: |pe|::SCHEMA_STORAGE_ENTRY,
+        has_extra_args: false,
+        all_params_structural: true,
+        checked_param_count: 2u64,
+        method_has_result: false,
+        method_param_count: 2u64,
+        machine_result_is_unit: true,
+        machine_result_size: 0u64,
+        machine_result_align: 1u64,
+        granted_declared_type: 77u32
+    };
+    let slots: [|pe|::EntrySlotArg; 2] = [
+        |pe|::EntrySlotArg { role: |pe|::ROLE_STORAGE_EXTENT, requirement_parameter: 0u32 },
+        |pe|::EntrySlotArg { role: |pe|::ROLE_STORAGE_EXTENT, requirement_parameter: 1u32 }
+    ];
+    let params: [|pe|::EntryStructuralParam; 2] = [
+        |pe|::EntryStructuralParam {
+            place_id: 12u32,
+            access: |pe|::ACCESS_OWNED,
+            declared_type_id: 77u32,
+            carrier_identity: 88u32,
+            byte_size: 16u64,
+            alignment: 8u64,
+            is_shared_byte_slice_of_slices: false,
+            base_offset: 0u64,
+            base_size: 8u64,
+            length_offset: 8u64,
+            length_size: 8u64
+        },
+        |pe|::EntryStructuralParam {
+            place_id: 4u32,
+            access: |pe|::ACCESS_OWNED,
+            declared_type_id: 77u32,
+            carrier_identity: 88u32,
+            byte_size: 24u64,
+            alignment: 8u64,
+            is_shared_byte_slice_of_slices: false,
+            base_offset: 0u64,
+            base_size: 8u64,
+            length_offset: 8u64,
+            length_size: 8u64
+        }
+    ];
+    let mclaims: [|pe|::MachineEntryClaim; 2] = [
+        |pe|::MachineEntryClaim { input_place: 12u32, claim_id: 501u32, path_len: 0u32 },
+        |pe|::MachineEntryClaim { input_place: 4u32, claim_id: 500u32, path_len: 0u32 }
+    ];
+    let fclaims: [|pe|::MethodEntryClaim; 2] = [
+        |pe|::MethodEntryClaim {
+            parameter_index: 1u32,
+            carrier_identity: 88u32,
+            domain: |pe|::DOMAIN_SURFACE_GRANT,
+            authority_flow: |pe|::FLOW_ACCEPTS
+        },
+        |pe|::MethodEntryClaim {
+            parameter_index: 0u32,
+            carrier_identity: 88u32,
+            domain: |pe|::DOMAIN_SURFACE_GRANT,
+            authority_flow: |pe|::FLOW_ACCEPTS
+        }
+    ];
+    mutable sp: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable sm: [bool; 4] = [false, false, false, false];
+    let ok: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        header,
+        @slots[..],
+        @params[..],
+        @mclaims[..],
+        @fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(ok.verdict == |pe|::VERDICT_OK);
+    require_ok(ok.accepted_count == 2u64);
+    require_ok(ok.total_extent_bytes == 40u64);
+
+    let dup_mclaims: [|pe|::MachineEntryClaim; 2] = [
+        |pe|::MachineEntryClaim { input_place: 12u32, claim_id: 500u32, path_len: 0u32 },
+        |pe|::MachineEntryClaim { input_place: 4u32, claim_id: 500u32, path_len: 0u32 }
+    ];
+    mutable sm2: [bool; 4] = [false, false, false, false];
+    let dup_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        header,
+        @slots[..],
+        @params[..],
+        @dup_mclaims[..],
+        @fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm2[..]
+    );
+    require_ok(dup_res.verdict == |pe|::VERDICT_STORAGE_CLAIM_DUPLICATE_OR_PARTIAL);
+
+    let dup_place_params: [|pe|::EntryStructuralParam; 2] = [params[0u64], params[0u64]];
+    mutable sm3: [bool; 4] = [false, false, false, false];
+    let missing_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        header,
+        @slots[..],
+        @dup_place_params[..],
+        @mclaims[..],
+        @fclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm3[..]
+    );
+    require_ok(missing_res.verdict == |pe|::VERDICT_STORAGE_PARAM_MISSING_CLAIM);
+}
+
+public machine test_calling_policy_selection_and_schema_custody()
+    satisfies ProgramEntryTests::run
+    crashes? Trap
+    terminates?
+{
+    let policies: [|pe|::CallingPolicyRecord; 3] = [
+        |pe|::CallingPolicyRecord { declaration_id: 1u32, owner_id: 10u32, policy_id: 100u32 },
+        |pe|::CallingPolicyRecord { declaration_id: 2u32, owner_id: 20u32, policy_id: 200u32 },
+        |pe|::CallingPolicyRecord { declaration_id: 2u32, owner_id: 20u32, policy_id: 201u32 }
+    ];
+    let p_ok: |pe|::SelectionOutcome = |pe|::select_entry_calling_policy(@policies[..], 1u32, 10u32);
+    require_ok(p_ok.verdict == |pe|::VERDICT_OK);
+    require_ok(p_ok.selected_id == 100u32);
+
+    let p_comp: |pe|::SelectionOutcome = |pe|::select_entry_calling_policy(@policies[..], 2u32, 20u32);
+    require_ok(p_comp.verdict == |pe|::VERDICT_POLICY_COMPETING);
+
+    let p_miss: |pe|::SelectionOutcome = |pe|::select_entry_calling_policy(@policies[..], 9u32, 99u32);
+    require_ok(p_miss.verdict == |pe|::VERDICT_POLICY_MISSING);
+
+    let sigs: [|pe|::CallingSignatureRecord; 3] = [
+        |pe|::CallingSignatureRecord { policy_id: 100u32, requirement_id: 1u32, signature_id: 11u32 },
+        |pe|::CallingSignatureRecord { policy_id: 100u32, requirement_id: 2u32, signature_id: 12u32 },
+        |pe|::CallingSignatureRecord { policy_id: 200u32, requirement_id: 1u32, signature_id: 21u32 }
+    ];
+    require_ok(|pe|::select_entry_signature_pair(@sigs[..], 100u32, 1u32, 2u32, false) == |pe|::VERDICT_OK);
+    require_ok(|pe|::select_entry_signature_pair(@sigs[..], 100u32, 1u32, 1u32, false) == |pe|::VERDICT_SIGNATURE_DISTINCTNESS);
+    require_ok(|pe|::select_entry_signature_pair(@sigs[..], 200u32, 1u32, 1u32, true) == |pe|::VERDICT_OK);
+    require_ok(|pe|::select_entry_signature_pair(@sigs[..], 100u32, 1u32, 2u32, true) == |pe|::VERDICT_SIGNATURE_DISTINCTNESS);
+
+    let pkg_ok: |pe|::SchemaCustodyCheck = |pe|::SchemaCustodyCheck {
+        custody_kind: |pe|::CUSTODY_PACKAGE,
+        custody_package_id: 42u32,
+        trait_has_package: true,
+        trait_package_id: 42u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 7u32,
+        trait_name_id: 7u32
+    };
+    require_ok(|pe|::admit_entry_schema(pkg_ok) == |pe|::VERDICT_OK);
+
+    let tc_ok: |pe|::SchemaCustodyCheck = |pe|::SchemaCustodyCheck {
+        custody_kind: |pe|::CUSTODY_TOOLCHAIN,
+        custody_package_id: 0u32,
+        trait_has_package: false,
+        trait_package_id: 0u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 8u32,
+        trait_name_id: 8u32
+    };
+    require_ok(|pe|::admit_entry_schema(tc_ok) == |pe|::VERDICT_OK);
+
+    let unauth: |pe|::SchemaCustodyCheck = |pe|::SchemaCustodyCheck {
+        custody_kind: |pe|::CUSTODY_UNAUTHORIZED,
+        custody_package_id: 0u32,
+        trait_has_package: false,
+        trait_package_id: 0u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 8u32,
+        trait_name_id: 8u32
+    };
+    require_ok(|pe|::admit_entry_schema(unauth) == |pe|::VERDICT_SCHEMA_CUSTODY);
+}
