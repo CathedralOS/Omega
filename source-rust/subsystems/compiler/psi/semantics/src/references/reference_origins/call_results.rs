@@ -72,7 +72,8 @@ impl ReferenceCallSource {
         if !crate::scalar_reference_view_admits(access, scalar(endpoint)?, scalar(expected)?) {
             return None;
         }
-        let mut suffix = self.suffix.clone();
+        let mut suffix = Vec::with_capacity(self.suffix.len() + 1);
+        suffix.extend_from_slice(&self.suffix);
         suffix.push(ReferenceOriginProjection::Exact(
             StructuralPathSegment::RepresentationView {
                 structural_type: expected,
@@ -88,12 +89,12 @@ pub fn bind_reference_call_results<'types>(
     contract: ReferenceCallContract<'_>,
     arguments: &[StructuralArgument],
 ) -> Result<Vec<ReferenceCallResult>, &'static str> {
-    let mut results = Vec::new();
     match contract {
         ReferenceCallContract::Machine {
             parameters,
             sources,
         } => {
+            let mut results = Vec::with_capacity(sources.len());
             for mapping in sources {
                 let mut candidates = Vec::with_capacity(mapping.sources.len());
                 for origin in &mapping.sources {
@@ -165,12 +166,12 @@ pub fn bind_reference_call_results<'types>(
                     sources: candidates,
                 });
             }
+            Ok(results)
         }
         ReferenceCallContract::Callable(contract) => {
-            return bind_public_reference_call_results(types, &contract, arguments);
+            bind_public_reference_call_results(types, &contract, arguments)
         }
     }
-    Ok(results)
 }
 
 pub(crate) fn bind_public_reference_call_results<'types>(

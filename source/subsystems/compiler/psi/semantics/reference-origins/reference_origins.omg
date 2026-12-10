@@ -1,0 +1,696 @@
+// 1:1 Omega port of `references/reference_origins/reference_origins.rs`:
+// - `resolve_reference_origin_type`, `reference_origin_type`, `captured_reference_origin_type`
+// - `compute_origin_split`: single-pass prefix/suffix split for `bind_reference_origin`
+// - `transfers_existing`: `ReferenceOriginBinding::transfers_existing`
+// - `reference_origin_refines` & `reference_origin_is_covered`: region refinement and
+//   FixedArray element-coverage verification
+
+public const PROJ_FIELD: u8 = 0u8;
+public const PROJ_FIXED_INDEX: u8 = 1u8;
+public const PROJ_REFERENT: u8 = 2u8;
+public const PROJ_ELEMENT: u8 = 3u8;
+public const PROJ_RUNTIME_INDEX: u8 = 4u8;
+
+public const EXTENT_PROJECTED: u8 = 0u8;
+public const EXTENT_WITHIN_REGION: u8 = 1u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public const SHAPE_PLAIN: u8 = 0u8;
+public const SHAPE_REFERENCE: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 3u8;
+public const SHAPE_BYTE_VIEW: u8 = 4u8;
+public const SHAPE_RECORD: u8 = 5u8;
+
+public const BYTE_TYPE_ID: u64 = 9001u64;
+
+public data ProjStep [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data OriginTypeRow [copy] {
+    id: u64;
+    shape_kind: u8;
+    elem_or_ref: u64;
+    has_literal_len: bool;
+    array_len: u64;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data OriginFieldRow [copy] {
+    identity: u64;
+    child_type: u64;
+}
+
+public data OriginSource [copy] {
+    place: u64;
+    access: u8;
+    extent: u8;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine find_type_loop(
+    types: @[OriginTypeRow],
+    id: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx < types.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match types[idx].id == id {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_type_loop(types, id, idx + 1u64)
+            }
+    }
+}
+
+machine find_field_child_loop(
+    fields: @[OriginFieldRow],
+    start: u64,
+    len: u64,
+    target_id: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> {
+            let fi: u64 = start +% off;
+            match fi < fields.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true ->
+                    match fields[fi].identity == target_id {
+                        true -> LookupU64 { found: true, value: fields[fi].child_type },
+                        false -> find_field_child_loop(fields, start, len, target_id, off + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine is_descriptor_region(
+    shape_kind: u8
+) -> bool {
+    shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_BYTE_VIEW
+}
+
+machine collection_elem_from(
+    t: OriginTypeRow
+) -> LookupU64 {
+    match t.shape_kind == SHAPE_FIXED_ARRAY || t.shape_kind == SHAPE_ELEMENT_VIEW {
+        true -> LookupU64 { found: true, value: t.elem_or_ref },
+        false ->
+            match t.shape_kind == SHAPE_BYTE_VIEW {
+                true -> LookupU64 { found: true, value: BYTE_TYPE_ID },
+                false -> LookupU64 { found: false, value: 0u64 }
+            }
+    }
+}
+
+machine resolve_origin_type_loop(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    steps: @[ProjStep],
+    start: u64,
+    len: u64,
+    allow_runtime_index: bool,
+    cur_type: u64,
+    off: u64
+) -> LookupU64
+    requires off <= len
+    terminates by len - off
+{
+    let t_hit: LookupU64 = find_type_loop(types, cur_type, 0u64);
+    match t_hit.found && t_hit.value < types.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match off < len {
+                false -> LookupU64 { found: true, value: cur_type },
+                true -> {
+                    let si: u64 = start +% off;
+                    match si < steps.length {
+                        false -> LookupU64 { found: false, value: 0u64 },
+                        true -> {
+                            let st: ProjStep = steps[si];
+                            let decl: OriginTypeRow = types[t_hit.value];
+                            match st.kind == PROJ_RUNTIME_INDEX && !allow_runtime_index {
+                                true -> LookupU64 { found: false, value: 0u64 },
+                                false ->
+                                    match st.kind == PROJ_FIELD {
+                                        true ->
+                                            match decl.shape_kind == SHAPE_RECORD {
+                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                true -> {
+                                                    let f_hit: LookupU64 = find_field_child_loop(fields, decl.fields_start, decl.fields_len, st.id, 0u64);
+                                                    match f_hit.found {
+                                                        false -> LookupU64 { found: false, value: 0u64 },
+                                                        true ->
+                                                            resolve_origin_type_loop(
+                                                                types,
+                                                                fields,
+                                                                steps,
+                                                                start,
+                                                                len,
+                                                                allow_runtime_index,
+                                                                f_hit.value,
+                                                                off + 1u64
+                                                            )
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match st.kind == PROJ_REFERENT {
+                                                true ->
+                                                    match decl.shape_kind == SHAPE_REFERENCE {
+                                                        true ->
+                                                            resolve_origin_type_loop(
+                                                                types,
+                                                                fields,
+                                                                steps,
+                                                                start,
+                                                                len,
+                                                                allow_runtime_index,
+                                                                decl.elem_or_ref,
+                                                                off + 1u64
+                                                            ),
+                                                        false ->
+                                                            match is_descriptor_region(decl.shape_kind) && off + 1u64 == len {
+                                                                true -> LookupU64 { found: true, value: cur_type },
+                                                                false -> LookupU64 { found: false, value: 0u64 }
+                                                            }
+                                                    },
+                                                false ->
+                                                    match st.kind == PROJ_FIXED_INDEX {
+                                                        true ->
+                                                            match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.has_literal_len && st.id >= decl.array_len {
+                                                                true -> LookupU64 { found: false, value: 0u64 },
+                                                                false -> {
+                                                                    let el: LookupU64 = collection_elem_from(decl);
+                                                                    match el.found {
+                                                                        false -> LookupU64 { found: false, value: 0u64 },
+                                                                        true ->
+                                                                            resolve_origin_type_loop(
+                                                                                types,
+                                                                                fields,
+                                                                                steps,
+                                                                                start,
+                                                                                len,
+                                                                                allow_runtime_index,
+                                                                                el.value,
+                                                                                off + 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            },
+                                                        false -> {
+                                                            let el: LookupU64 = collection_elem_from(decl);
+                                                            match el.found {
+                                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                                true ->
+                                                                    resolve_origin_type_loop(
+                                                                        types,
+                                                                        fields,
+                                                                        steps,
+                                                                        start,
+                                                                        len,
+                                                                        allow_runtime_index,
+                                                                        el.value,
+                                                                        off + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine reference_origin_type(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @[ProjStep],
+    start: u64,
+    len: u64
+) -> LookupU64 {
+    resolve_origin_type_loop(types, fields, steps, start, len, false, root, 0u64)
+}
+
+public machine captured_reference_origin_type(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @[ProjStep],
+    start: u64,
+    len: u64
+) -> LookupU64 {
+    resolve_origin_type_loop(types, fields, steps, start, len, true, root, 0u64)
+}
+
+data SplitScan [copy] {
+    has_sel: bool;
+    sel: u64;
+    has_elem: bool;
+    elem: u64;
+    has_cross: bool;
+    cross: u64;
+}
+
+machine scan_split_loop(
+    steps: @[ProjStep],
+    start: u64,
+    len: u64,
+    off: u64,
+    acc: SplitScan
+) -> SplitScan
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false -> acc,
+        true -> {
+            let si: u64 = start +% off;
+            match si < steps.length {
+                false -> acc,
+                true -> {
+                    let k: u8 = steps[si].kind;
+                    let next_acc: SplitScan = match k == PROJ_ELEMENT {
+                        true ->
+                            SplitScan {
+                                has_sel: true,
+                                sel: match acc.has_sel {
+                                    true -> acc.sel,
+                                    false -> off
+                                },
+                                has_elem: true,
+                                elem: match acc.has_elem {
+                                    true -> acc.elem,
+                                    false -> off
+                                },
+                                has_cross: acc.has_cross,
+                                cross: acc.cross
+                            },
+                        false ->
+                            match k == PROJ_FIXED_INDEX {
+                                true ->
+                                    SplitScan {
+                                        has_sel: true,
+                                        sel: match acc.has_sel {
+                                            true -> acc.sel,
+                                            false -> off
+                                        },
+                                        has_elem: acc.has_elem,
+                                        elem: acc.elem,
+                                        has_cross: acc.has_cross,
+                                        cross: acc.cross
+                                    },
+                                false ->
+                                    match k == PROJ_REFERENT {
+                                        true ->
+                                            SplitScan {
+                                                has_sel: acc.has_sel,
+                                                sel: acc.sel,
+                                                has_elem: acc.has_elem,
+                                                elem: acc.elem,
+                                                has_cross: true,
+                                                cross: off
+                                            },
+                                        false -> acc
+                                    }
+                            }
+                    };
+                    scan_split_loop(steps, start, len, off + 1u64, next_acc)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 single-pass port of `bind_reference_origin`'s split point computation.
+public machine compute_origin_split(
+    steps: @[ProjStep],
+    start: u64,
+    len: u64
+) -> u64 {
+    let sc: SplitScan = scan_split_loop(
+        steps,
+        start,
+        len,
+        0u64,
+        SplitScan {
+            has_sel: false,
+            sel: 0u64,
+            has_elem: false,
+            elem: 0u64,
+            has_cross: false,
+            cross: 0u64
+        }
+    );
+    let after_sel: u64 = match sc.has_sel {
+        false -> len,
+        true ->
+            match sc.has_cross {
+                false -> sc.sel,
+                true -> {
+                    let c1: u64 = sc.cross +% 1u64;
+                    match sc.sel >= c1 {
+                        true -> sc.sel,
+                        false -> c1
+                    }
+                }
+            }
+    };
+    match sc.has_elem {
+        false -> after_sel,
+        true ->
+            match sc.elem < after_sel {
+                true -> sc.elem,
+                false -> after_sel
+            }
+    }
+}
+
+public machine transfers_existing(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    param_access: u8,
+    extent: u8,
+    suffix_len: u64,
+    steps: @[ProjStep],
+    prefix_start: u64,
+    prefix_len: u64
+) -> bool {
+    match extent == EXTENT_WITHIN_REGION && param_access == ACCESS_OWNED {
+        true -> true,
+        false ->
+            match extent == EXTENT_PROJECTED && suffix_len == 0u64 && (param_access == ACCESS_OWNED || param_access == ACCESS_SHARED) && prefix_len > 0u64 {
+                false -> false,
+                true -> {
+                    let last_idx: u64 = prefix_start +% (prefix_len - 1u64);
+                    match last_idx < steps.length && steps[last_idx].kind == PROJ_REFERENT {
+                        false -> false,
+                        true -> {
+                            let tip: LookupU64 = reference_origin_type(types, fields, root, steps, prefix_start, prefix_len - 1u64);
+                            match tip.found {
+                                false -> false,
+                                true -> {
+                                    let t_hit: LookupU64 = find_type_loop(types, tip.value, 0u64);
+                                    t_hit.found && t_hit.value < types.length && types[t_hit.value].shape_kind == SHAPE_REFERENCE
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine prefix_matches_loop(
+    steps: @[ProjStep],
+    act_start: u64,
+    all_start: u64,
+    all_len: u64,
+    off: u64
+) -> bool
+    requires off <= all_len
+    terminates by all_len - off
+{
+    match off < all_len {
+        false -> true,
+        true -> {
+            let ai: u64 = act_start +% off;
+            let li: u64 = all_start +% off;
+            match ai < steps.length && li < steps.length {
+                false -> false,
+                true -> {
+                    let obs: ProjStep = steps[ai];
+                    let exp: ProjStep = steps[li];
+                    let ok: bool = (exp.kind == obs.kind && exp.id == obs.id) || (exp.kind == PROJ_ELEMENT && obs.kind == PROJ_FIXED_INDEX);
+                    match ok {
+                        false -> false,
+                        true -> prefix_matches_loop(steps, act_start, all_start, all_len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_within_region_tail_loop(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @[ProjStep],
+    act_start: u64,
+    act_len: u64,
+    all_len: u64,
+    pos: u64
+) -> bool
+    requires pos <= act_len
+    terminates by act_len - pos
+{
+    match pos < act_len {
+        false -> true,
+        true -> {
+            let si: u64 = act_start +% pos;
+            match si < steps.length {
+                false -> false,
+                true -> {
+                    let st: ProjStep = steps[si];
+                    let relevant: bool = st.kind == PROJ_REFERENT || st.kind == PROJ_FIXED_INDEX || st.kind == PROJ_ELEMENT || st.kind == PROJ_RUNTIME_INDEX;
+                    match relevant {
+                        false -> check_within_region_tail_loop(types, fields, root, steps, act_start, act_len, all_len, pos + 1u64),
+                        true -> {
+                            let ep: LookupU64 = captured_reference_origin_type(types, fields, root, steps, act_start, pos);
+                            match ep.found {
+                                false -> false,
+                                true -> {
+                                    let t_hit: LookupU64 = find_type_loop(types, ep.value, 0u64);
+                                    match t_hit.found && t_hit.value < types.length {
+                                        false -> false,
+                                        true -> {
+                                            let sk: u8 = types[t_hit.value].shape_kind;
+                                            let bad: bool = match st.kind == PROJ_REFERENT {
+                                                true -> (pos + 1u64 != act_len) || sk == SHAPE_REFERENCE,
+                                                false -> is_descriptor_region(sk) && pos != all_len
+                                            };
+                                            match bad {
+                                                true -> false,
+                                                false -> check_within_region_tail_loop(types, fields, root, steps, act_start, act_len, all_len, pos + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `reference_origin_refines`.
+public machine reference_origin_refines(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @[ProjStep],
+    actual: OriginSource,
+    allowed: OriginSource
+) -> bool {
+    match actual.place == allowed.place && actual.access == allowed.access && actual.path_len >= allowed.path_len && !(allowed.extent == EXTENT_PROJECTED
+            && (actual.extent != EXTENT_PROJECTED || actual.path_len != allowed.path_len)) && prefix_matches_loop(
+            steps,
+            actual.path_start,
+            allowed.path_start,
+            allowed.path_len,
+            0u64
+        ) {
+        false -> false,
+        true -> {
+            let act_ep: LookupU64 = captured_reference_origin_type(types, fields, root, steps, actual.path_start, actual.path_len);
+            let all_ep: LookupU64 = reference_origin_type(types, fields, root, steps, allowed.path_start, allowed.path_len);
+            match act_ep.found && all_ep.found {
+                false -> false,
+                true ->
+                    match allowed.extent == EXTENT_PROJECTED {
+                        true -> true,
+                        false ->
+                            match check_within_region_tail_loop(
+                                    types,
+                                    fields,
+                                    root,
+                                    steps,
+                                    actual.path_start,
+                                    actual.path_len,
+                                    allowed.path_len,
+                                    allowed.path_len
+                                ) {
+                                false -> false,
+                                true ->
+                                    match actual.extent == EXTENT_WITHIN_REGION && actual.path_len > allowed.path_len {
+                                        false -> true,
+                                        true -> {
+                                            let t_hit: LookupU64 = find_type_loop(types, act_ep.value, 0u64);
+                                            !(t_hit.found && t_hit.value < types.length && is_descriptor_region(types[t_hit.value].shape_kind))
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine any_allowed_refines_loop(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @[ProjStep],
+    actual: OriginSource,
+    allowed: @[OriginSource],
+    idx: u64
+) -> bool
+    requires idx <= allowed.length
+    terminates by allowed.length - idx
+{
+    match idx < allowed.length {
+        false -> false,
+        true ->
+            match reference_origin_refines(types, fields, root, steps, actual, allowed[idx]) {
+                true -> true,
+                false -> any_allowed_refines_loop(types, fields, root, steps, actual, allowed, idx + 1u64)
+            }
+    }
+}
+
+machine all_fixed_indices_covered_loop(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @mutable [ProjStep],
+    actual: OriginSource,
+    elem_pos: u64,
+    allowed: @[OriginSource],
+    array_len: u64,
+    elem_idx: u64
+) -> bool
+    requires elem_idx <= array_len
+    terminates by array_len - elem_idx
+{
+    match elem_idx < array_len {
+        false -> true,
+        true -> {
+            let patch: u64 = actual.path_start +% elem_pos;
+            match patch < steps.length {
+                false -> false,
+                true -> {
+                    steps[patch] = ProjStep { kind: PROJ_FIXED_INDEX, id: elem_idx };
+                    let covered: bool = any_allowed_refines_loop(types, fields, root, steps, actual, allowed, 0u64);
+                    match covered {
+                        false -> false,
+                        true -> all_fixed_indices_covered_loop(types, fields, root, steps, actual, elem_pos, allowed, array_len, elem_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_element_split_coverage_loop(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @mutable [ProjStep],
+    actual: OriginSource,
+    allowed: @[OriginSource],
+    pos: u64
+) -> bool
+    requires pos <= actual.path_len
+    terminates by actual.path_len - pos
+{
+    match pos < actual.path_len {
+        false -> false,
+        true -> {
+            let si: u64 = actual.path_start +% pos;
+            match si < steps.length {
+                false -> false,
+                true ->
+                    match steps[si].kind == PROJ_ELEMENT {
+                        false -> check_element_split_coverage_loop(types, fields, root, steps, actual, allowed, pos + 1u64),
+                        true -> {
+                            let ep: LookupU64 = captured_reference_origin_type(types, fields, root, steps, actual.path_start, pos);
+                            match ep.found {
+                                false -> false,
+                                true -> {
+                                    let t_hit: LookupU64 = find_type_loop(types, ep.value, 0u64);
+                                    match t_hit.found && t_hit.value < types.length {
+                                        false -> false,
+                                        true -> {
+                                            let col: OriginTypeRow = types[t_hit.value];
+                                            match col.shape_kind == SHAPE_FIXED_ARRAY && col.has_literal_len && col.array_len > 0u64 {
+                                                false -> check_element_split_coverage_loop(types, fields, root, steps, actual, allowed, pos + 1u64),
+                                                true -> {
+                                                    let ok: bool = all_fixed_indices_covered_loop(
+                                                        types,
+                                                        fields,
+                                                        root,
+                                                        steps,
+                                                        actual,
+                                                        pos,
+                                                        allowed,
+                                                        col.array_len,
+                                                        0u64
+                                                    );
+                                                    steps[si] = ProjStep { kind: PROJ_ELEMENT, id: 0u64 };
+                                                    ok
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `reference_origin_is_covered` (single Element split over FixedArray).
+public machine reference_origin_is_covered(
+    types: @[OriginTypeRow],
+    fields: @[OriginFieldRow],
+    root: u64,
+    steps: @mutable [ProjStep],
+    actual: OriginSource,
+    allowed: @[OriginSource]
+) -> bool {
+    match any_allowed_refines_loop(types, fields, root, steps, actual, allowed, 0u64) {
+        true -> true,
+        false -> check_element_split_coverage_loop(types, fields, root, steps, actual, allowed, 0u64)
+    }
+}
