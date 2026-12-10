@@ -227,7 +227,11 @@ pub(super) fn apply_callee_summary(
     {
         return Err(unresolved);
     }
-    let held_before_call: Vec<LockResource> = held.iter().map(|(r, _)| r.clone()).collect();
+    let held_before_call: Vec<LockResource> = if callee.protocol_events.is_empty() {
+        Vec::new()
+    } else {
+        held.iter().map(|(r, _)| r.clone()).collect()
+    };
     let bindings: Vec<_> = actuals
         .iter()
         .map(|arg| capture_argument_binding(places, arg))
@@ -335,16 +339,17 @@ pub(super) fn structural_type_is_purely_owned(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
+    use arena::IdSet;
     use terminal_psi::{ByteSequenceCarrier, StructuralFieldType, StructuralTypeShape};
     let mut pending = vec![root];
-    let mut visited = Facts::<semantic_vocabulary::StructuralTypeId, ()>::default();
+    let mut visited: IdSet<semantic_vocabulary::StructuralTypeId> = IdSet::new();
     while let Some(current) = pending.pop() {
-        if visited.insert(current, ()).is_some() {
-            continue;
-        }
         let Some(decl) = module.structural_type(current) else {
             return false;
         };
+        if !visited.insert(current) {
+            continue;
+        }
         if decl.has_erased_lifetimes {
             return false;
         }
@@ -514,7 +519,8 @@ pub(super) fn union_held(
 ) -> bool {
     let mut changed = false;
     for (resource, condition) in src {
-        if insert_held(dst, resource.clone(), *condition) {
+        if let Err(i) = dst.binary_search_by(|(r, _)| r.cmp(resource)) {
+            dst.insert(i, (resource.clone(), *condition));
             changed = true;
         }
     }
@@ -531,8 +537,16 @@ pub(super) fn intersect_stores(
             true
         }
         Some(existing) => {
+            if src.is_empty() {
+                let changed = !existing.is_empty();
+                existing.clear();
+                return changed;
+            }
             let before = existing.len();
-            existing.retain(|entry| src.contains(entry));
+            existing.retain(|entry| {
+                src.binary_search_by(|(r, _)| r.cmp(&entry.0))
+                    .is_ok_and(|idx| src[idx].1 == entry.1)
+            });
             existing.len() != before
         }
     }
@@ -773,6 +787,50 @@ pub(super) fn must_execute_without_crash(
 ) -> Vec<bool> {
     let n = machine.blocks.len();
     let mut must = vec![false; n];
+    if n == 0 || entry_idx >= n || !reachable[entry_idx] {
+        return must;
+    }
+    must[entry_idx] = true;
+
+    // Precompute flat CSR successor ranges and bypass-exit flags once across all
+    // targets, avoiding repeated `feasible_bindings(...).nth(...)` and `BTreeMap`
+    // lookups inside the per-target DFS.
+    let mut bypass_exit = vec![false; n];
+    let mut succ_offsets = Vec::with_capacity(n + 1);
+    let mut succ_targets = Vec::new();
+    succ_offsets.push(0);
+    for (u, block) in machine.blocks.iter().enumerate() {
+        let is_exit = block_may_crash[u]
+            || matches!(
+                &block.terminator,
+                Terminator::ReturnUnit { .. }
+                    | Terminator::Return { .. }
+                    | Terminator::ReturnStructural { .. }
+                    | Terminator::Crash { .. }
+                    | Terminator::ExternalCompletion { .. }
+                    | Terminator::InvokeNoNormal { .. }
+            );
+        bypass_exit[u] = is_exit;
+        if !is_exit
+            && matches!(
+                &block.terminator,
+                Terminator::Jump { .. }
+                    | Terminator::Conditional { .. }
+                    | Terminator::StructuralCase { .. }
+            )
+        {
+            for edge in crate::control_graph::feasible_bindings(block, conditions[u]) {
+                if let Some(&next) = block_indices.get(&edge.target) {
+                    succ_targets.push(next);
+                }
+            }
+        }
+        succ_offsets.push(succ_targets.len());
+    }
+    if bypass_exit[entry_idx] {
+        return must;
+    }
+
     let may_loop_forever =
         machine.contract.termination != semantic_vocabulary::Termination::Terminates;
     // 0 = unvisited, 1 = on DFS stack, 2 = finished
@@ -780,67 +838,30 @@ pub(super) fn must_execute_without_crash(
     let mut stack: Vec<(usize, usize)> = Vec::with_capacity(n);
 
     for target_idx in 0..n {
-        if !reachable[target_idx] {
-            continue;
-        }
-        if target_idx == entry_idx {
-            must[target_idx] = true;
+        if !reachable[target_idx] || target_idx == entry_idx {
             continue;
         }
         color.fill(0);
         stack.clear();
         color[entry_idx] = 1;
-        stack.push((entry_idx, 0));
+        stack.push((entry_idx, succ_offsets[entry_idx]));
         let mut bypassed = false;
         while let Some((u, edge_cursor)) = stack.last_mut() {
             let u = *u;
-            if *edge_cursor == 0 {
-                if block_may_crash[u] {
-                    bypassed = true;
-                    break;
-                }
-                if matches!(
-                    &machine.blocks[u].terminator,
-                    Terminator::ReturnUnit { .. }
-                        | Terminator::Return { .. }
-                        | Terminator::ReturnStructural { .. }
-                        | Terminator::Crash { .. }
-                        | Terminator::ExternalCompletion { .. }
-                        | Terminator::InvokeNoNormal { .. }
-                ) {
-                    bypassed = true;
-                    break;
-                }
-            }
-            let next_edge = match &machine.blocks[u].terminator {
-                Terminator::Jump { .. }
-                | Terminator::Conditional { .. }
-                | Terminator::StructuralCase { .. } => {
-                    let edge =
-                        crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
-                            .nth(*edge_cursor);
-                    *edge_cursor += 1;
-                    edge
-                }
-                Terminator::EliminateEmpty { .. }
-                | Terminator::ReturnUnit { .. }
-                | Terminator::Return { .. }
-                | Terminator::ReturnStructural { .. }
-                | Terminator::Crash { .. }
-                | Terminator::PrivilegeExit { .. }
-                | Terminator::ExternalCompletion { .. }
-                | Terminator::InvokeNoNormal { .. } => None,
-            };
-            let Some(edge) = next_edge else {
+            let end = succ_offsets[u + 1];
+            if *edge_cursor >= end {
                 color[u] = 2;
                 stack.pop();
                 continue;
-            };
-            let Some(&next) = block_indices.get(&edge.target) else {
-                continue;
-            };
+            }
+            let next = succ_targets[*edge_cursor];
+            *edge_cursor += 1;
             if next == target_idx {
                 continue;
+            }
+            if bypass_exit[next] {
+                bypassed = true;
+                break;
             }
             if may_loop_forever && color[next] == 1 {
                 // A cycle reachable before `target_idx` in a machine without
@@ -850,7 +871,7 @@ pub(super) fn must_execute_without_crash(
             }
             if color[next] == 0 {
                 color[next] = 1;
-                stack.push((next, 0));
+                stack.push((next, succ_offsets[next]));
             }
         }
         must[target_idx] = !bypassed;

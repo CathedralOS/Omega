@@ -1,0 +1,8 @@
+use lock_order_transfer_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lock_order_transfer" };
+    _ = builder.tests.group::<|test|::LockOrderTransferTests::run>();
+}
