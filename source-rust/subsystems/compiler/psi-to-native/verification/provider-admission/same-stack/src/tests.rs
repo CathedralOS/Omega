@@ -40,9 +40,9 @@ fn a_zero_byte_provider_leaf_keeps_its_exact_contribution() {
     assert_eq!(
         admitted.commitment().as_bytes(),
         [
-            0xca, 0xc9, 0xa7, 0xaa, 0x58, 0x53, 0x89, 0x0e, 0x07, 0x08, 0x0f, 0x9e, 0x02, 0x3c,
-            0x8f, 0xd5, 0xe3, 0xa9, 0xef, 0x96, 0x76, 0x47, 0xf6, 0x21, 0xe5, 0xc3, 0x71, 0x94,
-            0xce, 0xf9, 0xe9, 0x0d
+            0xe4, 0x88, 0x6e, 0xe2, 0xd6, 0x1d, 0x84, 0xc9, 0x82, 0x01, 0xa9, 0x40, 0x86, 0xab,
+            0xe7, 0xa1, 0x76, 0x88, 0xea, 0x46, 0xec, 0xdd, 0x9d, 0x25, 0xe3, 0x40, 0xa8, 0x32,
+            0x18, 0xea, 0xc2, 0xd7
         ]
     );
 }
@@ -89,4 +89,37 @@ fn zero_receipts_and_invalid_alignment_are_refused() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn hosted_foreign_frames_update_commitment_and_preserve_canonical_set() {
+    let candidate = candidate();
+    let base = admit_same_stack_contribution(
+        candidate.clone(),
+        candidate.provider_plan_report_identity,
+        candidate.provider_plan_commitment,
+        candidate.requirement_identity,
+    )
+    .unwrap();
+    let unchanged = base
+        .clone()
+        .with_hosted_foreign_frames(std::collections::BTreeSet::new());
+    assert_eq!(unchanged.commitment(), base.commitment());
+    assert!(unchanged.hosted_foreign_frames().is_empty());
+
+    let receipts_a = std::collections::BTreeSet::from([[2u8; 32], [1u8; 32]]);
+    let receipts_b = std::collections::BTreeSet::from([[3u8; 32]]);
+    let updated = base
+        .clone()
+        .with_hosted_foreign_frames(receipts_a)
+        .with_hosted_foreign_frames(receipts_b);
+    assert_ne!(updated.commitment(), base.commitment());
+    assert_eq!(
+        updated
+            .hosted_foreign_frames()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![[1u8; 32], [2u8; 32], [3u8; 32]]
+    );
 }
