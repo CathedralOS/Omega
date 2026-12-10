@@ -74,6 +74,7 @@ impl CallGraph<'_> {
 /// One call site in a body: its target machine and whether it is in tail position.
 struct CallSite<'body> {
     callee: MachineId,
+    source: crate::SourceOrigin,
     terminal: bool,
     required_contract: Option<semantic_vocabulary::ContractId>,
     arguments: &'body [Expression],
@@ -216,20 +217,30 @@ pub(crate) fn components<'a>(
             return Err(unranked_cycle(machine, cycle, describe));
         }
         if !members.is_empty() {
-            let has_non_tail = calls
+            if let Some(site) = calls
                 .calls(this)
                 .iter()
-                .any(|site| !site.terminal && table.same_component(this, index(site.callee)));
-            if has_non_tail {
+                .find(|site| !site.terminal && table.same_component(this, index(site.callee)))
+            {
+                let non_tail = |form| {
+                    let mut refusal = refuse(machine, Construct::Machine, Unserved::Call(form));
+                    refusal.source_span = site.source.span();
+                    if let (Some((caller, _)), Some((callee, _))) =
+                        (describe(machine), describe(site.callee))
+                    {
+                        refusal
+                            .detail
+                            .push_str(&format!(": `{caller}` calls `{callee}`"));
+                    }
+                    Err(refusal)
+                };
                 if runtime_reachable[this] {
-                    return unserved(Unserved::Call("recursion outside a terminal position"));
+                    return non_tail("recursion outside a terminal position");
                 }
                 if signature.termination != Termination::Promised
                     || table.reaches_unranked_cycle(this)
                 {
-                    return unserved(Unserved::Call(
-                        "unranked recursion outside a terminal position",
-                    ));
+                    return non_tail("unranked recursion outside a terminal position");
                 }
                 non_tail_ranked.extend_from_slice(members);
                 continue;
@@ -1194,6 +1205,7 @@ fn target<'body>(target: &'body Target, sites: &mut BodyWalk<'body, '_>) {
 
 fn call<'body>(
     callee: &'body CallTarget,
+    source: crate::SourceOrigin,
     arguments: &'body [Expression],
     required_contract: Option<semantic_vocabulary::ContractId>,
     proof_arguments: &'body [crate::body::ProofSupply],
@@ -1213,6 +1225,7 @@ fn call<'body>(
     {
         sites.push(CallSite {
             callee: *callee,
+            source,
             terminal,
             required_contract,
             arguments,
@@ -1404,6 +1417,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             }
             call(
                 callee,
+                value.source,
                 arguments,
                 *required_contract,
                 proof_arguments,

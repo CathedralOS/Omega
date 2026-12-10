@@ -510,7 +510,10 @@ impl PlannedTest {
                     root.inputs.private_filesystem,
                 ));
             let t_src = Instant::now();
-            let publication = suite.compile(&root)?;
+            let publication = suite.compile(&root).map_err(|mut errors| {
+                stage.product.attribute_diagnostics(&mut errors);
+                errors
+            })?;
             stats.single_source_to_psi += t_src.elapsed();
             let program = Program::CheckedSource {
                 publication,
@@ -602,10 +605,12 @@ impl PlannedTest {
             self.target.target_name()
         );
         match &self.product {
-            Err(errors) => format!(
-                "{label}: not scheduled; cannot be produced: {}",
-                diagnostics::join_messages(errors)
-            ),
+            Err(errors) => {
+                let mut message = format!("{label}: not scheduled; cannot be produced: ");
+                diagnostics::write_diagnostics(&mut message, errors)
+                    .expect("writing to a String cannot fail");
+                message
+            }
             Ok(product) => format!(
                 "{label}: Psi interpreter {}{}; {}",
                 self.engines.psi.describe(self.request),
