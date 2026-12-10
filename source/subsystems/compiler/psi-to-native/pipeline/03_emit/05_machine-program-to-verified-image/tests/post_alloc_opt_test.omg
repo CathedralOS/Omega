@@ -1,0 +1,328 @@
+// Focused positive and negative soundness twin tests for AArch64 `ldp`/`stp`
+// pairing, post-index addressing, and local basic-block latency list scheduling
+// (AArch64 + x86-64). Mirrors `post_alloc_opt/tests.rs` 1:1.
+
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as lp;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_sched.omg as sched;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+
+public trait PostAllocOptTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(cond: bool)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {}
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// --- AArch64 Test Instruction Builders ---
+
+machine ldr_x(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    4181721088u32 | (((byte_off / 8u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
+}
+
+machine str_x(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    4177526784u32 | (((byte_off / 8u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
+}
+
+machine ldr_q(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    1035993088u32 | (((byte_off / 16u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
+}
+
+machine str_q(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    1031798784u32 | (((byte_off / 16u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
+}
+
+machine add_imm(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
+    2432696320u32 | ((imm12 & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
+}
+
+machine sub_imm(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
+    3506438144u32 | ((imm12 & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
+}
+
+machine add_reg(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+    2332033024u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
+}
+
+machine subs_reg(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+    3942645760u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
+}
+
+machine csel_eq(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+    2592079872u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
+}
+
+machine mul_reg(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+    2600499200u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
+}
+
+// 1. Positive twin: adjacent 64-bit loads and reversed-order 64-bit stores pair into ldp/stp.
+public machine test_pairs_adjacent_64bit_loads_and_stores()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable loads: [u32; 2] = [ldr_x(0u32, 31u32, 16u32), ldr_x(1u32, 31u32, 24u32)];
+    mutable lv: [u8; 2] = [1u8, 1u8];
+    let ok_ld: bool = |lp|::optimize_aarch64_region(@mutable loads[..], @mutable lv[..], 2u64);
+    let exp_ld: |lp|::OptWord = |lp|::encode_ldp_stp(true, |lp|::PCLS_X, 0u32, 1u32, 31u32, 16i64);
+    require_true(ok_ld && exp_ld.some && lv[0u64] == 1u8 && loads[0u64] == exp_ld.word && lv[1u64] == 0u8);
+
+    mutable rev_stores: [u32; 2] = [str_x(2u32, 10u32, 40u32), str_x(3u32, 10u32, 32u32)];
+    mutable sv: [u8; 2] = [1u8, 1u8];
+    let ok_st: bool = |lp|::optimize_aarch64_region(@mutable rev_stores[..], @mutable sv[..], 2u64);
+    let exp_st: |lp|::OptWord = |lp|::encode_ldp_stp(false, |lp|::PCLS_X, 3u32, 2u32, 10u32, 32i64);
+    require_true(ok_st && exp_st.some && sv[0u64] == 1u8 && rev_stores[0u64] == exp_st.word && sv[1u64] == 0u8);
+}
+
+// 2. Positive twin: adjacent 128-bit SIMD Q-register loads and stores pair into ldp/stp q.
+public machine test_pairs_adjacent_128bit_simd_loads_and_stores()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable q_loads: [u32; 2] = [ldr_q(0u32, 1u32, 0u32), ldr_q(1u32, 1u32, 16u32)];
+    mutable qlv: [u8; 2] = [1u8, 1u8];
+    let ok_ql: bool = |lp|::optimize_aarch64_region(@mutable q_loads[..], @mutable qlv[..], 2u64);
+    let exp_ql: |lp|::OptWord = |lp|::encode_ldp_stp(true, |lp|::PCLS_Q, 0u32, 1u32, 1u32, 0i64);
+    require_true(ok_ql && exp_ql.some && qlv[0u64] == 1u8 && q_loads[0u64] == exp_ql.word && qlv[1u64] == 0u8);
+
+    mutable q_stores: [u32; 2] = [str_q(4u32, 2u32, 32u32), str_q(5u32, 2u32, 48u32)];
+    mutable qsv: [u8; 2] = [1u8, 1u8];
+    let ok_qs: bool = |lp|::optimize_aarch64_region(@mutable q_stores[..], @mutable qsv[..], 2u64);
+    let exp_qs: |lp|::OptWord = |lp|::encode_ldp_stp(false, |lp|::PCLS_Q, 4u32, 5u32, 2u32, 32i64);
+    require_true(ok_qs && exp_qs.some && qsv[0u64] == 1u8 && q_stores[0u64] == exp_qs.word && qsv[1u64] == 0u8);
+}
+
+// 3. Negative twins: reject ldp Rt, Rt; reject clobbered GPR base; reject offset > 504.
+public machine test_rejects_illegal_ldp_same_dest_clobbered_base_and_range()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable same_dest: [u32; 2] = [ldr_x(0u32, 31u32, 0u32), ldr_x(0u32, 31u32, 8u32)];
+    mutable v1: [u8; 2] = [1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable same_dest[..], @mutable v1[..], 2u64));
+
+    mutable clobber_base: [u32; 2] = [ldr_x(1u32, 1u32, 0u32), ldr_x(2u32, 1u32, 8u32)];
+    mutable v2: [u8; 2] = [1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable clobber_base[..], @mutable v2[..], 2u64));
+
+    mutable out_of_range: [u32; 2] = [ldr_x(0u32, 31u32, 512u32), ldr_x(1u32, 31u32, 520u32)];
+    mutable v3: [u8; 2] = [1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable out_of_range[..], @mutable v3[..], 2u64));
+}
+
+// 4. Positive + negative twin: aliasing store blocks non-adjacent pairing; disjoint same-base store allows it.
+public machine test_aliasing_store_blocks_pairing_but_disjoint_allows_it()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable aliasing: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), str_x(9u32, 5u32, 0u32), ldr_x(2u32, 1u32, 8u32)];
+    mutable av: [u8; 3] = [1u8, 1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable aliasing[..], @mutable av[..], 3u64));
+
+    mutable disjoint: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), str_x(9u32, 1u32, 64u32), ldr_x(2u32, 1u32, 8u32)];
+    mutable dv: [u8; 3] = [1u8, 1u8, 1u8];
+    let ok_d: bool = |lp|::optimize_aarch64_region(@mutable disjoint[..], @mutable dv[..], 3u64);
+    let exp_d: |lp|::OptWord = |lp|::encode_ldp_stp(true, |lp|::PCLS_X, 0u32, 2u32, 1u32, 0i64);
+    require_true(ok_d && exp_d.some && dv[0u64] == 1u8 && disjoint[0u64] == exp_d.word
+        && dv[1u64] == 1u8 && disjoint[1u64] == str_x(9u32, 1u32, 64u32)
+        && dv[2u64] == 0u8);
+}
+
+// 5. Positive twin: post-index folding for single ldr, single str q, and paired ldp + add.
+public machine test_folds_post_index_single_and_pair()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable seq: [u32; 2] = [ldr_x(0u32, 1u32, 0u32), add_imm(1u32, 1u32, 8u32)];
+    mutable v1: [u8; 2] = [1u8, 1u8];
+    let ok1: bool = |lp|::optimize_aarch64_region(@mutable seq[..], @mutable v1[..], 2u64);
+    let exp1: |lp|::OptWord = |lp|::encode_post_index_single(true, |lp|::CLS_X, 0u32, 1u32, 8i64);
+    require_true(ok1 && exp1.some && v1[0u64] == 1u8 && seq[0u64] == exp1.word && v1[1u64] == 0u8);
+
+    mutable q_seq: [u32; 2] = [str_q(2u32, 3u32, 0u32), sub_imm(3u32, 3u32, 16u32)];
+    mutable v2: [u8; 2] = [1u8, 1u8];
+    let ok2: bool = |lp|::optimize_aarch64_region(@mutable q_seq[..], @mutable v2[..], 2u64);
+    let exp2: |lp|::OptWord = |lp|::encode_post_index_single(false, |lp|::CLS_Q, 2u32, 3u32, -16i64);
+    require_true(ok2 && exp2.some && v2[0u64] == 1u8 && q_seq[0u64] == exp2.word && v2[1u64] == 0u8);
+
+    mutable pair_post: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), ldr_x(2u32, 1u32, 8u32), add_imm(1u32, 1u32, 16u32)];
+    mutable v3: [u8; 3] = [1u8, 1u8, 1u8];
+    let ok3: bool = |lp|::optimize_aarch64_region(@mutable pair_post[..], @mutable v3[..], 3u64);
+    let exp3: |lp|::OptWord = |lp|::encode_post_index_pair(true, |lp|::PCLS_X, 0u32, 2u32, 1u32, 16i64);
+    require_true(ok3 && exp3.some && v3[0u64] == 1u8 && pair_post[0u64] == exp3.word
+        && v3[1u64] == 0u8 && v3[2u64] == 0u8);
+}
+
+// 6. Negative twins: reject base == rt, base == sp, intervening read of base, and delta == 256.
+public machine test_rejects_illegal_post_index_cases()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable base_eq_rt: [u32; 2] = [ldr_x(1u32, 1u32, 0u32), add_imm(1u32, 1u32, 8u32)];
+    mutable v1: [u8; 2] = [1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable base_eq_rt[..], @mutable v1[..], 2u64));
+
+    mutable sp_base: [u32; 2] = [ldr_x(0u32, 31u32, 0u32), add_imm(31u32, 31u32, 16u32)];
+    mutable v2: [u8; 2] = [1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable sp_base[..], @mutable v2[..], 2u64));
+
+    mutable intervening: [u32; 3] = [ldr_x(0u32, 1u32, 0u32), add_reg(4u32, 1u32, 5u32), add_imm(1u32, 1u32, 8u32)];
+    mutable v3: [u8; 3] = [1u8, 1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable intervening[..], @mutable v3[..], 3u64));
+
+    mutable out_of_range: [u32; 2] = [ldr_x(0u32, 1u32, 0u32), add_imm(1u32, 1u32, 256u32)];
+    mutable v4: [u8; 2] = [1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable out_of_range[..], @mutable v4[..], 2u64));
+}
+
+// 7. Positive twin: list scheduler hides load (4 cyc) and mul (3 cyc) latencies with independent ALU ops.
+public machine test_list_scheduler_hides_load_and_mul_latency()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    let decoded: [|lp|::DecodedInsn; 4] = [
+        |lp|::decode_aarch64(ldr_x(0u32, 1u32, 0u32)),
+        |lp|::decode_aarch64(add_reg(2u32, 0u32, 3u32)),
+        |lp|::decode_aarch64(add_reg(4u32, 5u32, 6u32)),
+        |lp|::decode_aarch64(add_reg(7u32, 8u32, 9u32))
+    ];
+    mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let changed: bool = |sched|::schedule_region(@decoded[..], 4u64, @mutable order[..]);
+    require_true(changed && order[0u64] == 0u64 && order[1u64] == 2u64 && order[2u64] == 3u64 && order[3u64] == 1u64);
+
+    let mul_dec: [|lp|::DecodedInsn; 3] = [
+        |lp|::decode_aarch64(mul_reg(0u32, 1u32, 2u32)),
+        |lp|::decode_aarch64(add_reg(3u32, 0u32, 4u32)),
+        |lp|::decode_aarch64(add_reg(5u32, 6u32, 7u32))
+    ];
+    mutable mul_ord: [u64; 3] = [0u64, 0u64, 0u64];
+    let mul_chg: bool = |sched|::schedule_region(@mul_dec[..], 3u64, @mutable mul_ord[..]);
+    require_true(mul_chg && mul_ord[0u64] == 0u64 && mul_ord[1u64] == 2u64 && mul_ord[2u64] == 1u64);
+}
+
+// 8. Negative twins: list scheduler respects NZCV flags, WAR hazard, and conservative memory aliasing.
+public machine test_list_scheduler_respects_war_waw_nzcv_and_memory()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    let flag_dec: [|lp|::DecodedInsn; 3] = [
+        |lp|::decode_aarch64(subs_reg(4u32, 5u32, 6u32)),
+        |lp|::decode_aarch64(csel_eq(7u32, 8u32, 9u32)),
+        |lp|::decode_aarch64(subs_reg(10u32, 11u32, 12u32))
+    ];
+    mutable ord1: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(!|sched|::schedule_region(@flag_dec[..], 3u64, @mutable ord1[..]));
+
+    let war_dec: [|lp|::DecodedInsn; 3] = [
+        |lp|::decode_aarch64(ldr_x(0u32, 10u32, 0u32)),
+        |lp|::decode_aarch64(add_reg(2u32, 0u32, 1u32)),
+        |lp|::decode_aarch64(add_reg(1u32, 5u32, 6u32))
+    ];
+    mutable ord2: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(!|sched|::schedule_region(@war_dec[..], 3u64, @mutable ord2[..]));
+
+    let mem_dec: [|lp|::DecodedInsn; 3] = [
+        |lp|::decode_aarch64(str_x(0u32, 1u32, 0u32)),
+        |lp|::decode_aarch64(ldr_x(2u32, 3u32, 0u32)),
+        |lp|::decode_aarch64(add_reg(4u32, 2u32, 5u32))
+    ];
+    mutable ord3: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(!|sched|::schedule_region(@mem_dec[..], 3u64, @mutable ord3[..]));
+}
+
+// 9. Positive + negative twin: x86-64 list scheduler hides load latency and preserves RFLAGS WAW.
+public machine test_x86_64_list_scheduler_and_rflags()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0: mov rax, [rdi] (48 8b 07)
+    // 1: mov rdx, rax   (48 89 c2)
+    // 2: mov r8, r9     (4d 89 c8)
+    mutable bytes: [u8; 9] = [72u8, 139u8, 7u8, 72u8, 137u8, 194u8, 77u8, 137u8, 200u8];
+    let starts: [u64; 3] = [0u64, 3u64, 6u64];
+    let lens: [u64; 3] = [3u64, 3u64, 3u64];
+    mutable tmp: [u8; 9] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let chg: bool = |sched|::optimize_x64_region_spans(@mutable bytes[..], @starts[..], @lens[..], 3u64, @mutable tmp[..]);
+    // Expected reordered bytes: [0: 48 8b 07] [2: 4d 89 c8] [1: 48 89 c2]
+    require_true(chg
+        && bytes[0u64] == 72u8 && bytes[1u64] == 139u8 && bytes[2u64] == 7u8
+        && bytes[3u64] == 77u8 && bytes[4u64] == 137u8 && bytes[5u64] == 200u8
+        && bytes[6u64] == 72u8 && bytes[7u64] == 137u8 && bytes[8u64] == 194u8);
+
+    // Negative twin: flag-setting ALU ops stay ordered by WAW on RFLAGS.
+    // 0: add rax, rbx (48 01 d8)
+    // 1: add rcx, rdx (48 01 d1)
+    // 2: add r8, r9   (4d 01 c8)
+    let flag_bytes: [u8; 9] = [72u8, 1u8, 216u8, 72u8, 1u8, 209u8, 77u8, 1u8, 200u8];
+    let flag_dec: [|lp|::DecodedInsn; 3] = [
+        |sched|::decode_x86_64(@flag_bytes[..], 0u64, 3u64),
+        |sched|::decode_x86_64(@flag_bytes[..], 3u64, 3u64),
+        |sched|::decode_x86_64(@flag_bytes[..], 6u64, 3u64)
+    ];
+    mutable ford: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(!|sched|::schedule_region(@flag_dec[..], 3u64, @mutable ford[..]));
+}
+
+// 10. End-to-end AArch64 OutputBuffer block optimization: pairs ldp, hoists independent add,
+//     compacts out.len by 4 bytes, and shifts trailing branch fixup patch_pos from 16 -> 12.
+public machine test_a64_output_buffer_block_compacts_and_shifts_fixups()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable out: |obuf|::OutputBuffer;
+    |obuf|::reset_output(@mutable out);
+
+    // 4-byte prologue before block: sub sp, sp, #16
+    |lp|::write_u32_le(@mutable out.bytes[..], 0u64, sub_imm(31u32, 31u32, 16u32));
+    // Block starts at byte 4:
+    //   [4]:  ldr x0, [x1, #0]
+    //   [8]:  ldr x2, [x1, #8]
+    //   [12]: add x3, x0, x2   (depends on ldp)
+    //   [16]: add x4, x5, x6   (independent -> hoisted before add x3!)
+    //   [20]: b #0 (fixup at patch_pos = 20)
+    |lp|::write_u32_le(@mutable out.bytes[..], 4u64, ldr_x(0u32, 1u32, 0u32));
+    |lp|::write_u32_le(@mutable out.bytes[..], 8u64, ldr_x(2u32, 1u32, 8u32));
+    |lp|::write_u32_le(@mutable out.bytes[..], 12u64, add_reg(3u32, 0u32, 2u32));
+    |lp|::write_u32_le(@mutable out.bytes[..], 16u64, add_reg(4u32, 5u32, 6u32));
+    |lp|::write_u32_le(@mutable out.bytes[..], 20u64, 335544320u32); // 0x1400_0000 (`b #0`)
+    out.len = 24u64;
+    out.fixups[0u64] = |obuf|::Fixup { kind: 4u8, patch_pos: 20u32, target_id: 2u32 };
+    out.fixup_count = 1u64;
+
+    let changed: bool = |sched|::optimize_a64_block_in_buffer(@mutable out, 4u64, 0u64);
+    let exp_ldp: |lp|::OptWord = |lp|::encode_ldp_stp(true, |lp|::PCLS_X, 0u32, 2u32, 1u32, 0i64);
+
+    require_true(changed
+        && out.len == 20u64
+        && out.fixups[0u64].patch_pos == 16u32
+        && |lp|::read_u32_le(@out.bytes[..], 0u64) == sub_imm(31u32, 31u32, 16u32)
+        && exp_ldp.some && |lp|::read_u32_le(@out.bytes[..], 4u64) == exp_ldp.word
+        && |lp|::read_u32_le(@out.bytes[..], 8u64) == add_reg(4u32, 5u32, 6u32)
+        && |lp|::read_u32_le(@out.bytes[..], 12u64) == add_reg(3u32, 0u32, 2u32)
+        && |lp|::read_u32_le(@out.bytes[..], 16u64) == 335544320u32);
+}

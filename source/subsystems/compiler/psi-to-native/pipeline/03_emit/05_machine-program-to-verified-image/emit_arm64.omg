@@ -40,6 +40,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as enc;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_simd.omg as a64s;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_ops.omg as a64o;
+use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_sched.omg as pas;
 
 // --- ABI & Fixup Constants ---
 
@@ -2614,13 +2615,18 @@ public machine emit_arm64_with_ready_plan(
     }
     machine step_blk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires bi < 256 terminates? {
-        out.block_offsets[bi] = out.len;
+        let blk_start: u64 = out.len;
+        let fix_start: u64 = out.fixup_count;
+        out.block_offsets[bi] = blk_start;
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = match b.first_inst <= 1024 { true -> b.first_inst, _ -> 1024 };
         let ic: u64 = match b.inst_count <= 1024 { true -> b.inst_count, _ -> 0 };
         let end_i: u64 = match fi + ic <= 1024 { true -> (fi + ic), _ -> 1024 };
         transition walk_insts(prog, ir, plan, cs_base, abi, bi, fi, end_i, out) {
-            true -> walk_blocks(prog, ir, plan, cs_base, abi, bi + 1, out),
+            true -> {
+                _ = |pas|::optimize_a64_block_in_buffer(out, blk_start, fix_start);
+                walk_blocks(prog, ir, plan, cs_base, abi, bi + 1, out)
+            },
             _ -> fail_e(out)
         }
     }
