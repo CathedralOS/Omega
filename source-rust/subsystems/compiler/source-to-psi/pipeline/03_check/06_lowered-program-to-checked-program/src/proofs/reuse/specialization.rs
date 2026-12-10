@@ -258,6 +258,7 @@ pub fn reverify_specialization(
                 tables,
                 types: &prepared.types,
                 ranking_bindings: &prepared.ranking_bindings,
+                join_predicates: None,
             };
             crate::goal(&mut goal_ctx, obligation, &row.kind)
         }

@@ -35,6 +35,7 @@ pub(crate) struct GoalBuildContext<'a, 'b> {
     pub(crate) tables: &'b MachineTables,
     pub(crate) types: &'b IdTable<ValueId, ScalarType>,
     pub(crate) ranking_bindings: &'b rankings::Bindings,
+    pub(crate) join_predicates: Option<&'b joins::BlockPredicates<'b>>,
 }
 
 /// Shared machine facts, CFG, knowledge index, and proof-search activity for goal discharge.
@@ -145,6 +146,7 @@ pub(crate) fn stated_goal(
         tables,
         types,
         ranking_bindings,
+        join_predicates,
     } = ctx;
     let (module, lowered, storage, id, tables, types, ranking_bindings) = (
         *module,
@@ -321,6 +323,7 @@ pub(crate) fn stated_goal(
             storage,
             &module.proofs.scalar_block_invariants,
             references,
+            *join_predicates,
         ),
         ObligationKind::CrashCoverage { site, cause } => crashes::coverage_goal(
             module,

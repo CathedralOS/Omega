@@ -4,36 +4,33 @@ use semantic_vocabulary::{
     BlockId, EdgeId, MachineId, ObligationId, Proposition, PropositionContext, ScalarTerm,
     ScalarType, ValueId,
 };
-use terminal_check_tables::values::Justification;
-use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, NumericId, ProgramPoint, RefusalReason,
-};
+use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
 use terminal_psi::{ScalarBlockInvariant, TerminalMachine};
 
-use super::JoinPlan;
 use super::description::{DominanceRowIndex, describe};
 use super::scope::{arrival, connective, joined_predicate, predicate_row, rename};
+use super::{BlockPredicates, JoinPlan};
 use crate::arrivals::{self, block};
 use crate::graph::Graph;
-use crate::{push_knowledge, refusal};
+use crate::refusal;
 
 /// Prepares declared and inferred block-entry predicates for both normal checking
 /// and private-input inference; `check` verifies every arrival before downstream use.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prepare<'a>(
+pub(super) fn prepare<'a, 'proof>(
     plan: &JoinPlan,
     lowered: &TerminalMachine,
     id: MachineId,
     tables: &mut MachineTables,
     graph: &Graph,
     context: &PropositionContext,
-    invariants: &[ScalarBlockInvariant],
+    invariants: &'proof [ScalarBlockInvariant],
     storage: &crate::places::Storage<'a>,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<Vec<(BlockId, Proposition)>> {
-    let mut declared = Vec::new();
+    predicates: &mut BlockPredicates<'proof>,
+) -> Checked<()> {
     for invariant in invariants.iter().filter(|row| row.machine == id) {
         arrivals::admit(id, lowered, tables, invariant, graph)?;
         let header = block(lowered, invariant.header).ok_or_else(|| {
@@ -63,16 +60,10 @@ pub(super) fn prepare<'a>(
             |_| None,
         )
         .map_err(|error| error.refusal(id, Construct::Block(header.id)))?;
-        let predicate = connective(premises, true);
-        push_knowledge(
-            tables,
-            predicate.clone(),
-            ProgramPoint::BlockEntry(invariant.header),
-            Justification::BlockInvariant {
-                block: invariant.header,
-            },
-        );
-        declared.push((invariant.header, predicate));
+        let predicate = tables.propositions.intern(connective(premises, true));
+        predicates.append(tables, invariant.header, predicate);
+        predicates.record_required(invariant.header, predicate);
+        predicates.record_authored(invariant);
     }
     infer(
         plan,
@@ -85,8 +76,8 @@ pub(super) fn prepare<'a>(
         references,
         allow_nested_parallel,
         activity,
-    )?;
-    Ok(declared)
+        predicates,
+    )
 }
 
 /// Records inferred scalar join predicates as `BlockInvariant` knowledge at block
@@ -103,6 +94,7 @@ fn infer<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
+    predicates: &mut BlockPredicates<'_>,
 ) -> Checked<()> {
     let mut dom_index: Option<DominanceRowIndex> = None;
     let mut cached_knowledge: Option<crate::KnowledgeIndex> = None;
@@ -132,15 +124,10 @@ fn infer<'a>(
         {
             continue;
         }
-        let declared = predicate_row(tables, join.id);
-        let declared_is_truth = declared.is_some_and(|row| {
-            tables
-                .knowledge
-                .get(row)
-                .and_then(|k| tables.propositions.get(k.proposition))
-                .as_ref()
-                == Some(&Proposition::Truth)
-        });
+        let declared = predicates.row(join.id);
+        let declared_is_truth = declared
+            .and_then(|row| tables.knowledge.get(row))
+            .is_some_and(|row| row.proposition == predicates.truth);
         let dominating_facts = (declared.is_none() || !candidate.cyclic).then_some(graph);
         // Single-arrival qualification edges (declaring Truth) still bind supplied values
         // inside outer loops without copying dominating facts across declared loop states.
@@ -443,17 +430,11 @@ fn infer<'a>(
             } else {
                 let predicate = fit_inferred_predicate(None, predicate);
                 if predicate != Proposition::Truth {
-                    push_knowledge(
-                        tables,
-                        predicate,
-                        ProgramPoint::BlockEntry(join.id),
-                        Justification::BlockInvariant { block: join.id },
-                    );
+                    let predicate = tables.propositions.intern(predicate);
+                    let row = predicates.append(tables, join.id, predicate);
                     dirty_blocks.push(join.id);
-                    if let Some(index) = &mut dom_index
-                        && let Some(row_id) = KnowledgeId::new(tables.knowledge.len() as u64)
-                    {
-                        index.push_block_entry(join.id, row_id);
+                    if let Some(index) = &mut dom_index {
+                        index.push_block_entry(join.id, row);
                     }
                 }
             }
@@ -1454,10 +1435,15 @@ pub(crate) fn arrival_goal<'a>(
     storage: &crate::places::Storage<'a>,
     invariants: &[ScalarBlockInvariant],
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    predicates: Option<&BlockPredicates<'_>>,
 ) -> Checked<Proposition> {
     let concerns = Construct::Obligation(obligation);
     let (target, arguments, structural) = storage.arrival(edge, concerns)?;
-    let Some(row) = predicate_row(tables, target) else {
+    let row = match predicates {
+        Some(index) => index.row(target),
+        None => predicate_row(tables, target),
+    };
+    let Some(row) = row else {
         return Ok(Proposition::Truth);
     };
     let predicate = tables
@@ -1559,9 +1545,12 @@ pub(crate) fn arrival_goal<'a>(
         crate::substitute_goal(&predicate, &mut with_erased).map_err(explain)?
     };
     // Keep the original declared invariant as an arrival goal alongside substituted facts.
-    let original = invariants
-        .iter()
-        .find(|row| row.machine == id && row.header == target);
+    let original = match predicates {
+        Some(index) => index.authored(target),
+        None => invariants
+            .iter()
+            .find(|row| row.machine == id && row.header == target),
+    };
     if let Some(original) = original {
         // Entry-to-head edges can forward an unchanged `requires` directly; changed inputs
         // must re-prove it through normal bindings.
@@ -1663,9 +1652,7 @@ mod tests {
             .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
     }
 
-    #[test]
-    fn erased_arithmetic_arrival_actuals_are_judged_on_join_edges() {
-        let source = r#"
+    const ERASED_JOIN_SOURCE: &str = r#"
 machine entry(remaining: u64, cap [erased]: u64) -> u64
 requires remaining <= cap
 requires cap < 100u64
@@ -1677,7 +1664,42 @@ terminates by remaining
     }
 }
 "#;
-        let base = lower_entry(source);
+
+    #[test]
+    fn declared_join_refuses_an_unproved_invariant_on_its_arrival() {
+        let valid = lower_entry(ERASED_JOIN_SOURCE);
+        let mut invalid = valid.clone();
+        let machine = invalid.module.machines[0].id;
+        let invariant = invalid
+            .module
+            .proofs
+            .scalar_block_invariants
+            .iter_mut()
+            .find(|invariant| invariant.machine == machine && !invariant.arrivals.is_empty())
+            .expect("lowered loop carries a declared invariant");
+        let arrivals = invariant.arrivals.clone();
+        invariant.predicate = semantic_vocabulary::Proposition::Falsehood;
+        assert!(matches!(
+            crate::judge(Ok(valid)).unwrap(),
+            RouteVerdict::Accepted(_)
+        ));
+        let verdict = crate::judge(Ok(invalid)).expect("judge the declared loop invariant");
+        assert!(
+            matches!(
+                &verdict,
+                RouteVerdict::Rejected { unproved, .. } if unproved.iter().any(|failure| {
+                    arrivals.iter().any(|arrival| {
+                        failure.kind == ObligationKind::ArrivalInvariant { edge: arrival.edge }
+                    })
+                })
+            ),
+            "a reachable arrival must prove the declared predicate: {verdict:?}"
+        );
+    }
+
+    #[test]
+    fn erased_arithmetic_arrival_actuals_are_judged_on_join_edges() {
+        let base = lower_entry(ERASED_JOIN_SOURCE);
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
         let one = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(1)).unwrap();
 

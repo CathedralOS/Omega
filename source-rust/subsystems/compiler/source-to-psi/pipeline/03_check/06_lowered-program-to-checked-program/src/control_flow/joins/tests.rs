@@ -3,6 +3,127 @@ use super::*;
 use semantic_vocabulary::{ScalarTerm, ScalarType};
 
 #[test]
+fn inferred_join_append_distinguishes_an_explicit_truth_from_no_row() {
+    let mut tables = MachineTables::default();
+    let target = BlockId::new(1).unwrap();
+    let mut predicates = BlockPredicates::new(1, &mut tables);
+    assert_eq!(predicates.row(target), None);
+    assert!(!predicates.can_weaken(&tables, target));
+
+    let inferred = tables.propositions.intern(Proposition::Equal(
+        ScalarTerm::Boolean(true),
+        ScalarTerm::Boolean(true),
+    ));
+    let row = predicates.append(&mut tables, target, inferred);
+    assert_eq!(predicates.row(target), Some(row));
+    assert!(predicates.can_weaken(&tables, target));
+
+    tables.knowledge.get_mut(row).unwrap().proposition = predicates.truth;
+    assert_eq!(predicates.row(target), Some(row));
+    assert!(!predicates.can_weaken(&tables, target));
+}
+
+#[test]
+fn declared_join_uses_first_matching_rows_and_keeps_its_required_predicate() {
+    let target = BlockId::new(1).unwrap();
+    let machine = MachineId::new(2).unwrap();
+    let authored = |machine, predicate| terminal_psi::ScalarBlockInvariant {
+        machine,
+        header: target,
+        predicate,
+        arrivals: Vec::new(),
+    };
+    let invariants = [
+        authored(MachineId::new(1).unwrap(), Proposition::Falsehood),
+        authored(machine, Proposition::Truth),
+        authored(machine, Proposition::Falsehood),
+    ];
+    let mut tables = MachineTables::default();
+    let required = tables.propositions.intern(Proposition::Truth);
+    let alternative = tables.propositions.intern(Proposition::Falsehood);
+    let push = |tables: &mut MachineTables, proposition| {
+        tables
+            .knowledge
+            .push(terminal_check_tables::values::KnowledgeRow {
+                proposition,
+                available_from: ProgramPoint::BlockEntry(target),
+                justification: terminal_check_tables::values::Justification::BlockInvariant {
+                    block: target,
+                },
+                premises: Vec::new(),
+            })
+    };
+    let first = push(&mut tables, required);
+    let duplicate = push(&mut tables, alternative);
+    let mut predicates = BlockPredicates::new(1, &mut tables);
+    for invariant in invariants.iter().filter(|row| row.machine == machine) {
+        predicates.record_authored(invariant);
+    }
+    predicates.record_required(target, required);
+    predicates.record_required(target, alternative);
+    assert_eq!(predicates.row(target), Some(first));
+    assert_eq!(predicates.authored(target), Some(&invariants[1]));
+    assert!(!predicates.can_weaken(&tables, target));
+
+    tables.knowledge.get_mut(first).unwrap().proposition = alternative;
+    assert!(predicates.can_weaken(&tables, target));
+    tables.knowledge.get_mut(first).unwrap().proposition = predicates.required(target);
+    assert!(!predicates.can_weaken(&tables, target));
+    assert_eq!(
+        tables.knowledge.get(duplicate).unwrap().proposition,
+        alternative
+    );
+}
+
+#[test]
+fn restored_join_registers_rows_and_reinterns_required_predicates() {
+    let target = BlockId::new(1).unwrap();
+    let declared = Proposition::Equal(ScalarTerm::Boolean(true), ScalarTerm::Boolean(true));
+    let mut prior = MachineTables::default();
+    let mut predicates = BlockPredicates::new(1, &mut prior);
+    let required = prior.propositions.intern_ref(&declared);
+    predicates.record_required(target, required);
+    let strengthened = Proposition::Conjunction(vec![declared.clone(), Proposition::Truth]);
+    let current = prior.propositions.intern_ref(&strengthened);
+    let row = predicates.append(&mut prior, target, current);
+    let restored = CheckedJoinFacts {
+        unreached: Vec::new(),
+        premises: Vec::new(),
+        additions: vec![(
+            prior.knowledge.get(row).unwrap().clone(),
+            strengthened.clone(),
+        )],
+        declared: predicates.declarations(&prior),
+        weakened: Vec::new(),
+        verdicts: None,
+    };
+
+    let mut tables = MachineTables::default();
+    tables.knowledge.share_body();
+    tables.propositions.intern(Proposition::Falsehood);
+    let mut predicates = BlockPredicates::new(1, &mut tables);
+    assert!(!restored.restore(&mut tables, &[ValueId::new(1).unwrap()], &mut predicates));
+    assert_eq!(predicates.row(target), None);
+
+    assert!(restored.restore(&mut tables, &[], &mut predicates));
+    let restored_row = tables
+        .knowledge
+        .get(predicates.row(target).unwrap())
+        .unwrap();
+    assert_ne!(restored_row.proposition, current);
+    assert_eq!(
+        tables.propositions.get(restored_row.proposition),
+        Some(strengthened)
+    );
+    assert_ne!(predicates.required(target), required);
+    assert_eq!(
+        tables.propositions.get(predicates.required(target)),
+        Some(declared)
+    );
+    assert!(predicates.can_weaken(&tables, target));
+}
+
+#[test]
 fn join_factors_nested_conjuncts_and_keeps_alternatives_intact() {
     use Proposition::{Conjunction as And, Disjunction as Or, Implication};
     let atom = |n| Proposition::Atom(semantic_vocabulary::PropositionId::new(n).unwrap());

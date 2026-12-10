@@ -3,9 +3,9 @@
 use semantic_vocabulary::{
     BlockId, EdgeId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralPlaceKind, ValueId,
 };
-use terminal_check_tables::values::{Justification, ValueOrigin};
-use terminal_check_tables::{KnowledgeId, MachineTables, ProgramPoint};
-use terminal_psi::{SuccessorEdge, TerminalMachine, Terminator};
+use terminal_check_tables::values::{Justification, KnowledgeRow, ValueOrigin};
+use terminal_check_tables::{FactId, KnowledgeId, MachineTables, ProgramPoint};
+use terminal_psi::{ScalarBlockInvariant, SuccessorEdge, TerminalMachine, Terminator};
 
 use crate::arrivals::block;
 use crate::graph::Graph;
@@ -31,7 +31,119 @@ pub(super) fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId,
     }
 }
 
-/// The knowledge row holding `block`'s predicate, if it has one.
+/// The first invariant row and the mandatory predicate for each block in this check.
+/// Row IDs stay stable as inference strengthens a predicate or a wave weakens it.
+pub(crate) struct BlockPredicates<'a> {
+    blocks: Vec<BlockPredicate<'a>>,
+    pub(super) truth: FactId,
+}
+
+#[derive(Clone, Default)]
+struct BlockPredicate<'a> {
+    row: Option<KnowledgeId>,
+    required: Option<FactId>,
+    authored: Option<&'a ScalarBlockInvariant>,
+}
+
+fn block_position(block: BlockId) -> usize {
+    usize::try_from(block.get() - 1).unwrap_or(usize::MAX)
+}
+
+impl<'a> BlockPredicates<'a> {
+    pub(super) fn new(block_count: usize, tables: &mut MachineTables) -> Self {
+        let mut index = Self {
+            blocks: vec![BlockPredicate::default(); block_count],
+            truth: tables.propositions.intern(Proposition::Truth),
+        };
+        if !index.blocks.is_empty() {
+            for (id, row) in tables.knowledge.iter() {
+                index.record_row(id, row.justification);
+            }
+        }
+        index
+    }
+
+    pub(super) fn record_authored(&mut self, invariant: &'a ScalarBlockInvariant) {
+        if let Some(entry) = self.blocks.get_mut(block_position(invariant.header)) {
+            entry.authored.get_or_insert(invariant);
+        }
+    }
+
+    pub(super) fn record_row(&mut self, id: KnowledgeId, justification: Justification) {
+        if let Justification::BlockInvariant { block } = justification
+            && let Some(entry) = self.blocks.get_mut(block_position(block))
+        {
+            entry.row.get_or_insert(id);
+        }
+    }
+
+    pub(super) fn append(
+        &mut self,
+        tables: &mut MachineTables,
+        block: BlockId,
+        proposition: FactId,
+    ) -> KnowledgeId {
+        let justification = Justification::BlockInvariant { block };
+        let id = tables.knowledge.push(KnowledgeRow {
+            proposition,
+            available_from: ProgramPoint::BlockEntry(block),
+            justification,
+            premises: Vec::new(),
+        });
+        self.record_row(id, justification);
+        id
+    }
+
+    pub(super) fn row(&self, block: BlockId) -> Option<KnowledgeId> {
+        self.blocks.get(block_position(block))?.row
+    }
+
+    pub(super) fn authored(&self, block: BlockId) -> Option<&'a ScalarBlockInvariant> {
+        self.blocks.get(block_position(block))?.authored
+    }
+
+    pub(super) fn record_required(&mut self, block: BlockId, proposition: FactId) {
+        if let Some(entry) = self.blocks.get_mut(block_position(block)) {
+            entry.required.get_or_insert(proposition);
+        }
+    }
+
+    pub(super) fn required(&self, block: BlockId) -> FactId {
+        self.blocks
+            .get(block_position(block))
+            .and_then(|entry| entry.required)
+            .unwrap_or(self.truth)
+    }
+
+    pub(super) fn can_weaken(&self, tables: &MachineTables, block: BlockId) -> bool {
+        self.row(block)
+            .and_then(|row| tables.knowledge.get(row))
+            .is_some_and(|row| {
+                row.proposition != self.required(block)
+                    && tables.propositions.value_inputs(row.proposition).is_some()
+            })
+    }
+
+    /// Saved facts can be restored into a different proposition table.
+    pub(super) fn declarations(&self, tables: &MachineTables) -> Vec<(BlockId, Proposition)> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let predicate = tables
+                    .propositions
+                    .get(entry.required?)
+                    .expect("required predicate interned in this check");
+                Some((
+                    BlockId::new(position as u64 + 1).expect("dense block"),
+                    predicate,
+                ))
+            })
+            .collect()
+    }
+}
+
+/// Fallback for forming a single goal outside the join-checking pass.
 pub(super) fn predicate_row(tables: &MachineTables, block: BlockId) -> Option<KnowledgeId> {
     tables
         .knowledge
