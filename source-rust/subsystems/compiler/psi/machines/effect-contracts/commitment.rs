@@ -9,8 +9,8 @@ pub fn validate_published_dependency(
     if !dependency.is_normalized()
         || dependency
             .parameters
-            .iter()
-            .any(|parameter| *parameter as usize >= parameter_count)
+            .last()
+            .is_some_and(|&parameter| parameter as usize >= parameter_count)
     {
         return Err("published callback dependency is not a normalized term over its telescope");
     }
@@ -24,8 +24,8 @@ pub fn validate_published_set_dependency<Item: Ord + Copy>(
     if !dependency.is_normalized()
         || dependency
             .parameters
-            .iter()
-            .any(|parameter| *parameter as usize >= parameter_count)
+            .last()
+            .is_some_and(|&parameter| parameter as usize >= parameter_count)
     {
         return Err("published callback dependency is not a normalized term over its telescope");
     }

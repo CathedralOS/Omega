@@ -139,11 +139,13 @@ impl<Parameter: Ord + Copy> ContractDependency<bool, Vec<Parameter>> {
         }
         let mut result = ContractDependency::<bool, Vec<Target>>::default();
         for &parameter in &self.parameters {
-            result.join(&map(parameter)?);
-            if result.concrete {
-                break;
+            let mapped = map(parameter)?;
+            if mapped.concrete {
+                return Ok(true.into());
             }
+            result.parameters.extend_from_slice(&mapped.parameters);
         }
+        result.normalize();
         Ok(result)
     }
 }
@@ -214,11 +216,12 @@ impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<
             concrete: self.concrete.clone(),
             parameters: Vec::new(),
         };
-        result.concrete.sort_unstable();
-        result.concrete.dedup();
         for &parameter in &self.parameters {
-            result.join(&map(parameter)?);
+            let mapped = map(parameter)?;
+            result.concrete.extend_from_slice(&mapped.concrete);
+            result.parameters.extend_from_slice(&mapped.parameters);
         }
+        result.normalize();
         Ok(result)
     }
 }

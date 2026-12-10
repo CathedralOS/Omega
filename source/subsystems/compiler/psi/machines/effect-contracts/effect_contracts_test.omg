@@ -1,0 +1,239 @@
+// Functional tests for PSI effect-contract boolean/set dependency algebras and write-frame operations.
+
+use effect_contracts.omg as ec;
+use write_frames.omg as wf;
+
+public data TestBufs {
+    p1: [u32; 8];
+    p2: [u32; 8];
+    c1: [u32; 8];
+    sel: [u8; 8];
+    paths: [|wf|::WritePath; 8];
+    mappings: [|wf|::WriteFrameBinderMapping; 8];
+    binder_opaque: [u8; 4];
+    binder_start: [u64; 4];
+    binder_end: [u64; 4];
+    callee_paths: [|wf|::WritePath; 8];
+    out_paths: [|wf|::WritePath; 8];
+}
+
+public trait EffectContractsTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_path1(
+    formal: u32,
+    f0: u32
+) -> |wf|::WritePath {
+    |wf|::WritePath {
+        formal: formal,
+        depth: 1u8,
+        f0: f0,
+        f1: 0u32,
+        f2: 0u32,
+        f3: 0u32
+    }
+}
+
+machine mk_path2(
+    formal: u32,
+    f0: u32,
+    f1: u32
+) -> |wf|::WritePath {
+    |wf|::WritePath {
+        formal: formal,
+        depth: 2u8,
+        f0: f0,
+        f1: f1,
+        f2: 0u32,
+        f3: 0u32
+    }
+}
+
+// Test 1: Boolean & set dependency join, absorption, evaluation, and telescope validation.
+machine test_bool_and_set_dependency_algebra_and_telescope_validation(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.p1[0u64] = 3u32;
+    bufs.p1[1u64] = 1u32;
+    bufs.p1[2u64] = 3u32;
+    let n1: |ec|::BoolDepResult = |ec|::bool_dep_normalize(false, @mutable bufs.p1[..], 3u64);
+    require_true(!n1.concrete && n1.param_count == 2u64);
+    require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 3u32);
+    require_true(|ec|::bool_dep_is_normalized(false, @bufs.p1[..], 2u64));
+
+    // Join with [2, 1] -> [1, 2, 3]
+    bufs.p2[0u64] = 2u32;
+    bufs.p2[1u64] = 1u32;
+    let j1: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 2u64, false, @bufs.p2[..], 2u64);
+    require_true(!j1.concrete && j1.param_count == 3u64);
+    require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 2u32 && bufs.p1[2u64] == 3u32);
+
+    // Telescope check: max param 3 requires telescope_len >= 4
+    require_true(|ec|::validate_published_bool_dep(false, @bufs.p1[..], 3u64, 4u64) == |ec|::EC_OK);
+    require_true(|ec|::validate_published_bool_dep(false, @bufs.p1[..], 3u64, 3u64) == |ec|::EC_ERR_OUT_OF_TELESCOPE);
+
+    // Evaluate with selected[2] = 1 -> true
+    bufs.sel[0u64] = 0u8;
+    bufs.sel[1u64] = 0u8;
+    bufs.sel[2u64] = 1u8;
+    bufs.sel[3u64] = 0u8;
+    require_true(|ec|::bool_dep_evaluate(false, @bufs.p1[..], 3u64, @bufs.sel[..]));
+    bufs.sel[2u64] = 0u8;
+    require_true(!|ec|::bool_dep_evaluate(false, @bufs.p1[..], 3u64, @bufs.sel[..]));
+
+    // `true` absorbs all binder projections
+    let j_abs: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 3u64, true, @bufs.p2[..], 0u64);
+    require_true(j_abs.concrete && j_abs.param_count == 0u64);
+
+    // Set dependency normalization + validation
+    bufs.c1[0u64] = 9u32;
+    bufs.c1[1u64] = 4u32;
+    bufs.c1[2u64] = 9u32;
+    bufs.p2[0u64] = 2u32;
+    bufs.p2[1u64] = 0u32;
+    let sn: |ec|::SetDepResult = |ec|::set_dep_normalize(@mutable bufs.c1[..], 3u64, @mutable bufs.p2[..], 2u64);
+    require_true(sn.concrete_count == 2u64 && sn.param_count == 2u64);
+    require_true(|ec|::validate_published_set_dep(@bufs.c1[..], 2u64, @bufs.p2[..], 2u64, 3u64) == |ec|::EC_OK);
+    require_true(|ec|::validate_published_set_dep(@bufs.c1[..], 2u64, @bufs.p2[..], 2u64, 2u64) == |ec|::EC_ERR_OUT_OF_TELESCOPE);
+}
+
+// Test 2: In-place write-frame path prefix minimization and target composition.
+machine test_write_frame_path_prefix_minimization_and_compose_target(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Input paths: (0, [1, 2]), (1, [3]), (0, [1]), (0, [2]), (0, [1, 2])
+    // Expected normalized: (0, [1]), (0, [2]), (1, [3]) — (0, [1, 2]) absorbed by (0, [1])!
+    bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
+    bufs.paths[1u64] = mk_path1(1u32, 3u32);
+    bufs.paths[2u64] = mk_path1(0u32, 1u32);
+    bufs.paths[3u64] = mk_path1(0u32, 2u32);
+    bufs.paths[4u64] = mk_path2(0u32, 1u32, 2u32);
+
+    require_true(!|wf|::is_normalized_write_frame_paths(@bufs.paths[..], 5u64));
+    let nlen: u64 = |wf|::normalize_write_frame_paths(@mutable bufs.paths[..], 5u64);
+    require_true(nlen == 3u64);
+    require_true(|wf|::is_normalized_write_frame_paths(@bufs.paths[..], 3u64));
+    require_true(bufs.paths[0u64].formal == 0u32 && bufs.paths[0u64].depth == 1u8 && bufs.paths[0u64].f0 == 1u32);
+    require_true(bufs.paths[1u64].formal == 0u32 && bufs.paths[1u64].depth == 1u8 && bufs.paths[1u64].f0 == 2u32);
+    require_true(bufs.paths[2u64].formal == 1u32 && bufs.paths[2u64].depth == 1u8 && bufs.paths[2u64].f0 == 3u32);
+
+    // Target composition: Exact(0, [10]) o Exact(2, [20]) -> Exact(0, [10, 20])
+    let t_outer: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(0u32, 10u32) };
+    let t_inner: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(2u32, 20u32) };
+    let c1: |wf|::ComposeTargetResult = |wf|::compose_target(t_outer, t_inner, 4u8);
+    require_true(c1.ok && c1.target.kind == |wf|::WF_EXACT && c1.target.path.depth == 2u8);
+    require_true(c1.target.path.formal == 0u32 && c1.target.path.f0 == 10u32 && c1.target.path.f1 == 20u32);
+
+    // Exact o Whole -> Whole(extended), and depth exceeding max_depth=1 returns ok=false
+    let t_whole_in: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(2u32, 20u32) };
+    let c2: |wf|::ComposeTargetResult = |wf|::compose_target(t_outer, t_whole_in, 4u8);
+    require_true(c2.ok && c2.target.kind == |wf|::WF_WHOLE && c2.target.path.depth == 2u8);
+    let c3: |wf|::ComposeTargetResult = |wf|::compose_target(t_outer, t_inner, 1u8);
+    require_true(!c3.ok);
+}
+
+// Test 3: Write-frame dependency evaluation (Exact, Whole, Invoked opaque ceiling) and published validation.
+machine test_write_frame_evaluate_and_published_validation(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Concrete path: (0, [1])
+    bufs.paths[0u64] = mk_path1(0u32, 1u32);
+
+    // Mapping 0: Formal(binder=0, callee_formal=0, Exact(0, [1])) -> extends (0, [5]) to (0, [1, 5]), absorbed by (0, [1])!
+    // Mapping 1: Formal(binder=0, callee_formal=1, Whole(2, [7])) -> emits (2, [7])
+    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
+        kind: |wf|::MAP_FORMAL,
+        binder: 0u32,
+        callee_formal: 0u32,
+        target: |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(0u32, 1u32) }
+    };
+    bufs.mappings[1u64] = |wf|::WriteFrameBinderMapping {
+        kind: |wf|::MAP_FORMAL,
+        binder: 0u32,
+        callee_formal: 1u32,
+        target: |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(2u32, 7u32) }
+    };
+
+    bufs.binder_opaque[0u64] = 0u8;
+    bufs.binder_start[0u64] = 0u64;
+    bufs.binder_end[0u64] = 2u64;
+    bufs.callee_paths[0u64] = mk_path1(0u32, 5u32);
+    bufs.callee_paths[1u64] = mk_path1(1u32, 9u32);
+
+    let ev1: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+        false,
+        @bufs.paths[..],
+        1u64,
+        @bufs.mappings[..],
+        2u64,
+        @bufs.binder_opaque[..],
+        @bufs.binder_start[..],
+        @bufs.binder_end[..],
+        @bufs.callee_paths[..],
+        @mutable bufs.out_paths[..]
+    );
+    require_true(!ev1.is_opaque && ev1.out_count == 2u64);
+    require_true(bufs.out_paths[0u64].formal == 0u32 && bufs.out_paths[0u64].f0 == 1u32);
+    require_true(bufs.out_paths[1u64].formal == 2u32 && bufs.out_paths[1u64].f0 == 7u32);
+
+    // If binder 0 is opaque, result widens to opaque ceiling
+    bufs.binder_opaque[0u64] = 1u8;
+    let ev2: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+        false,
+        @bufs.paths[..],
+        1u64,
+        @bufs.mappings[..],
+        2u64,
+        @bufs.binder_opaque[..],
+        @bufs.binder_start[..],
+        @bufs.binder_end[..],
+        @bufs.callee_paths[..],
+        @mutable bufs.out_paths[..]
+    );
+    require_true(ev2.is_opaque);
+
+    // Published validation: binder=0 fits telescope_len=1, fails telescope_len=0
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 1u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_OK);
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 1u64, @bufs.mappings[..], 2u64, 0u64) == |wf|::WF_ERR_OUT_OF_TELESCOPE);
+}
