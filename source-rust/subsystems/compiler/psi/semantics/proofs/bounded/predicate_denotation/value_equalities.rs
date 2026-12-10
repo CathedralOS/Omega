@@ -48,24 +48,26 @@ impl OwnedValueEqualities {
             }
             if let ScalarTerm::Value { id, .. } = *left {
                 let raw = usize::try_from(id.get()).ok();
-                let duplicate = if let Some(slot) = raw.filter(|&r| r < value_dense.len()) {
-                    let first_pos = value_dense[slot];
-                    first_pos != usize::MAX
-                        && (equations[def_eq_indices[first_pos]]
-                            .as_equal()
-                            .map(|(l, _)| l)
-                            == Some(left)
-                            || value_defs.iter().any(|&(seen_id, pos)| {
-                                seen_id == id
-                                    && equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l)
-                                        == Some(left)
-                            }))
-                } else {
-                    value_defs.iter().any(|&(seen_id, pos)| {
+                let duplicate = match raw {
+                    Some(slot) if slot < value_dense.len() => {
+                        let first_pos = value_dense[slot];
+                        first_pos != usize::MAX
+                            && (equations[def_eq_indices[first_pos]]
+                                .as_equal()
+                                .map(|(l, _)| l)
+                                == Some(left)
+                                || value_defs.iter().any(|&(seen_id, pos)| {
+                                    seen_id == id
+                                        && equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l)
+                                            == Some(left)
+                                }))
+                    }
+                    Some(slot) if slot < DENSE_VALUE_ID_LIMIT => false,
+                    _ => value_defs.iter().any(|&(seen_id, pos)| {
                         seen_id == id
                             && equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l)
                                 == Some(left)
-                    })
+                    }),
                 };
                 if duplicate {
                     continue;
@@ -184,17 +186,19 @@ impl<'input> ValueEqualities<'input> {
             }
             if let ScalarTerm::Value { id, .. } = *left {
                 let raw = usize::try_from(id.get()).ok();
-                let duplicate = if let Some(slot) = raw.filter(|&r| r < value_dense.len()) {
-                    let first_pos = value_dense[slot];
-                    first_pos != usize::MAX
-                        && (definitions[first_pos].0 == left
-                            || value_defs
-                                .iter()
-                                .any(|&(seen_id, pos)| seen_id == id && definitions[pos].0 == left))
-                } else {
-                    value_defs
+                let duplicate = match raw {
+                    Some(slot) if slot < value_dense.len() => {
+                        let first_pos = value_dense[slot];
+                        first_pos != usize::MAX
+                            && (definitions[first_pos].0 == left
+                                || value_defs.iter().any(|&(seen_id, pos)| {
+                                    seen_id == id && definitions[pos].0 == left
+                                }))
+                    }
+                    Some(slot) if slot < DENSE_VALUE_ID_LIMIT => false,
+                    _ => value_defs
                         .iter()
-                        .any(|&(seen_id, pos)| seen_id == id && definitions[pos].0 == left)
+                        .any(|&(seen_id, pos)| seen_id == id && definitions[pos].0 == left),
                 };
                 if duplicate {
                     continue;
