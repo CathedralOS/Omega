@@ -2971,6 +2971,79 @@ machine find_arr_extent_end(
     }
 }
 
+// TY_ARRAY alone does not identify a direct call's result extent. Recover it
+// in the callee's specialization and declaration scope before copying storage.
+machine direct_array_result_matches(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @|fir|::FlatIR,
+    value: u64,
+    elem: u16,
+    extent: u64
+) -> bool
+    terminates?
+{
+    transition value > 0 && value < |fir|::MAX_VALS {
+        true -> check_definition(src, prog, mono, ir, ir.vals[value].def_inst, elem, extent),
+        _ -> false
+    }
+    machine check_definition(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @|fir|::FlatIR,
+        inst: u64,
+        elem: u16,
+        extent: u64
+    ) -> bool
+        terminates?
+    {
+        transition inst > 0 && inst <= ir.inst_count && inst < |fir|::MAX_INSTS && ir.insts[inst].op == |fir|::OP_CALL {
+            true -> check_callee(src, prog, mono, ir.insts[inst].arg0, elem, extent),
+            _ -> true
+        }
+    }
+    machine check_callee(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        callee: u64,
+        elem: u16,
+        extent: u64
+    ) -> bool
+        terminates?
+    {
+        transition callee > 0 && callee <= prog.decl_count && callee < |arena|::MAX_DECLS {
+            true -> resolve_result(src, prog, mono, callee, elem, extent),
+            _ -> false
+        }
+    }
+    machine resolve_result(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        callee: u64,
+        elem: u16,
+        extent: u64
+    ) -> bool
+        requires callee < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[callee];
+        let sub: |mcor|::TypeSubst = match d.mono_id > 0 {
+            true -> |mono|::load_subst(mono, d.mono_id),
+            _ -> |mono|::empty_subst()
+        };
+        let saved_fid: u64 = prog.mods.active_fid;
+        let depth: u64 = mono.cur_depth;
+        prog.mods.active_fid = d.file_id;
+        let rt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, d.ret_type_start, d.ret_type_len, @sub, depth);
+        prog.mods.active_fid = saved_fid;
+        rt.ok && |fir|::strip_domains(prog, rt.type_id) == |fir|::TY_ARRAY && rt.elem_type == elem && rt.array_len == extent
+    }
+}
+
 // Lower a local fixed array declaration and its initializer.
 machine lower_let_array(
     src: @[u8],
@@ -3349,7 +3422,8 @@ machine lower_let_array(
             _ -> |lcor|::err_expr_d(ir, 186, n_pos)
         };
         let dom_ok: bool = rhs.val_id > 0 && |fir|::type_domain_mask(prog, rhs.type_id) == |fir|::type_domain_mask(prog, arr_ty);
-        let ok: bool = dom_ok && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |fir|::push_inst(
+        let shape_ok: bool = dom_ok && direct_array_result_matches(src, prog, mono, ir, rhs.val_id, ety, arr_len);
+        let ok: bool = shape_ok && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |fir|::push_inst(
             ir,
             |fir|::Inst {
                 op: |fir|::OP_STORE,

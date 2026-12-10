@@ -3375,6 +3375,67 @@ machine lower_tf_chained_sat_call(
     }
 }
 
+// Keep the overflow check at each operation, including when a later term
+// would bring the mathematical result back into range.
+machine fold_layout_sum(
+    op: u16,
+    left: u64,
+    right: u64
+) -> |mcor|::ConstEvalRes
+    terminates?
+{
+    transition {
+        op == |lex|::TOK_PLUS && left <= (~0u64) - right -> |mcor|::ConstEvalRes { ok: true, val: left +% right },
+        op == |lex|::TOK_MINUS && left >= right -> |mcor|::ConstEvalRes { ok: true, val: left - right },
+        _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+    }
+}
+
+// Resolve `|alias|::name` from cur_fid via ProgramArena.mods / imports[] -> files[] -> visibility-checked Decl[].
+machine layout_geometry(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts_s: u64,
+    ts_l: u64,
+    is_sz: bool,
+    require_selected_layout: bool
+) -> |mcor|::ConstEvalRes
+    terminates?
+{
+    let cur_s: |mcor|::TypeSubst = match require_selected_layout {
+        true -> |mono|::empty_subst(),
+        _ -> mono.cur_subst
+    };
+    let cur_d: u64 = mono.cur_depth;
+    let rt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, ts_s, ts_l, @cur_s, cur_d);
+    let ty: u16 = |fir|::strip_domains(prog, rt.type_id);
+    let elem: u16 = |fir|::strip_domains(prog, rt.elem_type);
+    let layout_subject: u16 = match ty == |fir|::TY_ARRAY {
+        true -> elem,
+        _ -> ty
+    };
+    let nominal: bool = rt.ok && |fir|::is_data_type(layout_subject);
+    let refreshed: bool = match nominal {
+        true -> |ldin|::refresh_data_layout_with_prov(src, prog, prov, |fir|::data_decl_id(layout_subject)),
+        _ -> false
+    };
+    let array: bool = ty == |fir|::TY_ARRAY;
+    transition {
+        !rt.ok || (require_selected_layout && nominal && !refreshed) || |fir|::is_erased_type(prog, rt.type_id) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
+        array && (elem == |fir|::TY_ARRAY || elem == |fir|::TY_NONE || |fir|::is_erased_type(prog, rt.elem_type)) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
+        _ -> {
+            let qv: u64 = match is_sz {
+                true -> |mcor|::type_byte_size_mono(prog, ty, elem, rt.array_len),
+                _ -> |mcor|::type_align_mono(prog, ty, elem)
+            };
+            let overflow: bool = array && is_sz && rt.array_len > 0 && qv == 0 && |mcor|::type_byte_size_mono(prog, elem, 0, 0) > 0;
+            |mcor|::ConstEvalRes { ok: !overflow, val: qv }
+        }
+    }
+}
+
 // Lower `size_of::<T>()`, `align_of::<T>()`, `callee::<...>(args)`, or `Data::<...> { ... }`.
 public machine lower_turbofish_atom(
     src: @[u8],
@@ -3679,36 +3740,10 @@ public machine lower_turbofish_atom(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let rt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, ts_s, ts_l, @cur_s, cur_d);
-        let ty: u16 = |fir|::strip_domains(prog, rt.type_id);
-        let elem: u16 = |fir|::strip_domains(prog, rt.elem_type);
-        let layout_subject: u16 = match ty == |fir|::TY_ARRAY {
-            true -> elem,
-            _ -> ty
-        };
-        match rt.ok && |fir|::is_data_type(layout_subject) {
-            true -> {
-                _ = |ldin|::refresh_data_layout_with_prov(src, prog, prov, |fir|::data_decl_id(layout_subject));
-            },
-            _ -> {
-            }
-        };
-        let array: bool = ty == |fir|::TY_ARRAY;
-        transition {
-            !rt.ok || |fir|::is_erased_type(prog, rt.type_id) -> fail_lq(ir, pos),
-            array && (elem == |fir|::TY_ARRAY || elem == |fir|::TY_NONE || |fir|::is_erased_type(prog, rt.elem_type)) -> fail_lq(ir, pos),
-            _ -> {
-                let qv: u64 = match is_sz {
-                    true -> |mcor|::type_byte_size_mono(prog, ty, elem, rt.array_len),
-                    _ -> |mcor|::type_align_mono(prog, ty, elem)
-                };
-                transition array && is_sz && rt.array_len > 0 && qv == 0 && |mcor|::type_byte_size_mono(prog, elem, 0, 0) > 0 {
-                    true -> fail_lq(ir, pos),
-                    _ -> emit_lq_const(qv, next_i, pos, ir)
-                }
-            }
+        let query: |mcor|::ConstEvalRes = layout_geometry(src, prog, mono, prov, ts_s, ts_l, is_sz, false);
+        transition query.ok {
+            true -> emit_lq_const(query.val, next_i, pos, ir),
+            _ -> fail_lq(ir, pos)
         }
     }
 
@@ -5741,6 +5776,9 @@ public machine lower_simple_atom(
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let len: u64 = |lcor|::tok_len(ts, i);
+        let cid: u64 = |lcor|::lookup_const_decl(src, prog, pos, len);
+        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+        let generic: u64 = |mono|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_CONST, pos, len);
         transition |lcor|::lookup_place(src, ir, pos, len) == 0 {
             true ->
                 match |lcal|::is_nonscalar_const_at(src, prog, pos, len) && i < |lex|::TOK_LAST {
@@ -5748,9 +5786,174 @@ public machine lower_simple_atom(
                         let nsc_cid: u64 = |lcor|::lookup_const_decl(src, prog, pos, len);
                         lower_nsc_or_qcall(src, prog, mono, prov, nsc_cid, i + 1, pos, expected_ty, ir)
                     },
-                    _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
+                    _ ->
+                        match generic == 0 && cid > 0 && cid < |arena|::MAX_DECLS && i < |lex|::TOK_LAST {
+                            true -> lower_scalar_const(src, prog, mono, prov, cid, i, pos, len, expected_ty, ir),
+                            _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
+                        }
                 },
             _ -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir)
+        }
+    }
+    machine lower_scalar_const(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        cid: u64,
+        i: u64,
+        pos: u64,
+        len: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires cid < |arena|::MAX_DECLS, i < |lex|::TOK_LAST
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[cid];
+        let start: u64 = d.alias_type_start;
+        let extent: u64 = d.alias_type_len;
+        // Avoid lexing initializers that cannot begin with a layout query.
+        let prefix: bool = extent >= 7 && start <= src.length && extent <= src.length - start && (|lcor|::span_eq(src, start, 7, "size_of") || |lcor|::span_eq(
+            src,
+            start,
+            8,
+            "align_of"
+        ));
+        transition prefix && start <= src.length && extent <= src.length - start {
+            true -> lower_layout_initializer(src, prog, mono, prov, d, start, extent, i, pos, len, expected_ty, ir),
+            _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
+        }
+    }
+
+    machine lower_layout_initializer(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        d: |ptab|::Decl,
+        start: u64,
+        extent: u64,
+        i: u64,
+        pos: u64,
+        len: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires start <= src.length, extent <= src.length - start, i < |lex|::TOK_LAST
+        terminates?
+    {
+        mutable tokens: |lex|::TokenStream;
+        let lex_ok: bool = |lex|::lex_slice(@src[start..start + extent], @mutable tokens);
+        let name_start: u64 = |lcor|::tok_abs_start(@tokens, 1, start);
+        let name_len: u64 = |lcor|::tok_len(@tokens, 1);
+        let shadow: u64 = |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_MACHINE, false, name_start, name_len);
+        let query: bool = lex_ok && shadow == 0 && |lcor|::tok_kind(@tokens, 2) == |lex|::TOK_COLON2 && |lcor|::tok_kind(@tokens, 3) == |lex|::TOK_LT
+            && (|lcor|::span_eq(src, name_start, name_len, "size_of") || |lcor|::span_eq(src, name_start, name_len, "align_of"));
+        transition query {
+            true -> {
+                let saved: u64 = prog.mods.active_fid;
+                prog.mods.active_fid = d.file_id;
+                let folded: |mcor|::ConstEvalRes = fold_layout_initializer(src, prog, mono, prov, @tokens, start, 1, |lex|::TOK_PLUS, 0);
+                prog.mods.active_fid = saved;
+                let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
+                transition folded.ok && ty == |fir|::TY_U64 && (expected_ty == |fir|::TY_NONE || expected_ty == ty) {
+                    true -> {
+                        let v: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, folded.val, pos, ir);
+                        |lcor|::ExprResult { val_id: v, type_id: ty, next_tok: i + 1 }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 164, pos)
+                }
+            },
+            _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
+        }
+    }
+
+    // Only fold literal and layout-query terms. Arbitrary calls must go
+    // through the hermetic constant evaluator before being materialized.
+    machine fold_layout_initializer(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        tokens: @|lex|::TokenStream,
+        base: u64,
+        i: u64,
+        op: u16,
+        total: u64
+    ) -> |mcor|::ConstEvalRes
+        terminates?
+    {
+        transition i < 4088 {
+            true -> read_term(src, prog, mono, prov, tokens, base, i, op, total),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+
+    machine read_term(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        tokens: @|lex|::TokenStream,
+        base: u64,
+        i: u64,
+        op: u16,
+        total: u64
+    ) -> |mcor|::ConstEvalRes
+        requires i < 4088
+        terminates?
+    {
+        let start: u64 = |lcor|::tok_abs_start(tokens, i, base);
+        let len: u64 = |lcor|::tok_len(tokens, i);
+        let size: bool = |lcor|::span_eq(src, start, len, "size_of");
+        let align: bool = |lcor|::span_eq(src, start, len, "align_of");
+        transition {
+            |lcor|::tok_kind(tokens, i) == |lex|::TOK_INT -> {
+                let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, start, len);
+                transition literal.ok && (literal.suf_kind == |lex|::INT_SUF_NONE || literal.suf_kind == |lex|::INT_SUF_U64) {
+                    true -> next_layout_term(src, prog, mono, prov, tokens, base, i + 1, fold_layout_sum(op, total, literal.val)),
+                    _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+                }
+            },
+            (size || align) && |lcor|::tok_kind(tokens, i + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(tokens, i + 2) == |lex|::TOK_LT -> {
+                let shadow: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_MACHINE, false, start, len);
+                let close: |lcor|::AngleCloseRes = |llfp|::scan_angle_close(tokens, i + 2, base);
+                let arg: u64 = |lcor|::tok_abs_start(tokens, i + 3, base);
+                transition shadow == 0 && close.next_tok > i + 3 && close.next_tok < 4092 && close.end_byte > arg && |lcor|::tok_kind(tokens, close.next_tok) == |lex|::TOK_LPAREN
+                        && |lcor|::tok_kind(tokens, close.next_tok + 1) == |lex|::TOK_RPAREN {
+                    true -> {
+                        let geometry: |mcor|::ConstEvalRes = layout_geometry(src, prog, mono, prov, arg, close.end_byte - arg, size, true);
+                        transition geometry.ok {
+                            true -> next_layout_term(src, prog, mono, prov, tokens, base, close.next_tok + 2, fold_layout_sum(op, total, geometry.val)),
+                            _ -> geometry
+                        }
+                    },
+                    _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+                }
+            },
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+
+    machine next_layout_term(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        tokens: @|lex|::TokenStream,
+        base: u64,
+        i: u64,
+        sum: |mcor|::ConstEvalRes
+    ) -> |mcor|::ConstEvalRes
+        terminates?
+    {
+        let op: u16 = |lcor|::tok_kind(tokens, i);
+        transition {
+            sum.ok && op == |lex|::TOK_EOF -> sum,
+            sum.ok && i < 4087 && (op == |lex|::TOK_PLUS || op == |lex|::TOK_MINUS) ->
+                fold_layout_initializer(src, prog, mono, prov, tokens, base, i + 1, op, sum.val),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
     }
     machine lower_nsc_or_qcall(
