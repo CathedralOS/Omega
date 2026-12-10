@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::source_state::layout_storage::LayoutStorageArguments;
 use crate::source_state::references::{
-    ComputationDependencyRows, DeclarationSelection, collect_layout_type_occurrences,
+    ComputationDependencyRows, DeclarationSelection, collect_layout_type_occurrences_in,
     collect_type_symbol_dependencies,
 };
 use crate::source_state::{
@@ -371,16 +371,6 @@ impl<'scope> Layouts<'scope> {
         if !has_any_storage_or_recast {
             return Ok(demanded);
         }
-        let (occurrences, recasts) = collect_layout_type_occurrences(typed);
-        let written_storage = occurrences
-            .into_iter()
-            .filter_map(|occurrence| {
-                closed_storage(typed, occurrence.reference).map(|storage| (occurrence, storage))
-            })
-            .collect::<Vec<_>>();
-        if written_storage.is_empty() && recasts.is_empty() {
-            return Ok(demanded);
-        }
         let selections = scopes
             .iter()
             .map(|scope| scope.demanded_declarations(typed, dependencies))
@@ -391,6 +381,44 @@ impl<'scope> Layouts<'scope> {
                         .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
                 ]
             })?;
+        // Only declarations in `checked` or any deployment `selection` can
+        // contribute a layout request or recast below; restrict the walk to
+        // those active declarations (plus any declaration whose owning
+        // `refusal_declaration` is active) instead of scanning all of `core`.
+        let active_selection = if checked.explicit_symbols().is_none()
+            || selections
+                .iter()
+                .any(|selection| selection.explicit_symbols().is_none())
+        {
+            DeclarationSelection::all()
+        } else {
+            let mut symbols = Vec::new();
+            if let Some(explicit) = checked.explicit_symbols() {
+                symbols.extend_from_slice(explicit);
+            }
+            for selection in &selections {
+                if let Some(explicit) = selection.explicit_symbols() {
+                    symbols.extend_from_slice(explicit);
+                }
+            }
+            let base = DeclarationSelection::from_symbols(symbols.iter().copied());
+            for symbol in crate::source_state::references::collect_program_declarations(typed) {
+                if !base.contains(symbol) && base.contains(typed.refusal_declaration(symbol)) {
+                    symbols.push(symbol);
+                }
+            }
+            DeclarationSelection::from_symbols(symbols)
+        };
+        let (occurrences, recasts) = collect_layout_type_occurrences_in(typed, &active_selection);
+        let written_storage = occurrences
+            .into_iter()
+            .filter_map(|occurrence| {
+                closed_storage(typed, occurrence.reference).map(|storage| (occurrence, storage))
+            })
+            .collect::<Vec<_>>();
+        if written_storage.is_empty() && recasts.is_empty() {
+            return Ok(demanded);
+        }
         // A checked consumer outside all deployment closures still needs the
         // actual storage it views. An unrelated type named by its declaration
         // stays deferred. Deployed consumers keep their own target scopes.

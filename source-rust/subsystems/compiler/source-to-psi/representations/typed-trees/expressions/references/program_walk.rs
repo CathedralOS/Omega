@@ -66,7 +66,7 @@ pub fn visit_program(program: &TypedTrees, roots: &mut impl TypedReferences) {
     visit_program_with_sidecars(program, roots, &MachineSidecarIndex::default());
 }
 
-pub(super) fn visit_program_with_sidecars(
+pub fn visit_program_with_sidecars(
     program: &TypedTrees,
     roots: &mut impl TypedReferences,
     sidecars: &MachineSidecarIndex,

@@ -356,10 +356,11 @@ use collectors::{
 pub use collectors::{
     ProgramApplicationOccurrences, ProgramReferences, TypeOccurrence,
     collect_expression_references, collect_layout_type_occurrences,
-    collect_program_application_occurrences, collect_program_conformance_occurrences,
-    collect_program_declarations, collect_program_references,
-    collect_program_references_with_roles, collect_program_type_occurrences,
-    collect_selected_program_type_occurrences, collect_type_symbol_dependencies,
+    collect_layout_type_occurrences_in, collect_program_application_occurrences,
+    collect_program_conformance_occurrences, collect_program_declarations,
+    collect_program_references, collect_program_references_with_roles,
+    collect_program_type_occurrences, collect_selected_program_type_occurrences,
+    collect_type_symbol_dependencies,
 };
 use declarations::{
     visit_alias, visit_applied_domain_application, visit_const, visit_contract, visit_data,
@@ -386,13 +387,13 @@ pub use operand_owners::{
 };
 pub use program_walk::{
     MachineSidecarIndex, conformance_header_dependencies, visit_product_operand_inputs,
-    visit_program, visit_static_argument, visit_static_machine_bindings,
+    visit_program, visit_program_with_sidecars, visit_static_argument,
+    visit_static_machine_bindings,
 };
 use program_walk::{
     visit_authored_selection, visit_callable_symbol, visit_closed_conformance,
     visit_conformance_header, visit_declaration_dependencies, visit_domain_establishment_routes,
-    visit_program_with_sidecars, visit_proof_facts, visit_service_reach,
-    visit_specialization_bindings, visit_symbol,
+    visit_proof_facts, visit_service_reach, visit_specialization_bindings, visit_symbol,
 };
 use selection::ComputationDependencies;
 pub use selection::{

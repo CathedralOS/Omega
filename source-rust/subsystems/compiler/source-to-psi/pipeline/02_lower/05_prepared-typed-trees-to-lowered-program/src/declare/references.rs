@@ -8,7 +8,9 @@
 //! and each module checks the recorded rows against its own lowered machines.
 
 use crate::source_state::TypedTrees;
-use crate::source_state::references::{TypedReferences, visit_program};
+use crate::source_state::references::{
+    MachineSidecarIndex, TypedReferences, visit_program, visit_program_with_sidecars,
+};
 use symbols::SymbolHandle;
 
 /// Every symbol the reference walk reaches, with the declaration whose visit
@@ -36,9 +38,47 @@ fn key(symbol: SymbolHandle) -> (u32, u32) {
 
 impl DeclarationReferences {
     pub(crate) fn new(typed: &TypedTrees) -> Self {
+        let workers = worker_budget::current_workers();
+        if workers > 1 {
+            use worker_budget::prelude::*;
+            let sidecars = MachineSidecarIndex::default();
+            let mut counter = Recorder {
+                current: None,
+                rows: Vec::new(),
+                unit_range: Some(0..0),
+                next_unit: 0,
+            };
+            visit_program_with_sidecars(typed, &mut counter, &sidecars);
+            let units = counter.next_unit;
+            let runs = (workers * 2).min(32).min(units).max(1);
+            let walked: Vec<_> = (0..runs)
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|run| {
+                    let start = units * run / runs;
+                    let end = units * (run + 1) / runs;
+                    let mut recorder = Recorder {
+                        current: None,
+                        rows: Vec::new(),
+                        unit_range: Some(start..end),
+                        next_unit: 0,
+                    };
+                    visit_program_with_sidecars(typed, &mut recorder, &sidecars);
+                    recorder.rows
+                })
+                .collect();
+            let total: usize = walked.iter().map(Vec::len).sum();
+            let mut rows = Vec::with_capacity(total);
+            for chunk in walked {
+                rows.extend(chunk);
+            }
+            return Self::from_rows(rows);
+        }
         let mut recorder = Recorder {
             current: None,
             rows: Vec::new(),
+            unit_range: None,
+            next_unit: 0,
         };
         visit_program(typed, &mut recorder);
         Self::from_rows(recorder.rows)
@@ -94,6 +134,8 @@ impl LoweredSymbols {
 struct Recorder {
     current: Option<SymbolHandle>,
     rows: Vec<(SymbolHandle, Option<SymbolHandle>)>,
+    unit_range: Option<std::ops::Range<usize>>,
+    next_unit: usize,
 }
 
 impl Extend<SymbolHandle> for Recorder {
@@ -115,6 +157,13 @@ impl TypedReferences for Recorder {
     fn specialization_origin(&mut self, _: SymbolHandle) {}
 
     fn declaration(&mut self, symbol: SymbolHandle) -> bool {
+        if let Some(range) = &self.unit_range {
+            let unit = self.next_unit;
+            self.next_unit += 1;
+            if !range.contains(&unit) {
+                return false;
+            }
+        }
         self.current = Some(symbol);
         true
     }

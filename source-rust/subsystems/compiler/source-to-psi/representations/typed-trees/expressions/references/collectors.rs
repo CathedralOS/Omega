@@ -356,7 +356,16 @@ pub fn collect_selected_program_type_occurrences(
 pub fn collect_layout_type_occurrences(
     program: &TypedTrees,
 ) -> (Vec<TypeOccurrence>, Vec<TypeOccurrence>) {
-    let occurrences = type_occurrences_with(program, &DeclarationSelection::default(), true);
+    collect_layout_type_occurrences_in(program, &DeclarationSelection::default())
+}
+
+/// Like [`collect_layout_type_occurrences`], restricted to declarations in
+/// `selection` so layout inventory skips unreached toolchain declarations.
+pub fn collect_layout_type_occurrences_in(
+    program: &TypedTrees,
+    selection: &DeclarationSelection,
+) -> (Vec<TypeOccurrence>, Vec<TypeOccurrence>) {
+    let occurrences = type_occurrences_with(program, selection, true);
     let mut recasts = Vec::new();
     for occurrence in &occurrences.seen_expressions.rows {
         let ExpressionNode::Cast(cast) = program.expression_table.expression(occurrence.reference)
@@ -438,6 +447,65 @@ pub struct ProgramApplicationOccurrences {
 pub fn collect_program_application_occurrences(
     program: &TypedTrees,
 ) -> ProgramApplicationOccurrences {
+    let workers = worker_budget::current_workers();
+    if workers > 1 {
+        use worker_budget::prelude::*;
+        let sidecars = MachineSidecarIndex::default();
+        let mut counter = TypeOccurrences {
+            unit_range: Some(0..0),
+            ..TypeOccurrences::default()
+        };
+        visit_program_with_sidecars(program, &mut counter, &sidecars);
+        let units = counter.next_unit;
+        let runs = (workers * 2).min(32).min(units).max(1);
+        let walked: Vec<_> = (0..runs)
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|run| {
+                let start = units * run / runs;
+                let end = units * (run + 1) / runs;
+                let mut occurrences = TypeOccurrences {
+                    unit_range: Some(start..end),
+                    ..TypeOccurrences::default()
+                };
+                visit_program_with_sidecars(program, &mut occurrences, &sidecars);
+                (
+                    occurrences.requirement_applications,
+                    occurrences.applications,
+                )
+            })
+            .collect();
+        let mut requirement_applications = Vec::new();
+        let mut applications = crate::storage::HandleSet::new();
+        for (reqs, apps) in walked {
+            for occurrence in reqs {
+                if !requirement_applications.contains(&occurrence) {
+                    requirement_applications.push(occurrence);
+                }
+            }
+            for handle in apps {
+                applications.insert(handle);
+            }
+        }
+        let conformance_applications = program
+            .expression_table
+            .static_machine_applications()
+            .filter_map(|(handle, source)| {
+                (source.conformance_selection.is_some() && applications.contains(&handle))
+                    .then_some(handle)
+            })
+            .collect();
+        let invocation_applications = program
+            .expression_table
+            .static_machine_applications()
+            .filter_map(|(handle, _)| applications.contains(&handle).then_some(handle))
+            .collect();
+        return ProgramApplicationOccurrences {
+            requirement_applications,
+            conformance_applications,
+            invocation_applications,
+        };
+    }
     let mut occurrences = TypeOccurrences::default();
     visit_program(program, &mut occurrences);
     let conformance_applications = occurrences.conformance_applications(program);
