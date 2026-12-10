@@ -1,0 +1,180 @@
+// Authored Build behavior exclusions and their checked published forms carried
+// from source publication into native admission.
+// Mirrors `source-rust/subsystems/compiler/build/model/behavior_exclusions.rs` 1:1.
+// Exclusion kind tags (mirrors `AuthoredBehaviorExclusionKind` / `PublishedBehaviorExclusionKind`).
+public const EXCLUSION_CRASH_CAUSE: u8 = 0u8;
+public const EXCLUSION_PHYSICAL_AUTHORITY_CLASS: u8 = 1u8;
+public const EXCLUSION_SERVICE: u8 = 2u8;
+
+public const MAX_SERVICE_IDENTITY_LEN: u64 = 128u64;
+
+public data SourceSpanRecord [copy] {
+    file_id: u32;
+    start_byte: u32;
+    end_byte: u32;
+}
+
+public data AuthoredBehaviorExclusion [copy] {
+    kind: u8;
+    // CrashCause or TerminalAuthorityClass tag when kind != EXCLUSION_SERVICE.
+    tag: u8;
+    // Case or service symbol handle authenticated by the source checker.
+    target_symbol: u32;
+    // Selecting Build machine symbol handle.
+    selecting_machine: u32;
+    // Canonical service identity bytes when kind == EXCLUSION_SERVICE.
+    service_identity: [u8; 128];
+    service_identity_len: u64;
+    // Authored short service name bytes when kind == EXCLUSION_SERVICE.
+    service_name: [u8; 64];
+    service_name_len: u64;
+    source_span: SourceSpanRecord;
+}
+
+public data PublishedBehaviorExclusion [copy] {
+    kind: u8;
+    tag: u8;
+    service_identity: [u8; 128];
+    service_identity_len: u64;
+    source_span: SourceSpanRecord;
+}
+
+public data PublishBatchResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine source_span_eq(
+    a: SourceSpanRecord,
+    b: SourceSpanRecord
+) -> bool {
+    a.file_id == b.file_id && a.start_byte == b.start_byte && a.end_byte == b.end_byte
+}
+
+// Mirrors `From<&AuthoredBehaviorExclusion> for PublishedBehaviorExclusion`:
+// strips symbol table handles and short authored names while preserving kind,
+// canonical identity/tag, and source span.
+public machine publish_behavior_exclusion(
+    authored: @AuthoredBehaviorExclusion
+) -> PublishedBehaviorExclusion
+    terminates?
+{
+    match authored.kind {
+        2u8 -> {
+            let clamped_len: u64 = match authored.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
+                true -> authored.service_identity_len,
+                _ -> MAX_SERVICE_IDENTITY_LEN
+            };
+            PublishedBehaviorExclusion {
+                kind: EXCLUSION_SERVICE,
+                tag: 0u8,
+                service_identity: authored.service_identity,
+                service_identity_len: clamped_len,
+                source_span: authored.source_span
+            }
+        },
+        1u8 -> {
+            mutable empty_id: [u8; 128];
+            PublishedBehaviorExclusion {
+                kind: EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+                tag: authored.tag,
+                service_identity: empty_id,
+                service_identity_len: 0u64,
+                source_span: authored.source_span
+            }
+        },
+        _ -> {
+            mutable empty_id: [u8; 128];
+            PublishedBehaviorExclusion {
+                kind: EXCLUSION_CRASH_CAUSE,
+                tag: authored.tag,
+                service_identity: empty_id,
+                service_identity_len: 0u64,
+                source_span: authored.source_span
+            }
+        }
+    }
+}
+
+public machine published_exclusion_kind_eq(
+    a: @PublishedBehaviorExclusion,
+    b: @PublishedBehaviorExclusion
+) -> bool
+    terminates?
+{
+    match a.kind != b.kind {
+        true -> false,
+        _ ->
+            match a.kind {
+                2u8 ->
+                    match a.service_identity_len == b.service_identity_len && a.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
+                        true -> bytes_prefix_eq(@a.service_identity[..], @b.service_identity[..], a.service_identity_len, 0u64),
+                        _ -> false
+                    },
+                _ -> a.tag == b.tag
+            }
+    }
+
+    machine bytes_prefix_eq(
+        xs: @[u8],
+        ys: @[u8],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= xs.length && n <= ys.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match xs[i] == ys[i] {
+                    true -> bytes_prefix_eq(xs, ys, n, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine published_exclusion_eq(
+    a: @PublishedBehaviorExclusion,
+    b: @PublishedBehaviorExclusion
+) -> bool
+    terminates?
+{
+    source_span_eq(a.source_span, b.source_span) && published_exclusion_kind_eq(a, b)
+}
+
+// Publishes a batch of authored behavior exclusions into caller-supplied storage.
+public machine publish_behavior_exclusions_batch(
+    authored: @[AuthoredBehaviorExclusion],
+    out: @mutable [PublishedBehaviorExclusion]
+) -> PublishBatchResult
+    terminates?
+{
+    match authored.length > out.length {
+        true -> PublishBatchResult { ok: false, count: 0u64 },
+        _ -> {
+            copy_loop(authored, out, 0u64);
+            PublishBatchResult { ok: true, count: authored.length }
+        }
+    }
+
+    machine copy_loop(
+        src: @[AuthoredBehaviorExclusion],
+        dst: @mutable [PublishedBehaviorExclusion],
+        i: u64
+    )
+        requires src.length <= dst.length && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = publish_behavior_exclusion(@src[i]);
+                copy_loop(src, dst, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
