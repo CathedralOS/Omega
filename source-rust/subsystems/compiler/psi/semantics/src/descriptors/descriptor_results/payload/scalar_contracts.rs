@@ -1,10 +1,36 @@
 use crate::runtime_structural_path_tip;
 use crate::substitution;
-use crate::substitution::substitute_proposition_values;
+use crate::substitution::substitute_proposition_values_with;
 use semantic_vocabulary::{Proposition, ScalarTerm, ValueId};
-use std::collections::BTreeMap;
+
+fn sorted_bindings(bindings: &[(ValueId, ScalarTerm)]) -> Option<Vec<(ValueId, &ScalarTerm)>> {
+    let mut rows: Vec<(ValueId, &ScalarTerm)> =
+        bindings.iter().map(|(id, term)| (*id, term)).collect();
+    if rows.len() > 1 {
+        if !rows.is_sorted_by_key(|(id, _)| *id) {
+            rows.sort_unstable_by_key(|(id, _)| *id);
+        }
+        if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+    }
+    Some(rows)
+}
+
+fn lookup_binding<'a>(
+    substitutions: &[(ValueId, &'a ScalarTerm)],
+    id: ValueId,
+) -> Option<&'a ScalarTerm> {
+    substitutions
+        .binary_search_by_key(&id, |(entry, _)| *entry)
+        .ok()
+        .map(|index| substitutions[index].1)
+}
 
 pub(crate) fn scalar_conjuncts(propositions: &[Proposition]) -> Vec<Proposition> {
+    if propositions.is_empty() {
+        return Vec::new();
+    }
     let mut pending = propositions.iter().rev().collect::<Vec<_>>();
     let mut result = Vec::new();
     while let Some(proposition) = pending.pop() {
@@ -21,23 +47,45 @@ pub fn instantiate_payload_scalar_guarantees(
     contract: &terminal_psi::MachineContract,
     bindings: &[(ValueId, ScalarTerm)],
 ) -> Vec<Proposition> {
-    let substitutions = bindings.iter().cloned().collect::<BTreeMap<_, _>>();
-    if substitutions.len() != bindings.len() {
+    if contract.ensures.is_empty() {
         return Vec::new();
     }
-    let guarantees = contract
+    let Some(substitutions) = sorted_bindings(bindings) else {
+        return Vec::new();
+    };
+    instantiate_payload_scalar_guarantees_with(contract, &substitutions)
+}
+
+fn instantiate_payload_scalar_guarantees_with(
+    contract: &terminal_psi::MachineContract,
+    substitutions: &[(ValueId, &ScalarTerm)],
+) -> Vec<Proposition> {
+    if contract.ensures.is_empty() {
+        return Vec::new();
+    }
+    let mut pending = contract
         .ensures
         .iter()
-        .map(|clause| clause.proposition.clone())
+        .rev()
+        .map(|clause| &clause.proposition)
         .collect::<Vec<_>>();
-    scalar_conjuncts(&guarantees)
-        .into_iter()
-        .filter_map(|proposition| {
+    let mut result = Vec::new();
+    while let Some(proposition) = pending.pop() {
+        if let Proposition::Conjunction(children) = proposition {
+            pending.extend(children.iter().rev());
+        } else {
             let mut bound = true;
-            proposition.visit_value_ids(|value| bound &= substitutions.contains_key(&value));
-            bound.then(|| substitute_proposition_values(&proposition, &substitutions))
-        })
-        .collect()
+            if proposition
+                .visit_value_ids(|value| bound &= lookup_binding(substitutions, value).is_some())
+                && bound
+            {
+                result.push(substitute_proposition_values_with(proposition, &|id| {
+                    lookup_binding(substitutions, id)
+                }));
+            }
+        }
+    }
+    result
 }
 
 pub(crate) struct TerminalPostconditions {
@@ -67,7 +115,9 @@ impl MachineScalarValueTypes {
             )
             .map(|value| (value.id, value.scalar_type))
             .collect();
-        raw.sort_unstable_by_key(|(id, _)| *id);
+        if raw.len() > 1 && !raw.is_sorted_by_key(|(id, _)| *id) {
+            raw.sort_unstable_by_key(|(id, _)| *id);
+        }
         let mut entries: Vec<(ValueId, Option<semantic_vocabulary::ScalarType>)> =
             Vec::with_capacity(raw.len());
         for (id, ty) in raw {
@@ -165,6 +215,9 @@ pub(crate) fn terminal_postconditions(
     }
     use terminal_psi::generic_calls::CallTypePosition;
     let nominal_matches = |position, actual, expected| {
+        if nominal_calls.is_empty() {
+            return false;
+        }
         nominal_calls
             .binary_search_by_key(
                 &(
@@ -191,30 +244,32 @@ pub(crate) fn terminal_postconditions(
         .zip(structural_arguments)
         .enumerate()
     {
+        if actual.access != formal.access {
+            return None;
+        }
         let root_type = machine.structural_place_type(actual.place)?;
         let selected = runtime_structural_path_tip(types, root_type, &actual.path);
-        if actual.access != formal.access
-            || (!selected.is_some_and(|selected| {
-                selected.id == formal.structural_type
-                    || nominal_matches(
-                        CallTypePosition::Parameter(ordinal as u32),
-                        selected.id,
-                        formal.structural_type,
-                    )
-                    || crate::calls::const_array_argument_matches(
-                        module,
-                        machine,
-                        callee,
-                        arguments,
-                        selected.id,
-                        formal.structural_type,
-                    )
-            }) && crate::borrowed_primitive_projection_declaration(
-                types,
-                root_type,
-                &actual.path,
-                Some(formal.structural_type),
-            ) != Some(formal.structural_type))
+        if !selected.is_some_and(|selected| {
+            selected.id == formal.structural_type
+                || nominal_matches(
+                    CallTypePosition::Parameter(ordinal as u32),
+                    selected.id,
+                    formal.structural_type,
+                )
+                || crate::calls::const_array_argument_matches(
+                    module,
+                    machine,
+                    callee,
+                    arguments,
+                    selected.id,
+                    formal.structural_type,
+                )
+        }) && crate::borrowed_primitive_projection_declaration(
+            types,
+            root_type,
+            &actual.path,
+            Some(formal.structural_type),
+        ) != Some(formal.structural_type)
         {
             return None;
         }
@@ -256,14 +311,14 @@ pub(crate) fn terminal_postconditions(
         }
         _ => return None,
     }
-    let substitutions = bindings.iter().cloned().collect::<BTreeMap<_, _>>();
-    if substitutions.len() != bindings.len() {
-        return None;
-    }
+    let substitutions = sorted_bindings(&bindings)?;
     let mut postconditions = TerminalPostconditions {
-        scalar: instantiate_payload_scalar_guarantees(&callee.contract, &bindings),
+        scalar: instantiate_payload_scalar_guarantees_with(&callee.contract, &substitutions),
         stored: Vec::new(),
     };
+    if storage.is_empty() {
+        return Some(postconditions);
+    }
     let mut pending = callee
         .contract
         .ensures
@@ -292,17 +347,17 @@ pub(crate) fn terminal_postconditions(
             if subject.scalar_type() != value.scalar_type() {
                 continue;
             }
-            let mut bound = true;
-            let immutable = Proposition::Equal(value.clone(), value.clone())
-                .visit_value_ids(|value| bound &= substitutions.contains_key(&value));
-            if !immutable || !bound {
-                continue;
-            }
             let Some((_, carrier, destination)) =
                 storage.iter().find(|(formal, _, _)| *formal == root)
             else {
                 continue;
             };
+            let mut bound = true;
+            let immutable = Proposition::Equal(value.clone(), value.clone())
+                .visit_value_ids(|value| bound &= lookup_binding(&substitutions, value).is_some());
+            if !immutable || !bound {
+                continue;
+            }
             let Some(selected) = types.canonical_descriptor_location(root, *carrier, path) else {
                 continue;
             };
@@ -315,7 +370,9 @@ pub(crate) fn terminal_postconditions(
             destination.path.extend(selected.path);
             postconditions.stored.push((
                 destination,
-                substitution::substitute_scalar_term_values(value, &substitutions),
+                substitution::substitute_scalar_term_values_with(value, &|id| {
+                    lookup_binding(&substitutions, id)
+                }),
             ));
         }
     }

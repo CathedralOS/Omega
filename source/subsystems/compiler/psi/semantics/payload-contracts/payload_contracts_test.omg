@@ -1,0 +1,194 @@
+// Tests for `predicates.omg` and `scalar_contracts.omg`.
+
+use predicates.omg as preds;
+use scalar_contracts.omg as sc;
+
+public trait PsiSemanticsPayloadContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine scalar_observation_intersect_and_closure_test()
+    satisfies PsiSemanticsPayloadContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Retained:
+    // 0: path 10, val=100, entry=500 -> incoming has same val=100, diff entry=999 -> keeps val=100, drops entry, changed=true
+    // 1: path 20, val=200, no entry  -> incoming missing path 20 -> dropped
+    mutable retained: [|preds|::ScalarObsRow; 2] = [
+        |preds|::ScalarObsRow {
+            path_key: 10u64,
+            has_value: true,
+            value_key: 100u64,
+            has_entry: true,
+            entry_key: 500u64
+        },
+        |preds|::ScalarObsRow {
+            path_key: 20u64,
+            has_value: true,
+            value_key: 200u64,
+            has_entry: false,
+            entry_key: 0u64
+        }
+    ];
+    let incoming: [|preds|::ScalarObsRow; 1] = [|preds|::ScalarObsRow { path_key: 10u64, has_value: true, value_key: 100u64, has_entry: true, entry_key: 999u64 }];
+    let ir: |preds|::IntersectResult = |preds|::intersect_scalar_observations(@mutable retained[..], 2u64, @incoming[..]);
+    assert_true(ir.changed && ir.kept_len == 1u64);
+    assert_true(retained[0u64].path_key == 10u64 && retained[0u64].has_value && !retained[0u64].has_entry);
+
+    // Second intersection with same incoming is unchanged.
+    let ir2: |preds|::IntersectResult = |preds|::intersect_scalar_observations(@mutable retained[..], 1u64, @incoming[..]);
+    assert_true(!ir2.changed && ir2.kept_len == 1u64);
+
+    // Closure may change: unsorted quals or eligible missing domain.
+    let quals_sorted: [u32; 2] = [1u32, 3u32];
+    let quals_unsorted: [u32; 2] = [3u32, 1u32];
+    let domains: [|preds|::DomainCandidateRow; 2] = [
+        |preds|::DomainCandidateRow {
+            domain_id: 1u32,
+            carrier: 10u32,
+            has_content_projection: false,
+            has_establishment_routes: false,
+            has_intro_predicate: true
+        },
+        |preds|::DomainCandidateRow {
+            domain_id: 2u32,
+            carrier: 10u32,
+            has_content_projection: false,
+            has_establishment_routes: false,
+            has_intro_predicate: true
+        }
+    ];
+    assert_true(|preds|::closure_may_change(@quals_sorted[..], @domains[..], 10u32));
+    assert_true(!|preds|::closure_may_change(@quals_sorted[..], @domains[..], 99u32));
+    assert_true(|preds|::closure_may_change(@quals_unsorted[..], @domains[..], 99u32));
+
+    let missing_ok: [|preds|::MissingReqRow; 2] = [
+        |preds|::MissingReqRow {
+            has_content_projection: false,
+            has_establishment_routes: false,
+            has_predicate: true,
+            predicate_closed: true,
+            is_truth: true
+        },
+        |preds|::MissingReqRow {
+            has_content_projection: false,
+            has_establishment_routes: false,
+            has_predicate: true,
+            predicate_closed: true,
+            is_truth: false
+        }
+    ];
+    assert_true(|preds|::classify_introduction_predicate(true, @missing_ok[..]) == |preds|::INTRO_SINGLE);
+    assert_true(|preds|::classify_introduction_predicate(false, @missing_ok[..]) == |preds|::INTRO_NONE);
+}
+
+machine scalar_expression_expansion_limits_test()
+    satisfies PsiSemanticsPayloadContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0: opaque leaf Value(type=1, has_denotation=false)
+    // 1: Value(type=1, denotation -> 2)
+    // 2: Unary(left -> 0)
+    // 3: Cyclic Value(type=1, denotation -> 3)
+    // 4: Mismatched Value(scalar_type=1, actual_type=2)
+    let nodes: [|preds|::ExprExpandNode; 5] = [
+        |preds|::ExprExpandNode {
+            kind: |preds|::EXP_VALUE,
+            scalar_type: 1u32,
+            actual_type: 1u32,
+            has_denotation: false,
+            denotation_idx: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |preds|::ExprExpandNode {
+            kind: |preds|::EXP_VALUE,
+            scalar_type: 1u32,
+            actual_type: 1u32,
+            has_denotation: true,
+            denotation_idx: 2u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |preds|::ExprExpandNode {
+            kind: |preds|::EXP_UNARY,
+            scalar_type: 1u32,
+            actual_type: 1u32,
+            has_denotation: false,
+            denotation_idx: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |preds|::ExprExpandNode {
+            kind: |preds|::EXP_VALUE,
+            scalar_type: 1u32,
+            actual_type: 1u32,
+            has_denotation: true,
+            denotation_idx: 3u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |preds|::ExprExpandNode {
+            kind: |preds|::EXP_VALUE,
+            scalar_type: 1u32,
+            actual_type: 2u32,
+            has_denotation: false,
+            denotation_idx: 0u64,
+            left_idx: 0u64,
+            right_idx: 0u64
+        }
+    ];
+    assert_true(|preds|::expand_scalar_expression_limits(@nodes[..], 1u64, 8u64, 16u64));
+    assert_true(!|preds|::expand_scalar_expression_limits(@nodes[..], 3u64, 4u64, 16u64));
+    assert_true(!|preds|::expand_scalar_expression_limits(@nodes[..], 4u64, 8u64, 16u64));
+}
+
+machine scalar_contracts_postconditions_and_types_test()
+    satisfies PsiSemanticsPayloadContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let entries: [|sc|::ValueTypeEntry; 3] = [
+        |sc|::ValueTypeEntry { value_id: 1u32, is_unique: true, scalar_type: 10u32 },
+        |sc|::ValueTypeEntry { value_id: 4u32, is_unique: false, scalar_type: 0u32 },
+        |sc|::ValueTypeEntry { value_id: 9u32, is_unique: true, scalar_type: 20u32 }
+    ];
+    let hit: |sc|::UniqueTypeLookup = |sc|::unique_scalar_value_type(@entries[..], 9u32);
+    assert_true(hit.found && hit.scalar_type == 20u32);
+    // Ambiguous ID 4 returns found=false.
+    assert_true(!|sc|::unique_scalar_value_type(@entries[..], 4u32).found);
+    // Missing ID 5 returns found=false.
+    assert_true(!|sc|::unique_scalar_value_type(@entries[..], 5u32).found);
+
+    let uniq: [u32; 3] = [1u32, 3u32, 7u32];
+    let dup: [u32; 3] = [1u32, 7u32, 1u32];
+    assert_true(|sc|::binding_ids_are_unique(@uniq[..]));
+    assert_true(!|sc|::binding_ids_are_unique(@dup[..]));
+
+    assert_true(|sc|::postconditions_header_eligible(2u64, 1u64, 1u64, 2u64, 2u64, true, true));
+    assert_true(!|sc|::postconditions_header_eligible(0u64, 1u64, 1u64, 2u64, 2u64, true, true));
+
+    assert_true(|sc|::can_record_stored_postcondition(true, true, true, true, true, true, true));
+    assert_true(!|sc|::can_record_stored_postcondition(false, true, true, true, true, true, true));
+    assert_true(|sc|::case_payload_field_is_valid_scalar(false, true));
+    assert_true(!|sc|::case_payload_field_is_valid_scalar(true, true));
+}

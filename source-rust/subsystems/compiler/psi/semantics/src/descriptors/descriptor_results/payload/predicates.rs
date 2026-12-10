@@ -25,6 +25,13 @@ pub struct PayloadEntryScalarIdentity {
 
 impl PayloadScalarObservation {
     pub(crate) fn intersect(retained: &mut Vec<Self>, incoming: &[Self]) -> bool {
+        if retained.is_empty() {
+            return false;
+        }
+        if incoming.is_empty() {
+            retained.clear();
+            return true;
+        }
         let mut changed = false;
         retained.retain_mut(|observation| {
             let mut rows = incoming.iter().filter(|row| row.path == observation.path);
@@ -126,6 +133,7 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
     edge_predicate: Option<&Proposition>,
 ) {
     let mut requirements = None;
+    let mut type_index = None;
     for domain in domains {
         if domain.carrier != contract.carrier
             || domain.content_projection.is_some()
@@ -139,6 +147,9 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
         else {
             continue;
         };
+        let type_index = type_index.get_or_insert_with(|| {
+            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
+        });
         let requirements = requirements.get_or_insert_with(|| {
             if shared.is_empty() && edge_predicate.is_none() {
                 Cow::Borrowed(contract.scalar_requirements.as_slice())
@@ -180,7 +191,9 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
                 continue;
             };
             let scalar_type = value.scalar_type();
-            if observation_type(types, contract.carrier, &observation.path) != Some(scalar_type) {
+            if observation_type_indexed(type_index, contract.carrier, &observation.path)
+                != Some(scalar_type)
+            {
                 continue;
             }
             let observed = match scalar_type {
@@ -193,7 +206,9 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
             equations.push(Proposition::Equal(observed, value.clone()));
         }
         predicate.proposition.visit_scalar_terms(|term| {
-            if let Some(value) = observed_byte_predicate(types, contract, predicate.subject, term) {
+            if let Some(value) =
+                observed_byte_predicate_indexed(type_index, contract, predicate.subject, term)
+            {
                 equations.push(Proposition::Equal(term.clone(), ScalarTerm::Boolean(value)));
             }
         });
@@ -210,8 +225,10 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
             contract.qualifications.push(domain.id);
         }
     }
-    contract.qualifications.sort();
-    contract.qualifications.dedup();
+    if contract.qualifications.len() > 1 {
+        contract.qualifications.sort();
+        contract.qualifications.dedup();
+    }
 }
 
 fn collect_value_types(term: &ScalarTerm, output: &mut Vec<(ValueId, ScalarType)>) {
@@ -230,8 +247,19 @@ fn collect_proposition_types(proposition: &Proposition, output: &mut Vec<(ValueI
     });
 }
 
+#[cfg(test)]
 fn observed_byte_predicate(
     types: &[StructuralTypeDeclaration],
+    contract: &PayloadMembershipContract,
+    subject: semantic_vocabulary::PlaceId,
+    term: &ScalarTerm,
+) -> Option<bool> {
+    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    observed_byte_predicate_indexed(&type_index, contract, subject, term)
+}
+
+fn observed_byte_predicate_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     contract: &PayloadMembershipContract,
     subject: semantic_vocabulary::PlaceId,
     term: &ScalarTerm,
@@ -247,7 +275,7 @@ fn observed_byte_predicate(
     if *root != subject {
         return None;
     }
-    let selected = crate::canonical_structural_path_tip(types.iter(), contract.carrier, path)?;
+    let selected = crate::canonical_structural_path_tip(types, contract.carrier, path)?;
     let terminal_psi::StructuralTypeShape::FixedArray {
         length: terminal_psi::ArrayExtent::Literal(length),
         ..
@@ -255,12 +283,12 @@ fn observed_byte_predicate(
     else {
         return None;
     };
-    if !crate::byte_predicate_carrier(types.iter(), selected.id)
+    if !crate::byte_predicate_carrier(types, selected.id)
         || length > contract.scalar_observations.len() as u64
     {
         return None;
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(length as usize);
     for index in 0..length {
         let mut element_path = path.clone();
         element_path.push(CanonicalStructuralPathSegment::FixedIndex(index));
@@ -270,7 +298,7 @@ fn observed_byte_predicate(
         let observation = matching.next()?;
         let observed = observation.value.as_ref()?;
         if matching.next().is_some()
-            || observation_type(types, contract.carrier, &observation.path)
+            || observation_type_indexed(types, contract.carrier, &observation.path)
                 != Some(observed.scalar_type())
         {
             return None;
@@ -503,6 +531,7 @@ pub(crate) fn introduction_predicate(
     supplied: &[semantic_vocabulary::StructuralDomainId],
 ) -> Option<terminal_psi::StructuralDomainPredicate> {
     let subject = domain.predicate.as_ref()?.subject;
+    let replacement = (subject, Vec::new());
     let mut clauses = Vec::new();
     for missing in domain.missing_membership_requirements(domains, supplied)? {
         if missing.content_projection.is_some() || missing.establishment_routes.is_some() {
@@ -512,17 +541,23 @@ pub(crate) fn introduction_predicate(
         if !crate::domain_predicate_is_closed(types.iter(), missing.carrier, predicate) {
             return None;
         }
-        let proposition = crate::substitution::substitute_proposition_structural_places(
-            &predicate.proposition,
-            &std::collections::BTreeMap::from([(predicate.subject, (subject, Vec::new()))]),
-        )
-        .ok()?;
+        let proposition = if predicate.subject == subject {
+            predicate.proposition.clone()
+        } else {
+            crate::substitution::substitute_proposition_structural_places_with(
+                &predicate.proposition,
+                &|id| (id == predicate.subject).then_some(&replacement),
+            )
+            .ok()?
+        };
         if proposition != Proposition::Truth {
             clauses.push(proposition);
         }
     }
-    clauses.sort();
-    clauses.dedup();
+    if clauses.len() > 1 {
+        clauses.sort();
+        clauses.dedup();
+    }
     let proposition = match clauses.len() {
         0 => Proposition::Truth,
         1 => clauses.pop()?,
