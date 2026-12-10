@@ -1,0 +1,512 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/arrival_storage.rs`.
+// Classifies arrival parameters, descriptor parameter access, projection forwarding across
+// control-flow edges, and backward storage-name reachability over predecessor blocks.
+
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED: u8 = 2u8;
+public const ACCESS_MUTABLE: u8 = 3u8;
+public const ACCESS_WRITE_ONLY: u8 = 4u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const PLACE_PARAM: u8 = 0u8;
+public const PLACE_BLOCK_PARAM: u8 = 1u8;
+public const PLACE_OTHER: u8 = 2u8;
+
+public data TypeDescriptorMeta [copy] {
+    type_id: u64;
+    is_element_view: bool;
+    is_canonical_view_descriptor: bool;
+    is_view_descriptor: bool;
+    stored_ref_access: u8;
+    descriptor_declared_access: u8;
+    descriptor_value_access_unrestricted: u8;
+    descriptor_value_access_affine: u8;
+}
+
+public data StructuralParamDecl [copy] {
+    place_id: u64;
+    position: u64;
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+    projected_count: u64;
+    projected_all_element_membership: bool;
+}
+
+public data PlaceDecl [copy] {
+    place_id: u64;
+    kind: u8;
+    block_id: u64;
+    position: u64;
+}
+
+public data BlockParamSpan [copy] {
+    block_id: u64;
+    param_start: u64;
+    param_len: u64;
+}
+
+public data EdgeForwardRow [copy] {
+    pred_block_id: u64;
+    target_block_id: u64;
+    param_position: u64;
+    arg_place_id: u64;
+    path_empty: bool;
+    path_tag: u64;
+}
+
+public data ProjectionBeforeResult [copy] {
+    found: bool;
+    root_place: u64;
+    path_empty: bool;
+    path_tag: u64;
+}
+
+public data BlockPlacePair [copy] {
+    block_id: u64;
+    place_id: u64;
+}
+
+public machine is_reading_borrow(
+    access: u8
+) -> bool
+    terminates?
+{
+    access == ACCESS_SHARED || access == ACCESS_MUTABLE
+}
+
+public machine access_admits_referent(
+    outer: u8,
+    ceiling: u8
+) -> bool
+    terminates?
+{
+    transition (ceiling == ACCESS_NONE) {
+        true -> false,
+        false -> {
+            transition (outer == ACCESS_SHARED) {
+                true -> {
+                    ceiling != ACCESS_WRITE_ONLY
+                },
+                false -> {
+                    outer == ACCESS_MUTABLE && ceiling == ACCESS_MUTABLE
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_type_loop(
+    types: @[TypeDescriptorMeta],
+    type_id: u64,
+    idx: u64,
+    found_idx: u64,
+    matches: u64
+) -> u64
+    requires idx <= types.length
+    requires found_idx <= types.length
+    ensures result <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> {
+            transition (matches == 1u64) {
+                true -> found_idx,
+                false -> types.length
+            }
+        },
+        false -> {
+            transition (types[idx].type_id == type_id) {
+                true -> {
+                    transition (matches >= 1u64) {
+                        true -> types.length,
+                        false -> find_unique_type_loop(types, type_id, idx + 1u64, idx, 1u64)
+                    }
+                },
+                false -> find_unique_type_loop(types, type_id, idx + 1u64, found_idx, matches)
+            }
+        }
+    }
+}
+
+machine descriptor_value_access_for(
+    meta: TypeDescriptorMeta,
+    multiplicity: u8
+) -> u8
+    terminates?
+{
+    transition (multiplicity == MULT_UNRESTRICTED) {
+        true -> meta.descriptor_value_access_unrestricted,
+        false -> {
+            transition (multiplicity == MULT_AFFINE) {
+                true -> meta.descriptor_value_access_affine,
+                false -> ACCESS_NONE
+            }
+        }
+    }
+}
+
+public machine view_descriptor_parameter_for_decl(
+    param: StructuralParamDecl,
+    meta: TypeDescriptorMeta
+) -> bool
+    terminates?
+{
+    let reading: bool = is_reading_borrow(param.access);
+    let mult_ok: bool = param.multiplicity == MULT_UNRESTRICTED || param.multiplicity == MULT_AFFINE;
+    let proj_ok: bool = param.projected_count == 0u64 || (meta.is_element_view && param.projected_all_element_membership);
+    let ceiling: u8 = descriptor_value_access_for(meta, param.multiplicity);
+    let view_ok: bool = meta.is_canonical_view_descriptor || access_admits_referent(param.access, ceiling);
+    reading && mult_ok && proj_ok && view_ok
+}
+
+public machine view_descriptor_parameter(
+    param: StructuralParamDecl,
+    types: @[TypeDescriptorMeta]
+) -> bool
+    terminates?
+{
+    transition (!is_reading_borrow(param.access) || (param.multiplicity != MULT_UNRESTRICTED && param.multiplicity != MULT_AFFINE)) {
+        true -> false,
+        false -> {
+            let tidx: u64 = find_unique_type_loop(types, param.structural_type, 0u64, types.length, 0u64);
+            transition (tidx == types.length) {
+                true -> false,
+                false -> view_descriptor_parameter_for_decl(param, types[tidx])
+            }
+        }
+    }
+}
+
+public machine borrowed_storage_parameter_for_decl(
+    param: StructuralParamDecl,
+    meta: TypeDescriptorMeta
+) -> bool
+    terminates?
+{
+    param.access != ACCESS_OWNED && param.multiplicity == MULT_UNRESTRICTED && !meta.is_canonical_view_descriptor
+}
+
+public machine borrowed_view_payload_parameter(
+    param: StructuralParamDecl,
+    types: @[TypeDescriptorMeta]
+) -> bool
+    terminates?
+{
+    let tidx: u64 = find_unique_type_loop(types, param.structural_type, 0u64, types.length, 0u64);
+    transition (tidx == types.length) {
+        true -> false,
+        false -> {
+            let meta: TypeDescriptorMeta = types[tidx];
+            meta.is_view_descriptor && (meta.stored_ref_access != ACCESS_MUTABLE || !borrowed_storage_parameter_for_decl(param, meta))
+        }
+    }
+}
+
+public machine borrowed_storage_reference_ceiling_for_decl(
+    param: StructuralParamDecl,
+    meta: TypeDescriptorMeta
+) -> u8
+    terminates?
+{
+    transition (!borrowed_storage_parameter_for_decl(param, meta) || meta.stored_ref_access == ACCESS_NONE) {
+        true -> ACCESS_NONE,
+        false -> {
+            transition (param.access == ACCESS_SHARED) {
+                true -> {
+                    transition (meta.stored_ref_access != ACCESS_WRITE_ONLY) {
+                        true -> ACCESS_SHARED,
+                        false -> ACCESS_NONE
+                    }
+                },
+                false -> {
+                    transition (param.access == ACCESS_MUTABLE) {
+                        true -> meta.stored_ref_access,
+                        false -> ACCESS_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine descriptor_parameter_access(
+    param: StructuralParamDecl,
+    types: @[TypeDescriptorMeta]
+) -> u8
+    terminates?
+{
+    let tidx: u64 = find_unique_type_loop(types, param.structural_type, 0u64, types.length, 0u64);
+    transition (tidx == types.length) {
+        true -> ACCESS_NONE,
+        false -> {
+            let meta: TypeDescriptorMeta = types[tidx];
+            transition (param.access == ACCESS_OWNED) {
+                true -> {
+                    let proj_ok: bool = param.projected_count == 0u64 || (meta.is_element_view && param.projected_all_element_membership);
+                    transition (!proj_ok) {
+                        true -> ACCESS_NONE,
+                        false -> descriptor_value_access_for(meta, param.multiplicity)
+                    }
+                },
+                false -> {
+                    transition (view_descriptor_parameter_for_decl(param, meta)) {
+                        true -> param.access,
+                        false -> {
+                            transition (meta.descriptor_declared_access != ACCESS_NONE) {
+                                true -> borrowed_storage_reference_ceiling_for_decl(param, meta),
+                                false -> ACCESS_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_param_pos_loop(
+    places: @[PlaceDecl],
+    block_id: u64,
+    place_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= places.length
+    ensures result <= places.length
+    terminates?
+{
+    transition (idx == places.length) {
+        true -> places.length,
+        false -> {
+            let row: PlaceDecl = places[idx];
+            transition (row.place_id == place_id && row.kind == PLACE_BLOCK_PARAM && row.block_id == block_id) {
+                true -> idx,
+                false -> find_block_param_pos_loop(places, block_id, place_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_forwards_loop(
+    forwards: @[EdgeForwardRow],
+    pred_block_id: u64,
+    target_block_id: u64,
+    param_position: u64,
+    idx: u64,
+    has_cur: bool,
+    cur_root: u64,
+    cur_empty: bool,
+    cur_tag: u64
+) -> ProjectionBeforeResult
+    requires idx <= forwards.length
+    terminates?
+{
+    transition (idx == forwards.length) {
+        true -> ProjectionBeforeResult {
+                found: has_cur,
+                root_place: cur_root,
+                path_empty: cur_empty,
+                path_tag: cur_tag
+            },
+        false -> {
+            let row: EdgeForwardRow = forwards[idx];
+            transition (row.pred_block_id == pred_block_id && row.target_block_id == target_block_id && row.param_position == param_position) {
+                false -> scan_forwards_loop(forwards, pred_block_id, target_block_id, param_position, idx + 1u64, has_cur, cur_root, cur_empty, cur_tag),
+                true -> {
+                    transition (has_cur && (cur_root != row.arg_place_id || cur_empty != row.path_empty || cur_tag != row.path_tag)) {
+                        true -> ProjectionBeforeResult {
+                                found: false,
+                                root_place: 0u64,
+                                path_empty: false,
+                                path_tag: 0u64
+                            },
+                        false ->
+                            scan_forwards_loop(
+                                forwards,
+                                pred_block_id,
+                                target_block_id,
+                                param_position,
+                                idx + 1u64,
+                                true,
+                                row.arg_place_id,
+                                row.path_empty,
+                                row.path_tag
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine projection_before_edge(
+    places: @[PlaceDecl],
+    forwards: @[EdgeForwardRow],
+    block_id: u64,
+    pred_block_id: u64,
+    place_id: u64
+) -> ProjectionBeforeResult
+    terminates?
+{
+    let pidx: u64 = find_block_param_pos_loop(places, block_id, place_id, 0u64);
+    transition (pidx == places.length) {
+        true -> ProjectionBeforeResult {
+                found: true,
+                root_place: place_id,
+                path_empty: true,
+                path_tag: 0u64
+            },
+        false -> scan_forwards_loop(forwards, pred_block_id, block_id, places[pidx].position, 0u64, false, 0u64, false, 0u64)
+    }
+}
+
+machine has_pair_loop(
+    pairs: @[BlockPlacePair],
+    count: u64,
+    block_id: u64,
+    place_id: u64,
+    idx: u64
+) -> bool
+    requires count <= pairs.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> false,
+        false -> {
+            let p: BlockPlacePair = pairs[idx];
+            transition (p.block_id == block_id && p.place_id == place_id) {
+                true -> true,
+                false -> has_pair_loop(pairs, count, block_id, place_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine enqueue_preds_loop(
+    places: @[PlaceDecl],
+    forwards: @[EdgeForwardRow],
+    edges: @[BlockPlacePair],
+    edge_idx: u64,
+    block_id: u64,
+    root_place: u64,
+    pending: @mutable [BlockPlacePair],
+    pending_count: u64
+) -> u64
+    requires edge_idx <= edges.length
+    requires pending_count <= pending.length
+    ensures result <= pending.length
+    terminates?
+{
+    transition (edge_idx == edges.length) {
+        true -> pending_count,
+        false -> {
+            // edges stores (target_block_id, pred_block_id) in (block_id, place_id)
+            let edge: BlockPlacePair = edges[edge_idx];
+            transition (edge.block_id != block_id) {
+                true -> enqueue_preds_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count),
+                false -> {
+                    let proj: ProjectionBeforeResult = projection_before_edge(places, forwards, block_id, edge.place_id, root_place);
+                    transition (!proj.found || !proj.path_empty || pending_count == pending.length) {
+                        true -> enqueue_preds_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count),
+                        false -> {
+                            pending[pending_count] = BlockPlacePair { block_id: edge.place_id, place_id: proj.root_place };
+                            enqueue_preds_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine storage_names_loop(
+    places: @[PlaceDecl],
+    forwards: @[EdgeForwardRow],
+    edges: @[BlockPlacePair],
+    pending: @mutable [BlockPlacePair],
+    pending_count: u64,
+    behind: @mutable [BlockPlacePair],
+    behind_count: u64,
+    fuel: u64
+) -> u64
+    requires pending_count <= pending.length
+    requires behind_count <= behind.length
+    ensures result <= behind.length
+    terminates?
+{
+    transition (pending_count == 0u64 || fuel == 0u64) {
+        true -> behind_count,
+        false -> {
+            let next_pending_count: u64 = pending_count - 1u64;
+            let cur: BlockPlacePair = pending[next_pending_count];
+            transition (has_pair_loop(behind, behind_count, cur.block_id, cur.place_id, 0u64) || behind_count == behind.length) {
+                true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, fuel - 1u64),
+                false -> {
+                    behind[behind_count] = cur;
+                    let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
+                    storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_incoming_edge_loop(
+    edges: @[BlockPlacePair],
+    target_block: u64,
+    idx: u64
+) -> bool
+    requires idx <= edges.length
+    terminates?
+{
+    transition (idx == edges.length) {
+        true -> false,
+        false -> {
+            transition (edges[idx].block_id == target_block) {
+                true -> true,
+                false -> has_incoming_edge_loop(edges, target_block, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine collect_storage_names(
+    places: @[PlaceDecl],
+    forwards: @[EdgeForwardRow],
+    edges: @[BlockPlacePair],
+    block_id: u64,
+    root_place: u64,
+    pending: @mutable [BlockPlacePair],
+    behind: @mutable [BlockPlacePair],
+    fuel: u64
+) -> u64
+    ensures result <= behind.length
+    terminates?
+{
+    transition (behind.length == 0u64) {
+        true -> 0u64,
+        false -> {
+            // Fast path when `block_id` has no incoming predecessor edges: no worklist needed.
+            transition (!has_incoming_edge_loop(edges, block_id, 0u64)) {
+                true -> {
+                    behind[0u64] = BlockPlacePair { block_id: block_id, place_id: root_place };
+                    1u64
+                },
+                false -> {
+                    transition (pending.length == 0u64) {
+                        true -> 0u64,
+                        false -> {
+                            pending[0u64] = BlockPlacePair { block_id: block_id, place_id: root_place };
+                            storage_names_loop(places, forwards, edges, pending, 1u64, behind, 0u64, fuel)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

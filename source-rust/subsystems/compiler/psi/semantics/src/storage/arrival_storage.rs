@@ -35,19 +35,7 @@ pub fn view_descriptor_parameter<'types>(
     let Some(declaration) = declarations.unique(parameter.structural_type) else {
         return false;
     };
-    (parameter.projected_qualifications.is_empty()
-        || matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
-            && parameter
-                .projected_qualifications
-                .iter()
-                .all(|row| row.is_element_membership()))
-        && (declaration.shape.is_canonical_view_descriptor()
-            || crate::descriptors::descriptor_results::descriptor_value_access(
-                std::iter::once(declaration),
-                parameter.structural_type,
-                parameter.multiplicity,
-            )
-            .is_some_and(|ceiling| parameter.access.admits_referent(ceiling)))
+    view_descriptor_parameter_for_declaration(parameter, declaration)
 }
 
 pub fn borrowed_storage_parameter<'types>(
@@ -74,10 +62,13 @@ pub fn borrowed_view_payload_parameter<'types>(
     let Some(declaration) = declarations.unique(parameter.structural_type) else {
         return false;
     };
+    let is_borrowed_storage = parameter.access != terminal_psi::StructuralAccess::Owned
+        && parameter.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
+        && !declaration.shape.is_canonical_view_descriptor();
     declaration.shape.is_view_descriptor()
         && (crate::stored_reference_access(&declaration.shape)
             != Some(terminal_psi::StructuralAccess::MutableBorrow)
-            || !borrowed_storage_parameter(parameter, std::iter::once(declaration)))
+            || !is_borrowed_storage)
 }
 
 fn view_descriptor_parameter_for_declaration(
@@ -183,12 +174,11 @@ pub fn arrival_parameter(
             let parameter = machine.structural_parameters.get(position as usize)?;
             (parameter.place == place
                 && parameter.position == position
-                && machine
+                && !machine
                     .structural_parameters
                     .iter()
-                    .filter(|candidate| candidate.place == place)
-                    .count()
-                    == 1
+                    .enumerate()
+                    .any(|(idx, candidate)| idx != position as usize && candidate.place == place)
                 && machine.blocks.iter().all(|block| {
                     block
                         .structural_parameters
@@ -368,7 +358,7 @@ pub(crate) fn structural_projection_authority_in<'types>(
         // Its carrier alone has no access to use in place of that loan.
         if selected.shape.is_canonical_view_descriptor()
             && path.is_empty()
-            && let Some(parameter) = arrival_parameter(machine, argument.place)
+            && let std::borrow::Cow::Borrowed(parameter) = &source
             && parameter.access != terminal_psi::StructuralAccess::Owned
         {
             return descriptor_parameter_access(parameter, types.clone());
@@ -387,10 +377,7 @@ pub(crate) fn structural_projection_authority_in<'types>(
                 access: Some(retained),
                 ..
             } => access = *retained,
-            _ if types
-                .unique(selected.id)
-                .is_some_and(|declaration| declaration.shape.is_view_descriptor()) =>
-            {
+            _ if selected.shape.is_view_descriptor() && types.unique(selected.id).is_some() => {
                 access = crate::descriptors::descriptor_results::descriptor_value_access_in(
                     types.clone(),
                     selected.id,
@@ -504,13 +491,27 @@ impl<'a> StoragePredecessors<'a> {
                     .map(move |binding| (binding.target, source))
             })
             .collect();
-        incoming.sort_unstable();
-        // Several arms of one branch may reach the same block.
-        incoming.dedup();
+        if incoming.len() > 1 {
+            if !incoming.is_sorted() {
+                incoming.sort_unstable();
+            }
+            // Several arms of one branch may reach the same block.
+            incoming.dedup();
+        }
         Self { machine, incoming }
     }
 
     pub(crate) fn storage_names(&self, block: BlockId, root: PlaceId) -> StorageNames {
+        let first_edge = self.incoming.partition_point(|&(target, _)| target < block);
+        if self
+            .incoming
+            .get(first_edge)
+            .is_none_or(|&(target, _)| target != block)
+        {
+            return StorageNames {
+                behind: vec![(block, root)],
+            };
+        }
         let mut behind: Vec<(BlockId, PlaceId)> = Vec::new();
         let mut pending = vec![(block, root)];
         while let Some((block, root)) = pending.pop() {

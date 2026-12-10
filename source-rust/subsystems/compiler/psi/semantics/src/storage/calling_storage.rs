@@ -131,7 +131,9 @@ pub(crate) fn foreign_storage_extent_dependencies(
                             }
                         }
                     }
-                    stack[children_start..].reverse();
+                    if stack.len() > children_start + 1 {
+                        stack[children_start..].reverse();
+                    }
                 }
             }
         }
@@ -154,7 +156,11 @@ pub fn calling_abi_extent_dependencies(
         .storage
         .as_ref()
         .map_err(Clone::clone)?;
-    let mut roots = Vec::new();
+    if storage.result.is_none() && storage.parameters.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut roots =
+        Vec::with_capacity(usize::from(storage.result.is_some()) + storage.parameters.len());
     roots.extend(storage.result);
     for parameter in &storage.parameters {
         if parameter.access == StructuralAccess::Owned {
@@ -206,8 +212,18 @@ pub fn callback_storage_has_slots(
             let child_declaration = module
                 .structural_type(child)
                 .ok_or("callback inline field has no retained storage declaration")?;
-            if matches!(child_declaration.shape, StructuralTypeShape::Record { .. })
-                && storage_has_slots(module, target, child, &mut active, &mut clear_records)?
+            if let StructuralTypeShape::Record {
+                fields: child_fields,
+                ..
+            } = &child_declaration.shape
+                && storage_has_slots(
+                    module,
+                    target,
+                    child,
+                    child_fields,
+                    &mut active,
+                    &mut clear_records,
+                )?
             {
                 return Ok(true);
             }
@@ -220,6 +236,7 @@ fn storage_has_slots(
     module: &TerminalModule,
     target: &str,
     record: StructuralTypeId,
+    fields: &[terminal_psi::StructuralFieldDeclaration],
     active: &mut Vec<StructuralTypeId>,
     clear_records: &mut Vec<StructuralTypeId>,
 ) -> Result<bool, String> {
@@ -229,12 +246,6 @@ fn storage_has_slots(
     if clear_records.binary_search(&record).is_ok() {
         return Ok(false);
     }
-    let declaration = module
-        .structural_type(record)
-        .ok_or("callback backing root has no retained storage declaration")?;
-    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
-        return Ok(false);
-    };
     let native = module
         .layouts
         .native_layouts
@@ -255,8 +266,18 @@ fn storage_has_slots(
                 let child_declaration = module
                     .structural_type(child)
                     .ok_or("callback inline field has no retained storage declaration")?;
-                if matches!(child_declaration.shape, StructuralTypeShape::Record { .. })
-                    && storage_has_slots(module, target, child, active, clear_records)?
+                if let StructuralTypeShape::Record {
+                    fields: child_fields,
+                    ..
+                } = &child_declaration.shape
+                    && storage_has_slots(
+                        module,
+                        target,
+                        child,
+                        child_fields,
+                        active,
+                        clear_records,
+                    )?
                 {
                     return Ok(true);
                 }

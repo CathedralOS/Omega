@@ -1,0 +1,267 @@
+use zero_valid_storage.omg as zero;
+use arrival_storage.omg as arrival;
+use calling_storage.omg as calling;
+
+public trait PsiSemanticsArrivalCallingStorageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero_valid_and_descriptor_access_test()
+    satisfies PsiSemanticsArrivalCallingStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let plain_scalar: |zero|::ZeroValidScalarDecl = |zero|::ZeroValidScalarDecl {
+        shape_kind: |zero|::SHAPE_PRIMITIVE_SCALAR,
+        has_scalar_restriction: false,
+        restriction_accepts_zero: false
+    };
+    let nonzero_scalar: |zero|::ZeroValidScalarDecl = |zero|::ZeroValidScalarDecl {
+        shape_kind: |zero|::SHAPE_PRIMITIVE_SCALAR,
+        has_scalar_restriction: true,
+        restriction_accepts_zero: false
+    };
+    let record_decl: |zero|::ZeroValidScalarDecl = |zero|::ZeroValidScalarDecl {
+        shape_kind: |zero|::SHAPE_OTHER,
+        has_scalar_restriction: false,
+        restriction_accepts_zero: true
+    };
+    assert_true(|zero|::scalar_declaration_accepts_zero(plain_scalar));
+    assert_true(!|zero|::scalar_declaration_accepts_zero(nonzero_scalar));
+    assert_true(!|zero|::scalar_declaration_accepts_zero(record_decl));
+
+    // Descriptor parameter access classification
+    let types: [|arrival|::TypeDescriptorMeta; 2] = [
+        |arrival|::TypeDescriptorMeta {
+            type_id: 1u64,
+            is_element_view: true,
+            is_canonical_view_descriptor: true,
+            is_view_descriptor: true,
+            stored_ref_access: |arrival|::ACCESS_SHARED,
+            descriptor_declared_access: |arrival|::ACCESS_SHARED,
+            descriptor_value_access_unrestricted: |arrival|::ACCESS_SHARED,
+            descriptor_value_access_affine: |arrival|::ACCESS_SHARED
+        },
+        |arrival|::TypeDescriptorMeta {
+            type_id: 2u64,
+            is_element_view: false,
+            is_canonical_view_descriptor: false,
+            is_view_descriptor: true,
+            stored_ref_access: |arrival|::ACCESS_MUTABLE,
+            descriptor_declared_access: |arrival|::ACCESS_MUTABLE,
+            descriptor_value_access_unrestricted: |arrival|::ACCESS_NONE,
+            descriptor_value_access_affine: |arrival|::ACCESS_MUTABLE
+        }
+    ];
+    let shared_view_param: |arrival|::StructuralParamDecl = |arrival|::StructuralParamDecl {
+        place_id: 10u64,
+        position: 0u64,
+        structural_type: 1u64,
+        access: |arrival|::ACCESS_SHARED,
+        multiplicity: |arrival|::MULT_UNRESTRICTED,
+        projected_count: 1u64,
+        projected_all_element_membership: true
+    };
+    assert_true(|arrival|::view_descriptor_parameter(shared_view_param, @types[..]));
+    assert_true(|arrival|::descriptor_parameter_access(shared_view_param, @types[..]) == |arrival|::ACCESS_SHARED);
+    assert_true(|arrival|::borrowed_view_payload_parameter(shared_view_param, @types[..]));
+
+    // Borrowed storage slot holding a mutable view descriptor degrades to Shared when borrowed shared
+    let slot_param: |arrival|::StructuralParamDecl = |arrival|::StructuralParamDecl {
+        place_id: 11u64,
+        position: 1u64,
+        structural_type: 2u64,
+        access: |arrival|::ACCESS_SHARED,
+        multiplicity: |arrival|::MULT_UNRESTRICTED,
+        projected_count: 0u64,
+        projected_all_element_membership: true
+    };
+    assert_true(!|arrival|::borrowed_view_payload_parameter(slot_param, @types[..]));
+    assert_true(|arrival|::descriptor_parameter_access(slot_param, @types[..]) == |arrival|::ACCESS_SHARED);
+}
+
+machine arrival_storage_names_and_forwarding_test()
+    satisfies PsiSemanticsArrivalCallingStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let places: [|arrival|::PlaceDecl; 2] = [
+        |arrival|::PlaceDecl {
+            place_id: 100u64,
+            kind: |arrival|::PLACE_PARAM,
+            block_id: 1u64,
+            position: 0u64
+        },
+        |arrival|::PlaceDecl {
+            place_id: 200u64,
+            kind: |arrival|::PLACE_BLOCK_PARAM,
+            block_id: 2u64,
+            position: 0u64
+        }
+    ];
+    let forwards: [|arrival|::EdgeForwardRow; 1] = [|arrival|::EdgeForwardRow { pred_block_id: 1u64, target_block_id: 2u64, param_position: 0u64, arg_place_id: 100u64, path_empty: true, path_tag: 0u64 }];
+    let edges: [|arrival|::BlockPlacePair; 1] = [|arrival|::BlockPlacePair { block_id: 2u64, place_id: 1u64 }];
+    let zero_pair: |arrival|::BlockPlacePair = |arrival|::BlockPlacePair { block_id: 0u64, place_id: 0u64 };
+    mutable pending: [|arrival|::BlockPlacePair; 4] = [zero_pair, zero_pair, zero_pair, zero_pair];
+    mutable behind: [|arrival|::BlockPlacePair; 4] = [zero_pair, zero_pair, zero_pair, zero_pair];
+
+    // Entry block fast path (no incoming edges -> 1 item)
+    let entry_count: u64 = |arrival|::collect_storage_names(
+        @places[..],
+        @forwards[..],
+        @edges[..],
+        1u64,
+        100u64,
+        @mutable pending[..],
+        @mutable behind[..],
+        16u64
+    );
+    assert_true(entry_count == 1u64 && behind[0u64].block_id == 1u64 && behind[0u64].place_id == 100u64);
+
+    // Block 2 walks back through forwarded block parameter 200 -> (1, 100)
+    let block2_count: u64 = |arrival|::collect_storage_names(
+        @places[..],
+        @forwards[..],
+        @edges[..],
+        2u64,
+        200u64,
+        @mutable pending[..],
+        @mutable behind[..],
+        16u64
+    );
+    assert_true(block2_count == 2u64);
+    assert_true(behind[0u64].block_id == 2u64 && behind[0u64].place_id == 200u64);
+    assert_true(behind[1u64].block_id == 1u64 && behind[1u64].place_id == 100u64);
+}
+
+machine calling_storage_extents_and_slots_test()
+    satisfies PsiSemanticsArrivalCallingStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 1: Record with 2 fields -> Type 2 (FixedArray app=77 -> Type 3 leaf) & Type 4 (FixedArray app=55 -> Type 3)
+    // Type 5: Record with private_callback_demands = true (nested inside Type 1 via field 2)
+    let types: [|calling|::ForeignTypeRow; 5] = [
+        |calling|::ForeignTypeRow {
+            type_id: 1u64,
+            shape_kind: |calling|::CALL_SHAPE_RECORD,
+            has_opaque_carrier: false,
+            opaque_carrier_id: 0u64,
+            element_type_id: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            field_start: 0u64,
+            field_len: 3u64,
+            has_private_callback_demands: false
+        },
+        |calling|::ForeignTypeRow {
+            type_id: 2u64,
+            shape_kind: |calling|::CALL_SHAPE_FIXED_ARRAY,
+            has_opaque_carrier: false,
+            opaque_carrier_id: 0u64,
+            element_type_id: 3u64,
+            has_extent_app: true,
+            extent_app_id: 77u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_private_callback_demands: false
+        },
+        |calling|::ForeignTypeRow {
+            type_id: 3u64,
+            shape_kind: |calling|::CALL_SHAPE_LEAF,
+            has_opaque_carrier: false,
+            opaque_carrier_id: 0u64,
+            element_type_id: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_private_callback_demands: false
+        },
+        |calling|::ForeignTypeRow {
+            type_id: 4u64,
+            shape_kind: |calling|::CALL_SHAPE_FIXED_ARRAY,
+            has_opaque_carrier: false,
+            opaque_carrier_id: 0u64,
+            element_type_id: 3u64,
+            has_extent_app: true,
+            extent_app_id: 55u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_private_callback_demands: false
+        },
+        |calling|::ForeignTypeRow {
+            type_id: 5u64,
+            shape_kind: |calling|::CALL_SHAPE_RECORD,
+            has_opaque_carrier: false,
+            opaque_carrier_id: 0u64,
+            element_type_id: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_private_callback_demands: true
+        }
+    ];
+    let fields: [|calling|::RecordFieldEdge; 3] = [
+        |calling|::RecordFieldEdge {
+            is_erased: false,
+            stored_as_scalar: false,
+            is_structural: true,
+            child_type_id: 2u64
+        },
+        |calling|::RecordFieldEdge {
+            is_erased: false,
+            stored_as_scalar: false,
+            is_structural: true,
+            child_type_id: 4u64
+        },
+        |calling|::RecordFieldEdge {
+            is_erased: false,
+            stored_as_scalar: false,
+            is_structural: true,
+            child_type_id: 5u64
+        }
+    ];
+    let roots: [u64; 2] = [1u64, 2u64];
+    mutable states: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let ef: |calling|::DfsStepFrame = |calling|::DfsStepFrame { is_finish: false, type_id: 0u64 };
+    mutable stack: [|calling|::DfsStepFrame; 16] = [ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef, ef];
+    mutable apps: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let ext: |calling|::ExtentDepResult = |calling|::foreign_storage_extent_dependencies(
+        @types[..],
+        @fields[..],
+        @roots[..],
+        @mutable states[..],
+        @mutable stack[..],
+        @mutable apps[..],
+        64u64
+    );
+    assert_true(ext.error == |calling|::EXT_OK && ext.count == 2u64);
+    assert_true(apps[0u64] == 55u64 && apps[1u64] == 77u64);
+
+    // Callback storage slots detects nested record 5 with private_callback_demands = true
+    let sf: |calling|::SlotFrame = |calling|::SlotFrame { type_id: 0u64, next_field: 0u64, end_field: 0u64 };
+    mutable sstack: [|calling|::SlotFrame; 8] = [sf, sf, sf, sf, sf, sf, sf, sf];
+    mutable clear: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let has_slots: u8 = |calling|::callback_storage_has_slots(@types[..], @fields[..], 1u64, @mutable sstack[..], @mutable clear[..], 32u64);
+    assert_true(has_slots == |calling|::SLOT_TRUE);
+}
