@@ -10,6 +10,8 @@ use plan.omg as mplan;
 use rebases.omg as mreb;
 use load_commands.omg as mlc;
 use exports.omg as mexp;
+use imports.omg as mimp;
+use loader_fixups.omg as mfix;
 
 public data MachoTestBufs {
     sha_state: |sha|::Sha256;
@@ -26,6 +28,18 @@ public data MachoTestBufs {
     export_entries: [|mexp|::ExportEntry; 4];
     trie_scratch: |mexp|::ExportTrieScratch;
     val_scratch: |mexp|::ExportValidateScratch;
+    dylib_roster: [|mimp|::TextSpan; 15];
+    import_libs: [|mimp|::TextSpan; 16];
+    import_thunks: [|mimp|::MachoImportThunkSpec; 2];
+    bind_bytes: [u8; 64];
+    placed_thunks: [|mimp|::PlacedImportThunk; 2];
+    placed_slots: [|mimp|::PlacedBindingSlot; 2];
+    decoded_addrs: [u64; 2];
+    thunk_text: [u8; 32];
+    fixup_img: [u8; 1024];
+    fixup_rebases: [|mfix|::MachoRebasePointer; 2];
+    fixup_imports: [|mfix|::MachoImportPointer; 2];
+    fixup_scratch: |mfix|::FixupValidateScratch;
 }
 
 public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap terminates?;
@@ -457,4 +471,193 @@ public machine test_macho_export_trie_encode_and_validate(
     // Noncanonical ULEB128 [0x80, 0x00] must be rejected.
     let bad_uleb: [u8; 2] = [0x80u8, 0x00u8];
     assert_true(!|mexp|::read_canonical_uleb128(@bad_uleb[..], 0u64).ok);
+}
+
+public machine test_macho_import_bind_and_thunk_pairing(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    // Plan deduplicated dylib roster starting with libSystem at ordinal 1.
+    copy_slice("/usr/lib/libSystem.B.dylib", @mutable bufs.export_pool[..], 0u64);
+    copy_slice("/usr/lib/libobjc.A.dylib", @mutable bufs.export_pool[..], 32u64);
+    copy_slice("_write", @mutable bufs.export_pool[..], 64u64);
+    let libsys_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+    let objc_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 32u64, len: 24u64 };
+    let sym_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 64u64, len: 6u64 };
+    bufs.import_libs[0] = libsys_span;
+    bufs.import_libs[1] = objc_span;
+    bufs.import_libs[2] = objc_span;
+    let plan: |mimp|::DylibPlanResult = |mimp|::plan_macho_dylib_roster(
+        @bufs.export_pool[..],
+        libsys_span,
+        @bufs.import_libs[0..3],
+        @mutable bufs.dylib_roster[..]
+    );
+    assert_true(plan.status == |mimp|::IMPORT_OK && plan.dylib_count == 2u64);
+
+    // Encode dyld bind opcode stream for ordinal 1, symbol "_write", __DATA seg 2, offset 8.
+    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpec {
+        symbol: sym_span,
+        bind_symbol: sym_span,
+        text_offset: 0u64,
+        data_offset: 8u64,
+        library: libsys_span,
+        dylib_ordinal: 1u8
+    };
+    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[0..1], 2u8, @mutable bufs.bind_bytes[..]);
+    assert_true(bind.status == |mimp|::IMPORT_OK && bind.bytes_written == 14u64);
+    assert_true(bufs.bind_bytes[0] == 0x11u8 && bufs.bind_bytes[1] == 0x40u8 && bufs.bind_bytes[8] == 0u8 && bufs.bind_bytes[9] == 0x51u8 && bufs.bind_bytes[10] == 0x72u8
+        && bufs.bind_bytes[11] == 8u8 && bufs.bind_bytes[12] == 0x90u8 && bufs.bind_bytes[13] == 0u8);
+
+    // Decode & pair an AArch64 import thunk:
+    // ADRP X16, +1 page (imm21=1 -> immlo=1 at bits 30:29 -> 0xb0000010);
+    // LDR X16, [X16, #8] (imm12=1 at bits 21:10 -> 0xf9400610);
+    // BR X16 (0xd61f0200).
+    write_le_u32(@mutable bufs.thunk_text[..], 0u64, 0xb0000010u32);
+    write_le_u32(@mutable bufs.thunk_text[..], 4u64, 0xf9400610u32);
+    write_le_u32(@mutable bufs.thunk_text[..], 8u64, 0xd61f0200u32);
+    let a64_addr: |mimp|::ThunkAddressResult = |mimp|::decode_import_thunk_address(@bufs.thunk_text[0..12], 0u64, 0x100000400u64, |misa|::MACHO_ISA_AARCH64);
+    assert_true(a64_addr.ok && a64_addr.address == 0x100001008u64);
+
+    bufs.placed_thunks[0] = |mimp|::PlacedImportThunk {
+        symbol: sym_span,
+        section_offset: 0u64,
+        address: 0x100000400u64
+    };
+    bufs.placed_slots[0] = |mimp|::PlacedBindingSlot {
+        symbol: sym_span,
+        section_offset: 8u64,
+        address: 0x100001008u64,
+        byte_count: 8u64
+    };
+    assert_true(|mimp|::validate_macho_import_binding_pairing(
+        @bufs.export_pool[..],
+        @bufs.thunk_text[0..12],
+        @bufs.placed_thunks[0..1],
+        @bufs.placed_slots[0..1],
+        0x100001000u64,
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.decoded_addrs[..]
+    ) == |mimp|::IMPORT_OK);
+
+    // Mutated BR opcode must reject pairing.
+    write_le_u32(@mutable bufs.thunk_text[..], 8u64, 0xd503201fu32);
+    assert_true(|mimp|::validate_macho_import_binding_pairing(
+        @bufs.export_pool[..],
+        @bufs.thunk_text[0..12],
+        @bufs.placed_thunks[0..1],
+        @bufs.placed_slots[0..1],
+        0x100001000u64,
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.decoded_addrs[..]
+    ) == |mimp|::IMPORT_ERR_BAD_THUNK);
+
+    // Decode an x86-64 `JMP qword ptr [rip + 0x1002]` thunk (`ff 25 02 10 00 00`).
+    bufs.thunk_text[0] = 0xffu8;
+    bufs.thunk_text[1] = 0x25u8;
+    write_le_u32(@mutable bufs.thunk_text[..], 2u64, 0x1002u32);
+    let x64_addr: |mimp|::ThunkAddressResult = |mimp|::decode_import_thunk_address(@bufs.thunk_text[0..6], 0u64, 0x100000100u64, |misa|::MACHO_ISA_X86_64);
+    assert_true(x64_addr.ok && x64_addr.address == 0x100001108u64);
+}
+
+public machine test_macho_loader_fixups_validation(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    // Build a complete Mach-O load-command envelope + LINKEDIT rebase & bind streams:
+    // 7 load commands: __PAGEZERO (0), __TEXT (1), __DATA (2), __LINKEDIT (3),
+    // LC_LOAD_DYLIB (libSystem, 56B), LC_DYLD_INFO_ONLY (48B), LC_CODE_SIGNATURE (16B).
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
+    copy_slice("_write", @mutable bufs.export_pool[..], 32u64);
+    let libsys_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+    let sym_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 32u64, len: 6u64 };
+
+    // Rebase stream (5 bytes at 0x280 = 640): [0x11, 0x22, 0x00, 0x51, 0x00], 3 zero pad bytes -> bind at 648.
+    let reb_off: u32 = 640u32;
+    let reb_sz: u32 = 5u32;
+    let bind_off: u32 = 648u32;
+    let bind_sz: u32 = 14u32;
+    let sig_off: u32 = 700u32;
+    let sizeofcmds: u32 = 72u32 + 152u32 + 152u32 + 72u32 + 56u32 + 48u32 + 16u32;
+
+    let p0: u64 = |mlc|::write_macho_executable_header(@mutable bufs.fixup_img[..], 0u64, 7u32, sizeofcmds, |misa|::MACHO_ISA_AARCH64);
+    let p1: u64 = |mlc|::write_macho_pagezero_segment(@mutable bufs.fixup_img[..], p0);
+    let p2: u64 = |mlc|::write_macho_executable_text_segment(@mutable bufs.fixup_img[..], p1, 0x260u64, 16u64, 0x4000u64, 0x4000u64);
+    let p3: u64 = |mlc|::write_macho_executable_data_segment(@mutable bufs.fixup_img[..], p2, 0x4000u64, 16u64, 0u64, 0u64, 0x4000u64, 8u64);
+    let p4: u64 = |mlc|::write_macho_linkedit_segment(@mutable bufs.fixup_img[..], p3, 0x100008000u64, reb_off as u64, 256u64, 0x4000u64);
+    let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(libsys);
+    let p5: u64 = |mlc|::write_macho_load_dylib_command(@mutable bufs.fixup_img[..], p4, libsys, meta);
+    assert_true(p5 == 536u64);
+    let p6: u64 = |mlc|::write_macho_dyld_info_command(@mutable bufs.fixup_img[..], 536u64, reb_off, reb_sz, bind_off, bind_sz);
+    let p7: u64 = |mlc|::write_macho_code_signature_command(@mutable bufs.fixup_img[..], p6, sig_off, 128u32);
+    assert_true(p7 == 32u64 + (sizeofcmds as u64));
+
+    // Write rebase opcodes at 640..645 and zero pad 645..648.
+    bufs.fixup_img[640] = 0x11u8;
+    bufs.fixup_img[641] = 0x22u8;
+    bufs.fixup_img[642] = 0x00u8;
+    bufs.fixup_img[643] = 0x51u8;
+    bufs.fixup_img[644] = 0x00u8;
+    bufs.fixup_img[645] = 0u8;
+    bufs.fixup_img[646] = 0u8;
+    bufs.fixup_img[647] = 0u8;
+
+    // Encode bind opcodes into fixup_img[648..662].
+    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpec {
+        symbol: sym_span,
+        bind_symbol: sym_span,
+        text_offset: 0u64,
+        data_offset: 8u64,
+        library: libsys_span,
+        dylib_ordinal: 1u8
+    };
+    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info(
+        @bufs.export_pool[..],
+        @bufs.import_thunks[0..1],
+        2u8,
+        @mutable bufs.fixup_img[648..670]
+    );
+    assert_true(bind.status == |mimp|::IMPORT_OK && bind.bytes_written == 14u64);
+
+    // Prepare final_data[0..16]: bytes 0..8 hold preferred address, bytes 8..16 hold zeroed import slot.
+    let pref_bytes: [u8; 8] = |cb|::u64_to_le_bytes(0x100000260u64);
+    copy_slice(@pref_bytes[..], @mutable bufs.data_bytes[..], 0u64);
+    let zero8: [u8; 8] = |cb|::u64_to_le_bytes(0u64);
+    copy_slice(@zero8[..], @mutable bufs.data_bytes[..], 8u64);
+
+    bufs.fixup_rebases[0] = |mfix|::MachoRebasePointer { data_offset: 0u64, preferred_address: 0x100000260u64 };
+    bufs.fixup_imports[0] = |mfix|::MachoImportPointer {
+        data_offset: 8u64,
+        install_name: libsys_span,
+        symbol: sym_span
+    };
+
+    assert_true(|mfix|::validate_macho_loader_fixups_for_segment(
+        @bufs.fixup_img[..],
+        @bufs.data_bytes[0..16],
+        @bufs.export_pool[..],
+        @bufs.fixup_rebases[0..1],
+        @bufs.fixup_imports[0..1],
+        2u8,
+        @mutable bufs.fixup_scratch
+    ) == |mfix|::FIXUP_OK);
+
+    // Non-zero import slot in final_data must reject.
+    bufs.data_bytes[8] = 1u8;
+    assert_true(|mfix|::validate_macho_loader_fixups_for_segment(
+        @bufs.fixup_img[..],
+        @bufs.data_bytes[0..16],
+        @bufs.export_pool[..],
+        @bufs.fixup_rebases[0..1],
+        @bufs.fixup_imports[0..1],
+        2u8,
+        @mutable bufs.fixup_scratch
+    ) == |mfix|::FIXUP_ERR_INVALID);
 }

@@ -30,14 +30,23 @@ pub fn validate_macho_object_fixups(
         return Err(invalid());
     }
     let layout = output.final_image_layout;
-    let referenced_imports = || {
-        object.layout.symbols.iter().filter(|(handle, symbol)| {
-            symbol.kind == SymbolKind::Import
-                && relocations
-                    .records()
-                    .any(|(_, relocation)| relocation.symbol_handle == *handle)
-        })
-    };
+    let referenced_symbols: arena::HandleSet<_> = relocations
+        .records()
+        .map(|(_, relocation)| relocation.symbol_handle)
+        .collect();
+    let mut referenced_import_handles = Vec::new();
+    let mut import_ordinals: Vec<Option<usize>> = Vec::new();
+    for (handle, symbol) in object.layout.symbols.iter() {
+        if symbol.kind == SymbolKind::Import && referenced_symbols.contains(&handle) {
+            let ordinal = referenced_import_handles.len();
+            referenced_import_handles.push(handle);
+            let slot = handle.arena_index() as usize;
+            if import_ordinals.len() <= slot {
+                import_ordinals.resize(slot + 1, None);
+            }
+            import_ordinals[slot] = Some(ordinal);
+        }
+    }
     let mut rebases = Vec::new();
     for (_, relocation) in relocations.records() {
         if relocation.kind != RelocationKind::Absolute64 {
@@ -55,8 +64,10 @@ pub fn validate_macho_object_fixups(
         }
         let symbol = object.layout.symbols.get(relocation.symbol_handle);
         let (base, offset) = if symbol.kind == SymbolKind::Import {
-            let ordinal = referenced_imports()
-                .position(|(handle, _)| handle == relocation.symbol_handle)
+            let ordinal = import_ordinals
+                .get(relocation.symbol_handle.arena_index() as usize)
+                .copied()
+                .flatten()
                 .ok_or_else(invalid)?;
             let offset = ordinal
                 .checked_mul(isa.import_thunk_size())
@@ -82,9 +93,9 @@ pub fn validate_macho_object_fixups(
         });
     }
     rebases.sort_unstable_by_key(|pointer| pointer.data_offset);
-    let mut imported_locations = Vec::new();
+    let mut imported_locations = Vec::with_capacity(referenced_import_handles.len());
     let mut data_end = object_data_bytes;
-    for (handle, _) in referenced_imports() {
+    for handle in referenced_import_handles {
         let mut locators = object
             .layout
             .normalized_imports
