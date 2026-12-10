@@ -5,28 +5,33 @@ pub use layout_plans::packing::{conventional_record_geometry, conventional_sum_g
 
 /// A standalone integer uses the default alignment up to eight bytes.
 /// The current compiler admits concrete fixed widths from 1 through 4096 bits.
-pub fn standalone_integer_geometry(bits: u16) -> Option<StorageGeometry> {
+pub const fn standalone_integer_geometry(bits: u16) -> Option<StorageGeometry> {
     integer_geometry(bits, 8)
 }
 
 /// A record field uses the same storage size, with alignment up to sixteen bytes.
-pub fn field_integer_geometry(bits: u16) -> Option<StorageGeometry> {
+pub const fn field_integer_geometry(bits: u16) -> Option<StorageGeometry> {
     integer_geometry(bits, 16)
 }
 
-fn integer_geometry(bits: u16, alignment_cap: u16) -> Option<StorageGeometry> {
-    if !(1..=4096).contains(&bits) {
+const fn integer_geometry(bits: u16, alignment_cap: u16) -> Option<StorageGeometry> {
+    if bits == 0 || bits > 4096 {
         return None;
     }
     let bytes = bits.div_ceil(8);
     let alignment = if bytes <= alignment_cap {
-        bytes.next_power_of_two().min(alignment_cap)
+        let next = bytes.next_power_of_two();
+        if next < alignment_cap {
+            next
+        } else {
+            alignment_cap
+        }
     } else {
         alignment_cap
     };
     Some(StorageGeometry {
-        byte_size: u64::from(bytes),
-        byte_alignment: u64::from(alignment),
+        byte_size: bytes as u64,
+        byte_alignment: alignment as u64,
     })
 }
 

@@ -330,32 +330,40 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             }));
         }
 
-        let previous = self.usage.at(site).unwrap_or_default();
         let total_units = self
             .usage
             .total_units
             .checked_add(units)
             .ok_or(WorkMeterError::AccountingOverflow(site))?;
-        let executions = previous
-            .executions
-            .checked_add(1)
-            .ok_or(WorkMeterError::AccountingOverflow(site))?;
-        let attributed_units = previous
-            .units
-            .checked_add(units)
-            .ok_or(WorkMeterError::AccountingOverflow(site))?;
 
-        self.payment
-            .pay(units)
-            .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+        // Fast path: update existing site in one BTreeMap lookup instead of `get` + `insert`.
+        if let Some(slot) = self.usage.attribution.get_mut(&site) {
+            let executions = slot
+                .executions
+                .checked_add(1)
+                .ok_or(WorkMeterError::AccountingOverflow(site))?;
+            let attributed_units = slot
+                .units
+                .checked_add(units)
+                .ok_or(WorkMeterError::AccountingOverflow(site))?;
+            self.payment
+                .pay(units)
+                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+            slot.executions = executions;
+            slot.units = attributed_units;
+        } else {
+            self.payment
+                .pay(units)
+                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+            self.usage.attribution.insert(
+                site,
+                WorkAttribution {
+                    executions: 1,
+                    units,
+                },
+            );
+        }
         self.usage.total_units = total_units;
-        self.usage.attribution.insert(
-            site,
-            WorkAttribution {
-                executions,
-                units: attributed_units,
-            },
-        );
         if let Some(remaining) = &mut self.work_remaining {
             *remaining -= units;
         }

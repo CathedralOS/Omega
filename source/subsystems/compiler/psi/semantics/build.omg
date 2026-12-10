@@ -1,0 +1,8 @@
+use psi_semantics_test.omg as pstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics" };
+    _ = builder.tests.group::<|pstest|::PsiSemanticsTests::run>();
+}
