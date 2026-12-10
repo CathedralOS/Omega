@@ -114,11 +114,12 @@ pub(super) fn checked_store(
         public: &schema.witnesses,
         actual: &opened.witnesses,
     };
-    if !schema
-        .witnesses
-        .iter()
-        .any(|w| fields::uses_witness(module, type_index, &declaration.field_type, *w))
-        || !substitution.admits(module, &declaration.field_type, &actual)
+    if !fields::uses_any_witness(
+        module,
+        type_index,
+        &declaration.field_type,
+        &schema.witnesses,
+    ) || !substitution.admits(module, &declaration.field_type, &actual)
     {
         return Err("a package field store changes the destination's witness type");
     }

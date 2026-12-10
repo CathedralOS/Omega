@@ -17,13 +17,30 @@ pub(super) fn same_storage_version(
     use crate::descriptors::descriptor_results::{
         DescriptorPayloadTarget, terminal_borrowed_storage_graph_from,
     };
-    let position = |id| {
-        machine.blocks.iter().find_map(|block| {
-            let index = block.operations.iter().position(|op| op.id == id)?;
-            Some((block.id, u32::try_from(index).ok()?))
-        })
-    };
-    let (Some(read), Some(use_site)) = (position(projection), position(call)) else {
+    let (mut read, mut use_site) = (None, None);
+    for block in &machine.blocks {
+        for (index, op) in block.operations.iter().enumerate() {
+            if read.is_none() && op.id == projection {
+                let Ok(offset) = u32::try_from(index) else {
+                    return false;
+                };
+                read = Some((block.id, offset));
+            }
+            if use_site.is_none() && op.id == call {
+                let Ok(offset) = u32::try_from(index) else {
+                    return false;
+                };
+                use_site = Some((block.id, offset));
+            }
+            if read.is_some() && use_site.is_some() {
+                break;
+            }
+        }
+        if read.is_some() && use_site.is_some() {
+            break;
+        }
+    }
+    let (Some(read), Some(use_site)) = (read, use_site) else {
         return false;
     };
     if read.0 == use_site.0 && read.1 < use_site.1 {

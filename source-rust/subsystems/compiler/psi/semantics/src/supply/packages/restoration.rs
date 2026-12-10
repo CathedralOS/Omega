@@ -63,6 +63,7 @@ fn field_homes(
         .descriptor_location(source, root, path, None)?;
     let homes = references.local_reference_homes(machine.id, at, &slot)?;
     let mut pending: BTreeSet<_> = homes.iter().collect();
+    let mut input_path = Vec::new();
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {
             let OperationKind::EstablishRecord { fields } = &operation.kind else {
@@ -85,7 +86,8 @@ fn field_homes(
                 .find(|initializer| initializer.field == member.field)?
                 .value
                 .as_structural()?;
-            let mut input_path = arg.path.clone();
+            input_path.clear();
+            input_path.extend_from_slice(&arg.path);
             input_path.extend_from_slice(member.path);
             let input = references.type_index().descriptor_location(
                 arg.place,
@@ -119,9 +121,7 @@ pub fn local_call_write_origins(
     location: &DescriptorLocation,
 ) -> Option<Vec<DescriptorCallOrigin>> {
     let operation = machine
-        .blocks
-        .iter()
-        .find(|block| block.id == at.0)?
+        .block(&at.0)?
         .operations
         .get(usize::try_from(at.1).ok()?)?;
     let root = machine.structural_place_type(location.root)?;
@@ -259,9 +259,15 @@ pub(crate) fn opened_call_homes(
         let Some((StructuralPathSegment::Referent, carrier)) = arg.path.split_last() else {
             continue;
         };
-        let Some(member) = machine.structural_place_type(arg.place).and_then(|root| {
-            fields::hidden_reference_field_indexed(module, references.type_index(), root, carrier)
-        }) else {
+        let Some(arg_root) = machine.structural_place_type(arg.place) else {
+            continue;
+        };
+        let Some(member) = fields::hidden_reference_field_indexed(
+            module,
+            references.type_index(),
+            arg_root,
+            carrier,
+        ) else {
             continue;
         };
         let Some(targets) = field_homes(
@@ -274,12 +280,9 @@ pub(crate) fn opened_call_homes(
             checked,
         )
         .or_else(|| {
-            let slot = references.type_index().descriptor_location(
-                arg.place,
-                machine.structural_place_type(arg.place)?,
-                carrier,
-                None,
-            )?;
+            let slot = references
+                .type_index()
+                .descriptor_location(arg.place, arg_root, carrier, None)?;
             super::returned::local_result_homes(
                 module,
                 machine,
@@ -298,9 +301,7 @@ pub(crate) fn opened_call_homes(
             continue;
         }
         let type_index = references.type_index();
-        let input = machine
-            .structural_place_type(arg.place)
-            .and_then(|root| type_index.descriptor_location(arg.place, root, &arg.path, None));
+        let input = type_index.descriptor_location(arg.place, arg_root, &arg.path, None);
         let backing = machine
             .structural_place_type(*source)
             .and_then(|root| type_index.descriptor_location(*source, root, path, None));

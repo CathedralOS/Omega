@@ -17,7 +17,17 @@ enum OpeningWitness {
 
 impl WitnessBinders {
     pub(super) fn from_catalog(catalog: &TerminalPackageCatalog) -> Result<Self, &'static str> {
-        let mut occurrences = Vec::new();
+        let total_witnesses = catalog
+            .schemas
+            .iter()
+            .map(|schema| schema.witnesses.len())
+            .sum::<usize>()
+            + catalog
+                .openings
+                .iter()
+                .map(|row| row.witnesses.len())
+                .sum::<usize>();
+        let mut occurrences = Vec::with_capacity(total_witnesses);
         for schema in &catalog.schemas {
             occurrences.extend(schema.witnesses.iter().map(|id| (*id, None)));
         }
@@ -31,7 +41,7 @@ impl WitnessBinders {
         }
         occurrences.sort_unstable();
         let mut openings = vec![OpeningWitness::Fresh; catalog.openings.len()];
-        let mut types = Vec::new();
+        let mut types = Vec::with_capacity(total_witnesses);
         for group in occurrences.chunk_by(|a, b| a.0 == b.0) {
             let (id, first) = group[0];
             types.push(id);
@@ -57,8 +67,10 @@ impl WitnessBinders {
             }
         }
         // Compare each tuple once, independently of its number of binders.
-        for (row, owner) in catalog.openings.iter().zip(&openings) {
-            if let OpeningWitness::Shared { group, .. } = owner {
+        for (row_index, (row, owner)) in catalog.openings.iter().zip(&openings).enumerate() {
+            if let OpeningWitness::Shared { group, .. } = owner
+                && row_index != *group
+            {
                 let origin = &catalog.openings[*group];
                 if row.machine != origin.machine
                     || row.record != origin.record
