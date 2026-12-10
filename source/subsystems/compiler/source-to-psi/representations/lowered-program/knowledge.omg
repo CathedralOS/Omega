@@ -1,0 +1,168 @@
+// Static knowledge rows with immutable body prefix sharing across inference
+// phases, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/knowledge.rs`.
+
+public const MK_MAX_ROWS: u64 = 32u64;
+
+public data KnowledgeRow [copy] {
+    kind: u8;
+    subject_id: u64;
+    proposition_id: u64;
+}
+
+public data MachineKnowledge {
+    has_shared_body: bool;
+    body_len: u64;
+    body: [KnowledgeRow; 32];
+    phase_len: u64;
+    phase: [KnowledgeRow; 32];
+}
+
+public data KnowledgeLookupResult [copy] {
+    found: bool;
+    row: KnowledgeRow;
+}
+
+public machine mk_init(
+    mk: @mutable MachineKnowledge
+)
+    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64
+{
+    mk.has_shared_body = false;
+    mk.body_len = 0u64;
+    mk.phase_len = 0u64;
+}
+
+public machine mk_len(
+    mk: @MachineKnowledge
+) -> u64
+    ensures result <= 64u64
+{
+    let b: u64 = match mk.body_len <= MK_MAX_ROWS {
+        true -> mk.body_len,
+        _ -> MK_MAX_ROWS
+    };
+    let p: u64 = match mk.phase_len <= MK_MAX_ROWS {
+        true -> mk.phase_len,
+        _ -> MK_MAX_ROWS
+    };
+    b + p
+}
+
+public machine mk_is_empty(
+    mk: @MachineKnowledge
+) -> bool {
+    mk_len(mk) == 0u64
+}
+
+// Appends `row` to the current phase tail and returns its 1-based dense
+// `KnowledgeId`, or `0` on capacity overflow.
+public machine mk_push(
+    mk: @mutable MachineKnowledge,
+    row: KnowledgeRow
+) -> u64 {
+    let p: u64 = mk.phase_len;
+    let b: u64 = mk.body_len;
+    match p < MK_MAX_ROWS && b <= MK_MAX_ROWS {
+        true -> {
+            mk.phase[p] = row;
+            mk.phase_len = p + 1u64;
+            b + p + 1u64
+        },
+        _ -> 0u64
+    }
+}
+
+machine copy_phase_to_body(
+    mk: @mutable MachineKnowledge,
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= MK_MAX_ROWS
+    terminates?
+{
+    transition i < n {
+        true -> {
+            mk.body[i] = mk.phase[i];
+            copy_phase_to_body(mk, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Publishes the current `phase` rows as the immutable `body` prefix.
+// Returns `false` if the body was already published (fail closed).
+public machine mk_share_body(
+    mk: @mutable MachineKnowledge
+) -> bool
+    terminates?
+{
+    let p: u64 = mk.phase_len;
+    transition mk.has_shared_body || p > MK_MAX_ROWS {
+        true -> false,
+        _ -> {
+            copy_phase_to_body(mk, 0u64, p);
+            mk.body_len = p;
+            mk.phase_len = 0u64;
+            mk.has_shared_body = true;
+            true
+        }
+    }
+}
+
+public machine mk_get(
+    mk: @MachineKnowledge,
+    knowledge_id: u64
+) -> KnowledgeLookupResult {
+    let empty: KnowledgeRow = KnowledgeRow { kind: 0u8, subject_id: 0u64, proposition_id: 0u64 };
+    let b: u64 = mk.body_len;
+    let p: u64 = mk.phase_len;
+    match knowledge_id == 0u64 || b > MK_MAX_ROWS || p > MK_MAX_ROWS {
+        true -> KnowledgeLookupResult { found: false, row: empty },
+        _ -> {
+            let pos: u64 = knowledge_id - 1u64;
+            match pos < b {
+                true -> KnowledgeLookupResult { found: true, row: mk.body[pos] },
+                _ -> {
+                    let phase_pos: u64 = pos - b;
+                    match phase_pos < p && phase_pos < MK_MAX_ROWS {
+                        true -> KnowledgeLookupResult { found: true, row: mk.phase[phase_pos] },
+                        _ -> KnowledgeLookupResult { found: false, row: empty }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine mk_set(
+    mk: @mutable MachineKnowledge,
+    knowledge_id: u64,
+    row: KnowledgeRow
+) -> bool {
+    let b: u64 = mk.body_len;
+    let p: u64 = mk.phase_len;
+    match knowledge_id == 0u64 || b > MK_MAX_ROWS || p > MK_MAX_ROWS {
+        true -> false,
+        _ -> {
+            let pos: u64 = knowledge_id - 1u64;
+            match pos < b {
+                true -> {
+                    mk.body[pos] = row;
+                    true
+                },
+                _ -> {
+                    let phase_pos: u64 = pos - b;
+                    match phase_pos < p && phase_pos < MK_MAX_ROWS {
+                        true -> {
+                            mk.phase[phase_pos] = row;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}

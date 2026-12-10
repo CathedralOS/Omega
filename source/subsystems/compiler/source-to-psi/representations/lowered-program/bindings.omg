@@ -1,0 +1,270 @@
+// Exact place projection tree and O(1) tail + O(log n) binary-search child
+// interning, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/bindings.rs`.
+
+public const BINDINGS_MAX_PLACES: u64 = 64u64;
+public const BINDINGS_MAX_CHILDREN: u64 = 16u64;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_RUNTIME_INDEX: u8 = 3u8;
+public const SEG_REFERENT: u8 = 4u8;
+public const SEG_EXTENT: u8 = 5u8;
+
+public const PLACE_ORIGIN_ROOT: u8 = 0u8;
+public const PLACE_ORIGIN_PROJECTION: u8 = 1u8;
+
+public const OWNER_PARAMETER: u8 = 0u8;
+public const OWNER_BLOCK_PARAMETER: u8 = 1u8;
+public const OWNER_LOCAL: u8 = 2u8;
+
+public data PlaceSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data PlaceRow {
+    origin_kind: u8;
+    root_place_id: u64;
+    parent_exact_id: u64;
+    segment: PlaceSegment;
+    child_count: u64;
+    children: [u64; 16];
+}
+
+public data PlaceTable {
+    len: u64;
+    rows: [PlaceRow; 64];
+}
+
+public data ChildPosResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+// Total ordering on `PlaceSegment`: returns 0 (<), 1 (==), 2 (>).
+public machine segment_cmp(
+    a: PlaceSegment,
+    b: PlaceSegment
+) -> u8 {
+    match a.kind < b.kind {
+        true -> 0u8,
+        _ ->
+            match a.kind > b.kind {
+                true -> 2u8,
+                _ ->
+                    match a.value < b.value {
+                        true -> 0u8,
+                        _ ->
+                            match a.value > b.value {
+                                true -> 2u8,
+                                _ -> 1u8
+                            }
+                    }
+            }
+    }
+}
+
+public machine place_table_init(
+    tbl: @mutable PlaceTable
+)
+    ensures tbl.len == 0u64
+{
+    tbl.len = 0u64;
+}
+
+// Appends a root place and returns its 1-based `ExactPlaceId`, or `0` if full.
+public machine place_push_root(
+    tbl: @mutable PlaceTable,
+    root_place_id: u64
+) -> u64 {
+    let n: u64 = tbl.len;
+    match n < BINDINGS_MAX_PLACES {
+        true -> {
+            tbl.rows[n].origin_kind = PLACE_ORIGIN_ROOT;
+            tbl.rows[n].root_place_id = root_place_id;
+            tbl.rows[n].parent_exact_id = 0u64;
+            tbl.rows[n].segment = PlaceSegment { kind: 0u8, value: 0u64 };
+            tbl.rows[n].child_count = 0u64;
+            tbl.len = n + 1u64;
+            n + 1u64
+        },
+        _ -> 0u64
+    }
+}
+
+machine child_segment_of(
+    tbl: @PlaceTable,
+    child_id: u64
+) -> PlaceSegment {
+    match child_id > 0u64 && child_id <= tbl.len && tbl.len <= BINDINGS_MAX_PLACES {
+        true -> tbl.rows[child_id - 1u64].segment,
+        _ -> PlaceSegment { kind: 255u8, value: 0u64 }
+    }
+}
+
+// Finds `segment` in `parent_idx`'s sorted children using an O(1) tail fast
+// path (for monotonic sequential projections) plus O(log n) binary search.
+machine find_child_position(
+    tbl: @PlaceTable,
+    parent_idx: u64,
+    segment: PlaceSegment
+) -> ChildPosResult
+    requires parent_idx < BINDINGS_MAX_PLACES
+    ensures result.position <= BINDINGS_MAX_CHILDREN
+    terminates?
+{
+    let n: u64 = tbl.rows[parent_idx].child_count;
+    transition n == 0u64 || n > BINDINGS_MAX_CHILDREN {
+        true -> ChildPosResult { found: false, position: 0u64 },
+        _ -> {
+            let last_seg: PlaceSegment = child_segment_of(tbl, tbl.rows[parent_idx].children[n - 1u64]);
+            let tail_ord: u8 = segment_cmp(last_seg, segment);
+            transition tail_ord == 0u8 {
+                true -> ChildPosResult { found: false, position: n },
+                _ -> {
+                    transition tail_ord == 1u8 {
+                        true -> ChildPosResult { found: true, position: n - 1u64 },
+                        _ -> bsearch_child(tbl, parent_idx, 0u64, n - 1u64, segment)
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch_child(
+        tbl: @PlaceTable,
+        parent_idx: u64,
+        lo: u64,
+        hi: u64,
+        segment: PlaceSegment
+    ) -> ChildPosResult
+        requires parent_idx < BINDINGS_MAX_PLACES
+        requires lo <= hi && hi <= BINDINGS_MAX_CHILDREN
+        ensures result.position <= BINDINGS_MAX_CHILDREN
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_seg: PlaceSegment = child_segment_of(tbl, tbl.rows[parent_idx].children[mid]);
+                let ord: u8 = segment_cmp(mid_seg, segment);
+                transition ord == 1u8 {
+                    true -> ChildPosResult { found: true, position: mid },
+                    _ -> {
+                        transition ord == 0u8 {
+                            true -> bsearch_child(tbl, parent_idx, mid + 1u64, hi, segment),
+                            _ -> bsearch_child(tbl, parent_idx, lo, mid, segment)
+                        }
+                    }
+                }
+            },
+            _ -> ChildPosResult { found: false, position: lo }
+        }
+    }
+}
+
+machine shift_children_right(
+    tbl: @mutable PlaceTable,
+    parent_idx: u64,
+    pos: u64,
+    cur: u64
+)
+    requires parent_idx < BINDINGS_MAX_PLACES
+    requires pos <= cur && cur < BINDINGS_MAX_CHILDREN
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            let prev: u64 = cur - 1u64;
+            let moved: u64 = tbl.rows[parent_idx].children[prev];
+            tbl.rows[parent_idx].children[cur] = moved;
+            shift_children_right(tbl, parent_idx, pos, prev)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Looks up an existing child projection under `parent_id`, returning `0` if absent.
+public machine place_child(
+    tbl: @PlaceTable,
+    parent_id: u64,
+    segment: PlaceSegment
+) -> u64
+    terminates?
+{
+    transition parent_id == 0u64 || parent_id > tbl.len || tbl.len > BINDINGS_MAX_PLACES {
+        true -> 0u64,
+        _ -> {
+            let pidx: u64 = parent_id - 1u64;
+            let res: ChildPosResult = find_child_position(tbl, pidx, segment);
+            transition res.found && res.position < BINDINGS_MAX_CHILDREN {
+                true -> tbl.rows[pidx].children[res.position],
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+// Interns `(parent_id, segment)` once: returns the existing child `ExactPlaceId`
+// if present, or allocates a new `PlaceRow` and inserts it in sorted order.
+// Returns `0` on invalid `parent_id` or capacity overflow.
+public machine intern_projection(
+    tbl: @mutable PlaceTable,
+    parent_id: u64,
+    segment: PlaceSegment
+) -> u64
+    terminates?
+{
+    let n: u64 = tbl.len;
+    transition parent_id == 0u64 || parent_id > n || n > BINDINGS_MAX_PLACES {
+        true -> 0u64,
+        _ -> {
+            let pidx: u64 = parent_id - 1u64;
+            let res: ChildPosResult = find_child_position(tbl, pidx, segment);
+            transition res.found && res.position < BINDINGS_MAX_CHILDREN {
+                true -> tbl.rows[pidx].children[res.position],
+                _ -> {
+                    let cc: u64 = tbl.rows[pidx].child_count;
+                    transition n >= BINDINGS_MAX_PLACES || cc >= BINDINGS_MAX_CHILDREN || res.position > cc || res.position >= BINDINGS_MAX_CHILDREN {
+                        true -> 0u64,
+                        _ -> {
+                            let child_id: u64 = n + 1u64;
+                            tbl.rows[n].origin_kind = PLACE_ORIGIN_PROJECTION;
+                            tbl.rows[n].root_place_id = 0u64;
+                            tbl.rows[n].parent_exact_id = parent_id;
+                            tbl.rows[n].segment = segment;
+                            tbl.rows[n].child_count = 0u64;
+                            tbl.len = child_id;
+                            shift_children_right(tbl, pidx, res.position, cc);
+                            tbl.rows[pidx].children[res.position] = child_id;
+                            tbl.rows[pidx].child_count = cc + 1u64;
+                            child_id
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `entry_snapshot_segment` in `bindings.rs`.
+public machine entry_snapshot_segment(
+    segment_kind: u8,
+    owner_kind: u8,
+    owner_block: u64,
+    selector_is_integer: bool,
+    selector_is_machine_param: bool,
+    selector_is_block_param: bool,
+    selector_block: u64
+) -> bool {
+    match segment_kind == SEG_RUNTIME_INDEX {
+        true ->
+            selector_is_integer && (selector_is_machine_param || (selector_is_block_param && owner_kind == OWNER_BLOCK_PARAMETER && selector_block == owner_block)),
+        _ ->
+            owner_kind == OWNER_PARAMETER || segment_kind == SEG_FIELD || segment_kind == SEG_CASE || segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_REFERENT
+                || segment_kind == SEG_EXTENT
+    }
+}

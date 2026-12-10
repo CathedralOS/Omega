@@ -1,7 +1,12 @@
 //! Static knowledge rows occupy the same IDs in each inference phase. Append
 //! the current contracts and join predicates after that immutable body prefix.
 use super::{KnowledgeId, NumericId, values::KnowledgeRow};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+fn empty_knowledge_body() -> Arc<Vec<KnowledgeRow>> {
+    static EMPTY: OnceLock<Arc<Vec<KnowledgeRow>>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new())))
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct MachineKnowledge {
@@ -16,7 +21,17 @@ impl MachineKnowledge {
 
     pub fn share_body(&mut self) {
         assert!(self.body.is_none(), "machine body facts already published");
-        self.body = Some(Arc::new(std::mem::take(&mut self.phase)));
+        let mut body = std::mem::take(&mut self.phase);
+        if body.is_empty() {
+            self.body = Some(empty_knowledge_body());
+        } else {
+            let len = body.len();
+            let cap = body.capacity();
+            if cap >= 16 && cap > len + len / 8 {
+                body.shrink_to_fit();
+            }
+            self.body = Some(Arc::new(body));
+        }
     }
 
     /// Facts added since this machine's immutable body facts were shared.
@@ -64,5 +79,40 @@ impl MachineKnowledge {
         } else {
             self.phase.get_mut(position - prefix)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::values::{Justification, KnowledgeRow};
+    use crate::{MachinePropositions, ProgramPoint};
+    use semantic_vocabulary::{BlockId, Proposition};
+
+    fn sample_row() -> KnowledgeRow {
+        let proposition = MachinePropositions::default().intern(Proposition::Truth);
+        KnowledgeRow {
+            proposition,
+            available_from: ProgramPoint::BlockEntry(BlockId::new(1).unwrap()),
+            justification: Justification::EntryRequirement { clause: 0 },
+            premises: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn empty_shared_bodies_reuse_singleton_and_phase_appends_keep_dense_ids() {
+        let mut a = MachineKnowledge::default();
+        let mut b = MachineKnowledge::default();
+        a.share_body();
+        b.share_body();
+        assert!(Arc::ptr_eq(
+            a.body.as_ref().unwrap(),
+            b.body.as_ref().unwrap()
+        ));
+        let row = sample_row();
+        let id = a.push(row.clone());
+        assert_eq!(id.get(), 1);
+        assert_eq!(a.contract_and_join_rows().map(<[_]>::len), Some(1));
+        assert_eq!(a.get(id), Some(&row));
     }
 }
