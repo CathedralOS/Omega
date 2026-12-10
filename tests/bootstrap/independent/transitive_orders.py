@@ -3443,6 +3443,152 @@ machine main() -> u8 terminates? {
     )
 
 
+def nested_block_match_and_suffixed_pattern_cases():
+    pos_src = rb"""
+machine nested_else_chain(a: bool, b: bool, x: u64, y: u64) -> u64
+requires x <= 100, y <= 100 terminates? {
+    match a {
+        true -> 1u64,
+        _ -> match b {
+            true -> 2u64,
+            _ -> {
+                let s: u64 = x + y;
+                match s <= 200u64 {
+                    true -> s,
+                    _ -> 0u64
+                }
+            }
+        }
+    }
+}
+
+machine nested_true_chain(a: bool, b: bool, x: u64) -> u64
+requires x <= 100 terminates? {
+    match a {
+        true -> match b {
+            true -> {
+                let t: u64 = x + 3u64;
+                t
+            },
+            _ -> 1u64
+        },
+        _ -> 0u64
+    }
+}
+
+machine copy_into(src: @[u8], i: u64, out: @mutable [u8], pos: u64) -> u64
+requires i <= src.length, pos <= out.length terminates? {
+    transition i < src.length {
+        true ->
+            match pos < out.length {
+                true -> {
+                    out[pos] = src[i];
+                    copy_into(src, i + 1, out, pos + 1)
+                },
+                _ -> pos
+            },
+        _ -> pos
+    }
+}
+
+machine trans_plain_match_plus(flag: bool, inner: bool) -> u64 terminates? {
+    transition flag {
+        true -> match inner {
+            true -> 10u64,
+            _ -> 20u64
+        } + 1u64,
+        _ -> 0u64
+    }
+}
+
+machine match_u8_suffix(b: u8) -> u64 terminates? {
+    match b {
+        92u8 -> 2u64,
+        34u8 -> 3u64,
+        _ -> 0u64
+    }
+}
+
+machine main() -> u8 terminates? {
+    let a: u64 = nested_else_chain(false, false, 10, 5);
+    let b: u64 = nested_true_chain(true, true, 7);
+    mutable buf: [u8; 8];
+    let c: u64 = copy_into("abcd", 0, @mutable buf[..], 0);
+    let d: u64 = trans_plain_match_plus(true, true);
+    let e: u64 = match_u8_suffix(92u8);
+    transition a == 15 && b == 10 && c == 4 && buf[0] == 97u8 && d == 11 && e == 2 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_mutable_idx_clobbered = rb"""
+machine bad_write(out: @mutable [u8]) -> u64 terminates? {
+    mutable pos: u64 = 0;
+    match pos < out.length {
+        true -> {
+            pos = 1;
+            out[pos] = 1u8;
+            pos
+        },
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    mutable buf: [u8; 1];
+    let _r: u64 = bad_write(@mutable buf[..]);
+    42
+}
+"""
+    neg_suffix_mismatch = rb"""
+machine bad_pat(b: u8) -> u64 terminates? {
+    match b {
+        92u64 -> 1u64,
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_pat(92u8);
+    42
+}
+"""
+    neg_out_of_order_guard = rb"""
+machine bad_copy(src: @[u8], i: u64, out: @mutable [u8], pos: u64) -> u64
+requires i <= src.length, pos <= out.length terminates? {
+    transition i < src.length {
+        true ->
+            match pos <= out.length {
+                true -> {
+                    out[pos] = src[i];
+                    pos
+                },
+                _ -> pos
+            },
+        _ -> pos
+    }
+}
+machine main() -> u8 terminates? {
+    mutable buf: [u8; 4];
+    let _r: u64 = bad_copy("a", 0, @mutable buf[..], 0);
+    42
+}
+"""
+    return (
+        [
+            ("nested-block-match-transition-arm-and-suffixed-patterns",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("match-arm-mutable-slice-index-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_mutable_idx_clobbered)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-suffixed-integer-pattern-mismatch-refused",
+             encode([("app", 0)], [], [(0, neg_suffix_mismatch)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("match-arm-inclusive-slice-index-refused",
+             encode([("app", 0)], [], [(0, neg_out_of_order_guard)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3551,4 +3697,7 @@ if __name__ == "__main__":
     sm2_pos, sm2_neg = signed_i64_multiply_cases()
     programs.extend(sm2_pos)
     refusals.extend(sm2_neg)
+    nm_pos, nm_neg = nested_block_match_and_suffixed_pattern_cases()
+    programs.extend(nm_pos)
+    refusals.extend(nm_neg)
     run_cases(__doc__, programs, refusals)

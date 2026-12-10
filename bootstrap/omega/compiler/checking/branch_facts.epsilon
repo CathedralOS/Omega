@@ -50,8 +50,9 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
     }
     machine slice(slot: i32, first: i32) {
         transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
-            true -> return (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
-                (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
+            true -> return (((omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0)) ||
+                (self.parameter_types[slot] / 100000 == 5)) &&
                 (self.slice_length_operand(expression, slot) == 1)
             _ -> return 0
         }
@@ -559,6 +560,33 @@ machine OmegaScalarCompiler::statement_arm_walk(
         transition immutable == 1 {
             true -> next(self.enclosing_match_edges[test])
             _ -> return 0
+        }
+    }
+}
+
+// A stable enclosing match predicate mentions only immutable places, so no
+// intervening write or call inside its arm can invalidate it.
+machine OmegaScalarCompiler::statement_arm_stable_goal(
+    @mutable self, state: i32, before: i32, goal: OmegaGuardGoal
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> next(self.enclosing_match_edges[body.first_statement + before])
+        _ -> return 0
+    }
+    machine next(edge: i32) {
+        transition edge > 0 { true -> inspect(edge - 1, 1) _ -> fallback(edge) }
+    }
+    machine fallback(edge: i32) {
+        transition edge < 0 { true -> inspect(-1 - edge, 0) _ -> return 0 }
+    }
+    machine inspect(test: i32, truth: i32) {
+        let condition: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(condition) == 1) &&
+            (self.stable_predicate(state, condition) == 1) &&
+            (self.predicate_implies(goal, condition, truth) == 1) {
+            true -> return 1
+            _ -> next(self.enclosing_match_edges[test])
         }
     }
 }
