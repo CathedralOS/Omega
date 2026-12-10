@@ -1,12 +1,22 @@
 use branch_encoding.omg as be;
+use exit_requirements.omg as er;
+use layout.omg as lay;
+use layout_requirements.omg as lr;
 use relaxation_policy.omg as rp;
 use storage_frames.omg as sf;
+use text_section.omg as ts;
 
 public data MachineCodeTestBufs {
     template: [u8; 8];
     patched: [u8; 8];
     opts: [u16; 4];
     restores: [|sf|::FrameUnwindRestore; 4];
+    layout_funcs: [|lay|::ResolvedSelectedFunctionLayout; 4];
+    req_blocks: [|lr|::EncodedLayoutBlock; 4];
+    text_funcs: [|ts|::PlacedFunctionFragment; 4];
+    text_blocks: [|ts|::PlacedBlockSpan; 4];
+    text_spans: [|ts|::PlacedInstructionSpan; 6];
+    exit_funcs: [|er|::ExitFunctionRequirements; 4];
 }
 
 public trait MachineCodeCoreTests {
@@ -142,4 +152,256 @@ public machine test_storage_frames_spans_unwind_and_provenance(
     bufs.restores[1u64] = |sf|::FrameUnwindRestore { view_id: 19u16, frame_offset_bytes: 16u64, size_bytes: 8u64 };
     require_true(|sf|::validate_frame_unwind(48u64, 0u64, 48u64, @bufs.restores[..], 2u64));
     require_true(!|sf|::validate_frame_unwind(48u64, 16u64, 48u64, @bufs.restores[..], 2u64));
+}
+
+public machine test_layout_receipts_and_function_lookup(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.layout_funcs[0u64] = |lay|::ResolvedSelectedFunctionLayout {
+        machine: 1u64,
+        byte_count: 16u64,
+        blocks: |lay|::SliceRange { start: 0u64, end: 2u64 }
+    };
+    bufs.layout_funcs[1u64] = |lay|::ResolvedSelectedFunctionLayout {
+        machine: 2u64,
+        byte_count: 24u64,
+        blocks: |lay|::SliceRange { start: 2u64, end: 5u64 }
+    };
+    bufs.layout_funcs[2u64] = |lay|::ResolvedSelectedFunctionLayout {
+        machine: 9u64,
+        byte_count: 8u64,
+        blocks: |lay|::SliceRange { start: 5u64, end: 6u64 }
+    };
+    let h1: |lay|::OptIndex = |lay|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 1u64);
+    let h2: |lay|::OptIndex = |lay|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 2u64);
+    let h9: |lay|::OptIndex = |lay|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 9u64);
+    let miss: |lay|::OptIndex = |lay|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 42u64);
+    require_true(h1.found && h1.index == 0u64);
+    require_true(h2.found && h2.index == 1u64);
+    require_true(h9.found && h9.index == 2u64);
+    require_true(!miss.found);
+    require_true(|lay|::count_layout_blocks(@bufs.layout_funcs[0u64..3u64], 6u64) == 6u64);
+
+    // Receipt validation: valid retained relaxation without elision requires matching layout_handle.
+    bufs.opts[0u64] = |rp|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8;
+    let roots: |lay|::ResolvedLayoutRoots = |lay|::ResolvedLayoutRoots { machine_handle: 10u64, pre_layout_handle: 20u64 };
+    let budget: |lay|::WorkBudget5 = |lay|::WorkBudget5 {
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64,
+        iterations: 4u64
+    };
+    let usage_ok: |lay|::WorkBudget5 = |lay|::WorkBudget5 {
+        rule_evaluations: 2u64,
+        candidates: 2u64,
+        validation_steps: 2u64,
+        commits: 1u64,
+        iterations: 1u64
+    };
+    let usage_over: |lay|::WorkBudget5 = |lay|::WorkBudget5 {
+        rule_evaluations: 11u64,
+        candidates: 2u64,
+        validation_steps: 2u64,
+        commits: 1u64,
+        iterations: 1u64
+    };
+    let rec_ok: |lay|::X86BranchRelaxationRecordHeader = |lay|::X86BranchRelaxationRecordHeader {
+        roots: roots,
+        target_id: 1u32,
+        policy: 0u8,
+        budget: budget,
+        usage: usage_ok,
+        layout_handle: 77u64,
+        layout_roots: roots,
+        has_audit: false
+    };
+    mutable receipts: |lay|::OptimizedMachineLayoutReceipts = |lay|::OptimizedMachineLayoutReceipts {
+        baseline: roots,
+        context_plan_handle: 10u64,
+        encoding_handle: 20u64,
+        program_layout_handle: 77u64,
+        program_layout_roots: roots,
+        program_layout_target_id: 1u32,
+        context_target_id: 1u32,
+        selections_match_phase: true,
+        facts_budget: budget,
+        budget: budget,
+        has_threading: false,
+        threading_usage: usage_ok,
+        relaxation_kind: |lay|::RELAX_RUN_RETAINED,
+        relaxation_usage: usage_ok,
+        relaxation_record: rec_ok,
+        has_elision: false,
+        elision_usage: usage_ok
+    };
+    require_true(|lay|::validate_optimized_layout_receipts(@receipts, |rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[..], 1u64, |rp|::ARCH_X86_64) == |lay|::RECEIPT_OK);
+
+    // Mismatched layout_handle when elision is off fails closed.
+    receipts.program_layout_handle = 78u64;
+    require_true(|lay|::validate_optimized_layout_receipts(@receipts, |rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[..], 1u64, |rp|::ARCH_X86_64) == |lay|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
+    receipts.program_layout_handle = 77u64;
+
+    // Over-budget relaxation fails closed.
+    receipts.relaxation_record.usage = usage_over;
+    require_true(|lay|::validate_optimized_layout_receipts(@receipts, |rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[..], 1u64, |rp|::ARCH_X86_64) == |lay|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
+    receipts.relaxation_record.usage = usage_ok;
+
+    // ConsumedByElision without elision enabled fails closed.
+    receipts.relaxation_kind = |lay|::RELAX_RUN_CONSUMED_BY_ELISION;
+    require_true(|lay|::validate_optimized_layout_receipts(@receipts, |rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[..], 1u64, |rp|::ARCH_X86_64) == |lay|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
+
+    require_true(|lay|::encoded_body_contracts_into_placement(1u64, 2u64, 1u64, 2u64, false, false));
+    require_true(!|lay|::encoded_body_contracts_into_placement(1u64, 2u64, 3u64, 2u64, false, false));
+}
+
+public machine test_requirements_text_section_and_exit_contracts(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let call_row: |lr|::EncodedLayoutRow = |lr|::EncodedLayoutRow {
+        id: 3u32,
+        op_kind: |lr|::OP_CALL,
+        has_callee: true,
+        callee_or_boundary: 9u64,
+        ordinal: 0u32
+    };
+    let callee: |lay|::OptIndex = |lr|::layout_row_machine_callee(call_row);
+    require_true(callee.found && callee.index == 9u64);
+
+    let term: |lr|::EncodedLayoutTerminator = |lr|::EncodedLayoutTerminator {
+        kind: |lr|::TERM_RETURN,
+        instruction: call_row,
+        first_successor: |lr|::EncodedLayoutSuccessor { has_psi_edge: false, psi_edge: 0u64, block: 0u32 },
+        second_successor: |lr|::EncodedLayoutSuccessor { has_psi_edge: false, psi_edge: 0u64, block: 0u32 }
+    };
+    require_true(|lr|::layout_terminator_instruction(@term).id == 3u32);
+
+    bufs.req_blocks[0u64] = |lr|::EncodedLayoutBlock {
+        id: 0u32,
+        instructions: |lay|::SliceRange { start: 0u64, end: 1u64 },
+        terminator: term
+    };
+    bufs.req_blocks[1u64] = |lr|::EncodedLayoutBlock {
+        id: 1u32,
+        instructions: |lay|::SliceRange { start: 1u64, end: 2u64 },
+        terminator: term
+    };
+    bufs.req_blocks[2u64] = |lr|::EncodedLayoutBlock {
+        id: 7u32,
+        instructions: |lay|::SliceRange { start: 2u64, end: 3u64 },
+        terminator: term
+    };
+    let b0: |lay|::OptIndex = |lr|::layout_function_block(@bufs.req_blocks[0u64..3u64], 0u32);
+    let b7: |lay|::OptIndex = |lr|::layout_function_block(@bufs.req_blocks[0u64..3u64], 7u32);
+    let b_miss: |lay|::OptIndex = |lr|::layout_function_block(@bufs.req_blocks[0u64..3u64], 99u32);
+    require_true(b0.found && b0.index == 0u64);
+    require_true(b7.found && b7.index == 2u64);
+    require_true(!b_miss.found);
+
+    // text_section function and single-block/multi-block span lookup.
+    bufs.text_spans[0u64] = |ts|::PlacedInstructionSpan {
+        instruction: 0u32,
+        alternative_family: 1u16,
+        alternative_variant: 0u32,
+        function_offset: 0u64,
+        section_offset: 32u64,
+        byte_count: 4u64
+    };
+    bufs.text_spans[1u64] = |ts|::PlacedInstructionSpan {
+        instruction: 1u32,
+        alternative_family: 1u16,
+        alternative_variant: 0u32,
+        function_offset: 4u64,
+        section_offset: 36u64,
+        byte_count: 4u64
+    };
+    bufs.text_spans[2u64] = |ts|::PlacedInstructionSpan {
+        instruction: 5u32,
+        alternative_family: 1u16,
+        alternative_variant: 0u32,
+        function_offset: 8u64,
+        section_offset: 40u64,
+        byte_count: 2u64
+    };
+    bufs.text_blocks[0u64] = |ts|::PlacedBlockSpan {
+        block: 0u32,
+        function_offset: 0u64,
+        section_offset: 32u64,
+        byte_count: 8u64,
+        instructions: |lay|::SliceRange { start: 0u64, end: 2u64 }
+    };
+    bufs.text_blocks[1u64] = |ts|::PlacedBlockSpan {
+        block: 1u32,
+        function_offset: 8u64,
+        section_offset: 40u64,
+        byte_count: 2u64,
+        instructions: |lay|::SliceRange { start: 2u64, end: 3u64 }
+    };
+    bufs.text_funcs[0u64] = |ts|::PlacedFunctionFragment {
+        source_function_index: 0u64,
+        machine: 1u64,
+        section_offset: 32u64,
+        byte_count: 8u64,
+        blocks: |lay|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.text_funcs[1u64] = |ts|::PlacedFunctionFragment {
+        source_function_index: 1u64,
+        machine: 7u64,
+        section_offset: 32u64,
+        byte_count: 10u64,
+        blocks: |lay|::SliceRange { start: 0u64, end: 2u64 }
+    };
+    let tf1: |lay|::OptIndex = |ts|::text_section_function(@bufs.text_funcs[0u64..2u64], 1u64);
+    let tf7: |lay|::OptIndex = |ts|::text_section_function(@bufs.text_funcs[0u64..2u64], 7u64);
+    require_true(tf1.found && tf1.index == 0u64);
+    require_true(tf7.found && tf7.index == 1u64);
+    let s1: |lay|::OptIndex = |ts|::placed_fragment_instruction_span(@bufs.text_funcs[0u64], @bufs.text_blocks[..], @bufs.text_spans[..], 1u32);
+    let s5: |lay|::OptIndex = |ts|::placed_fragment_instruction_span(@bufs.text_funcs[1u64], @bufs.text_blocks[..], @bufs.text_spans[..], 5u32);
+    let s_miss: |lay|::OptIndex = |ts|::placed_fragment_instruction_span(@bufs.text_funcs[0u64], @bufs.text_blocks[..], @bufs.text_spans[..], 5u32);
+    require_true(s1.found && s1.index == 1u64);
+    require_true(s5.found && s5.index == 2u64);
+    require_true(!s_miss.found);
+
+    // exit_requirements row projection, function lookup, and missing-special refusal.
+    let enc_row: |er|::ExitInstructionEncoding = |er|::exit_instruction_encoding_from_row(
+        |er|::ROW_STATE_FOREIGN_CALL,
+        |er|::ROW_DISP_AARCH64_FUSED_CBNZ_V1,
+        2u16,
+        3u32,
+        true,
+        10u32,
+        4u16,
+        9u32
+    );
+    require_true(enc_row.form == |er|::EXIT_FORM_FOREIGN_CALL && enc_row.disposition == |er|::EXIT_DISP_FUSED_BRANCH);
+    bufs.exit_funcs[0u64] = |er|::ExitFunctionRequirements {
+        machine: 1u64,
+        blocks: |lay|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.exit_funcs[1u64] = |er|::ExitFunctionRequirements {
+        machine: 5u64,
+        blocks: |lay|::SliceRange { start: 1u64, end: 2u64 }
+    };
+    let ef5: |lay|::OptIndex = |er|::exit_requirements_function(@bufs.exit_funcs[0u64..2u64], 5u64);
+    require_true(ef5.found && ef5.index == 1u64);
+
+    let no_special: |er|::ExitSourceRequirementsView = |er|::ExitSourceRequirementsView {
+        id: 4u32,
+        non_return_status: |er|::EXIT_OK,
+        has_special: false,
+        returned_status: |er|::EXIT_OK,
+        trap_status: |er|::EXIT_OK,
+        process_exit_status: |er|::EXIT_OK
+    };
+    require_true(|er|::exit_source_returned_status(@no_special) == |er|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
+    require_true(|er|::exit_source_trap_status(@no_special) == |er|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
+    require_true(|er|::exit_source_process_exit_status(@no_special) == |er|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
 }

@@ -1,0 +1,317 @@
+// Resolved function-relative machine layout, branch evidence, relaxation records,
+// and optimized layout receipt verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/layout/{layout.rs,relaxation_record.rs}` 1:1.
+
+use relaxation_policy.omg as rp;
+
+// SelectedFunctionLayoutPolicy tags.
+public const LAYOUT_POLICY_ENTRY_ZERO_NONZERO_V1: u8 = 0u8;
+public const LAYOUT_POLICY_ENTRY_NOT_LESS_LESS_V1: u8 = 1u8;
+public const LAYOUT_POLICY_SINGLE_ENTRY_V1: u8 = 2u8;
+public const LAYOUT_POLICY_PER_FUNCTION_CANONICAL_V1: u8 = 3u8;
+
+// AdapterCallField tags.
+public const ADAPTER_CALL_X86_REL32: u8 = 0u8;
+public const ADAPTER_CALL_AARCH64_BRANCH26: u8 = 1u8;
+
+// ResolvedBranchEvidence tags.
+public const BRANCH_EVIDENCE_NONE: u8 = 0u8;
+public const BRANCH_EVIDENCE_CONDITIONAL: u8 = 1u8;
+public const BRANCH_EVIDENCE_JUMP: u8 = 2u8;
+
+// X86BranchRelaxationRun tags.
+public const RELAX_RUN_NONE: u8 = 0u8;
+public const RELAX_RUN_RETAINED: u8 = 1u8;
+public const RELAX_RUN_CONSUMED_BY_ELISION: u8 = 2u8;
+
+// ResolvedLayoutOptimizationError codes.
+public const RECEIPT_OK: u8 = 0u8;
+public const RECEIPT_ERR_CATALOG: u8 = 1u8;
+public const RECEIPT_ERR_SELECTION_MISMATCH: u8 = 2u8;
+public const RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH: u8 = 3u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data OptIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data ResolvedLayoutRoots [copy] {
+    machine_handle: u64;
+    pre_layout_handle: u64;
+}
+
+public data AdapterCallField [copy] {
+    kind: u8;
+    offset: u64;
+}
+
+public data ResolvedJumpEvidence [copy] {
+    source_block: u32;
+    has_target_edge: bool;
+    target_edge: u64;
+    target_block: u32;
+    target_offset: u64;
+    byte_displacement: i64;
+}
+
+public data ResolvedConditionalBranchEvidence [copy] {
+    predicate: u8;
+    source_block: u32;
+    has_when_taken_edge: bool;
+    when_taken_edge: u64;
+    when_taken_block: u32;
+    when_taken_offset: u64;
+    has_when_fallthrough_edge: bool;
+    when_fallthrough_edge: u64;
+    when_fallthrough_block: u32;
+    when_fallthrough_offset: u64;
+    byte_displacement: i64;
+    decoded_register_reads: SliceRange;
+}
+
+public data ResolvedSelectedFormRow [copy] {
+    instruction: u32;
+    alternative_family: u16;
+    alternative_variant: u32;
+    offset: u64;
+    bytes: SliceRange;
+    branch_kind: u8;
+    branch_index: u64;
+    has_internal_fixup: bool;
+    has_foreign_fixup: bool;
+    has_image_address_fixup: bool;
+}
+
+public data ResolvedSelectedBlockLayout [copy] {
+    block: u32;
+    offset: u64;
+    byte_count: u64;
+    instructions: SliceRange;
+}
+
+public data ResolvedSelectedFunctionLayout [copy] {
+    machine: u64;
+    byte_count: u64;
+    blocks: SliceRange;
+}
+
+public data ResolvedMachineLayoutHeader [copy] {
+    roots: ResolvedLayoutRoots;
+    selected_handle: u64;
+    target_id: u32;
+    policy: u8;
+    functions: SliceRange;
+}
+
+public data WorkBudget5 [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public data X86BranchRelaxationRecordHeader [copy] {
+    roots: ResolvedLayoutRoots;
+    target_id: u32;
+    policy: u8;
+    budget: WorkBudget5;
+    usage: WorkBudget5;
+    layout_handle: u64;
+    layout_roots: ResolvedLayoutRoots;
+    has_audit: bool;
+}
+
+public data OptimizedMachineLayoutReceipts [copy] {
+    baseline: ResolvedLayoutRoots;
+    context_plan_handle: u64;
+    encoding_handle: u64;
+    program_layout_handle: u64;
+    program_layout_roots: ResolvedLayoutRoots;
+    program_layout_target_id: u32;
+    context_target_id: u32;
+    selections_match_phase: bool;
+    facts_budget: WorkBudget5;
+    budget: WorkBudget5;
+    has_threading: bool;
+    threading_usage: WorkBudget5;
+    relaxation_kind: u8;
+    relaxation_usage: WorkBudget5;
+    relaxation_record: X86BranchRelaxationRecordHeader;
+    has_elision: bool;
+    elision_usage: WorkBudget5;
+}
+
+public machine range_valid(
+    r: SliceRange,
+    pool_len: u64
+) -> bool {
+    r.start <= r.end && r.end <= pool_len
+}
+
+public machine work_budget_eq(
+    a: WorkBudget5,
+    b: WorkBudget5
+) -> bool {
+    a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
+        && a.iterations == b.iterations
+}
+
+public machine work_usage_within(
+    usage: WorkBudget5,
+    budget: WorkBudget5
+) -> bool {
+    usage.rule_evaluations <= budget.rule_evaluations && usage.candidates <= budget.candidates && usage.validation_steps <= budget.validation_steps
+        && usage.commits <= budget.commits && usage.iterations <= budget.iterations
+}
+
+public machine resolved_layout_roots_eq(
+    a: ResolvedLayoutRoots,
+    b: ResolvedLayoutRoots
+) -> bool {
+    a.machine_handle == b.machine_handle && a.pre_layout_handle == b.pre_layout_handle
+}
+
+// Mirrors `ResolvedMachineLayout::function` with O(1) dense 1-based MachineId
+// probe before linear fallback.
+public machine resolved_layout_function(
+    functions: @[ResolvedSelectedFunctionLayout],
+    machine: u64
+) -> OptIndex
+    terminates?
+{
+    match machine > 0u64 && (machine -1u64) < functions.length {
+        true -> {
+            let idx: u64 =
+            machine -1u64;
+            match functions[idx].machine == machine {
+                true -> OptIndex { found: true, index: idx },
+                _ -> walk(functions, machine, 0u64)
+            }
+        },
+        _ -> walk(functions, machine, 0u64)
+    }
+
+    machine walk(
+        functions: @[ResolvedSelectedFunctionLayout],
+        machine: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> walk(functions, machine, i + 1u64)
+                },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine count_layout_blocks(
+    functions: @[ResolvedSelectedFunctionLayout],
+    blocks_pool_len: u64
+) -> u64
+    terminates?
+{
+    walk(functions, blocks_pool_len, 0u64, 0u64)
+
+    machine walk(
+        rows: @[ResolvedSelectedFunctionLayout],
+        pool_len: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let r: SliceRange = rows[i].blocks;
+                let n: u64 = match r.start <= r.end && r.end <= pool_len {
+                    true -> r.end - r.start,
+                    _ -> 0u64
+                };
+                let next_acc: u64 = match acc <= U64_MAX - n {
+                    true -> acc + n,
+                    _ -> U64_MAX
+                };
+                walk(rows, pool_len, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `OptimizedMachineLayout::validate_receipts`.
+public machine validate_optimized_layout_receipts(
+    r: @OptimizedMachineLayoutReceipts,
+    phase: u8,
+    phase_opts: @[u16],
+    phase_opts_len: u64,
+    arch: u8
+) -> u8
+    terminates?
+{
+    let selected: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(phase, phase_opts, phase_opts_len, arch);
+    match selected.status != |rp|::LAYOUT_CAT_OK {
+        true -> RECEIPT_ERR_CATALOG,
+        _ -> {
+            let exec_relax: bool = r.relaxation_kind != RELAX_RUN_NONE;
+            match !r.selections_match_phase || selected.thread_direct_branches != r.has_threading || selected.relax_conditional_branches != exec_relax
+                    || selected.elide_fallthrough_jumps != r.has_elision {
+                true -> RECEIPT_ERR_SELECTION_MISMATCH,
+                _ -> {
+                    let base_ok: bool = work_budget_eq(r.budget, r.facts_budget) && r.baseline.machine_handle == r.context_plan_handle && r.baseline.pre_layout_handle == r.encoding_handle
+                        && resolved_layout_roots_eq(r.program_layout_roots, r.baseline) && r.program_layout_target_id == r.context_target_id && (!r.has_threading
+                        || work_usage_within(r.threading_usage, r.budget)) && (!r.has_elision || work_usage_within(r.elision_usage, r.budget));
+                    match base_ok {
+                        false -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH,
+                        true ->
+                            match r.relaxation_kind {
+                                1u8 -> {
+                                    let rec: X86BranchRelaxationRecordHeader = r.relaxation_record;
+                                    let rec_ok: bool = resolved_layout_roots_eq(rec.roots, r.baseline) && rec.target_id == r.context_target_id
+                                        && resolved_layout_roots_eq(rec.layout_roots, r.baseline) && work_budget_eq(rec.budget, r.budget) && work_usage_within(
+                                        rec.usage,
+                                        r.budget
+                                    ) && (r.has_elision || rec.layout_handle == r.program_layout_handle);
+                                    match rec_ok {
+                                        true -> RECEIPT_OK,
+                                        _ -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
+                                    }
+                                },
+                                2u8 ->
+                                    match r.has_elision && work_usage_within(r.relaxation_usage, r.budget) {
+                                        true -> RECEIPT_OK,
+                                        _ -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
+                                    },
+                                _ -> RECEIPT_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encoded_body_contracts_into_placement(
+    self_frame_handle: u64,
+    self_context_handle: u64,
+    program_frame_handle: u64,
+    program_context_handle: u64,
+    frame_structurally_eq: bool,
+    context_structurally_eq: bool
+) -> bool {
+    (self_frame_handle == program_frame_handle || frame_structurally_eq) && (self_context_handle == program_context_handle || context_structurally_eq)
+}
