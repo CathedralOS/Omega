@@ -1,0 +1,194 @@
+use reference_views.omg as rv;
+use entry_values.omg as ev;
+
+public trait PsiSemanticsReferenceViewsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reference_view_reborrow_and_mutability_upgrade_test()
+    satisfies PsiSemanticsReferenceViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let view_mut: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+        payload_type_id: 7u32,
+        byte_capacity: 0u64,
+        access: |rv|::RV_ACCESS_MUTABLE
+    };
+    let view_shared: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+        payload_type_id: 7u32,
+        byte_capacity: 0u64,
+        access: |rv|::RV_ACCESS_SHARED
+    };
+    let view_other: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+        payload_type_id: 8u32,
+        byte_capacity: 0u64,
+        access: |rv|::RV_ACCESS_SHARED
+    };
+
+    // Mutable view can be reborrowed as Shared; Shared cannot be reborrowed as Mutable.
+    expect(|rv|::descriptor_reborrow_shapes_match(view_mut, |rv|::RV_ACCESS_MUTABLE, |rv|::RV_ACCESS_NONE, view_shared, |rv|::RV_ACCESS_SHARED));
+    expect(!|rv|::descriptor_reborrow_shapes_match(view_shared, |rv|::RV_ACCESS_SHARED, |rv|::RV_ACCESS_NONE, view_mut, |rv|::RV_ACCESS_MUTABLE));
+    expect(!|rv|::descriptor_reborrow_shapes_match(view_mut, |rv|::RV_ACCESS_MUTABLE, |rv|::RV_ACCESS_NONE, view_other, |rv|::RV_ACCESS_SHARED));
+
+    // Mutability upgrade: Shared -> Mutable on same geometry succeeds; Shared -> Shared fails.
+    let ref_shared: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_REFERENCE,
+        payload_type_id: 12u32,
+        byte_capacity: 0u64,
+        access: |rv|::RV_ACCESS_SHARED
+    };
+    let ref_mut: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_REFERENCE,
+        payload_type_id: 12u32,
+        byte_capacity: 0u64,
+        access: |rv|::RV_ACCESS_MUTABLE
+    };
+    expect(|rv|::mutability_upgrade_shapes_match(ref_shared, |rv|::RV_ACCESS_NONE, ref_mut));
+    expect(!|rv|::mutability_upgrade_shapes_match(ref_shared, |rv|::RV_ACCESS_NONE, ref_shared));
+    expect(|rv|::mutability_upgrade_shapes_match(view_shared, |rv|::RV_ACCESS_NONE, view_mut));
+}
+
+machine resident_reference_owner_and_plan_validation_test()
+    satisfies PsiSemanticsReferenceViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let owner: |rv|::ResidentOwnerSpec = |rv|::ResidentOwnerSpec {
+        is_record: true,
+        owns_linear_claim: true,
+        base_field_id: 1u32,
+        length_field_id: 2u32
+    };
+    mutable fields: [|rv|::ResidentFieldRow; 2];
+    fields[0u64] = |rv|::ResidentFieldRow {
+        field_id: 1u32,
+        is_erased: false,
+        is_address: true,
+        is_u64_unsigned: false
+    };
+    fields[1u64] = |rv|::ResidentFieldRow {
+        field_id: 2u32,
+        is_erased: false,
+        is_address: false,
+        is_u64_unsigned: true
+    };
+
+    mutable domains: [|rv|::ResidentDomainRow; 2];
+    domains[0u64] = |rv|::ResidentDomainRow { domain_id: 10u32, carrier_type_id: 100u32 };
+    domains[1u64] = |rv|::ResidentDomainRow { domain_id: 11u32, carrier_type_id: 100u32 };
+    mutable plans: [u32; 2];
+    plans[0u64] = 200u32;
+    plans[1u64] = 201u32;
+
+    let res_shared: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_REFERENCE,
+        payload_type_id: 200u32,
+        byte_capacity: 0u64,
+        access: |rv|::RV_ACCESS_SHARED
+    };
+    let res_mut: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_REFERENCE,
+        payload_type_id: 200u32,
+        byte_capacity: 0u64,
+        access: |rv|::RV_ACCESS_MUTABLE
+    };
+
+    expect(|rv|::validate_resident_reference_plan(
+        100u32,
+        owner,
+        @fields[..],
+        2u64,
+        res_shared,
+        |rv|::RV_ACCESS_MUTABLE,
+        10u32,
+        11u32,
+        @domains[..],
+        2u64,
+        @plans[..],
+        2u64
+    ) == |rv|::RES_OK);
+    // Cannot upgrade Shared source access to Mutable result access.
+    expect(|rv|::validate_resident_reference_plan(
+        100u32,
+        owner,
+        @fields[..],
+        2u64,
+        res_mut,
+        |rv|::RV_ACCESS_SHARED,
+        10u32,
+        11u32,
+        @domains[..],
+        2u64,
+        @plans[..],
+        2u64
+    ) == |rv|::RES_ERR_ACCESS);
+    // Duplicate domain roles rejected.
+    expect(|rv|::validate_resident_reference_plan(
+        100u32,
+        owner,
+        @fields[..],
+        2u64,
+        res_shared,
+        |rv|::RV_ACCESS_SHARED,
+        10u32,
+        10u32,
+        @domains[..],
+        2u64,
+        @plans[..],
+        2u64
+    ) == |rv|::RES_ERR_DOMAINS);
+}
+
+machine entry_values_selection_qualifications_and_accessor_boundary_test()
+    satisfies PsiSemanticsReferenceViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable contracts: [u32; 2];
+    contracts[0u64] = 5u32;
+    contracts[1u64] = 6u32;
+    mutable descs: [|ev|::CallableDescriptorRow; 1];
+    descs[0u64] = |ev|::CallableDescriptorRow { descriptor_id: 40u32, contract_id: 5u32, machine_id: 77u32 };
+
+    let hit: |ev|::SelectedMachineResult = |ev|::selected_callable_machine(true, 5u32, 40u32, 5u32, @contracts[..], 2u64, @descs[..], 1u64);
+    expect(hit.found && hit.machine_id == 77u32);
+    let miss: |ev|::SelectedMachineResult = |ev|::selected_callable_machine(true, 6u32, 40u32, 5u32, @contracts[..], 2u64, @descs[..], 1u64);
+    expect(!miss.found);
+
+    mutable quals: [u32; 4];
+    quals[0u64] = 30u32;
+    mutable add: [u32; 3];
+    add[0u64] = 10u32;
+    add[1u64] = 30u32;
+    add[2u64] = 20u32;
+    let qlen: u64 = |ev|::absorb_qualifications(@mutable quals[..], 1u64, @add[..], 3u64);
+    expect(qlen == 3u64 && quals[0u64] == 10u32 && quals[1u64] == 20u32 && quals[2u64] == 30u32);
+
+    let proj_ok: |ev|::AccessRegionProjectionResult = |ev|::validate_access_region_leaf(32u32, 32u32, 4u64, 32u64, 16u64, 12u64, 8u64);
+    expect(proj_ok.status == |ev|::ACC_OK && proj_ok.byte_offset == 24u64);
+    let proj_oob: |ev|::AccessRegionProjectionResult = |ev|::validate_access_region_leaf(32u32, 32u32, 4u64, 32u64, 16u64, 10u64, 8u64);
+    expect(proj_oob.status == |ev|::ACC_ERR_BOUNDS_OR_OVERFLOW);
+
+    expect(|ev|::validate_accessor_structural_read(|ev|::ACC_OP_READ, false) == |ev|::ACC_ERR_NON_COPYABLE_READ);
+    expect(|ev|::validate_accessor_structural_read(|ev|::ACC_OP_WRITE, false) == |ev|::ACC_OK);
+}

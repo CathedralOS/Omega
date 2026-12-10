@@ -81,9 +81,12 @@ impl TerminalScalarValue {
         else {
             return None;
         };
+        if contract != expected {
+            return None;
+        }
         catalog.contract(expected)?;
         let selected = catalog.descriptor(descriptor)?;
-        (contract == expected && selected.contract == expected).then_some(selected.machine)
+        (selected.contract == expected).then_some(selected.machine)
     }
 
     pub fn zero(scalar_type: ScalarType) -> Option<Self> {
@@ -182,7 +185,9 @@ impl TerminalStructuralValue {
                 self.qualifications.push(*domain);
             }
         }
-        self.qualifications.sort();
+        if self.qualifications.len() > 1 {
+            self.qualifications.sort_unstable();
+        }
     }
 }
 
