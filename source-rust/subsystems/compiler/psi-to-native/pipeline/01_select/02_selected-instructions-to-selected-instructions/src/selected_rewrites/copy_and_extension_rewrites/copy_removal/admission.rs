@@ -100,6 +100,63 @@ fn origin_mentions(
     }
 }
 
+fn home_root(parents: &mut [usize], register: VirtualRegisterId) -> usize {
+    let mut root = register.0 as usize;
+    while parents[root] != root {
+        parents[root] = parents[parents[root]];
+        root = parents[root];
+    }
+    root
+}
+
+fn share_home(parents: &mut [usize], left: VirtualRegisterId, right: VirtualRegisterId) {
+    let left = home_root(parents, left);
+    let right = home_root(parents, right);
+    parents[right] = left;
+}
+
+// Transport bindings and tied operands constrain distinct virtual registers to
+// the same home. Include every binding here, even if later liveness drops it.
+fn same_home_parents(function: &SelectedFunction) -> Vec<usize> {
+    let mut parents: Vec<_> = (0..function.virtual_registers.len()).collect();
+    for block in &function.blocks {
+        for successor in terminator_successors(&block.terminator) {
+            for binding in &successor.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    share_home(&mut parents, argument, parameter);
+                }
+            }
+            if let Some(case) = &successor.structural_case {
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers {
+                        argument,
+                        parameter,
+                    } = payload.transport
+                    {
+                        share_home(&mut parents, argument, parameter);
+                    }
+                }
+            }
+        }
+        for instruction in block_instructions(block) {
+            for operand in &instruction.operands {
+                if let Some(tied) = operand.tied_to {
+                    share_home(
+                        &mut parents,
+                        operand.virtual_register,
+                        instruction.operands[usize::from(tied)].virtual_register,
+                    );
+                }
+            }
+        }
+    }
+    parents
+}
+
 pub(crate) fn admit<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -266,10 +323,18 @@ pub(crate) fn admit<'source>(
         return Err(CopyRemovalError::UnsupportedUse);
     }
     let last = uses.last().map(|site| site.position).unwrap_or(0);
-    for instruction in &block.instructions[copy_index + 1..last] {
-        if instruction.operands.iter().any(|operand| {
-            operand.access != RegisterOperandAccess::Use && operand.virtual_register == input
-        }) {
+    let mut intervening_definitions = block.instructions[copy_index + 1..last]
+        .iter()
+        .flat_map(|instruction| &instruction.operands)
+        .filter(|operand| operand.access.writes())
+        .map(|operand| operand.virtual_register)
+        .peekable();
+    if intervening_definitions.peek().is_some() {
+        let mut parents = same_home_parents(function);
+        let input_home = home_root(&mut parents, input);
+        if intervening_definitions
+            .any(|definition| home_root(&mut parents, definition) == input_home)
+        {
             return Err(CopyRemovalError::UnsupportedUse);
         }
     }
@@ -565,4 +630,109 @@ fn lower_register(
     } else {
         id.0
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use operation_operands::values::ValueBinding;
+    use register_environment::baseline_target_register_environment;
+    use selected_instruction_analyses::rewriting::instruction;
+    use selected_instructions::{SelectedProgram, SelectedSuccessorRole, SelectedValueBinding};
+    use semantic_vocabulary::ValueId;
+    use std::sync::Arc;
+
+    #[test]
+    fn retains_a_snapshot_across_a_write_to_its_loop_parameter_home() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let copy_row = environment
+            .constraint(environment.selected_keys().copy_i64)
+            .unwrap();
+        let mut function = caller_and_callee(&environment).caller;
+        function.calls.clear();
+
+        let header = function.blocks[1].id;
+        let value = |index| ValueId::new(index + 1).unwrap();
+        for (index, register) in function.virtual_registers.iter_mut().enumerate() {
+            register.entry_fixed_view = None;
+            register.origin = VirtualRegisterOrigin::BlockParameter {
+                block: header,
+                parameter_index: index,
+                source_value: value(index as u64),
+            };
+        }
+        let copies = [(0, 2), (1, 3), (2, 4), (3, 5)];
+        for (index, &(_, output)) in copies.iter().enumerate() {
+            let mut register = function.virtual_registers[0].clone();
+            register.id = VirtualRegisterId(output);
+            register.origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(index as u32),
+                source_value: value(u64::from(output)),
+            };
+            function.virtual_registers.push(register);
+        }
+        function.blocks[0].instructions = copies
+            .into_iter()
+            .enumerate()
+            .map(|(index, (input, output))| {
+                instruction(
+                    SelectedInstructionId(index as u32),
+                    SelectedInstructionKind::CopyI64,
+                    copy_row,
+                    &[VirtualRegisterId(input), VirtualRegisterId(output)],
+                )
+            })
+            .collect();
+
+        let scalar_type = function.virtual_registers[0].scalar_type;
+        let SelectedTerminator::Jump {
+            instruction,
+            successor,
+        } = &mut function.blocks[0].terminator
+        else {
+            panic!("expected the fixture's jump");
+        };
+        instruction.id = SelectedInstructionId(4);
+        successor.role = SelectedSuccessorRole::EdgeTransferContinuation;
+        successor.bindings = [(5, 0), (4, 1)]
+            .into_iter()
+            .map(|(argument, parameter)| SelectedValueBinding {
+                semantic: ValueBinding {
+                    argument: value(u64::from(argument)),
+                    parameter: value(u64::from(parameter)),
+                    scalar_type,
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(argument),
+                    parameter: VirtualRegisterId(parameter),
+                },
+            })
+            .collect();
+        terminator_instruction_mut(&mut function.blocks[1].terminator).id =
+            SelectedInstructionId(5);
+
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = environment.target();
+        plan.entry = function.machine;
+        plan.functions = vec![function].into();
+        let program = SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([1; 32]),
+        };
+        let budget = OptimizationWorkBudget::new(1, 1, 1000, 1, 1).unwrap();
+        let remove = |copy| {
+            super::super::remove_selected_copy(
+                &program,
+                0,
+                SelectedInstructionId(copy),
+                &environment,
+                budget,
+            )
+        };
+        assert!(remove(0).is_ok());
+        assert!(matches!(remove(1), Err(CopyRemovalError::UnsupportedUse)));
+    }
 }
