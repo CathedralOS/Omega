@@ -174,32 +174,39 @@ impl Sha256 {
 
 #[inline]
 fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
-    let mut w = [0u32; 64];
-    for (dst, src) in w[..16].iter_mut().zip(block.as_chunks::<4>().0) {
-        *dst = u32::from_be_bytes(*src);
+    let mut message_schedule = [0u32; 64];
+    for (schedule_word, block_word) in message_schedule[..16]
+        .iter_mut()
+        .zip(block.as_chunks::<4>().0)
+    {
+        *schedule_word = u32::from_be_bytes(*block_word);
     }
-    for i in 16..64 {
-        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
-            .wrapping_add(s1);
+    for schedule_index in 16..64 {
+        let small_sigma0 = message_schedule[schedule_index - 15].rotate_right(7)
+            ^ message_schedule[schedule_index - 15].rotate_right(18)
+            ^ (message_schedule[schedule_index - 15] >> 3);
+        let small_sigma1 = message_schedule[schedule_index - 2].rotate_right(17)
+            ^ message_schedule[schedule_index - 2].rotate_right(19)
+            ^ (message_schedule[schedule_index - 2] >> 10);
+        message_schedule[schedule_index] = message_schedule[schedule_index - 16]
+            .wrapping_add(small_sigma0)
+            .wrapping_add(message_schedule[schedule_index - 7])
+            .wrapping_add(small_sigma1);
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
 
-    for i in 0..64 {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = g ^ (e & (f ^ g));
+    for round_index in 0..64 {
+        let big_sigma1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let choose = g ^ (e & (f ^ g));
         let temp1 = h
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(K[i])
-            .wrapping_add(w[i]);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj = (a & b) ^ (a & c) ^ (b & c);
-        let temp2 = s0.wrapping_add(maj);
+            .wrapping_add(big_sigma1)
+            .wrapping_add(choose)
+            .wrapping_add(K[round_index])
+            .wrapping_add(message_schedule[round_index]);
+        let big_sigma0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let majority = (a & b) ^ (a & c) ^ (b & c);
+        let temp2 = big_sigma0.wrapping_add(majority);
 
         h = g;
         g = f;
