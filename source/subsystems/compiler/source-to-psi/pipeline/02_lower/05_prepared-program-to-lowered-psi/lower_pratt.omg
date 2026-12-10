@@ -1549,8 +1549,31 @@ public machine lower_qualified_atom(
                 _ -> 64
             };
             let ok_p: bool = |mono|::parse_explicit_gargs(src, prog, mono, tpl_did, args_s, args_e, @cur_s, cur_d, @mutable sub);
-            match ok_p {
-                true -> |mono|::instantiate_decl(src, prog, mono, tpl_did, @sub, next_d),
+            transition {
+                ok_p && prog.decls[tpl_did].kind == |arena|::DECL_DATA -> |mono|::instantiate_decl(src, prog, mono, tpl_did, @sub, next_d),
+                ok_p && prog.decls[tpl_did].kind == |arena|::DECL_ALIAS && |mcor|::check_gparam_bounds(prog, mono, tpl_did, @sub) ->
+                    resolve_constructor_alias(src, prog, mono, tpl_did, @sub, next_d),
+                _ -> 0
+            }
+        }
+        machine resolve_constructor_alias(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            did: u64,
+            sub: @|mcor|::TypeSubst,
+            depth: u64
+        ) -> u64
+            requires did < |arena|::MAX_DECLS
+            terminates?
+        {
+            let alias: |ptab|::Decl = prog.decls[did];
+            let caller_fid: u64 = prog.mods.active_fid;
+            prog.mods.active_fid = alias.file_id;
+            let resolved: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, alias.alias_type_start, alias.alias_type_len, sub, depth);
+            prog.mods.active_fid = caller_fid;
+            transition resolved.ok && |fir|::is_data_type(resolved.type_id) {
+                true -> |fir|::data_decl_id(resolved.type_id),
                 _ -> 0
             }
         }
@@ -1575,7 +1598,12 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let tpl_did: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_DATA);
+            // Bind the arguments to the authored declaration before expanding an alias RHS.
+            let data_did: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_DATA);
+            let tpl_did: u64 = match data_did == 0 {
+                true -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_ALIAS),
+                _ -> data_did
+            };
             let cdid: u64 = match tpl_did > 0 && tpl_did < |arena|::MAX_DECLS {
                 true -> inst_q_data(src, prog, mono, tpl_did, args_s, args_e),
                 _ -> 0
@@ -1607,7 +1635,12 @@ public machine lower_qualified_atom(
             requires v_i < 4094
             terminates?
         {
-            let tpl_did: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_DATA);
+            // Bind the arguments to the authored declaration before expanding an alias RHS.
+            let data_did: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_DATA);
+            let tpl_did: u64 = match data_did == 0 {
+                true -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_ALIAS),
+                _ -> data_did
+            };
             let cdid: u64 = match tpl_did > 0 && tpl_did < |arena|::MAX_DECLS {
                 true -> inst_q_data(src, prog, mono, tpl_did, args_s, args_e),
                 _ -> 0
@@ -3649,79 +3682,33 @@ public machine lower_turbofish_atom(
         let cur_s: |mcor|::TypeSubst = mono.cur_subst;
         let cur_d: u64 = mono.cur_depth;
         let rt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, ts_s, ts_l, @cur_s, cur_d);
-        match rt.ok && |fir|::is_data_type(rt.type_id) {
+        let ty: u16 = |fir|::strip_domains(prog, rt.type_id);
+        let elem: u16 = |fir|::strip_domains(prog, rt.elem_type);
+        let layout_subject: u16 = match ty == |fir|::TY_ARRAY {
+            true -> elem,
+            _ -> ty
+        };
+        match rt.ok && |fir|::is_data_type(layout_subject) {
             true -> {
-                _ = |ldin|::refresh_data_layout_with_prov(src, prog, prov, |fir|::data_decl_id(rt.type_id));
+                _ = |ldin|::refresh_data_layout_with_prov(src, prog, prov, |fir|::data_decl_id(layout_subject));
             },
             _ -> {
             }
         };
-        let is_ls: bool = rt.ok && |fir|::is_layout_storage_type(rt.type_id);
-        let is_at: bool = rt.ok && |fir|::is_atomic_type(rt.type_id);
-        let is_er: bool = rt.ok && |fir|::is_erased_type(prog, rt.type_id);
-        let sz: u64 = match rt.ok {
-            true ->
-                match is_ls {
-                    true -> get_ls_sz(prog, |fir|::layout_storage_tid(rt.type_id)),
-                    _ ->
-                        match is_at {
-                            true -> get_ls_sz(prog, |fir|::atomic_type_tid(rt.type_id)),
-                            _ ->
-                                match |fir|::is_data_type(rt.type_id) {
-                                    true -> get_d_sz(prog, |fir|::data_decl_id(rt.type_id)),
-                                    _ ->
-                                        match rt.type_id == |fir|::TY_ARRAY {
-                                            true -> arr_byte_sz(prog, rt.elem_type, rt.array_len),
-                                            _ ->
-                                                match rt.type_id == |fir|::TY_SLICE {
-                                                    true -> 16,
-                                                    _ -> |fir|::scalar_byte_size(rt.type_id)
-                                                }
-                                        }
-                                }
-                        }
-                },
-            _ -> 0
-        };
-        let al: u64 = match rt.ok {
-            true ->
-                match is_ls {
-                    true -> get_ls_al(prog, |fir|::layout_storage_tid(rt.type_id)),
-                    _ ->
-                        match is_at {
-                            true -> get_ls_al(prog, |fir|::atomic_type_tid(rt.type_id)),
-                            _ ->
-                                match |fir|::is_data_type(rt.type_id) {
-                                    true -> get_d_al(prog, |fir|::data_decl_id(rt.type_id)),
-                                    _ ->
-                                        match rt.type_id == |fir|::TY_ARRAY {
-                                            true ->
-                                                match |fir|::is_layout_storage_type(rt.elem_type) {
-                                                    true -> get_ls_al(prog, |fir|::layout_storage_tid(rt.elem_type)),
-                                                    _ ->
-                                                        match |fir|::is_data_type(rt.elem_type) {
-                                                            true -> get_d_al(prog, |fir|::data_decl_id(rt.elem_type)),
-                                                            _ -> |fir|::scalar_align(rt.elem_type)
-                                                        }
-                                                },
-                                            _ ->
-                                                match rt.type_id == |fir|::TY_SLICE {
-                                                    true -> 8,
-                                                    _ -> |fir|::scalar_align(rt.type_id)
-                                                }
-                                        }
-                                }
-                        }
-                },
-            _ -> 1
-        };
-        let qv: u64 = match is_sz {
-            true -> sz,
-            _ -> al
-        };
+        let array: bool = ty == |fir|::TY_ARRAY;
         transition {
-            !rt.ok || is_er -> fail_lq(ir, pos),
-            _ -> emit_lq_const(qv, next_i, pos, ir)
+            !rt.ok || |fir|::is_erased_type(prog, rt.type_id) -> fail_lq(ir, pos),
+            array && (elem == |fir|::TY_ARRAY || elem == |fir|::TY_NONE || |fir|::is_erased_type(prog, rt.elem_type)) -> fail_lq(ir, pos),
+            _ -> {
+                let qv: u64 = match is_sz {
+                    true -> |mcor|::type_byte_size_mono(prog, ty, elem, rt.array_len),
+                    _ -> |mcor|::type_align_mono(prog, ty, elem)
+                };
+                transition array && is_sz && rt.array_len > 0 && qv == 0 && |mcor|::type_byte_size_mono(prog, elem, 0, 0) > 0 {
+                    true -> fail_lq(ir, pos),
+                    _ -> emit_lq_const(qv, next_i, pos, ir)
+                }
+            }
         }
     }
 
@@ -3747,117 +3734,6 @@ public machine lower_turbofish_atom(
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_U64, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 167, pos)
-        }
-    }
-
-    machine get_ls_sz(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> u64
-        terminates?
-    {
-        transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> r_lsz(prog, tid),
-            _ -> 0
-        }
-        machine r_lsz(
-            prog: @|pops|::ProgramArena,
-            tid: u64
-        ) -> u64
-            requires tid < |arena|::MAX_TYPES
-            terminates?
-        {
-            prog.types[tid].byte_size
-        }
-    }
-
-    machine get_ls_al(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> u64
-        terminates?
-    {
-        transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> r_lal(prog, tid),
-            _ -> 1
-        }
-        machine r_lal(
-            prog: @|pops|::ProgramArena,
-            tid: u64
-        ) -> u64
-            requires tid < |arena|::MAX_TYPES
-            terminates?
-        {
-            prog.types[tid].align
-        }
-    }
-
-    machine get_d_sz(
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        terminates?
-    {
-        transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> r_sz(prog, did),
-            _ -> 0
-        }
-        machine r_sz(
-            prog: @|pops|::ProgramArena,
-            did: u64
-        ) -> u64
-            requires did < |arena|::MAX_DECLS
-            terminates?
-        {
-            prog.decls[did].byte_size
-        }
-    }
-
-    machine get_d_al(
-        prog: @|pops|::ProgramArena,
-        did: u64
-    ) -> u64
-        terminates?
-    {
-        transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> r_al(prog, did),
-            _ -> 1
-        }
-        machine r_al(
-            prog: @|pops|::ProgramArena,
-            did: u64
-        ) -> u64
-            requires did < |arena|::MAX_DECLS
-            terminates?
-        {
-            prog.decls[did].align
-        }
-    }
-
-    machine arr_byte_sz(
-        prog: @|pops|::ProgramArena,
-        ety: u16,
-        cnt: u64
-    ) -> u64
-        terminates?
-    {
-        let esz: u64 = match {
-            |fir|::is_layout_storage_type(ety) -> get_ls_sz(prog, |fir|::layout_storage_tid(ety)),
-            |fir|::is_data_type(ety) -> get_d_sz(prog, |fir|::data_decl_id(ety)),
-            _ -> |fir|::scalar_byte_size(ety)
-        };
-        let eal: u64 = match {
-            |fir|::is_layout_storage_type(ety) -> get_ls_al(prog, |fir|::layout_storage_tid(ety)),
-            |fir|::is_data_type(ety) -> get_d_al(prog, |fir|::data_decl_id(ety)),
-            _ -> |fir|::scalar_align(ety)
-        };
-        let stride: u64 = match eal > 1 {
-            true -> |arena|::align_up(esz, eal),
-            _ -> esz
-        };
-        transition stride <= 65536 && cnt <= 1024 {
-            true -> (stride * cnt),
-            _ -> 0
         }
     }
 
