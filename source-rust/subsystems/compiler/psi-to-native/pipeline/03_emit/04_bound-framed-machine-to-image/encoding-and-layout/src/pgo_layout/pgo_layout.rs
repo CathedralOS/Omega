@@ -29,7 +29,6 @@ use machine_code::{
 };
 use profile::WEIGHT_HOT;
 use selected_instructions::{SelectedBlockId, SelectedInstructionId};
-use std::collections::BTreeMap;
 use target::Architecture;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,13 +469,16 @@ fn rebuild_reordered_fragment(
         .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
 
     // Index old epilogues by `(block, return_instruction)` so they follow their reordered blocks.
-    let mut old_epilogues: BTreeMap<(SelectedBlockId, SelectedInstructionId), FunctionAppliedFrameEpilogue> =
-        BTreeMap::new();
-    for ep in epilogues.drain(..) {
-        if old_epilogues
-            .insert((ep.block, ep.return_instruction), ep)
-            .is_some()
-        {
+    let mut old_epilogues: Vec<(
+        (SelectedBlockId, SelectedInstructionId),
+        Option<FunctionAppliedFrameEpilogue>,
+    )> = epilogues
+        .drain(..)
+        .map(|ep| ((ep.block, ep.return_instruction), Some(ep)))
+        .collect();
+    if old_epilogues.len() > 1 {
+        old_epilogues.sort_unstable_by_key(|&(key, _)| key);
+        if old_epilogues.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
         }
     }
@@ -484,11 +486,17 @@ fn rebuild_reordered_fragment(
     let mut new_bytes = Vec::with_capacity(old_bytes.len());
     new_bytes.extend_from_slice(prologue);
     let mut new_epilogues = Vec::with_capacity(old_epilogues.len());
+    let mut matched_epilogues = 0usize;
 
     for block in &mut fragment.blocks {
         let block_start = new_bytes.len() as u64;
         for row in &mut block.instructions {
-            if let Some(mut epilogue) = old_epilogues.remove(&(block.block, row.instruction)) {
+            if !old_epilogues.is_empty()
+                && let Ok(pos) = old_epilogues
+                    .binary_search_by_key(&(block.block, row.instruction), |&(key, _)| key)
+                && let Some(mut epilogue) = old_epilogues[pos].1.take()
+            {
+                matched_epilogues += 1;
                 let ep_start = usize::try_from(epilogue.function_offset)
                     .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
                 let ep_len = usize::try_from(epilogue.byte_count)
@@ -516,7 +524,7 @@ fn rebuild_reordered_fragment(
         block.byte_count = new_bytes.len() as u64 - block_start;
     }
 
-    if !old_epilogues.is_empty() {
+    if matched_epilogues != old_epilogues.len() {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
 

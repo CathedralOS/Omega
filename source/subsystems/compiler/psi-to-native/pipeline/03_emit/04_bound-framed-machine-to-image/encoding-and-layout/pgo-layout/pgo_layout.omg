@@ -1,0 +1,1625 @@
+// Profile-guided hot/cold basic-block layout, static branch-weight priors, natural loop detection,
+// and Pettis-Hansen trace chaining with safe conditional-branch sense inversion.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/pgo_layout/{profile.rs,pgo_layout.rs}`.
+
+public const WEIGHT_HOT: u64 = 100u64;
+public const WEIGHT_WARM: u64 = 10u64;
+public const WEIGHT_COLD: u64 = 1u64;
+
+public const TERM_NONE: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_COND: u8 = 2u8;
+
+public const NONE_IDX: u64 = 18446744073709551615u64;
+
+public data BlockSummary [copy] {
+    block_id: u32;
+    directly_cold: bool;
+    has_call: bool;
+    has_return: bool;
+    term_kind: u8;
+    taken_or_jump: u64;
+    fallthrough: u64;
+    can_flip: bool;
+}
+
+public data EmpiricalEdge [copy] {
+    src_block_id: u32;
+    dst_block_id: u32;
+    count: u64;
+}
+
+public data FlipCandidate [copy] {
+    src: u64;
+    taken: u64;
+    fall: u64;
+    cold_fall_hot_taken: bool;
+    delta: u64;
+    w_taken: u64;
+}
+
+public data JumpCandidate [copy] {
+    src: u64;
+    dst: u64;
+    weight: u64;
+    dst_warm: bool;
+}
+
+public data LayoutResult [copy] {
+    order_len: u64;
+    flipped_count: u64;
+    cold_count: u64;
+    loop_block_count: u64;
+}
+
+machine lookup_empirical_loop(
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    src_id: u32,
+    dst_id: u32,
+    idx: u64
+) -> u64
+    requires profile_count <= profile.length && idx <= profile_count
+    terminates by profile_count - idx
+{
+    transition (idx < profile_count) {
+        false -> NONE_IDX,
+        true -> {
+            let e: EmpiricalEdge = profile[idx];
+            match e.src_block_id == src_id && e.dst_block_id == dst_id {
+                true -> idx,
+                false -> lookup_empirical_loop(profile, profile_count, src_id, dst_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Check if every predecessor of `blk` is a conditional branch whose sibling arm is non-call and non-cold.
+machine check_only_cold_call_pred_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    blk: u64,
+    p: u64,
+    saw_pred: bool
+) -> bool
+    requires block_count <=
+    blocks.length && p <= block_count
+    terminates by block_count - p
+{
+    transition (p < block_count) {
+        false -> saw_pred,
+        true -> {
+            let pb: BlockSummary = blocks[p];
+            let edges_to_blk: bool = match pb.term_kind == TERM_JUMP {
+                true -> pb.taken_or_jump == blk,
+                false ->
+                    match pb.term_kind == TERM_COND {
+                        true -> pb.taken_or_jump == blk || pb.fallthrough == blk,
+                        false -> false
+                    }
+            };
+            match !edges_to_blk {
+                true -> check_only_cold_call_pred_loop(blocks, block_count, blk, p + 1u64, saw_pred),
+                false -> {
+                    match pb.term_kind != TERM_COND {
+                        true -> false,
+                        false -> {
+                            let sibling: u64 = match pb.taken_or_jump == blk {
+                                true -> pb.fallthrough,
+                                false -> pb.taken_or_jump
+                            };
+                            match sibling != blk && sibling < block_count && !blocks[sibling].has_call && !blocks[sibling].directly_cold {
+                                false -> false,
+                                true -> check_only_cold_call_pred_loop(blocks, block_count, blk, p + 1u64, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_cold_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    idx: u64,
+    is_cold: @mutable [bool]
+)
+    requires block_count <=
+    blocks.length && block_count <= is_cold.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> {
+        },
+        true -> {
+            match idx == 0u64 {
+                true -> {
+                    is_cold[0] = false;
+                },
+                false -> {
+                    let b: BlockSummary = blocks[idx];
+                    let cond_call_cold: bool = !b.directly_cold && b.has_call && !b.has_return && check_only_cold_call_pred_loop(
+                        blocks,
+                        block_count,
+                        idx,
+                        0u64,
+                        false
+                    );
+                    is_cold[idx] = b.directly_cold || cond_call_cold;
+                }
+            };
+            seed_cold_loop(blocks, block_count, idx + 1u64, is_cold)
+        }
+    }
+}
+
+machine cold_fixpoint_sweep_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    idx: u64,
+    changed: bool,
+    is_cold: @mutable [bool]
+) -> bool
+    requires block_count <=
+    blocks.length && block_count <= is_cold.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> changed,
+        true -> {
+            match idx == 0u64 || is_cold[idx] {
+                true -> cold_fixpoint_sweep_loop(blocks, block_count, idx + 1u64, changed, is_cold),
+                false -> {
+                    let b: BlockSummary = blocks[idx];
+                    let all_succ_cold: bool = match b.term_kind == TERM_JUMP {
+                        true -> b.taken_or_jump < block_count && is_cold[b.taken_or_jump],
+                        false ->
+                            match b.term_kind == TERM_COND {
+                                true -> b.taken_or_jump < block_count && b.fallthrough < block_count && is_cold[b.taken_or_jump] && is_cold[b.fallthrough],
+                                false -> false
+                            }
+                    };
+                    match all_succ_cold {
+                        true -> {
+                            is_cold[idx] = true;
+                            cold_fixpoint_sweep_loop(blocks, block_count, idx + 1u64, true, is_cold)
+                        },
+                        false -> cold_fixpoint_sweep_loop(blocks, block_count, idx + 1u64, changed, is_cold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cold_fixpoint_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    is_cold: @mutable [bool],
+    budget: u64
+)
+    requires block_count > 0u64 && block_count <=
+    blocks.length && block_count <= is_cold.length
+    terminates by budget
+{
+    transition (budget == 0u64) {
+        true -> {
+        },
+        false -> {
+            let changed: bool = cold_fixpoint_sweep_loop(blocks, block_count, 1u64, false, is_cold);
+            match !changed {
+                true -> {
+                },
+                false -> cold_fixpoint_loop(blocks, block_count, is_cold, budget - 1u64)
+            }
+        }
+    }
+}
+
+// Explicit-stack iterative DFS from block 0 to find back-edges `(tail, header)`.
+machine dfs_back_edges_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    state: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u8],
+    stack_len: u64,
+    back_tails: @mutable [u64],
+    back_headers: @mutable [u64],
+    back_count: u64,
+    budget: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+        && block_count <= state.length
+        && stack_len <= stack_node.length
+        && stack_len <= stack_edge.length
+        && back_count <= back_tails.length
+        && back_count <= back_headers.length
+    ensures result <= back_tails.length
+    terminates by budget
+{
+    transition (stack_len == 0u64 || budget == 0u64) {
+        true -> back_count,
+        false -> {
+            let top: u64 = stack_len - 1u64;
+            let u: u64 = stack_node[top];
+            let e_idx: u8 = stack_edge[top];
+            match u >= block_count {
+                true -> dfs_back_edges_loop(blocks, block_count, state, stack_node, stack_edge, top, back_tails, back_headers, back_count, budget - 1u64),
+                false -> {
+                    let b: BlockSummary = blocks[u];
+                    let has_edge: bool = match b.term_kind == TERM_JUMP {
+                        true -> e_idx == 0u8,
+                        false ->
+                            match b.term_kind == TERM_COND {
+                                true -> e_idx < 2u8,
+                                false -> false
+                            }
+                    };
+                    match !has_edge {
+                        true -> {
+                            state [u] = 2u8;
+                            dfs_back_edges_loop(blocks, block_count, state, stack_node, stack_edge, top, back_tails, back_headers, back_count, budget - 1u64)
+                        },
+                        false -> {
+                            let v: u64 = match e_idx == 0u8 {
+                                true -> b.taken_or_jump,
+                                false -> b.fallthrough
+                            };
+                            stack_edge[top] = e_idx + 1u8;
+                            match v >= block_count {
+                                true ->
+                                    dfs_back_edges_loop(
+                                        blocks,
+                                        block_count,
+                                        state,
+                                        stack_node,
+                                        stack_edge,
+                                        stack_len,
+                                        back_tails,
+                                        back_headers,
+                                        back_count,
+                                        budget - 1u64
+                                    ),
+                                false -> {
+                                    let st: u8 = state [v];
+                                    match st == 0u8 {
+                                        true -> {
+                                            match stack_len < stack_node.length && stack_len < stack_edge.length {
+                                                true -> {
+                                                    state [v] = 1u8;
+                                                    stack_node[stack_len] = v;
+                                                    stack_edge[stack_len] = 0u8;
+                                                    dfs_back_edges_loop(
+                                                        blocks,
+                                                        block_count,
+                                                        state,
+                                                        stack_node,
+                                                        stack_edge,
+                                                        stack_len + 1u64,
+                                                        back_tails,
+                                                        back_headers,
+                                                        back_count,
+                                                        budget - 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    dfs_back_edges_loop(
+                                                        blocks,
+                                                        block_count,
+                                                        state,
+                                                        stack_node,
+                                                        stack_edge,
+                                                        stack_len,
+                                                        back_tails,
+                                                        back_headers,
+                                                        back_count,
+                                                        budget - 1u64
+                                                    )
+                                            }
+                                        },
+                                        false -> {
+                                            match st == 1u8 && back_count < back_tails.length && back_count < back_headers.length {
+                                                true -> {
+                                                    back_tails[back_count] = u;
+                                                    back_headers[back_count] = v;
+                                                    dfs_back_edges_loop(
+                                                        blocks,
+                                                        block_count,
+                                                        state,
+                                                        stack_node,
+                                                        stack_edge,
+                                                        stack_len,
+                                                        back_tails,
+                                                        back_headers,
+                                                        back_count + 1u64,
+                                                        budget - 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    dfs_back_edges_loop(
+                                                        blocks,
+                                                        block_count,
+                                                        state,
+                                                        stack_node,
+                                                        stack_edge,
+                                                        stack_len,
+                                                        back_tails,
+                                                        back_headers,
+                                                        back_count,
+                                                        budget - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mark_loop_preds_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    curr: u64,
+    header: u64,
+    p: u64,
+    in_loop: @mutable [bool],
+    queue: @mutable [u64],
+    q_tail: u64
+) -> u64
+    requires block_count <=
+    blocks.length && block_count <= in_loop.length && p <= block_count && q_tail <= queue.length
+    ensures result <= queue.length
+    terminates by block_count - p
+{
+    transition (p < block_count) {
+        false -> q_tail,
+        true -> {
+            let pb: BlockSummary = blocks[p];
+            let goes_to_curr: bool = match pb.term_kind == TERM_JUMP {
+                true -> pb.taken_or_jump == curr,
+                false ->
+                    match pb.term_kind == TERM_COND {
+                        true -> pb.taken_or_jump == curr || pb.fallthrough == curr,
+                        false -> false
+                    }
+            };
+            match goes_to_curr && !in_loop[p] && p != header && q_tail < queue.length {
+                true -> {
+                    in_loop[p] = true;
+                    queue[q_tail] = p;
+                    mark_loop_preds_loop(blocks, block_count, curr, header, p + 1u64, in_loop, queue, q_tail + 1u64)
+                },
+                false -> mark_loop_preds_loop(blocks, block_count, curr, header, p + 1u64, in_loop, queue, q_tail)
+            }
+        }
+    }
+}
+
+machine flood_loop_body_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    header: u64,
+    in_loop: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: u64,
+    budget: u64
+)
+    requires block_count <=
+    blocks.length && block_count <= in_loop.length && q_head <= q_tail && q_tail <= queue.length
+    terminates by budget
+{
+    transition (q_head >= q_tail || budget == 0u64) {
+        true -> {
+        },
+        false -> {
+            let curr: u64 = queue[q_head];
+            let next_tail: u64 = mark_loop_preds_loop(blocks, block_count, curr, header, 0u64, in_loop, queue, q_tail);
+            match q_head + 1u64 <= next_tail && next_tail <= queue.length {
+                true -> flood_loop_body_loop(blocks, block_count, header, in_loop, queue, q_head + 1u64, next_tail, budget - 1u64),
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine mark_all_loops_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    idx: u64,
+    in_loop: @mutable [bool],
+    queue: @mutable [u64]
+)
+    requires block_count <=
+    blocks.length && block_count <= in_loop.length && back_count <= back_tails.length && back_count <= back_headers.length && idx <= back_count
+    terminates by back_count - idx
+{
+    transition (idx < back_count) {
+        false -> {
+        },
+        true -> {
+            let tail: u64 = back_tails[idx];
+            let header: u64 = back_headers[idx];
+            match header < block_count && header < in_loop.length && tail < block_count && tail < in_loop.length {
+                true -> {
+                    in_loop[header] = true;
+                    match !in_loop[tail] && queue.length > 0u64 {
+                        true -> {
+                            in_loop[tail] = true;
+                            queue[0] = tail;
+                            flood_loop_body_loop(blocks, block_count, header, in_loop, queue, 0u64, 1u64, 256u64);
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            mark_all_loops_loop(blocks, block_count, back_tails, back_headers, back_count, idx + 1u64, in_loop, queue)
+        }
+    }
+}
+
+machine is_back_edge_loop(
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    src: u64,
+    dst: u64,
+    idx: u64
+) -> bool
+    requires back_count <= back_tails.length && back_count <= back_headers.length && idx <= back_count
+    terminates by back_count - idx
+{
+    transition (idx < back_count) {
+        false -> false,
+        true -> {
+            match back_tails[idx] == src && back_headers[idx] == dst {
+                true -> true,
+                false -> is_back_edge_loop(back_tails, back_headers, back_count, src, dst, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_edge_weight(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    is_cold: @[bool],
+    in_loop: @[bool],
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    src: u64,
+    dst: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+        && block_count <= is_cold.length
+        && block_count <= in_loop.length
+        && profile_count <= profile.length
+        && back_count <= back_tails.length
+        && back_count <= back_headers.length
+{
+    match src < block_count && dst < block_count {
+        false -> WEIGHT_WARM,
+        true -> {
+            let emp_idx: u64 = lookup_empirical_loop(profile, profile_count, blocks[src].block_id, blocks[dst].block_id, 0u64);
+            match emp_idx < profile_count {
+                true -> profile[emp_idx].count,
+                false ->
+                    match is_cold[dst] {
+                        true -> WEIGHT_COLD,
+                        false ->
+                            match is_back_edge_loop(back_tails, back_headers, back_count, src, dst, 0u64) || (in_loop[src] && in_loop[dst]) {
+                                true -> WEIGHT_HOT,
+                                false -> WEIGHT_WARM
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine apply_empirical_cold_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    blk: u64,
+    is_cold: @mutable [bool]
+)
+    requires block_count <=
+    blocks.length && block_count <= is_cold.length && profile_count <= profile.length && blk <= block_count
+    terminates by block_count - blk
+{
+    transition (blk < block_count) {
+        false -> {
+        },
+        true -> {
+            match blk > 0u64 {
+                true -> {
+                    let mut_res: u64 = sum_empirical_in_loop(blocks, block_count, profile, profile_count, blocks[blk].block_id, 0u64, 0u64, false);
+                    // Sentinel NONE_IDX means no empirical edges covered `blk`.
+                    match mut_res != NONE_IDX {
+                        true -> {
+                            is_cold[blk] = mut_res == 0u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            apply_empirical_cold_loop(blocks, block_count, profile, profile_count, blk + 1u64, is_cold)
+        }
+    }
+}
+
+machine sum_empirical_in_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    dst_id: u32,
+    p: u64,
+    acc: u64,
+    found: bool
+) -> u64
+    requires block_count <=
+    blocks.length && profile_count <= profile.length && p <= block_count
+    terminates by block_count - p
+{
+    transition (p < block_count) {
+        false ->
+            match found {
+                true -> acc,
+                false -> NONE_IDX
+            },
+        true -> {
+            let pb: BlockSummary = blocks[p];
+            let has_edge: bool = match pb.term_kind == TERM_JUMP {
+                true -> pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == dst_id,
+                false ->
+                    match pb.term_kind == TERM_COND {
+                        true ->
+                            (pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == dst_id) || (pb.fallthrough < block_count && blocks[pb.fallthrough].block_id == dst_id),
+                        false -> false
+                    }
+            };
+            match !has_edge {
+                true -> sum_empirical_in_loop(blocks, block_count, profile, profile_count, dst_id, p + 1u64, acc, found),
+                false -> {
+                    let emp_idx: u64 = lookup_empirical_loop(profile, profile_count, pb.block_id, dst_id, 0u64);
+                    match emp_idx < profile_count {
+                        false -> sum_empirical_in_loop(blocks, block_count, profile, profile_count, dst_id, p + 1u64, acc, found),
+                        true -> {
+                            let c: u64 = profile[emp_idx].count;
+                            let next_acc: u64 = match c <= 1000000000000u64 && acc <= 1000000000000u64 {
+                                true -> acc + c,
+                                false -> 1000000000000u64
+                            };
+                            sum_empirical_in_loop(blocks, block_count, profile, profile_count, dst_id, p + 1u64, next_acc, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine chain_head_loop(
+    preceding: @[u64],
+    node: u64,
+    budget: u64
+) -> u64
+    terminates by budget
+{
+    transition (budget == 0u64 || node >= preceding.length) {
+        true -> node,
+        false -> {
+            let prev: u64 = preceding[node];
+            match prev == NONE_IDX {
+                true -> node,
+                false -> chain_head_loop(preceding, prev, budget - 1u64)
+            }
+        }
+    }
+}
+
+machine flip_cand_better(
+    a: FlipCandidate,
+    b: FlipCandidate
+) -> bool {
+    match a.cold_fall_hot_taken != b.cold_fall_hot_taken {
+        true -> a.cold_fall_hot_taken,
+        false ->
+            match a.delta != b.delta {
+                true -> a.delta > b.delta,
+                false ->
+                    match a.w_taken != b.w_taken {
+                        true -> a.w_taken > b.w_taken,
+                        false -> a.src < b.src
+                    }
+            }
+    }
+}
+
+machine insert_flip_step(
+    cands: @mutable [FlipCandidate],
+    pos: u64
+)
+    requires pos < cands.length
+    terminates by pos
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: FlipCandidate = cands[pos - 1u64];
+            let cur: FlipCandidate = cands[pos];
+            match flip_cand_better(cur, prev) {
+                true -> {
+                    cands[pos - 1u64] = cur;
+                    cands[pos] = prev;
+                    insert_flip_step(cands, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_flip_cands_loop(
+    cands: @mutable [FlipCandidate],
+    len: u64,
+    idx: u64
+)
+    requires len <= cands.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+        },
+        true -> {
+            insert_flip_step(cands, idx);
+            sort_flip_cands_loop(cands, len, idx + 1u64)
+        }
+    }
+}
+
+machine jump_cand_better(
+    a: JumpCandidate,
+    b: JumpCandidate
+) -> bool {
+    match a.weight != b.weight {
+        true -> a.weight > b.weight,
+        false ->
+            match a.dst_warm != b.dst_warm {
+                true -> a.dst_warm,
+                false -> a.src < b.src
+            }
+    }
+}
+
+machine insert_jump_step(
+    cands: @mutable [JumpCandidate],
+    pos: u64
+)
+    requires pos < cands.length
+    terminates by pos
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: JumpCandidate = cands[pos - 1u64];
+            let cur: JumpCandidate = cands[pos];
+            match jump_cand_better(cur, prev) {
+                true -> {
+                    cands[pos - 1u64] = cur;
+                    cands[pos] = prev;
+                    insert_jump_step(cands, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_jump_cands_loop(
+    cands: @mutable [JumpCandidate],
+    len: u64,
+    idx: u64
+)
+    requires len <= cands.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+        },
+        true -> {
+            insert_jump_step(cands, idx);
+            sort_jump_cands_loop(cands, len, idx + 1u64)
+        }
+    }
+}
+
+machine init_chains_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    idx: u64,
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    flipped: @mutable [bool],
+    placed: @mutable [bool]
+)
+    requires block_count <=
+    blocks.length
+        && block_count <= following.length
+        && block_count <= preceding.length
+        && block_count <= flipped.length
+        && block_count <= placed.length
+        && idx <= block_count
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> {
+        },
+        true -> {
+            following[idx] = NONE_IDX;
+            preceding[idx] = NONE_IDX;
+            flipped[idx] = false;
+            placed[idx] = false;
+            init_chains_loop(blocks, block_count, idx + 1u64, following, preceding, flipped, placed)
+        }
+    }
+}
+
+machine seed_cond_fallthrough_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    idx: u64,
+    following: @mutable [u64],
+    preceding: @mutable [u64]
+) -> bool
+    requires block_count <=
+    blocks.length && block_count <= following.length && block_count <= preceding.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> true,
+        true -> {
+            let b: BlockSummary = blocks[idx];
+            match b.term_kind != TERM_COND {
+                true -> seed_cond_fallthrough_loop(blocks, block_count, idx + 1u64, following, preceding),
+                false -> {
+                    let fall: u64 = b.fallthrough;
+                    match fall == 0u64 || fall == idx || fall >= block_count || preceding[fall] != NONE_IDX {
+                        true -> false,
+                        false -> {
+                            following[idx] = fall;
+                            preceding[fall] = idx;
+                            seed_cond_fallthrough_loop(blocks, block_count, idx + 1u64, following, preceding)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_flip_cands_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    is_cold: @[bool],
+    in_loop: @[bool],
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    idx: u64,
+    out: @mutable [FlipCandidate],
+    out_len: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+        && block_count <= is_cold.length
+        && block_count <= in_loop.length
+        && profile_count <= profile.length
+        && back_count <= back_tails.length
+        && back_count <= back_headers.length
+        && idx <= block_count
+        && out_len <= out.length
+    ensures result <= out.length
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> out_len,
+        true -> {
+            let b: BlockSummary = blocks[idx];
+            match b.term_kind == TERM_COND && b.can_flip && b.taken_or_jump < block_count && b.fallthrough < block_count {
+                false ->
+                    collect_flip_cands_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        idx + 1u64,
+                        out,
+                        out_len
+                    ),
+                true -> {
+                    let w_taken: u64 = resolve_edge_weight(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        idx,
+                        b.taken_or_jump
+                    );
+                    let w_fall: u64 = resolve_edge_weight(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        idx,
+                        b.fallthrough
+                    );
+                    let cold_fall_hot_taken: bool = is_cold[b.fallthrough] && !is_cold[b.taken_or_jump];
+                    let wants_flip: bool = w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall);
+                    match wants_flip && out_len < out.length {
+                        true -> {
+                            let delta: u64 = w_taken - w_fall;
+                            out[out_len] = FlipCandidate {
+                                src: idx,
+                                taken: b.taken_or_jump,
+                                fall: b.fallthrough,
+                                cold_fall_hot_taken: cold_fall_hot_taken,
+                                delta: delta,
+                                w_taken: w_taken
+                            };
+                            collect_flip_cands_loop(
+                                blocks,
+                                block_count,
+                                profile,
+                                profile_count,
+                                is_cold,
+                                in_loop,
+                                back_tails,
+                                back_headers,
+                                back_count,
+                                idx + 1u64,
+                                out,
+                                out_len + 1u64
+                            )
+                        },
+                        false ->
+                            collect_flip_cands_loop(
+                                blocks,
+                                block_count,
+                                profile,
+                                profile_count,
+                                is_cold,
+                                in_loop,
+                                back_tails,
+                                back_headers,
+                                back_count,
+                                idx + 1u64,
+                                out,
+                                out_len
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_flips_loop(
+    cands: @[FlipCandidate],
+    cand_len: u64,
+    idx: u64,
+    block_count: u64,
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    flipped: @mutable [bool],
+    flip_count: u64
+) -> u64
+    requires cand_len <= cands.length && idx <= cand_len && block_count <= following.length && block_count <= preceding.length && block_count <= flipped.length
+    terminates by cand_len - idx
+{
+    transition (idx < cand_len) {
+        false -> flip_count,
+        true -> {
+            let c: FlipCandidate = cands[idx];
+            match c.src < block_count && c.taken > 0u64 && c.taken < block_count && c.fall < block_count && c.taken != c.src && preceding[c.taken] == NONE_IDX
+                    && chain_head_loop(preceding, c.src, 256u64) != c.taken {
+                true -> {
+                    following[c.src] = c.taken;
+                    preceding[c.fall] = NONE_IDX;
+                    preceding[c.taken] = c.src;
+                    flipped[c.src] = true;
+                    let next_cnt: u64 = match flip_count < 1000000000u64 {
+                        true -> flip_count + 1u64,
+                        false -> flip_count
+                    };
+                    apply_flips_loop(cands, cand_len, idx + 1u64, block_count, following, preceding, flipped, next_cnt)
+                },
+                false -> apply_flips_loop(cands, cand_len, idx + 1u64, block_count, following, preceding, flipped, flip_count)
+            }
+        }
+    }
+}
+
+machine collect_jump_cands_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    is_cold: @[bool],
+    in_loop: @[bool],
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    idx: u64,
+    out: @mutable [JumpCandidate],
+    out_len: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+        && block_count <= is_cold.length
+        && block_count <= in_loop.length
+        && profile_count <= profile.length
+        && back_count <= back_tails.length
+        && back_count <= back_headers.length
+        && idx <= block_count
+        && out_len <= out.length
+    ensures result <= out.length
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> out_len,
+        true -> {
+            let b: BlockSummary = blocks[idx];
+            match b.term_kind == TERM_JUMP && b.taken_or_jump < block_count && out_len < out.length {
+                true -> {
+                    let w: u64 = resolve_edge_weight(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        idx,
+                        b.taken_or_jump
+                    );
+                    out[out_len] = JumpCandidate {
+                        src: idx,
+                        dst: b.taken_or_jump,
+                        weight: w,
+                        dst_warm: !is_cold[b.taken_or_jump]
+                    };
+                    collect_jump_cands_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        idx + 1u64,
+                        out,
+                        out_len + 1u64
+                    )
+                },
+                false ->
+                    collect_jump_cands_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        idx + 1u64,
+                        out,
+                        out_len
+                    )
+            }
+        }
+    }
+}
+
+machine apply_jumps_loop(
+    cands: @[JumpCandidate],
+    cand_len: u64,
+    idx: u64,
+    block_count: u64,
+    is_cold: @[bool],
+    following: @mutable [u64],
+    preceding: @mutable [u64]
+)
+    requires cand_len <= cands.length && idx <= cand_len && block_count <= is_cold.length && block_count <= following.length && block_count <= preceding.length
+    terminates by cand_len - idx
+{
+    transition (idx < cand_len) {
+        false -> {
+        },
+        true -> {
+            let c: JumpCandidate = cands[idx];
+            match c.src < block_count && c.dst > 0u64 && c.dst < block_count && c.dst != c.src && following[c.src] == NONE_IDX && preceding[c.dst] == NONE_IDX
+                    && !(!is_cold[c.src] && is_cold[c.dst]) && chain_head_loop(preceding, c.src, 256u64) != c.dst {
+                true -> {
+                    following[c.src] = c.dst;
+                    preceding[c.dst] = c.src;
+                },
+                false -> {
+                }
+            };
+            apply_jumps_loop(cands, cand_len, idx + 1u64, block_count, is_cold, following, preceding)
+        }
+    }
+}
+
+machine emit_chain_loop(
+    following: @[u64],
+    cur: u64,
+    order: @mutable [u64],
+    order_len: u64,
+    placed: @mutable [bool],
+    budget: u64
+) -> u64
+    requires order_len <= order.length
+    ensures result <= order.length
+    terminates by budget
+{
+    transition (cur == NONE_IDX || cur >= following.length || cur >= placed.length || order_len >= order.length || budget == 0u64) {
+        true -> order_len,
+        false -> {
+            order[order_len] = cur;
+            placed[cur] = true;
+            emit_chain_loop(following, following[cur], order, order_len + 1u64, placed, budget - 1u64)
+        }
+    }
+}
+
+machine score_warm_head_preds_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    is_cold: @[bool],
+    in_loop: @[bool],
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    placed: @[bool],
+    last_placed: u64,
+    head: u64,
+    p: u64,
+    aff_acc: u64,
+    last_acc: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+        && block_count <= is_cold.length
+        && block_count <= in_loop.length
+        && block_count <= placed.length
+        && profile_count <= profile.length
+        && back_count <= back_tails.length
+        && back_count <= back_headers.length
+        && p <= block_count
+    terminates by block_count - p
+{
+    transition (p < block_count) {
+        false -> {
+            let bonus: u64 = match head < block_count && in_loop[head] {
+                true -> WEIGHT_HOT,
+                false -> 0u64
+            };
+            match aff_acc <= 1000000000000u64 && last_acc <= 1000000000000u64 {
+                true -> aff_acc + last_acc + bonus,
+                false -> 1000000000000u64
+            }
+        },
+        true -> {
+            let pb: BlockSummary = blocks[p];
+            let has_edge: bool = placed[p] && match pb.term_kind == TERM_JUMP {
+                true -> pb.taken_or_jump == head,
+                false ->
+                    match pb.term_kind == TERM_COND {
+                        true -> pb.taken_or_jump == head || pb.fallthrough == head,
+                        false -> false
+                    }
+            };
+            match !has_edge {
+                true ->
+                    score_warm_head_preds_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        placed,
+                        last_placed,
+                        head,
+                        p + 1u64,
+                        aff_acc,
+                        last_acc
+                    ),
+                false -> {
+                    let w: u64 = resolve_edge_weight(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        p,
+                        head
+                    );
+                    let next_aff: u64 = match aff_acc <= 1000000000000u64 && w <= 1000000000000u64 {
+                        true -> aff_acc + w,
+                        false -> 1000000000000u64
+                    };
+                    let next_last: u64 = match p == last_placed && last_acc <= 1000000000000u64 && w <= 1000000000000u64 {
+                        true -> last_acc + w,
+                        false -> last_acc
+                    };
+                    score_warm_head_preds_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        placed,
+                        last_placed,
+                        head,
+                        p + 1u64,
+                        next_aff,
+                        next_last
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine pick_best_warm_head_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    is_cold: @[bool],
+    in_loop: @[bool],
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    preceding: @[u64],
+    placed: @[bool],
+    last_placed: u64,
+    idx: u64,
+    best_head: u64,
+    best_score: u64
+) -> u64
+    requires block_count <=
+    blocks.length
+        && block_count <= is_cold.length
+        && block_count <= in_loop.length
+        && block_count <= preceding.length
+        && block_count <= placed.length
+        && profile_count <= profile.length
+        && back_count <= back_tails.length
+        && back_count <= back_headers.length
+        && idx <= block_count
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> best_head,
+        true -> {
+            let eligible: bool = idx > 0u64 && !placed[idx] && !is_cold[idx] && preceding[idx] == NONE_IDX;
+            match !eligible {
+                true ->
+                    pick_best_warm_head_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        preceding,
+                        placed,
+                        last_placed,
+                        idx + 1u64,
+                        best_head,
+                        best_score
+                    ),
+                false -> {
+                    let s: u64 = score_warm_head_preds_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        placed,
+                        last_placed,
+                        idx,
+                        0u64,
+                        0u64,
+                        0u64
+                    );
+                    let wins: bool = best_head == NONE_IDX || s > best_score;
+                    match wins {
+                        true ->
+                            pick_best_warm_head_loop(
+                                blocks,
+                                block_count,
+                                profile,
+                                profile_count,
+                                is_cold,
+                                in_loop,
+                                back_tails,
+                                back_headers,
+                                back_count,
+                                preceding,
+                                placed,
+                                last_placed,
+                                idx + 1u64,
+                                idx,
+                                s
+                            ),
+                        false ->
+                            pick_best_warm_head_loop(
+                                blocks,
+                                block_count,
+                                profile,
+                                profile_count,
+                                is_cold,
+                                in_loop,
+                                back_tails,
+                                back_headers,
+                                back_count,
+                                preceding,
+                                placed,
+                                last_placed,
+                                idx + 1u64,
+                                best_head,
+                                best_score
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_warm_chains_loop(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    is_cold: @[bool],
+    in_loop: @[bool],
+    back_tails: @[u64],
+    back_headers: @[u64],
+    back_count: u64,
+    following: @[u64],
+    preceding: @[u64],
+    order: @mutable [u64],
+    order_len: u64,
+    placed: @mutable [bool],
+    budget: u64
+) -> u64
+    requires block_count > 0u64 && block_count <=
+    blocks.length
+        && block_count <= is_cold.length
+        && block_count <= in_loop.length
+        && block_count <= following.length
+        && block_count <= preceding.length
+        && block_count <= placed.length
+        && profile_count <= profile.length
+        && back_count <= back_tails.length
+        && back_count <= back_headers.length
+        && order_len <= order.length
+    ensures result <= order.length
+    terminates by budget
+{
+    transition (budget == 0u64) {
+        true -> order_len,
+        false -> {
+            let last_placed: u64 = match order_len > 0u64 {
+                true -> order[order_len - 1u64],
+                false -> 0u64
+            };
+            let head: u64 = pick_best_warm_head_loop(
+                blocks,
+                block_count,
+                profile,
+                profile_count,
+                is_cold,
+                in_loop,
+                back_tails,
+                back_headers,
+                back_count,
+                preceding,
+                placed,
+                last_placed,
+                1u64,
+                NONE_IDX,
+                0u64
+            );
+            match head == NONE_IDX {
+                true -> order_len,
+                false -> {
+                    let next_len: u64 = emit_chain_loop(following, head, order, order_len, placed, 256u64);
+                    emit_warm_chains_loop(
+                        blocks,
+                        block_count,
+                        profile,
+                        profile_count,
+                        is_cold,
+                        in_loop,
+                        back_tails,
+                        back_headers,
+                        back_count,
+                        following,
+                        preceding,
+                        order,
+                        next_len,
+                        placed,
+                        budget - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine emit_cold_chains_loop(
+    block_count: u64,
+    is_cold: @[bool],
+    following: @[u64],
+    preceding: @[u64],
+    idx: u64,
+    order: @mutable [u64],
+    order_len: u64,
+    placed: @mutable [bool]
+) -> u64
+    requires block_count <= is_cold.length
+        && block_count <= following.length
+        && block_count <= preceding.length
+        && block_count <= placed.length
+        && idx <= block_count
+        && order_len <= order.length
+    ensures result <= order.length
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> order_len,
+        true -> {
+            match idx > 0u64 && !placed[idx] && is_cold[idx] && preceding[idx] == NONE_IDX {
+                true -> {
+                    let next_len: u64 = emit_chain_loop(following, idx, order, order_len, placed, 256u64);
+                    emit_cold_chains_loop(block_count, is_cold, following, preceding, idx + 1u64, order, next_len, placed)
+                },
+                false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, idx + 1u64, order, order_len, placed)
+            }
+        }
+    }
+}
+
+machine count_true_loop(
+    flags: @[bool],
+    len: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires len <= flags.length && idx <= len && acc <= idx
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match flags[idx] {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_true_loop(flags, len, idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine compute_pgo_block_layout(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    is_cold: @mutable [bool],
+    in_loop: @mutable [bool],
+    dfs_state: @mutable [u8],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u8],
+    back_tails: @mutable [u64],
+    back_headers: @mutable [u64],
+    loop_queue: @mutable [u64],
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    flip_cands: @mutable [FlipCandidate],
+    jump_cands: @mutable [JumpCandidate],
+    flipped_out: @mutable [bool],
+    placed_scratch: @mutable [bool],
+    order_out: @mutable [u64]
+) -> LayoutResult
+    requires block_count > 0u64 && block_count <=
+    blocks.length
+        && profile_count <= profile.length
+        && block_count <= is_cold.length
+        && block_count <= in_loop.length
+        && block_count <= dfs_state.length
+        && block_count <= dfs_node.length
+        && block_count <= dfs_edge.length
+        && back_tails.length == back_headers.length
+        && block_count <= loop_queue.length
+        && block_count <= following.length
+        && block_count <= preceding.length
+        && block_count <= flip_cands.length
+        && block_count <= jump_cands.length
+        && block_count <= flipped_out.length
+        && block_count <= placed_scratch.length
+        && block_count <= order_out.length
+{
+    seed_cold_loop(blocks, block_count, 0u64, is_cold);
+    cold_fixpoint_loop(blocks, block_count, is_cold, 256u64);
+    dfs_state[0] = 1u8;
+    dfs_node[0] = 0u64;
+    dfs_edge[0] = 0u8;
+    let back_count: u64 = dfs_back_edges_loop(blocks, block_count, dfs_state, dfs_node, dfs_edge, 1u64, back_tails, back_headers, 0u64, 512u64);
+    mark_all_loops_loop(blocks, block_count, back_tails, back_headers, back_count, 0u64, in_loop, loop_queue);
+    apply_empirical_cold_loop(blocks, block_count, profile, profile_count, 1u64, is_cold);
+
+    init_chains_loop(blocks, block_count, 0u64, following, preceding, flipped_out, placed_scratch);
+    let seeded_ok: bool = seed_cond_fallthrough_loop(blocks, block_count, 0u64, following, preceding);
+    match !seeded_ok {
+        true ->
+            LayoutResult {
+                order_len: 0u64,
+                flipped_count: 0u64,
+                cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
+                loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+            },
+        false -> {
+            let f_len: u64 = collect_flip_cands_loop(
+                blocks,
+                block_count,
+                profile,
+                profile_count,
+                is_cold,
+                in_loop,
+                back_tails,
+                back_headers,
+                back_count,
+                0u64,
+                flip_cands,
+                0u64
+            );
+            match f_len > 1u64 {
+                true -> {
+                    sort_flip_cands_loop(flip_cands, f_len, 1u64);
+                },
+                false -> {
+                }
+            };
+            let flips: u64 = apply_flips_loop(flip_cands, f_len, 0u64, block_count, following, preceding, flipped_out, 0u64);
+
+            let j_len: u64 = collect_jump_cands_loop(
+                blocks,
+                block_count,
+                profile,
+                profile_count,
+                is_cold,
+                in_loop,
+                back_tails,
+                back_headers,
+                back_count,
+                0u64,
+                jump_cands,
+                0u64
+            );
+            match j_len > 1u64 {
+                true -> {
+                    sort_jump_cands_loop(jump_cands, j_len, 1u64);
+                },
+                false -> {
+                }
+            };
+            apply_jumps_loop(jump_cands, j_len, 0u64, block_count, is_cold, following, preceding);
+
+            let after_entry: u64 = emit_chain_loop(following, 0u64, order_out, 0u64, placed_scratch, 256u64);
+            let after_warm: u64 = emit_warm_chains_loop(
+                blocks,
+                block_count,
+                profile,
+                profile_count,
+                is_cold,
+                in_loop,
+                back_tails,
+                back_headers,
+                back_count,
+                following,
+                preceding,
+                order_out,
+                after_entry,
+                placed_scratch,
+                256u64
+            );
+            let final_len: u64 = emit_cold_chains_loop(block_count, is_cold, following, preceding, 1u64, order_out, after_warm, placed_scratch);
+            LayoutResult {
+                order_len: final_len,
+                flipped_count: flips,
+                cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
+                loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
+            }
+        }
+    }
+}
