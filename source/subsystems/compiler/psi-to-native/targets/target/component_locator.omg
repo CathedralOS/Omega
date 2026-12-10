@@ -1,0 +1,188 @@
+// Normalize physical linkage coordinates for separately published component
+// images (`NormalizedComponentLocator`) and compute component export slot digests.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/component_locator.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use target_profile.omg as tp;
+use aarch64_features.omg as af;
+
+public const COMP_LOC_OK: u8 = 0u8;
+public const COMP_LOC_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
+public const COMP_LOC_ERR_ZERO_COMMITMENT: u8 = 2u8;
+
+public data NormalizedComponentLocator [copy] {
+    error: u8;
+    target: u8;
+    image_digest: [u8; 32];
+    slot_commitment: [u8; 32];
+    identity_digest: [u8; 32];
+}
+
+machine target_supports_component_linkage(
+    target: u8
+) -> bool {
+    target == |tp|::PROFILE_LINUX_X64 || target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_MACOS_X64 || target == |tp|::PROFILE_MACOS_ARM64
+        || target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64
+}
+
+machine digest_is_zero(
+    d: @[u8; 32]
+) -> bool
+    terminates?
+{
+    let zero: [u8; 32] = |af|::digest32_zero();
+    |af|::digest32_eq(d, @zero)
+}
+
+public machine component_locator_new(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    image_digest: [u8; 32],
+    slot_commitment: [u8; 32]
+) -> NormalizedComponentLocator
+    terminates?
+{
+    transition !target_supports_component_linkage(target) {
+        true ->
+            NormalizedComponentLocator {
+                error: COMP_LOC_ERR_UNSUPPORTED_TARGET,
+                target: target,
+                image_digest: |af|::digest32_zero(),
+                slot_commitment: |af|::digest32_zero(),
+                identity_digest: |af|::digest32_zero()
+            },
+        _ -> {
+            transition digest_is_zero(@image_digest) || digest_is_zero(@slot_commitment) {
+                true ->
+                    NormalizedComponentLocator {
+                        error: COMP_LOC_ERR_ZERO_COMMITMENT,
+                        target: target,
+                        image_digest: |af|::digest32_zero(),
+                        slot_commitment: |af|::digest32_zero(),
+                        identity_digest: |af|::digest32_zero()
+                    },
+                _ -> {
+                    |dde|::dde_init(enc, "omega.component-import-locator.v1");
+                    |dde|::dde_bytes(enc, |tp|::profile_target_name(target));
+                    |dde|::dde_raw(enc, @image_digest[..]);
+                    |dde|::dde_raw(enc, @slot_commitment[..]);
+                    let id: [u8; 32] = |dde|::dde_finish(enc);
+                    NormalizedComponentLocator {
+                        error: COMP_LOC_OK,
+                        target: target,
+                        image_digest: image_digest,
+                        slot_commitment: slot_commitment,
+                        identity_digest: id
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine component_locator_for_image(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    contents: @[u8],
+    slot: [u8; 32]
+) -> NormalizedComponentLocator
+    terminates?
+{
+    |dde|::dde_init(enc, "omega.component-shared-image.v1");
+    |dde|::dde_bytes(enc, |tp|::profile_target_name(target));
+    |dde|::dde_bytes(enc, contents);
+    let image_digest: [u8; 32] = |dde|::dde_finish(enc);
+    component_locator_new(enc, target, image_digest, slot)
+}
+
+public machine component_locator_compatibility_fingerprint(
+    loc: @NormalizedComponentLocator
+) -> u64 {
+    |cb|::u64_from_le_bytes(
+        loc.identity_digest[0u64],
+        loc.identity_digest[1u64],
+        loc.identity_digest[2u64],
+        loc.identity_digest[3u64],
+        loc.identity_digest[4u64],
+        loc.identity_digest[5u64],
+        loc.identity_digest[6u64],
+        loc.identity_digest[7u64]
+    )
+}
+
+public machine component_locator_image_suffix(
+    target: u8
+) -> @[u8] {
+    let nt: |tp|::NativeTarget = |tp|::profile_native_target(target, |tp|::target_linux_x64());
+    match nt.object_format {
+        0u8 -> "so",
+        1u8 -> "dylib",
+        2u8 -> "dll",
+        _ -> "wasm"
+    }
+}
+
+// Writes `libomega-component-<64-hex>.<suffix>` into `out` (needs >= 89 bytes).
+public machine component_locator_format_image_filename(
+    loc: @NormalizedComponentLocator,
+    out: @mutable [u8]
+) -> |cb|::WriteResult
+    terminates?
+{
+    let out_len: u64 = out.length;
+    let w1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "libomega-component-");
+    transition !w1.ok || w1.next_pos > out_len {
+        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+        _ -> {
+            let hex: |dde|::HexEncodeResult = |dde|::hex_encode(@loc.image_digest[..], @mutable out[w1.next_pos..out_len]);
+            transition !hex.ok || hex.out_len > out_len - w1.next_pos {
+                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                _ -> {
+                    let pos2: u64 = w1.next_pos + hex.out_len;
+                    let w2: |cb|::WriteResult = |cb|::write_byte(out, pos2, 46u8);
+                    transition !w2.ok {
+                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                        _ -> |cb|::write_bytes(out, w2.next_pos, component_locator_image_suffix(loc.target))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Writes `__omega_slot_<64-hex>` into `out` (needs >= 77 bytes).
+public machine component_locator_format_export_symbol(
+    loc: @NormalizedComponentLocator,
+    out: @mutable [u8]
+) -> |cb|::WriteResult
+    terminates?
+{
+    let out_len: u64 = out.length;
+    let w1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "__omega_slot_");
+    transition !w1.ok || w1.next_pos > out_len {
+        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+        _ -> {
+            let hex: |dde|::HexEncodeResult = |dde|::hex_encode(@loc.slot_commitment[..], @mutable out[w1.next_pos..out_len]);
+            transition !hex.ok || hex.out_len > out_len - w1.next_pos {
+                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                _ -> |cb|::WriteResult { ok: true, next_pos: w1.next_pos + hex.out_len }
+            }
+        }
+    }
+}
+
+public machine component_export_slot(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    vocabulary: u16,
+    semantic_subject: @[u8; 32],
+    calling_application: @[u8; 32]
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, "omega.component-export-slot.v1");
+    |dde|::dde_u16(enc, vocabulary);
+    |dde|::dde_raw(enc, @semantic_subject[..]);
+    |dde|::dde_raw(enc, @calling_application[..]);
+    |dde|::dde_finish(enc)
+}

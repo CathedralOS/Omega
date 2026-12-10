@@ -1,0 +1,213 @@
+// Architectural CPU feature contracts for all 244 sealed packed SIMD
+// primitives (`PackedIntegerPrimitive::ALL` indices 0..244) and hosted
+// `TargetProfile` baseline feature guarantees.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/simd_features.rs` 1:1.
+
+use x86_features.omg as xf;
+use aarch64_features.omg as af;
+
+public const PACKED_PRIMITIVE_COUNT: u64 = 244u64;
+
+// Key primitive indices matching `PackedIntegerPrimitive::ALL` 0..244.
+public const PRIM_WRAPPING_ADD_I16X8: u64 = 0u64;
+public const PRIM_WIDEN_U8X8_TO_I16X8: u64 = 9u64;
+public const PRIM_WIDEN_U8X4_TO_I16X8: u64 = 11u64;
+public const PRIM_WRAPPING_ADD_U8X16: u64 = 14u64;
+public const PRIM_ABS_I16X8: u64 = 19u64;
+public const PRIM_UDOT_U8X16_TO_U32X4: u64 = 21u64;
+public const PRIM_CLMUL_STEP_U64X2: u64 = 23u64;
+public const PRIM_FMA_F32X4: u64 = 27u64;
+public const PRIM_SHUFFLE_BYTES_U8X16: u64 = 30u64;
+public const PRIM_WRAPPING_MUL_I32X4: u64 = 33u64;
+public const PRIM_WIDEN_I16X4_TO_I32X4: u64 = 35u64;
+public const PRIM_WIDEN_DUP_U8X4_TO_I16X8: u64 = 46u64;
+public const PRIM_ADD_F32X8: u64 = 88u64;
+public const PRIM_SUB_F32X8: u64 = 89u64;
+public const PRIM_MUL_F32X8: u64 = 90u64;
+public const PRIM_FMA_F32X8: u64 = 91u64;
+public const PRIM_SPLAT_F32X8: u64 = 92u64;
+public const PRIM_HSUM_F32X8: u64 = 93u64;
+public const PRIM_MUL_HIGH_ROUND_SCALE_I16X8: u64 = 105u64;
+public const PRIM_CMP_EQ_U64X2: u64 = 132u64;
+public const PRIM_CMP_GT_I64X2: u64 = 133u64;
+public const PRIM_FMA_F64X2: u64 = 146u64;
+public const PRIM_ABS_I8X16: u64 = 147u64;
+public const PRIM_ABS_I32X4: u64 = 148u64;
+public const PRIM_ALIGN_RIGHT_BYTES_U8X16: u64 = 153u64;
+public const PRIM_TABLE_LOOKUP2_U8X16: u64 = 159u64;
+public const PRIM_WIDEN_ADD_U8X8_TO_I16X8: u64 = 165u64;
+public const PRIM_WIDEN_ADD_LOW_U8X16_TO_I16X8: u64 = 166u64;
+public const PRIM_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u64 = 167u64;
+
+// TargetBaselineFeatures tags.
+public const BASELINE_KIND_NONE: u8 = 0u8;
+public const BASELINE_KIND_X86_64: u8 = 1u8;
+public const BASELINE_KIND_AARCH64: u8 = 2u8;
+
+public data SimdTargetFeatureRequirement [copy] {
+    valid: bool;
+    x86_64: |xf|::X86FeatureSet;
+    aarch64: |af|::Aarch64FeatureSet;
+}
+
+public data TargetBaselineFeatures [copy] {
+    kind: u8;
+    x86_64: |xf|::X86FeatureSet;
+    aarch64: |af|::Aarch64FeatureSet;
+}
+
+public machine target_profile_baseline_features(
+    profile: u8
+) -> TargetBaselineFeatures {
+    let empty_x86: |xf|::X86FeatureSet = |xf|::x86_set_empty();
+    let empty_arm: |af|::Aarch64FeatureSet = |af|::aarch64_set_empty();
+    match profile {
+        2u8 -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_X86_64,
+                x86_64: |xf|::x86_set_baseline(),
+                aarch64: empty_arm
+            },
+        9u8 -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_X86_64,
+                x86_64: |xf|::x86_set_baseline(),
+                aarch64: empty_arm
+            },
+        4u8 -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_X86_64,
+                x86_64: |xf|::x86_set_baseline(),
+                aarch64: empty_arm
+            },
+        5u8 -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_X86_64,
+                x86_64: |xf|::x86_set_baseline(),
+                aarch64: empty_arm
+            },
+        3u8 -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_AARCH64,
+                x86_64: empty_x86,
+                aarch64: |af|::aarch64_set_baseline_macos_arm64()
+            },
+        1u8 -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_AARCH64,
+                x86_64: empty_x86,
+                aarch64: |af|::aarch64_set_baseline()
+            },
+        10u8 -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_AARCH64,
+                x86_64: empty_x86,
+                aarch64: |af|::aarch64_set_baseline()
+            },
+        _ -> TargetBaselineFeatures {
+                kind: BASELINE_KIND_NONE,
+                x86_64: empty_x86,
+                aarch64: empty_arm
+            }
+    }
+}
+
+public machine packed_primitive_features(
+    prim_index: u64
+) -> SimdTargetFeatureRequirement {
+    let sse2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSE2);
+    let ssse3: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSSE3);
+    let sse4_1: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSE4_1);
+    let sse4_2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSE4_2);
+    let pclmul: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_PCLMULQDQ);
+    let avx: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX);
+    let avx2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX2);
+    let fma3: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_FMA3);
+    let avx2_fma: |xf|::X86FeatureSet = |xf|::x86_set_union(avx2, fma3);
+    let neon: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_NEON);
+    let dotprod: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_DOT_PROD);
+    let pmull: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_PMULL);
+
+    transition prim_index >= PACKED_PRIMITIVE_COUNT {
+        true -> SimdTargetFeatureRequirement {
+                valid: false,
+                x86_64: |xf|::x86_set_empty(),
+                aarch64: |af|::aarch64_set_empty()
+            },
+        _ -> {
+            let is_ssse3: bool = prim_index == 19u64 || prim_index == 30u64 || prim_index == 105u64 || prim_index == 147u64 || prim_index == 148u64
+                || prim_index == 153u64 || prim_index == 159u64;
+            let is_sse4_1: bool = prim_index == 9u64 || prim_index == 11u64 || prim_index == 33u64 || prim_index == 35u64 || prim_index == 46u64
+                || (prim_index >= 119u64 && prim_index <= 126u64) || prim_index == 132u64 || prim_index == 165u64 || prim_index == 166u64 || prim_index == 167u64;
+            let is_avx: bool = prim_index == 88u64 || prim_index == 89u64 || prim_index == 90u64 || prim_index == 92u64 || prim_index == 93u64;
+            let is_avx2: bool = (prim_index >= 171u64 && prim_index <= 193u64) || (prim_index >= 196u64 && prim_index <= 200u64);
+
+            transition is_ssse3 {
+                true -> SimdTargetFeatureRequirement { valid: true, x86_64: ssse3, aarch64: neon },
+                _ -> {
+                    transition is_sse4_1 {
+                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: sse4_1, aarch64: neon },
+                        _ -> {
+                            transition prim_index == 133u64 {
+                                true -> SimdTargetFeatureRequirement { valid: true, x86_64: sse4_2, aarch64: neon },
+                                _ -> {
+                                    transition prim_index == 21u64 {
+                                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: sse4_1, aarch64: dotprod },
+                                        _ -> {
+                                            transition prim_index == 23u64 {
+                                                true -> SimdTargetFeatureRequirement { valid: true, x86_64: pclmul, aarch64: pmull },
+                                                _ -> {
+                                                    transition prim_index == 27u64 || prim_index == 146u64 {
+                                                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: fma3, aarch64: neon },
+                                                        _ -> {
+                                                            transition is_avx {
+                                                                true -> SimdTargetFeatureRequirement { valid: true, x86_64: avx, aarch64: neon },
+                                                                _ -> {
+                                                                    transition prim_index == 91u64 {
+                                                                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: avx2_fma, aarch64: neon },
+                                                                        _ -> {
+                                                                            transition is_avx2 {
+                                                                                true ->
+                                                                                    SimdTargetFeatureRequirement { valid: true, x86_64: avx2, aarch64: neon },
+                                                                                _ -> SimdTargetFeatureRequirement { valid: true, x86_64: sse2, aarch64: neon }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_packed_primitive_missing_x86(
+    prim_index: u64,
+    available: |xf|::X86FeatureSet
+) -> |xf|::X86FeatureSet {
+    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    |xf|::x86_set_missing_for(available, req.x86_64)
+}
+
+public machine check_packed_primitive_missing_aarch64(
+    prim_index: u64,
+    available: |af|::Aarch64FeatureSet
+) -> |af|::Aarch64FeatureSet {
+    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    |af|::aarch64_set_missing_for(available, req.aarch64)
+}
+
+public machine check_packed_primitive_for_profile_baseline(
+    profile: u8,
+    prim_index: u64
+) -> bool {
+    let base: TargetBaselineFeatures = target_profile_baseline_features(profile);
+    match base.kind {
+        1u8 -> |xf|::x86_set_is_empty(check_packed_primitive_missing_x86(prim_index, base.x86_64)),
+        2u8 -> |af|::aarch64_set_is_empty(check_packed_primitive_missing_aarch64(prim_index, base.aarch64)),
+        _ -> false
+    }
+}

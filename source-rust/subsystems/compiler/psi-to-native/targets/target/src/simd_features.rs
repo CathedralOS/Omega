@@ -5,8 +5,7 @@ the guaranteed baseline feature set of each hosted `TargetProfile`.
 */
 
 use crate::{
-    Aarch64FeatureSet, Aarch64TargetFeature, Architecture, TargetProfile, X86FeatureSet,
-    X86TargetFeature,
+    Aarch64FeatureSet, Aarch64TargetFeature, TargetProfile, X86FeatureSet, X86TargetFeature,
 };
 use language_core::sealed_intrinsics::PackedIntegerPrimitive;
 
@@ -396,21 +395,18 @@ pub const fn check_packed_primitive_for_aarch64(
 }
 
 /// Checks whether a `TargetProfile`'s guaranteed baseline features satisfy `primitive`.
-pub fn check_packed_primitive_for_profile_baseline(
+pub const fn check_packed_primitive_for_profile_baseline(
     profile: TargetProfile,
     primitive: PackedIntegerPrimitive,
 ) -> bool {
-    match (
-        profile.native_target().architecture,
-        target_profile_baseline_features(profile),
-    ) {
-        (Architecture::X86_64, Some(TargetBaselineFeatures::X86_64(avail))) => {
+    match target_profile_baseline_features(profile) {
+        Some(TargetBaselineFeatures::X86_64(avail)) => {
             check_packed_primitive_for_x86(primitive, avail).is_ok()
         }
-        (Architecture::Aarch64, Some(TargetBaselineFeatures::Aarch64(avail))) => {
+        Some(TargetBaselineFeatures::Aarch64(avail)) => {
             check_packed_primitive_for_aarch64(primitive, avail).is_ok()
         }
-        _ => false,
+        None => false,
     }
 }
 

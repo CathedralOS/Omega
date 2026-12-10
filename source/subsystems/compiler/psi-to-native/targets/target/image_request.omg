@@ -1,0 +1,79 @@
+// Executable image emission request kinds and application metadata settlement.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/image_request.rs` 1:1.
+
+use target_profile.omg as tp;
+
+// ExecutableImageEmissionRequest kinds.
+public const IMAGE_REQ_DIRECT: u8 = 1u8;
+public const IMAGE_REQ_DYNAMIC_ELF: u8 = 2u8;
+public const IMAGE_REQ_FOREIGN_SHARED_LIBRARY: u8 = 3u8;
+public const IMAGE_REQ_WASM_MODULE: u8 = 4u8;
+public const IMAGE_REQ_WASM_COMPONENT: u8 = 5u8;
+
+// ImageApplicationMetadataError codes.
+public const IMAGE_META_OK: u8 = 0u8;
+public const IMAGE_META_ERR_SUBSYSTEM_MISMATCH: u8 = 1u8;
+public const IMAGE_META_ERR_IDENTIFIER_MISMATCH: u8 = 2u8;
+public const IMAGE_META_ERR_MISSING_GUI_IDENTIFIER: u8 = 3u8;
+
+public data ImageMetadataSettlement [copy] {
+    error: u8;
+    adopted_authored_identifier: bool;
+}
+
+// Validates agreement between an image emission request and application metadata,
+// indicating whether a `Direct` request with no explicit code-signature identifier
+// should adopt the authored `ApplicationIdentifier`.
+public machine settle_application_metadata(
+    request_kind: u8,
+    requested_subsystem: u16,
+    has_requested_code_sig: bool,
+    requested_code_sig: @[u8],
+    target: |tp|::NativeTarget,
+    intent: u8,
+    subsystem: u16,
+    has_authored_id: bool,
+    authored_id: @[u8]
+) -> ImageMetadataSettlement
+    terminates?
+{
+    transition request_kind == IMAGE_REQ_DIRECT {
+        true -> {
+            transition requested_subsystem != subsystem {
+                true -> ImageMetadataSettlement {
+                        error: IMAGE_META_ERR_SUBSYSTEM_MISMATCH,
+                        adopted_authored_identifier: false
+                    },
+                _ -> {
+                    transition has_authored_id && has_requested_code_sig && !|tp|::bytes_eq(requested_code_sig, authored_id) {
+                        true -> ImageMetadataSettlement {
+                                error: IMAGE_META_ERR_IDENTIFIER_MISMATCH,
+                                adopted_authored_identifier: false
+                            },
+                        _ -> {
+                            let adopted: bool = has_authored_id && !has_requested_code_sig;
+                            let has_final_sig: bool = has_requested_code_sig || adopted;
+                            check_macos_gui(target, intent, has_final_sig, adopted)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> check_macos_gui(target, intent, false, false)
+    }
+
+    machine check_macos_gui(
+        target: |tp|::NativeTarget,
+        intent: u8,
+        has_sig: bool,
+        adopted: bool
+    ) -> ImageMetadataSettlement {
+        transition target.object_format == |tp|::FMT_MACHO && intent == |tp|::INTENT_GUI && !has_sig {
+            true -> ImageMetadataSettlement {
+                    error: IMAGE_META_ERR_MISSING_GUI_IDENTIFIER,
+                    adopted_authored_identifier: false
+                },
+            _ -> ImageMetadataSettlement { error: IMAGE_META_OK, adopted_authored_identifier: adopted }
+        }
+    }
+}

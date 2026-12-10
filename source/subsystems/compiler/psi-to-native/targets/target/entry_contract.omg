@@ -1,0 +1,120 @@
+// Canonical type identities and physical entry contract package commitments.
+// Uses `{compiler_foundation}/source-provenance/source_provenance.omg::entry_contract_digest`
+// for exact BLAKE3 source digest parity.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/entry_contract.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
+use aarch64_features.omg as af;
+
+// ProgramEntryPhysicalContractPackage tags (1..=12).
+public const ENTRY_PKG_UEFI_X64: u8 = 1u8;
+public const ENTRY_PKG_MACOS_ARM64: u8 = 2u8;
+public const ENTRY_PKG_MACOS_X64: u8 = 3u8;
+public const ENTRY_PKG_LINUX_X64: u8 = 4u8;
+public const ENTRY_PKG_LINUX_ARM64: u8 = 5u8;
+public const ENTRY_PKG_WINDOWS_X64: u8 = 6u8;
+public const ENTRY_PKG_WINDOWS_ARM64: u8 = 7u8;
+public const ENTRY_PKG_WASM32_WASI: u8 = 8u8;
+public const ENTRY_PKG_WASM32_FREESTANDING: u8 = 9u8;
+public const ENTRY_PKG_WASM32_WASI_P2: u8 = 10u8;
+public const ENTRY_PKG_WASM64_WASI: u8 = 11u8;
+public const ENTRY_PKG_WASM64_FREESTANDING: u8 = 12u8;
+
+public const ENTRY_PKG_COUNT: u64 = 12u64;
+
+public data EntryContractDigest [copy] {
+    valid: bool;
+    package: u8;
+    bytes: [u8; 32];
+}
+
+public machine entry_pkg_manifest_identity(
+    pkg: u8
+) -> @[u8] {
+    match pkg {
+        1u8 -> "omega::language::system::targets::uefi_x86_64::entry",
+        2u8 -> "omega::language::system::targets::macos_arm64::entry",
+        3u8 -> "omega::language::system::targets::macos_x86_64::entry",
+        4u8 -> "omega::language::system::targets::linux_x86_64::entry",
+        5u8 -> "omega::language::system::targets::linux_arm64::entry",
+        6u8 -> "omega::language::system::targets::windows_x86_64::entry",
+        7u8 -> "omega::language::system::targets::windows_arm64::entry",
+        8u8 -> "omega::language::system::targets::wasm32_wasi::entry",
+        9u8 -> "omega::language::system::targets::wasm32_freestanding::entry",
+        10u8 -> "omega::language::system::targets::wasm32_wasi_p2::entry",
+        11u8 -> "omega::language::system::targets::wasm64_wasi::entry",
+        12u8 -> "omega::language::system::targets::wasm64_freestanding::entry",
+        _ -> ""
+    }
+}
+
+public machine entry_pkg_relative_source(
+    pkg: u8
+) -> @[u8] {
+    match pkg {
+        1u8 -> "targets/uefi_x86_64/entry.omg",
+        2u8 -> "targets/macos_arm64/entry.omg",
+        3u8 -> "targets/macos_x86_64/entry.omg",
+        4u8 -> "targets/linux_x86_64/entry.omg",
+        5u8 -> "targets/linux_arm64/entry.omg",
+        6u8 -> "targets/windows_x86_64/entry.omg",
+        7u8 -> "targets/windows_arm64/entry.omg",
+        8u8 -> "targets/wasm32_wasi/entry.omg",
+        9u8 -> "targets/wasm32_freestanding/entry.omg",
+        10u8 -> "targets/wasm32_wasi_p2/entry.omg",
+        11u8 -> "targets/wasm64_wasi/entry.omg",
+        12u8 -> "targets/wasm64_freestanding/entry.omg",
+        _ -> ""
+    }
+}
+
+public machine entry_pkg_contract_name(
+    pkg: u8
+) -> @[u8] {
+    match pkg {
+        1u8 -> "UEFI",
+        2u8 -> "macOS ARM64",
+        3u8 -> "macOS x86-64",
+        4u8 -> "Linux x86-64",
+        5u8 -> "Linux ARM64",
+        6u8 -> "Windows x86-64",
+        7u8 -> "Windows ARM64",
+        8u8 -> "Wasm32 WASI",
+        9u8 -> "Wasm32 Freestanding",
+        10u8 -> "Wasm32 WASI Preview 2",
+        11u8 -> "Wasm64 WASI",
+        12u8 -> "Wasm64 Freestanding",
+        _ -> ""
+    }
+}
+
+public machine entry_contract_digest_for_source(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pkg: u8,
+    source_bytes: @[u8]
+) -> EntryContractDigest
+    terminates?
+{
+    let manifest: @[u8] = entry_pkg_manifest_identity(pkg);
+    let rel: @[u8] = entry_pkg_relative_source(pkg);
+    transition manifest.length == 0u64 {
+        true -> EntryContractDigest { valid: false, package: pkg, bytes: |af|::digest32_zero() },
+        _ -> {
+            let dig: [u8; 32] = |prov|::entry_contract_digest(enc, manifest, rel, source_bytes);
+            EntryContractDigest { valid: true, package: pkg, bytes: dig }
+        }
+    }
+}
+
+public machine verify_entry_contract_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pkg: u8,
+    source_bytes: @[u8],
+    published: @[u8; 32]
+) -> bool
+    terminates?
+{
+    let expected: EntryContractDigest = entry_contract_digest_for_source(enc, pkg, source_bytes);
+    expected.valid && |af|::digest32_eq(@expected.bytes, published)
+}

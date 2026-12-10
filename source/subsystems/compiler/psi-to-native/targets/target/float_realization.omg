@@ -1,0 +1,227 @@
+// Target-owned canonical floating-point operation realization table.
+// Uses `{compiler_foundation}/language-core/float_operations.omg` for O(1)
+// index classification without string scanning per operation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/float_realization.rs` 1:1.
+
+use {compiler_foundation}/language-core/float_operations.omg as fops;
+use {compiler_foundation}/language-core/bundled_files.omg as bf;
+use target_profile.omg as tp;
+
+// FloatIsaAdmission tags.
+public const FLOAT_ISA_NONE: u8 = 0u8;
+public const FLOAT_ISA_BASELINE: u8 = 1u8;
+public const FLOAT_ISA_X86_AVX_FMA3: u8 = 2u8;
+
+// FloatControlObligation tags.
+public const FLOAT_CTRL_NONE: u8 = 0u8;
+public const FLOAT_CTRL_CANONICAL: u8 = 1u8;
+public const FLOAT_CTRL_DIRECTED_RESTORED: u8 = 2u8;
+
+// CanonicalFloatRealization kinds.
+public const FLOAT_REAL_NONE: u8 = 0u8;
+public const FLOAT_REAL_CATALOG_INTRINSIC: u8 = 1u8;
+public const FLOAT_REAL_CHECKED_MACHINE: u8 = 2u8;
+public const FLOAT_REAL_UNSUPPORTED: u8 = 3u8;
+
+// Checked software float machine IDs.
+public const CHECKED_FLOAT_NONE: u8 = 0u8;
+public const CHECKED_FLOAT_MUL_THEN_ADD_F32: u8 = 1u8;
+public const CHECKED_FLOAT_MUL_THEN_ADD_F64: u8 = 2u8;
+
+// Unsupported constraint IDs.
+public const FLOAT_CONSTRAINT_NONE: u8 = 0u8;
+public const FLOAT_CONSTRAINT_NO_TABLE: u8 = 1u8;
+public const FLOAT_CONSTRAINT_X86_FMA_NEAREST_ONLY: u8 = 2u8;
+public const FLOAT_CONSTRAINT_WASM_NEAREST_ONLY: u8 = 3u8;
+public const FLOAT_CONSTRAINT_WASM_NO_FMA: u8 = 4u8;
+
+public data CanonicalFloatRealization [copy] {
+    kind: u8;
+    isa: u8;
+    controls: u8;
+    checked_file: u8;
+    checked_machine: u8;
+    constraint: u8;
+}
+
+public machine float_isa_report_name(
+    isa: u8
+) -> @[u8] {
+    match isa {
+        0u8 -> "none",
+        1u8 -> "baseline",
+        2u8 -> "avx+fma3",
+        _ -> ""
+    }
+}
+
+public machine float_control_report_name(
+    controls: u8
+) -> @[u8] {
+    match controls {
+        0u8 -> "none",
+        1u8 -> "canonical-controls",
+        2u8 -> "directed-rounding-restored",
+        _ -> ""
+    }
+}
+
+public machine checked_float_machine_name(
+    id: u8
+) -> @[u8] {
+    match id {
+        1u8 -> "FloatSoftware::multiply_then_add_f32",
+        2u8 -> "FloatSoftware::multiply_then_add_f64",
+        _ -> ""
+    }
+}
+
+public machine float_constraint_message(
+    id: u8
+) -> @[u8] {
+    match id {
+        1u8 -> "the target declares no floating-point realization table",
+        2u8 -> "the x86-64 scalar FMA provider admits nearest rounding only",
+        3u8 -> "the WebAssembly scalar float provider admits nearest rounding only",
+        4u8 -> "the WebAssembly scalar float provider does not admit fused multiply-add",
+        _ -> ""
+    }
+}
+
+// Classifies canonical float operation `index` (0..104) in O(1) without string scans.
+public machine canonical_float_realization_by_index(
+    profile: u8,
+    index: u64
+) -> CanonicalFloatRealization {
+    let invalid: CanonicalFloatRealization = CanonicalFloatRealization {
+        kind: FLOAT_REAL_NONE,
+        isa: FLOAT_ISA_NONE,
+        controls: FLOAT_CTRL_NONE,
+        checked_file: 0u8,
+        checked_machine: CHECKED_FLOAT_NONE,
+        constraint: FLOAT_CONSTRAINT_NONE
+    };
+    transition index >= |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
+        true -> invalid,
+        _ -> {
+            let x86: bool = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64;
+            let arm: bool = profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
+            let wasm: bool = |tp|::profile_is_wasm(profile);
+            let directed: bool = index >= 68u64;
+            let fused: bool = index == 14u64 || index == 15u64 || index >= 98u64;
+            let controls: u8 = match directed {
+                true -> FLOAT_CTRL_DIRECTED_RESTORED,
+                _ -> FLOAT_CTRL_CANONICAL
+            };
+            transition !(x86 || arm || wasm) {
+                true ->
+                    CanonicalFloatRealization {
+                        kind: FLOAT_REAL_UNSUPPORTED,
+                        isa: FLOAT_ISA_NONE,
+                        controls: FLOAT_CTRL_NONE,
+                        checked_file: 0u8,
+                        checked_machine: CHECKED_FLOAT_NONE,
+                        constraint: FLOAT_CONSTRAINT_NO_TABLE
+                    },
+                _ -> {
+                    transition x86 && fused && directed {
+                        true ->
+                            CanonicalFloatRealization {
+                                kind: FLOAT_REAL_UNSUPPORTED,
+                                isa: FLOAT_ISA_NONE,
+                                controls: FLOAT_CTRL_NONE,
+                                checked_file: 0u8,
+                                checked_machine: CHECKED_FLOAT_NONE,
+                                constraint: FLOAT_CONSTRAINT_X86_FMA_NEAREST_ONLY
+                            },
+                        _ -> {
+                            transition wasm && directed {
+                                true ->
+                                    CanonicalFloatRealization {
+                                        kind: FLOAT_REAL_UNSUPPORTED,
+                                        isa: FLOAT_ISA_NONE,
+                                        controls: FLOAT_CTRL_NONE,
+                                        checked_file: 0u8,
+                                        checked_machine: CHECKED_FLOAT_NONE,
+                                        constraint: FLOAT_CONSTRAINT_WASM_NEAREST_ONLY
+                                    },
+                                _ -> {
+                                    transition wasm && fused {
+                                        true ->
+                                            CanonicalFloatRealization {
+                                                kind: FLOAT_REAL_UNSUPPORTED,
+                                                isa: FLOAT_ISA_NONE,
+                                                controls: FLOAT_CTRL_NONE,
+                                                checked_file: 0u8,
+                                                checked_machine: CHECKED_FLOAT_NONE,
+                                                constraint: FLOAT_CONSTRAINT_WASM_NO_FMA
+                                            },
+                                        _ -> {
+                                            transition index == 12u64 {
+                                                true ->
+                                                    CanonicalFloatRealization {
+                                                        kind: FLOAT_REAL_CHECKED_MACHINE,
+                                                        isa: FLOAT_ISA_BASELINE,
+                                                        controls: FLOAT_CTRL_CANONICAL,
+                                                        checked_file: |bf|::BF_CORE_FLOAT_OPERATIONS,
+                                                        checked_machine: CHECKED_FLOAT_MUL_THEN_ADD_F32,
+                                                        constraint: FLOAT_CONSTRAINT_NONE
+                                                    },
+                                                _ -> {
+                                                    transition index == 13u64 {
+                                                        true ->
+                                                            CanonicalFloatRealization {
+                                                                kind: FLOAT_REAL_CHECKED_MACHINE,
+                                                                isa: FLOAT_ISA_BASELINE,
+                                                                controls: FLOAT_CTRL_CANONICAL,
+                                                                checked_file: |bf|::BF_CORE_FLOAT_OPERATIONS,
+                                                                checked_machine: CHECKED_FLOAT_MUL_THEN_ADD_F64,
+                                                                constraint: FLOAT_CONSTRAINT_NONE
+                                                            },
+                                                        _ -> {
+                                                            let isa: u8 = match x86 && fused {
+                                                                true -> FLOAT_ISA_X86_AVX_FMA3,
+                                                                _ -> FLOAT_ISA_BASELINE
+                                                            };
+                                                            CanonicalFloatRealization {
+                                                                kind: FLOAT_REAL_CATALOG_INTRINSIC,
+                                                                isa: isa,
+                                                                controls: controls,
+                                                                checked_file: 0u8,
+                                                                checked_machine: CHECKED_FLOAT_NONE,
+                                                                constraint: FLOAT_CONSTRAINT_NONE
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine canonical_float_realization(
+    profile: u8,
+    requirement: @[u8]
+) -> CanonicalFloatRealization {
+    let entry: |fops|::FloatOperationEntry = |fops|::canonical_float_operation_name(requirement);
+    transition !entry.found {
+        true ->
+            CanonicalFloatRealization {
+                kind: FLOAT_REAL_NONE,
+                isa: FLOAT_ISA_NONE,
+                controls: FLOAT_CTRL_NONE,
+                checked_file: 0u8,
+                checked_machine: CHECKED_FLOAT_NONE,
+                constraint: FLOAT_CONSTRAINT_NONE
+            },
+        _ -> canonical_float_realization_by_index(profile, entry.index)
+    }
+}

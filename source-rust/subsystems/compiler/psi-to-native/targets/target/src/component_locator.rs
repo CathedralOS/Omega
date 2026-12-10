@@ -88,13 +88,20 @@ impl NormalizedComponentLocator {
             crate::ObjectFormat::Coff => "dll",
             crate::ObjectFormat::WasmModule | crate::ObjectFormat::WasmComponent => "wasm",
         };
-        format!(
-            "libomega-component-{}.{suffix}",
-            hexadecimal(&self.image_digest)
-        )
+        const PREFIX: &str = "libomega-component-";
+        let mut result = String::with_capacity(PREFIX.len() + 64 + 1 + suffix.len());
+        result.push_str(PREFIX);
+        push_hexadecimal(&mut result, &self.image_digest);
+        result.push('.');
+        result.push_str(suffix);
+        result
     }
     pub fn export_symbol(&self) -> String {
-        format!("__omega_slot_{}", hexadecimal(&self.slot_commitment))
+        const PREFIX: &str = "__omega_slot_";
+        let mut result = String::with_capacity(PREFIX.len() + 64);
+        result.push_str(PREFIX);
+        push_hexadecimal(&mut result, &self.slot_commitment);
+        result
     }
 }
 
@@ -199,13 +206,14 @@ pub fn component_export_slot(
     digest.finish()
 }
 
-fn hexadecimal(bytes: &[u8; 32]) -> String {
-    use std::fmt::Write;
-    let mut result = String::with_capacity(64);
-    for byte in bytes {
-        write!(&mut result, "{byte:02x}").expect("writing into a String");
+fn push_hexadecimal(out: &mut String, bytes: &[u8; 32]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut buf = [0u8; 64];
+    for (idx, &byte) in bytes.iter().enumerate() {
+        buf[idx * 2] = HEX[(byte >> 4) as usize];
+        buf[idx * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
-    result
+    out.push_str(std::str::from_utf8(&buf).expect("ASCII hex digits are valid UTF-8"));
 }
 
 #[cfg(test)]
