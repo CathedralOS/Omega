@@ -1,0 +1,621 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/fields.rs`.
+// Observation models, access exposures, bitmask-packed `AtomicPermissions`,
+// `StablePermissions`, `AccessPermissions`, and `FieldAccess`.
+
+use {omega_record_storage}/limits.omg as rlim;
+use {omega_record_storage}/writer.omg as rwr;
+use {omega_record_storage}/reader.omg as rrd;
+
+// --- ObservationModel -------------------------------------------------------
+
+public const OBS_STABLE: u8 = 0u8;
+public const OBS_EXTERNAL: u8 = 1u8;
+public const OBS_ATOMIC: u8 = 2u8;
+
+// --- AccessExposure ---------------------------------------------------------
+
+public const EXPOSURE_EXPORTED: u8 = 0u8;
+public const EXPOSURE_BINDING_PRIVATE: u8 = 1u8;
+
+// --- ExternalRead -----------------------------------------------------------
+
+public const EXT_READ_NONE: u8 = 0u8;
+public const EXT_READ_READ: u8 = 1u8;
+public const EXT_READ_TAKE: u8 = 2u8;
+
+// --- AtomicPermissions (12-bit packed bitmask) ------------------------------
+
+public const ATOMIC_PERM_LOAD: u16 = 1u16;
+public const ATOMIC_PERM_STORE: u16 = 2u16;
+public const ATOMIC_PERM_FETCH_ADD: u16 = 4u16;
+public const ATOMIC_PERM_FETCH_SUB: u16 = 8u16;
+public const ATOMIC_PERM_FETCH_XOR: u16 = 16u16;
+public const ATOMIC_PERM_FETCH_OR: u16 = 32u16;
+public const ATOMIC_PERM_FETCH_AND: u16 = 64u16;
+public const ATOMIC_PERM_SWAP: u16 = 128u16;
+public const ATOMIC_PERM_COMPARE_EXCHANGE: u16 = 256u16;
+public const ATOMIC_PERM_COMPARE_EXCHANGE_ONCE: u16 = 512u16;
+public const ATOMIC_PERM_TRY_EXCHANGE: u16 = 1024u16;
+public const ATOMIC_PERM_TRY_EXCHANGE_ONCE: u16 = 2048u16;
+public const ATOMIC_PERM_ALL_MASK: u16 = 4095u16;
+
+public data AtomicPermissions [copy] {
+    mask: u16;
+}
+
+public machine atomic_perms_none(
+) -> AtomicPermissions
+    reaches none
+{
+    AtomicPermissions { mask: 0u16 }
+}
+
+public machine atomic_perms_from_mask(
+    mask: u16
+) -> AtomicPermissions
+    reaches none
+{
+    AtomicPermissions { mask: mask & ATOMIC_PERM_ALL_MASK }
+}
+
+public machine atomic_perms_any(
+    p: AtomicPermissions
+) -> bool
+    reaches none
+{
+    (p.mask & ATOMIC_PERM_ALL_MASK) != 0u16
+}
+
+public machine atomic_perms_contains(
+    granted: AtomicPermissions,
+    required: AtomicPermissions
+) -> bool
+    reaches none
+{
+    let g: u16 = granted.mask & ATOMIC_PERM_ALL_MASK;
+    let r: u16 = required.mask & ATOMIC_PERM_ALL_MASK;
+    (r & g) == r
+}
+
+public machine atomic_perms_bit(
+    p: AtomicPermissions,
+    index: u8
+) -> bool
+    reaches none
+{
+    match index < 12u8 {
+        true -> ((p.mask >>(index as u16)) & 1u16) != 0u16,
+        _ -> false
+    }
+}
+
+public machine atomic_perms_cmp(
+    a: AtomicPermissions,
+    b: AtomicPermissions
+) -> i8
+    terminates?
+{
+    cmp_bit(a, b, 0u8)
+
+    machine cmp_bit(
+        a: AtomicPermissions,
+        b: AtomicPermissions,
+        i: u8
+    ) -> i8
+        requires i <= 12u8
+        terminates?
+    {
+        match i < 12u8 {
+            true -> {
+                let ab: bool = atomic_perms_bit(a, i);
+                let bb: bool = atomic_perms_bit(b, i);
+                match ab == bb {
+                    true -> cmp_bit(a, b, i + 1u8),
+                    _ ->
+                        match ab {
+                            true -> 1i8,
+                            _ -> -1i8
+                        }
+                }
+            },
+            _ -> 0i8
+        }
+    }
+}
+
+public machine atomic_perms_write(
+    p: AtomicPermissions,
+    w: @mutable |rwr|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus
+    terminates?
+{
+    let s0: |rlim|::RecordStatus = |rwr|::rw_enter_record(w);
+    match s0.code == |rlim|::REC_OK {
+        true -> {
+            let s1: |rlim|::RecordStatus = write_bits(p, w, out, 0u8);
+            |rwr|::rw_leave_record(w);
+            s1
+        },
+        _ -> s0
+    }
+
+    machine write_bits(
+        p: AtomicPermissions,
+        w: @mutable |rwr|::RecordWriter,
+        out: @mutable [u8],
+        i: u8
+    ) -> |rlim|::RecordStatus
+        requires i <= 12u8
+        terminates?
+    {
+        match i < 12u8 {
+            true -> {
+                let s: |rlim|::RecordStatus = |rwr|::rw_write_bool(w, out, atomic_perms_bit(p, i));
+                match s.code == |rlim|::REC_OK {
+                    true -> write_bits(p, w, out, i + 1u8),
+                    _ -> s
+                }
+            },
+            _ -> |rlim|::status_ok(w.pos)
+        }
+    }
+}
+
+public data AtomicPermsReadResult [copy] {
+    status: |rlim|::RecordStatus;
+    value: AtomicPermissions;
+}
+
+public machine atomic_perms_read(
+    r: @mutable |rrd|::RecordReader,
+    input: @[u8]
+) -> AtomicPermsReadResult
+    terminates?
+{
+    let s0: |rlim|::RecordStatus = |rrd|::rr_enter_record(r);
+    match s0.code == |rlim|::REC_OK {
+        true -> {
+            let res: AtomicPermsReadResult = read_bits(r, input, 0u8, 0u16);
+            |rrd|::rr_leave_record(r);
+            res
+        },
+        _ -> AtomicPermsReadResult { status: s0, value: atomic_perms_none() }
+    }
+
+    machine read_bits(
+        r: @mutable |rrd|::RecordReader,
+        input: @[u8],
+        i: u8,
+        acc: u16
+    ) -> AtomicPermsReadResult
+        requires i <= 12u8
+        terminates?
+    {
+        match i < 12u8 {
+            true -> {
+                let b: |rrd|::ReadBoolRes = |rrd|::rr_read_bool(r, input);
+                match b.status.code == |rlim|::REC_OK {
+                    true -> {
+                        let bit_val: u16 = match b.value {
+                            true -> 1u16 << (i as u16),
+                            _ -> 0u16
+                        };
+                        read_bits(r, input, i + 1u8, acc | bit_val)
+                    },
+                    _ -> AtomicPermsReadResult { status: b.status, value: atomic_perms_none() }
+                }
+            },
+            _ -> AtomicPermsReadResult {
+                    status: |rlim|::status_ok(r.position),
+                    value: AtomicPermissions { mask: acc }
+                }
+        }
+    }
+}
+
+// --- StablePermissions ------------------------------------------------------
+
+public data StablePermissions [copy] {
+    read: bool;
+    take: bool;
+    write: bool;
+    swap: bool;
+}
+
+public data SupplyRequirements [copy] {
+    needs_read: bool;
+    needs_write: bool;
+}
+
+public data StoredStableFlags [copy] {
+    reads: u8;
+    writes: u8;
+}
+
+public data StablePermsResult [copy] {
+    valid: bool;
+    value: StablePermissions;
+}
+
+public machine stable_perms_none(
+) -> StablePermissions
+    reaches none
+{
+    StablePermissions { read: false, take: false, write: false, swap: false }
+}
+
+public machine stable_perms_supply_requirements(
+    p: StablePermissions
+) -> SupplyRequirements
+    reaches none
+{
+    let transfer: bool = p.take || p.swap;
+    SupplyRequirements {
+        needs_read: p.read || transfer,
+        needs_write: p.write || transfer
+    }
+}
+
+public machine stable_perms_stored_flags(
+    p: StablePermissions
+) -> StoredStableFlags
+    reaches none
+{
+    let r0: u8 = match p.read {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let r1: u8 = match p.take {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    let w0: u8 = match p.write {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let w1: u8 = match p.swap {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    StoredStableFlags { reads: r0 | r1, writes: w0 | w1 }
+}
+
+public machine stable_perms_from_stored_flags(
+    reads: u8,
+    writes: u8
+) -> StablePermsResult
+    reaches none
+{
+    match reads <= 3u8 && writes <= 3u8 {
+        true ->
+            StablePermsResult {
+                valid: true,
+                value: StablePermissions {
+                    read: (reads & 1u8) != 0u8,
+                    take: (reads & 2u8) != 0u8,
+                    write: (writes & 1u8) != 0u8,
+                    swap: (writes & 2u8) != 0u8
+                }
+            },
+        _ -> StablePermsResult { valid: false, value: stable_perms_none() }
+    }
+}
+
+public machine stable_perms_write(
+    p: StablePermissions,
+    w: @mutable |rwr|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus
+    terminates?
+{
+    let flags: StoredStableFlags = stable_perms_stored_flags(p);
+    let s0: |rlim|::RecordStatus = |rwr|::rw_write_u8(w, out, flags.reads);
+    match s0.code == |rlim|::REC_OK {
+        true -> |rwr|::rw_write_u8(w, out, flags.writes),
+        _ -> s0
+    }
+}
+
+public data StablePermsReadResult [copy] {
+    status: |rlim|::RecordStatus;
+    value: StablePermissions;
+}
+
+public machine stable_perms_read(
+    r: @mutable |rrd|::RecordReader,
+    input: @[u8]
+) -> StablePermsReadResult {
+    let rb: |rrd|::ReadU8Res = |rrd|::rr_read_u8(r, input);
+    match rb.status.code == |rlim|::REC_OK {
+        true -> {
+            let wb: |rrd|::ReadU8Res = |rrd|::rr_read_u8(r, input);
+            match wb.status.code == |rlim|::REC_OK {
+                true -> {
+                    let parsed: StablePermsResult = stable_perms_from_stored_flags(rb.value, wb.value);
+                    match parsed.valid {
+                        true -> StablePermsReadResult { status: |rlim|::status_ok(r.position), value: parsed.value },
+                        _ -> StablePermsReadResult {
+                                status: |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, r.position),
+                                value: stable_perms_none()
+                            }
+                    }
+                },
+                _ -> StablePermsReadResult { status: wb.status, value: stable_perms_none() }
+            }
+        },
+        _ -> StablePermsReadResult { status: rb.status, value: stable_perms_none() }
+    }
+}
+
+// --- AccessPermissions ------------------------------------------------------
+
+public data AccessPermissions [copy] {
+    read: bool;
+    take: bool;
+    write: bool;
+    swap: bool;
+    atomic: AtomicPermissions;
+}
+
+public machine access_perms_none(
+) -> AccessPermissions
+    reaches none
+{
+    AccessPermissions {
+        read: false,
+        take: false,
+        write: false,
+        swap: false,
+        atomic: atomic_perms_none()
+    }
+}
+
+public machine access_perms_from_stable(
+    s: StablePermissions
+) -> AccessPermissions
+    reaches none
+{
+    AccessPermissions {
+        read: s.read,
+        take: s.take,
+        write: s.write,
+        swap: s.swap,
+        atomic: atomic_perms_none()
+    }
+}
+
+public machine access_perms_any(
+    p: AccessPermissions
+) -> bool
+    reaches none
+{
+    p.read || p.take || p.write || p.swap || atomic_perms_any(p.atomic)
+}
+
+public machine access_perms_ordinary(
+    p: AccessPermissions
+) -> StablePermissions
+    reaches none
+{
+    StablePermissions { read: p.read, take: p.take, write: p.write, swap: p.swap }
+}
+
+public data AccessPermsResult [copy] {
+    valid: bool;
+    value: AccessPermissions;
+}
+
+public machine access_perms_from_region_flags(
+    read: bool,
+    take: bool,
+    writes: u8
+) -> AccessPermsResult
+    reaches none
+{
+    let r0: u8 = match read {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let r1: u8 = match take {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    let parsed: StablePermsResult = stable_perms_from_stored_flags(r0 | r1, writes);
+    match parsed.valid {
+        true -> AccessPermsResult { valid: true, value: access_perms_from_stable(parsed.value) },
+        _ -> AccessPermsResult { valid: false, value: access_perms_none() }
+    }
+}
+
+machine cmp_bool(
+    a: bool,
+    b: bool
+) -> i8
+    reaches none
+{
+    match a == b {
+        true -> 0i8,
+        _ ->
+            match a {
+                true -> 1i8,
+                _ -> -1i8
+            }
+    }
+}
+
+public machine access_perms_cmp(
+    a: AccessPermissions,
+    b: AccessPermissions
+) -> i8
+    terminates?
+{
+    let c0: i8 = cmp_bool(a.read, b.read);
+    match c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            let c1: i8 = cmp_bool(a.take, b.take);
+            match c1 != 0i8 {
+                true -> c1,
+                _ -> {
+                    let c2: i8 = cmp_bool(a.write, b.write);
+                    match c2 != 0i8 {
+                        true -> c2,
+                        _ -> {
+                            let c3: i8 = cmp_bool(a.swap, b.swap);
+                            match c3 != 0i8 {
+                                true -> c3,
+                                _ -> atomic_perms_cmp(a.atomic, b.atomic)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine access_perms_write(
+    p: AccessPermissions,
+    w: @mutable |rwr|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus
+    terminates?
+{
+    let s0: |rlim|::RecordStatus = |rwr|::rw_write_bool(w, out, p.read);
+    match s0.code == |rlim|::REC_OK {
+        true -> {
+            let s1: |rlim|::RecordStatus = |rwr|::rw_write_bool(w, out, p.take);
+            match s1.code == |rlim|::REC_OK {
+                true -> {
+                    let flags: StoredStableFlags = stable_perms_stored_flags(access_perms_ordinary(p));
+                    let s2: |rlim|::RecordStatus = |rwr|::rw_write_u8(w, out, flags.writes);
+                    match s2.code == |rlim|::REC_OK {
+                        true -> atomic_perms_write(p.atomic, w, out),
+                        _ -> s2
+                    }
+                },
+                _ -> s1
+            }
+        },
+        _ -> s0
+    }
+}
+
+public data AccessPermsReadResult [copy] {
+    status: |rlim|::RecordStatus;
+    value: AccessPermissions;
+}
+
+public machine access_perms_read(
+    r: @mutable |rrd|::RecordReader,
+    input: @[u8]
+) -> AccessPermsReadResult
+    terminates?
+{
+    let rb: |rrd|::ReadBoolRes = |rrd|::rr_read_bool(r, input);
+    match rb.status.code == |rlim|::REC_OK {
+        true -> {
+            let tb: |rrd|::ReadBoolRes = |rrd|::rr_read_bool(r, input);
+            match tb.status.code == |rlim|::REC_OK {
+                true -> {
+                    let wb: |rrd|::ReadU8Res = |rrd|::rr_read_u8(r, input);
+                    match wb.status.code == |rlim|::REC_OK {
+                        true -> {
+                            let parsed: AccessPermsResult = access_perms_from_region_flags(rb.value, tb.value, wb.value);
+                            match parsed.valid {
+                                true -> {
+                                    let ap: AtomicPermsReadResult = atomic_perms_read(r, input);
+                                    match ap.status.code == |rlim|::REC_OK {
+                                        true -> {
+                                            mutable perms: AccessPermissions = parsed.value;
+                                            perms.atomic = ap.value;
+                                            AccessPermsReadResult { status: |rlim|::status_ok(r.position), value: perms }
+                                        },
+                                        _ -> AccessPermsReadResult { status: ap.status, value: access_perms_none() }
+                                    }
+                                },
+                                _ -> AccessPermsReadResult {
+                                        status: |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, r.position),
+                                        value: access_perms_none()
+                                    }
+                            }
+                        },
+                        _ -> AccessPermsReadResult { status: wb.status, value: access_perms_none() }
+                    }
+                },
+                _ -> AccessPermsReadResult { status: tb.status, value: access_perms_none() }
+            }
+        },
+        _ -> AccessPermsReadResult { status: rb.status, value: access_perms_none() }
+    }
+}
+
+// --- FieldAccess ------------------------------------------------------------
+
+public const FIELD_ACCESS_INACCESSIBLE: u8 = 0u8;
+public const FIELD_ACCESS_REGION: u8 = 1u8;
+public const FIELD_ACCESS_STABLE: u8 = 2u8;
+public const FIELD_ACCESS_EXTERNAL: u8 = 3u8;
+public const FIELD_ACCESS_ATOMIC: u8 = 4u8;
+
+// Bitmask returned by `field_access_operation_mask`: bit0=read, bit1=take, bit2=write, bit3=swap.
+public const OP_MASK_READ: u8 = 1u8;
+public const OP_MASK_TAKE: u8 = 2u8;
+public const OP_MASK_WRITE: u8 = 4u8;
+public const OP_MASK_SWAP: u8 = 8u8;
+
+public data FieldAccess [copy] {
+    tag: u8;
+    byte_length: u64;
+    byte_alignment: u64;
+    transfer_width_bits: u16;
+    observation: u8;
+    permissions: AccessPermissions;
+    external_read: u8;
+    external_write: bool;
+    exposure: u8;
+}
+
+machine stable_op_mask(
+    s: StablePermissions
+) -> u8
+    reaches none
+{
+    let b0: u8 = match s.read {
+        true -> OP_MASK_READ,
+        _ -> 0u8
+    };
+    let b1: u8 = match s.take {
+        true -> OP_MASK_TAKE,
+        _ -> 0u8
+    };
+    let b2: u8 = match s.write {
+        true -> OP_MASK_WRITE,
+        _ -> 0u8
+    };
+    let b3: u8 = match s.swap {
+        true -> OP_MASK_SWAP,
+        _ -> 0u8
+    };
+    b0 | b1 | b2 | b3
+}
+
+public machine field_access_operation_mask(
+    fa: FieldAccess
+) -> u8
+    reaches none
+{
+    match fa.tag {
+        1u8 -> stable_op_mask(access_perms_ordinary(fa.permissions)),
+        2u8 -> stable_op_mask(access_perms_ordinary(fa.permissions)),
+        3u8 ->
+            stable_op_mask(StablePermissions {
+                read: fa.external_read == EXT_READ_READ,
+                take: fa.external_read == EXT_READ_TAKE,
+                write: fa.external_write,
+                swap: false
+            }),
+        _ -> 0u8
+    }
+}

@@ -1,0 +1,122 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/resources.rs`.
+// Offered resource capabilities (`StableCapability`, `ExternalCapability`,
+// `AtomicCapability`, `TransferRule`, `ResourceRegion`, `ResourceProfile`).
+
+use access/policies/fields.omg as flds;
+use access/policies/boundary_reach.omg as br;
+
+// --- StableCapability -------------------------------------------------------
+
+public const STABLE_CAP_NONE: u8 = 0u8;
+public const STABLE_CAP_READ: u8 = 1u8;
+public const STABLE_CAP_WRITE: u8 = 2u8;
+public const STABLE_CAP_READ_WRITE: u8 = 3u8;
+
+public machine stable_cap_permits(
+    cap: u8,
+    read: bool,
+    write: bool
+) -> bool
+    reaches none
+{
+    let read_ok: bool = !read || (cap == STABLE_CAP_READ || cap == STABLE_CAP_READ_WRITE);
+    let write_ok: bool = !write || (cap == STABLE_CAP_WRITE || cap == STABLE_CAP_READ_WRITE);
+    read_ok && write_ok
+}
+
+public machine stable_cap_any(
+    cap: u8
+) -> bool
+    reaches none
+{
+    cap != STABLE_CAP_NONE
+}
+
+// --- ExternalReadBehavior & PeerWritability ---------------------------------
+
+public const EXT_BEHAVIOR_NONE: u8 = 0u8;
+public const EXT_BEHAVIOR_REPEATABLE: u8 = 1u8;
+public const EXT_BEHAVIOR_DESTRUCTIVE: u8 = 2u8;
+
+public const PEER_EXCLUSIVE: u8 = 0u8;
+public const PEER_HOSTILE_SHARED: u8 = 1u8;
+
+// --- TransferRule & AtomicTransferRule --------------------------------------
+
+public data TransferRule [copy] {
+    width_bits: u16;
+    alignment_bytes: u64;
+}
+
+public data AtomicTransferRule [copy] {
+    transfer: TransferRule;
+    operations: |flds|::AtomicPermissions;
+}
+
+public const MAX_TRANSFERS: u64 = 16u64;
+public const MAX_REGIONS: u64 = 32u64;
+
+public data ExternalCapability [copy] {
+    present: bool;
+    read: u8;
+    write: bool;
+    transfer_count: u64;
+    transfers: [TransferRule; 16];
+}
+
+public machine external_cap_none(
+) -> ExternalCapability
+    reaches none
+{
+    ExternalCapability {
+        present: false,
+        read: EXT_BEHAVIOR_NONE,
+        write: false,
+        transfer_count: 0u64,
+        ..
+    }
+}
+
+public machine external_cap_any(
+    cap: @ExternalCapability
+) -> bool
+    reaches none
+{
+    cap.present
+}
+
+public data AtomicCapability [copy] {
+    present: bool;
+    transfer_count: u64;
+    transfers: [AtomicTransferRule; 16];
+}
+
+public machine atomic_cap_none(
+) -> AtomicCapability
+    reaches none
+{
+    AtomicCapability { present: false, transfer_count: 0u64, .. }
+}
+
+public machine atomic_cap_any(
+    cap: @AtomicCapability
+) -> bool
+    reaches none
+{
+    cap.present
+}
+
+public data ResourceRegion [copy] {
+    offset: u64;
+    length: u64;
+    peer: u8;
+    stable: u8;
+    external: ExternalCapability;
+    atomic: AtomicCapability;
+    reach: |br|::BoundaryReach;
+}
+
+public data ResourceProfile {
+    region_count: u64;
+    regions: [ResourceRegion; 32];
+}

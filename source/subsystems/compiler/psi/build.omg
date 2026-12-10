@@ -1,10 +1,14 @@
 use {omega}/build/dependency.omg;
 use layouts/geometry/geometry_test.omg as gtest;
+use access/policies/access_policies_test.omg as aptest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_psi" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/record-storage" }));
     _ = builder.tests.group::<|gtest|::LayoutGeometryTests::run>();
+    _ = builder.tests.group::<|aptest|::AccessPoliciesTests::run, |aptest|::with_access_policies_bufs>();
 }

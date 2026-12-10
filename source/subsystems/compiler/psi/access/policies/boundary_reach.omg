@@ -1,0 +1,388 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/boundary_reach.rs`.
+// Flat sorted deduplicated set of nonzero `BoundaryServiceReachId` values with
+// binary-search `contains`, linear two-pointer `contains_all` / `intersection`,
+// and `record_storage` binary serialization matching Rust's wire format.
+
+use {omega_record_storage}/limits.omg as rlim;
+use {omega_record_storage}/writer.omg as rwr;
+use {omega_record_storage}/reader.omg as rrd;
+
+public const BOUNDARY_REACH_MAX: u64 = 64u64;
+
+public data BoundaryReach [copy] {
+    len: u64;
+    services: [u64; 64];
+}
+
+public machine boundary_reach_empty(
+) -> BoundaryReach
+    reaches none
+{
+    BoundaryReach { len: 0u64, .. }
+}
+
+public machine boundary_reach_contains(
+    reach: @BoundaryReach,
+    service: u64
+) -> bool
+    terminates?
+{
+    match service != 0u64 && reach.len <= BOUNDARY_REACH_MAX {
+        true -> search(reach, service, 0u64, reach.len),
+        _ -> false
+    }
+
+    machine search(
+        reach: @BoundaryReach,
+        service: u64,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= BOUNDARY_REACH_MAX
+        terminates?
+    {
+        match lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u64 = reach.services[mid];
+                match v == service {
+                    true -> true,
+                    _ ->
+                        match v < service {
+                            true -> search(reach, service, mid + 1u64, hi),
+                            _ -> search(reach, service, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine boundary_reach_insert(
+    reach: @mutable BoundaryReach,
+    service: u64
+) -> bool
+    terminates?
+{
+    match service != 0u64 && reach.len <= BOUNDARY_REACH_MAX {
+        true -> {
+            let pos: u64 = find_pos(reach, service, 0u64, reach.len);
+            insert_at(reach, service, pos)
+        },
+        _ -> false
+    }
+
+    machine find_pos(
+        reach: @BoundaryReach,
+        service: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= BOUNDARY_REACH_MAX
+        terminates?
+    {
+        match lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match reach.services[mid] < service {
+                    true -> find_pos(reach, service, mid + 1u64, hi),
+                    _ -> find_pos(reach, service, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine insert_at(
+        reach: @mutable BoundaryReach,
+        service: u64,
+        pos: u64
+    ) -> bool
+        terminates?
+    {
+        let n: u64 = reach.len;
+        match pos < n && pos < BOUNDARY_REACH_MAX {
+            true ->
+                match reach.services[pos] == service {
+                    true -> true,
+                    _ ->
+                        match n < BOUNDARY_REACH_MAX {
+                            true -> {
+                                shift_right(reach, pos, n);
+                                reach.services[pos] = service;
+                                reach.len = n + 1u64;
+                                true
+                            },
+                            _ -> false
+                        }
+                },
+            _ ->
+                match pos == n && n < BOUNDARY_REACH_MAX {
+                    true -> {
+                        reach.services[n] = service;
+                        reach.len = n + 1u64;
+                        true
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine shift_right(
+        reach: @mutable BoundaryReach,
+        pos: u64,
+        i: u64
+    )
+        requires pos <= i && i < BOUNDARY_REACH_MAX
+        terminates?
+    {
+        match i > pos {
+            true -> {
+                reach.services[i] = reach.services[i - 1u64];
+                shift_right(reach, pos, i - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine boundary_reach_contains_all(
+    available: @BoundaryReach,
+    required: @BoundaryReach
+) -> bool
+    terminates?
+{
+    match available.len <= BOUNDARY_REACH_MAX && required.len <= BOUNDARY_REACH_MAX {
+        true -> loop_subset(available, required, 0u64, 0u64),
+        _ -> false
+    }
+
+    machine loop_subset(
+        available: @BoundaryReach,
+        required: @BoundaryReach,
+        ai: u64,
+        ri: u64
+    ) -> bool
+        requires available.len <= BOUNDARY_REACH_MAX && required.len <= BOUNDARY_REACH_MAX && ai <= available.len && ri <= required.len
+        terminates?
+    {
+        match ri < required.len {
+            false -> true,
+            true ->
+                match ai < available.len {
+                    false -> false,
+                    true -> {
+                        let a: u64 = available.services[ai];
+                        let r: u64 = required.services[ri];
+                        match a == r {
+                            true -> loop_subset(available, required, ai + 1u64, ri + 1u64),
+                            _ ->
+                                match a < r {
+                                    true -> loop_subset(available, required, ai + 1u64, ri),
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine boundary_reach_intersection(
+    left: @BoundaryReach,
+    right: @BoundaryReach,
+    out: @mutable BoundaryReach
+)
+    terminates?
+{
+    out.len = 0u64;
+    match left.len <= BOUNDARY_REACH_MAX && right.len <= BOUNDARY_REACH_MAX {
+        true -> merge_loop(left, right, out, 0u64, 0u64),
+        _ -> {
+        }
+    }
+
+    machine merge_loop(
+        left: @BoundaryReach,
+        right: @BoundaryReach,
+        out: @mutable BoundaryReach,
+        li: u64,
+        ri: u64
+    )
+        requires left.len <= BOUNDARY_REACH_MAX && right.len <= BOUNDARY_REACH_MAX && li <= left.len && ri <= right.len
+        terminates?
+    {
+        match li < left.len && ri < right.len {
+            true -> {
+                let lv: u64 = left.services[li];
+                let rv: u64 = right.services[ri];
+                match lv == rv {
+                    true -> {
+                        let k: u64 = out.len;
+                        match k < BOUNDARY_REACH_MAX {
+                            true -> {
+                                out.services[k] = lv;
+                                out.len = k + 1u64;
+                            },
+                            _ -> {
+                            }
+                        };
+                        merge_loop(left, right, out, li + 1u64, ri + 1u64)
+                    },
+                    _ ->
+                        match lv < rv {
+                            true -> merge_loop(left, right, out, li + 1u64, ri),
+                            _ -> merge_loop(left, right, out, li, ri + 1u64)
+                        }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine boundary_reach_eq(
+    a: @BoundaryReach,
+    b: @BoundaryReach
+) -> bool
+    terminates?
+{
+    match a.len == b.len && a.len <= BOUNDARY_REACH_MAX {
+        true -> cmp_loop(a, b, a.len, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        a: @BoundaryReach,
+        b: @BoundaryReach,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= BOUNDARY_REACH_MAX && i <= n
+        terminates?
+    {
+        match i < n {
+            true ->
+                match a.services[i] == b.services[i] {
+                    true -> cmp_loop(a, b, n, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine boundary_reach_write(
+    reach: @BoundaryReach,
+    w: @mutable |rwr|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus
+    terminates?
+{
+    match reach.len <= BOUNDARY_REACH_MAX {
+        true -> {
+            let s0: |rlim|::RecordStatus = |rwr|::rw_enter_record(w);
+            match s0.code == |rlim|::REC_OK {
+                true -> {
+                    let s1: |rlim|::RecordStatus = |rwr|::rw_sequence(w, out, reach.len);
+                    let res: |rlim|::RecordStatus = match s1.code == |rlim|::REC_OK {
+                        true -> write_loop(reach, w, out, reach.len, 0u64),
+                        _ -> s1
+                    };
+                    |rwr|::rw_leave_record(w);
+                    res
+                },
+                _ -> s0
+            }
+        },
+        _ -> |rlim|::status_err(|rlim|::REC_ERR_ELEM_LIMIT, w.pos)
+    }
+
+    machine write_loop(
+        reach: @BoundaryReach,
+        w: @mutable |rwr|::RecordWriter,
+        out: @mutable [u8],
+        n: u64,
+        i: u64
+    ) -> |rlim|::RecordStatus
+        requires n <= BOUNDARY_REACH_MAX && i <= n
+        terminates?
+    {
+        match i < n {
+            true -> {
+                let s: |rlim|::RecordStatus = |rwr|::rw_write_u64(w, out, reach.services[i]);
+                match s.code == |rlim|::REC_OK {
+                    true -> write_loop(reach, w, out, n, i + 1u64),
+                    _ -> s
+                }
+            },
+            _ -> |rlim|::status_ok(w.pos)
+        }
+    }
+}
+
+public machine boundary_reach_read(
+    r: @mutable |rrd|::RecordReader,
+    input: @[u8],
+    out: @mutable BoundaryReach
+) -> |rlim|::RecordStatus
+    terminates?
+{
+    out.len = 0u64;
+    let s0: |rlim|::RecordStatus = |rrd|::rr_enter_record(r);
+    match s0.code == |rlim|::REC_OK {
+        true -> {
+            let seq: |rrd|::ReadU64Res = |rrd|::rr_sequence(r, input, 8u64);
+            let res: |rlim|::RecordStatus = match seq.status.code == |rlim|::REC_OK {
+                true ->
+                    match seq.value <= BOUNDARY_REACH_MAX {
+                        true -> read_loop(r, input, out, seq.value, 0u64),
+                        _ -> |rlim|::status_err(|rlim|::REC_ERR_ELEM_LIMIT, r.position)
+                    },
+                _ -> seq.status
+            };
+            |rrd|::rr_leave_record(r);
+            res
+        },
+        _ -> s0
+    }
+
+    machine read_loop(
+        r: @mutable |rrd|::RecordReader,
+        input: @[u8],
+        out: @mutable BoundaryReach,
+        n: u64,
+        i: u64
+    ) -> |rlim|::RecordStatus
+        requires n <= BOUNDARY_REACH_MAX && i <= n
+        terminates?
+    {
+        match i < n {
+            true -> {
+                let item: |rrd|::ReadU64Res = |rrd|::rr_read_u64(r, input);
+                match item.status.code == |rlim|::REC_OK {
+                    true ->
+                        match item.value == 0u64 {
+                            true -> |rlim|::status_err(|rlim|::REC_ERR_ZERO_NONZERO, r.position),
+                            _ ->
+                                match boundary_reach_contains(out, item.value) {
+                                    true -> |rlim|::status_err(|rlim|::REC_ERR_SHARED_DUPLICATE, r.position),
+                                    _ -> {
+                                        let ok: bool = boundary_reach_insert(out, item.value);
+                                        match ok {
+                                            true -> read_loop(r, input, out, n, i + 1u64),
+                                            _ -> |rlim|::status_err(|rlim|::REC_ERR_ELEM_LIMIT, r.position)
+                                        }
+                                    }
+                                }
+                        },
+                    _ -> item.status
+                }
+            },
+            _ -> |rlim|::status_ok(r.position)
+        }
+    }
+}

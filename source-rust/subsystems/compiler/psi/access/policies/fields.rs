@@ -57,28 +57,30 @@ impl AtomicPermissions {
         ]
     }
 
-    pub const fn any(self) -> bool {
-        let bits = self.bits();
-        let mut index = 0;
-        while index < bits.len() {
-            if bits[index] {
-                return true;
-            }
-            index += 1;
-        }
-        false
+    #[inline]
+    const fn mask(self) -> u16 {
+        (self.load as u16)
+            | ((self.store as u16) << 1)
+            | ((self.fetch_add as u16) << 2)
+            | ((self.fetch_sub as u16) << 3)
+            | ((self.fetch_xor as u16) << 4)
+            | ((self.fetch_or as u16) << 5)
+            | ((self.fetch_and as u16) << 6)
+            | ((self.swap as u16) << 7)
+            | ((self.compare_exchange as u16) << 8)
+            | ((self.compare_exchange_once as u16) << 9)
+            | ((self.try_exchange as u16) << 10)
+            | ((self.try_exchange_once as u16) << 11)
     }
 
+    #[inline]
+    pub const fn any(self) -> bool {
+        self.mask() != 0
+    }
+
+    #[inline]
     pub const fn contains(self, required: Self) -> bool {
-        let (granted, required) = (self.bits(), required.bits());
-        let mut index = 0;
-        while index < granted.len() {
-            if required[index] && !granted[index] {
-                return false;
-            }
-            index += 1;
-        }
-        true
+        (required.mask() & !self.mask()) == 0
     }
 }
 
@@ -236,14 +238,21 @@ impl FieldAccess {
 
 impl StablePermissions {
     fn operation_names(self) -> Vec<&'static str> {
-        [
-            ("read", self.read),
-            ("take", self.take),
-            ("write", self.write),
-            ("swap", self.swap),
-        ]
-        .into_iter()
-        .filter_map(|(name, admitted)| admitted.then_some(name))
-        .collect()
+        let count =
+            self.read as usize + self.take as usize + self.write as usize + self.swap as usize;
+        let mut names = Vec::with_capacity(count);
+        if self.read {
+            names.push("read");
+        }
+        if self.take {
+            names.push("take");
+        }
+        if self.write {
+            names.push("write");
+        }
+        if self.swap {
+            names.push("swap");
+        }
+        names
     }
 }

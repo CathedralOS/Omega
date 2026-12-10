@@ -1,0 +1,314 @@
+// Unit & parity tests for `source/subsystems/compiler/psi/access/policies/`.
+// Covers `ObservationDemand` snapshot wire compatibility (porting
+// `stored_domain_observations_preserve_existing_snapshots` from `observation.rs`),
+// `AtomicPermissions` bitmask operations, `StablePermissions`/`AccessPermissions`,
+// `AccessOperation`/`AtomicAccessOperation`, `BoundaryReach` set & wire semantics,
+// `ExtentRights`, and `StableCapability`.
+
+use {omega_record_storage}/limits.omg as rlim;
+use {omega_record_storage}/writer.omg as rwr;
+use {omega_record_storage}/reader.omg as rrd;
+use {compiler_foundation}/language-core/atomic.omg as atm;
+use access/policies/extent_contracts.omg as ext;
+use access/policies/fields.omg as flds;
+use access/policies/access_operations.omg as ops;
+use access/policies/observation.omg as obs;
+use access/policies/boundary_reach.omg as br;
+use access/policies/resources.omg as res;
+
+public data AccessPoliciesTestBufs {
+    w: |rwr|::RecordWriter;
+    r: |rrd|::RecordReader;
+    buf1: [u8; 256];
+    buf2: [u8; 256];
+}
+
+public trait AccessPoliciesTests {
+    machine run(
+        bufs: @mutable AccessPoliciesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data AccessPoliciesTestFn = machine(bufs: @mutable AccessPoliciesTestBufs) crashes? Trap terminates?;
+
+public machine with_access_policies_bufs<const Test: AccessPoliciesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: AccessPoliciesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine slices_eq(
+    a: @[u8],
+    b: @[u8],
+    len: u64
+) -> bool
+    terminates?
+{
+    match len <= a.length && len <= b.length {
+        true -> cmp_loop(a, b, len, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= a.length && len <= b.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp_loop(a, b, len, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_observation_demand_snapshot_wire_and_ordering(
+    bufs: @mutable AccessPoliciesTestBufs
+)
+    satisfies AccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Ports `stored_domain_observations_preserve_existing_snapshots`:
+    // Encode original `(ObservationModel::External = 1u32, AccessPermissions { take: true, write: true }, AccessExposure::Exported = 0u32)`
+    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |rwr|::rw_init(@mutable bufs.w, lim);
+    let s0: |rlim|::RecordStatus = |rwr|::rw_write_u32(@mutable bufs.w, @mutable bufs.buf1[..], |flds|::OBS_EXTERNAL as u32);
+    require_true(s0.code == |rlim|::REC_OK);
+    let orig_perms: |flds|::AccessPermissions = |flds|::AccessPermissions {
+        read: false,
+        take: true,
+        write: true,
+        swap: false,
+        atomic: |flds|::atomic_perms_none()
+    };
+    let s1: |rlim|::RecordStatus = |flds|::access_perms_write(orig_perms, @mutable bufs.w, @mutable bufs.buf1[..]);
+    require_true(s1.code == |rlim|::REC_OK);
+    let s2: |rlim|::RecordStatus = |rwr|::rw_write_u32(@mutable bufs.w, @mutable bufs.buf1[..], |flds|::EXPOSURE_EXPORTED as u32);
+    require_true(s2.code == |rlim|::REC_OK);
+    let len1: u64 = bufs.w.pos;
+    require_true(len1 > 0u64 && len1 <= 256u64);
+    match len1 <= 256u64 {
+        true -> {
+            // Decode as `(ObservationDemand, AccessExposure)` and verify exact match.
+            let init_s: |rlim|::RecordStatus = |rrd|::rr_init(@mutable bufs.r, len1, lim);
+            require_true(init_s.code == |rlim|::REC_OK);
+            let dr: |obs|::DemandReadResult = |obs|::demand_read(@mutable bufs.r, @bufs.buf1[0u64..len1]);
+            require_true(dr.status.code == |rlim|::REC_OK);
+            let er: |rrd|::ReadU32Res = |rrd|::rr_read_u32(@mutable bufs.r, @bufs.buf1[0u64..len1]);
+            require_true(er.status.code == |rlim|::REC_OK);
+            let fin: |rlim|::RecordStatus = |rrd|::rr_finish(@bufs.r, @bufs.buf1[0u64..len1]);
+            require_true(fin.code == |rlim|::REC_OK);
+
+            require_true(dr.value.family == |obs|::DEMAND_EXTERNAL);
+            require_true(dr.value.external_read == |flds|::EXT_READ_TAKE);
+            require_true(dr.value.write);
+            require_true(er.value == |flds|::EXPOSURE_EXPORTED as u32);
+
+            // Re-encode and verify byte-for-byte wire identity.
+            |rwr|::rw_init(@mutable bufs.w, lim);
+            let r0: |rlim|::RecordStatus = |obs|::demand_write(dr.value, @mutable bufs.w, @mutable bufs.buf2[..]);
+            require_true(r0.code == |rlim|::REC_OK);
+            let r1: |rlim|::RecordStatus = |rwr|::rw_write_u32(@mutable bufs.w, @mutable bufs.buf2[..], er.value);
+            require_true(r1.code == |rlim|::REC_OK);
+            require_true(bufs.w.pos == len1);
+            require_true(slices_eq(@bufs.buf1[..], @bufs.buf2[..], len1));
+        },
+        _ -> require_true(false)
+    };
+
+    // Canonical ordering: External(Take) < External(Read).
+    let ext_take: |obs|::ObservationDemand = |obs|::demand_external(|flds|::EXT_READ_TAKE, false);
+    let ext_read: |obs|::ObservationDemand = |obs|::demand_external(|flds|::EXT_READ_READ, false);
+    require_true(|obs|::demand_cmp(ext_take, ext_read) < 0i8);
+    require_true(|obs|::demand_cmp(ext_read, ext_take) > 0i8);
+
+    // Stable swap uses tag 3 and rejects flags.swap == true on decode.
+    let sw: |obs|::ObservationDemand = |obs|::demand_stable(true, false, true, true);
+    let sw_stored: |obs|::StoredDemandPermissions = |obs|::demand_stored_permissions(sw);
+    require_true(sw_stored.tag == 3u8);
+    require_true(!sw_stored.flags.swap);
+    let sw_rt: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(sw_stored.tag, sw_stored.flags);
+    require_true(sw_rt.valid && sw_rt.value.swap && sw_rt.value.read && sw_rt.value.write);
+
+    let bad_swap_flags: |flds|::AccessPermissions = |flds|::AccessPermissions {
+        read: false,
+        take: false,
+        write: false,
+        swap: true,
+        atomic: |flds|::atomic_perms_none()
+    };
+    require_true(!|obs|::demand_from_stored_permissions(0u8, bad_swap_flags).valid);
+}
+
+machine test_permissions_and_field_access(
+    bufs: @mutable AccessPoliciesTestBufs
+)
+    satisfies AccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let none: |flds|::AtomicPermissions = |flds|::atomic_perms_none();
+    require_true(!|flds|::atomic_perms_any(none));
+    let granted: |flds|::AtomicPermissions = |flds|::atomic_perms_from_mask(|flds|::ATOMIC_PERM_LOAD | |flds|::ATOMIC_PERM_SWAP | |flds|::ATOMIC_PERM_TRY_EXCHANGE_ONCE);
+    let req_ok: |flds|::AtomicPermissions = |flds|::atomic_perms_from_mask(|flds|::ATOMIC_PERM_LOAD | |flds|::ATOMIC_PERM_TRY_EXCHANGE_ONCE);
+    let req_bad: |flds|::AtomicPermissions = |flds|::atomic_perms_from_mask(|flds|::ATOMIC_PERM_LOAD | |flds|::ATOMIC_PERM_STORE);
+    require_true(|flds|::atomic_perms_any(granted));
+    require_true(|flds|::atomic_perms_contains(granted, req_ok));
+    require_true(!|flds|::atomic_perms_contains(granted, req_bad));
+    require_true(|flds|::atomic_perms_bit(granted, 0u8));
+    require_true(!|flds|::atomic_perms_bit(granted, 1u8));
+    require_true(|flds|::atomic_perms_bit(granted, 7u8));
+    require_true(|flds|::atomic_perms_bit(granted, 11u8));
+
+    let sp: |flds|::StablePermissions = |flds|::StablePermissions { read: false, take: false, write: false, swap: true };
+    let sup: |flds|::SupplyRequirements = |flds|::stable_perms_supply_requirements(sp);
+    require_true(sup.needs_read && sup.needs_write);
+    let flags: |flds|::StoredStableFlags = |flds|::stable_perms_stored_flags(sp);
+    require_true(flags.reads == 0u8 && flags.writes == 2u8);
+    let parsed: |flds|::StablePermsResult = |flds|::stable_perms_from_stored_flags(flags.reads, flags.writes);
+    require_true(parsed.valid && parsed.value.swap && !parsed.value.write);
+    require_true(!|flds|::stable_perms_from_stored_flags(4u8, 0u8).valid);
+    require_true(!|flds|::stable_perms_from_stored_flags(0u8, 4u8).valid);
+
+    let fa_ext: |flds|::FieldAccess = |flds|::FieldAccess {
+        tag: |flds|::FIELD_ACCESS_EXTERNAL,
+        byte_length: 4u64,
+        byte_alignment: 4u64,
+        transfer_width_bits: 32u16,
+        observation: |flds|::OBS_EXTERNAL,
+        permissions: |flds|::access_perms_none(),
+        external_read: |flds|::EXT_READ_TAKE,
+        external_write: true,
+        exposure: |flds|::EXPOSURE_EXPORTED
+    };
+    let mask: u8 = |flds|::field_access_operation_mask(fa_ext);
+    require_true(mask == (|flds|::OP_MASK_TAKE | |flds|::OP_MASK_WRITE));
+    let _b: u8 = bufs.buf1[0];
+}
+
+machine test_access_operations_and_atomic_plans(
+    bufs: @mutable AccessPoliciesTestBufs
+)
+    satisfies AccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let rd: |ops|::AccessOperation = |ops|::access_op_ordinary(|ops|::ACCESS_OP_READ);
+    let wr: |ops|::AccessOperation = |ops|::access_op_ordinary(|ops|::ACCESS_OP_WRITE);
+    let sw: |ops|::AccessOperation = |ops|::access_op_ordinary(|ops|::ACCESS_OP_SWAP);
+    let rw_rd: |ops|::ReadWriteObligations = |ops|::access_op_reads_and_writes(rd);
+    let rw_wr: |ops|::ReadWriteObligations = |ops|::access_op_reads_and_writes(wr);
+    let rw_sw: |ops|::ReadWriteObligations = |ops|::access_op_reads_and_writes(sw);
+    require_true(rw_rd.reads && !rw_rd.writes && |ops|::access_op_receiver_polarity(rd) == |ext|::LOAN_SHARED);
+    require_true(!rw_wr.reads && rw_wr.writes && |ops|::access_op_receiver_polarity(wr) == |ext|::LOAN_EXCLUSIVE);
+    require_true(rw_sw.reads && rw_sw.writes && |ops|::access_op_receiver_polarity(sw) == |ext|::LOAN_EXCLUSIVE);
+
+    let cx1: |ops|::AtomicAccessOperation = |ops|::atomic_op_single_attempt(|atm|::OBSERVATION_OBSERVING, |atm|::MEM_RECEIVE_PUBLISH, |atm|::MEM_RECEIVE);
+    let cx2: |ops|::AtomicAccessOperation = |ops|::atomic_op_single_attempt(|atm|::OBSERVATION_NON_OBSERVING, |atm|::MEM_PUBLISH, |atm|::MEM_NO_ORDERING);
+    let aop1: |ops|::AccessOperation = |ops|::access_op_atomic(cx1);
+    let rw_cx: |ops|::ReadWriteObligations = |ops|::access_op_reads_and_writes(aop1);
+    require_true(rw_cx.reads && rw_cx.writes && |ops|::access_op_receiver_polarity(aop1) == |ext|::LOAN_SHARED);
+
+    let c1: |ops|::SingleAttemptCustodyResult = |ops|::atomic_op_single_attempt_custody(cx1);
+    let c2: |ops|::SingleAttemptCustodyResult = |ops|::atomic_op_single_attempt_custody(cx2);
+    let c3: |ops|::SingleAttemptCustodyResult = |ops|::atomic_op_single_attempt_custody(|ops|::atomic_op_single(|ops|::ATOMIC_OP_LOAD, |atm|::MEM_RECEIVE));
+    require_true(c1.found && c1.custody.outcome_identity == |atm|::OUTCOME_COMPARE_EXCHANGE_ONCE);
+    require_true(c2.found && c2.custody.outcome_identity == |atm|::OUTCOME_TRY_EXCHANGE_ONCE);
+    require_true(!c3.found);
+
+    let p1: |atm|::AtomicOrderingPlan = |ops|::atomic_op_ordering_plan(cx1);
+    require_true(p1.tag == |atm|::PLAN_COMPARE_EXCHANGE_ONCE && p1.success == |atm|::MEM_RECEIVE_PUBLISH && p1.failure == |atm|::MEM_RECEIVE);
+    let _b: u8 = bufs.buf1[0];
+}
+
+machine test_boundary_reach_extents_and_capabilities(
+    bufs: @mutable AccessPoliciesTestBufs
+)
+    satisfies AccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable a: |br|::BoundaryReach = |br|::boundary_reach_empty();
+    mutable b: |br|::BoundaryReach = |br|::boundary_reach_empty();
+    mutable inter: |br|::BoundaryReach = |br|::boundary_reach_empty();
+    mutable decoded: |br|::BoundaryReach = |br|::boundary_reach_empty();
+
+    // Zero identity is rejected; out-of-order inserts normalize and deduplicate.
+    require_true(!|br|::boundary_reach_insert(@mutable a, 0u64));
+    require_true(|br|::boundary_reach_insert(@mutable a, 30u64));
+    require_true(|br|::boundary_reach_insert(@mutable a, 10u64));
+    require_true(|br|::boundary_reach_insert(@mutable a, 20u64));
+    require_true(|br|::boundary_reach_insert(@mutable a, 10u64));
+    require_true(a.len == 3u64 && a.services[0] == 10u64 && a.services[1] == 20u64 && a.services[2] == 30u64);
+    require_true(|br|::boundary_reach_contains(@a, 20u64));
+    require_true(!|br|::boundary_reach_contains(@a, 15u64));
+
+    require_true(|br|::boundary_reach_insert(@mutable b, 20u64));
+    require_true(|br|::boundary_reach_insert(@mutable b, 40u64));
+    require_true(!|br|::boundary_reach_contains_all(@a, @b));
+    |br|::boundary_reach_intersection(@a, @b, @mutable inter);
+    require_true(inter.len == 1u64 && inter.services[0] == 20u64);
+    require_true(|br|::boundary_reach_contains_all(@a, @inter));
+
+    // Record-storage wire roundtrip and duplicate/zero rejection.
+    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |rwr|::rw_init(@mutable bufs.w, lim);
+    let ws: |rlim|::RecordStatus = |br|::boundary_reach_write(@a, @mutable bufs.w, @mutable bufs.buf1[..]);
+    require_true(ws.code == |rlim|::REC_OK);
+    let wlen: u64 = bufs.w.pos;
+    require_true(wlen > 0u64 && wlen <= 256u64);
+    match wlen <= 256u64 {
+        true -> {
+            let init_s: |rlim|::RecordStatus = |rrd|::rr_init(@mutable bufs.r, wlen, lim);
+            require_true(init_s.code == |rlim|::REC_OK);
+            let rs: |rlim|::RecordStatus = |br|::boundary_reach_read(@mutable bufs.r, @bufs.buf1[0u64..wlen], @mutable decoded);
+            require_true(rs.code == |rlim|::REC_OK);
+            require_true(|br|::boundary_reach_eq(@a, @decoded));
+        },
+        _ -> require_true(false)
+    };
+
+    // StableCapability permits & ExtentRights subset checks.
+    require_true(|res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, false));
+    require_true(!|res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, true));
+    require_true(|res|::stable_cap_permits(|res|::STABLE_CAP_READ_WRITE, true, true));
+    require_true(!|res|::stable_cap_any(|res|::STABLE_CAP_NONE));
+
+    mutable r1: |ext|::ExtentRights = |ext|::extent_rights_none();
+    mutable r2: |ext|::ExtentRights = |ext|::extent_rights_none();
+    require_true(|ext|::extent_rights_insert(@mutable r1, 9u64));
+    require_true(|ext|::extent_rights_insert(@mutable r1, 3u64));
+    require_true(|ext|::extent_rights_insert(@mutable r2, 9u64));
+    require_true(|ext|::extent_rights_contains(@r1, @r2));
+    require_true(!|ext|::extent_rights_contains(@r2, @r1));
+}

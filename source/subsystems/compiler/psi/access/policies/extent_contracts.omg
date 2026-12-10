@@ -1,0 +1,217 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/extents/src/lib.rs`
+// and `normalized_identity.rs` in the self-host Omega subset.
+// Extent coordinates, loan polarity, rights sets, and content interpretation commitments.
+
+public const LOAN_SHARED: u8 = 0u8;
+public const LOAN_EXCLUSIVE: u8 = 1u8;
+
+public const EXTENT_RIGHTS_MAX: u64 = 64u64;
+
+public machine is_valid_identity(
+    id: u64
+) -> bool
+    reaches none
+{
+    id != 0u64
+}
+
+public data ExtentContentInterpretation [copy] {
+    compatibility_fingerprint: u64;
+    commitment: [u8; 32];
+}
+
+public machine extent_content_interpretation_new(
+    compatibility_fingerprint: u64,
+    commitment: [u8; 32]
+) -> ExtentContentInterpretation
+    reaches none
+{
+    ExtentContentInterpretation {
+        compatibility_fingerprint: compatibility_fingerprint,
+        commitment: commitment
+    }
+}
+
+public data ExtentRights [copy] {
+    len: u64;
+    items: [u64; 64];
+}
+
+public machine extent_rights_none(
+) -> ExtentRights
+    reaches none
+{
+    ExtentRights { len: 0u64, .. }
+}
+
+public machine extent_rights_contains_id(
+    rights: @ExtentRights,
+    id: u64
+) -> bool
+    terminates?
+{
+    match rights.len <= EXTENT_RIGHTS_MAX {
+        true -> search(rights, id, 0u64, rights.len),
+        _ -> false
+    }
+
+    machine search(
+        rights: @ExtentRights,
+        id: u64,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= EXTENT_RIGHTS_MAX
+        terminates?
+    {
+        match lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u64 = rights.items[mid];
+                match v == id {
+                    true -> true,
+                    _ ->
+                        match v < id {
+                            true -> search(rights, id, mid + 1u64, hi),
+                            _ -> search(rights, id, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Inserts a nonzero `ExtentRightId` in ascending sorted order without duplicates.
+// Returns true if inserted or already present, false if invalid (0) or full.
+public machine extent_rights_insert(
+    rights: @mutable ExtentRights,
+    id: u64
+) -> bool
+    terminates?
+{
+    match id != 0u64 && rights.len <= EXTENT_RIGHTS_MAX {
+        true -> {
+            let pos: u64 = find_pos(rights, id, 0u64, rights.len);
+            insert_at(rights, id, pos)
+        },
+        _ -> false
+    }
+
+    machine find_pos(
+        rights: @ExtentRights,
+        id: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= EXTENT_RIGHTS_MAX
+        terminates?
+    {
+        match lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match rights.items[mid] < id {
+                    true -> find_pos(rights, id, mid + 1u64, hi),
+                    _ -> find_pos(rights, id, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine insert_at(
+        rights: @mutable ExtentRights,
+        id: u64,
+        pos: u64
+    ) -> bool
+        terminates?
+    {
+        let n: u64 = rights.len;
+        match pos < n && pos < EXTENT_RIGHTS_MAX {
+            true ->
+                match rights.items[pos] == id {
+                    true -> true,
+                    _ ->
+                        match n < EXTENT_RIGHTS_MAX {
+                            true -> {
+                                shift_right(rights, pos, n);
+                                rights.items[pos] = id;
+                                rights.len = n + 1u64;
+                                true
+                            },
+                            _ -> false
+                        }
+                },
+            _ ->
+                match pos == n && n < EXTENT_RIGHTS_MAX {
+                    true -> {
+                        rights.items[n] = id;
+                        rights.len = n + 1u64;
+                        true
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine shift_right(
+        rights: @mutable ExtentRights,
+        pos: u64,
+        i: u64
+    )
+        requires pos <= i && i < EXTENT_RIGHTS_MAX
+        terminates?
+    {
+        match i > pos {
+            true -> {
+                rights.items[i] = rights.items[i - 1u64];
+                shift_right(rights, pos, i - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Returns true iff every right in `required` is present in `granted`.
+public machine extent_rights_contains(
+    granted: @ExtentRights,
+    required: @ExtentRights
+) -> bool
+    terminates?
+{
+    match granted.len <= EXTENT_RIGHTS_MAX && required.len <= EXTENT_RIGHTS_MAX {
+        true -> subset_loop(granted, required, 0u64, 0u64),
+        _ -> false
+    }
+
+    machine subset_loop(
+        granted: @ExtentRights,
+        required: @ExtentRights,
+        gi: u64,
+        ri: u64
+    ) -> bool
+        requires granted.len <= EXTENT_RIGHTS_MAX && required.len <= EXTENT_RIGHTS_MAX && gi <= granted.len && ri <= required.len
+        terminates?
+    {
+        match ri < required.len {
+            false -> true,
+            true ->
+                match gi < granted.len {
+                    false -> false,
+                    true -> {
+                        let g: u64 = granted.items[gi];
+                        let r: u64 = required.items[ri];
+                        match g == r {
+                            true -> subset_loop(granted, required, gi + 1u64, ri + 1u64),
+                            _ ->
+                                match g < r {
+                                    true -> subset_loop(granted, required, gi + 1u64, ri),
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
