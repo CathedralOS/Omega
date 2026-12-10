@@ -423,11 +423,15 @@ mod tests {
             .into_iter()
             .map(Intrinsic::StaticInterrupt)
             .chain([Intrinsic::EmptyRunRelease]);
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = Vec::new();
         for operation in operations {
             let encoded = compiler_intrinsic_execution_identity_bytes(operation);
             assert_ne!(encoded, retired);
-            assert!(seen.insert(encoded), "duplicate identity for {operation:?}");
+            assert!(
+                !seen.contains(&encoded),
+                "duplicate identity for {operation:?}"
+            );
+            seen.push(encoded);
         }
     }
 }

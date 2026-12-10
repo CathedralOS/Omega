@@ -6,8 +6,6 @@ callee-saved register units into byte-sized, power-of-two-aligned storage
 carrier views without choosing stack offsets or prologue/epilogue instructions.
 */
 
-use std::collections::BTreeSet;
-
 use crate::identities::{identity, length, string, u16_value, u64_value, unit_ids};
 use crate::{
     PhysicalRegisterModelIdentity, RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel,
@@ -165,7 +163,7 @@ pub fn validate_preservation_storage_catalog(
         return Err(PreservationStorageCatalogValidationError::NonCanonicalGroupIds);
     }
 
-    let mut names: BTreeSet<&str> = BTreeSet::new();
+    let mut names: Vec<&str> = Vec::with_capacity(catalog.groups.len());
     let mut covered = vec![false; model.model().units.len()];
     let mut ordered_coverage = Vec::with_capacity(convention.callee_saved.len());
 
@@ -175,10 +173,15 @@ pub fn validate_preservation_storage_catalog(
                 group.id,
             ));
         }
-        if !names.insert(group.name.as_str()) {
-            return Err(
-                PreservationStorageCatalogValidationError::DuplicateGroupName(group.name.clone()),
-            );
+        match names.binary_search(&group.name.as_str()) {
+            Ok(_) => {
+                return Err(
+                    PreservationStorageCatalogValidationError::DuplicateGroupName(
+                        group.name.clone(),
+                    ),
+                );
+            }
+            Err(index) => names.insert(index, group.name.as_str()),
         }
         if group.preserved_units.is_empty() {
             return Err(PreservationStorageCatalogValidationError::EmptyGroup(

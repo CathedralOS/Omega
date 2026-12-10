@@ -87,7 +87,6 @@ pub use reservation_profiles::{
     validate_register_reservation_profile,
 };
 
-use std::collections::BTreeMap;
 use target::Architecture;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,13 +234,6 @@ impl PhysicalModelBuilder {
     }
 }
 
-pub fn units_for(
-    units: &BTreeMap<String, Vec<RegisterUnitId>>,
-    names: &[&str],
-) -> Vec<RegisterUnitId> {
-    crate::sorted_units(names.iter().flat_map(|name| units[*name].iter().copied()))
-}
-
 pub fn complement(
     all: &[RegisterUnitId],
     fixed: &[RegisterUnitId],
@@ -251,10 +243,6 @@ pub fn complement(
         .copied()
         .filter(|unit| !fixed.contains(unit) && !callee.contains(unit))
         .collect()
-}
-
-pub fn view_ids(views: &BTreeMap<String, RegisterViewId>, names: &[&str]) -> Vec<RegisterViewId> {
-    names.iter().map(|name| views[*name]).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
