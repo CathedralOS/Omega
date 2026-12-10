@@ -29,7 +29,7 @@ pub(crate) fn resolve_machine_domain_homes(
     program: &mut SymbolResolvedTrees,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut homes = Vec::new();
-    let mut projections = std::collections::HashMap::<_, Vec<_>>::new();
+    let mut projections: Vec<((u32, u32), SymbolHandle)> = Vec::new();
     let mut diagnostics = Vec::new();
     for (position, machine) in program.machines.iter().enumerate() {
         if !program.symbols.symbol_source_is_selected(machine.symbol) {
@@ -70,30 +70,48 @@ pub(crate) fn resolve_machine_domain_homes(
             );
         }
         if projection && let Some(domain) = home {
-            projections.entry(domain).or_default().push(machine.symbol);
+            projections.push(((domain.arena_index(), domain.generation()), machine.symbol));
         }
         homes.push((position, home.unwrap_or_else(SymbolHandle::invalid)));
     }
+    if projections.len() > 1 && !projections.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+        projections.sort_by_key(|(domain_key, _)| *domain_key);
+    }
+    let projections_for = |domain: SymbolHandle| {
+        let key = (domain.arena_index(), domain.generation());
+        let start = projections.partition_point(|(domain_key, _)| *domain_key < key);
+        let end =
+            start + projections[start..].partition_point(|(domain_key, _)| *domain_key == key);
+        &projections[start..end]
+    };
     // A domain without parameters names one exact qualification. Its first
     // publisher can live in an earlier checked cohort of the same package.
     // An applied family must instead compare concrete domain applications.
-    for domain in program.domain_definitions.iter() {
-        if !domain.type_parameters.is_empty() || !domain.index_arguments.is_empty() {
-            continue;
-        }
-        let mut first = domain.content_projections.first().copied();
-        for &candidate in projections.get(&domain.symbol).into_iter().flatten() {
-            if first.is_some_and(|prior| prior != candidate) {
-                let mut error = Diagnostic::error(
-                    "an exact qualification may publish only one core Content projection",
-                )
-                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidContentProjection);
-                if let Some(span) = program.symbols.symbol_source_span(candidate) {
-                    error = error.with_source_span(span);
+    if !projections.is_empty() {
+        for domain in program.domain_definitions.iter() {
+            if !domain.type_parameters.is_empty() || !domain.index_arguments.is_empty() {
+                continue;
+            }
+            let candidates = projections_for(domain.symbol);
+            if candidates.is_empty() {
+                continue;
+            }
+            let mut first = domain.content_projections.first().copied();
+            for &(_, candidate) in candidates {
+                if first.is_some_and(|prior| prior != candidate) {
+                    let mut error = Diagnostic::error(
+                        "an exact qualification may publish only one core Content projection",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidContentProjection,
+                    );
+                    if let Some(span) = program.symbols.symbol_source_span(candidate) {
+                        error = error.with_source_span(span);
+                    }
+                    diagnostics.push(error);
+                } else {
+                    first = Some(candidate);
                 }
-                diagnostics.push(error);
-            } else {
-                first = Some(candidate);
             }
         }
     }
@@ -105,14 +123,16 @@ pub(crate) fn resolve_machine_domain_homes(
             .machines
             .mutate_at(position, |machine| machine.attached_domain_symbol = home);
     }
-    program.roots.domain_definitions.for_each_mut(|domain| {
-        // Retained source can reactivate the domain without the file that
-        // published its projection. Keep that dependency visible to selection.
-        for projection in projections.remove(&domain.symbol).into_iter().flatten() {
-            if !domain.content_projections.contains(&projection) {
-                domain.content_projections.push(projection);
+    if !projections.is_empty() {
+        program.roots.domain_definitions.for_each_mut(|domain| {
+            // Retained source can reactivate the domain without the file that
+            // published its projection. Keep that dependency visible to selection.
+            for &(_, projection) in projections_for(domain.symbol) {
+                if !domain.content_projections.contains(&projection) {
+                    domain.content_projections.push(projection);
+                }
             }
-        }
-    });
+        });
+    }
     Ok(())
 }

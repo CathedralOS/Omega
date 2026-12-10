@@ -1,0 +1,120 @@
+use domain_projections.omg as dp;
+use template_subjects.omg as ts;
+
+public data Stage02NamesBufs [copy] {
+    projections: |dp|::DomainProjectionIndex;
+    subjects: |ts|::TemplateSubjectTable;
+}
+
+public trait Stage02NamesTests {
+    machine run(
+        bufs: @mutable Stage02NamesBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data Stage02NamesTestFn = machine(bufs: @mutable Stage02NamesBufs) crashes? Trap terminates?;
+
+public machine with_stage02_names_bufs<const Test: Stage02NamesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: Stage02NamesBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok()
+        terminates?
+    {
+    }
+    machine fail()
+        crashes Trap
+        terminates?
+    {
+        crash Trap;
+    }
+}
+
+public machine test_domain_projections_single_and_conflicting_publishers(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+    terminates?
+{
+    |dp|::dp_reset(@mutable bufs.projections);
+    let d1: |dp|::SymKey = |dp|::SymKey { arena_index: 10u32, generation: 1u32 };
+    let d2: |dp|::SymKey = |dp|::SymKey { arena_index: 20u32, generation: 1u32 };
+    let d3: |dp|::SymKey = |dp|::SymKey { arena_index: 30u32, generation: 1u32 };
+    let p_a: |dp|::SymKey = |dp|::SymKey { arena_index: 100u32, generation: 1u32 };
+    let p_b: |dp|::SymKey = |dp|::SymKey { arena_index: 200u32, generation: 1u32 };
+    let p_c: |dp|::SymKey = |dp|::SymKey { arena_index: 300u32, generation: 1u32 };
+
+    // Push out of domain order, including a repeated same publisher for d2 and two distinct publishers for d1.
+    let ok0: bool = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
+    let ok1: bool = |dp|::dp_push(@mutable bufs.projections, d1, p_a);
+    let ok2: bool = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
+    let ok3: bool = |dp|::dp_push(@mutable bufs.projections, d1, p_c);
+    |dp|::dp_finalize(@mutable bufs.projections);
+
+    // Positive twin: d2 has repeated identical publisher p_b -> ok.
+    let v_d2: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher(@bufs.projections, d2, |dp|::sym_key_invalid());
+    // Negative twin 1: d1 has two distinct publishers (p_a, p_c) -> 1 conflict, preserves first p_a.
+    let v_d1: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher(@bufs.projections, d1, |dp|::sym_key_invalid());
+    // Negative twin 2: d2 checked against a DIFFERENT prior cohort publisher p_a -> 2 conflicts.
+    let v_d2_prior: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher(@bufs.projections, d2, p_a);
+    // Missing domain d3 -> ok with empty range.
+    let r_d3: |dp|::DomainRange = |dp|::dp_range_for_domain(@bufs.projections, d3);
+
+    let ok: bool = ok0 && ok1 && ok2 && ok3 && v_d2.ok && |dp|::sym_key_eq(v_d2.first_publisher, p_b) && !v_d1.ok && v_d1.conflict_count == 1u64
+        && |dp|::sym_key_eq(v_d1.first_publisher, p_a) && !v_d2_prior.ok && v_d2_prior.conflict_count == 2u64 && r_d3.start == r_d3.end;
+
+    require_true(ok);
+}
+
+public machine test_template_subjects_tail_insert_and_last_wins(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool: "Alpha" (0..5), "Gamma" (5..10), "Beta" (10..14), "Alpha" (14..19)
+    let pool: [u8; 19] = "AlphaGammaBetaAlpha";
+    let q_alpha: [u8; 5] = "Alpha";
+    let q_beta: [u8; 4] = "Beta";
+    let q_gamma: [u8; 5] = "Gamma";
+    let q_delta: [u8; 5] = "Delta";
+
+    let s1: |dp|::SymKey = |dp|::SymKey { arena_index: 1u32, generation: 1u32 };
+    let s2: |dp|::SymKey = |dp|::SymKey { arena_index: 2u32, generation: 1u32 };
+    let s3: |dp|::SymKey = |dp|::SymKey { arena_index: 3u32, generation: 1u32 };
+
+    |ts|::ts_reset(@mutable bufs.subjects);
+    let i0: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 0u32, 5u32, s1);
+    let i1: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 5u32, 5u32, s2);
+    let i2: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 10u32, 4u32, s3);
+    // Overwrite "Alpha" with invalid symbol (last-wins semantics).
+    let i3: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 14u32, 5u32, |dp|::sym_key_invalid());
+
+    let l_alpha: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_alpha[..]);
+    let l_beta: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_beta[..]);
+    let l_gamma: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_gamma[..]);
+    let l_delta: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_delta[..]);
+
+    let ok: bool = i0 && i1 && i2 && i3 && bufs.subjects.len == 3u64 && l_alpha.found && !|dp|::sym_key_is_valid(l_alpha.subject) && l_beta.found
+        && |dp|::sym_key_eq(l_beta.subject, s3) && l_gamma.found && |dp|::sym_key_eq(l_gamma.subject, s2) && !l_delta.found;
+
+    require_true(ok);
+}
