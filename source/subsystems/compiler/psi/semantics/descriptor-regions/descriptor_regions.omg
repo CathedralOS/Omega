@@ -1,0 +1,513 @@
+// 1:1 port of `references/reference_origins/descriptor_regions.rs`:
+// projection segment normalization, literal view contract verification,
+// unresolved view-slot subset check, unknown contents custody validation,
+// reference origin extent/mutability classification, and owned-input escape checks.
+
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED_BORROW: u64 = 2u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 3u64;
+
+public const SEG_FIELD: u64 = 1u64;
+public const SEG_CASE: u64 = 2u64;
+public const SEG_FIXED_INDEX: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+public const SEG_REP_VIEW: u64 = 5u64;
+public const SEG_RUNTIME_INDEX: u64 = 6u64;
+public const SEG_FIXED_RANGE: u64 = 7u64;
+public const SEG_UNSUPPORTED: u64 = 8u64;
+
+public const PROJ_EXACT: u64 = 1u64;
+public const PROJ_ELEMENT: u64 = 2u64;
+
+public const EXTENT_WITHIN_REGION: u64 = 1u64;
+public const EXTENT_PROJECTED: u64 = 2u64;
+
+public const ORIGIN_PARAMETER: u64 = 1u64;
+public const ORIGIN_INCOMING_SLOT: u64 = 2u64;
+public const ORIGIN_INCOMING_CONTENTS: u64 = 3u64;
+public const ORIGIN_OTHER: u64 = 4u64;
+
+public const PACKET_PRODUCED: u64 = 1u64;
+public const PACKET_INCOMING_SLOT: u64 = 2u64;
+public const PACKET_INCOMING_CONTENTS: u64 = 3u64;
+public const PACKET_OTHER: u64 = 4u64;
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_INDIRECT_BACKING: u64 = 1u64;
+public const ERR_UNSUPPORTED_SEGMENT: u64 = 2u64;
+public const ERR_BUFFER_OVERFLOW: u64 = 3u64;
+public const ERR_LITERAL_ACCESS: u64 = 4u64;
+public const ERR_LITERAL_NO_PARAM_REGION: u64 = 5u64;
+public const ERR_LITERAL_REGION_ACCESS: u64 = 6u64;
+public const ERR_LITERAL_BAD_FORMAL: u64 = 7u64;
+public const ERR_LITERAL_NOT_ADVERTISED: u64 = 8u64;
+public const ERR_UNRESOLVED_SPATIAL_ORIGIN: u64 = 9u64;
+public const ERR_UNKNOWN_COUNT_OR_DUP: u64 = 10u64;
+public const ERR_UNKNOWN_EMPTY_UNEXCLUDED: u64 = 11u64;
+public const ERR_UNKNOWN_TYPE_MISMATCH: u64 = 12u64;
+public const ERR_UNKNOWN_BAD_PRODUCER: u64 = 13u64;
+public const ERR_UNKNOWN_INDEXED_NONCOPY: u64 = 14u64;
+public const ERR_UNKNOWN_NO_ACCESS: u64 = 15u64;
+public const ERR_ORIGIN_NON_STATIC: u64 = 16u64;
+public const ERR_ORIGIN_BAD_PRODUCER: u64 = 17u64;
+public const ERR_ORIGIN_EXCEEDS_ACCESS: u64 = 18u64;
+public const ERR_ORIGIN_CHANGES_REFERENT: u64 = 19u64;
+public const ERR_ORIGIN_ESCAPES_OWNED: u64 = 20u64;
+public const ERR_ORIGIN_PATH_INACCESSIBLE: u64 = 21u64;
+
+public data PathSegmentRow [copy] {
+    kind: u64;
+    payload: u64;
+}
+
+public data OriginProjStep [copy] {
+    proj_kind: u64;
+    seg_kind: u64;
+    payload: u64;
+}
+
+public data AppendProjResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+public data DynamicRegionRow [copy] {
+    leaf_path_hash: u64;
+    is_parameter_origin: bool;
+    argument_index: u64;
+    access: u64;
+    input_region_valid: bool;
+}
+
+public data PacketOriginRow [copy] {
+    kind: u64;
+    produced_type: u64;
+    has_empty_projection: bool;
+    ends_with_unknown_contents: bool;
+    param_index: u64;
+    carrier_type: u64;
+    is_copyable: bool;
+    is_exact_location: bool;
+    all_steps_inline_or_element: bool;
+    carries_hidden_contents: bool;
+    shared_accessible: bool;
+    mutable_accessible: bool;
+}
+
+public data UnknownPacketRow [copy] {
+    path_hash: u64;
+    excluded_by_case_facts: bool;
+    origin_start: u64;
+    origin_len: u64;
+}
+
+public data ExtentClassifyResult [copy] {
+    status: u64;
+    extent: u64;
+    upgraded: bool;
+    input_access: u64;
+}
+
+public data OriginAccessCheckInput [copy] {
+    extent: u64;
+    param_access: u64;
+    input_access: u64;
+    endpoint_admits: bool;
+    endpoint_is_ref: bool;
+    stored_admits: bool;
+    stored_ceiling_access: u64;
+    path_has_referent: bool;
+    path_accessible: bool;
+}
+
+// =========================================================================
+// 1:1 port of `append_projection`
+// =========================================================================
+
+machine copy_stripped_loop(
+    stripped: @[OriginProjStep],
+    idx: u64,
+    out: @mutable [OriginProjStep],
+    count: u64
+) -> AppendProjResult
+    requires idx <= stripped.length && count <= out.length
+    ensures result.count <= out.length
+    terminates by stripped.length - idx
+{
+    match idx == stripped.length {
+        true -> AppendProjResult { status: ERR_OK, count: count },
+        false ->
+            match count < out.length {
+                false -> AppendProjResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                true -> {
+                    out[count] = stripped[idx];
+                    copy_stripped_loop(stripped, idx + 1u64, out, count + 1u64)
+                }
+            }
+    }
+}
+
+machine append_raw_segments_loop(
+    raw: @[PathSegmentRow],
+    idx: u64,
+    out: @mutable [OriginProjStep],
+    count: u64
+) -> AppendProjResult
+    requires idx <= raw.length && count <= out.length
+    ensures result.count <= out.length
+    terminates by raw.length - idx
+{
+    match idx == raw.length {
+        true -> AppendProjResult { status: ERR_OK, count: count },
+        false -> {
+            let seg: PathSegmentRow = raw[idx];
+            match seg.kind == SEG_FIXED_RANGE {
+                true -> AppendProjResult { status: ERR_OK, count: count },
+                false ->
+                    match seg.kind == SEG_RUNTIME_INDEX {
+                        true ->
+                            match count < out.length {
+                                false -> AppendProjResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                                true -> {
+                                    out[count] = OriginProjStep { proj_kind: PROJ_ELEMENT, seg_kind: 0u64, payload: 0u64 };
+                                    append_raw_segments_loop(raw, idx + 1u64, out, count + 1u64)
+                                }
+                            },
+                        false -> {
+                            let supported: bool = seg.kind == SEG_FIELD || seg.kind == SEG_CASE || seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_REFERENT
+                                || seg.kind == SEG_REP_VIEW;
+                            match supported {
+                                false -> AppendProjResult { status: ERR_UNSUPPORTED_SEGMENT, count: count },
+                                true ->
+                                    match count < out.length {
+                                        false -> AppendProjResult { status: ERR_BUFFER_OVERFLOW, count: count },
+                                        true -> {
+                                            out[count] = OriginProjStep {
+                                                proj_kind: PROJ_EXACT,
+                                                seg_kind: seg.kind,
+                                                payload: seg.payload
+                                            };
+                                            append_raw_segments_loop(raw, idx + 1u64, out, count + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine append_projection(
+    indirect: bool,
+    has_stripped: bool,
+    stripped: @[OriginProjStep],
+    raw: @[PathSegmentRow],
+    out: @mutable [OriginProjStep],
+    initial_count: u64
+) -> AppendProjResult
+    requires initial_count <= out.length
+    ensures result.count <= out.length
+{
+    match indirect {
+        true -> AppendProjResult { status: ERR_INDIRECT_BACKING, count: initial_count },
+        false ->
+            match has_stripped {
+                true -> copy_stripped_loop(stripped, 0u64, out, initial_count),
+                false -> append_raw_segments_loop(raw, 0u64, out, initial_count)
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of literal view contract validation in `validate_descriptor_result_regions`
+// =========================================================================
+
+machine check_literal_regions_loop(
+    leaf_path_hash: u64,
+    regions: @[DynamicRegionRow],
+    param_count: u64,
+    idx: u64,
+    advertised: bool
+) -> u64
+    requires idx <= regions.length
+    terminates by regions.length - idx
+{
+    match idx == regions.length {
+        true ->
+            match advertised {
+                true -> ERR_OK,
+                false -> ERR_LITERAL_NOT_ADVERTISED
+            },
+        false -> {
+            let r: DynamicRegionRow = regions[idx];
+            match r.leaf_path_hash == leaf_path_hash {
+                false -> check_literal_regions_loop(leaf_path_hash, regions, param_count, idx + 1u64, advertised),
+                true ->
+                    match r.is_parameter_origin {
+                        false -> ERR_LITERAL_NO_PARAM_REGION,
+                        true ->
+                            match r.access == ACCESS_SHARED_BORROW {
+                                false -> ERR_LITERAL_REGION_ACCESS,
+                                true ->
+                                    match r.argument_index < param_count && r.input_region_valid {
+                                        false -> ERR_LITERAL_BAD_FORMAL,
+                                        true -> check_literal_regions_loop(leaf_path_hash, regions, param_count, idx + 1u64, true)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_literal_view_contract(
+    leaf_access: u64,
+    leaf_path_hash: u64,
+    regions: @[DynamicRegionRow],
+    param_count: u64
+) -> u64 {
+    match leaf_access == ACCESS_SHARED_BORROW {
+        false -> ERR_LITERAL_ACCESS,
+        true -> check_literal_regions_loop(leaf_path_hash, regions, param_count, 0u64, false)
+    }
+}
+
+// =========================================================================
+// 1:1 port of unresolved view-slot subset check
+// =========================================================================
+
+machine contains_u64_loop(
+    haystack: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= haystack.length
+    terminates by haystack.length - idx
+{
+    match idx == haystack.length {
+        true -> false,
+        false ->
+            match haystack[idx] == needle {
+                true -> true,
+                false -> contains_u64_loop(haystack, needle, idx + 1u64)
+            }
+    }
+}
+
+machine unresolved_subset_loop(
+    unresolved: @[u64],
+    view_slots: @[u64],
+    idx: u64
+) -> u64
+    requires idx <= unresolved.length
+    terminates by unresolved.length - idx
+{
+    match idx == unresolved.length {
+        true -> ERR_OK,
+        false ->
+            match contains_u64_loop(view_slots, unresolved[idx], 0u64) {
+                false -> ERR_UNRESOLVED_SPATIAL_ORIGIN,
+                true -> unresolved_subset_loop(unresolved, view_slots, idx + 1u64)
+            }
+    }
+}
+
+public machine check_unresolved_slots_are_views(
+    unresolved: @[u64],
+    view_slots: @[u64]
+) -> u64 {
+    unresolved_subset_loop(unresolved, view_slots, 0u64)
+}
+
+// =========================================================================
+// 1:1 port of unknown contents packet validation in `reference_result_contents`
+// =========================================================================
+
+machine check_packet_origins_loop(
+    origins: @[PacketOriginRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    expected_type: u64,
+    param_count: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> ERR_OK,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < origins.length {
+                false -> ERR_UNKNOWN_BAD_PRODUCER,
+                true -> {
+                    let o: PacketOriginRow = origins[idx];
+                    match o.kind == PACKET_PRODUCED {
+                        true ->
+                            match o.produced_type == expected_type {
+                                false -> ERR_UNKNOWN_TYPE_MISMATCH,
+                                true -> check_packet_origins_loop(origins, start, len, off + 1u64, expected_type, param_count)
+                            },
+                        false -> {
+                            let incoming_ok: bool = o.kind == PACKET_INCOMING_SLOT || (o.kind == PACKET_INCOMING_CONTENTS && o.has_empty_projection);
+                            match incoming_ok && o.ends_with_unknown_contents && o.param_index < param_count {
+                                false -> ERR_UNKNOWN_BAD_PRODUCER,
+                                true ->
+                                    match o.carrier_type == expected_type {
+                                        false -> ERR_UNKNOWN_TYPE_MISMATCH,
+                                        true -> {
+                                            let indexed_ok: bool = o.is_exact_location || (o.is_copyable && o.all_steps_inline_or_element);
+                                            match indexed_ok {
+                                                false -> ERR_UNKNOWN_INDEXED_NONCOPY,
+                                                true -> {
+                                                    let accessible: bool = match o.is_copyable {
+                                                        true -> o.shared_accessible,
+                                                        false -> o.mutable_accessible
+                                                    };
+                                                    match o.carries_hidden_contents && accessible {
+                                                        false -> ERR_UNKNOWN_NO_ACCESS,
+                                                        true -> check_packet_origins_loop(origins, start, len, off + 1u64, expected_type, param_count)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_unknown_packet(
+    packet: UnknownPacketRow,
+    expected_type: u64,
+    origins: @[PacketOriginRow],
+    param_count: u64
+) -> u64 {
+    match packet.origin_len == 0u64 {
+        true ->
+            match packet.excluded_by_case_facts {
+                true -> ERR_OK,
+                false -> ERR_UNKNOWN_EMPTY_UNEXCLUDED
+            },
+        false -> check_packet_origins_loop(origins, packet.origin_start, packet.origin_len, 0u64, expected_type, param_count)
+    }
+}
+
+// =========================================================================
+// 1:1 port of reference origin extent, mutability upgrade, and escape checks
+// =========================================================================
+
+public machine classify_reference_origin_extent(
+    origin_kind: u64,
+    is_native_enclosing: bool,
+    indirect: bool,
+    has_window: bool,
+    exact: bool,
+    has_stripped: bool,
+    upgraded_mutability: bool,
+    leaf_access: u64
+) -> ExtentClassifyResult {
+    let is_projected_carrier: bool = origin_kind == ORIGIN_PARAMETER || origin_kind == ORIGIN_INCOMING_CONTENTS;
+    match is_projected_carrier && (is_native_enclosing || indirect || has_window) {
+        true -> ExtentClassifyResult {
+                status: ERR_ORIGIN_NON_STATIC,
+                extent: 0u64,
+                upgraded: false,
+                input_access: 0u64
+            },
+        false ->
+            match is_projected_carrier || origin_kind == ORIGIN_INCOMING_SLOT {
+                false -> ExtentClassifyResult {
+                        status: ERR_ORIGIN_BAD_PRODUCER,
+                        extent: 0u64,
+                        upgraded: false,
+                        input_access: 0u64
+                    },
+                true -> {
+                    let extent: u64 = match is_projected_carrier && !exact && !has_stripped {
+                        true -> EXTENT_WITHIN_REGION,
+                        false -> EXTENT_PROJECTED
+                    };
+                    let upgraded: bool = leaf_access == ACCESS_MUTABLE_BORROW && is_projected_carrier && upgraded_mutability;
+                    let input_access: u64 = match upgraded {
+                        true -> ACCESS_SHARED_BORROW,
+                        false -> leaf_access
+                    };
+                    ExtentClassifyResult {
+                        status: ERR_OK,
+                        extent: extent,
+                        upgraded: upgraded,
+                        input_access: input_access
+                    }
+                }
+            }
+    }
+}
+
+machine access_admits(
+    requested: u64,
+    available: u64
+) -> bool {
+    match requested == ACCESS_SHARED_BORROW {
+        true -> available == ACCESS_OWNED || available == ACCESS_SHARED_BORROW || available == ACCESS_MUTABLE_BORROW,
+        false ->
+            match requested == ACCESS_MUTABLE_BORROW {
+                true -> available == ACCESS_OWNED || available == ACCESS_MUTABLE_BORROW,
+                false -> available == ACCESS_OWNED
+            }
+    }
+}
+
+machine access_admits_referent(
+    requested: u64,
+    ceiling: u64
+) -> bool {
+    match requested == ACCESS_SHARED_BORROW {
+        true -> ceiling == ACCESS_SHARED_BORROW || ceiling == ACCESS_MUTABLE_BORROW,
+        false -> ceiling == ACCESS_MUTABLE_BORROW
+    }
+}
+
+public machine validate_reference_origin_access_and_escape(
+    inp: OriginAccessCheckInput
+) -> u64 {
+    let endpoint_status: u64 = match inp.extent == EXTENT_WITHIN_REGION {
+        true ->
+            match access_admits(inp.input_access, inp.param_access) {
+                true -> ERR_OK,
+                false -> ERR_ORIGIN_EXCEEDS_ACCESS
+            },
+        false ->
+            match !inp.endpoint_admits {
+                true ->
+                    match inp.endpoint_is_ref && inp.stored_admits && access_admits_referent(inp.input_access, inp.stored_ceiling_access) {
+                        true -> ERR_OK,
+                        false -> ERR_ORIGIN_CHANGES_REFERENT
+                    },
+                false ->
+                    match access_admits(inp.input_access, inp.param_access) {
+                        true -> ERR_OK,
+                        false -> ERR_ORIGIN_EXCEEDS_ACCESS
+                    }
+            }
+    };
+    match endpoint_status != ERR_OK {
+        true -> endpoint_status,
+        false -> {
+            let final_has_referent: bool = inp.path_has_referent || (inp.extent != EXTENT_WITHIN_REGION && !inp.endpoint_admits && inp.endpoint_is_ref);
+            match inp.extent != EXTENT_WITHIN_REGION && inp.param_access == ACCESS_OWNED && !final_has_referent {
+                true -> ERR_ORIGIN_ESCAPES_OWNED,
+                false ->
+                    match inp.path_accessible {
+                        true -> ERR_OK,
+                        false -> ERR_ORIGIN_PATH_INACCESSIBLE
+                    }
+            }
+        }
+    }
+}
