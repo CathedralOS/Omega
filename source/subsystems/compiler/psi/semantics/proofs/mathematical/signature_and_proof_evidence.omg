@@ -1,16 +1,16 @@
-// Mathematical-kernel signature checking (`check_signature`), certificate
-// verification (`verify_mathematical_certificate`), minimal type-signature
-// prefix trimming (`certificate_type_signature_prefix`), and set-quotient
+// Mathematical-kernel signature checking (`check_signature`), proof evidence
+// verification (`verify_mathematical_proof_evidence`), minimal type-signature
+// prefix trimming (`proof_evidence_type_signature_prefix`), and set-quotient
 // scheme indices & family term builders (`QuotientFamily`, `EquivalenceProofs`).
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
-// {signature.rs, certificate/certificate.rs, quotient/quotient.rs}` 1:1.
+// {signature.rs, proof_evidence/proof_evidence.rs, quotient/quotient.rs}` 1:1.
 
 use levels.omg as lv;
 use terms_and_whnf.omg as tw;
 use typing_and_conversion.omg as tc;
 
-public const CERT_OK: u8 = 0u8;
-public const CERT_ERR_INVALID_INDUCTIVE: u8 = 20u8;
+public const PROOF_EVIDENCE_OK: u8 = 0u8;
+public const PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE: u8 = 20u8;
 
 // Canonical set-quotient scheme declaration indices (mirrors `quotient/quotient.rs`).
 public const QUOTIENT_IS_SET: u32 = 0u32;
@@ -42,7 +42,7 @@ public data SignatureCheckResult [copy] {
     budget: |tw|::Budget;
 }
 
-public data CertVerifyResult [copy] {
+public data ProofEvidenceVerificationResult [copy] {
     status: u8;
     failed_stage: u8;
     failed_index: u64;
@@ -83,7 +83,7 @@ public const STAGE_TERM: u8 = 3u8;
 // preceding checked prefix `decls[0..pos]`. Ordinary declarations verify that
 // `ty` forms a valid universe sort and (if present) `body : ty`. Stray
 // constructor/recursor entries outside an inductive block are refused with
-// `CERT_ERR_INVALID_INDUCTIVE`. Mirrors `signature.rs::check_from` 1:1.
+// `PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE`. Mirrors `signature.rs::check_from` 1:1.
 public machine check_signature(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
@@ -114,7 +114,7 @@ public machine check_signature(
                 match d.kind == |tw|::DECL_ORDINARY {
                     false ->
                         SignatureCheckResult {
-                            status: CERT_ERR_INVALID_INDUCTIVE,
+                            status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE,
                             failed_decl: pos,
                             next_term_len: term_len,
                             next_level_len: level_len,
@@ -194,7 +194,7 @@ public machine check_signature(
                 }
             },
             _ -> SignatureCheckResult {
-                    status: CERT_OK,
+                    status: PROOF_EVIDENCE_OK,
                     failed_decl: 0u64,
                     next_term_len: term_len,
                     next_level_len: level_len,
@@ -204,11 +204,11 @@ public machine check_signature(
     }
 }
 
-// Verifies a complete mathematical certificate: checks the signature prefix,
+// Verifies a complete mathematical proof evidence record: checks the signature prefix,
 // checks every context binding `ctx[i]` forms a sort under `ctx[0..i]`,
 // checks `expected` forms a sort, and checks `term : expected`.
-// Mirrors `certificate/certificate.rs::verify_mathematical_certificate` 1:1.
-public machine verify_mathematical_certificate(
+// Mirrors `proof_evidence/proof_evidence.rs::verify_mathematical_proof_evidence` 1:1.
+public machine verify_mathematical_proof_evidence(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
@@ -219,14 +219,14 @@ public machine verify_mathematical_certificate(
     term: u32,
     expected: u32,
     budget: |tw|::Budget
-) -> CertVerifyResult
+) -> ProofEvidenceVerificationResult
     requires ctx.length <= 32u64
     terminates?
 {
     let sig: SignatureCheckResult = check_signature(terms, term_len, levels, level_len, decls, budget);
-    match sig.status != CERT_OK {
+    match sig.status != PROOF_EVIDENCE_OK {
         true ->
-            CertVerifyResult {
+            ProofEvidenceVerificationResult {
                 status: sig.status,
                 failed_stage: STAGE_SIGNATURE,
                 failed_index: sig.failed_decl,
@@ -249,7 +249,7 @@ public machine verify_mathematical_certificate(
         term: u32,
         expected: u32,
         budget: |tw|::Budget
-    ) -> CertVerifyResult
+    ) -> ProofEvidenceVerificationResult
         requires ctx.length <= 32u64 && i <= ctx.length
         terminates?
     {
@@ -271,7 +271,7 @@ public machine verify_mathematical_certificate(
                 );
                 match inf.status != |tc|::TYPE_OK {
                     true ->
-                        CertVerifyResult {
+                        ProofEvidenceVerificationResult {
                             status: inf.status,
                             failed_stage: STAGE_CONTEXT,
                             failed_index: i,
@@ -283,7 +283,7 @@ public machine verify_mathematical_certificate(
                         let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, inf.next_term_len, decls, inf.term, inf.budget);
                         match sr.status != |tc|::TYPE_OK {
                             true ->
-                                CertVerifyResult {
+                                ProofEvidenceVerificationResult {
                                     status: sr.status,
                                     failed_stage: STAGE_CONTEXT,
                                     failed_index: i,
@@ -314,7 +314,7 @@ public machine verify_mathematical_certificate(
                 );
                 match einf.status != |tc|::TYPE_OK {
                     true ->
-                        CertVerifyResult {
+                        ProofEvidenceVerificationResult {
                             status: einf.status,
                             failed_stage: STAGE_TERM,
                             failed_index: 0u64,
@@ -326,7 +326,7 @@ public machine verify_mathematical_certificate(
                         let esr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, einf.next_term_len, decls, einf.term, einf.budget);
                         match esr.status != |tc|::TYPE_OK {
                             true ->
-                                CertVerifyResult {
+                                ProofEvidenceVerificationResult {
                                     status: esr.status,
                                     failed_stage: STAGE_TERM,
                                     failed_index: 0u64,
@@ -349,7 +349,7 @@ public machine verify_mathematical_certificate(
                                     0u32,
                                     esr.budget
                                 );
-                                CertVerifyResult {
+                                ProofEvidenceVerificationResult {
                                     status: chk.status,
                                     failed_stage: match chk.status == |tc|::TYPE_OK {
                                         true -> STAGE_NONE,
@@ -369,11 +369,11 @@ public machine verify_mathematical_certificate(
     }
 }
 
-// Computes the minimal signature prefix length required by a certificate's
+// Computes the minimal signature prefix length required by a proof term's
 // `ctx` and `expected` type (excluding private declarations only referenced by
 // `term`), expanding mutual inductive blocks intact.
-// Mirrors `certificate/certificate.rs::certificate_type_signature_prefix` 1:1.
-public machine certificate_type_signature_prefix(
+// Mirrors `proof_evidence/proof_evidence.rs::proof_evidence_type_signature_prefix` 1:1.
+public machine proof_evidence_type_signature_prefix(
     terms: @[|tw|::TermNode],
     term_len: u32,
     decls: @[|tw|::Declaration],
@@ -481,7 +481,7 @@ public machine certificate_type_signature_prefix(
                 },
             _ ->
                 match top == 0u64 {
-                    true -> PrefixTrimResult { status: CERT_OK, required_prefix: required },
+                    true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
                     _ -> {
                         let nt: u64 = top - 1u64;
                         let h: u32 = pending[nt];

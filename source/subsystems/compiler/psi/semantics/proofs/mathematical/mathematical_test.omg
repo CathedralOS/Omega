@@ -4,7 +4,7 @@ use inductive.omg as ind;
 use strict_and_conversion.omg as sc;
 use batch_and_abstraction.omg as ba;
 use typing_and_conversion.omg as tc;
-use signature_and_certificates.omg as cert;
+use signature_and_proof_evidence.omg as evidence;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -1972,7 +1972,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(eta_pair_eq.status == |tc|::TYPE_OK && eta_pair_eq.converted);
 }
 
-public machine test_signature_certificate_prefix_and_quotient_family()
+public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
     terminates?
@@ -2130,7 +2130,7 @@ public machine test_signature_certificate_prefix_and_quotient_family()
             kind: |tw|::DECL_ORDINARY
         }
     ];
-    let sig_ok: |cert|::SignatureCheckResult = |cert|::check_signature(
+    let sig_ok: |evidence|::SignatureCheckResult = |evidence|::check_signature(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2138,7 +2138,7 @@ public machine test_signature_certificate_prefix_and_quotient_family()
         @good_decls[..],
         |tw|::budget_default()
     );
-    require_true(sig_ok.status == |cert|::CERT_OK);
+    require_true(sig_ok.status == |evidence|::PROOF_EVIDENCE_OK);
     tlen = sig_ok.next_term_len;
     llen = sig_ok.next_level_len;
 
@@ -2159,7 +2159,7 @@ public machine test_signature_certificate_prefix_and_quotient_family()
             kind: |tw|::DECL_ORDINARY
         }
     ];
-    let sig_bad: |cert|::SignatureCheckResult = |cert|::check_signature(
+    let sig_bad: |evidence|::SignatureCheckResult = |evidence|::check_signature(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2171,9 +2171,9 @@ public machine test_signature_certificate_prefix_and_quotient_family()
     tlen = sig_bad.next_term_len;
     llen = sig_bad.next_level_len;
 
-    // Stray constructor outside an inductive block fails with CERT_ERR_INVALID_INDUCTIVE.
+    // Stray constructor outside an inductive block fails with PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE.
     let stray_decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DECL_CONSTRUCTOR }];
-    let sig_stray: |cert|::SignatureCheckResult = |cert|::check_signature(
+    let sig_stray: |evidence|::SignatureCheckResult = |evidence|::check_signature(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2181,11 +2181,11 @@ public machine test_signature_certificate_prefix_and_quotient_family()
         @stray_decls[..],
         |tw|::budget_default()
     );
-    require_true(sig_stray.status == |cert|::CERT_ERR_INVALID_INDUCTIVE && sig_stray.failed_decl == 0u64);
+    require_true(sig_stray.status == |evidence|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE && sig_stray.failed_decl == 0u64);
 
-    // 2. Full mathematical certificate verification with context `[Two]`: `Var(0) : Two` passes; `z0 : Pi(Two, Two)` fails at STAGE_TERM; non-sort context `[z0]` fails at STAGE_CONTEXT.
+    // 2. Full mathematical proof evidence verification with context `[Two]`: `Var(0) : Two` passes; `z0 : Pi(Two, Two)` fails at STAGE_TERM; non-sort context `[z0]` fails at STAGE_CONTEXT.
     let good_ctx: [u32; 1] = [r_two.handle];
-    let cv_ok: |cert|::CertVerifyResult = |cert|::verify_mathematical_certificate(
+    let cv_ok: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2197,11 +2197,11 @@ public machine test_signature_certificate_prefix_and_quotient_family()
         r_two.handle,
         |tw|::budget_default()
     );
-    require_true(cv_ok.status == |cert|::CERT_OK && cv_ok.failed_stage == |cert|::STAGE_NONE);
+    require_true(cv_ok.status == |evidence|::PROOF_EVIDENCE_OK && cv_ok.failed_stage == |evidence|::STAGE_NONE);
     tlen = cv_ok.next_term_len;
     llen = cv_ok.next_level_len;
 
-    let cv_bad_term: |cert|::CertVerifyResult = |cert|::verify_mathematical_certificate(
+    let cv_bad_term: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2213,12 +2213,12 @@ public machine test_signature_certificate_prefix_and_quotient_family()
         r_pi_tt.handle,
         |tw|::budget_default()
     );
-    require_true(cv_bad_term.status == |tc|::TYPE_ERR_TYPE_MISMATCH && cv_bad_term.failed_stage == |cert|::STAGE_TERM);
+    require_true(cv_bad_term.status == |tc|::TYPE_ERR_TYPE_MISMATCH && cv_bad_term.failed_stage == |evidence|::STAGE_TERM);
     tlen = cv_bad_term.next_term_len;
     llen = cv_bad_term.next_level_len;
 
     let bad_ctx: [u32; 1] = [r_z0.handle];
-    let cv_bad_ctx: |cert|::CertVerifyResult = |cert|::verify_mathematical_certificate(
+    let cv_bad_ctx: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2230,11 +2230,11 @@ public machine test_signature_certificate_prefix_and_quotient_family()
         r_two.handle,
         |tw|::budget_default()
     );
-    require_true(cv_bad_ctx.status == |tc|::TYPE_ERR_NOT_A_SORT && cv_bad_ctx.failed_stage == |cert|::STAGE_CONTEXT && cv_bad_ctx.failed_index == 0u64);
+    require_true(cv_bad_ctx.status == |tc|::TYPE_ERR_NOT_A_SORT && cv_bad_ctx.failed_stage == |evidence|::STAGE_CONTEXT && cv_bad_ctx.failed_index == 0u64);
     tlen = cv_bad_ctx.next_term_len;
     llen = cv_bad_ctx.next_level_len;
 
-    // 3. Certificate type-signature prefix trimming: `expected = Id(Two, Const(0), z0)` only needs prefix 1 (dropping private decls 1 and 2).
+    // 3. Proof evidence type-signature prefix trimming: `expected = Id(Two, Const(0), z0)` only needs prefix 1 (dropping private decls 1 and 2).
     let r_id_c0: |tw|::TermOpResult = |tw|::term_push(
         @mutable terms[..],
         tlen,
@@ -2249,12 +2249,12 @@ public machine test_signature_certificate_prefix_and_quotient_family()
     );
     tlen = r_id_c0.next_len;
     let empty_ctx: [u32; 0] = [];
-    let ind_meta: [|cert|::InductiveBlockMeta; 3] = [
-        |cert|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
-        |cert|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
-        |cert|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 }
+    let ind_meta: [|evidence|::InductiveBlockMeta; 3] = [
+        |evidence|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
+        |evidence|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
+        |evidence|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 }
     ];
-    let trim_res: |cert|::PrefixTrimResult = |cert|::certificate_type_signature_prefix(
+    let trim_res: |evidence|::PrefixTrimResult = |evidence|::proof_evidence_type_signature_prefix(
         @terms[..],
         tlen,
         @good_decls[..],
@@ -2262,17 +2262,17 @@ public machine test_signature_certificate_prefix_and_quotient_family()
         @empty_ctx[..],
         r_id_c0.handle
     );
-    require_true(trim_res.status == |cert|::CERT_OK && trim_res.required_prefix == 1u64);
+    require_true(trim_res.status == |evidence|::PROOF_EVIDENCE_OK && trim_res.required_prefix == 1u64);
 
     // 4. QuotientFamily & EquivalenceProofs spine construction (`effective` applies 9 args: A, R, prop, refl, sym, trans, l, r, p).
-    let qfam: |cert|::QuotientFamily = |cert|::QuotientFamily { carrier: r_two.handle, relation: r_pi_tt.handle };
-    let qlaws: |cert|::EquivalenceProofs = |cert|::EquivalenceProofs {
+    let qfam: |evidence|::QuotientFamily = |evidence|::QuotientFamily { carrier: r_two.handle, relation: r_pi_tt.handle };
+    let qlaws: |evidence|::EquivalenceProofs = |evidence|::EquivalenceProofs {
         propositional: r_c0.handle,
         reflexive: r_c1.handle,
         symmetric: r_z0.handle,
         transitive: r_z1.handle
     };
-    let eff_app: |tw|::TermOpResult = |cert|::quotient_effective(@mutable terms[..], tlen, qfam, qlaws, r_z0.handle, r_z1.handle, r_v0.handle);
+    let eff_app: |tw|::TermOpResult = |evidence|::quotient_effective(@mutable terms[..], tlen, qfam, qlaws, r_z0.handle, r_z1.handle, r_v0.handle);
     require_true(eff_app.status == |tw|::KERNEL_OK);
     tlen = eff_app.next_len;
     let eh: u64 = eff_app.handle as u64;
