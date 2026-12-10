@@ -3821,10 +3821,18 @@ machine check_type_eq_reqs(
     let fr: u64 = prog.decls[template_id].first_req;
     let rc: u64 = prog.decls[template_id].req_count;
     let pos: u64 = prog.decls[template_id].name_start;
-    transition rc > 0 && fr <= |arena|::MAX_REQS && rc <= |arena|::MAX_REQS && fr + rc <= |arena|::MAX_REQS {
+    let saved_fid: u64 = prog.mods.active_fid;
+    let owner_fid: u64 = prog.decls[template_id].file_id;
+    prog.mods.active_fid = match owner_fid > 0 {
+        true -> owner_fid,
+        _ -> saved_fid
+    };
+    let ok: bool = match rc > 0 && fr <= |arena|::MAX_REQS && rc <= |arena|::MAX_REQS && fr + rc <= |arena|::MAX_REQS {
         true -> walk_groups(src, prog, mono, fr, rc, subst, depth, 0, pos),
         _ -> true
-    }
+    };
+    prog.mods.active_fid = saved_fid;
+    ok
 
     machine walk_groups(
         src: @[u8],
@@ -3946,14 +3954,19 @@ machine check_type_eq_reqs(
     {
         let ty_s: u64 = imm >> 32;
         let ty_l: u64 = imm & 4294967295;
-        let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
         let next_d: u64 = match depth < 64 {
             true -> depth + 1,
             _ -> 64
         };
-        let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, @empty_s, next_d);
+        let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let actual: u16 = subst.arg_types[gp_k];
+        let rt: |mcor|::ResolvedType = match actual == |fir|::TY_ARRAY {
+            true -> resolve_type_mono(src, prog, mono, ty_s, ty_l, subst, next_d),
+            _ -> resolve_type_mono(src, prog, mono, ty_s, ty_l, @empty, next_d)
+        };
         let is_ph: bool = |mfld|::is_placeholder_ty(prog, subst.arg_types[gp_k]);
-        let hit: u8 = match matched != 0 || is_ph || (rt.ok && rt.type_id == subst.arg_types[gp_k]) {
+        let same_shape: bool = rt.type_id != |fir|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64));
+        let hit: u8 = match matched != 0 || is_ph || (rt.ok && same_shape && rt.type_id == subst.arg_types[gp_k]) {
             true -> 1,
             _ -> 0
         };
@@ -4040,8 +4053,14 @@ machine clone_machine_params_and_reqs(
             type_start: p.type_start,
             type_len: p.type_len
         };
-        transition rt.ok && |arena|::push_param(prog, np, p.name_start) {
-            true -> clone_params(src, prog, mono, fp, pc, k + 1, subst, depth),
+        let flags: u8 = prog.param_flags[slot];
+        let pushed: bool = rt.ok && |arena|::push_param(prog, np, p.name_start);
+        let destination: u64 = prog.param_count;
+        transition pushed && destination > 0 && destination < |arena|::MAX_PARAMS {
+            true -> {
+                prog.param_flags[destination] = flags;
+                clone_params(src, prog, mono, fp, pc, k + 1, subst, depth)
+            },
             _ -> false
         }
     }
@@ -5645,12 +5664,284 @@ public machine instantiate_decl(
 
 // --- Call-site generic type inference (acyclic structural unification) ---
 
+// Preserve the exact array shape when a formal binds an ordinary type parameter.
+machine remember_array_shape(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    param: |ptab|::Param,
+    arg: CallInferenceArg,
+    subst: @mutable |mcor|::TypeSubst
+) -> bool
+    terminates?
+{
+    let start: u64 = param.type_start;
+    let length: u64 = param.type_len;
+    transition arg.type_id == |fir|::TY_ARRAY && start <= src.length && length <= src.length - start {
+        true -> bind_shape(src, prog, callee, start, start + length, arg.array_shape, subst),
+        _ -> true
+    }
+    machine bind_shape(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        start: u64,
+        end: u64,
+        shape: u64,
+        subst: @mutable |mcor|::TypeSubst
+    ) -> bool
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let s: u64 = |mcor|::trim_start(src, start, end);
+        let e: u64 = |mcor|::trim_end(src, s, end);
+        let idx: u64 = match s < e {
+            true -> |mcor|::find_non_lt_gparam(src, prog, callee, |arena|::GPARAM_TYPE, s, e - s),
+            _ -> 0
+        };
+        transition idx > 0 && idx <= 16 {
+            true -> store_shape(idx - 1, shape, subst),
+            _ -> true
+        }
+    }
+    machine store_shape(
+        slot: u64,
+        shape: u64,
+        subst: @mutable |mcor|::TypeSubst
+    ) -> bool
+        requires slot < 16
+        terminates?
+    {
+        let prior: u64 = subst.arg_consts[slot];
+        transition shape != 0 && (prior == 0 || prior == shape) {
+            true -> {
+                subst.arg_consts[slot] = shape;
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
+// Only a singleton equality supplies an unconditional inference constraint.
+machine infer_type_equations(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    first: u64,
+    count: u64,
+    subst: @mutable |mcor|::TypeSubst,
+    state: @mutable |mcor|::UnifyState
+) -> bool
+    terminates?
+{
+    transition first <= |arena|::MAX_REQS && count <= |arena|::MAX_REQS && first + count <= |arena|::MAX_REQS {
+        true -> visit(src, prog, callee, first, first + count, 0, subst, state),
+        _ -> false
+    }
+
+    machine visit(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        first: u64,
+        end: u64,
+        group: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        terminates?
+    {
+        transition group < 8 && first < end {
+            true -> apply_group(src, prog, callee, first, end, group, subst, state),
+            _ -> true
+        }
+    }
+
+    machine sole_clause(
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        end: u64,
+        group: u64,
+        found: u64
+    ) -> u64
+        terminates?
+    {
+        transition slot < end && slot < |arena|::MAX_REQS {
+            true -> inspect(prog, slot, end, group, found),
+            _ -> found
+        }
+        machine inspect(
+            prog: @|pops|::ProgramArena,
+            slot: u64,
+            end: u64,
+            group: u64,
+            found: u64
+        ) -> u64
+            requires slot < |arena|::MAX_REQS
+            terminates?
+        {
+            let req: |ptab|::ReqClause = prog.reqs[slot];
+            let same: bool = req.op == |arena|::REQ_TYPE_EQ && (req.param_index >> 4) == group;
+            transition {
+                same && found != 0 -> 0,
+                _ ->
+                    sole_clause(
+                        prog,
+                        slot + 1,
+                        end,
+                        group,
+                        match same {
+                            true -> slot,
+                            _ -> found
+                        }
+                    )
+            }
+        }
+    }
+
+    machine apply_group(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        first: u64,
+        end: u64,
+        group: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        requires group < 8
+        terminates?
+    {
+        let slot: u64 = sole_clause(prog, first, end, group, 0);
+        let ok: bool = match slot > 0 && slot < |arena|::MAX_REQS {
+            true -> apply_equation(src, prog, callee, prog.reqs[slot], subst, state),
+            _ -> true
+        };
+        transition ok {
+            true -> visit(src, prog, callee, first, end, group + 1, subst, state),
+            _ -> false
+        }
+    }
+
+    machine apply_equation(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        req: |ptab|::ReqClause,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        terminates?
+    {
+        let index: u64 = req.param_index & 15;
+        transition index > 0 && index <= 16 {
+            true -> unify_rhs(src, prog, callee, index - 1, req.imm >> 32, req.imm & 4294967295, subst, state),
+            _ -> false
+        }
+    }
+
+    machine unify_rhs(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        index: u64,
+        start: u64,
+        length: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        requires index < 16
+        terminates?
+    {
+        let actual: u16 = subst.arg_types[index];
+        let shape: u64 = subst.arg_consts[index];
+        transition {
+            actual == |fir|::TY_ARRAY && shape != 0 && length > 2 && start < src.length && length <= src.length - start && src[start] == 91 ->
+                unify_extent(src, prog, callee, start + 1, start + length - 1, shape >> 16, subst, state),
+            _ -> true
+        }
+    }
+
+    machine unify_extent(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        start: u64,
+        end: u64,
+        length: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        terminates?
+    {
+        let split: u64 = |mcor|::find_top_byte(src, start, end, 59);
+        let name: u64 = match split < end {
+            true -> |mcor|::trim_start(src, split + 1, end),
+            _ -> end
+        };
+        let stop: u64 = |mcor|::trim_end(src, name, end);
+        let index: u64 = match start <= end && end < src.length && src[end] == 93 && name < stop {
+            true -> |mcor|::find_non_lt_gparam(src, prog, callee, |arena|::GPARAM_CONST, name, stop - name),
+            _ -> 0
+        };
+        transition index > 0 && index <= 16 {
+            true -> bind_array_length(prog, callee, index - 1, length, subst, state),
+            _ -> true
+        }
+    }
+
+    machine bind_array_length(
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        slot: u64,
+        length: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        requires slot < 16
+        terminates?
+    {
+        let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, callee, slot);
+        transition gp.const_ty_id == |fir|::TY_U64 {
+            true -> bind_extent(slot, length, subst, state),
+            _ -> true
+        }
+    }
+
+    machine bind_extent(
+        slot: u64,
+        length: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        requires slot < 16
+        terminates?
+    {
+        let bit: u16 = 1u16 << (slot as u16);
+        transition (state.bound_mask & bit) != 0 {
+            true -> (subst.arg_kinds[slot] == |arena|::GPARAM_CONST && subst.arg_consts[slot] == length),
+            _ -> {
+                subst.arg_kinds[slot] = |arena|::GPARAM_CONST;
+                subst.arg_consts[slot] = length;
+                state.bound_mask = state.bound_mask | bit;
+                true
+            }
+        }
+    }
+}
+
+public data CallInferenceArg [copy] {
+    type_id: u16;
+    array_shape: u64;
+}
+
 public machine infer_call_generic_args(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     callee_did: u64,
-    arg_tys: @[u16],
+    args: @[CallInferenceArg],
     argc: u64,
     expected_ret_ty: u16,
     pos: u64,
@@ -5669,7 +5960,7 @@ public machine infer_call_generic_args(
     out_subst.arg_consts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     mutable ust: |mcor|::UnifyState = |mcor|::UnifyState { bound_mask: 0, ok: true };
     transition callee_did > 0 && callee_did <= prog.decl_count && callee_did < |arena|::MAX_DECLS && want_cnt > 0 && want_cnt <= 16 {
-        true -> start_inf(src, prog, mono, callee_did, arg_tys, argc, expected_ret_ty, want_cnt, pos, out_subst, @mutable ust),
+        true -> start_inf(src, prog, mono, callee_did, args, argc, expected_ret_ty, want_cnt, pos, out_subst, @mutable ust),
         _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_INFER_FAIL, pos)
     }
 
@@ -5678,7 +5969,7 @@ public machine infer_call_generic_args(
         prog: @|pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         callee_did: u64,
-        arg_tys: @[u16],
+        args: @[CallInferenceArg],
         argc: u64,
         expected_ret_ty: u16,
         want_cnt: u64,
@@ -5690,7 +5981,7 @@ public machine infer_call_generic_args(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[callee_did];
-        let ok_p: bool = walk_p(src, prog, mono, callee_did, d.first_param, d.param_count, arg_tys, argc, 0, out_subst, ust);
+        let ok_p: bool = walk_p(src, prog, mono, callee_did, d.first_param, d.param_count, args, argc, 0, out_subst, ust);
         let ok_r: bool = ok_p && match expected_ret_ty > 0 && d.ret_type_len > 0 {
             true -> |mcor|::unify_type_span(src, prog, mono, callee_did, d.ret_type_start, d.ret_type_len, expected_ret_ty, out_subst, ust),
             _ -> true
@@ -5699,7 +5990,8 @@ public machine infer_call_generic_args(
             true -> 65535u16,
             _ -> ((1u16 << (want_cnt as u16)) - 1u16)
         };
-        transition ok_r && (ust.bound_mask & want_mask) == want_mask {
+        transition ok_r && ((ust.bound_mask & want_mask) == want_mask || infer_type_equations(src, prog, callee_did, d.first_req, d.req_count, out_subst, ust))
+                && (ust.bound_mask & want_mask) == want_mask {
             true -> true,
             _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_INFER_FAIL, pos)
         }
@@ -5712,7 +6004,7 @@ public machine infer_call_generic_args(
         callee_did: u64,
         fp: u64,
         pc: u64,
-        arg_tys: @[u16],
+        args: @[CallInferenceArg],
         argc: u64,
         k: u64,
         out_subst: @mutable |mcor|::TypeSubst,
@@ -5720,8 +6012,8 @@ public machine infer_call_generic_args(
     ) -> bool
         terminates?
     {
-        transition k < pc && k < argc && k < arg_tys.length && fp <= |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
-            true -> step_p(src, prog, mono, callee_did, fp, pc, arg_tys, argc, k, fp + k, out_subst, ust),
+        transition k < pc && k < argc && k < args.length && fp <= |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
+            true -> step_p(src, prog, mono, callee_did, fp, pc, args, argc, k, fp + k, out_subst, ust),
             _ -> true
         }
     }
@@ -5733,19 +6025,26 @@ public machine infer_call_generic_args(
         callee_did: u64,
         fp: u64,
         pc: u64,
-        arg_tys: @[u16],
+        args: @[CallInferenceArg],
         argc: u64,
         k: u64,
         slot: u64,
         out_subst: @mutable |mcor|::TypeSubst,
         ust: @mutable |mcor|::UnifyState
     ) -> bool
-        requires slot < |arena|::MAX_PARAMS, k < arg_tys.length
+        requires slot < |arena|::MAX_PARAMS, k < args.length
         terminates?
     {
         let p: |ptab|::Param = prog.params[slot];
-        transition |mcor|::unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, arg_tys[k], out_subst, ust) {
-            true -> walk_p(src, prog, mono, callee_did, fp, pc, arg_tys, argc, k + 1, out_subst, ust),
+        transition |mcor|::unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, args[k].type_id, out_subst, ust) && remember_array_shape(
+                src,
+                prog,
+                callee_did,
+                p,
+                args[k],
+                out_subst
+            ) {
+            true -> walk_p(src, prog, mono, callee_did, fp, pc, args, argc, k + 1, out_subst, ust),
             _ -> false
         }
     }

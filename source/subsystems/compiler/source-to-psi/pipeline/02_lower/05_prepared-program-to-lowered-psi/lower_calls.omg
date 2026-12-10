@@ -4040,8 +4040,10 @@ machine resolve_slot_tf_target(
         requires i < 4091, nt < 4091
         terminates?
     {
-        transition |lcor|::tok_kind(ts, nt) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, nt + 1)) && |lcor|::tok_kind(ts, nt + 2) == |lex|::TOK_LPAREN
-                && args_s <= end_b && end_b <= src.length {
+        let operation_tail: u16 = |lcor|::tok_kind(ts, nt + 2);
+        let call_tail: bool = operation_tail == |lex|::TOK_LPAREN || (nt < 4089 && operation_tail == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, nt + 3) == |lex|::TOK_LT);
+        transition |lcor|::tok_kind(ts, nt) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, nt + 1)) && call_tail && args_s <= end_b
+                && end_b <= src.length {
             true -> find_bnd(src, prog, mono, prov, ts, i, is_q, cur_fid, nt, args_s, end_b, pos, base),
             _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
         }
@@ -4114,13 +4116,72 @@ machine resolve_slot_tf_target(
             end_b,
             pos
         );
-        transition tgt.kind == 1 && tgt.callee_id > 0 && tgt.callee_id < |arena|::MAX_DECLS {
-            true -> SlotTfRes {
+        transition {
+            tgt.kind != 1 || tgt.callee_id == 0 || tgt.callee_id >= |arena|::MAX_DECLS -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 },
+            |lcor|::tok_kind(ts, nt + 2) == |lex|::TOK_LPAREN -> SlotTfRes {
                     callee_id: tgt.callee_id,
                     contract_id: tgt.contract_id,
                     arg_i: nt + 3
                 },
+            nt < 4089 && tgt.callee_id != tgt.contract_id && tgt.callee_id < |arena|::MAX_DECLS && prog.decls[tgt.callee_id].body_len > 0 ->
+                instantiate_method(src, prog, mono, ts, tgt, nt + 3, base),
             _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+        }
+    }
+
+    machine instantiate_method(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        target: |lcor|::PathCallTarget,
+        lt: u64,
+        base: u64
+    ) -> SlotTfRes
+        requires lt < 4092
+        terminates?
+    {
+        let close: |lcor|::AngleCloseRes = |llfp|::scan_angle_close(ts, lt, base);
+        let open: u64 = |lcor|::tok_abs_start(ts, lt, base);
+        transition {
+            close.next_tok > lt && close.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, close.next_tok) == |lex|::TOK_LPAREN && open < close.end_byte && close.end_byte <= src.length ->
+                specialize_method(src, prog, mono, target, open + 1, close.end_byte, close.next_tok + 1),
+            _ -> SlotTfRes { callee_id: 0, contract_id: 0, arg_i: 0 }
+        }
+    }
+
+    machine specialize_method(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        target: |lcor|::PathCallTarget,
+        args_s: u64,
+        args_e: u64,
+        arg_i: u64
+    ) -> SlotTfRes
+        terminates?
+    {
+        let enclosing: |mcor|::TypeSubst = mono.cur_subst;
+        let depth: u64 = mono.cur_depth;
+        mutable method: |mcor|::TypeSubst = |mono|::empty_subst();
+        let callee: u64 = match depth < |mcor|::MAX_MONO_DEPTH - 1 && |mono|::parse_explicit_gargs(
+                src,
+                prog,
+                mono,
+                target.callee_id,
+                args_s,
+                args_e,
+                @enclosing,
+                depth,
+                @mutable method
+            ) {
+            true -> |mono|::instantiate_decl(src, prog, mono, target.callee_id, @method, depth + 1),
+            _ -> 0
+        };
+        SlotTfRes {
+            callee_id: callee,
+            contract_id: target.contract_id,
+            arg_i: arg_i
         }
     }
 }
@@ -4937,7 +4998,7 @@ public machine lower_inferred_generic_call(
     requires callee_id < |arena|::MAX_DECLS
     terminates?
 {
-    mutable arg_tys: [u16; 8];
+    mutable arg_tys: [|mono|::CallInferenceArg; 8];
     mutable arg_vals: [u64; 32];
     let p_cnt: u64 = prog.decls[callee_id].param_count;
     transition p_cnt <= 8 {
@@ -4955,7 +5016,7 @@ public machine lower_inferred_generic_call(
         callee_id: u64,
         p_cnt: u64,
         idx: u64,
-        arg_tys: @mutable [u16; 8],
+        arg_tys: @mutable [|mono|::CallInferenceArg; 8],
         arg_vals: @mutable [u64; 32],
         pos: u64,
         base: u64,
@@ -4983,7 +5044,7 @@ public machine lower_inferred_generic_call(
         callee_id: u64,
         p_cnt: u64,
         idx: u64,
-        arg_tys: @mutable [u16; 8],
+        arg_tys: @mutable [|mono|::CallInferenceArg; 8],
         arg_vals: @mutable [u64; 32],
         pos: u64,
         base: u64,
@@ -5052,11 +5113,51 @@ public machine lower_inferred_generic_call(
                     _ -> a.type_id
                 }
         };
-        arg_tys[idx] = inf_ty;
+        arg_tys[idx] = |mono|::CallInferenceArg {
+            type_id: inf_ty,
+            array_shape: match inf_ty == |fir|::TY_ARRAY {
+                true -> infer_array_shape(prog, ir, a.val_id),
+                _ -> 0
+            }
+        };
         arg_vals[idx] = |lcst|::remember_record_argument(src, prog, callee_id, a, pos, ir);
         transition arg_vals[idx] > 0 && next_i > cur {
             true -> walk_inf(src, prog, mono, prov, ts, next_i, callee_id, p_cnt, idx + 1, arg_tys, arg_vals, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 143, pos)
+        }
+    }
+
+    machine infer_array_shape(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        value: u64
+    ) -> u64
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, value, |fir|::MAX_INSTS);
+        transition def > 0 && def < |fir|::MAX_INSTS {
+            true -> array_place_shape(prog, ir, ir.insts[def]),
+            _ -> 0
+        }
+    }
+
+    machine array_place_shape(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        inst: |fir|::Inst
+    ) -> u64
+        terminates?
+    {
+        let pid: u64 = inst.arg0;
+        transition (inst.op == |fir|::OP_READ || inst.op == |fir|::OP_MOVE) && pid > 0 && pid < |fir|::MAX_PLACES {
+            true -> {
+                let p: |fir|::Place = ir.places[pid];
+                match |fir|::strip_domains(prog, p.type_id) == |fir|::TY_ARRAY && p.elem_type != |fir|::TY_NONE && p.field_count <= 1048576 {
+                    true -> (p.field_count << 16) | (p.elem_type as u64),
+                    _ -> 0
+                }
+            },
+            _ -> 0
         }
     }
 
@@ -5159,7 +5260,7 @@ public machine lower_inferred_generic_call(
         next_i: u64,
         callee_id: u64,
         p_cnt: u64,
-        arg_tys: @[u16; 8],
+        arg_tys: @[|mono|::CallInferenceArg; 8],
         arg_vals: @[u64; 32],
         pos: u64,
         expected_ty: u16,
@@ -5203,13 +5304,21 @@ public machine lower_inferred_generic_call(
     {
         let d: |ptab|::Decl = prog.decls[cdid];
         let cur_d: u64 = mono.cur_depth;
-        let rty: u16 = match d.ret_type_len == 0 {
-            true -> |fir|::TY_UNIT,
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, sub, cur_d).type_id
+        let saved_fid: u64 = prog.mods.active_fid;
+        prog.mods.active_fid = |lali|::effective_decl_fid(prog, cdid, saved_fid);
+        let ret: |lcor|::ParamTypeInfo = match d.ret_type_len == 0 {
+            true -> |lcor|::ParamTypeInfo {
+                    type_id: |fir|::TY_UNIT,
+                    elem_type: |fir|::TY_NONE,
+                    is_mut: 0
+                },
+            _ -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, sub, cur_d)
         };
+        prog.mods.active_fid = saved_fid;
+        let rty: u16 = ret.type_id;
         transition rty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || rty == expected_ty || rty == |fir|::TY_NEVER) {
             true -> {
-                let out: |lcor|::ExprResult = |lcac|::emit_call_after_args(src, prog, next_i, cdid, 0, arg_vals, p_cnt, rty, |fir|::TY_NONE, pos, ir);
+                let out: |lcor|::ExprResult = |lcac|::emit_call_after_args(src, prog, next_i, cdid, 0, arg_vals, p_cnt, rty, ret.elem_type, pos, ir);
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cdid, out.val_id, ir);
                 out
             },
