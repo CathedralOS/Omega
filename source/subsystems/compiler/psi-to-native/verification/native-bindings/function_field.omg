@@ -95,3 +95,263 @@ public machine resolve_function_field_candidate(
         }
     }
 }
+
+public const PARAM_KIND_SCALAR: u8 = 0u8;
+public const PARAM_KIND_STRUCTURAL: u8 = 1u8;
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_REQ_MISMATCH: u8 = 1u8;
+public const SEL_ERR_OUT_OF_RANGE: u8 = 2u8;
+public const SEL_ERR_NOT_STRUCTURAL: u8 = 3u8;
+public const SEL_ERR_NOT_READABLE_BORROW: u8 = 4u8;
+
+public const DISPATCH_OK: u8 = 0u8;
+public const DISPATCH_ERR_OMITS_OTHER_FORMAL: u8 = 1u8;
+
+public const ROUTE_BOUNDARY_NATIVE_BINDING: u8 = 0u8;
+public const ROUTE_BOUNDARY_HANDOFF_ENTRY: u8 = 1u8;
+public const ROUTE_BOUNDARY_VIEW_EXTENT: u8 = 2u8;
+public const ROUTE_EXACT_MACHINE_WRAPPER: u8 = 3u8;
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 4u8;
+
+public data StructuralParamSlot [copy] {
+    position: u32;
+    is_readable_borrow: bool;
+    structural_type: u32;
+}
+
+public data TableFormalSelection [copy] {
+    status: u8;
+    formal: u32;
+    structural_lane: u64;
+    structural_type: u32;
+}
+
+public data FunctionFieldDispatchResult [copy] {
+    status: u8;
+    byte_offset: u32;
+    table_operand: u32;
+    dispatch_only: bool;
+}
+
+public data WrapperClosureOp [copy] {
+    is_indirect_call_or_borrow_at: bool;
+    constructs_extent: bool;
+    is_boundary_call: bool;
+    boundary_returns_extent: bool;
+    boundary_returns_carrier: bool;
+    boundary_is_allowed_view: bool;
+}
+
+public data SealedIssuerRoute [copy] {
+    kind: u8;
+    authorizes_checked_body: bool;
+    external_entry_supplies: bool;
+    native_binding_admitted: bool;
+    extent_provenance_admitted: bool;
+    wrapper_closure_valid: bool;
+}
+
+// Mirrors `function_field.rs::selected_table`: maps a source formal coordinate across
+// interleaved scalar/structural `parameter_order` to its readable structural parameter lane.
+public machine select_table_formal(
+    requirement_matches: bool,
+    declaration_position: u64,
+    parameter_order: @[u8],
+    structural_params: @[StructuralParamSlot]
+) -> TableFormalSelection
+    terminates?
+{
+    match !requirement_matches {
+        true -> TableFormalSelection {
+                status: SEL_ERR_REQ_MISMATCH,
+                formal: 0u32,
+                structural_lane: 0u64,
+                structural_type: 0u32
+            },
+        _ ->
+            match declaration_position > U32_MAX_AS_U64 || declaration_position >= parameter_order.length {
+                true -> TableFormalSelection {
+                        status: SEL_ERR_OUT_OF_RANGE,
+                        formal: 0u32,
+                        structural_lane: 0u64,
+                        structural_type: 0u32
+                    },
+                _ ->
+                    match parameter_order[declaration_position] != PARAM_KIND_STRUCTURAL {
+                        true -> TableFormalSelection {
+                                status: SEL_ERR_NOT_STRUCTURAL,
+                                formal: 0u32,
+                                structural_lane: 0u64,
+                                structural_type: 0u32
+                            },
+                        _ -> {
+                            let lane: u64 = count_structural(parameter_order, declaration_position, 0u64, 0u64);
+                            match lane < structural_params.length && (structural_params[lane].position as u64) == lane && structural_params[lane].is_readable_borrow {
+                                false ->
+                                    TableFormalSelection {
+                                        status: SEL_ERR_NOT_READABLE_BORROW,
+                                        formal: 0u32,
+                                        structural_lane: 0u64,
+                                        structural_type: 0u32
+                                    },
+                                _ ->
+                                    TableFormalSelection {
+                                        status: SEL_OK,
+                                        formal: declaration_position as u32,
+                                        structural_lane: lane,
+                                        structural_type: structural_params[lane].structural_type
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine count_structural(
+        order: @[u8],
+        limit: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires limit <= order.length && i <= limit && acc <= i
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let next_acc: u64 = match order[i] == PARAM_KIND_STRUCTURAL {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_structural(order, limit, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `function_field.rs::function_field_dispatch`.
+public machine compute_function_field_dispatch(
+    formal: u32,
+    byte_offset: u32,
+    table_operand: u32,
+    has_dispatch_only_formal: bool,
+    dispatch_only_formal: u32
+) -> FunctionFieldDispatchResult {
+    match has_dispatch_only_formal && dispatch_only_formal != formal {
+        true -> FunctionFieldDispatchResult {
+                status: DISPATCH_ERR_OMITS_OTHER_FORMAL,
+                byte_offset: 0u32,
+                table_operand: 0u32,
+                dispatch_only: false
+            },
+        _ ->
+            FunctionFieldDispatchResult {
+                status: DISPATCH_OK,
+                byte_offset: byte_offset,
+                table_operand: table_operand,
+                dispatch_only: has_dispatch_only_formal && dispatch_only_formal == formal
+            }
+    }
+}
+
+// Mirrors `function_field.rs::wrapper_closure_only_views_input_extent`: verifies a
+// wrapper machine's transitive call closure invokes at least one allowed compiler-primitive
+// view boundary without indirect calls, raw BorrowAt, or constructing fresh Extents.
+public machine verify_wrapper_closure_ops(
+    ops: @[WrapperClosureOp]
+) -> bool
+    terminates?
+{
+    scan(ops, 0u64, false)
+
+    machine scan(
+        ops: @[WrapperClosureOp],
+        i: u64,
+        invoked_view: bool
+    ) -> bool
+        requires i <= ops.length
+        terminates?
+    {
+        transition i < ops.length {
+            true -> {
+                let op: WrapperClosureOp = ops[i];
+                match op.is_indirect_call_or_borrow_at || op.constructs_extent {
+                    true -> false,
+                    _ ->
+                        match op.is_boundary_call {
+                            true ->
+                                match op.boundary_returns_extent {
+                                    true -> false,
+                                    _ ->
+                                        match op.boundary_returns_carrier {
+                                            true ->
+                                                match op.boundary_is_allowed_view {
+                                                    true -> scan(ops, i + 1u64, true),
+                                                    _ -> false
+                                                },
+                                            _ ->
+                                                match op.boundary_is_allowed_view {
+                                                    true -> scan(ops, i + 1u64, true),
+                                                    _ -> scan(ops, i + 1u64, invoked_view)
+                                                }
+                                        }
+                                },
+                            _ -> scan(ops, i + 1u64, invoked_view)
+                        }
+                }
+            },
+            _ -> invoked_view
+        }
+    }
+}
+
+// Mirrors `function_field.rs::admits_table_domain` and `admits_table_issuer`:
+// unrestricted domains are rejected; empty sealed routes require an external entry/export
+// supplier; non-empty sealed routes require every route to trace to an admitted issuer.
+public machine admits_sealed_table_domain(
+    carrier_matches: bool,
+    has_sealed_routes: bool,
+    external_entry_supplies: bool,
+    routes: @[SealedIssuerRoute]
+) -> bool
+    terminates?
+{
+    match !carrier_matches || !has_sealed_routes {
+        true -> false,
+        _ ->
+            match routes.length == 0u64 {
+                true -> external_entry_supplies,
+                _ -> all_routes_admitted(routes, 0u64)
+            }
+    }
+
+    machine route_admitted(
+        r: SealedIssuerRoute
+    ) -> bool {
+        match r.kind {
+            0u8 -> r.native_binding_admitted,
+            1u8 -> !r.authorizes_checked_body && r.external_entry_supplies,
+            2u8 -> !r.authorizes_checked_body && r.extent_provenance_admitted,
+            3u8 -> r.extent_provenance_admitted && r.wrapper_closure_valid,
+            _ -> false
+        }
+    }
+
+    machine all_routes_admitted(
+        routes: @[SealedIssuerRoute],
+        i: u64
+    ) -> bool
+        requires i <= routes.length
+        terminates?
+    {
+        transition i < routes.length {
+            true ->
+                match route_admitted(routes[i]) {
+                    false -> false,
+                    _ -> all_routes_admitted(routes, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+}

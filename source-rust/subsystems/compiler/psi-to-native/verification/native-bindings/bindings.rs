@@ -719,6 +719,8 @@ fn validate_native_geometry(
         Ok(())
     };
     let mut matched_opaques = Vec::<crate::layout::BoundaryOpaqueOccurrence>::new();
+    let mut cached_geometry: Option<calling_conventions::terminal_layout::NativeGeometry<'_>> =
+        None;
     let mut owned = |kind: semantic_vocabulary::StructuralTypeId,
                      root: u16|
      -> Result<(), String> {
@@ -767,10 +769,6 @@ fn validate_native_geometry(
             .shapes
             .get(usize::from(root))
             .ok_or("native descriptor has no retained value shape")?;
-        let geometry = calling_conventions::terminal_layout::NativeGeometry::new(
-            &module.types.structural_types,
-        )
-        .map_err(|error| format!("native type catalog: {error:?}"))?;
         let referent = match shape.shape {
             terminal_psi::StructuralTypeShape::Reference { referent, .. } => module
                 .structural_type(referent)
@@ -778,6 +776,15 @@ fn validate_native_geometry(
             _ => None,
         };
         let canonical = || {
+            let geometry = match &cached_geometry {
+                Some(geometry) => geometry,
+                None => cached_geometry.insert(
+                    calling_conventions::terminal_layout::NativeGeometry::new(
+                        &module.types.structural_types,
+                    )
+                    .map_err(|error| format!("native type catalog: {error:?}"))?,
+                ),
+            };
             geometry
                 .shape(kind)
                 .map_err(|error| format!("native descriptor layout: {error:?}"))
@@ -896,6 +903,15 @@ fn validate_opaque_applications(
     matched_opaques: &[crate::layout::BoundaryOpaqueOccurrence],
 ) -> Result<(), String> {
     use application_identity::opaque_representations::OpaqueRepresentationCopyDisposition;
+    if application.opaque_applications.len() != matched_opaques.len() {
+        return Err(
+            "native calling application opaque representation roster differs from its canonical boundary occurrences"
+                .into(),
+        );
+    }
+    if matched_opaques.is_empty() {
+        return Ok(());
+    }
     let mut expected = Vec::with_capacity(matched_opaques.len());
     for occurrence in matched_opaques {
         let selection = module
@@ -916,12 +932,6 @@ fn validate_opaque_applications(
                 OpaqueRepresentationCopyDisposition::CheckedSemanticCopy
             ),
         });
-    }
-    if application.opaque_applications.len() != expected.len() {
-        return Err(
-            "native calling application opaque representation roster differs from its canonical boundary occurrences"
-                .into(),
-        );
     }
     for row in &expected {
         if !application.opaque_applications.contains(row) {
