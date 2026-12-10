@@ -1,0 +1,8 @@
+use display_and_names_test.omg as dntest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_display_and_names" };
+    _ = builder.tests.group::<|dntest|::DisplayAndNamesTests::run>();
+}

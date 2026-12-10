@@ -1,0 +1,357 @@
+// Pure Omega port of symbol-resolved-trees TypeReference display (with iterative AliasUse peeling)
+// and zero-Vec expression match-list and call-header display formatting.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/nodes/type_system/types/display.rs`
+// and `nodes/values/expression/display.rs`.
+
+use diagnostic_names.omg as dn;
+
+public data TypeRefKind [copy] {
+    case RefShared;
+    case RefMutable;
+    case Constrained;
+    case Slice;
+    case Generic;
+    case Unit;
+    case Named;
+    case AliasUse;
+}
+
+public data TypeRefRow [copy] {
+    kind: TypeRefKind;
+    name_index: u64;
+    count_or_target: u64;
+}
+
+machine push_byte(
+    out: @mutable [u8],
+    pos: u64,
+    value: u8
+) -> u64 {
+    match pos >= out.length {
+        true -> pos,
+        false -> {
+            out[pos] = value;
+            pos + 1u64
+        }
+    }
+}
+
+machine push_two(
+    out: @mutable [u8],
+    pos: u64,
+    a: u8,
+    b: u8
+) -> u64 {
+    match out.length < 2u64 || pos > out.length - 2u64 {
+        true -> pos,
+        false -> {
+            out[pos] = a;
+            out[pos + 1u64] = b;
+            pos + 2u64
+        }
+    }
+}
+
+machine push_comma_space(
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    push_two(out, pos, 44u8, 32u8)
+}
+
+machine extract_digits(
+    value: u64,
+    digits: @mutable [u8],
+    count: u64
+) -> u64
+    terminates by value
+{
+    match value == 0u64 || count >= digits.length {
+        true -> count,
+        false -> {
+            let rem: u64 = value % 10u64;
+            let digit: u8 = match rem {
+                0u64 -> 48u8,
+                1u64 -> 49u8,
+                2u64 -> 50u8,
+                3u64 -> 51u8,
+                4u64 -> 52u8,
+                5u64 -> 53u8,
+                6u64 -> 54u8,
+                7u64 -> 55u8,
+                8u64 -> 56u8,
+                _ -> 57u8
+            };
+            digits[count] = digit;
+            extract_digits(value / 10u64, digits, count + 1u64)
+        }
+    }
+}
+
+machine emit_digits_reverse(
+    digits: @[u8],
+    remaining: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> pos,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let next_pos: u64 = match idx >= digits.length {
+                true -> pos,
+                false -> push_byte(out, pos, digits[idx])
+            };
+            emit_digits_reverse(digits, idx, out, next_pos)
+        }
+    }
+}
+
+machine push_decimal_u64(
+    value: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    match value == 0u64 {
+        true -> push_byte(out, pos, 48u8),
+        false -> {
+            mutable digits: [u8; 20] = zero_value::<[u8; 20]>();
+            let count: u64 = extract_digits(value, @mutable digits[..], 0u64);
+            emit_digits_reverse(@digits[..], count, out, pos)
+        }
+    }
+}
+
+machine write_literal_type_tag(
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    let p1: u64 = push_two(out, pos, 60u8, 116u8);
+    let p2: u64 = push_two(out, p1, 121u8, 112u8);
+    push_two(out, p2, 101u8, 62u8)
+}
+
+public machine peel_alias_chain(
+    rows: @[TypeRefRow],
+    start_index: u64,
+    budget: u64
+) -> u64
+    terminates by budget
+{
+    match budget == 0u64 || start_index >= rows.length {
+        true -> start_index,
+        false -> {
+            let row: TypeRefRow = rows[start_index];
+            match row.kind {
+                TypeRefKind::AliasUse -> peel_alias_chain(rows, row.count_or_target, budget - 1u64),
+                _ -> start_index
+            }
+        }
+    }
+}
+
+public machine write_type_ref_display(
+    rows: @[TypeRefRow],
+    pool: @[u8],
+    names: @[|dn|::DiagnosticName],
+    start_index: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    let resolved: u64 = peel_alias_chain(rows, start_index, rows.length);
+    match resolved >= rows.length {
+        true -> pos,
+        false -> {
+            let row: TypeRefRow = rows[resolved];
+            match row.kind {
+                TypeRefKind::RefShared -> {
+                    let p1: u64 = push_byte(out, pos, 64u8);
+                    write_literal_type_tag(out, p1)
+                },
+                TypeRefKind::RefMutable -> {
+                    let p1: u64 = push_two(out, pos, 64u8, 109u8);
+                    let p2: u64 = push_two(out, p1, 117u8, 116u8);
+                    let p3: u64 = push_two(out, p2, 97u8, 98u8);
+                    let p4: u64 = push_two(out, p3, 108u8, 101u8);
+                    let p5: u64 = push_byte(out, p4, 32u8);
+                    write_literal_type_tag(out, p5)
+                },
+                TypeRefKind::Constrained -> {
+                    let p1: u64 = write_literal_type_tag(out, pos);
+                    let p2: u64 = push_byte(out, p1, 91u8);
+                    let p3: u64 = push_decimal_u64(row.count_or_target, out, p2);
+                    let p4: u64 = push_byte(out, p3, 32u8);
+                    let p5: u64 = push_two(out, p4, 99u8, 111u8);
+                    let p6: u64 = push_two(out, p5, 110u8, 115u8);
+                    let p7: u64 = push_two(out, p6, 116u8, 114u8);
+                    let p8: u64 = push_two(out, p7, 97u8, 105u8);
+                    let p9: u64 = push_two(out, p8, 110u8, 116u8);
+                    let p10: u64 = match row.count_or_target == 1u64 {
+                        true -> p9,
+                        false -> push_byte(out, p9, 115u8)
+                    };
+                    push_byte(out, p10, 93u8)
+                },
+                TypeRefKind::Slice -> {
+                    let p1: u64 = push_byte(out, pos, 91u8);
+                    let p2: u64 = write_literal_type_tag(out, p1);
+                    push_byte(out, p2, 93u8)
+                },
+                TypeRefKind::Generic -> {
+                    let p1: u64 = match row.name_index >= names.length {
+                        true -> pos,
+                        false -> |dn|::write_bytes_from_pool(pool, names[row.name_index], out, pos)
+                    };
+                    let p2: u64 = push_byte(out, p1, 60u8);
+                    let p3: u64 = push_decimal_u64(row.count_or_target, out, p2);
+                    let p4: u64 = push_byte(out, p3, 32u8);
+                    let p5: u64 = push_two(out, p4, 97u8, 114u8);
+                    let p6: u64 = push_two(out, p5, 103u8, 117u8);
+                    let p7: u64 = push_two(out, p6, 109u8, 101u8);
+                    let p8: u64 = push_two(out, p7, 110u8, 116u8);
+                    let p9: u64 = match row.count_or_target == 1u64 {
+                        true -> p8,
+                        false -> push_byte(out, p8, 115u8)
+                    };
+                    push_byte(out, p9, 62u8)
+                },
+                TypeRefKind::Unit -> push_two(out, pos, 40u8, 41u8),
+                TypeRefKind::Named ->
+                    match row.name_index >= names.length {
+                        true -> pos,
+                        false -> |dn|::write_bytes_from_pool(pool, names[row.name_index], out, pos)
+                    },
+                TypeRefKind::AliasUse -> pos
+            }
+        }
+    }
+}
+
+machine write_match_list_rest(
+    pool: @[u8],
+    items: @[|dn|::DiagnosticName],
+    count: u64,
+    index: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count || index >= items.length {
+        true -> pos,
+        false -> {
+            let p1: u64 = match index == 0u64 {
+                true -> pos,
+                false -> push_comma_space(out, pos)
+            };
+            let p2: u64 = |dn|::write_bytes_from_pool(pool, items[index], out, p1);
+            write_match_list_rest(pool, items, count, index + 1u64, out, p2)
+        }
+    }
+}
+
+public machine write_match_list_direct(
+    pool: @[u8],
+    items: @[|dn|::DiagnosticName],
+    count: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    match count == 0u64 || items.length == 0u64 {
+        true -> push_two(out, pos, 40u8, 41u8),
+        false ->
+            match count == 1u64 {
+                true -> |dn|::write_bytes_from_pool(pool, items[0u64], out, pos),
+                false -> {
+                    let p1: u64 = push_byte(out, pos, 40u8);
+                    let p2: u64 = write_match_list_rest(pool, items, count, 0u64, out, p1);
+                    push_byte(out, p2, 41u8)
+                }
+            }
+    }
+}
+
+machine write_lifetimes_step(
+    pool: @[u8],
+    lifetimes: @[|dn|::DiagnosticName],
+    count: u64,
+    index: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count || index >= lifetimes.length {
+        true -> pos,
+        false -> {
+            let p1: u64 = match index == 0u64 {
+                true -> pos,
+                false -> push_comma_space(out, pos)
+            };
+            let p2: u64 = push_byte(out, p1, 39u8);
+            let p3: u64 = |dn|::write_bytes_from_pool(pool, lifetimes[index], out, p2);
+            write_lifetimes_step(pool, lifetimes, count, index + 1u64, out, p3)
+        }
+    }
+}
+
+machine write_static_args_step(
+    pool: @[u8],
+    static_args: @[|dn|::DiagnosticName],
+    count: u64,
+    index: u64,
+    had_prefix: bool,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count || index >= static_args.length {
+        true -> pos,
+        false -> {
+            let p1: u64 = match had_prefix || index > 0u64 {
+                true -> push_comma_space(out, pos),
+                false -> pos
+            };
+            let p2: u64 = |dn|::write_bytes_from_pool(pool, static_args[index], out, p1);
+            write_static_args_step(pool, static_args, count, index + 1u64, had_prefix, out, p2)
+        }
+    }
+}
+
+public machine write_call_header(
+    pool: @[u8],
+    has_receiver: bool,
+    receiver: |dn|::DiagnosticName,
+    target: |dn|::DiagnosticName,
+    lifetimes: @[|dn|::DiagnosticName],
+    lifetime_count: u64,
+    static_args: @[|dn|::DiagnosticName],
+    static_count: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    let p1: u64 = match has_receiver {
+        true -> {
+            let r1: u64 = |dn|::write_bytes_from_pool(pool, receiver, out, pos);
+            let r2: u64 = push_byte(out, r1, 46u8);
+            |dn|::write_bytes_from_pool(pool, target, out, r2)
+        },
+        false -> |dn|::write_bytes_from_pool(pool, target, out, pos)
+    };
+    match lifetime_count == 0u64 && static_count == 0u64 {
+        true -> p1,
+        false -> {
+            let p2: u64 = push_two(out, p1, 58u8, 58u8);
+            let p3: u64 = push_byte(out, p2, 60u8);
+            let p4: u64 = write_lifetimes_step(pool, lifetimes, lifetime_count, 0u64, out, p3);
+            let p5: u64 = write_static_args_step(pool, static_args, static_count, 0u64, lifetime_count > 0u64, out, p4);
+            push_byte(out, p5, 62u8)
+        }
+    }
+}

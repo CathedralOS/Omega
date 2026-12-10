@@ -1,0 +1,249 @@
+use diagnostic_names.omg as dn;
+use display_formatting.omg as df;
+
+public trait DisplayAndNamesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_bytes_eq(
+    buf: @[u8],
+    len: u64,
+    expected: @[u8],
+    idx: u64
+)
+    crashes? Trap
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false ->
+            match idx >= buf.length || idx >= expected.length || buf[idx] != expected[idx] {
+                true -> {
+                    crash Trap;
+                },
+                false -> require_bytes_eq(buf, len, expected, idx + 1u64)
+            }
+    }
+}
+
+public machine test_diagnostic_name_rules_and_path_display()
+    satisfies DisplayAndNamesTests::run
+    crashes? Trap
+{
+    // Pool: "self" (0..4), "core" (4..8), "math" (8..12), "self" (12..16)
+    let pool: [u8; 16] = [
+        115u8,
+        101u8,
+        108u8,
+        102u8,
+        99u8,
+        111u8,
+        114u8,
+        101u8,
+        109u8,
+        97u8,
+        116u8,
+        104u8,
+        115u8,
+        101u8,
+        108u8,
+        102u8
+    ];
+    let missing: |dn|::DiagnosticName = |dn|::diagnostic_name_missing();
+    let empty_gen: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Generated, 4u64, 0u64, 1u64, 1u64);
+    let self_a: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 0u64, 4u64, 0u64, 0u64);
+    let self_b: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Generated, 12u64, 4u64, 10u64, 14u64);
+    let core_n: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 4u64, 4u64, 2u64, 6u64);
+    let math_n: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 8u64, 4u64, 8u64, 12u64);
+
+    require_true(|dn|::diagnostic_name_equals(@pool[..], missing, empty_gen));
+    require_true(!|dn|::diagnostic_name_is_source_backed(self_a));
+    require_true(|dn|::diagnostic_name_is_source_backed(self_b));
+    require_true(|dn|::diagnostic_name_is_self_receiver(@pool[..], self_a));
+    require_true(|dn|::diagnostic_name_is_self_receiver(@pool[..], self_b));
+    require_true(!|dn|::diagnostic_name_is_self_receiver(@pool[..], core_n));
+    require_true(|dn|::diagnostic_name_equals(@pool[..], self_a, self_a));
+    require_true(|dn|::diagnostic_name_equals(@pool[..], self_a, self_b));
+    require_true(!|dn|::diagnostic_name_equals(@pool[..], core_n, math_n));
+
+    let path: [|dn|::DiagnosticName; 2] = [core_n, math_n];
+    mutable out: [u8; 32] = zero_value::<[u8; 32]>();
+    let single_len: u64 = |dn|::write_name_path(@pool[..], @path[..], 1u64, true, @mutable out[..], 0u64);
+    require_true(single_len == 4u64);
+    let exp_core: [u8; 4] = [99u8, 111u8, 114u8, 101u8];
+    require_bytes_eq(@out[..], single_len, @exp_core[..], 0u64);
+
+    let full_len: u64 = |dn|::write_name_path(@pool[..], @path[..], 2u64, true, @mutable out[..], 0u64);
+    require_true(full_len == 10u64);
+    let exp_full: [u8; 10] = [
+        99u8,
+        111u8,
+        114u8,
+        101u8,
+        58u8,
+        58u8,
+        109u8,
+        97u8,
+        116u8,
+        104u8
+    ];
+    require_bytes_eq(@out[..], full_len, @exp_full[..], 0u64);
+}
+
+public machine test_type_alias_peeling_and_direct_expression_display()
+    satisfies DisplayAndNamesTests::run
+    crashes? Trap
+{
+    // Pool: "Vec" (0..3), "x" (3..4), "f" (4..5), "a" (5..6), "T" (6..7)
+    let pool: [u8; 7] = [86u8, 101u8, 99u8, 120u8, 102u8, 97u8, 84u8];
+    let n_vec: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 0u64, 3u64, 0u64, 0u64);
+    let n_x: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 3u64, 1u64, 0u64, 0u64);
+    let n_f: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 4u64, 1u64, 0u64, 0u64);
+    let n_a: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 5u64, 1u64, 0u64, 0u64);
+    let n_t: |dn|::DiagnosticName = |dn|::diagnostic_name_make(|dn|::DiagnosticNameKind::Static, 6u64, 1u64, 0u64, 0u64);
+    let names: [|dn|::DiagnosticName; 5] = [n_vec, n_x, n_f, n_a, n_t];
+
+    let rows: [|df|::TypeRefRow; 7] = [
+        |df|::TypeRefRow {
+            kind: |df|::TypeRefKind::AliasUse,
+            name_index: 0u64,
+            count_or_target: 1u64
+        },
+        |df|::TypeRefRow {
+            kind: |df|::TypeRefKind::AliasUse,
+            name_index: 0u64,
+            count_or_target: 2u64
+        },
+        |df|::TypeRefRow {
+            kind: |df|::TypeRefKind::Generic,
+            name_index: 0u64,
+            count_or_target: 1u64
+        },
+        |df|::TypeRefRow {
+            kind: |df|::TypeRefKind::Constrained,
+            name_index: 0u64,
+            count_or_target: 2u64
+        },
+        |df|::TypeRefRow {
+            kind: |df|::TypeRefKind::RefMutable,
+            name_index: 0u64,
+            count_or_target: 0u64
+        },
+        |df|::TypeRefRow {
+            kind: |df|::TypeRefKind::Unit,
+            name_index: 0u64,
+            count_or_target: 0u64
+        },
+        |df|::TypeRefRow {
+            kind: |df|::TypeRefKind::Named,
+            name_index: 0u64,
+            count_or_target: 0u64
+        }
+    ];
+
+    require_true(|df|::peel_alias_chain(@rows[..], 0u64, 7u64) == 2u64);
+    mutable out: [u8; 64] = zero_value::<[u8; 64]>();
+
+    // "Vec<1 argument>" (15 bytes)
+    let len_gen: u64 = |df|::write_type_ref_display(@rows[..], @pool[..], @names[..], 0u64, @mutable out[..], 0u64);
+    require_true(len_gen == 15u64);
+    let exp_gen: [u8; 15] = [
+        86u8,
+        101u8,
+        99u8,
+        60u8,
+        49u8,
+        32u8,
+        97u8,
+        114u8,
+        103u8,
+        117u8,
+        109u8,
+        101u8,
+        110u8,
+        116u8,
+        62u8
+    ];
+    require_bytes_eq(@out[..], len_gen, @exp_gen[..], 0u64);
+
+    // "<type>[2 constraints]" (21 bytes)
+    let len_con: u64 = |df|::write_type_ref_display(@rows[..], @pool[..], @names[..], 3u64, @mutable out[..], 0u64);
+    require_true(len_con == 21u64);
+    let exp_con: [u8; 21] = [
+        60u8,
+        116u8,
+        121u8,
+        112u8,
+        101u8,
+        62u8,
+        91u8,
+        50u8,
+        32u8,
+        99u8,
+        111u8,
+        110u8,
+        115u8,
+        116u8,
+        114u8,
+        97u8,
+        105u8,
+        110u8,
+        116u8,
+        115u8,
+        93u8
+    ];
+    require_bytes_eq(@out[..], len_con, @exp_con[..], 0u64);
+
+    require_true(|df|::write_type_ref_display(@rows[..], @pool[..], @names[..], 4u64, @mutable out[..], 0u64) == 15u64);
+    require_true(|df|::write_type_ref_display(@rows[..], @pool[..], @names[..], 5u64, @mutable out[..], 0u64) == 2u64);
+    require_true(|df|::write_type_ref_display(@rows[..], @pool[..], @names[..], 6u64, @mutable out[..], 0u64) == 3u64);
+
+    // Direct match list formatting: 0 -> "()", 1 -> "x", 2 -> "(x, f)"
+    let items: [|dn|::DiagnosticName; 2] = [n_x, n_f];
+    require_true(|df|::write_match_list_direct(@pool[..], @items[..], 0u64, @mutable out[..], 0u64) == 2u64);
+    let len_one: u64 = |df|::write_match_list_direct(@pool[..], @items[..], 1u64, @mutable out[..], 0u64);
+    require_true(len_one == 1u64 && out[0u64] == 120u8);
+    let len_two: u64 = |df|::write_match_list_direct(@pool[..], @items[..], 2u64, @mutable out[..], 0u64);
+    require_true(len_two == 6u64);
+    let exp_two: [u8; 6] = [40u8, 120u8, 44u8, 32u8, 102u8, 41u8];
+    require_bytes_eq(@out[..], len_two, @exp_two[..], 0u64);
+
+    // Direct call header: "x.f::<'a, T>" (12 bytes)
+    let lts: [|dn|::DiagnosticName; 1] = [n_a];
+    let sargs: [|dn|::DiagnosticName; 1] = [n_t];
+    let len_call: u64 = |df|::write_call_header(@pool[..], true, n_x, n_f, @lts[..], 1u64, @sargs[..], 1u64, @mutable out[..], 0u64);
+    require_true(len_call == 12u64);
+    let exp_call: [u8; 12] = [
+        120u8,
+        46u8,
+        102u8,
+        58u8,
+        58u8,
+        60u8,
+        39u8,
+        97u8,
+        44u8,
+        32u8,
+        84u8,
+        62u8
+    ];
+    require_bytes_eq(@out[..], len_call, @exp_call[..], 0u64);
+}

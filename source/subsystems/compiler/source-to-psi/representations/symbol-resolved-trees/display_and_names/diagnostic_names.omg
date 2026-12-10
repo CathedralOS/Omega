@@ -1,0 +1,220 @@
+// Pure Omega port of symbol-resolved-trees DiagnosticName provenance,
+// O(1) pointer/offset-fast-path equality, and path display formatting.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/nodes/names/name.rs`
+// and `nodes/values/expression/display.rs` (`display_name_path`).
+
+public data DiagnosticNameKind [copy] {
+    case Missing;
+    case Static;
+    case Generated;
+}
+
+public data DiagnosticName [copy] {
+    kind: DiagnosticNameKind;
+    start: u64;
+    length: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public machine diagnostic_name_missing(
+) -> DiagnosticName {
+    DiagnosticName {
+        kind: DiagnosticNameKind::Missing,
+        start: 0u64,
+        length: 0u64,
+        span_start: 0u64,
+        span_end: 0u64
+    }
+}
+
+public machine diagnostic_name_make(
+    kind: DiagnosticNameKind,
+    start: u64,
+    length: u64,
+    span_start: u64,
+    span_end: u64
+) -> DiagnosticName {
+    match length == 0u64 {
+        true -> DiagnosticName {
+                kind: DiagnosticNameKind::Missing,
+                start: 0u64,
+                length: 0u64,
+                span_start: span_start,
+                span_end: span_end
+            },
+        false -> DiagnosticName {
+                kind: kind,
+                start: start,
+                length: length,
+                span_start: span_start,
+                span_end: span_end
+            }
+    }
+}
+
+public machine diagnostic_name_is_source_backed(
+    name: DiagnosticName
+) -> bool {
+    name.span_start != name.span_end
+}
+
+public machine diagnostic_name_is_self_receiver(
+    pool: @[u8],
+    name: DiagnosticName
+) -> bool {
+    match name.length != 4u64 || name.start > 4294967295u64 || pool.length < 4u64 || name.start > pool.length - 4u64 {
+        true -> false,
+        false -> pool[name.start] == 115u8 && pool[name.start + 1u64] == 101u8 && pool[name.start + 2u64] == 108u8 && pool[name.start + 3u64] == 102u8
+    }
+}
+
+machine compare_pool_bytes(
+    pool: @[u8],
+    lhs_start: u64,
+    rhs_start: u64,
+    length: u64,
+    offset: u64
+) -> bool
+    requires offset <= length
+    terminates by length - offset
+{
+    match offset >= length {
+        true -> true,
+        false ->
+            match lhs_start > 4294967295u64 || rhs_start > 4294967295u64 || offset > 4294967295u64 {
+                true -> false,
+                false -> {
+                    let li: u64 = lhs_start + offset;
+                    let ri: u64 = rhs_start + offset;
+                    match li >= pool.length || ri >= pool.length {
+                        true -> false,
+                        false ->
+                            match pool[li] != pool[ri] {
+                                true -> false,
+                                false -> compare_pool_bytes(pool, lhs_start, rhs_start, length, offset + 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine diagnostic_name_equals(
+    pool: @[u8],
+    lhs: DiagnosticName,
+    rhs: DiagnosticName
+) -> bool {
+    match lhs.length != rhs.length {
+        true -> false,
+        false ->
+            match lhs.length == 0u64 || lhs.start == rhs.start {
+                true -> true,
+                false -> compare_pool_bytes(pool, lhs.start, rhs.start, lhs.length, 0u64)
+            }
+    }
+}
+
+machine copy_pool_slice(
+    pool: @[u8],
+    src_start: u64,
+    length: u64,
+    out: @mutable [u8],
+    out_pos: u64,
+    offset: u64
+) -> u64
+    requires offset <= length
+    terminates by length - offset
+{
+    match offset >= length {
+        true -> out_pos,
+        false ->
+            match src_start > 4294967295u64 || offset > 4294967295u64 || out_pos >= out.length {
+                true -> out_pos,
+                false -> {
+                    let si: u64 = src_start + offset;
+                    match si >= pool.length {
+                        true -> out_pos,
+                        false -> {
+                            out[out_pos] = pool[si];
+                            copy_pool_slice(pool, src_start, length, out, out_pos + 1u64, offset + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine write_bytes_from_pool(
+    pool: @[u8],
+    name: DiagnosticName,
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    match name.length == 0u64 {
+        true -> pos,
+        false -> copy_pool_slice(pool, name.start, name.length, out, pos, 0u64)
+    }
+}
+
+machine write_name_path_step(
+    pool: @[u8],
+    names: @[DiagnosticName],
+    count: u64,
+    index: u64,
+    sep_is_colon_colon: bool,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count || index >= names.length {
+        true -> pos,
+        false -> {
+            let after_sep: u64 = match index == 0u64 {
+                true -> pos,
+                false ->
+                    match sep_is_colon_colon {
+                        true ->
+                            match out.length < 2u64 || pos > out.length - 2u64 {
+                                true -> pos,
+                                false -> {
+                                    out[pos] = 58u8;
+                                    out[pos + 1u64] = 58u8;
+                                    pos + 2u64
+                                }
+                            },
+                        false ->
+                            match pos >= out.length {
+                                true -> pos,
+                                false -> {
+                                    out[pos] = 46u8;
+                                    pos + 1u64
+                                }
+                            }
+                    }
+            };
+            let next_pos: u64 = write_bytes_from_pool(pool, names[index], out, after_sep);
+            write_name_path_step(pool, names, count, index + 1u64, sep_is_colon_colon, out, next_pos)
+        }
+    }
+}
+
+public machine write_name_path(
+    pool: @[u8],
+    names: @[DiagnosticName],
+    count: u64,
+    sep_is_colon_colon: bool,
+    out: @mutable [u8],
+    pos: u64
+) -> u64 {
+    match count == 0u64 || names.length == 0u64 {
+        true -> pos,
+        false ->
+            match count == 1u64 {
+                true -> write_bytes_from_pool(pool, names[0u64], out, pos),
+                false -> write_name_path_step(pool, names, count, 0u64, sep_is_colon_colon, out, pos)
+            }
+    }
+}

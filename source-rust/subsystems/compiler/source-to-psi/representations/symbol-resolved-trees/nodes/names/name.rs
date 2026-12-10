@@ -146,7 +146,9 @@ impl fmt::Debug for DiagnosticName {
 
 impl PartialEq for DiagnosticName {
     fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
+        let lhs = self.as_str();
+        let rhs = other.as_str();
+        (lhs.len() == rhs.len() && std::ptr::eq(lhs.as_ptr(), rhs.as_ptr())) || lhs == rhs
     }
 }
 

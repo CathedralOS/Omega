@@ -1,4 +1,4 @@
-use diagnostics::{bracketed_display_names, comma_join_display};
+use diagnostics::bracketed_display_names;
 
 use crate::source_resolved::expression::{
     BinaryOperator, ExpressionNode, ExpressionTable, StaticMachineArgument, TableBinaryExpression,
@@ -11,36 +11,51 @@ impl ExpressionNode {
         match self {
             Self::Match(dispatch) => {
                 let subjects = table.match_captures(*dispatch);
-                let arms = table.match_arms(dispatch.arms).iter().map(|arm| {
-            let components = table.match_patterns(arm.patterns);
-            let mut head = match components {
-                [] if subjects.is_empty() && arm.guard.is_valid() => {
-                    table.display_name(arm.guard)
-                }
-                [] => "_".to_owned(),
-                _ => display_match_list(components.iter().map(|pattern| match *pattern {
-                    crate::source_resolved::expression::MatchPattern::Value(value) => {
-                        table.display_name(value)
-                    }
-                    crate::source_resolved::expression::MatchPattern::Destructure(pattern) => display_destructure_pattern(table, pattern),
-                    crate::source_resolved::expression::MatchPattern::Wildcard => "_".to_owned(),
-                })),
-            };
-            if !subjects.is_empty() && arm.guard.is_valid() {
-                head.push_str(" if ");
-                head.push_str(&table.display_name(arm.guard));
-            }
-            format!("{head} -> {}", table.display_name(arm.value))
-        }).collect::<Vec<_>>().join(", ");
-                if subjects.is_empty() {
-                    format!("match {{ {arms} }}")
-                } else {
-                    let subjects =
-                        display_match_list(subjects.iter().map(|&capture| {
+                let mut rendered = String::from("match ");
+                if !subjects.is_empty() {
+                    write_match_list(
+                        &mut rendered,
+                        subjects.iter().map(|&capture| {
                             table.display_name(table.match_subject(capture).subject)
-                        }));
-                    format!("match {subjects} {{ {arms} }}")
+                        }),
+                    );
+                    rendered.push(' ');
                 }
+                rendered.push_str("{ ");
+                for (index, arm) in table.match_arms(dispatch.arms).iter().enumerate() {
+                    if index > 0 {
+                        rendered.push_str(", ");
+                    }
+                    let components = table.match_patterns(arm.patterns);
+                    match components {
+                        [] if subjects.is_empty() && arm.guard.is_valid() => {
+                            rendered.push_str(&table.display_name(arm.guard));
+                        }
+                        [] => rendered.push('_'),
+                        _ => write_match_list(
+                            &mut rendered,
+                            components.iter().map(|pattern| match *pattern {
+                                crate::source_resolved::expression::MatchPattern::Value(value) => {
+                                    table.display_name(value)
+                                }
+                                crate::source_resolved::expression::MatchPattern::Destructure(
+                                    pattern,
+                                ) => display_destructure_pattern(table, pattern),
+                                crate::source_resolved::expression::MatchPattern::Wildcard => {
+                                    "_".to_owned()
+                                }
+                            }),
+                        ),
+                    }
+                    if !subjects.is_empty() && arm.guard.is_valid() {
+                        rendered.push_str(" if ");
+                        rendered.push_str(&table.display_name(arm.guard));
+                    }
+                    rendered.push_str(" -> ");
+                    rendered.push_str(&table.display_name(arm.value));
+                }
+                rendered.push_str(" }");
+                rendered
             }
             Self::Block(block) => {
                 let tail = if block.tail.is_valid() {
@@ -132,12 +147,24 @@ impl ExpressionNode {
     }
 }
 
-fn display_match_list(items: impl Iterator<Item = String>) -> String {
-    let values: Vec<_> = items.collect();
-    match values.as_slice() {
-        [single] => single.clone(),
-        _ => format!("({})", values.join(", ")),
+fn write_match_list(out: &mut String, mut items: impl Iterator<Item = String>) {
+    let Some(first) = items.next() else {
+        out.push_str("()");
+        return;
+    };
+    let Some(second) = items.next() else {
+        out.push_str(&first);
+        return;
+    };
+    out.push('(');
+    out.push_str(&first);
+    out.push_str(", ");
+    out.push_str(&second);
+    for item in items {
+        out.push_str(", ");
+        out.push_str(&item);
     }
+    out.push(')');
 }
 
 fn display_destructure_pattern(
@@ -145,58 +172,65 @@ fn display_destructure_pattern(
     pattern: crate::source_resolved::expression::TableDestructurePattern,
 ) -> String {
     use crate::source_resolved::expression::MatchFieldAction;
-    let mut fields = table
-        .match_fields(pattern.fields)
-        .iter()
-        .map(|field| {
-            let member = field.member.as_str();
-            match &field.action {
-                MatchFieldAction::Bind(binding) if binding.as_str() == member => member.to_owned(),
-                MatchFieldAction::Bind(binding) => {
-                    format!("{member} as {}", binding.as_str())
-                }
-                MatchFieldAction::Equal(value) => {
-                    format!("{member}: {}", table.display_name(*value))
-                }
-                MatchFieldAction::Waive => format!("{member} as _"),
+    let mut rendered = table.display_name(pattern.head);
+    rendered.push_str(" { ");
+    let mut first_field = true;
+    for field in table.match_fields(pattern.fields) {
+        if !first_field {
+            rendered.push_str(", ");
+        }
+        first_field = false;
+        let member = field.member.as_str();
+        rendered.push_str(member);
+        match &field.action {
+            MatchFieldAction::Bind(binding) if binding.as_str() == member => {}
+            MatchFieldAction::Bind(binding) => {
+                rendered.push_str(" as ");
+                rendered.push_str(binding.as_str());
             }
-        })
-        .collect::<Vec<_>>();
+            MatchFieldAction::Equal(value) => {
+                rendered.push_str(": ");
+                rendered.push_str(&table.display_name(*value));
+            }
+            MatchFieldAction::Waive => {
+                rendered.push_str(" as _");
+            }
+        }
+    }
     if pattern.has_rest {
-        fields.push("..".to_owned());
+        if !first_field {
+            rendered.push_str(", ");
+        }
+        rendered.push_str("..");
     }
     let selectors = table.match_proof_selectors(pattern.proof_selectors);
-    let proofs = if selectors.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "; {}",
-            selectors
-                .iter()
-                .map(|selector| format!(
-                    "{}: {}",
-                    selector.output_field.as_str(),
-                    selector.binding.as_str()
-                ))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let guard = if pattern.guard.is_valid() {
-        format!(" if {}", table.display_name(pattern.guard))
-    } else {
-        String::new()
-    };
-    format!(
-        "{} {{ {}{proofs} }}{guard}",
-        table.display_name(pattern.head),
-        fields.join(", ")
-    )
+    if !selectors.is_empty() {
+        rendered.push_str("; ");
+        for (index, selector) in selectors.iter().enumerate() {
+            if index > 0 {
+                rendered.push_str(", ");
+            }
+            rendered.push_str(selector.output_field.as_str());
+            rendered.push_str(": ");
+            rendered.push_str(selector.binding.as_str());
+        }
+    }
+    rendered.push_str(" }");
+    if pattern.guard.is_valid() {
+        rendered.push_str(" if ");
+        rendered.push_str(&table.display_name(pattern.guard));
+    }
+    rendered
 }
 
 pub fn display_name_path(path: &[DiagnosticName], separator: &str) -> String {
+    match path {
+        [] => return String::new(),
+        [single] => return single.as_str().to_owned(),
+        _ => {}
+    }
     let byte_count = path.iter().map(|name| name.as_str().len()).sum::<usize>()
-        + separator.len().saturating_mul(path.len().saturating_sub(1));
+        + separator.len().saturating_mul(path.len() - 1);
     let mut display_name = String::with_capacity(byte_count);
 
     for (index, name) in path.iter().enumerate() {
@@ -241,34 +275,45 @@ impl TableCastExpression {
 
 impl TableCallExpression {
     pub fn display_name(&self, table: &ExpressionTable) -> String {
-        let static_arguments: Vec<_> = self
-            .lifetime_arguments
-            .iter()
-            .map(|lifetime| format!("'{}", lifetime.as_str()))
-            .chain(
-                self.machine_arguments
-                    .iter()
-                    .map(|argument| argument.display_name_in(table)),
-            )
-            .collect();
-        let machine_arguments = if static_arguments.is_empty() {
-            String::new()
+        let mut rendered = if self.receiver.is_valid() {
+            let mut prefix = table.display_name(self.receiver);
+            prefix.push('.');
+            prefix.push_str(self.target.as_str());
+            prefix
         } else {
-            format!("::<{}>", static_arguments.join(", "))
+            self.target.as_str().to_owned()
         };
-        let arguments = comma_join_display(table.expression_handles(self.arguments), |argument| {
-            table.display_name(*argument)
-        });
 
-        if self.receiver.is_valid() {
-            format!(
-                "{}.{}{machine_arguments}({arguments})",
-                table.display_name(self.receiver),
-                self.target
-            )
-        } else {
-            format!("{}{machine_arguments}({arguments})", self.target)
+        if !self.lifetime_arguments.is_empty() || !self.machine_arguments.is_empty() {
+            rendered.push_str("::<");
+            let mut first = true;
+            for lifetime in &self.lifetime_arguments {
+                if !first {
+                    rendered.push_str(", ");
+                }
+                first = false;
+                rendered.push('\'');
+                rendered.push_str(lifetime.as_str());
+            }
+            for argument in &self.machine_arguments {
+                if !first {
+                    rendered.push_str(", ");
+                }
+                first = false;
+                rendered.push_str(&argument.display_name_in(table));
+            }
+            rendered.push('>');
         }
+
+        rendered.push('(');
+        for (index, argument) in table.expression_handles(self.arguments).iter().enumerate() {
+            if index > 0 {
+                rendered.push_str(", ");
+            }
+            rendered.push_str(&table.display_name(*argument));
+        }
+        rendered.push(')');
+        rendered
     }
 }
 
@@ -289,19 +334,23 @@ impl StaticMachineArgument {
         }
         let mut rendered = display_name_path(&self.path, "::");
         if let Some(application) = &self.application {
-            let mut arguments = application
-                .lifetime_arguments
-                .iter()
-                .map(|lifetime| format!("'{lifetime}"))
-                .collect::<Vec<_>>();
-            arguments.extend(
-                application
-                    .arguments
-                    .iter()
-                    .map(|argument| argument.display_name_with_owner(table)),
-            );
             rendered.push('<');
-            rendered.push_str(&arguments.join(", "));
+            let mut first = true;
+            for lifetime in &application.lifetime_arguments {
+                if !first {
+                    rendered.push_str(", ");
+                }
+                first = false;
+                rendered.push('\'');
+                rendered.push_str(lifetime.as_str());
+            }
+            for argument in &application.arguments {
+                if !first {
+                    rendered.push_str(", ");
+                }
+                first = false;
+                rendered.push_str(&argument.display_name_with_owner(table));
+            }
             rendered.push('>');
             if application.member.is_valid() {
                 rendered.push_str("::");
