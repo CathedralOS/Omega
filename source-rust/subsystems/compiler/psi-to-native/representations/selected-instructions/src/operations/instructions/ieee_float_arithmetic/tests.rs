@@ -23,4 +23,38 @@ fn forms_are_dense_distinct_and_round_trip_their_tags() {
         assert_eq!(form.is_binary32(), payload % 2 == 0);
     }
     assert!(IeeeFloatArithmeticForm::ALL.is_sorted());
+
+    let trapping = IeeeFloatArithmeticForm::ALL
+        .into_iter()
+        .filter(|&form| crate::ieee_float_arithmetic_is_trapping(form))
+        .count();
+    let ternary = IeeeFloatArithmeticForm::ALL
+        .into_iter()
+        .filter(|&form| form.operand_count() == 3)
+        .count();
+    let binary = IeeeFloatArithmeticForm::ALL
+        .into_iter()
+        .filter(|&form| form.operand_count() == 2)
+        .count();
+    let unary = IeeeFloatArithmeticForm::ALL
+        .into_iter()
+        .filter(|&form| form.operand_count() == 1)
+        .count();
+    assert_eq!(trapping, 16);
+    assert_eq!((ternary, binary, unary), (10, 48, 88));
+
+    const F32_BITS: bool =
+        crate::is_float_bit_transfer(crate::SelectedInstructionKind::Float32ToBits);
+    const NO_TRANSFER: bool =
+        crate::is_float_bit_transfer(crate::SelectedInstructionKind::ZeroExtendU32);
+    const F64_PROPS: Option<(crate::MachineAlternativeFamily, bool, bool)> =
+        crate::float_bit_transfer_properties(crate::SelectedInstructionKind::BitsToFloat64);
+    const {
+        assert!(F32_BITS);
+        assert!(!NO_TRANSFER);
+    }
+    assert_eq!(
+        F64_PROPS,
+        Some((crate::MachineAlternativeFamily::BitsToFloat64, false, true))
+    );
 }
