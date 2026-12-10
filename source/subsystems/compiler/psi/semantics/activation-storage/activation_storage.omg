@@ -1,0 +1,195 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/activation_storage/activation_storage.rs`.
+// Validates the exact structural shape of an `EstablishActivationClaim` operation:
+// affine unqualified result, bounded-owned backing matching `bound`, two-case sum attempt,
+// single non-erased linear exclusive mutable borrowed-view claim, and conditional claim binding.
+
+public const ACT_OK: u8 = 0u8;
+public const ACT_ERR_NOT_ESTABLISH: u8 = 1u8;
+public const ACT_ERR_RESULT_CUSTODY: u8 = 2u8;
+public const ACT_ERR_BACKING_MISSING: u8 = 3u8;
+public const ACT_ERR_BACKING_SHAPE: u8 = 4u8;
+public const ACT_ERR_ATTEMPT_MISSING: u8 = 5u8;
+public const ACT_ERR_ATTEMPT_SHAPE: u8 = 6u8;
+public const ACT_ERR_CLAIM_MISSING: u8 = 7u8;
+public const ACT_ERR_CLAIM_SHAPE: u8 = 8u8;
+public const ACT_ERR_BINDING_SHAPE: u8 = 9u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+
+public const SHAPE_OTHER: u8 = 0u8;
+public const SHAPE_BOUNDED_OWNED_BYTES: u8 = 1u8;
+public const SHAPE_MUT_BORROWED_BYTES: u8 = 2u8;
+public const SHAPE_SUM_TWO_CASES: u8 = 3u8;
+
+public data ActivationTypeDecl [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    capacity: u64;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_quotient_carrier: bool;
+    has_scalar_restriction: bool;
+    case0_id: u64;
+    case0_field_count: u64;
+    case0_field_id: u64;
+    case0_field_identity: u64;
+    case0_field_is_structural: bool;
+    case0_field_type: u64;
+    case0_field_erased: bool;
+    case1_id: u64;
+    case1_field_count: u64;
+}
+
+public data EstablishClaimOp [copy] {
+    is_establish_claim: bool;
+    bound: u64;
+    backing_type: u64;
+    established_case: u64;
+    rejected_case: u64;
+    has_structural_result: bool;
+    result_type: u64;
+    result_multiplicity: u8;
+    qual_count: u64;
+    proj_qual_count: u64;
+    estab_qual_count: u64;
+    claim_binding_count: u64;
+    binding_path_len: u64;
+    binding_case_id: u64;
+    binding_field_identity: u64;
+}
+
+public data ActivationClaimShapeResult [copy] {
+    error: u8;
+    claim_type: u64;
+    claim_field: u64;
+}
+
+machine find_activation_type_loop(
+    types: @[ActivationTypeDecl],
+    type_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    ensures result <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> types.length,
+        false -> {
+            transition (types[idx].type_id == type_id) {
+                true -> idx,
+                false -> find_activation_type_loop(types, type_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine activation_claim_shape(
+    types: @[ActivationTypeDecl],
+    op: EstablishClaimOp
+) -> ActivationClaimShapeResult
+    terminates?
+{
+    transition (!op.is_establish_claim) {
+        true -> ActivationClaimShapeResult {
+                error: ACT_ERR_NOT_ESTABLISH,
+                claim_type: 0u64,
+                claim_field: 0u64
+            },
+        false -> {
+            transition (!op.has_structural_result || op.result_multiplicity != MULT_AFFINE || op.qual_count != 0u64 || op.proj_qual_count != 0u64
+                    || op.estab_qual_count != 0u64) {
+                true -> ActivationClaimShapeResult {
+                        error: ACT_ERR_RESULT_CUSTODY,
+                        claim_type: 0u64,
+                        claim_field: 0u64
+                    },
+                false -> {
+                    let bidx: u64 = find_activation_type_loop(types, op.backing_type, 0u64);
+                    transition (bidx == types.length) {
+                        true -> ActivationClaimShapeResult {
+                                error: ACT_ERR_BACKING_MISSING,
+                                claim_type: 0u64,
+                                claim_field: 0u64
+                            },
+                        false -> {
+                            let backing: ActivationTypeDecl = types[bidx];
+                            transition (backing.owns_linear_claim || !backing.no_code_affine_cleanup || backing.descriptor_cleanup || backing.has_quotient_carrier
+                                    || backing.has_scalar_restriction || backing.shape_kind != SHAPE_BOUNDED_OWNED_BYTES || backing.capacity != op.bound) {
+                                true -> ActivationClaimShapeResult {
+                                        error: ACT_ERR_BACKING_SHAPE,
+                                        claim_type: 0u64,
+                                        claim_field: 0u64
+                                    },
+                                false -> {
+                                    let aidx: u64 = find_activation_type_loop(types, op.result_type, 0u64);
+                                    transition (aidx == types.length) {
+                                        true -> ActivationClaimShapeResult {
+                                                error: ACT_ERR_ATTEMPT_MISSING,
+                                                claim_type: 0u64,
+                                                claim_field: 0u64
+                                            },
+                                        false -> {
+                                            let attempt: ActivationTypeDecl = types[aidx];
+                                            transition (attempt.shape_kind != SHAPE_SUM_TWO_CASES || attempt.case0_id != op.established_case || attempt.case1_id != op.rejected_case
+                                                    || op.established_case == op.rejected_case || attempt.case1_field_count != 0u64 || attempt.owns_linear_claim
+                                                    || attempt.has_quotient_carrier || attempt.case0_field_count != 1u64 || !attempt.case0_field_is_structural) {
+                                                true -> ActivationClaimShapeResult {
+                                                        error: ACT_ERR_ATTEMPT_SHAPE,
+                                                        claim_type: 0u64,
+                                                        claim_field: 0u64
+                                                    },
+                                                false -> {
+                                                    let cidx: u64 = find_activation_type_loop(types, attempt.case0_field_type, 0u64);
+                                                    transition (cidx == types.length) {
+                                                        true -> ActivationClaimShapeResult {
+                                                                error: ACT_ERR_CLAIM_MISSING,
+                                                                claim_type: 0u64,
+                                                                claim_field: 0u64
+                                                            },
+                                                        false -> {
+                                                            let claim: ActivationTypeDecl = types[cidx];
+                                                            transition (attempt.case0_field_erased || !claim.owns_linear_claim || claim.no_code_affine_cleanup
+                                                                    || claim.descriptor_cleanup || claim.has_quotient_carrier || claim.has_scalar_restriction
+                                                                    || claim.shape_kind != SHAPE_MUT_BORROWED_BYTES) {
+                                                                true ->
+                                                                    ActivationClaimShapeResult {
+                                                                        error: ACT_ERR_CLAIM_SHAPE,
+                                                                        claim_type: 0u64,
+                                                                        claim_field: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    transition (op.claim_binding_count != 1u64 || op.binding_path_len != 2u64
+                                                                            || op.binding_case_id != op.established_case || op.binding_field_identity != attempt.case0_field_identity) {
+                                                                        true ->
+                                                                            ActivationClaimShapeResult {
+                                                                                error: ACT_ERR_BINDING_SHAPE,
+                                                                                claim_type: 0u64,
+                                                                                claim_field: 0u64
+                                                                            },
+                                                                        false ->
+                                                                            ActivationClaimShapeResult {
+                                                                                error: ACT_OK,
+                                                                                claim_type: attempt.case0_field_type,
+                                                                                claim_field: attempt.case0_field_id
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

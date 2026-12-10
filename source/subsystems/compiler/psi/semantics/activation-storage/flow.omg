@@ -1,0 +1,484 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/activation_storage/flow.rs`.
+// Models activation claim/loan state transitions: place prefix containment and relocation,
+// branch case selection, zero-allocation site overlap checks, loan parent-before-child
+// closure validation, and claim-bearing type reachability.
+
+public const FLOW_OK: u8 = 0u8;
+public const FLOW_ERR_COPY_LIVE: u8 = 1u8;
+public const FLOW_ERR_PARENT_LOAN_ENDS_EARLY: u8 = 2u8;
+public const FLOW_ERR_CAPACITY: u8 = 3u8;
+
+public data ActivationPlace [copy] {
+    root: u64;
+    depth: u8;
+    seg0: u64;
+    seg1: u64;
+}
+
+public data LiveClaimRow [copy] {
+    site_id: u64;
+    bound: u64;
+    place: ActivationPlace;
+    claim_id: u64;
+    has_pending: bool;
+    pending_subject: ActivationPlace;
+    pending_case: u64;
+    counts_demand: bool;
+}
+
+public data LoanRow [copy] {
+    site_id: u64;
+    place: ActivationPlace;
+    origin_id: u64;
+    parent_count: u8;
+    parent0: u64;
+    parent1: u64;
+}
+
+public data StateOpResult [copy] {
+    error: u8;
+    count: u64;
+}
+
+public machine places_equal(
+    a: ActivationPlace,
+    b: ActivationPlace
+) -> bool
+    terminates?
+{
+    transition (a.root != b.root || a.depth != b.depth) {
+        true -> false,
+        false -> {
+            let eq0: bool = a.depth < 1u8 || a.seg0 == b.seg0;
+            let eq1: bool = a.depth < 2u8 || a.seg1 == b.seg1;
+            eq0 && eq1
+        }
+    }
+}
+
+public machine place_under(
+    child: ActivationPlace,
+    parent: ActivationPlace
+) -> bool
+    terminates?
+{
+    transition (child.root != parent.root || child.depth < parent.depth) {
+        true -> false,
+        false -> {
+            let eq0: bool = parent.depth < 1u8 || child.seg0 == parent.seg0;
+            let eq1: bool = parent.depth < 2u8 || child.seg1 == parent.seg1;
+            eq0 && eq1
+        }
+    }
+}
+
+public machine place_overlaps(
+    a: ActivationPlace,
+    b: ActivationPlace
+) -> bool
+    terminates?
+{
+    place_under(a, b) || place_under(b, a)
+}
+
+public machine relocate_place(
+    place: ActivationPlace,
+    source: ActivationPlace,
+    destination: ActivationPlace
+) -> ActivationPlace
+    terminates?
+{
+    transition (!place_under(place, source) || place.depth < source.depth) {
+        true -> place,
+        false -> {
+            // Suffix length is `place.depth - source.depth` (0, 1, or 2).
+            let suffix_len: u8 = place.depth - source.depth;
+            transition (suffix_len == 0u8) {
+                true -> destination,
+                false -> {
+                    transition (suffix_len == 1u8 && destination.depth == 0u8) {
+                        true -> {
+                            transition (source.depth == 0u8) {
+                                true -> ActivationPlace {
+                                        root: destination.root,
+                                        depth: 1u8,
+                                        seg0: place.seg0,
+                                        seg1: 0u64
+                                    },
+                                false -> ActivationPlace {
+                                        root: destination.root,
+                                        depth: 1u8,
+                                        seg0: place.seg1,
+                                        seg1: 0u64
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition (suffix_len == 1u8 && destination.depth == 1u8) {
+                                true -> {
+                                    transition (source.depth == 0u8) {
+                                        true -> ActivationPlace {
+                                                root: destination.root,
+                                                depth: 2u8,
+                                                seg0: destination.seg0,
+                                                seg1: place.seg0
+                                            },
+                                        false -> ActivationPlace {
+                                                root: destination.root,
+                                                depth: 2u8,
+                                                seg0: destination.seg0,
+                                                seg1: place.seg1
+                                            }
+                                    }
+                                },
+                                false -> ActivationPlace {
+                                        root: destination.root,
+                                        depth: 2u8,
+                                        seg0: place.seg0,
+                                        seg1: place.seg1
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine live_has_site_loop(
+    live: @[LiveClaimRow],
+    live_count: u64,
+    place: ActivationPlace,
+    idx: u64
+) -> bool
+    requires live_count <= live.length
+    requires idx <= live_count
+    terminates?
+{
+    transition (idx == live_count) {
+        true -> false,
+        false -> {
+            transition (place_overlaps(live[idx].place, place)) {
+                true -> true,
+                false -> live_has_site_loop(live, live_count, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine loan_has_site_loop(
+    loans: @[LoanRow],
+    loan_count: u64,
+    place: ActivationPlace,
+    idx: u64
+) -> bool
+    requires loan_count <= loans.length
+    requires idx <= loan_count
+    terminates?
+{
+    transition (idx == loan_count) {
+        true -> false,
+        false -> {
+            transition (place_overlaps(loans[idx].place, place)) {
+                true -> true,
+                false -> loan_has_site_loop(loans, loan_count, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine state_has_site(
+    live: @[LiveClaimRow],
+    live_count: u64,
+    loans: @[LoanRow],
+    loan_count: u64,
+    place: ActivationPlace
+) -> bool
+    requires live_count <= live.length
+    requires loan_count <= loans.length
+    terminates?
+{
+    live_has_site_loop(live, live_count, place, 0u64) || loan_has_site_loop(loans, loan_count, place, 0u64)
+}
+
+machine select_live_loop(
+    live: @mutable [LiveClaimRow],
+    count: u64,
+    subject: ActivationPlace,
+    case_id: u64,
+    positive: bool,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= live.length
+    requires read_idx <= count
+    requires write_idx <= count
+    ensures result <= live.length
+    terminates?
+{
+    transition (read_idx >= count || write_idx >= count) {
+        true -> write_idx,
+        false -> {
+            let row: LiveClaimRow = live[read_idx];
+            transition (!row.has_pending || !places_equal(row.pending_subject, subject)) {
+                true -> {
+                    live[write_idx] = row;
+                    select_live_loop(live, count, subject, case_id, positive, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> {
+                    let active: bool = (row.pending_case == case_id) == positive;
+                    transition (!active) {
+                        true -> select_live_loop(live, count, subject, case_id, positive, read_idx + 1u64, write_idx),
+                        false -> {
+                            live[write_idx] = LiveClaimRow {
+                                site_id: row.site_id,
+                                bound: row.bound,
+                                place: row.place,
+                                claim_id: row.claim_id,
+                                has_pending: false,
+                                pending_subject: row.pending_subject,
+                                pending_case: row.pending_case,
+                                counts_demand: true
+                            };
+                            select_live_loop(live, count, subject, case_id, positive, read_idx + 1u64, write_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine state_select(
+    live: @mutable [LiveClaimRow],
+    live_count: u64,
+    subject: ActivationPlace,
+    case_id: u64,
+    positive: bool
+) -> u64
+    requires live_count <= live.length
+    ensures result <= live.length
+    terminates?
+{
+    select_live_loop(live, live_count, subject, case_id, positive, 0u64, 0u64)
+}
+
+machine any_live_under_loop(
+    live: @[LiveClaimRow],
+    count: u64,
+    source: ActivationPlace,
+    idx: u64
+) -> bool
+    requires count <= live.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> false,
+        false -> {
+            transition (place_under(live[idx].place, source)) {
+                true -> true,
+                false -> any_live_under_loop(live, count, source, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_loans_loop(
+    loans: @mutable [LoanRow],
+    orig_count: u64,
+    cur_count: u64,
+    source: ActivationPlace,
+    destination: ActivationPlace,
+    idx: u64
+) -> StateOpResult
+    requires orig_count <= loans.length
+    requires cur_count <= loans.length
+    requires idx <= orig_count
+    ensures result.count <= loans.length
+    terminates?
+{
+    transition (idx == orig_count) {
+        true -> StateOpResult { error: FLOW_OK, count: cur_count },
+        false -> {
+            let loan: LoanRow = loans[idx];
+            transition (!place_under(loan.place, source)) {
+                true -> copy_loans_loop(loans, orig_count, cur_count, source, destination, idx + 1u64),
+                false -> {
+                    transition (cur_count == loans.length) {
+                        true -> StateOpResult { error: FLOW_ERR_CAPACITY, count: cur_count },
+                        false -> {
+                            loans[cur_count] = LoanRow {
+                                site_id: loan.site_id,
+                                place: relocate_place(loan.place, source, destination),
+                                origin_id: loan.origin_id,
+                                parent_count: loan.parent_count,
+                                parent0: loan.parent0,
+                                parent1: loan.parent1
+                            };
+                            copy_loans_loop(loans, orig_count, cur_count + 1u64, source, destination, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine state_copy_value(
+    live: @[LiveClaimRow],
+    live_count: u64,
+    loans: @mutable [LoanRow],
+    loan_count: u64,
+    source: ActivationPlace,
+    destination: ActivationPlace
+) -> StateOpResult
+    requires live_count <= live.length
+    requires loan_count <= loans.length
+    ensures result.count <= loans.length
+    terminates?
+{
+    transition (any_live_under_loop(live, live_count, source, 0u64)) {
+        true -> StateOpResult { error: FLOW_ERR_COPY_LIVE, count: loan_count },
+        false -> {
+            transition (loan_count == 0u64) {
+                true -> StateOpResult { error: FLOW_OK, count: 0u64 },
+                false -> copy_loans_loop(loans, loan_count, loan_count, source, destination, 0u64)
+            }
+        }
+    }
+}
+
+machine origin_survives_outside_loop(
+    loans: @[LoanRow],
+    count: u64,
+    origin_id: u64,
+    place: ActivationPlace,
+    idx: u64
+) -> bool
+    requires count <= loans.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> false,
+        false -> {
+            let loan: LoanRow = loans[idx];
+            transition (loan.origin_id == origin_id && !place_under(loan.place, place)) {
+                true -> true,
+                false -> origin_survives_outside_loop(loans, count, origin_id, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine loan_has_parent(
+    loan: LoanRow,
+    target: u64
+) -> bool
+    terminates?
+{
+    (loan.parent_count >= 1u8 && loan.parent0 == target) || (loan.parent_count >= 2u8 && loan.parent1 == target)
+}
+
+machine surviving_child_depends_on_loop(
+    loans: @[LoanRow],
+    count: u64,
+    ended_origin: u64,
+    place: ActivationPlace,
+    idx: u64
+) -> bool
+    requires count <= loans.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> false,
+        false -> {
+            let loan: LoanRow = loans[idx];
+            transition (!place_under(loan.place, place) && loan_has_parent(loan, ended_origin)) {
+                true -> true,
+                false -> surviving_child_depends_on_loop(loans, count, ended_origin, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_ended_parents_loop(
+    loans: @[LoanRow],
+    count: u64,
+    place: ActivationPlace,
+    idx: u64
+) -> bool
+    requires count <= loans.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> true,
+        false -> {
+            let loan: LoanRow = loans[idx];
+            transition (!place_under(loan.place, place) || origin_survives_outside_loop(loans, count, loan.origin_id, place, 0u64)) {
+                true -> check_ended_parents_loop(loans, count, place, idx + 1u64),
+                false -> {
+                    transition (surviving_child_depends_on_loop(loans, count, loan.origin_id, place, 0u64)) {
+                        true -> false,
+                        false -> check_ended_parents_loop(loans, count, place, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retire_loans_loop(
+    loans: @mutable [LoanRow],
+    count: u64,
+    place: ActivationPlace,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= loans.length
+    requires read_idx <= count
+    requires write_idx <= count
+    ensures result <= loans.length
+    terminates?
+{
+    transition (read_idx >= count || write_idx >= count) {
+        true -> write_idx,
+        false -> {
+            let loan: LoanRow = loans[read_idx];
+            transition (place_under(loan.place, place)) {
+                true -> retire_loans_loop(loans, count, place, read_idx + 1u64, write_idx),
+                false -> {
+                    loans[write_idx] = loan;
+                    retire_loans_loop(loans, count, place, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine state_close_loans(
+    loans: @mutable [LoanRow],
+    loan_count: u64,
+    place: ActivationPlace
+) -> StateOpResult
+    requires loan_count <= loans.length
+    ensures result.count <= loans.length
+    terminates?
+{
+    transition (loan_count == 0u64) {
+        true -> StateOpResult { error: FLOW_OK, count: 0u64 },
+        false -> {
+            transition (!check_ended_parents_loop(loans, loan_count, place, 0u64)) {
+                true -> StateOpResult { error: FLOW_ERR_PARENT_LOAN_ENDS_EARLY, count: loan_count },
+                false -> StateOpResult {
+                        error: FLOW_OK,
+                        count: retire_loans_loop(loans, loan_count, place, 0u64, 0u64)
+                    }
+            }
+        }
+    }
+}
