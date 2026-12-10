@@ -1,0 +1,654 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/execution/processor_state.rs.
+// Processor state execution: system registers, MSRs, I/O ports, interrupt
+// control, GDTR 10-byte hardware representation, segment descriptor reload,
+// and 64-bit task register (TSS) activation.
+
+public const SYSREG_CR0: u64 = 0u64;
+public const SYSREG_CR3: u64 = 1u64;
+public const SYSREG_CR4: u64 = 2u64;
+public const SYSREG_EFER: u64 = 3u64;
+public const SYSREG_COUNT: u64 = 4u64;
+
+public const MAX_MSRS: u64 = 4u64;
+public const MAX_PORTS: u64 = 4u64;
+public const MAX_GDT_ENTRIES: u64 = 8u64;
+
+public const RELOAD_CODE: u64 = 1u64;
+public const RELOAD_DATA: u64 = 2u64;
+
+public const PROC_OK: u64 = 0u64;
+public const PROC_UNSUPPORTED: u64 = 1u64;
+public const PROC_MALFORMED: u64 = 2u64;
+
+public data MsrEntry [copy] {
+    present: bool;
+    msr_index: u64;
+    value: u64;
+}
+
+public data PortEntry [copy] {
+    present: bool;
+    port: u64;
+    byte_value: u64;
+}
+
+public data DescriptorTables [copy] {
+    gdtr_limit: u64;
+    gdtr_base: u64;
+    code_segment: u64;
+    data_segment: u64;
+    extra_segment: u64;
+    stack_segment: u64;
+    fs_segment: u64;
+    gs_segment: u64;
+    task_register: u64;
+}
+
+public data ProcessorState [copy] {
+    sysreg_present: [bool; 4];
+    sysreg_values: [u64; 4];
+    msrs: [MsrEntry; 4];
+    ports: [PortEntry; 4];
+    supports_interrupt_control: bool;
+    interrupts_enabled: bool;
+    has_descriptor_tables: bool;
+    tables: DescriptorTables;
+}
+
+public data GdtMemory [copy] {
+    entries: [u64; 8];
+    count: u64;
+    base_address: u64;
+}
+
+public data ProcessorReadResult [copy] {
+    status: u64;
+    value: u64;
+}
+
+public data ProcessorUpdateResult [copy] {
+    status: u64;
+    accepted: bool;
+    state: ProcessorState;
+    gdt: GdtMemory;
+    scratch: [u64; 10];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine pick_bool(
+    cond: bool,
+    a: bool,
+    b: bool
+) -> bool {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_bool_4(
+    arr: [bool; 4],
+    idx: u64,
+    val: bool
+) -> [bool; 4] {
+    [
+        pick_bool(idx == 0u64, val, arr[0u64]),
+        pick_bool(idx == 1u64, val, arr[1u64]),
+        pick_bool(idx == 2u64, val, arr[2u64]),
+        pick_bool(idx == 3u64, val, arr[3u64])
+    ]
+}
+
+machine set_u64_4(
+    arr: [u64; 4],
+    idx: u64,
+    val: u64
+) -> [u64; 4] {
+    [
+        pick_u64(idx == 0u64, val, arr[0u64]),
+        pick_u64(idx == 1u64, val, arr[1u64]),
+        pick_u64(idx == 2u64, val, arr[2u64]),
+        pick_u64(idx == 3u64, val, arr[3u64])
+    ]
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    idx: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(idx == 0u64, val, arr[0u64]),
+        pick_u64(idx == 1u64, val, arr[1u64]),
+        pick_u64(idx == 2u64, val, arr[2u64]),
+        pick_u64(idx == 3u64, val, arr[3u64]),
+        pick_u64(idx == 4u64, val, arr[4u64]),
+        pick_u64(idx == 5u64, val, arr[5u64]),
+        pick_u64(idx == 6u64, val, arr[6u64]),
+        pick_u64(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+machine zero_scratch(
+) -> [u64; 10] {
+    [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+}
+
+machine zero_gdt(
+) -> GdtMemory {
+    GdtMemory {
+        entries: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        count: 0u64,
+        base_address: 0u64
+    }
+}
+
+public machine default_descriptor_tables(
+) -> DescriptorTables {
+    DescriptorTables {
+        gdtr_limit: 0u64,
+        gdtr_base: 0u64,
+        code_segment: 0u64,
+        data_segment: 0u64,
+        extra_segment: 0u64,
+        stack_segment: 0u64,
+        fs_segment: 0u64,
+        gs_segment: 0u64,
+        task_register: 0u64
+    }
+}
+
+public machine empty_processor_state(
+) -> ProcessorState {
+    let m: MsrEntry = MsrEntry { present: false, msr_index: 0u64, value: 0u64 };
+    let p: PortEntry = PortEntry { present: false, port: 0u64, byte_value: 0u64 };
+    ProcessorState {
+        sysreg_present: [false, false, false, false],
+        sysreg_values: [0u64, 0u64, 0u64, 0u64],
+        msrs: [m, m, m, m],
+        ports: [p, p, p, p],
+        supports_interrupt_control: false,
+        interrupts_enabled: false,
+        has_descriptor_tables: false,
+        tables: default_descriptor_tables()
+    }
+}
+
+public machine read_system_register(
+    state: ProcessorState,
+    reg: u64
+) -> ProcessorReadResult {
+    transition (reg >= SYSREG_COUNT) {
+        true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+        false -> {
+            transition (!state.sysreg_present[reg]) {
+                true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+                false -> ProcessorReadResult { status: PROC_OK, value: state.sysreg_values[reg] }
+            }
+        }
+    }
+}
+
+public machine write_system_register(
+    state: ProcessorState,
+    reg: u64,
+    val: u64
+) -> ProcessorState {
+    transition (reg >= SYSREG_COUNT) {
+        true -> state,
+        false ->
+            ProcessorState {
+                sysreg_present: set_bool_4(state.sysreg_present, reg, true),
+                sysreg_values: set_u64_4(state.sysreg_values, reg, val),
+                msrs: state.msrs,
+                ports: state.ports,
+                supports_interrupt_control: state.supports_interrupt_control,
+                interrupts_enabled: state.interrupts_enabled,
+                has_descriptor_tables: state.has_descriptor_tables,
+                tables: state.tables
+            }
+    }
+}
+
+public machine set_interrupt_flag(
+    state: ProcessorState,
+    enable: bool
+) -> ProcessorUpdateResult {
+    transition (!state.supports_interrupt_control) {
+        true -> ProcessorUpdateResult {
+                status: PROC_UNSUPPORTED,
+                accepted: false,
+                state: state,
+                gdt: zero_gdt(),
+                scratch: zero_scratch()
+            },
+        false ->
+            ProcessorUpdateResult {
+                status: PROC_OK,
+                accepted: true,
+                state: ProcessorState {
+                    sysreg_present: state.sysreg_present,
+                    sysreg_values: state.sysreg_values,
+                    msrs: state.msrs,
+                    ports: state.ports,
+                    supports_interrupt_control: state.supports_interrupt_control,
+                    interrupts_enabled: enable,
+                    has_descriptor_tables: state.has_descriptor_tables,
+                    tables: state.tables
+                },
+                gdt: zero_gdt(),
+                scratch: zero_scratch()
+            }
+    }
+}
+
+public machine read_msr(
+    state: ProcessorState,
+    msr_index: u64
+) -> ProcessorReadResult {
+    read_msr_loop(state.msrs, 0u64, msr_index)
+}
+
+machine read_msr_loop(
+    msrs: [MsrEntry; 4],
+    pos: u64,
+    msr_index: u64
+) -> ProcessorReadResult
+    requires pos <= MAX_MSRS
+    terminates by MAX_MSRS - pos
+{
+    transition (pos >= MAX_MSRS) {
+        true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+        false -> {
+            let entry: MsrEntry = msrs[pos];
+            transition (entry.present && entry.msr_index == msr_index) {
+                true -> ProcessorReadResult { status: PROC_OK, value: entry.value },
+                false -> read_msr_loop(msrs, pos + 1u64, msr_index)
+            }
+        }
+    }
+}
+
+public machine read_port_input(
+    state: ProcessorState,
+    port: u64
+) -> ProcessorReadResult {
+    read_port_loop(state.ports, 0u64, port)
+}
+
+machine read_port_loop(
+    ports: [PortEntry; 4],
+    pos: u64,
+    port: u64
+) -> ProcessorReadResult
+    requires pos <= MAX_PORTS
+    terminates by MAX_PORTS - pos
+{
+    transition (pos >= MAX_PORTS) {
+        true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
+        false -> {
+            let entry: PortEntry = ports[pos];
+            transition (entry.present && entry.port == port) {
+                true -> ProcessorReadResult { status: PROC_OK, value: entry.byte_value & 255u64 },
+                false -> read_port_loop(ports, pos + 1u64, port)
+            }
+        }
+    }
+}
+
+public machine gdtr_to_bytes(
+    tables: DescriptorTables
+) -> [u64; 10] {
+    let lim: u64 = tables.gdtr_limit;
+    let base: u64 = tables.gdtr_base;
+    [
+        lim & 255u64,
+        (lim >> 8u64) & 255u64,
+        base & 255u64,
+        (base >> 8u64) & 255u64,
+        (base >> 16u64) & 255u64,
+        (base >> 24u64) & 255u64,
+        (base >> 32u64) & 255u64,
+        (base >> 40u64) & 255u64,
+        (base >> 48u64) & 255u64,
+        (base >> 56u64) & 255u64
+    ]
+}
+
+public machine load_gdtr_bytes(
+    tables: DescriptorTables,
+    bytes: [u64; 10]
+) -> DescriptorTables {
+    let lim: u64 = (bytes[0u64] & 255u64) | ((bytes[1u64] & 255u64) << 8u64);
+    let base: u64 = (bytes[2u64] & 255u64) | ((bytes[3u64] & 255u64) << 8u64) | ((bytes[4u64] & 255u64) << 16u64) | ((bytes[5u64] & 255u64) << 24u64) | ((bytes[6u64] & 255u64) << 32u64) | ((bytes[7u64] & 255u64) << 40u64) | ((bytes[8u64] & 255u64) << 48u64) | ((bytes[9u64] & 255u64) << 56u64);
+    DescriptorTables {
+        gdtr_limit: lim,
+        gdtr_base: base,
+        code_segment: tables.code_segment,
+        data_segment: tables.data_segment,
+        extra_segment: tables.extra_segment,
+        stack_segment: tables.stack_segment,
+        fs_segment: tables.fs_segment,
+        gs_segment: tables.gs_segment,
+        task_register: tables.task_register
+    }
+}
+
+machine mul8_u64(
+    x: u64
+) -> u64
+    requires x <= MAX_GDT_ENTRIES
+    ensures result <= 64u64
+{
+    let a: u64 = x + x;
+    let b: u64 = a + a;
+    b + b
+}
+
+machine check_cr4_ok(
+    state: ProcessorState,
+    kind: u64
+) -> bool {
+    transition (kind == RELOAD_CODE) {
+        true -> {
+            (state.sysreg_values[SYSREG_CR4] & (1u64 << 23u64)) == 0u64
+        },
+        false -> true
+    }
+}
+
+machine check_segment_descriptor(
+    kind: u64,
+    b5: u64,
+    b6: u64
+) -> bool {
+    transition (kind == RELOAD_CODE) {
+        true -> {
+            (b5 & 248u64) == 152u64 && (b6 & 96u64) == 32u64
+        },
+        false -> {
+            (b5 & 250u64) == 146u64 && (b6 & 32u64) == 0u64
+        }
+    }
+}
+
+machine update_reloaded_tables(
+    t: DescriptorTables,
+    kind: u64,
+    selector: u64
+) -> DescriptorTables {
+    transition (kind == RELOAD_CODE) {
+        true ->
+            DescriptorTables {
+                gdtr_limit: t.gdtr_limit,
+                gdtr_base: t.gdtr_base,
+                code_segment: selector,
+                data_segment: t.data_segment,
+                extra_segment: t.extra_segment,
+                stack_segment: t.stack_segment,
+                fs_segment: t.fs_segment,
+                gs_segment: t.gs_segment,
+                task_register: t.task_register
+            },
+        false ->
+            DescriptorTables {
+                gdtr_limit: t.gdtr_limit,
+                gdtr_base: t.gdtr_base,
+                code_segment: t.code_segment,
+                data_segment: selector,
+                extra_segment: selector,
+                stack_segment: selector,
+                fs_segment: 0u64,
+                gs_segment: 0u64,
+                task_register: t.task_register
+            }
+    }
+}
+
+public machine execute_reload_segment_descriptors(
+    state: ProcessorState,
+    gdt: GdtMemory,
+    kind: u64,
+    selector: u64
+) -> ProcessorUpdateResult {
+    transition (!state.has_descriptor_tables || gdt.count > MAX_GDT_ENTRIES) {
+        true -> ProcessorUpdateResult {
+                status: PROC_UNSUPPORTED,
+                accepted: false,
+                state: state,
+                gdt: gdt,
+                scratch: zero_scratch()
+            },
+        false -> {
+            transition (kind == RELOAD_CODE && !state.sysreg_present[SYSREG_CR4]) {
+                true -> ProcessorUpdateResult {
+                        status: PROC_UNSUPPORTED,
+                        accepted: false,
+                        state: state,
+                        gdt: gdt,
+                        scratch: zero_scratch()
+                    },
+                false -> {
+                    let tables: DescriptorTables = state.tables;
+                    let byte_count: u64 = mul8_u64(gdt.count);
+                    let cr4_ok: bool = check_cr4_ok(state, kind);
+                    let priv_ok: bool = (tables.code_segment & 3u64) == 0u64 && !state.interrupts_enabled && cr4_ok;
+                    transition (!priv_ok) {
+                        true -> ProcessorUpdateResult {
+                                status: PROC_OK,
+                                accepted: false,
+                                state: state,
+                                gdt: gdt,
+                                scratch: zero_scratch()
+                            },
+                        false -> {
+                            let scratch: [u64; 10] = gdtr_to_bytes(tables);
+                            let gdtr_ok: bool = tables.gdtr_limit <= 65535u64 && (tables.gdtr_limit + 1u64) == byte_count && tables.gdtr_base == gdt.base_address;
+                            let sel_ok: bool = gdtr_ok && (selector & 7u64) == 0u64 && selector != 0u64 && selector <= 65528u64 && (selector + 8u64) <= byte_count;
+                            transition (!sel_ok) {
+                                true -> ProcessorUpdateResult {
+                                        status: PROC_OK,
+                                        accepted: false,
+                                        state: state,
+                                        gdt: gdt,
+                                        scratch: scratch
+                                    },
+                                false -> apply_segment_reload(state, gdt, kind, selector, scratch)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_segment_reload(
+    state: ProcessorState,
+    gdt: GdtMemory,
+    kind: u64,
+    selector: u64,
+    scratch: [u64; 10]
+) -> ProcessorUpdateResult {
+    let slot: u64 = selector / 8u64;
+    transition (slot >= gdt.count || slot >= MAX_GDT_ENTRIES) {
+        true -> ProcessorUpdateResult {
+                status: PROC_OK,
+                accepted: false,
+                state: state,
+                gdt: gdt,
+                scratch: scratch
+            },
+        false -> {
+            let desc: u64 = gdt.entries[slot];
+            let b5: u64 = (desc >> 40u64) & 255u64;
+            let b6: u64 = (desc >> 48u64) & 255u64;
+            let desc_ok: bool = check_segment_descriptor(kind, b5, b6);
+            transition (!desc_ok) {
+                true -> ProcessorUpdateResult {
+                        status: PROC_OK,
+                        accepted: false,
+                        state: state,
+                        gdt: gdt,
+                        scratch: scratch
+                    },
+                false -> {
+                    let new_tables: DescriptorTables = update_reloaded_tables(state.tables, kind, selector);
+                    ProcessorUpdateResult {
+                        status: PROC_OK,
+                        accepted: true,
+                        state: ProcessorState {
+                            sysreg_present: state.sysreg_present,
+                            sysreg_values: state.sysreg_values,
+                            msrs: state.msrs,
+                            ports: state.ports,
+                            supports_interrupt_control: state.supports_interrupt_control,
+                            interrupts_enabled: state.interrupts_enabled,
+                            has_descriptor_tables: state.has_descriptor_tables,
+                            tables: new_tables
+                        },
+                        gdt: gdt,
+                        scratch: scratch
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine execute_activate_task_register(
+    state: ProcessorState,
+    gdt: GdtMemory,
+    tss_base: u64,
+    selector: u64
+) -> ProcessorUpdateResult {
+    transition (!state.has_descriptor_tables || gdt.count > MAX_GDT_ENTRIES) {
+        true -> ProcessorUpdateResult {
+                status: PROC_UNSUPPORTED,
+                accepted: false,
+                state: state,
+                gdt: gdt,
+                scratch: zero_scratch()
+            },
+        false -> {
+            let tables: DescriptorTables = state.tables;
+            let byte_count: u64 = mul8_u64(gdt.count);
+            let priv_ok: bool = (tables.code_segment & 3u64) == 0u64 && !state.interrupts_enabled;
+            transition (!priv_ok) {
+                true -> ProcessorUpdateResult {
+                        status: PROC_OK,
+                        accepted: false,
+                        state: state,
+                        gdt: gdt,
+                        scratch: zero_scratch()
+                    },
+                false -> {
+                    let scratch: [u64; 10] = gdtr_to_bytes(tables);
+                    let gdtr_ok: bool = tables.gdtr_limit <= 65535u64 && (tables.gdtr_limit + 1u64) == byte_count && tables.gdtr_base == gdt.base_address;
+                    let offset: u64 = selector & 65528u64;
+                    let sel_ok: bool = gdtr_ok && (selector & 4u64) == 0u64 && offset != 0u64 && offset <= 65520u64 && (offset + 16u64) <= byte_count;
+                    transition (!sel_ok) {
+                        true -> ProcessorUpdateResult {
+                                status: PROC_OK,
+                                accepted: false,
+                                state: state,
+                                gdt: gdt,
+                                scratch: scratch
+                            },
+                        false -> apply_tss_activation(state, gdt, tss_base, selector, offset, scratch)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_tss_activation(
+    state: ProcessorState,
+    gdt: GdtMemory,
+    tss_base: u64,
+    selector: u64,
+    offset: u64,
+    scratch: [u64; 10]
+) -> ProcessorUpdateResult {
+    let slot: u64 = offset / 8u64;
+    transition (slot >= MAX_GDT_ENTRIES - 1u64 || slot + 1u64 >= gdt.count) {
+        true -> ProcessorUpdateResult {
+                status: PROC_OK,
+                accepted: false,
+                state: state,
+                gdt: gdt,
+                scratch: scratch
+            },
+        false -> {
+            let lo: u64 = gdt.entries[slot];
+            let hi: u64 = gdt.entries[slot + 1u64];
+            let limit: u64 = lo & 65535u64;
+            let b2: u64 = (lo >> 16u64) & 255u64;
+            let b3: u64 = (lo >> 24u64) & 255u64;
+            let b4: u64 = (lo >> 32u64) & 255u64;
+            let b5: u64 = (lo >> 40u64) & 255u64;
+            let b6: u64 = (lo >> 48u64) & 255u64;
+            let b7: u64 = (lo >> 56u64) & 255u64;
+            let hi_base: u64 = hi & 4294967295u64;
+            let reserved: u64 = (hi >> 32u64) & 4294967295u64;
+            let decoded_base: u64 = b2 | (b3 << 8u64) | (b4 << 16u64) | (b7 << 24u64) | (hi_base << 32u64);
+            let valid: bool = limit == 103u64 && (b5 & 159u64) == 137u64 && (b6 & 239u64) == 0u64 && reserved == 0u64 && decoded_base == tss_base;
+            transition (!valid) {
+                true -> ProcessorUpdateResult {
+                        status: PROC_OK,
+                        accepted: false,
+                        state: state,
+                        gdt: gdt,
+                        scratch: scratch
+                    },
+                false -> {
+                    let next_entries: [u64; 8] = set_u64_8(gdt.entries, slot, lo | (2u64 << 40u64));
+                    let t: DescriptorTables = state.tables;
+                    let new_tables: DescriptorTables = DescriptorTables {
+                        gdtr_limit: t.gdtr_limit,
+                        gdtr_base: t.gdtr_base,
+                        code_segment: t.code_segment,
+                        data_segment: t.data_segment,
+                        extra_segment: t.extra_segment,
+                        stack_segment: t.stack_segment,
+                        fs_segment: t.fs_segment,
+                        gs_segment: t.gs_segment,
+                        task_register: selector
+                    };
+                    ProcessorUpdateResult {
+                        status: PROC_OK,
+                        accepted: true,
+                        state: ProcessorState {
+                            sysreg_present: state.sysreg_present,
+                            sysreg_values: state.sysreg_values,
+                            msrs: state.msrs,
+                            ports: state.ports,
+                            supports_interrupt_control: state.supports_interrupt_control,
+                            interrupts_enabled: state.interrupts_enabled,
+                            has_descriptor_tables: state.has_descriptor_tables,
+                            tables: new_tables
+                        },
+                        gdt: GdtMemory {
+                            entries: next_entries,
+                            count: gdt.count,
+                            base_address: gdt.base_address
+                        },
+                        scratch: scratch
+                    }
+                }
+            }
+        }
+    }
+}

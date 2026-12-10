@@ -199,23 +199,44 @@ impl<'artifact> TerminalExecution<'artifact> {
         let u8_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
             .map_err(|_| malformed())?;
         let mut bytes = [0u8; 10];
-        for (index, slot) in bytes.iter_mut().enumerate() {
-            let mut path = source.path.clone();
-            path.push(terminal_psi::StructuralPathSegment::FixedIndex(
-                index as u64,
-            ));
-            let TerminalScalarValue::Integer {
-                value: IntegerValue::Unsigned(value),
-                ..
-            } = self.read_primitive_place(
-                source.place,
-                &path,
-                semantic_vocabulary::ScalarType::Integer(u8_ty),
-            )?
-            else {
-                return Err(malformed());
-            };
-            *slot = u8::try_from(value).map_err(|_| malformed())?;
+        if source.path.is_empty() {
+            for (index, slot) in bytes.iter_mut().enumerate() {
+                let path = [terminal_psi::StructuralPathSegment::FixedIndex(
+                    index as u64,
+                )];
+                let TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(value),
+                    ..
+                } = self.read_primitive_place(
+                    source.place,
+                    &path,
+                    semantic_vocabulary::ScalarType::Integer(u8_ty),
+                )?
+                else {
+                    return Err(malformed());
+                };
+                *slot = u8::try_from(value).map_err(|_| malformed())?;
+            }
+        } else {
+            let mut path = Vec::with_capacity(source.path.len() + 1);
+            path.extend_from_slice(&source.path);
+            path.push(terminal_psi::StructuralPathSegment::FixedIndex(0));
+            let last = path.len() - 1;
+            for (index, slot) in bytes.iter_mut().enumerate() {
+                path[last] = terminal_psi::StructuralPathSegment::FixedIndex(index as u64);
+                let TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(value),
+                    ..
+                } = self.read_primitive_place(
+                    source.place,
+                    &path,
+                    semantic_vocabulary::ScalarType::Integer(u8_ty),
+                )?
+                else {
+                    return Err(malformed());
+                };
+                *slot = u8::try_from(value).map_err(|_| malformed())?;
+            }
         }
         Ok(bytes)
     }
@@ -227,19 +248,36 @@ impl<'artifact> TerminalExecution<'artifact> {
     ) -> Result<(), TerminalInterpretError> {
         let u8_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
             .map_err(|_| malformed())?;
-        for (index, byte) in bytes.into_iter().enumerate() {
-            let mut path = destination.path.clone();
-            path.push(terminal_psi::StructuralPathSegment::FixedIndex(
-                index as u64,
-            ));
-            self.store_primitive_place(
-                destination.place,
-                &path,
-                TerminalScalarValue::Integer {
-                    scalar_type: u8_ty,
-                    value: IntegerValue::Unsigned(byte.into()),
-                },
-            )?;
+        if destination.path.is_empty() {
+            for (index, byte) in bytes.into_iter().enumerate() {
+                let path = [terminal_psi::StructuralPathSegment::FixedIndex(
+                    index as u64,
+                )];
+                self.store_primitive_place(
+                    destination.place,
+                    &path,
+                    TerminalScalarValue::Integer {
+                        scalar_type: u8_ty,
+                        value: IntegerValue::Unsigned(byte.into()),
+                    },
+                )?;
+            }
+        } else {
+            let mut path = Vec::with_capacity(destination.path.len() + 1);
+            path.extend_from_slice(&destination.path);
+            path.push(terminal_psi::StructuralPathSegment::FixedIndex(0));
+            let last = path.len() - 1;
+            for (index, byte) in bytes.into_iter().enumerate() {
+                path[last] = terminal_psi::StructuralPathSegment::FixedIndex(index as u64);
+                self.store_primitive_place(
+                    destination.place,
+                    &path,
+                    TerminalScalarValue::Integer {
+                        scalar_type: u8_ty,
+                        value: IntegerValue::Unsigned(byte.into()),
+                    },
+                )?;
+            }
         }
         Ok(())
     }
@@ -251,16 +289,27 @@ impl<'artifact> TerminalExecution<'artifact> {
     ) -> Result<u64, TerminalInterpretError> {
         let u64_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .map_err(|_| malformed())?;
-        let mut path = gdt.path.clone();
-        path.push(terminal_psi::StructuralPathSegment::FixedIndex(index));
+        let scalar = if gdt.path.is_empty() {
+            let path = [terminal_psi::StructuralPathSegment::FixedIndex(index)];
+            self.read_primitive_place(
+                gdt.place,
+                &path,
+                semantic_vocabulary::ScalarType::Integer(u64_ty),
+            )?
+        } else {
+            let mut path = Vec::with_capacity(gdt.path.len() + 1);
+            path.extend_from_slice(&gdt.path);
+            path.push(terminal_psi::StructuralPathSegment::FixedIndex(index));
+            self.read_primitive_place(
+                gdt.place,
+                &path,
+                semantic_vocabulary::ScalarType::Integer(u64_ty),
+            )?
+        };
         let TerminalScalarValue::Integer {
             value: IntegerValue::Unsigned(value),
             ..
-        } = self.read_primitive_place(
-            gdt.place,
-            &path,
-            semantic_vocabulary::ScalarType::Integer(u64_ty),
-        )?
+        } = scalar
         else {
             return Err(malformed());
         };
@@ -275,16 +324,19 @@ impl<'artifact> TerminalExecution<'artifact> {
     ) -> Result<(), TerminalInterpretError> {
         let u64_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .map_err(|_| malformed())?;
-        let mut path = gdt.path.clone();
-        path.push(terminal_psi::StructuralPathSegment::FixedIndex(index));
-        self.store_primitive_place(
-            gdt.place,
-            &path,
-            TerminalScalarValue::Integer {
-                scalar_type: u64_ty,
-                value: IntegerValue::Unsigned(entry.into()),
-            },
-        )
+        let value = TerminalScalarValue::Integer {
+            scalar_type: u64_ty,
+            value: IntegerValue::Unsigned(entry.into()),
+        };
+        if gdt.path.is_empty() {
+            let path = [terminal_psi::StructuralPathSegment::FixedIndex(index)];
+            self.store_primitive_place(gdt.place, &path, value)
+        } else {
+            let mut path = Vec::with_capacity(gdt.path.len() + 1);
+            path.extend_from_slice(&gdt.path);
+            path.push(terminal_psi::StructuralPathSegment::FixedIndex(index));
+            self.store_primitive_place(gdt.place, &path, value)
+        }
     }
 
     pub(super) fn execute_global_descriptor_table(

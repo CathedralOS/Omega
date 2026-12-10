@@ -218,7 +218,9 @@ impl CompiledProgram {
                 overflow_machine_map.push((m.id, idx));
             }
         }
-        overflow_machine_map.sort_unstable_by_key(|&(id, _)| id);
+        if overflow_machine_map.len() > 1 {
+            overflow_machine_map.sort_unstable_by_key(|&(id, _)| id);
+        }
 
         let pure_scalar_flags: Vec<bool> = module
             .machines
@@ -284,15 +286,16 @@ impl CompiledProgram {
         };
         let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
-        let dominators = terminal_semantics::control_graph::dominators(machine);
-
         // Precompute per-block metadata once so the dominance check avoids
-        // rescanning operations for every block pair.
+        // rescanning operations for every block pair and skips dominator
+        // construction entirely when no block carries structural state.
         let mut block_scalar_params: Vec<Box<[(usize, ScalarType)]>> =
             Vec::with_capacity(machine.blocks.len());
         let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
         let mut block_has_structural_ops = Vec::with_capacity(machine.blocks.len());
-        for block in &machine.blocks {
+        let mut structural_blocks: Vec<(usize, BlockId)> = Vec::new();
+        let mut all_have_structural_ops = true;
+        for (block_idx, block) in machine.blocks.iter().enumerate() {
             let mut sp = Vec::with_capacity(block.parameters.len());
             let mut all_dense = true;
             for p in &block.parameters {
@@ -304,31 +307,35 @@ impl CompiledProgram {
             }
             block_scalar_params.push(sp.into_boxed_slice());
             block_scalar_params_dense.push(all_dense);
-            block_has_structural_ops.push(
-                block
-                    .operations
-                    .iter()
-                    .any(|op| op.result.structural().is_some()),
-            );
+            let has_structural_ops = block
+                .operations
+                .iter()
+                .any(|op| op.result.structural().is_some());
+            if has_structural_ops || !block.structural_parameters.is_empty() {
+                structural_blocks.push((block_idx, block.id));
+            }
+            if !has_structural_ops {
+                all_have_structural_ops = false;
+            }
+            block_has_structural_ops.push(has_structural_ops);
         }
 
-        let mut block_retires_structural = Vec::with_capacity(machine.blocks.len());
-        for (block_idx, block) in machine.blocks.iter().enumerate() {
-            let mut retires = block_has_structural_ops[block_idx];
-            if !retires {
-                for (other_idx, other) in machine.blocks.iter().enumerate() {
-                    if other_idx != block_idx
-                        && (!other.structural_parameters.is_empty()
-                            || block_has_structural_ops[other_idx])
-                        && !dominators.dominates(other.id, block.id)
-                    {
-                        retires = true;
-                        break;
-                    }
+        let block_retires_structural = if structural_blocks.is_empty() || all_have_structural_ops {
+            block_has_structural_ops
+        } else {
+            let dominators = terminal_semantics::control_graph::dominators(machine);
+            let mut retires_vec = block_has_structural_ops;
+            for (block_idx, block) in machine.blocks.iter().enumerate() {
+                if !retires_vec[block_idx]
+                    && structural_blocks.iter().any(|&(other_idx, other_id)| {
+                        other_idx != block_idx && !dominators.dominates(other_id, block.id)
+                    })
+                {
+                    retires_vec[block_idx] = true;
                 }
             }
-            block_retires_structural.push(retires);
-        }
+            retires_vec
+        };
 
         let find_block_idx = |id: BlockId| -> Option<usize> {
             let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;

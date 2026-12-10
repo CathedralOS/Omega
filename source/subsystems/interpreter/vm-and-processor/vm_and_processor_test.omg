@@ -1,0 +1,205 @@
+// Unit tests for interpreter/vm-and-processor: dense/overflow machine ID
+// table, lazy structural retirement analysis, fast op/edge dispatch, and
+// processor state / descriptor table / TSS activation.
+
+use processor_state.omg as proc;
+use vm_dispatch.omg as vm;
+
+public trait VmAndProcessorTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_machine_table_and_retirement()
+    satisfies VmAndProcessorTests::run
+    crashes? Trap
+    terminates?
+{
+    let t0: |vm|::MachineIndexTable = |vm|::empty_machine_table();
+    let t1: |vm|::MachineIndexTable = |vm|::register_machine(t0, 1u64, 0u64);
+    let t2: |vm|::MachineIndexTable = |vm|::register_machine(t1, 70000u64, 1u64);
+    let t3: |vm|::MachineIndexTable = |vm|::register_machine(t2, 50000u64, 2u64);
+    assert_true(|vm|::lookup_machine_index(t3, 1u64) == 0u64);
+    assert_true(|vm|::lookup_machine_index(t3, 70000u64) == 1u64);
+    assert_true(|vm|::lookup_machine_index(t3, 50000u64) == 2u64);
+    assert_true(|vm|::lookup_machine_index(t3, 2u64) == |vm|::MISSING_INDEX);
+    assert_true(|vm|::lookup_machine_index(t3, 70001u64) == |vm|::MISSING_INDEX);
+
+    let pure_info: |vm|::MachineEligibility = |vm|::MachineEligibility {
+        has_structural_params: false,
+        has_entry_claims: false,
+        has_content_claims: false,
+        has_block_claims: false,
+        result_is_scalar_or_unit: true,
+        all_params_dense: true
+    };
+    let impure_info: |vm|::MachineEligibility = |vm|::MachineEligibility {
+        has_structural_params: true,
+        has_entry_claims: false,
+        has_content_claims: false,
+        has_block_claims: false,
+        result_is_scalar_or_unit: true,
+        all_params_dense: true
+    };
+    assert_true(|vm|::is_pure_scalar_machine(pure_info));
+    assert_true(!|vm|::is_pure_scalar_machine(impure_info));
+
+    // Pure-scalar machine skips dominator matrix completely.
+    let e: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+        block_id: 1u64,
+        has_structural_params: false,
+        has_structural_ops: false
+    };
+    let empty_blocks: [|vm|::BlockStructuralSummary; 8] = [e, e, e, e, e, e, e, e];
+    let zero_doms: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let pure_plan: |vm|::StructuralRetirementPlan = |vm|::compute_block_retires_structural(empty_blocks, 3u64, zero_doms);
+    assert_true(!pure_plan.computed_dominators);
+    assert_true(!pure_plan.retires[0u64] && !pure_plan.retires[1u64] && !pure_plan.retires[2u64]);
+
+    // Non-dominated structural block forces retirement in sibling block 2,
+    // while block 1 (dominated by block 0) does not retire.
+    let b0: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+        block_id: 1u64,
+        has_structural_params: true,
+        has_structural_ops: false
+    };
+    let b1: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+        block_id: 2u64,
+        has_structural_params: false,
+        has_structural_ops: false
+    };
+    let b2: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+        block_id: 3u64,
+        has_structural_params: false,
+        has_structural_ops: false
+    };
+    let blks: [|vm|::BlockStructuralSummary; 8] = [b0, b1, b2, e, e, e, e, e];
+    // block 0 dominates blocks 0 and 1 (bits 0 and 1 => mask 3), but not block 2.
+    let doms: [u64; 8] = [3u64, 2u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let mixed_plan: |vm|::StructuralRetirementPlan = |vm|::compute_block_retires_structural(blks, 3u64, doms);
+    assert_true(mixed_plan.computed_dominators);
+    assert_true(!mixed_plan.retires[0u64] && !mixed_plan.retires[1u64] && mixed_plan.retires[2u64]);
+}
+
+machine test_fast_ops_and_edge_swap()
+    satisfies VmAndProcessorTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |vm|::VmFrameSlots = |vm|::empty_frame_slots();
+    let s1: |vm|::VmFrameSlots = |vm|::set_frame_slot(s0, 0u64, 40u64);
+    let s2: |vm|::VmFrameSlots = |vm|::set_frame_slot(s1, 1u64, 2u64);
+    let add_res: |vm|::VmStepResult = |vm|::execute_fast_u64_binop(s2, |vm|::BINOP_EXACT_ADD, 2u64, 0u64, 1u64, true);
+    let cmp_res: |vm|::VmStepResult = |vm|::execute_fast_u64_cmp(add_res.slots, |vm|::CMP_EQ, 3u64, 2u64, 0u64);
+    let sub_trap: |vm|::VmStepResult = |vm|::execute_fast_u64_binop(cmp_res.slots, |vm|::BINOP_EXACT_SUB, 4u64, 1u64, 0u64, true);
+
+    assert_true(add_res.flow == |vm|::FLOW_ADVANCE);
+    assert_true(|vm|::get_frame_slot(add_res.slots, 2u64) == 42u64);
+    assert_true(cmp_res.flow == |vm|::FLOW_ADVANCE);
+    assert_true(|vm|::get_frame_slot(cmp_res.slots, 3u64) == 0u64);
+    assert_true(sub_trap.flow == |vm|::FLOW_OBLIGATION_VIOLATED);
+
+    let edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
+        target_block: 2u64,
+        arg_slots: [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        param_slots: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        arg_count: 2u64,
+        has_self_rebind: false
+    };
+    let swapped: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, edge, false);
+    let blocked: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, edge, true);
+    assert_true(swapped.flow == |vm|::FLOW_ADVANCE);
+    assert_true(|vm|::get_frame_slot(swapped.slots, 0u64) == 2u64);
+    assert_true(|vm|::get_frame_slot(swapped.slots, 1u64) == 40u64);
+    assert_true(blocked.flow == |vm|::FLOW_FALLBACK);
+}
+
+machine test_processor_state_and_descriptors()
+    satisfies VmAndProcessorTests::run
+    crashes? Trap
+    terminates?
+{
+    let base_gdt_addr: u64 = 4096u64;
+    let tss_addr: u64 = 131072u64;
+    let base_tables: |proc|::DescriptorTables = |proc|::DescriptorTables {
+        gdtr_limit: 39u64,
+        gdtr_base: base_gdt_addr,
+        code_segment: 8u64,
+        data_segment: 16u64,
+        extra_segment: 16u64,
+        stack_segment: 16u64,
+        fs_segment: 16u64,
+        gs_segment: 16u64,
+        task_register: 0u64
+    };
+    let gdtr_bytes: [u64; 10] = |proc|::gdtr_to_bytes(base_tables);
+    let reloaded_tables: |proc|::DescriptorTables = |proc|::load_gdtr_bytes(|proc|::default_descriptor_tables(), gdtr_bytes);
+    assert_true(reloaded_tables.gdtr_limit == 39u64 && reloaded_tables.gdtr_base == base_gdt_addr);
+
+    let empty_msr: |proc|::MsrEntry = |proc|::MsrEntry { present: false, msr_index: 0u64, value: 0u64 };
+    let msr0: |proc|::MsrEntry = |proc|::MsrEntry { present: true, msr_index: 3221225600u64, value: 1281u64 };
+    let msrs: [|proc|::MsrEntry; 4] = [msr0, empty_msr, empty_msr, empty_msr];
+
+    let empty_port: |proc|::PortEntry = |proc|::PortEntry { present: false, port: 0u64, byte_value: 0u64 };
+    let port0: |proc|::PortEntry = |proc|::PortEntry { present: true, port: 1016u64, byte_value: 90u64 };
+    let ports: [|proc|::PortEntry; 4] = [port0, empty_port, empty_port, empty_port];
+
+    let st0: |proc|::ProcessorState = |proc|::ProcessorState {
+        sysreg_present: [true, true, true, true],
+        sysreg_values: [1u64, 8192u64, 32u64, 1281u64],
+        msrs: msrs,
+        ports: ports,
+        supports_interrupt_control: true,
+        interrupts_enabled: false,
+        has_descriptor_tables: true,
+        tables: base_tables
+    };
+    let msr_res: |proc|::ProcessorReadResult = |proc|::read_msr(st0, 3221225600u64);
+    let port_res: |proc|::ProcessorReadResult = |proc|::read_port_input(st0, 1016u64);
+    let cr4_res: |proc|::ProcessorReadResult = |proc|::read_system_register(st0, |proc|::SYSREG_CR4);
+    assert_true(msr_res.status == |proc|::PROC_OK && msr_res.value == 1281u64);
+    assert_true(port_res.status == |proc|::PROC_OK && port_res.value == 90u64);
+    assert_true(cr4_res.status == |proc|::PROC_OK && cr4_res.value == 32u64);
+
+    let code_desc: u64 = (154u64 << 40u64) | (32u64 << 48u64);
+    let data_desc: u64 = 146u64 << 40u64;
+    let tss_lo: u64 = 103u64 | ((tss_addr & 65535u64) << 16u64) | (((tss_addr >> 16u64) & 255u64) << 32u64) | (137u64 << 40u64) | (((tss_addr >> 24u64) & 255u64) << 56u64);
+    let tss_hi: u64 = (tss_addr >> 32u64) & 4294967295u64;
+    let gdt: |proc|::GdtMemory = |proc|::GdtMemory {
+        entries: [0u64, code_desc, data_desc, tss_lo, tss_hi, 0u64, 0u64, 0u64],
+        count: 5u64,
+        base_address: base_gdt_addr
+    };
+
+    let code_reload: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(st0, gdt, |proc|::RELOAD_CODE, 8u64);
+    let data_reload: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(code_reload.state, gdt, |proc|::RELOAD_DATA, 16u64);
+    let tss_res: |proc|::ProcessorUpdateResult = |proc|::execute_activate_task_register(data_reload.state, gdt, tss_addr, 24u64);
+    let tss_busy_reject: |proc|::ProcessorUpdateResult = |proc|::execute_activate_task_register(tss_res.state, tss_res.gdt, tss_addr, 24u64);
+    let irq_on: |proc|::ProcessorUpdateResult = |proc|::set_interrupt_flag(st0, true);
+    let irq_reject: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(irq_on.state, gdt, |proc|::RELOAD_CODE, 8u64);
+
+    assert_true(code_reload.status == |proc|::PROC_OK && code_reload.accepted);
+    assert_true(data_reload.accepted);
+    assert_true(data_reload.state.tables.fs_segment == 0u64 && data_reload.state.tables.gs_segment == 0u64);
+    assert_true(data_reload.state.tables.data_segment == 16u64);
+    assert_true(tss_res.accepted && tss_res.state.tables.task_register == 24u64);
+    assert_true(((tss_res.gdt.entries[3u64] >> 40u64) & 255u64) == 139u64);
+    assert_true(!tss_busy_reject.accepted);
+    assert_true(irq_on.accepted && !irq_reject.accepted);
+}
