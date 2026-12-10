@@ -138,6 +138,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     }
 
     let mut total_uses = vec![0u32; vreg_cap];
+    let mut initial_def_inst: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
     let mut next_inst_id = 0u32;
 
     for block in &function.blocks {
@@ -150,6 +151,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 }
                 if op.access.writes() {
                     def_count[idx] = def_count[idx].saturating_add(1);
+                    initial_def_inst[idx] = Some(inst.id);
                 }
                 if op.access.reads() {
                     total_uses[idx] = total_uses[idx].saturating_add(1);
@@ -211,13 +213,24 @@ pub(crate) fn optimize_function_aegraph_with_model(
     // SIMD lane ranges on `External` / `ExternalVec` leaves.
     propagate_function_vreg_ranges(function, &def_count, &mut entry_ranges);
 
-    // Sorted barrier instruction IDs from memory_accesses & boundary_settlements.
+    // Sorted barrier instruction IDs from memory_accesses, boundary_settlements,
+    // and non-entry-live-in virtual registers whose origin anchors an unrelated
+    // instruction (so rewriting a pure region never orphans their origin).
     let mut mem_inst_ids: Vec<SelectedInstructionId> = function
         .memory_accesses
         .iter()
         .map(|a| a.instruction)
         .collect();
+    for vr in &function.virtual_registers {
+        if vr.entry_fixed_view.is_none()
+            && let Some(anchor) = vr.origin.origin_instruction()
+            && initial_def_inst.get(vr.id.0 as usize).copied().flatten() != Some(anchor)
+        {
+            mem_inst_ids.push(anchor);
+        }
+    }
     mem_inst_ids.sort_unstable();
+    mem_inst_ids.dedup();
 
     let mut settlement_inst_ids: Vec<SelectedInstructionId> = Vec::new();
     for bs in &function.boundary_settlements {
@@ -365,13 +378,21 @@ pub(crate) fn optimize_function_aegraph_with_model(
             contracts.virtual_registers.extend(new_scratch_vregs);
         }
         // Sync every instruction-origin virtual register to its surviving defining
-        // instruction ID so downstream compaction (`compact_selected_function`)
-        // never drops a live virtual register whose original instruction was
-        // rewritten or replaced.
+        // instruction ID so downstream compaction (`prune_dead_metadata` /
+        // `renumber_function`) never drops a live virtual register whose original
+        // instruction was rewritten or replaced. Entry live-in registers
+        // (`entry_fixed_view.is_some()`, such as indirect aggregate-return
+        // `AbiTransport` pointers) have no defining instruction in the body; if
+        // their anchor instruction was folded away, re-anchor them to the entry
+        // block's first surviving instruction.
         let total_vregs = next_vreg_id as usize;
         let mut defining_inst: Vec<Option<SelectedInstructionId>> = vec![None; total_vregs];
+        let mut surviving_insts = vec![false; next_inst_id as usize];
         for block in &function.blocks {
             for inst in &block.instructions {
+                if let Some(slot) = surviving_insts.get_mut(inst.id.0 as usize) {
+                    *slot = true;
+                }
                 for op in &inst.operands {
                     if op.access.writes() {
                         let idx = op.virtual_register.0 as usize;
@@ -381,10 +402,38 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     }
                 }
             }
+            let term = terminator_instruction(&block.terminator);
+            if let Some(slot) = surviving_insts.get_mut(term.id.0 as usize) {
+                *slot = true;
+            }
         }
+        let entry_anchor_inst = function
+            .blocks
+            .iter()
+            .find(|block| block.id == function.entry_block)
+            .or_else(|| function.blocks.first())
+            .map(|block| {
+                block.instructions.first().map_or_else(
+                    || terminator_instruction(&block.terminator).id,
+                    |inst| inst.id,
+                )
+            });
         for vr in &mut contracts.virtual_registers {
             let idx = vr.id.0 as usize;
-            if let Some(def_id) = defining_inst.get(idx).copied().flatten() {
+            let replacement = if let Some(def_id) = defining_inst.get(idx).copied().flatten() {
+                Some(def_id)
+            } else if vr.entry_fixed_view.is_some()
+                && let Some(old_anchor) = vr.origin.origin_instruction()
+                && !surviving_insts
+                    .get(old_anchor.0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+            {
+                entry_anchor_inst
+            } else {
+                None
+            };
+            if let Some(new_inst_id) = replacement {
                 match &mut vr.origin {
                     VirtualRegisterOrigin::InstructionResult { instruction, .. }
                     | VirtualRegisterOrigin::InstructionScratch { instruction, .. }
@@ -392,7 +441,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
                     | VirtualRegisterOrigin::SpillAddress { instruction, .. }
                     | VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
-                        *instruction = def_id;
+                        *instruction = new_inst_id;
                     }
                     VirtualRegisterOrigin::ActivationOwner
                     | VirtualRegisterOrigin::StructuralParameter { .. }
@@ -4555,6 +4604,99 @@ mod tests {
                 SelectedInstructionKind::PackedToGpr64,
             ],
             "expected 11-op i32x4 chain to collapse to single PackedMulAddI16x8Reg (mla.8h)"
+        );
+        selected_instructions::compaction::prune_dead_metadata(&mut func);
+        selected_instructions::compaction::renumber_function(&mut func);
+        selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    }
+
+    #[test]
+    fn aegraph_reanchors_entry_fixed_view_abi_transport_when_entry_anchor_is_folded() {
+        // Indirect aggregate-return pointers arrive live-in at function entry with
+        // `VirtualRegisterOrigin::AbiTransport { instruction: SelectedInstructionId(0), .. }`
+        // and `entry_fixed_view: Some(...)` (no defining instruction in the body).
+        // When `aegraph` folds away `SelectedInstructionId(0)` (here `MaterializeI64(8)`
+        // absorbed into `x << 3`), it must re-anchor the live-in register to the entry
+        // block's first surviving instruction so `prune_dead_metadata` never drops it.
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let mul_row = env.constraint(keys.multiply_i64).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+
+        // v0: live-in AbiTransport (entry_fixed_view: Some(RegisterViewId(8))), anchored at inst 0.
+        // inst 0: v1 = 8             (folded away by aegraph!)
+        // inst 1: v2 = v0 * v1       (rewritten to v2 = v0 << 3)
+        // inst 2: v3 = v2 + v0       (uses v0 so v0 is live!)
+        let insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(8),
+                },
+                constraint: keys.materialize_i64,
+                operands: make_operands(mat_row, &[VirtualRegisterId(1)]),
+                implicit_uses: mat_row.implicit_uses.clone(),
+                implicit_defs: mat_row.implicit_defs.clone(),
+                clobbers: mat_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::WrappingMultiplyI64,
+                constraint: keys.multiply_i64,
+                operands: make_operands(
+                    mul_row,
+                    &[
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                    ],
+                ),
+                implicit_uses: mul_row.implicit_uses.clone(),
+                implicit_defs: mul_row.implicit_defs.clone(),
+                clobbers: mul_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: keys.add_i64,
+                operands: make_operands(
+                    add_row,
+                    &[
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(3),
+                    ],
+                ),
+                implicit_uses: add_row.implicit_uses.clone(),
+                implicit_defs: add_row.implicit_defs.clone(),
+                clobbers: add_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let (mut func, env, keys, gpr64) =
+            build_single_block_fn(target, 1, 3, insts, VirtualRegisterId(3));
+        let contracts = Arc::make_mut(&mut func.contracts);
+        contracts.virtual_registers[0].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: SelectedInstructionId(0),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            byte_offset: 0,
+        };
+        contracts.virtual_registers[0].entry_fixed_view = Some(register_model::RegisterViewId(8));
+
+        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
+        assert!(changed);
+        // SelectedInstructionId(0) was folded away, so v0 must be re-anchored to a surviving inst.
+        assert!(
+            !func.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.id == SelectedInstructionId(0)),
+            "expected original MaterializeI64(8) at inst 0 to be folded away"
         );
         selected_instructions::compaction::prune_dead_metadata(&mut func);
         selected_instructions::compaction::renumber_function(&mut func);
