@@ -1,0 +1,209 @@
+use lock_order_transfer.omg as lot;
+
+public trait LockOrderTransferTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_purely_owned_and_sorted_set_ops()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    // Types:
+    // 1: owned leaf
+    // 2: fixed array of 1
+    // 3: record { field 0: type 2, field 1: erased borrowed bytes (ignored!) } -> purely owned!
+    // 4: record { field 2: non-erased borrowed bytes } -> NOT purely owned!
+    // 5: owned leaf with has_erased_lifetimes = true -> NOT purely owned!
+    let fields: [|lot|::OwnedField; 3] = [
+        |lot|::OwnedField {
+            kind: |lot|::FIELD_STRUCTURAL,
+            target_type: 2u64,
+            is_erased: false
+        },
+        |lot|::OwnedField {
+            kind: |lot|::FIELD_BORROWED_BYTES,
+            target_type: 0u64,
+            is_erased: true
+        },
+        |lot|::OwnedField {
+            kind: |lot|::FIELD_BORROWED_BYTES,
+            target_type: 0u64,
+            is_erased: false
+        }
+    ];
+    let types: [|lot|::OwnedType; 5] = [
+        |lot|::OwnedType {
+            id: 1u64,
+            shape: |lot|::SHAPE_OWNED_LEAF,
+            has_erased_lifetimes: false,
+            element_type: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |lot|::OwnedType {
+            id: 2u64,
+            shape: |lot|::SHAPE_FIXED_ARRAY,
+            has_erased_lifetimes: false,
+            element_type: 1u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |lot|::OwnedType {
+            id: 3u64,
+            shape: |lot|::SHAPE_RECORD,
+            has_erased_lifetimes: false,
+            element_type: 0u64,
+            fields_start: 0u64,
+            fields_len: 2u64
+        },
+        |lot|::OwnedType {
+            id: 4u64,
+            shape: |lot|::SHAPE_RECORD,
+            has_erased_lifetimes: false,
+            element_type: 0u64,
+            fields_start: 2u64,
+            fields_len: 1u64
+        },
+        |lot|::OwnedType {
+            id: 5u64,
+            shape: |lot|::SHAPE_OWNED_LEAF,
+            has_erased_lifetimes: true,
+            element_type: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    require_true(|lot|::structural_type_is_purely_owned(@types[..], @fields[..], 3u64));
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..], @fields[..], 4u64));
+    require_true(!|lot|::structural_type_is_purely_owned(@types[..], @fields[..], 5u64));
+
+    // Sorted union of held locks
+    let z: |lot|::HeldLock = |lot|::HeldLock { resource_id: 0u64, condition: 0u64 };
+    mutable held: [|lot|::HeldLock; 6] = [
+        |lot|::HeldLock { resource_id: 2u64, condition: 10u64 },
+        |lot|::HeldLock { resource_id: 5u64, condition: 20u64 },
+        z,
+        z,
+        z,
+        z
+    ];
+    let incoming: [|lot|::HeldLock; 3] = [
+        |lot|::HeldLock { resource_id: 1u64, condition: 5u64 },
+        |lot|::HeldLock { resource_id: 5u64, condition: 99u64 },
+        |lot|::HeldLock { resource_id: 4u64, condition: 15u64 }
+    ];
+    let u1: |lot|::SetOpOut = |lot|::union_held_locks(@mutable held[..], 2u64, @incoming[..]);
+    require_true(u1.changed && u1.new_len == 4u64);
+    require_true(held[0u64].resource_id == 1u64 && held[1u64].resource_id == 2u64 && held[2u64].resource_id == 4u64 && held[3u64].resource_id == 5u64);
+    // Re-unioning same slice reports changed == false
+    let u2: |lot|::SetOpOut = |lot|::union_held_locks(@mutable held[..], 4u64, @incoming[..]);
+    require_true(!u2.changed && u2.new_len == 4u64);
+
+    // Sorted two-pointer store intersection
+    mutable dst_stores: [|lot|::DefStore; 3] = [
+        |lot|::DefStore { resource_id: 1u64, scalar: 0u64 },
+        |lot|::DefStore { resource_id: 2u64, scalar: 1u64 },
+        |lot|::DefStore { resource_id: 4u64, scalar: 7u64 }
+    ];
+    let src_stores: [|lot|::DefStore; 3] = [
+        |lot|::DefStore { resource_id: 1u64, scalar: 0u64 },
+        |lot|::DefStore { resource_id: 2u64, scalar: 9u64 },
+        |lot|::DefStore { resource_id: 3u64, scalar: 5u64 }
+    ];
+    let inter: |lot|::SetOpOut = |lot|::intersect_sorted_stores(@mutable dst_stores[..], 3u64, @src_stores[..]);
+    require_true(inter.changed && inter.new_len == 1u64 && dst_stores[0u64].resource_id == 1u64 && dst_stores[0u64].scalar == 0u64);
+}
+
+public machine test_must_execute_without_crash_and_rpo()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> return (bypass_exit=true)
+    let blocks: [|lot|::BlockSpec; 4] = [
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: true,
+            succ_start: 4u64,
+            succ_len: 0u64
+        }
+    ];
+    let succs: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable must: [bool; 4] = [false, false, false, false];
+    let mcount: u64 = |lot|::compute_must_execute_without_crash(@blocks[..], @succs[..], 0u64, true, @mutable must[..]);
+    require_true(mcount == 2u64 && must[0u64] && !must[1u64] && !must[2u64] && must[3u64]);
+
+    // RPO: 0 first, 3 last, count == 4
+    mutable rpo: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let rlen: u64 = |lot|::compute_rpo_reachable_blocks(@blocks[..], @succs[..], 0u64, @mutable rpo[..]);
+    require_true(rlen == 4u64 && rpo[0u64] == 0u64 && rpo[3u64] == 3u64);
+
+    // Loop before target: 0 -> 1, 1 -> {1, 2}, 2 -> return (bypass_exit=true)
+    let loop_blocks: [|lot|::BlockSpec; 3] = [
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 0u64,
+            succ_len: 1u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 1u64,
+            succ_len: 2u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: true,
+            succ_start: 3u64,
+            succ_len: 0u64
+        }
+    ];
+    let loop_succs: [u64; 3] = [1u64, 1u64, 2u64];
+    mutable lmust: [bool; 3] = [false, false, false];
+    // When may_loop_forever == true, cycle at 1 bypasses 2 -> must[2] == false
+    _ = |lot|::compute_must_execute_without_crash(@loop_blocks[..], @loop_succs[..], 0u64, true, @mutable lmust[..]);
+    require_true(lmust[0u64] && lmust[1u64] && !lmust[2u64]);
+    // When may_loop_forever == false (proved terminating), must[2] == true!
+    _ = |lot|::compute_must_execute_without_crash(@loop_blocks[..], @loop_succs[..], 0u64, false, @mutable lmust[..]);
+    require_true(lmust[0u64] && lmust[1u64] && lmust[2u64]);
+}

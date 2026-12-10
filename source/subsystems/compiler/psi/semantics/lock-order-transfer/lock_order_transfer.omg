@@ -1,0 +1,780 @@
+// 1:1 Omega port of `storage/synchronization/lock_order/transfer.rs`:
+// - `structural_type_is_purely_owned`: dense-visited DFS rejecting references, views,
+//   opaque types, borrowed byte sequences, and erased lifetimes
+// - `union_held_locks` / `intersect_sorted_stores`: sorted held-lock union and
+//   O(M + N) two-pointer definite-store intersection
+// - `compute_must_execute_without_crash`: precomputed CSR successor traversal with
+//   bypass-exit early-out and divergence-cycle detection
+// - `compute_rpo_reachable_blocks`: iterative DFS reverse-postorder traversal
+
+public const SHAPE_OWNED_LEAF: u8 = 0u8;
+public const SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const SHAPE_RECORD: u8 = 2u8;
+public const SHAPE_BORROW_OR_OPAQUE: u8 = 3u8;
+
+public const FIELD_OWNED_SCALAR: u8 = 0u8;
+public const FIELD_STRUCTURAL: u8 = 1u8;
+public const FIELD_BORROWED_BYTES: u8 = 2u8;
+
+public const MAX_BLOCKS: u64 = 16u64;
+public const MAX_TYPES: u64 = 32u64;
+
+public data OwnedField [copy] {
+    kind: u8;
+    target_type: u64;
+    is_erased: bool;
+}
+
+public data OwnedType [copy] {
+    id: u64;
+    shape: u8;
+    has_erased_lifetimes: bool;
+    element_type: u64;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data HeldLock [copy] {
+    resource_id: u64;
+    condition: u64;
+}
+
+public data DefStore [copy] {
+    resource_id: u64;
+    scalar: u64;
+}
+
+public data SetOpOut [copy] {
+    new_len: u64;
+    changed: bool;
+}
+
+public data BlockSpec [copy] {
+    reachable: bool;
+    bypass_exit: bool;
+    succ_start: u64;
+    succ_len: u64;
+}
+
+public data DfsFrame [copy] {
+    node: u64;
+    cursor: u64;
+}
+
+/// 1:1 port of `structural_type_is_purely_owned`: returns true iff `root_type`
+/// and every transitively reachable non-erased field contain only owned storage.
+public machine structural_type_is_purely_owned(
+    types: @[OwnedType],
+    fields_pool: @[OwnedField],
+    root_type: u64
+) -> bool {
+    mutable stack: [u64; 32] = [
+        root_type,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable visited: [bool; 32] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    owned_dfs(types, fields_pool, @mutable stack[..], 1u64, @mutable visited[..], 128u64)
+}
+
+/// 1:1 port of `union_held`: inserts missing sorted `(resource_id, condition)`
+/// rows from `src` into `dst[0..dst_len]` in sorted order, returning `(new_len, changed)`.
+public machine union_held_locks(
+    dst: @mutable [HeldLock],
+    dst_len: u64,
+    src: @[HeldLock]
+) -> SetOpOut
+    requires dst_len <= dst.length
+{
+    union_held_loop(dst, dst_len, src, 0u64, false)
+}
+
+/// 1:1 port of `intersect_stores`: two-pointer sorted intersection keeping only
+/// exact `(resource_id, scalar)` entries present in both `dst[0..dst_len]` and `src`.
+public machine intersect_sorted_stores(
+    dst: @mutable [DefStore],
+    dst_len: u64,
+    src: @[DefStore]
+) -> SetOpOut
+    requires dst_len <= dst.length
+{
+    match src.length == 0u64 {
+        true -> SetOpOut { new_len: 0u64, changed: dst_len > 0u64 },
+        _ ->
+            match dst_len <= 1000000u64 && src.length <= 1000000u64 {
+                true -> intersect_loop(dst, dst_len, src, 0u64, 0u64, 0u64, dst_len + src.length),
+                _ -> SetOpOut { new_len: 0u64, changed: false }
+            }
+    }
+}
+
+/// 1:1 port of `must_execute_without_crash`: for every reachable block `t`,
+/// sets `must[t] = true` iff no execution from `entry_idx` can hit a bypass exit
+/// (or a cycle when `may_loop_forever == true`) without visiting `t`.
+public machine compute_must_execute_without_crash(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    entry_idx: u64,
+    may_loop_forever: bool,
+    must: @mutable [bool]
+) -> u64 {
+    let n: u64 = blocks.length;
+    match n == 0u64 || n > MAX_BLOCKS || entry_idx >= n || must.length < n {
+        true -> 0u64,
+        _ -> {
+            _ = clear_bools(must, n, 0u64);
+            match !blocks[entry_idx].reachable {
+                true -> 0u64,
+                _ -> {
+                    must[entry_idx] = true;
+                    match blocks[entry_idx].bypass_exit {
+                        true -> 1u64,
+                        _ -> must_target_loop(blocks, succ_targets, entry_idx, may_loop_forever, must, 0u64, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `rpo_reachable_blocks`: computes reverse-postorder of blocks
+/// reachable from `entry_idx` into `out_rpo[0..count]`, returning `count`.
+public machine compute_rpo_reachable_blocks(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    entry_idx: u64,
+    out_rpo: @mutable [u64]
+) -> u64 {
+    let n: u64 = blocks.length;
+    match n == 0u64 || n > MAX_BLOCKS || entry_idx >= n || out_rpo.length < n {
+        true -> 0u64,
+        _ -> {
+            mutable visited: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            let empty_f: DfsFrame = DfsFrame { node: 0u64, cursor: 0u64 };
+            mutable stack: [DfsFrame; 32] = [
+                DfsFrame { node: entry_idx, cursor: 0u64 },
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f,
+                empty_f
+            ];
+            let po_len: u64 = rpo_dfs(blocks, succ_targets, @mutable visited[..], @mutable stack[..], 1u64, out_rpo, 0u64, 128u64);
+            match po_len > 1u64 && po_len <= out_rpo.length {
+                true -> {
+                    _ = reverse_u64(out_rpo, 0u64, po_len - 1u64);
+                    po_len
+                },
+                _ -> po_len
+            }
+        }
+    }
+}
+
+machine owned_dfs(
+    types: @[OwnedType],
+    fields_pool: @[OwnedField],
+    stack: @mutable [u64],
+    sp: u64,
+    visited: @mutable [bool],
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 || stack.length < MAX_TYPES || visited.length < MAX_TYPES || sp > MAX_TYPES {
+        true -> sp == 0u64,
+        _ -> {
+            let cur_id: u64 = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            let tidx: u64 = find_owned_type(types, cur_id, 0u64);
+            match tidx >= types.length || tidx >= MAX_TYPES {
+                true -> false,
+                _ ->
+                    match visited[tidx] {
+                        true -> owned_dfs(types, fields_pool, stack, next_sp, visited, fuel - 1u64),
+                        _ -> {
+                            visited[tidx] = true;
+                            let t: OwnedType = types[tidx];
+                            match t.has_erased_lifetimes || t.shape == SHAPE_BORROW_OR_OPAQUE {
+                                true -> false,
+                                _ ->
+                                    match t.shape == SHAPE_OWNED_LEAF {
+                                        true -> owned_dfs(types, fields_pool, stack, next_sp, visited, fuel - 1u64),
+                                        _ ->
+                                            match t.shape == SHAPE_FIXED_ARRAY {
+                                                true -> {
+                                                    stack[next_sp] = t.element_type;
+                                                    owned_dfs(types, fields_pool, stack, next_sp + 1u64, visited, fuel - 1u64)
+                                                },
+                                                _ -> {
+                                                    let flen: u64 = t.fields_len;
+                                                    let res: QueueFieldsOut = queue_owned_fields(fields_pool, t.fields_start, flen, stack, next_sp, 0u64);
+                                                    match res.ok {
+                                                        false -> false,
+                                                        _ -> owned_dfs(types, fields_pool, stack, res.new_sp, visited, fuel - 1u64)
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public data QueueFieldsOut [copy] {
+    ok: bool;
+    new_sp: u64;
+}
+
+machine queue_owned_fields(
+    fields_pool: @[OwnedField],
+    start: u64,
+    len: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    off: u64
+) -> QueueFieldsOut
+    requires off <= len
+    terminates by len - off
+{
+    match off >= len || stack.length < MAX_TYPES {
+        true -> QueueFieldsOut { ok: true, new_sp: sp },
+        _ ->
+            match start <= fields_pool.length && off < fields_pool.length - start {
+                false -> QueueFieldsOut { ok: true, new_sp: sp },
+                _ -> {
+                    let f: OwnedField = fields_pool[start + off];
+                    match f.is_erased {
+                        true -> queue_owned_fields(fields_pool, start, len, stack, sp, off + 1u64),
+                        _ ->
+                            match f.kind == FIELD_BORROWED_BYTES {
+                                true -> QueueFieldsOut { ok: false, new_sp: sp },
+                                _ ->
+                                    match f.kind == FIELD_STRUCTURAL && sp < MAX_TYPES {
+                                        true -> {
+                                            stack[sp] = f.target_type;
+                                            queue_owned_fields(fields_pool, start, len, stack, sp + 1u64, off + 1u64)
+                                        },
+                                        _ -> queue_owned_fields(fields_pool, start, len, stack, sp, off + 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine find_owned_type(
+    types: @[OwnedType],
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx >= types.length {
+        true -> types.length,
+        _ ->
+            match types[idx].id == id {
+                true -> idx,
+                _ -> find_owned_type(types, id, idx + 1u64)
+            }
+    }
+}
+
+machine union_held_loop(
+    dst: @mutable [HeldLock],
+    dst_len: u64,
+    src: @[HeldLock],
+    idx: u64,
+    changed: bool
+) -> SetOpOut
+    requires dst_len <= dst.length && idx <= src.length
+    terminates by src.length - idx
+{
+    match idx >= src.length {
+        true -> SetOpOut { new_len: dst_len, changed: changed },
+        _ -> {
+            let item: HeldLock = src[idx];
+            let pos: u64 = lower_bound_held(dst, dst_len, item.resource_id, 0u64);
+            let exists: bool = match pos < dst_len {
+                true -> dst[pos].resource_id == item.resource_id,
+                _ -> false
+            };
+            match !exists && dst_len < dst.length && pos <= dst_len {
+                true -> {
+                    _ = shift_right_held(dst, dst_len, pos);
+                    dst[pos] = item;
+                    union_held_loop(dst, dst_len + 1u64, src, idx + 1u64, true)
+                },
+                _ -> union_held_loop(dst, dst_len, src, idx + 1u64, changed)
+            }
+        }
+    }
+}
+
+machine lower_bound_held(
+    arr: @[HeldLock],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> u64
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> len,
+        _ ->
+            match arr[idx].resource_id >= target {
+                true -> idx,
+                _ -> lower_bound_held(arr, len, target, idx + 1u64)
+            }
+    }
+}
+
+machine shift_right_held(
+    arr: @mutable [HeldLock],
+    cur: u64,
+    stop: u64
+) -> u64
+    requires stop <= cur && cur < arr.length
+    terminates by cur - stop
+{
+    match cur <= stop {
+        true -> 0u64,
+        _ -> {
+            arr[cur] = arr[cur - 1u64];
+            shift_right_held(arr, cur - 1u64, stop)
+        }
+    }
+}
+
+machine intersect_loop(
+    dst: @mutable [DefStore],
+    dst_len: u64,
+    src: @[DefStore],
+    d_idx: u64,
+    s_idx: u64,
+    w_idx: u64,
+    fuel: u64
+) -> SetOpOut
+    requires dst_len <= dst.length && d_idx <= dst_len && s_idx <= src.length && w_idx <= d_idx
+    terminates by fuel
+{
+    match fuel == 0u64 || d_idx >= dst_len || s_idx >= src.length {
+        true -> SetOpOut { new_len: w_idx, changed: w_idx != dst_len },
+        _ -> {
+            let d: DefStore = dst[d_idx];
+            let s: DefStore = src[s_idx];
+            match d.resource_id == s.resource_id {
+                true ->
+                    match d.scalar == s.scalar {
+                        true -> {
+                            dst[w_idx] = d;
+                            intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx + 1u64, w_idx + 1u64, fuel - 1u64)
+                        },
+                        _ -> intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx + 1u64, w_idx, fuel - 1u64)
+                    },
+                _ ->
+                    match d.resource_id < s.resource_id {
+                        true -> intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx, w_idx, fuel - 1u64),
+                        _ -> intersect_loop(dst, dst_len, src, d_idx, s_idx + 1u64, w_idx, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine clear_bools(
+    arr: @mutable [bool],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> 0u64,
+        _ -> {
+            arr[idx] = false;
+            clear_bools(arr, len, idx + 1u64)
+        }
+    }
+}
+
+machine must_target_loop(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    entry_idx: u64,
+    may_loop_forever: bool,
+    must: @mutable [bool],
+    target_idx: u64,
+    must_count: u64
+) -> u64
+    requires
+    blocks.length <= MAX_BLOCKS && target_idx <=
+    blocks.length && must.length >=
+    blocks.length && entry_idx <
+    blocks.length
+    terminates by
+    blocks.length - target_idx
+{
+    match target_idx >= blocks.length {
+        true -> must_count,
+        _ ->
+            match !blocks[target_idx].reachable || target_idx == entry_idx {
+                true -> must_target_loop(blocks, succ_targets, entry_idx, may_loop_forever, must, target_idx + 1u64, must_count),
+                _ -> {
+                    let bypassed: bool = can_bypass_target(blocks, succ_targets, entry_idx, target_idx, may_loop_forever);
+                    let ok: bool = !bypassed;
+                    must[target_idx] = ok;
+                    let next_count: u64 = match ok && must_count < MAX_BLOCKS {
+                        true -> must_count + 1u64,
+                        _ -> must_count
+                    };
+                    must_target_loop(blocks, succ_targets, entry_idx, may_loop_forever, must, target_idx + 1u64, next_count)
+                }
+            }
+    }
+}
+
+machine can_bypass_target(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    entry_idx: u64,
+    target_idx: u64,
+    may_loop_forever: bool
+) -> bool
+    requires
+    blocks.length <= MAX_BLOCKS && entry_idx <
+    blocks.length
+{
+    mutable color: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let empty_f: DfsFrame = DfsFrame { node: 0u64, cursor: 0u64 };
+    mutable stack: [DfsFrame; 16] = [
+        DfsFrame { node: entry_idx, cursor: 0u64 },
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f,
+        empty_f
+    ];
+    color[entry_idx] = 1u8;
+    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, @mutable color[..], @mutable stack[..], 1u64, 128u64)
+}
+
+machine bypass_dfs(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    target_idx: u64,
+    may_loop_forever: bool,
+    color: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    sp: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 || blocks.length > MAX_BLOCKS || color.length < MAX_BLOCKS || stack.length < MAX_BLOCKS || sp > MAX_BLOCKS {
+        true -> false,
+        _ -> {
+            let top: DfsFrame = stack[sp - 1u64];
+            match top.node >= blocks.length {
+                true -> false,
+                _ -> {
+                    let b: BlockSpec = blocks[top.node];
+                    match top.cursor >= b.succ_len {
+                        true -> {
+                            color[top.node] = 2u8;
+                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, fuel - 1u64)
+                        },
+                        _ -> {
+                            stack[sp - 1u64] = DfsFrame { node: top.node, cursor: top.cursor + 1u64 };
+                            match b.succ_start <= succ_targets.length && top.cursor < succ_targets.length - b.succ_start {
+                                false -> bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp, fuel - 1u64),
+                                _ -> {
+                                    let next: u64 = succ_targets[b.succ_start + top.cursor];
+                                    match next >= blocks.length || next == target_idx {
+                                        true -> bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp, fuel - 1u64),
+                                        _ ->
+                                            match blocks[next].bypass_exit {
+                                                true -> true,
+                                                _ ->
+                                                    match may_loop_forever && color[next] == 1u8 {
+                                                        true -> true,
+                                                        _ ->
+                                                            match color[next] == 0u8 && sp < MAX_BLOCKS {
+                                                                true -> {
+                                                                    color[next] = 1u8;
+                                                                    stack[sp] = DfsFrame { node: next, cursor: 0u64 };
+                                                                    bypass_dfs(
+                                                                        blocks,
+                                                                        succ_targets,
+                                                                        target_idx,
+                                                                        may_loop_forever,
+                                                                        color,
+                                                                        stack,
+                                                                        sp + 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                _ ->
+                                                                    bypass_dfs(
+                                                                        blocks,
+                                                                        succ_targets,
+                                                                        target_idx,
+                                                                        may_loop_forever,
+                                                                        color,
+                                                                        stack,
+                                                                        sp,
+                                                                        fuel - 1u64
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rpo_dfs(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    visited: @mutable [bool],
+    stack: @mutable [DfsFrame],
+    sp: u64,
+    postorder: @mutable [u64],
+    po_len: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 || blocks.length > MAX_BLOCKS || visited.length < MAX_BLOCKS || stack.length < 32u64 || sp > 32u64 {
+        true -> po_len,
+        _ -> {
+            let top: DfsFrame = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match top.cursor == 1u64 {
+                true ->
+                    match po_len < postorder.length {
+                        true -> {
+                            postorder[po_len] = top.node;
+                            rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len + 1u64, fuel - 1u64)
+                        },
+                        _ -> po_len
+                    },
+                _ ->
+                    match top.node >= blocks.length {
+                        true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, fuel - 1u64),
+                        _ ->
+                            match visited[top.node] {
+                                true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, fuel - 1u64),
+                                _ -> {
+                                    visited[top.node] = true;
+                                    stack[next_sp] = DfsFrame { node: top.node, cursor: 1u64 };
+                                    let b: BlockSpec = blocks[top.node];
+                                    let sp_after: u64 = match b.succ_start <= succ_targets.length && b.succ_len <= succ_targets.length - b.succ_start {
+                                        true ->
+                                            push_succs_rev(blocks.length, succ_targets, b.succ_start, b.succ_start + b.succ_len, visited, stack, next_sp + 1u64),
+                                        _ -> next_sp + 1u64
+                                    };
+                                    rpo_dfs(blocks, succ_targets, visited, stack, sp_after, postorder, po_len, fuel - 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine push_succs_rev(
+    num_blocks: u64,
+    succ_targets: @[u64],
+    start: u64,
+    cur: u64,
+    visited: @[bool],
+    stack: @mutable [DfsFrame],
+    sp: u64
+) -> u64
+    requires start <= cur && cur <= succ_targets.length
+    terminates by cur - start
+{
+    match cur <= start || num_blocks > MAX_BLOCKS || visited.length < MAX_BLOCKS || stack.length < 32u64 || sp >= 32u64 {
+        true -> sp,
+        _ -> {
+            let next_cur: u64 = cur - 1u64;
+            let dst: u64 = succ_targets[next_cur];
+            match dst < num_blocks {
+                true ->
+                    match !visited[dst] {
+                        true -> {
+                            stack[sp] = DfsFrame { node: dst, cursor: 0u64 };
+                            push_succs_rev(num_blocks, succ_targets, start, next_cur, visited, stack, sp + 1u64)
+                        },
+                        _ -> push_succs_rev(num_blocks, succ_targets, start, next_cur, visited, stack, sp)
+                    },
+                _ -> push_succs_rev(num_blocks, succ_targets, start, next_cur, visited, stack, sp)
+            }
+        }
+    }
+}
+
+machine reverse_u64(
+    arr: @mutable [u64],
+    lo: u64,
+    hi: u64
+) -> u64
+    requires hi < arr.length
+    terminates by hi
+{
+    match lo >= hi {
+        true -> 0u64,
+        _ -> {
+            let tmp: u64 = arr[lo];
+            arr[lo] = arr[hi];
+            arr[hi] = tmp;
+            reverse_u64(arr, lo + 1u64, hi - 1u64)
+        }
+    }
+}
