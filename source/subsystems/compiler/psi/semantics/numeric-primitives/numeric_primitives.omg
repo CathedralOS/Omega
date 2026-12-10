@@ -1,0 +1,361 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/numeric_primitives.rs`.
+
+public const FMT_F32: u8 = 0u8;
+public const FMT_F64: u8 = 1u8;
+public const FMT_INT: u8 = 2u8;
+public const FMT_BOOL: u8 = 3u8;
+
+public const BIN_EQ: u8 = 0u8;
+public const BIN_NE: u8 = 1u8;
+public const BIN_LT: u8 = 2u8;
+public const BIN_LE: u8 = 3u8;
+public const BIN_GT: u8 = 4u8;
+public const BIN_GE: u8 = 5u8;
+public const BIN_ARITH: u8 = 6u8;
+
+public const IEEE_EQ: u8 = 0u8;
+public const IEEE_NE: u8 = 1u8;
+public const IEEE_LT: u8 = 2u8;
+public const IEEE_LE: u8 = 3u8;
+
+public const DOMAIN_EXACT: u8 = 0u8;
+public const DOMAIN_SATURATING: u8 = 1u8;
+public const DOMAIN_TRAPPING: u8 = 2u8;
+public const DOMAIN_OTHER: u8 = 3u8;
+
+public const POLICY_NONE: u8 = 0u8;
+public const POLICY_SATURATING: u8 = 1u8;
+public const POLICY_TRAPPING: u8 = 2u8;
+
+public const KIND_MACHINE: u8 = 0u8;
+public const KIND_OPERATOR: u8 = 1u8;
+
+public const GUARD_TRUTH: u8 = 0u8;
+public const GUARD_PREDICATE: u8 = 1u8;
+
+public data NormalizedComparison [copy] {
+    ok: bool;
+    ieee_kind: u8;
+    format: u8;
+    left_key: u64;
+    right_key: u64;
+}
+
+public data CrashRouteRow [copy] {
+    cause: u8;
+    guard_kind: u8;
+    pred_left: u64;
+    pred_right: u64;
+    pred_commutative: bool;
+}
+
+public data ProviderCandidateRow [copy] {
+    boundary: u32;
+    provider_id: u32;
+    provider_decl_id: u32;
+    candidate_id: u32;
+    has_blocks: bool;
+    has_decl: bool;
+    decl_callable: u32;
+    decl_machine: u32;
+}
+
+public data CheckedCandidateResult [copy] {
+    ok: bool;
+    position: u64;
+}
+
+public machine ieee_kind_is_symmetric(
+    ieee_kind: u8
+) -> bool
+    terminates?
+{
+    ieee_kind == IEEE_EQ || ieee_kind == IEEE_NE
+}
+
+// Mirrors `Comparison::from_meaning` + `Comparison::predicate`.
+public machine build_comparison_predicate(
+    bin_op: u8,
+    format: u8,
+    left_format: u8,
+    right_format: u8,
+    left_key: u64,
+    right_key: u64
+) -> NormalizedComparison
+    terminates?
+{
+    let bad: NormalizedComparison = NormalizedComparison {
+        ok: false,
+        ieee_kind: 0u8,
+        format: 0u8,
+        left_key: 0u64,
+        right_key: 0u64
+    };
+    transition format != FMT_F32 && format != FMT_F64 {
+        true -> bad,
+        false -> {
+            transition left_format != format || right_format != format {
+                true -> bad,
+                false -> {
+                    transition bin_op {
+                        0u8 -> {
+                            transition left_key > right_key {
+                                true -> NormalizedComparison {
+                                        ok: true,
+                                        ieee_kind: IEEE_EQ,
+                                        format: format,
+                                        left_key: right_key,
+                                        right_key: left_key
+                                    },
+                                false -> NormalizedComparison {
+                                        ok: true,
+                                        ieee_kind: IEEE_EQ,
+                                        format: format,
+                                        left_key: left_key,
+                                        right_key: right_key
+                                    }
+                            }
+                        },
+                        1u8 -> {
+                            transition left_key > right_key {
+                                true -> NormalizedComparison {
+                                        ok: true,
+                                        ieee_kind: IEEE_NE,
+                                        format: format,
+                                        left_key: right_key,
+                                        right_key: left_key
+                                    },
+                                false -> NormalizedComparison {
+                                        ok: true,
+                                        ieee_kind: IEEE_NE,
+                                        format: format,
+                                        left_key: left_key,
+                                        right_key: right_key
+                                    }
+                            }
+                        },
+                        2u8 -> NormalizedComparison {
+                                ok: true,
+                                ieee_kind: IEEE_LT,
+                                format: format,
+                                left_key: left_key,
+                                right_key: right_key
+                            },
+                        3u8 -> NormalizedComparison {
+                                ok: true,
+                                ieee_kind: IEEE_LE,
+                                format: format,
+                                left_key: left_key,
+                                right_key: right_key
+                            },
+                        4u8 -> NormalizedComparison {
+                                ok: true,
+                                ieee_kind: IEEE_LT,
+                                format: format,
+                                left_key: right_key,
+                                right_key: left_key
+                            },
+                        5u8 -> NormalizedComparison {
+                                ok: true,
+                                ieee_kind: IEEE_LE,
+                                format: format,
+                                left_key: right_key,
+                                right_key: left_key
+                            },
+                        _ -> bad
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_float_format(
+    fmt: u8
+) -> bool
+    terminates?
+{
+    fmt == FMT_F32 || fmt == FMT_F64
+}
+
+// Mirrors `integer_conversion` + `result_policy` for float-to-integer conversions.
+public machine conversion_result_policy(
+    src_fmt: u8,
+    dst_fmt: u8,
+    domain: u8
+) -> u8
+    terminates?
+{
+    transition is_float_format(src_fmt) && dst_fmt == FMT_INT {
+        false -> POLICY_NONE,
+        true -> {
+            transition domain {
+                1u8 -> POLICY_SATURATING,
+                2u8 -> POLICY_TRAPPING,
+                _ -> POLICY_NONE
+            }
+        }
+    }
+}
+
+// Mirrors `requires` eligibility: only Exact float-to-integer conversions carry entry preconditions.
+public machine conversion_has_requires(
+    src_fmt: u8,
+    dst_fmt: u8,
+    domain: u8
+) -> bool
+    terminates?
+{
+    is_float_format(src_fmt) && dst_fmt == FMT_INT && domain == DOMAIN_EXACT
+}
+
+// Mirrors `crash_routes` eligibility: only Trapping float-to-integer conversions carry a Trap crash route.
+public machine conversion_has_trap_route(
+    src_fmt: u8,
+    dst_fmt: u8,
+    domain: u8
+) -> bool
+    terminates?
+{
+    is_float_format(src_fmt) && dst_fmt == FMT_INT && domain == DOMAIN_TRAPPING
+}
+
+// Mirrors `ensures` clause multiplicity (2 bidirectional implications for boolean predicates/comparisons, 1 for equations/conversions).
+public machine ensures_clause_count(
+    is_bool_predicate_or_cmp: bool
+) -> u64
+    terminates?
+{
+    transition is_bool_predicate_or_cmp {
+        true -> 2u64,
+        false -> 1u64
+    }
+}
+
+// Mirrors `crash_routes_match` with commutative predicate matching.
+machine crash_routes_match_step(
+    actual: @[CrashRouteRow],
+    expected: @[CrashRouteRow],
+    idx: u64
+) -> bool
+    requires idx <= actual.length
+    requires actual.length == expected.length
+    terminates?
+{
+    transition idx == actual.length {
+        true -> true,
+        false -> {
+            let a: CrashRouteRow = actual[idx];
+            let e: CrashRouteRow = expected[idx];
+            let same_basic: bool = a.cause == e.cause && a.guard_kind == e.guard_kind;
+            transition !same_basic {
+                true -> false,
+                false -> {
+                    transition a.guard_kind == GUARD_TRUTH {
+                        true -> crash_routes_match_step(actual, expected, idx + 1u64),
+                        false -> {
+                            let direct: bool = a.pred_left == e.pred_left && a.pred_right == e.pred_right;
+                            let commuted: bool = a.pred_commutative && e.pred_commutative && a.pred_left == e.pred_right && a.pred_right == e.pred_left;
+                            transition direct || commuted {
+                                true -> crash_routes_match_step(actual, expected, idx + 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine crash_routes_match(
+    actual: @[CrashRouteRow],
+    expected: @[CrashRouteRow]
+) -> bool
+    terminates?
+{
+    transition actual.length == expected.length {
+        false -> false,
+        true -> crash_routes_match_step(actual, expected, 0u64)
+    }
+}
+
+// Mirrors `checked_float_machine_candidate`: requires unique match with verified Core decl and executable body.
+machine find_checked_candidate_step(
+    rows: @[ProviderCandidateRow],
+    idx: u64,
+    boundary: u32,
+    provider_id: u32,
+    expected_decl_id: u32,
+    found_count: u64,
+    found_pos: u64
+) -> CheckedCandidateResult
+    requires idx <= rows.length
+    requires found_pos <= rows.length
+    terminates?
+{
+    transition idx == rows.length {
+        true -> {
+            transition found_count == 1u64 {
+                false -> CheckedCandidateResult { ok: false, position: 0u64 },
+                true -> {
+                    transition found_pos < rows.length {
+                        false -> CheckedCandidateResult { ok: false, position: 0u64 },
+                        true -> {
+                            let c: ProviderCandidateRow = rows[found_pos];
+                            let body_ok: bool = c.has_blocks && c.has_decl && c.decl_callable == c.candidate_id && c.decl_machine == expected_decl_id;
+                            CheckedCandidateResult { ok: body_ok, position: found_pos }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let r: ProviderCandidateRow = rows[idx];
+            let matched: bool = r.boundary == boundary && r.provider_id == provider_id && r.provider_decl_id == expected_decl_id;
+            transition matched {
+                false -> find_checked_candidate_step(rows, idx + 1u64, boundary, provider_id, expected_decl_id, found_count, found_pos),
+                true -> {
+                    transition found_count >= 1u64 {
+                        true -> CheckedCandidateResult { ok: false, position: 0u64 },
+                        false -> find_checked_candidate_step(rows, idx + 1u64, boundary, provider_id, expected_decl_id, 1u64, idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine checked_float_machine_candidate(
+    rows: @[ProviderCandidateRow],
+    boundary: u32,
+    provider_id: u32,
+    expected_decl_id: u32
+) -> CheckedCandidateResult
+    terminates?
+{
+    find_checked_candidate_step(rows, 0u64, boundary, provider_id, expected_decl_id, 0u64, rows.length)
+}
+
+// Mirrors structural & operational invariants checked in `validate_boundary`.
+public machine validate_boundary_contract(
+    is_numeric_exec: bool,
+    actual_kind: u8,
+    expected_kind: u8,
+    is_callable_role: bool,
+    contract_nonzero: bool,
+    service_matches_contract: bool,
+    may_suspend: bool,
+    may_block: bool,
+    is_static_app: bool,
+    scalar_params_match: bool,
+    structural_params_empty: bool,
+    result_matches: bool,
+    normal_unconditional: bool,
+    extra_obligations_empty: bool
+) -> bool
+    terminates?
+{
+    is_numeric_exec && actual_kind == expected_kind && is_callable_role && contract_nonzero && service_matches_contract && !may_suspend && !may_block
+        && is_static_app && scalar_params_match && structural_params_empty && result_matches && normal_unconditional && extra_obligations_empty
+}

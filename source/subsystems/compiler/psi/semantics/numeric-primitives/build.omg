@@ -1,0 +1,8 @@
+use numeric_primitives_test.omg as nptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_numeric_primitives" };
+    _ = builder.tests.group::<|nptest|::PsiSemanticsNumericPrimitivesTests::run>();
+}
