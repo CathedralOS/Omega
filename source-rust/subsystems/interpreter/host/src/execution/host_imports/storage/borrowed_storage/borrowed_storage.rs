@@ -31,11 +31,59 @@ pub(in crate::execution::host_imports) enum StorageTransfer {
     ReplacePrefix,
 }
 
+#[derive(Clone, Copy)]
+struct CompactScalarArray {
+    length: usize,
+    elem_bytes: usize,
+    logical_scalar: ScalarType,
+    stored_scalar: ScalarType,
+}
+
+impl CompactScalarArray {
+    fn from_layout(layout: &NativeBorrowedStorageLayout) -> Option<Self> {
+        if layout.discriminators().next().is_some() || !layout.opaque_regions().is_empty() {
+            return None;
+        }
+        let [recipe] = layout.fields() else {
+            return None;
+        };
+        if recipe.byte_offset != 0 {
+            return None;
+        }
+        let mut path = layout.field_path(recipe);
+        if path.len() != 1 || path.next() != Some(Path::FixedIndex(0)) {
+            return None;
+        }
+        let [rep] = layout.field_repetitions(recipe) else {
+            return None;
+        };
+        if rep.path_position != 0 {
+            return None;
+        }
+        let elem_bytes = scalar_extent(recipe.stored_scalar).ok()?;
+        if rep.byte_stride as usize != elem_bytes {
+            return None;
+        }
+        let length = usize::try_from(rep.length).ok()?;
+        let extent = length.checked_mul(elem_bytes)?;
+        if layout.byte_size as usize != extent {
+            return None;
+        }
+        Some(Self {
+            length,
+            elem_bytes,
+            logical_scalar: recipe.logical_scalar,
+            stored_scalar: recipe.stored_scalar,
+        })
+    }
+}
+
 pub(in crate::execution::host_imports) struct CapturedStorage<'layout> {
     pub bytes: Vec<u8>,
     covered: Vec<(usize, usize)>,
     cells: Vec<NativeCell<'layout>>,
     layout: Option<&'layout NativeBorrowedStorageLayout>,
+    compact_array: Option<CompactScalarArray>,
     captured_paths: Vec<Vec<Path>>,
     primitive_byte_root: bool,
 }
@@ -171,6 +219,76 @@ impl<'layout> CapturedStorage<'layout> {
         let [buffer] = buffers else {
             return Err(invalid_operands());
         };
+        let compact_array = layout.and_then(CompactScalarArray::from_layout);
+        if let Some(arr) = compact_array {
+            let TerminalBoundaryStorageBuffer::Structural(buffer) = buffer else {
+                return Err(invalid_operands());
+            };
+            let Some(layout_ref) = layout else {
+                return Err(invalid_operands());
+            };
+            if layout_ref.structural_type != buffer.structural_type()
+                || buffer.argument_index() != expected_argument_index
+                || buffer.access() != access
+                || (transfer == StorageTransfer::ReplacePrefix
+                    && access != StructuralAccess::MutableBorrow)
+            {
+                return Err(invalid_operands());
+            }
+            let native_extent = layout_ref.byte_size as usize;
+            if byte_count > native_extent {
+                return Err(TerminalEffectRejection::new(
+                    "descriptor byte count exceeds the exact borrowed storage extent",
+                ));
+            }
+            let values = buffer.values();
+            let mut bytes = vec![0u8; native_extent.max(byte_count)];
+            let mut covered: Vec<(usize, usize)> = Vec::with_capacity(values.len());
+            for value in values {
+                let [Path::FixedIndex(raw_index)] = value.path.as_slice() else {
+                    return Err(invalid_operands());
+                };
+                let index = usize::try_from(*raw_index).map_err(|_| invalid_operands())?;
+                if index >= arr.length {
+                    return Err(invalid_operands());
+                }
+                let TerminalStorageContents::Scalar {
+                    value: ref scalar,
+                    stored_scalar,
+                } = value.contents
+                else {
+                    return Err(invalid_operands());
+                };
+                if stored_scalar != arr.stored_scalar || scalar.scalar_type() != arr.logical_scalar
+                {
+                    return Err(invalid_operands());
+                }
+                let offset = index * arr.elem_bytes;
+                let end = offset + arr.elem_bytes;
+                let raw = encode(scalar.clone(), stored_scalar)?;
+                bytes[offset..end].copy_from_slice(&raw[..arr.elem_bytes]);
+                covered.push((offset, end));
+            }
+            covered.sort_unstable();
+            if covered.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+                return Err(invalid_operands());
+            }
+            coalesce_intervals(&mut covered);
+            if transfer == StorageTransfer::Observe && !covered_range(&covered, 0, byte_count) {
+                return Err(TerminalEffectRejection::new(
+                    "borrowed storage has padding, overlap or unmodeled bytes",
+                ));
+            }
+            return Ok(Self {
+                bytes,
+                covered,
+                cells: Vec::new(),
+                layout,
+                compact_array: Some(arr),
+                captured_paths: Vec::new(),
+                primitive_byte_root: false,
+            });
+        }
         let mut cells = match layout {
             Some(layout) => geometry::expand(layout)?,
             None => Vec::new(),
@@ -260,6 +378,7 @@ impl<'layout> CapturedStorage<'layout> {
             covered.push((*offset, end));
             previous_end = end;
         }
+        coalesce_intervals(&mut covered);
         let native_extent = layout.map_or(previous_end, |layout| layout.byte_size as usize);
         if byte_count > native_extent {
             return Err(TerminalEffectRejection::new(
@@ -292,6 +411,7 @@ impl<'layout> CapturedStorage<'layout> {
             covered,
             cells,
             layout,
+            compact_array: None,
             primitive_byte_root,
             captured_paths: {
                 let mut paths = values
@@ -326,6 +446,17 @@ impl<'layout> CapturedStorage<'layout> {
         if self.primitive_byte_root && offset == 0 {
             return Ok(Vec::new());
         }
+        if let Some(arr) = self.compact_array {
+            if arr.elem_bytes == 1
+                && arr.logical_scalar == arr.stored_scalar
+                && matches!(arr.logical_scalar, ScalarType::Integer(word) if word.bits() == Some(8) && !word.is_address())
+                && offset < arr.length
+                && covered_range(&self.covered, offset, offset + 1)
+            {
+                return Ok(vec![Path::FixedIndex(offset as u64)]);
+            }
+            return Err(invalid_operands());
+        }
         let mut matches = self.cells.iter().filter(|cell| {
             cell.byte_offset == offset
                 && self.captured_paths.binary_search(&cell.path).is_ok()
@@ -354,6 +485,7 @@ impl<'layout> CapturedStorage<'layout> {
         let mut covered = self.covered.clone();
         covered.push((0, written));
         covered.sort_unstable();
+        coalesce_intervals(&mut covered);
         if let TerminalBoundaryStorageBuffer::Scalar(buffer) = buffer {
             let size = scalar_extent(buffer.storage_scalar_type())?;
             if !covered_range(&covered, 0, size) {
@@ -368,6 +500,30 @@ impl<'layout> CapturedStorage<'layout> {
         let TerminalBoundaryStorageBuffer::Structural(buffer) = buffer else {
             return Err(invalid_operands());
         };
+        if let Some(arr) = self.compact_array {
+            let mut values = Vec::with_capacity(arr.length);
+            for index in 0..arr.length {
+                let offset = index * arr.elem_bytes;
+                let end = offset + arr.elem_bytes;
+                if !covered_range(&covered, offset, end) {
+                    return Err(TerminalEffectRejection::new(
+                        "new active case has bytes neither supplied nor validly retained",
+                    ));
+                }
+                values.push(TerminalBoundaryStorageValue {
+                    path: vec![Path::FixedIndex(index as u64)],
+                    contents: TerminalStorageContents::Scalar {
+                        value: decode(
+                            self.bytes.get(offset..end).ok_or_else(invalid_operands)?,
+                            arr.stored_scalar,
+                            arr.logical_scalar,
+                        )?,
+                        stored_scalar: arr.stored_scalar,
+                    },
+                });
+            }
+            return buffer.replace(values);
+        }
         let layout = self.layout.ok_or_else(invalid_operands)?;
         let mut values: Vec<TerminalBoundaryStorageValue> = Vec::new();
         for cell in &self.cells {
@@ -421,6 +577,23 @@ impl<'layout> CapturedStorage<'layout> {
         }
         buffer.replace(values)
     }
+}
+
+fn coalesce_intervals(intervals: &mut Vec<(usize, usize)>) {
+    if intervals.len() <= 1 {
+        return;
+    }
+    let mut write = 0;
+    for read in 1..intervals.len() {
+        let (start, end) = intervals[read];
+        if start <= intervals[write].1 {
+            intervals[write].1 = intervals[write].1.max(end);
+        } else {
+            write += 1;
+            intervals[write] = (start, end);
+        }
+    }
+    intervals.truncate(write + 1);
 }
 
 fn covered_range(covered: &[(usize, usize)], start: usize, end: usize) -> bool {
