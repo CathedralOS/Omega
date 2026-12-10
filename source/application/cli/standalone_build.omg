@@ -721,7 +721,7 @@ machine parse_build_call_with_scan(
     {
         let ttok: |lex|::Token = ts.tokens[ti];
         let tgt: u8 = |sa_cor|::parse_target_name(src, ttok.start, ttok.len);
-        let sym: u8 = scan_nat_sym(src, ts, ti + 1, 0);
+        let sym: u8 = scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0);
         transition tgt == |sa_cor|::TGT_NONE {
             true -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
             _ -> ok_nat(cfg, st, r_slot, op_s, op_l, tgt, sym, ti + 1)
@@ -730,42 +730,91 @@ machine parse_build_call_with_scan(
     machine scan_nat_sym(
         src: @[u8],
         ts: @|lex|::TokenStream,
+        tgt: u8,
         k: u64,
-        depth: u64
+        depth: u64,
+        selected: u8,
+        locator_parts: u8
     ) -> u8
         terminates?
     {
         transition k < 4093 && k + 2 <= ts.count {
-            true -> step_ns(src, ts, k, depth),
+            true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts),
             _ -> |sa_cor|::NAT_SYM_NONE
         }
         machine step_ns(
             src: @[u8],
             ts: @|lex|::TokenStream,
+            tgt: u8,
             k: u64,
-            depth: u64
+            depth: u64,
+            selected: u8,
+            locator_parts: u8
         ) -> u8
             requires k < 4093
             terminates?
         {
-            let tk: |lex|::Token = ts.tokens[k];
-            let is_open: bool = tk.kind == |lex|::TOK_LPAREN || tk.kind == |lex|::TOK_LBRACE;
-            let is_close: bool = tk.kind == |lex|::TOK_RPAREN || tk.kind == |lex|::TOK_RBRACE;
-            let is_key: bool = tk.kind == |lex|::TOK_IDENT && (|sa_cor|::span_eq(src, tk.start, tk.len, "symbol") || |sa_cor|::span_eq(
+            let token: |lex|::Token = ts.tokens[k];
+            let value: |lex|::Token = ts.tokens[k + 2];
+            let is_open: bool = token.kind == |lex|::TOK_LPAREN || token.kind == |lex|::TOK_LBRACE;
+            let is_close: bool = token.kind == |lex|::TOK_RPAREN || token.kind == |lex|::TOK_RBRACE;
+            let is_string_field: bool = token.kind == |lex|::TOK_IDENT && ts.tokens[k + 1].kind == |lex|::TOK_COLON && value.kind == |lex|::TOK_STRING;
+            let is_symbol: bool = is_string_field && (|sa_cor|::span_eq(src, token.start, token.len, "symbol") || |sa_cor|::span_eq(
                 src,
-                tk.start,
-                tk.len,
+                token.start,
+                token.len,
                 "export"
-            )) && ts.tokens[k + 1].kind == |lex|::TOK_COLON && ts.tokens[k + 2].kind == |lex|::TOK_STRING;
-            let nd: u64 = match {
+            ));
+            let symbol: u8 = match is_symbol {
+                true -> classify_nat_sym(src, value.start, value.len),
+                _ -> selected
+            };
+            // The lldiv adapter accepts the same concrete C locator as the Rust host.
+            let linux: bool = tgt == |sa_cor|::TGT_LINUX_X86_64 || tgt == |sa_cor|::TGT_LINUX_ARM64;
+            let macos: bool = tgt == |sa_cor|::TGT_MACOS_X86_64 || tgt == |sa_cor|::TGT_MACOS_ARM64;
+            let windows: bool = tgt == |sa_cor|::TGT_WINDOWS_X86_64 || tgt == |sa_cor|::TGT_WINDOWS_ARM64;
+            let locator_field: bool = depth == 2 && is_string_field;
+            let field: u8 = match locator_field {
+                true ->
+                    match {
+                        linux && |sa_cor|::span_eq(src, token.start, token.len, "object") && |sa_cor|::span_eq(src, value.start, value.len, "\"libc.so.6\"") ->
+                            1,
+                        macos && |sa_cor|::span_eq(src, token.start, token.len, "install_name") && |sa_cor|::span_eq(src, value.start, value.len, "\"/usr/lib/libSystem.B.dylib\"") ->
+                            1,
+                        windows && |sa_cor|::span_eq(src, token.start, token.len, "library") && |sa_cor|::span_eq(src, value.start, value.len, "\"api-ms-win-crt-utility-l1-1-0.dll\"") ->
+                            1,
+                        |sa_cor|::span_eq(src, token.start, token.len, "symbol") && ((linux && |sa_cor|::span_eq(src, value.start, value.len, "\"lldiv\"")) || (macos && |sa_cor|::span_eq(src, value.start, value.len, "\"_lldiv\""))) ->
+                            2,
+                        windows && |sa_cor|::span_eq(src, token.start, token.len, "export") && |sa_cor|::span_eq(src, value.start, value.len, "\"lldiv\"") -> 2,
+                        linux && |sa_cor|::span_eq(src, token.start, token.len, "version") && ((tgt == |sa_cor|::TGT_LINUX_X86_64 && |sa_cor|::span_eq(src, value.start, value.len, "\"GLIBC_2.2.5\"")) || (tgt == |sa_cor|::TGT_LINUX_ARM64 && |sa_cor|::span_eq(src, value.start, value.len, "\"GLIBC_2.17\""))) ->
+                            4,
+                        _ -> 0
+                    },
+                _ -> 0
+            };
+            let locator: u8 = match {
+                depth == 0 && |sa_cor|::span_eq(src, token.start, token.len, "DllImport") -> 8,
+                depth == 1 && ((linux && |sa_cor|::span_eq(src, token.start, token.len, "ElfVersioned")) || (macos && |sa_cor|::span_eq(src, token.start, token.len, "MachODylibSymbol")) || (windows && |sa_cor|::span_eq(src, token.start, token.len, "PeByName"))) ->
+                    16,
+                _ -> 0
+            };
+            let expected: u8 = match linux {
+                true -> 31,
+                _ -> 27
+            };
+            let next_depth: u64 = match {
                 is_open && depth < 32 -> depth + 1,
                 is_close && depth > 0 -> depth - 1,
                 _ -> depth
             };
             transition {
-                depth == 0 && (tk.kind == |lex|::TOK_RPAREN || tk.kind == |lex|::TOK_SEMI) -> |sa_cor|::NAT_SYM_NONE,
-                is_key -> classify_nat_sym(src, ts.tokens[k + 2].start, ts.tokens[k + 2].len),
-                _ -> scan_nat_sym(src, ts, k + 1, nd)
+                depth == 0 && (token.kind == |lex|::TOK_RPAREN || token.kind == |lex|::TOK_SEMI) ->
+                    match selected == |sa_cor|::NAT_SYM_LLDIV && locator_parts == expected {
+                        true -> selected,
+                        _ -> |sa_cor|::NAT_SYM_NONE
+                    },
+                is_symbol && symbol != |sa_cor|::NAT_SYM_LLDIV -> symbol,
+                _ -> scan_nat_sym(src, ts, tgt, k + 1, next_depth, symbol, locator_parts | field | locator)
             }
         }
         machine classify_nat_sym(
@@ -802,6 +851,7 @@ machine parse_build_call_with_scan(
                     |sa_cor|::span_eq(src, ns, nl, "toupper") -> |sa_cor|::NAT_SYM_TOUPPER,
                     |sa_cor|::span_eq(src, ns, nl, "inet_makeaddr") -> |sa_cor|::NAT_SYM_INET_MAKEADDR,
                     |sa_cor|::span_eq(src, ns, nl, "inet_lnaof") -> |sa_cor|::NAT_SYM_INET_LNAOF,
+                    |sa_cor|::span_eq(src, ns, nl, "lldiv") -> |sa_cor|::NAT_SYM_LLDIV,
                     _ -> |sa_cor|::NAT_SYM_NONE
                 }
             }
