@@ -1,0 +1,1568 @@
+// Candidate-view legality, live-point span compression, incremental reuse horizon, and validation counts.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/admission/allocation_legality/` 1:1.
+
+use allocator_availability.omg as avail;
+use fixed_views.omg as fv;
+
+public const LEGAL_OK: u8 = 0u8;
+public const LEGAL_ERR_UNKNOWN_CLASS: u8 = 1u8;
+public const LEGAL_ERR_UNKNOWN_FIXED_VIEW: u8 = 2u8;
+public const LEGAL_ERR_ILLEGAL_FIXED_VIEW: u8 = 3u8;
+public const LEGAL_ERR_NO_CANDIDATE_VIEWS: u8 = 4u8;
+public const LEGAL_ERR_POINT_OVERFLOW: u8 = 5u8;
+public const LEGAL_ERR_CAPACITY: u8 = 6u8;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public data UnitFragment [copy] {
+    block: u32;
+    start: u32;
+    end: u32;
+}
+
+public data UnitAction [copy] {
+    block: u32;
+    point: u32;
+}
+
+public data ArchUnitRow [copy] {
+    unit: u16;
+    frags_start: u64;
+    frags_len: u64;
+    actions_start: u64;
+    actions_len: u64;
+}
+
+public data BlockDomain [copy] {
+    block: u32;
+    start: u32;
+    end: u32;
+}
+
+public data VirtualFragment [copy] {
+    block: u32;
+    start: u32;
+    end: u32;
+}
+
+public data VirtualOccurrence [copy] {
+    point: u32;
+    access: u8;
+}
+
+public data LegalitySpan [copy] {
+    block: u32;
+    start: u32;
+    end: u32;
+    cands_start: u64;
+    cands_len: u64;
+}
+
+public data SpanComputeResult [copy] {
+    status: u8;
+    error_view: u16;
+    error_block: u32;
+    error_point: u32;
+    span_count: u64;
+    cand_pool_len: u64;
+}
+
+public data FunctionCounts [copy] {
+    ok: bool;
+    virtual_register_count: u64;
+    point_count: u64;
+    candidate_count: u64;
+    entry_transition_count: u64;
+}
+
+machine frag_partition_point(
+    frags: @[UnitFragment],
+    start: u64,
+    lo: u64,
+    hi: u64,
+    point: u32
+) -> u64
+    terminates?
+{
+    transition (lo >= hi || start > frags.length || hi > frags.length - start) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (frags[start + mid].start <= point) {
+                true -> frag_partition_point(frags, start, mid + 1u64, hi, point),
+                false -> frag_partition_point(frags, start, lo, mid, point)
+            }
+        }
+    }
+}
+
+machine action_lower_bound(
+    actions: @[UnitAction],
+    start: u64,
+    lo: u64,
+    hi: u64,
+    point: u32
+) -> u64
+    terminates?
+{
+    transition (lo >= hi || start > actions.length || hi > actions.length - start) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (actions[start + mid].point < point) {
+                true -> action_lower_bound(actions, start, mid + 1u64, hi, point),
+                false -> action_lower_bound(actions, start, lo, mid, point)
+            }
+        }
+    }
+}
+
+machine action_matches_block(
+    actions: @[UnitAction],
+    start: u64,
+    len: u64,
+    idx: u64,
+    block: u32,
+    point: u32
+) -> bool
+    terminates?
+{
+    transition (idx >= len || start > actions.length || idx >= actions.length - start) {
+        true -> false,
+        false -> {
+            let act: UnitAction = actions[start + idx];
+            transition (act.point != point) {
+                true -> false,
+                false -> {
+                    transition (act.block == block) {
+                        true -> true,
+                        false -> action_matches_block(actions, start, len, idx + 1u64, block, point)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine frag_contains_point(
+    frags: @[UnitFragment],
+    start: u64,
+    fpos: u64,
+    point: u32
+) -> bool {
+    transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
+        true -> {
+            let idx: u64 = start + (fpos - 1u64);
+            transition (idx < frags.length) {
+                true -> {
+                    point < frags[idx].end
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine frag_contains_block_point(
+    frags: @[UnitFragment],
+    start: u64,
+    fpos: u64,
+    block: u32,
+    point: u32
+) -> bool {
+    transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
+        true -> {
+            let idx: u64 = start + (fpos - 1u64);
+            transition (idx < frags.length) {
+                true -> {
+                    let f: UnitFragment = frags[idx];
+                    f.block == block && point < f.end
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+public machine unit_active_at_point(
+    row: ArchUnitRow,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    point: u32
+) -> bool
+    terminates?
+{
+    let fpos: u64 = frag_partition_point(frags, row.frags_start, 0u64, row.frags_len, point);
+    transition (frag_contains_point(frags, row.frags_start, fpos, point)) {
+        true -> true,
+        false -> {
+            let apos: u64 = action_lower_bound(actions, row.actions_start, 0u64, row.actions_len, point);
+            transition (apos < row.actions_len && row.actions_start <= actions.length && apos < actions.length - row.actions_start) {
+                true -> {
+                    actions[row.actions_start + apos].point == point
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine unit_active_in_block_at_point(
+    row: ArchUnitRow,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    block: u32,
+    point: u32
+) -> bool
+    terminates?
+{
+    let fpos: u64 = frag_partition_point(frags, row.frags_start, 0u64, row.frags_len, point);
+    transition (frag_contains_block_point(frags, row.frags_start, fpos, block, point)) {
+        true -> true,
+        false -> {
+            let apos: u64 = action_lower_bound(actions, row.actions_start, 0u64, row.actions_len, point);
+            action_matches_block(actions, row.actions_start, row.actions_len, apos, block, point)
+        }
+    }
+}
+
+machine find_arch_unit_row(
+    arch_units: @[ArchUnitRow],
+    lo: u64,
+    hi: u64,
+    unit: u16
+) -> u64
+    terminates?
+{
+    transition (lo >= hi || hi > arch_units.length) {
+        true -> arch_units.length,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: u16 = arch_units[mid].unit;
+            transition (cur == unit) {
+                true -> mid,
+                false -> {
+                    transition (cur < unit) {
+                        true -> find_arch_unit_row(arch_units, mid + 1u64, hi, unit),
+                        false -> find_arch_unit_row(arch_units, lo, mid, unit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine arch_row_active(
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    ridx: u64,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    block: u32,
+    point: u32
+) -> bool
+    terminates?
+{
+    transition (ridx < arch_len && ridx < arch_units.length) {
+        true -> unit_active_in_block_at_point(arch_units[ridx], frags, actions, block, point),
+        false -> false
+    }
+}
+
+machine units_conflict_arch(
+    all_units: @[u16],
+    u_start: u64,
+    u_len: u64,
+    offset: u64,
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    block: u32,
+    point: u32
+) -> bool
+    terminates?
+{
+    transition (offset >= u_len || u_start > all_units.length || offset >= all_units.length - u_start) {
+        true -> false,
+        false -> {
+            let unit: u16 = all_units[u_start + offset];
+            let ridx: u64 = find_arch_unit_row(arch_units, 0u64, arch_len, unit);
+            transition (arch_row_active(arch_units, arch_len, ridx, frags, actions, block, point)) {
+                true -> true,
+                false -> units_conflict_arch(all_units, u_start, u_len, offset + 1u64, arch_units, arch_len, frags, actions, block, point)
+            }
+        }
+    }
+}
+
+machine units_any_reserved(
+    all_units: @[u16],
+    u_start: u64,
+    u_len: u64,
+    offset: u64,
+    reserved: @[u16],
+    reserved_len: u64
+) -> bool
+    terminates?
+{
+    transition (offset >= u_len || u_start > all_units.length || offset >= all_units.length - u_start) {
+        true -> false,
+        false -> {
+            transition (|avail|::binary_search_u16(reserved, reserved_len, all_units[u_start + offset])) {
+                true -> true,
+                false -> units_any_reserved(all_units, u_start, u_len, offset + 1u64, reserved, reserved_len)
+            }
+        }
+    }
+}
+
+public machine view_conflicts_at_point(
+    view: |avail|::RegisterViewDesc,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    block: u32,
+    point: u32,
+    check_write_units: bool
+) -> bool
+    terminates?
+{
+    transition (units_any_reserved(all_units, view.units_start, view.units_len, 0u64, reserved, reserved_len) || units_any_reserved(
+            all_units,
+            view.write_units_start,
+            view.write_units_len,
+            0u64,
+            reserved,
+            reserved_len
+        )) {
+        true -> true,
+        false -> {
+            transition (units_conflict_arch(all_units, view.units_start, view.units_len, 0u64, arch_units, arch_len, frags, actions, block, point)) {
+                true -> true,
+                false -> {
+                    transition (check_write_units) {
+                        true ->
+                            units_conflict_arch(
+                                all_units,
+                                view.write_units_start,
+                                view.write_units_len,
+                                0u64,
+                                arch_units,
+                                arch_len,
+                                frags,
+                                actions,
+                                block,
+                                point
+                            ),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_push_candidate(
+    ok: bool,
+    vid: u16,
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    block: u32,
+    point: u32,
+    check_write_units: bool,
+    out_pool: @mutable [u16],
+    out_pos: u64
+) -> u64
+    terminates?
+{
+    transition (ok) {
+        true -> {
+            let vidx: u64 = |avail|::lookup_view_index(views, view_len, vid);
+            transition (vidx < view_len && vidx < views.length) {
+                true -> {
+                    let v: |avail|::RegisterViewDesc = views[vidx];
+                    transition (v.allocatable && !view_conflicts_at_point(
+                            v,
+                            all_units,
+                            reserved,
+                            reserved_len,
+                            arch_units,
+                            arch_len,
+                            frags,
+                            actions,
+                            block,
+                            point,
+                            check_write_units
+                        ) && out_pos < out_pool.length) {
+                        true -> {
+                            out_pool[out_pos] = vid;
+                            out_pos + 1u64
+                        },
+                        false -> out_pos
+                    }
+                },
+                false -> out_pos
+            }
+        },
+        false -> out_pos
+    }
+}
+
+machine collect_unconstrained_candidates_loop(
+    class_view_ids: @[u16],
+    cv_start: u64,
+    cv_len: u64,
+    offset: u64,
+    available: @[u16],
+    avail_start: u64,
+    avail_len: u64,
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    block: u32,
+    point: u32,
+    check_write_units: bool,
+    out_pool: @mutable [u16],
+    out_pos: u64
+) -> u64
+    terminates?
+{
+    transition (offset >= cv_len || cv_start > class_view_ids.length || offset >= class_view_ids.length - cv_start) {
+        true -> out_pos,
+        false -> {
+            let vid: u16 = class_view_ids[cv_start + offset];
+            let ok: bool = |fv|::binary_search_u16_slice(available, avail_start, avail_len, vid);
+            let next_pos: u64 = try_push_candidate(
+                ok,
+                vid,
+                views,
+                view_len,
+                all_units,
+                reserved,
+                reserved_len,
+                arch_units,
+                arch_len,
+                frags,
+                actions,
+                block,
+                point,
+                check_write_units,
+                out_pool,
+                out_pos
+            );
+            collect_unconstrained_candidates_loop(
+                class_view_ids,
+                cv_start,
+                cv_len,
+                offset + 1u64,
+                available,
+                avail_start,
+                avail_len,
+                views,
+                view_len,
+                all_units,
+                reserved,
+                reserved_len,
+                arch_units,
+                arch_len,
+                frags,
+                actions,
+                block,
+                point,
+                check_write_units,
+                out_pool,
+                next_pos
+            )
+        }
+    }
+}
+
+machine slices_equal_u16(
+    buf: @[u16],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    terminates?
+{
+    transition (offset >= len) {
+        true -> true,
+        false -> {
+            transition (a_start > buf.length || b_start > buf.length || offset >= buf.length - a_start || offset >= buf.length - b_start) {
+                true -> false,
+                false -> {
+                    transition (buf[a_start + offset] != buf[b_start + offset]) {
+                        true -> false,
+                        false -> slices_equal_u16(buf, a_start, b_start, len, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_write_point(
+    occurrences: @[VirtualOccurrence],
+    o_start: u64,
+    o_len: u64,
+    offset: u64,
+    point: u32
+) -> bool
+    terminates?
+{
+    transition (offset >= o_len || o_start > occurrences.length || offset >= occurrences.length - o_start) {
+        true -> false,
+        false -> {
+            let occ: VirtualOccurrence = occurrences[o_start + offset];
+            transition (occ.point == point && occ.access != ACCESS_USE) {
+                true -> true,
+                false -> is_write_point(occurrences, o_start, o_len, offset + 1u64, point)
+            }
+        }
+    }
+}
+
+machine prev_span_matches(
+    out_spans: @[LegalitySpan],
+    frag_span_offset: u64,
+    span_count: u64,
+    pool: @[u16],
+    cand_start: u64,
+    cand_len: u64
+) -> bool
+    terminates?
+{
+    transition (span_count > frag_span_offset && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
+        true -> {
+            let prev: LegalitySpan = out_spans[span_count - 1u64];
+            prev.cands_len == cand_len && slices_equal_u16(pool, prev.cands_start, cand_start, cand_len, 0u64)
+        },
+        false -> false
+    }
+}
+
+machine bounded_add_u64(
+    a: u64,
+    b: u64,
+    cap: u64
+) -> u64 {
+    transition (b <= cap && a <= cap - b) {
+        true -> {
+            a + b
+        },
+        false -> a
+    }
+}
+
+machine sat_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> {
+            a - b
+        },
+        false -> 0u64
+    }
+}
+
+machine merge_or_push_span(
+    out_spans: @mutable [LegalitySpan],
+    frag_span_offset: u64,
+    span_count: u64,
+    pool: @[u16],
+    block: u32,
+    start: u32,
+    end: u32,
+    cand_start: u64,
+    cand_len: u64
+) -> SpanComputeResult
+    terminates?
+{
+    let can_merge: bool = prev_span_matches(out_spans, frag_span_offset, span_count, pool, cand_start, cand_len);
+    transition (can_merge && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
+        true -> {
+            let prev: LegalitySpan = out_spans[span_count - 1u64];
+            out_spans[span_count - 1u64] = LegalitySpan {
+                block: prev.block,
+                start: prev.start,
+                end: end,
+                cands_start: prev.cands_start,
+                cands_len: prev.cands_len
+            };
+            SpanComputeResult {
+                status: LEGAL_OK,
+                error_view: 0u16,
+                error_block: 0u32,
+                error_point: 0u32,
+                span_count: span_count,
+                cand_pool_len: cand_start
+            }
+        },
+        false -> {
+            transition (span_count >= out_spans.length) {
+                true ->
+                    SpanComputeResult {
+                        status: LEGAL_ERR_CAPACITY,
+                        error_view: 0u16,
+                        error_block: block,
+                        error_point: start,
+                        span_count: span_count,
+                        cand_pool_len: cand_start
+                    },
+                false -> {
+                    out_spans[span_count] = LegalitySpan {
+                        block: block,
+                        start: start,
+                        end: end,
+                        cands_start: cand_start,
+                        cands_len: cand_len
+                    };
+                    SpanComputeResult {
+                        status: LEGAL_OK,
+                        error_view: 0u16,
+                        error_block: 0u32,
+                        error_point: 0u32,
+                        span_count: span_count + 1u64,
+                        cand_pool_len: bounded_add_u64(cand_start, cand_len, pool.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine first_vfrag_block(
+    vfrags: @[VirtualFragment],
+    vf_start: u64,
+    has_entry: bool
+) -> u32 {
+    transition (has_entry && vf_start < vfrags.length) {
+        true -> vfrags[vf_start].block,
+        false -> 0u32
+    }
+}
+
+machine first_vfrag_start(
+    vfrags: @[VirtualFragment],
+    vf_start: u64,
+    has_entry: bool
+) -> u32 {
+    transition (has_entry && vf_start < vfrags.length) {
+        true -> vfrags[vf_start].start,
+        false -> 0u32
+    }
+}
+
+machine resolve_fixed_at_point(
+    pinned: |fv|::FixedViewResult,
+    constraints: @[|fv|::VirtualFixedConstraint],
+    c_start: u64,
+    c_len: u64,
+    block: u32,
+    point: u32,
+    has_entry: bool,
+    entry_block: u32,
+    entry_point: u32
+) -> |fv|::FixedViewResult
+    terminates?
+{
+    transition (pinned.status == |fv|::FIXED_ONE) {
+        true -> pinned,
+        false -> |fv|::at_live_point(constraints, c_start, c_len, block, point, has_entry, entry_block, entry_point)
+    }
+}
+
+public machine compute_live_point_spans(
+    reg_class: u16,
+    class_desc: |avail|::RegisterClassDesc,
+    class_view_ids: @[u16],
+    available: @[u16],
+    avail_start: u64,
+    avail_len: u64,
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    unit_frags: @[UnitFragment],
+    unit_actions: @[UnitAction],
+    vfrags: @[VirtualFragment],
+    vf_start: u64,
+    vf_len: u64,
+    constraints: @[|fv|::VirtualFixedConstraint],
+    c_start: u64,
+    c_len: u64,
+    occurrences: @[VirtualOccurrence],
+    o_start: u64,
+    o_len: u64,
+    has_owner: bool,
+    owner_view: u16,
+    out_spans: @mutable [LegalitySpan],
+    out_pool: @mutable [u16]
+) -> SpanComputeResult
+    terminates?
+{
+    let pinned: |fv|::FixedViewResult = |fv|::pinned_execution_owner(has_owner, owner_view, available, avail_start, avail_len, constraints, c_start, c_len);
+    let has_entry: bool = vf_len > 0u64 && vf_start < vfrags.length;
+    let entry_block: u32 = first_vfrag_block(vfrags, vf_start, has_entry);
+    let entry_point: u32 = first_vfrag_start(vfrags, vf_start, has_entry);
+    compute_vfrags_loop(
+        reg_class,
+        class_desc,
+        class_view_ids,
+        available,
+        avail_start,
+        avail_len,
+        views,
+        view_len,
+        all_units,
+        reserved,
+        reserved_len,
+        arch_units,
+        arch_len,
+        unit_frags,
+        unit_actions,
+        vfrags,
+        vf_start,
+        vf_len,
+        0u64,
+        constraints,
+        c_start,
+        c_len,
+        occurrences,
+        o_start,
+        o_len,
+        pinned,
+        has_entry,
+        entry_block,
+        entry_point,
+        out_spans,
+        0u64,
+        out_pool,
+        0u64
+    )
+}
+
+machine compute_vfrags_loop(
+    reg_class: u16,
+    class_desc: |avail|::RegisterClassDesc,
+    class_view_ids: @[u16],
+    available: @[u16],
+    avail_start: u64,
+    avail_len: u64,
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    unit_frags: @[UnitFragment],
+    unit_actions: @[UnitAction],
+    vfrags: @[VirtualFragment],
+    vf_start: u64,
+    vf_len: u64,
+    vf_idx: u64,
+    constraints: @[|fv|::VirtualFixedConstraint],
+    c_start: u64,
+    c_len: u64,
+    occurrences: @[VirtualOccurrence],
+    o_start: u64,
+    o_len: u64,
+    pinned: |fv|::FixedViewResult,
+    has_entry: bool,
+    entry_block: u32,
+    entry_point: u32,
+    out_spans: @mutable [LegalitySpan],
+    span_count: u64,
+    out_pool: @mutable [u16],
+    pool_len: u64
+) -> SpanComputeResult
+    terminates?
+{
+    transition (vf_idx >= vf_len || vf_start > vfrags.length || vf_idx >= vfrags.length - vf_start) {
+        true -> SpanComputeResult {
+                status: LEGAL_OK,
+                error_view: 0u16,
+                error_block: 0u32,
+                error_point: 0u32,
+                span_count: span_count,
+                cand_pool_len: pool_len
+            },
+        false -> {
+            let frag: VirtualFragment = vfrags[vf_start + vf_idx];
+            let res: SpanComputeResult = compute_frag_points_loop(
+                reg_class,
+                class_desc,
+                class_view_ids,
+                available,
+                avail_start,
+                avail_len,
+                views,
+                view_len,
+                all_units,
+                reserved,
+                reserved_len,
+                arch_units,
+                arch_len,
+                unit_frags,
+                unit_actions,
+                frag.block,
+                frag.start,
+                frag.end,
+                constraints,
+                c_start,
+                c_len,
+                occurrences,
+                o_start,
+                o_len,
+                pinned,
+                has_entry,
+                entry_block,
+                entry_point,
+                out_spans,
+                span_count,
+                span_count,
+                out_pool,
+                pool_len
+            );
+            transition (res.status != LEGAL_OK) {
+                true -> res,
+                false ->
+                    compute_vfrags_loop(
+                        reg_class,
+                        class_desc,
+                        class_view_ids,
+                        available,
+                        avail_start,
+                        avail_len,
+                        views,
+                        view_len,
+                        all_units,
+                        reserved,
+                        reserved_len,
+                        arch_units,
+                        arch_len,
+                        unit_frags,
+                        unit_actions,
+                        vfrags,
+                        vf_start,
+                        vf_len,
+                        vf_idx + 1u64,
+                        constraints,
+                        c_start,
+                        c_len,
+                        occurrences,
+                        o_start,
+                        o_len,
+                        pinned,
+                        has_entry,
+                        entry_block,
+                        entry_point,
+                        out_spans,
+                        res.span_count,
+                        out_pool,
+                        res.cand_pool_len
+                    )
+            }
+        }
+    }
+}
+
+machine compute_frag_points_loop(
+    reg_class: u16,
+    class_desc: |avail|::RegisterClassDesc,
+    class_view_ids: @[u16],
+    available: @[u16],
+    avail_start: u64,
+    avail_len: u64,
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    arch_units: @[ArchUnitRow],
+    arch_len: u64,
+    unit_frags: @[UnitFragment],
+    unit_actions: @[UnitAction],
+    block: u32,
+    point: u32,
+    frag_end: u32,
+    constraints: @[|fv|::VirtualFixedConstraint],
+    c_start: u64,
+    c_len: u64,
+    occurrences: @[VirtualOccurrence],
+    o_start: u64,
+    o_len: u64,
+    pinned: |fv|::FixedViewResult,
+    has_entry: bool,
+    entry_block: u32,
+    entry_point: u32,
+    out_spans: @mutable [LegalitySpan],
+    frag_span_offset: u64,
+    span_count: u64,
+    out_pool: @mutable [u16],
+    pool_len: u64
+) -> SpanComputeResult
+    terminates?
+{
+    transition (point >= frag_end) {
+        true -> SpanComputeResult {
+                status: LEGAL_OK,
+                error_view: 0u16,
+                error_block: 0u32,
+                error_point: 0u32,
+                span_count: span_count,
+                cand_pool_len: pool_len
+            },
+        false -> {
+            let fixed: |fv|::FixedViewResult = resolve_fixed_at_point(pinned, constraints, c_start, c_len, block, point, has_entry, entry_block, entry_point);
+            transition (fixed.status == |fv|::FIXED_AMBIGUOUS) {
+                true ->
+                    SpanComputeResult {
+                        status: LEGAL_ERR_ILLEGAL_FIXED_VIEW,
+                        error_view: fixed.view,
+                        error_block: block,
+                        error_point: point,
+                        span_count: span_count,
+                        cand_pool_len: pool_len
+                    },
+                false -> {
+                    let is_write: bool = is_write_point(occurrences, o_start, o_len, 0u64, point);
+                    let cand_start: u64 = pool_len;
+                    transition (fixed.status == |fv|::FIXED_ONE) {
+                        true -> {
+                            let vidx: u64 = |avail|::lookup_view_index(views, view_len, fixed.view);
+                            transition (vidx >= view_len || vidx >= views.length) {
+                                true ->
+                                    SpanComputeResult {
+                                        status: LEGAL_ERR_UNKNOWN_FIXED_VIEW,
+                                        error_view: fixed.view,
+                                        error_block: block,
+                                        error_point: point,
+                                        span_count: span_count,
+                                        cand_pool_len: pool_len
+                                    },
+                                false -> {
+                                    let v: |avail|::RegisterViewDesc = views[vidx];
+                                    transition (v.class_id != reg_class) {
+                                        true ->
+                                            SpanComputeResult {
+                                                status: LEGAL_ERR_UNKNOWN_FIXED_VIEW,
+                                                error_view: fixed.view,
+                                                error_block: block,
+                                                error_point: point,
+                                                span_count: span_count,
+                                                cand_pool_len: pool_len
+                                            },
+                                        false -> {
+                                            transition (view_conflicts_at_point(
+                                                    v,
+                                                    all_units,
+                                                    reserved,
+                                                    reserved_len,
+                                                    arch_units,
+                                                    arch_len,
+                                                    unit_frags,
+                                                    unit_actions,
+                                                    block,
+                                                    point,
+                                                    is_write
+                                                )) {
+                                                true ->
+                                                    SpanComputeResult {
+                                                        status: LEGAL_ERR_ILLEGAL_FIXED_VIEW,
+                                                        error_view: fixed.view,
+                                                        error_block: block,
+                                                        error_point: point,
+                                                        span_count: span_count,
+                                                        cand_pool_len: pool_len
+                                                    },
+                                                false -> {
+                                                    transition (cand_start >= out_pool.length) {
+                                                        true ->
+                                                            SpanComputeResult {
+                                                                status: LEGAL_ERR_CAPACITY,
+                                                                error_view: 0u16,
+                                                                error_block: block,
+                                                                error_point: point,
+                                                                span_count: span_count,
+                                                                cand_pool_len: pool_len
+                                                            },
+                                                        false -> {
+                                                            out_pool[cand_start] = fixed.view;
+                                                            let step: SpanComputeResult = merge_or_push_span(
+                                                                out_spans,
+                                                                frag_span_offset,
+                                                                span_count,
+                                                                out_pool,
+                                                                block,
+                                                                point,
+                                                                point + 1u32,
+                                                                cand_start,
+                                                                1u64
+                                                            );
+                                                            transition (step.status != LEGAL_OK) {
+                                                                true -> step,
+                                                                false ->
+                                                                    compute_frag_points_loop(
+                                                                        reg_class,
+                                                                        class_desc,
+                                                                        class_view_ids,
+                                                                        available,
+                                                                        avail_start,
+                                                                        avail_len,
+                                                                        views,
+                                                                        view_len,
+                                                                        all_units,
+                                                                        reserved,
+                                                                        reserved_len,
+                                                                        arch_units,
+                                                                        arch_len,
+                                                                        unit_frags,
+                                                                        unit_actions,
+                                                                        block,
+                                                                        point + 1u32,
+                                                                        frag_end,
+                                                                        constraints,
+                                                                        c_start,
+                                                                        c_len,
+                                                                        occurrences,
+                                                                        o_start,
+                                                                        o_len,
+                                                                        pinned,
+                                                                        has_entry,
+                                                                        entry_block,
+                                                                        entry_point,
+                                                                        out_spans,
+                                                                        frag_span_offset,
+                                                                        step.span_count,
+                                                                        out_pool,
+                                                                        step.cand_pool_len
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let new_pool: u64 = collect_unconstrained_candidates_loop(
+                                class_view_ids,
+                                class_desc.views_start,
+                                class_desc.views_len,
+                                0u64,
+                                available,
+                                avail_start,
+                                avail_len,
+                                views,
+                                view_len,
+                                all_units,
+                                reserved,
+                                reserved_len,
+                                arch_units,
+                                arch_len,
+                                unit_frags,
+                                unit_actions,
+                                block,
+                                point,
+                                is_write,
+                                out_pool,
+                                cand_start
+                            );
+                            let cand_len: u64 = sat_sub_u64(new_pool, cand_start);
+                            transition (cand_len == 0u64) {
+                                true ->
+                                    SpanComputeResult {
+                                        status: LEGAL_ERR_NO_CANDIDATE_VIEWS,
+                                        error_view: 0u16,
+                                        error_block: block,
+                                        error_point: point,
+                                        span_count: span_count,
+                                        cand_pool_len: pool_len
+                                    },
+                                false -> {
+                                    let step: SpanComputeResult = merge_or_push_span(
+                                        out_spans,
+                                        frag_span_offset,
+                                        span_count,
+                                        out_pool,
+                                        block,
+                                        point,
+                                        point + 1u32,
+                                        cand_start,
+                                        cand_len
+                                    );
+                                    transition (step.status != LEGAL_OK) {
+                                        true -> step,
+                                        false ->
+                                            compute_frag_points_loop(
+                                                reg_class,
+                                                class_desc,
+                                                class_view_ids,
+                                                available,
+                                                avail_start,
+                                                avail_len,
+                                                views,
+                                                view_len,
+                                                all_units,
+                                                reserved,
+                                                reserved_len,
+                                                arch_units,
+                                                arch_len,
+                                                unit_frags,
+                                                unit_actions,
+                                                block,
+                                                point + 1u32,
+                                                frag_end,
+                                                constraints,
+                                                c_start,
+                                                c_len,
+                                                occurrences,
+                                                o_start,
+                                                o_len,
+                                                pinned,
+                                                has_entry,
+                                                entry_block,
+                                                entry_point,
+                                                out_spans,
+                                                frag_span_offset,
+                                                step.span_count,
+                                                out_pool,
+                                                step.cand_pool_len
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine min_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition (a < b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine first_unit_diff_point(
+    left: ArchUnitRow,
+    left_frags: @[UnitFragment],
+    left_actions: @[UnitAction],
+    right: ArchUnitRow,
+    right_frags: @[UnitFragment],
+    right_actions: @[UnitAction]
+) -> u32
+    terminates?
+{
+    let f_limit: u32 = diff_frags_loop(left, left_frags, right, right_frags, 0u64, 4294967295u32);
+    diff_actions_loop(left, left_actions, right, right_actions, 0u64, f_limit)
+}
+
+machine diff_frags_loop(
+    left: ArchUnitRow,
+    left_frags: @[UnitFragment],
+    right: ArchUnitRow,
+    right_frags: @[UnitFragment],
+    idx: u64,
+    limit: u32
+) -> u32
+    terminates?
+{
+    transition (idx >= left.frags_len || idx >= right.frags_len) {
+        true -> {
+            transition (left.frags_len == right.frags_len) {
+                true -> limit,
+                false -> {
+                    transition (idx < left.frags_len && left.frags_start <= left_frags.length && idx < left_frags.length - left.frags_start) {
+                        true -> min_u32(limit, left_frags[left.frags_start + idx].start),
+                        false -> {
+                            transition (idx < right.frags_len && right.frags_start <= right_frags.length && idx < right_frags.length - right.frags_start) {
+                                true -> min_u32(limit, right_frags[right.frags_start + idx].start),
+                                false -> limit
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (left.frags_start > left_frags.length || idx >= left_frags.length - left.frags_start || right.frags_start > right_frags.length
+                    || idx >= right_frags.length - right.frags_start) {
+                true -> limit,
+                false -> {
+                    let a: UnitFragment = left_frags[left.frags_start + idx];
+                    let b: UnitFragment = right_frags[right.frags_start + idx];
+                    transition (a.block != b.block || a.start != b.start || a.end != b.end) {
+                        true -> {
+                            transition (a.block == b.block && a.start == b.start) {
+                                true -> min_u32(limit, min_u32(a.end, b.end)),
+                                false -> min_u32(limit, min_u32(a.start, b.start))
+                            }
+                        },
+                        false -> diff_frags_loop(left, left_frags, right, right_frags, idx + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine diff_actions_loop(
+    left: ArchUnitRow,
+    left_actions: @[UnitAction],
+    right: ArchUnitRow,
+    right_actions: @[UnitAction],
+    idx: u64,
+    limit: u32
+) -> u32
+    terminates?
+{
+    transition (idx >= left.actions_len || idx >= right.actions_len) {
+        true -> {
+            transition (left.actions_len == right.actions_len) {
+                true -> limit,
+                false -> {
+                    transition (idx < left.actions_len && left.actions_start <= left_actions.length && idx < left_actions.length - left.actions_start) {
+                        true -> min_u32(limit, left_actions[left.actions_start + idx].point),
+                        false -> {
+                            transition (idx < right.actions_len && right.actions_start <= right_actions.length && idx < right_actions.length - right.actions_start) {
+                                true -> min_u32(limit, right_actions[right.actions_start + idx].point),
+                                false -> limit
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (left.actions_start > left_actions.length || idx >= left_actions.length - left.actions_start || right.actions_start > right_actions.length
+                    || idx >= right_actions.length - right.actions_start) {
+                true -> limit,
+                false -> {
+                    let a: UnitAction = left_actions[left.actions_start + idx];
+                    let b: UnitAction = right_actions[right.actions_start + idx];
+                    transition (a.block != b.block || a.point != b.point) {
+                        true -> min_u32(limit, min_u32(a.point, b.point)),
+                        false -> diff_actions_loop(left, left_actions, right, right_actions, idx + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine block_domains_limit(
+    prev: @[BlockDomain],
+    prev_len: u64,
+    curr: @[BlockDomain],
+    curr_len: u64,
+    idx: u64
+) -> u32
+    terminates?
+{
+    transition (idx >= prev_len || idx >= curr_len) {
+        true -> {
+            transition (prev_len == curr_len) {
+                true -> 4294967295u32,
+                false -> {
+                    transition (idx == 0u64 || idx - 1u64 >= curr.length) {
+                        true -> 0u32,
+                        false -> curr[idx - 1u64].end
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (idx >= prev.length || idx >= curr.length) {
+                true -> 0u32,
+                false -> {
+                    let a: BlockDomain = prev[idx];
+                    let b: BlockDomain = curr[idx];
+                    transition (a.block != b.block || a.start != b.start || a.end != b.end) {
+                        true -> {
+                            transition (idx == 0u64) {
+                                true -> 0u32,
+                                false -> curr[idx - 1u64].end
+                            }
+                        },
+                        false -> block_domains_limit(prev, prev_len, curr, curr_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine row_earliest_frag_point(
+    row: ArchUnitRow,
+    frags: @[UnitFragment],
+    limit: u32
+) -> u32 {
+    transition (row.frags_len > 0u64 && row.frags_start < frags.length) {
+        true -> min_u32(limit, frags[row.frags_start].start),
+        false -> limit
+    }
+}
+
+machine row_earliest_point(
+    row: ArchUnitRow,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    limit: u32
+) -> u32 {
+    let lim1: u32 = row_earliest_frag_point(row, frags, limit);
+    transition (row.actions_len > 0u64 && row.actions_start < actions.length) {
+        true -> min_u32(lim1, actions[row.actions_start].point),
+        false -> lim1
+    }
+}
+
+machine drain_arch_tail(
+    units: @[ArchUnitRow],
+    len: u64,
+    frags: @[UnitFragment],
+    actions: @[UnitAction],
+    idx: u64,
+    limit: u32
+) -> u32
+    terminates?
+{
+    transition (idx >= len || idx >= units.length) {
+        true -> limit,
+        false -> {
+            let next_lim: u32 = row_earliest_point(units[idx], frags, actions, limit);
+            drain_arch_tail(units, len, frags, actions, idx + 1u64, next_lim)
+        }
+    }
+}
+
+machine merge_arch_diff_loop(
+    prev_units: @[ArchUnitRow],
+    prev_len: u64,
+    prev_frags: @[UnitFragment],
+    prev_actions: @[UnitAction],
+    curr_units: @[ArchUnitRow],
+    curr_len: u64,
+    curr_frags: @[UnitFragment],
+    curr_actions: @[UnitAction],
+    i: u64,
+    j: u64,
+    limit: u32
+) -> u32
+    terminates?
+{
+    transition (i >= prev_len || i >= prev_units.length) {
+        true -> drain_arch_tail(curr_units, curr_len, curr_frags, curr_actions, j, limit),
+        false -> {
+            transition (j >= curr_len || j >= curr_units.length) {
+                true -> drain_arch_tail(prev_units, prev_len, prev_frags, prev_actions, i, limit),
+                false -> {
+                    let l: ArchUnitRow = prev_units[i];
+                    let r: ArchUnitRow = curr_units[j];
+                    transition (l.unit == r.unit) {
+                        true -> {
+                            let next_lim: u32 = min_u32(limit, first_unit_diff_point(l, prev_frags, prev_actions, r, curr_frags, curr_actions));
+                            merge_arch_diff_loop(
+                                prev_units,
+                                prev_len,
+                                prev_frags,
+                                prev_actions,
+                                curr_units,
+                                curr_len,
+                                curr_frags,
+                                curr_actions,
+                                i + 1u64,
+                                j + 1u64,
+                                next_lim
+                            )
+                        },
+                        false -> {
+                            transition (l.unit < r.unit) {
+                                true -> {
+                                    let next_lim: u32 = row_earliest_point(l, prev_frags, prev_actions, limit);
+                                    merge_arch_diff_loop(
+                                        prev_units,
+                                        prev_len,
+                                        prev_frags,
+                                        prev_actions,
+                                        curr_units,
+                                        curr_len,
+                                        curr_frags,
+                                        curr_actions,
+                                        i + 1u64,
+                                        j,
+                                        next_lim
+                                    )
+                                },
+                                false -> {
+                                    let next_lim: u32 = row_earliest_point(r, curr_frags, curr_actions, limit);
+                                    merge_arch_diff_loop(
+                                        prev_units,
+                                        prev_len,
+                                        prev_frags,
+                                        prev_actions,
+                                        curr_units,
+                                        curr_len,
+                                        curr_frags,
+                                        curr_actions,
+                                        i,
+                                        j + 1u64,
+                                        next_lim
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unchanged_point_limit(
+    prev_domains: @[BlockDomain],
+    prev_dlen: u64,
+    curr_domains: @[BlockDomain],
+    curr_dlen: u64,
+    prev_units: @[ArchUnitRow],
+    prev_ulen: u64,
+    prev_frags: @[UnitFragment],
+    prev_actions: @[UnitAction],
+    curr_units: @[ArchUnitRow],
+    curr_ulen: u64,
+    curr_frags: @[UnitFragment],
+    curr_actions: @[UnitAction]
+) -> u32
+    terminates?
+{
+    let base: u32 = block_domains_limit(prev_domains, prev_dlen, curr_domains, curr_dlen, 0u64);
+    transition (base == 0u32) {
+        true -> 0u32,
+        false -> merge_arch_diff_loop(prev_units, prev_ulen, prev_frags, prev_actions, curr_units, curr_ulen, curr_frags, curr_actions, 0u64, 0u64, base)
+    }
+}
+
+public machine count_function_legality(
+    spans: @[LegalitySpan],
+    span_len: u64,
+    virtual_register_count: u64,
+    entry_transition_count: u64
+) -> FunctionCounts
+    terminates?
+{
+    count_spans_loop(spans, span_len, 0u64, 0u64, 0u64, virtual_register_count, entry_transition_count)
+}
+
+machine count_spans_loop(
+    spans: @[LegalitySpan],
+    span_len: u64,
+    idx: u64,
+    point_count: u64,
+    candidate_count: u64,
+    vreg_count: u64,
+    trans_count: u64
+) -> FunctionCounts
+    terminates?
+{
+    transition (idx >= span_len || idx >= spans.length) {
+        true ->
+            FunctionCounts {
+                ok: true,
+                virtual_register_count: vreg_count,
+                point_count: point_count,
+                candidate_count: candidate_count,
+                entry_transition_count: trans_count
+            },
+        false -> {
+            let s: LegalitySpan = spans[idx];
+            transition (s.end < s.start) {
+                true -> FunctionCounts {
+                        ok: false,
+                        virtual_register_count: 0u64,
+                        point_count: 0u64,
+                        candidate_count: 0u64,
+                        entry_transition_count: 0u64
+                    },
+                false -> {
+                    let width: u64 = (s.end - s.start) as u64;
+                    let max_u64: u64 = 18446744073709551615u64;
+                    transition (width > max_u64 - point_count) {
+                        true ->
+                            FunctionCounts {
+                                ok: false,
+                                virtual_register_count: 0u64,
+                                point_count: 0u64,
+                                candidate_count: 0u64,
+                                entry_transition_count: 0u64
+                            },
+                        false -> {
+                            let next_points: u64 = point_count + width;
+                            transition (s.cands_len > 4294967295u64) {
+                                true ->
+                                    FunctionCounts {
+                                        ok: false,
+                                        virtual_register_count: 0u64,
+                                        point_count: 0u64,
+                                        candidate_count: 0u64,
+                                        entry_transition_count: 0u64
+                                    },
+                                false -> {
+                                    let cands: u64 = width * s.cands_len;
+                                    transition (cands > max_u64 - candidate_count) {
+                                        true ->
+                                            FunctionCounts {
+                                                ok: false,
+                                                virtual_register_count: 0u64,
+                                                point_count: 0u64,
+                                                candidate_count: 0u64,
+                                                entry_transition_count: 0u64
+                                            },
+                                        false -> count_spans_loop(spans, span_len, idx + 1u64, next_points, candidate_count + cands, vreg_count, trans_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

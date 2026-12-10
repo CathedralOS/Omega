@@ -12,6 +12,8 @@ pub fn admit(
 ) -> Result<ValidatedAllocationLegality, AllocationLegalityError> {
     let mut point_count = 0usize;
     let mut candidate_count = 0usize;
+    let mut virtual_register_count = 0usize;
+    let mut entry_transition_count = 0usize;
     let mut function_counts = Vec::with_capacity(plan.functions.len());
     for (function_index, function) in plan.functions.iter().enumerate() {
         let overflow = || AllocationLegalityError::PointOverflow {
@@ -27,6 +29,8 @@ pub fn admit(
         candidate_count = candidate_count
             .checked_add(counts.candidate_count)
             .ok_or_else(overflow)?;
+        virtual_register_count += counts.virtual_register_count;
+        entry_transition_count += counts.entry_transition_count;
         function_counts.push(counts);
     }
     let receipt = AllocationLegalityValidationReceipt {
@@ -34,14 +38,8 @@ pub fn admit(
         allocator_availability: plan.allocator_availability,
         point_count,
         candidate_count,
-        virtual_register_count: function_counts
-            .iter()
-            .map(|counts| counts.virtual_register_count)
-            .sum(),
-        entry_transition_count: function_counts
-            .iter()
-            .map(|counts| counts.entry_transition_count)
-            .sum(),
+        virtual_register_count,
+        entry_transition_count,
     };
     Ok(ValidatedAllocationLegality {
         plan: plan.into(),

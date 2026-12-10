@@ -1,0 +1,8 @@
+use admission_test.omg as at;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_analyses_admission" };
+    _ = builder.tests.group::<|at|::AdmissionTests::run, |at|::with_admission_bufs>();
+}

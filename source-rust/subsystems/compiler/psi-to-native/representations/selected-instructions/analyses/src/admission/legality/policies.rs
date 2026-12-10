@@ -37,11 +37,9 @@ pub(super) fn all_environment_allocatable_views(
             .iter()
             .filter(|view| {
                 view.allocatable
-                    && view
-                        .units
-                        .iter()
-                        .chain(&view.write_units)
-                        .all(|unit| !reserved.contains(unit) && !owner.units.contains(unit))
+                    && view.units.iter().chain(&view.write_units).all(|unit| {
+                        reserved.binary_search(unit).is_err() && !owner.units.contains(unit)
+                    })
             })
             .map(|view| view.id)
             .collect();
@@ -75,11 +73,26 @@ pub(super) fn frameless_leaf_caller_saved_views(
         target::Architecture::Wasm32 | target::Architecture::Wasm64 => None,
     }
     .ok_or(OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention)?;
-    let caller_saved = convention
-        .caller_saved
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
+    let mut caller_saved_mask = 0u128;
+    let mut high_caller_saved = Vec::new();
+    for &unit in &convention.caller_saved {
+        if unit.0 < 128 {
+            caller_saved_mask |= 1u128 << unit.0;
+        } else {
+            high_caller_saved.push(unit);
+        }
+    }
+    if high_caller_saved.len() > 1 {
+        high_caller_saved.sort_unstable();
+        high_caller_saved.dedup();
+    }
+    let is_caller_saved = |unit: &register_model::RegisterUnitId| {
+        if unit.0 < 128 {
+            (caller_saved_mask & (1u128 << unit.0)) != 0
+        } else {
+            high_caller_saved.binary_search(unit).is_ok()
+        }
+    };
     let views = environment
         .physical()
         .model()
@@ -91,7 +104,7 @@ pub(super) fn frameless_leaf_caller_saved_views(
                     .units
                     .iter()
                     .chain(&view.write_units)
-                    .all(|unit| caller_saved.contains(unit))
+                    .all(is_caller_saved)
         })
         .map(|view| view.id)
         .collect::<Vec<_>>();

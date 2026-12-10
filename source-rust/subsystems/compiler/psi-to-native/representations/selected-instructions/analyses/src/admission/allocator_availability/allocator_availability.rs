@@ -53,11 +53,13 @@ validated_plan_carrier!(
 );
 
 impl ValidatedAllocatorAvailability {
+    #[inline]
     pub(crate) fn unconstrained_views(&self, class: RegisterClassId) -> Option<&[RegisterViewId]> {
         self.plan
             .classes
-            .iter()
-            .find(|row| row.class == class)
+            .get(usize::from(class.0))
+            .filter(|row| row.class == class)
+            .or_else(|| self.plan.classes.iter().find(|row| row.class == class))
             .map(|row| row.unconstrained_views.as_slice())
     }
 }

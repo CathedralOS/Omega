@@ -86,10 +86,11 @@ pub fn admit_optimized_allocation_legality(
     legality: ValidatedAllocationLegality,
 ) -> Result<StagedOptimizedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let receipt = legality.receipt();
-    if legality.plan().selected != ranges.ranges().plan().selected
-        || receipt.register_environment() != ranges.register_environment().identity()
+    if receipt.register_environment() != ranges.register_environment().identity()
         || receipt.allocator_availability() != availability.receipt().identity()
         || availability.receipt().register_environment() != ranges.register_environment().identity()
+        || (!std::sync::Arc::ptr_eq(&legality.plan().selected, &ranges.ranges().plan().selected)
+            && legality.plan().selected != ranges.ranges().plan().selected)
     {
         return Err(OptimizedAllocationLegalityCustodyError::AnalysisMismatch);
     }
