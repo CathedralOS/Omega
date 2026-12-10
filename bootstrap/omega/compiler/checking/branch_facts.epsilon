@@ -479,11 +479,14 @@ machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, 
 // any intervening write, overlapping call effect, or unsupported control transfer.
 // Stepping across an inner statement match checks assignments and call effects
 // from all of its arms conservatively.
-machine OmegaScalarCompiler::preserve_statement_arm_place(
+machine OmegaScalarCompiler::preserve_statement_arm_range(
     @mutable self, state: i32, first_statement: i32, test: i32, test_offset: i32,
-    truth: i32, before: i32, root: i32, offset: i32
+    truth: i32, before: i32, root: i32, offset: i32, extent: i32
 ) -> i32 {
-    transition before > test_offset { true -> step(before - 1) _ -> return 0 }
+    transition (before > test_offset) && (extent > 0) && (offset >= 0) && (offset <= 2147483647 - extent) {
+        true -> step(before - 1)
+        _ -> return 0
+    }
     machine step(cursor: i32) {
         transition cursor < test_offset {
             true -> return 0
@@ -492,7 +495,7 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
     }
     machine edge_start(cursor: i32) {
         transition (truth == 1) && (cursor == test_offset) {
-            true -> return self.call_effects.preserves_since(state, cursor + 1, before, root, offset)
+            true -> return self.call_effects.preserves_range_since(state, cursor + 1, before, root, offset, extent)
             _ -> statement(cursor, self.parser.statements[first_statement + cursor])
         }
     }
@@ -514,7 +517,7 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
     }
     machine otherwise(cursor: i32, row: OmegaStatementSyntax) {
         transition (truth == 0) && (row.item_index == test) {
-            true -> return self.call_effects.preserves_since(state, cursor + 1, before, root, offset)
+            true -> return self.call_effects.preserves_range_since(state, cursor + 1, before, root, offset, extent)
             _ -> inner_otherwise(cursor, row)
         }
     }
@@ -527,9 +530,54 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
     machine target(cursor: i32, target: i32) {
         transition (self.place_roots[target] != root) ||
             (self.place_offsets[target] + self.place_extent[target] <= offset) ||
-            (offset + 8 <= self.place_offsets[target]) {
+            (offset + extent <= self.place_offsets[target]) {
             true -> step(cursor - 1)
             _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::preserve_statement_arm_place(
+    @mutable self, state: i32, first_statement: i32, test: i32, test_offset: i32,
+    truth: i32, before: i32, root: i32, offset: i32
+) -> i32 {
+    return self.preserve_statement_arm_range(state, first_statement, test, test_offset, truth, before, root, offset, 8);
+}
+
+// Retain an enclosing statement-match guard over a checked fixed-array element
+// when its selector is immutable and no intervening write or call overlaps its
+// backing array range.
+machine OmegaScalarCompiler::statement_arm_indexed_goal(
+    @mutable self, state: i32, before: i32, expression: i32, goal: OmegaGuardGoal
+) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::IndexedRead -> plan_check(self.index_plans[expression])
+        _ -> return 0
+    }
+    machine plan_check(plan: OmegaIndexPlan) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (plan.schema == 1) && (plan.owner_state == state) &&
+            (plan.parent_root >= 0) && (plan.parent_offset >= 0) && (plan.parent_extent > 0) &&
+            (before >= 0) && (before < body.statement_count) &&
+            (self.stable_predicate(state, plan.selector) == 1) {
+            true -> next(body.first_statement, plan, self.enclosing_match_edges[body.first_statement + before])
+            _ -> return 0
+        }
+    }
+    machine next(first_statement: i32, plan: OmegaIndexPlan, edge: i32) {
+        transition edge > 0 { true -> inspect(first_statement, plan, edge - 1, 1) _ -> fallback(first_statement, plan, edge) }
+    }
+    machine fallback(first_statement: i32, plan: OmegaIndexPlan, edge: i32) {
+        transition edge < 0 { true -> inspect(first_statement, plan, -1 - edge, 0) _ -> return 0 }
+    }
+    machine inspect(first_statement: i32, plan: OmegaIndexPlan, test: i32, truth: i32) {
+        let condition: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(condition) == 1) &&
+            (self.preserve_statement_arm_range(state, first_statement, test, test - first_statement, truth,
+                before, plan.parent_root, plan.parent_offset, plan.parent_extent) == 1) &&
+            (self.predicate_implies(goal, condition, truth) == 1) {
+            true -> return 1
+            _ -> next(first_statement, plan, self.enclosing_match_edges[test])
         }
     }
 }

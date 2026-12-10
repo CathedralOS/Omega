@@ -31,6 +31,8 @@ machine OmegaScalarCompiler::prove_literal_sum(
                  self.value_guard.condition, self.value_guard.truth) == 1) ||
               (self.statement_arm_stable_goal(state_index, before,
                  OmegaGuardGoal::U64BelowMax(state_index, before, row.left, low)) == 1) ||
+              (self.statement_arm_indexed_goal(state_index, before, row.left,
+                 OmegaGuardGoal::U64BelowMax(state_index, before, row.left, low)) == 1) ||
               ((carrier == 64) && (low == 1) && (self.strict_sum_below_max(source, state_index, before, row.left) == 1)))));
     }
 }

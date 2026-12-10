@@ -282,11 +282,12 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return self.prove_sum_from_difference(left, right, width, subject, other)
         OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
             return ((strict >= strength) && (
-                ((self.slice_length_operand(other, slice) == 1) && (self.same_unsigned_value(subject, index) == 1)) ||
+                ((self.slice_length_operand(other, slice) == 1) &&
+                    ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1))) ||
                 (self.guard_sum_at_length(index, slice, subject, other) == 1))) ||
                 (self.guard_offset_at_length(index, slice, subject, other, strength, strict) == 1)
         OmegaGuardGoal::U64BelowMax{state, before, expression, amount} ->
-            return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict)
+            return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict, scope, scope_truth)
         OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
         OmegaGuardGoal::CellsNotEqual{left, left_offset, right, right_offset} -> return 0
         OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} ->
@@ -741,7 +742,8 @@ machine OmegaScalarCompiler::entry_place_floor(
 }
 
 machine OmegaScalarCompiler::guard_u64_below_max(
-    @mutable self, state: i32, before: i32, expression: i32, amount: i32, subject: i32, other: i32, strict: i32
+    @mutable self, state: i32, before: i32, expression: i32, amount: i32, subject: i32, other: i32, strict: i32,
+    scope: i32, scope_truth: i32
 ) -> i32 {
     transition (amount == 1) && ((self.same_scalar_place(expression, subject) == 1) || (self.same_index_read(expression, subject) == 1)) {
         true -> upper()
@@ -809,7 +811,7 @@ machine OmegaScalarCompiler::guard_u64_below_max(
         transition (self.entry_place_floor(state, before, self.place_roots[value], self.place_offsets[value], self.place_fields[value], 1) == 1) ||
             ((self.place_fields[value] < 0) && (self.guard_implies_direct(
                 OmegaGuardGoal::Interval(self.place_roots[value], self.place_offsets[value], 1, -1),
-                self.value_guard.condition, self.value_guard.truth) == 1)) {
+                scope, scope_truth) == 1)) {
             true -> return 1
             _ -> offset_headroom()
         }
