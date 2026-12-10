@@ -1,0 +1,785 @@
+// Interpret selected IEEE 754 operations against the demanded Psi import signature.
+// Runs both compile-time (Build) scalar applications and installed runtime host imports
+// with zero heap allocation.
+// Mirrors `source-rust/subsystems/interpreter/numeric-imports/numeric_imports.rs` 1:1.
+
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+
+// --- Float evaluation mode --------------------------------------------------
+
+public const FLOAT_EVAL_COMPILE_TIME: u8 = 0u8;
+public const FLOAT_EVAL_RUNTIME: u8 = 1u8;
+
+// --- FloatClass ordinals (matches FloatSemantics::classify) -----------------
+
+public const FLOAT_CLASS_NAN: u8 = 0u8;
+public const FLOAT_CLASS_INFINITY: u8 = 1u8;
+public const FLOAT_CLASS_NORMAL: u8 = 2u8;
+public const FLOAT_CLASS_SUBNORMAL: u8 = 3u8;
+public const FLOAT_CLASS_ZERO: u8 = 4u8;
+
+// --- Operation / comparison / rounding / integer carrier / domain tags ------
+
+public const OP_NEGATE: u8 = 0u8;
+public const OP_MINIMUM: u8 = 1u8;
+public const OP_MAXIMUM: u8 = 2u8;
+public const OP_CLASSIFY: u8 = 3u8;
+public const OP_IS_NAN: u8 = 4u8;
+public const OP_IS_FINITE: u8 = 5u8;
+public const OP_IS_NORMAL: u8 = 6u8;
+public const OP_IS_SUBNORMAL: u8 = 7u8;
+public const OP_IS_INFINITE: u8 = 8u8;
+public const OP_TRUNCATE_TO_INTEGER: u8 = 9u8;
+public const OP_COMPARE: u8 = 10u8;
+
+public const CMP_EQUAL: u8 = 0u8;
+public const CMP_NOT_EQUAL: u8 = 1u8;
+public const CMP_LESS: u8 = 2u8;
+public const CMP_LESS_OR_EQUAL: u8 = 3u8;
+public const CMP_GREATER: u8 = 4u8;
+public const CMP_GREATER_OR_EQUAL: u8 = 5u8;
+
+public const TO_INT_SATURATING: u8 = 0u8;
+public const TO_INT_EXACT: u8 = 1u8;
+public const TO_INT_TRAPPING: u8 = 2u8;
+
+public const INT_CARRIER_I8: u8 = 0u8;
+public const INT_CARRIER_I16: u8 = 1u8;
+public const INT_CARRIER_I32: u8 = 2u8;
+public const INT_CARRIER_I64: u8 = 3u8;
+public const INT_CARRIER_U8: u8 = 4u8;
+public const INT_CARRIER_U16: u8 = 5u8;
+public const INT_CARRIER_U32: u8 = 6u8;
+public const INT_CARRIER_U64: u8 = 7u8;
+
+// --- Scalar & effect result representations ---------------------------------
+
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_F32: u8 = 1u8;
+public const SCALAR_F64: u8 = 2u8;
+public const SCALAR_UNDETERMINED_NAN_F32: u8 = 3u8;
+public const SCALAR_UNDETERMINED_NAN_F64: u8 = 4u8;
+public const SCALAR_SIGNED_INT: u8 = 5u8;
+public const SCALAR_UNSIGNED_INT: u8 = 6u8;
+
+public const EFFECT_OK_SCALAR: u8 = 0u8;
+public const EFFECT_OK_CLASSIFY: u8 = 1u8;
+public const EFFECT_CRASH_TRAP: u8 = 2u8;
+public const EFFECT_ERR_REJECTED: u8 = 3u8;
+
+public data NumericScalar [copy] {
+    kind: u8;
+    bool_val: bool;
+    f32_bits: u32;
+    f64_bits: u64;
+    int_signed: i64;
+    int_unsigned: u64;
+    int_carrier: u8;
+}
+
+public data FloatClassification [copy] {
+    class_ordinal: u8;
+    has_sign: bool;
+    negative: bool;
+}
+
+public data NumericImportResult [copy] {
+    status: u8;
+    scalar: NumericScalar;
+    classification: FloatClassification;
+}
+
+public data NumericRealization [copy] {
+    operation: u8;
+    format: u8;
+    comparison: u8;
+    int_carrier: u8;
+    int_domain: u8;
+}
+
+// --- Constructors -----------------------------------------------------------
+
+public machine scalar_bool(
+    v: bool
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_BOOL,
+        bool_val: v,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: 0i64,
+        int_unsigned: 0u64,
+        int_carrier: 0u8
+    }
+}
+
+public machine scalar_f32(
+    bits: u32
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_F32,
+        bool_val: false,
+        f32_bits: bits,
+        f64_bits: 0u64,
+        int_signed: 0i64,
+        int_unsigned: 0u64,
+        int_carrier: 0u8
+    }
+}
+
+public machine scalar_f64(
+    bits: u64
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_F64,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: bits,
+        int_signed: 0i64,
+        int_unsigned: 0u64,
+        int_carrier: 0u8
+    }
+}
+
+public machine scalar_undetermined_nan(
+    format: u8
+) -> NumericScalar
+    reaches none
+{
+    let k: u8 = match format == |ni|::FLOAT_FORMAT_F32 {
+        true -> SCALAR_UNDETERMINED_NAN_F32,
+        _ -> SCALAR_UNDETERMINED_NAN_F64
+    };
+    NumericScalar {
+        kind: k,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: 0i64,
+        int_unsigned: 0u64,
+        int_carrier: 0u8
+    }
+}
+
+public machine scalar_signed(
+    carrier: u8,
+    v: i64
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_SIGNED_INT,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: v,
+        int_unsigned: 0u64,
+        int_carrier: carrier
+    }
+}
+
+public machine scalar_unsigned(
+    carrier: u8,
+    v: u64
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_UNSIGNED_INT,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: 0i64,
+        int_unsigned: v,
+        int_carrier: carrier
+    }
+}
+
+machine empty_classify(
+) -> FloatClassification
+    reaches none
+{
+    FloatClassification {
+        class_ordinal: FLOAT_CLASS_NAN,
+        has_sign: false,
+        negative: false
+    }
+}
+
+machine ok_scalar(
+    s: NumericScalar
+) -> NumericImportResult
+    reaches none
+{
+    NumericImportResult {
+        status: EFFECT_OK_SCALAR,
+        scalar: s,
+        classification: empty_classify()
+    }
+}
+
+machine err_rejected(
+) -> NumericImportResult
+    reaches none
+{
+    NumericImportResult {
+        status: EFFECT_ERR_REJECTED,
+        scalar: scalar_bool(false),
+        classification: empty_classify()
+    }
+}
+
+machine crash_trap(
+) -> NumericImportResult
+    reaches none
+{
+    NumericImportResult {
+        status: EFFECT_CRASH_TRAP,
+        scalar: scalar_bool(false),
+        classification: empty_classify()
+    }
+}
+
+// --- IEEE 754 bit-exact classification & comparisons ------------------------
+
+public machine classify_f32_bits(
+    bits: u32
+) -> FloatClassification
+    reaches none
+{
+    let neg: bool = (bits >> 31u32) != 0u32;
+    let exp: u32 = (bits >> 23u32) & 0xffu32;
+    let frac: u32 = bits & 0x7fffffu32;
+    match exp {
+        0xffu32 ->
+            match frac != 0u32 {
+                true -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_NAN,
+                        has_sign: false,
+                        negative: false
+                    },
+                false -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_INFINITY,
+                        has_sign: true,
+                        negative: neg
+                    }
+            },
+        0u32 ->
+            match frac == 0u32 {
+                true -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_ZERO,
+                        has_sign: true,
+                        negative: neg
+                    },
+                false -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_SUBNORMAL,
+                        has_sign: true,
+                        negative: neg
+                    }
+            },
+        _ -> FloatClassification {
+                class_ordinal: FLOAT_CLASS_NORMAL,
+                has_sign: true,
+                negative: neg
+            }
+    }
+}
+
+public machine classify_f64_bits(
+    bits: u64
+) -> FloatClassification
+    reaches none
+{
+    let neg: bool = (bits >> 63u64) != 0u64;
+    let exp: u64 = (bits >> 52u64) & 0x7ffu64;
+    let frac: u64 = bits & 0xfffffffffffffu64;
+    match exp {
+        0x7ffu64 ->
+            match frac != 0u64 {
+                true -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_NAN,
+                        has_sign: false,
+                        negative: false
+                    },
+                false -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_INFINITY,
+                        has_sign: true,
+                        negative: neg
+                    }
+            },
+        0u64 ->
+            match frac == 0u64 {
+                true -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_ZERO,
+                        has_sign: true,
+                        negative: neg
+                    },
+                false -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_SUBNORMAL,
+                        has_sign: true,
+                        negative: neg
+                    }
+            },
+        _ -> FloatClassification {
+                class_ordinal: FLOAT_CLASS_NORMAL,
+                has_sign: true,
+                negative: neg
+            }
+    }
+}
+
+public machine classify_scalar(
+    s: NumericScalar,
+    format: u8
+) -> FloatClassification
+    reaches none
+{
+    match format == |ni|::FLOAT_FORMAT_F32 {
+        true ->
+            match s.kind {
+                1u8 -> classify_f32_bits(s.f32_bits),
+                _ -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_NAN,
+                        has_sign: false,
+                        negative: false
+                    }
+            },
+        false ->
+            match s.kind {
+                2u8 -> classify_f64_bits(s.f64_bits),
+                _ -> FloatClassification {
+                        class_ordinal: FLOAT_CLASS_NAN,
+                        has_sign: false,
+                        negative: false
+                    }
+            }
+    }
+}
+
+machine is_float_scalar_for_format(
+    s: NumericScalar,
+    format: u8
+) -> bool
+    reaches none
+{
+    match format == |ni|::FLOAT_FORMAT_F32 {
+        true -> s.kind == SCALAR_F32 || s.kind == SCALAR_UNDETERMINED_NAN_F32,
+        false -> s.kind == SCALAR_F64 || s.kind == SCALAR_UNDETERMINED_NAN_F64
+    }
+}
+
+// IEEE 754 ordered comparison on non-NaN magnitudes encoded as sign-magnitude u64.
+// Returns 0u8 if equal (+0 == -0), 1u8 if a < b, 2u8 if a > b.
+machine cmp_non_nan_bits(
+    a_bits: u64,
+    b_bits: u64,
+    sign_mask: u64
+) -> u8
+    requires sign_mask >= 1u64
+    reaches none
+{
+    let a_mag: u64 = a_bits & (sign_mask - 1u64);
+    let b_mag: u64 = b_bits & (sign_mask - 1u64);
+    let a_neg: bool = (a_bits & sign_mask) != 0u64;
+    let b_neg: bool = (b_bits & sign_mask) != 0u64;
+    match a_mag == 0u64 && b_mag == 0u64 {
+        true -> 0u8,
+        false ->
+            match a_neg != b_neg {
+                true ->
+                    match a_neg {
+                        true -> 1u8,
+                        false -> 2u8
+                    },
+                false ->
+                    match a_mag == b_mag {
+                        true -> 0u8,
+                        false -> {
+                            let mag_lt: bool = a_mag < b_mag;
+                            match a_neg {
+                                true ->
+                                    match mag_lt {
+                                        true -> 2u8,
+                                        false -> 1u8
+                                    },
+                                false ->
+                                    match mag_lt {
+                                        true -> 1u8,
+                                        false -> 2u8
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine compare_floats(
+    a: NumericScalar,
+    b: NumericScalar,
+    format: u8,
+    op: u8
+) -> bool
+    reaches none
+{
+    let ca: FloatClassification = classify_scalar(a, format);
+    let cb: FloatClassification = classify_scalar(b, format);
+    match ca.class_ordinal == FLOAT_CLASS_NAN || cb.class_ordinal == FLOAT_CLASS_NAN {
+        true -> op == CMP_NOT_EQUAL,
+        false -> {
+            let ord: u8 = match format == |ni|::FLOAT_FORMAT_F32 {
+                true -> cmp_non_nan_bits(a.f32_bits as u64, b.f32_bits as u64, 0x80000000u64),
+                false -> cmp_non_nan_bits(a.f64_bits, b.f64_bits, 0x8000000000000000u64)
+            };
+            match op {
+                0u8 -> ord == 0u8,
+                1u8 -> ord != 0u8,
+                2u8 -> ord == 1u8,
+                3u8 -> ord == 0u8 || ord == 1u8,
+                4u8 -> ord == 2u8,
+                5u8 -> ord == 0u8 || ord == 2u8,
+                _ -> false
+            }
+        }
+    }
+}
+
+// --- TruncateToInteger (bit-exact IEEE truncation for i8..i64, u8..u64) -----
+
+machine carrier_is_signed(
+    carrier: u8
+) -> bool
+    reaches none
+{
+    carrier <= INT_CARRIER_I64
+}
+
+machine signed_carrier_min_mag(
+    carrier: u8
+) -> u64
+    ensures result <= 9223372036854775808u64
+    reaches none
+{
+    match carrier {
+        0u8 -> 128u64,
+        1u8 -> 32768u64,
+        2u8 -> 2147483648u64,
+        _ -> 9223372036854775808u64
+    }
+}
+
+machine signed_carrier_max(
+    carrier: u8
+) -> u64
+    ensures result <= 9223372036854775807u64
+    reaches none
+{
+    match carrier {
+        0u8 -> 127u64,
+        1u8 -> 32767u64,
+        2u8 -> 2147483647u64,
+        _ -> 9223372036854775807u64
+    }
+}
+
+machine unsigned_carrier_max(
+    carrier: u8
+) -> u64
+    reaches none
+{
+    match carrier {
+        4u8 -> 255u64,
+        5u8 -> 65535u64,
+        6u8 -> 4294967295u64,
+        _ -> 18446744073709551615u64
+    }
+}
+
+machine signed_from_neg_mag(
+    mag: u64
+) -> i64
+    requires mag <= 9223372036854775808u64
+    reaches none
+{
+    match mag == 9223372036854775808u64 {
+        true -> -9223372036854775807i64 - 1i64,
+        false -> {
+            let pos: i64 = mag as i64;
+            0i64 - pos
+        }
+    }
+}
+
+machine saturate_signed(
+    carrier: u8,
+    is_nan: bool,
+    neg: bool
+) -> NumericImportResult
+    reaches none
+{
+    match is_nan {
+        true -> ok_scalar(scalar_signed(carrier, 0i64)),
+        false ->
+            match neg {
+                true -> ok_scalar(scalar_signed(carrier, signed_from_neg_mag(signed_carrier_min_mag(carrier)))),
+                false -> ok_scalar(scalar_signed(carrier, signed_carrier_max(carrier) as i64))
+            }
+    }
+}
+
+machine saturate_unsigned(
+    carrier: u8,
+    is_nan: bool,
+    neg: bool
+) -> NumericImportResult
+    reaches none
+{
+    match is_nan || neg {
+        true -> ok_scalar(scalar_unsigned(carrier, 0u64)),
+        false -> ok_scalar(scalar_unsigned(carrier, unsigned_carrier_max(carrier)))
+    }
+}
+
+machine out_of_range_to_int(
+    carrier: u8,
+    domain: u8,
+    is_nan: bool,
+    neg: bool
+) -> NumericImportResult
+    reaches none
+{
+    match domain {
+        0u8 ->
+            match carrier_is_signed(carrier) {
+                true -> saturate_signed(carrier, is_nan, neg),
+                false -> saturate_unsigned(carrier, is_nan, neg)
+            },
+        2u8 -> crash_trap(),
+        _ -> err_rejected()
+    }
+}
+
+// Truncates a finite normal IEEE binary64 value (sign + biased exponent + 52-bit frac)
+// or binary32 value (widened to binary64 exponent/mantissa) toward zero.
+machine truncate_finite_normal(
+    neg: bool,
+    unbiased_exp: i64,
+    sig53: u64,
+    carrier: u8,
+    domain: u8
+) -> NumericImportResult
+    requires sig53 >= 0x10000000000000u64 && sig53 < 0x20000000000000u64
+    reaches none
+{
+    match unbiased_exp < 0i64 {
+        true ->
+            match carrier_is_signed(carrier) {
+                true -> ok_scalar(scalar_signed(carrier, 0i64)),
+                false -> ok_scalar(scalar_unsigned(carrier, 0u64))
+            },
+        false ->
+            match unbiased_exp >= 64i64 {
+                true -> out_of_range_to_int(carrier, domain, false, neg),
+                false -> {
+                    let e: u64 = unbiased_exp as u64;
+                    let mag: u64 = match e >= 52u64 {
+                        true -> sig53 << (e - 52u64),
+                        false -> sig53 >>(52u64 - e)
+                    };
+                    match carrier_is_signed(carrier) {
+                        true ->
+                            match neg {
+                                true ->
+                                    match mag <= signed_carrier_min_mag(carrier) {
+                                        true -> ok_scalar(scalar_signed(carrier, signed_from_neg_mag(mag))),
+                                        false -> out_of_range_to_int(carrier, domain, false, true)
+                                    },
+                                false ->
+                                    match mag <= signed_carrier_max(carrier) {
+                                        true -> ok_scalar(scalar_signed(carrier, mag as i64)),
+                                        false -> out_of_range_to_int(carrier, domain, false, false)
+                                    }
+                            },
+                        false ->
+                            match neg {
+                                true -> out_of_range_to_int(carrier, domain, false, true),
+                                false ->
+                                    match mag <= unsigned_carrier_max(carrier) {
+                                        true -> ok_scalar(scalar_unsigned(carrier, mag)),
+                                        false -> out_of_range_to_int(carrier, domain, false, false)
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine truncate_float_to_integer(
+    arg: NumericScalar,
+    format: u8,
+    carrier: u8,
+    domain: u8
+) -> NumericImportResult
+    reaches none
+{
+    let cls: FloatClassification = classify_scalar(arg, format);
+    match cls.class_ordinal {
+        0u8 -> out_of_range_to_int(carrier, domain, true, false),
+        1u8 -> out_of_range_to_int(carrier, domain, false, cls.negative),
+        3u8 ->
+            match carrier_is_signed(carrier) {
+                true -> ok_scalar(scalar_signed(carrier, 0i64)),
+                false -> ok_scalar(scalar_unsigned(carrier, 0u64))
+            },
+        4u8 ->
+            match carrier_is_signed(carrier) {
+                true -> ok_scalar(scalar_signed(carrier, 0i64)),
+                false -> ok_scalar(scalar_unsigned(carrier, 0u64))
+            },
+        _ ->
+            match format == |ni|::FLOAT_FORMAT_F32 {
+                true -> {
+                    let exp_u: i64 = (((arg.f32_bits >> 23u32) & 0xffu32) as i64) - 127i64;
+                    let sig53: u64 = (((arg.f32_bits & 0x7fffffu32) as u64) | 0x800000u64) << 29u64;
+                    truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
+                },
+                false -> {
+                    let exp_u: i64 = (((arg.f64_bits >> 52u64) & 0x7ffu64) as i64) - 1023i64;
+                    let sig53: u64 = (arg.f64_bits & 0xfffffffffffffu64) | 0x10000000000000u64;
+                    truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
+                }
+            }
+    }
+}
+
+// --- Top-level evaluation dispatch (zero allocation) ------------------------
+
+public machine evaluate_numeric_import(
+    evaluation: u8,
+    realization: NumericRealization,
+    arguments: @[NumericScalar]
+) -> NumericImportResult
+    reaches none
+{
+    match arguments.length == 0u64 {
+        true -> err_rejected(),
+        false -> {
+            let a0: NumericScalar = arguments[0];
+            match is_float_scalar_for_format(a0, realization.format) {
+                false -> err_rejected(),
+                true ->
+                    match realization.operation {
+                        0u8 -> eval_negate(evaluation, realization.format, a0),
+                        1u8 -> eval_min_max(true, realization.format, arguments),
+                        2u8 -> eval_min_max(false, realization.format, arguments),
+                        3u8 ->
+                            NumericImportResult {
+                                status: EFFECT_OK_CLASSIFY,
+                                scalar: scalar_bool(false),
+                                classification: classify_scalar(a0, realization.format)
+                            },
+                        4u8 -> ok_scalar(scalar_bool(classify_scalar(a0, realization.format).class_ordinal == FLOAT_CLASS_NAN)),
+                        5u8 -> {
+                            let c: u8 = classify_scalar(a0, realization.format).class_ordinal;
+                            ok_scalar(scalar_bool(c != FLOAT_CLASS_NAN && c != FLOAT_CLASS_INFINITY))
+                        },
+                        6u8 -> ok_scalar(scalar_bool(classify_scalar(a0, realization.format).class_ordinal == FLOAT_CLASS_NORMAL)),
+                        7u8 -> ok_scalar(scalar_bool(classify_scalar(a0, realization.format).class_ordinal == FLOAT_CLASS_SUBNORMAL)),
+                        8u8 -> ok_scalar(scalar_bool(classify_scalar(a0, realization.format).class_ordinal == FLOAT_CLASS_INFINITY)),
+                        9u8 -> truncate_float_to_integer(a0, realization.format, realization.int_carrier, realization.int_domain),
+                        10u8 -> eval_compare(realization.format, realization.comparison, arguments),
+                        _ -> err_rejected()
+                    }
+            }
+        }
+    }
+
+    machine eval_negate(
+        evaluation: u8,
+        format: u8,
+        arg: NumericScalar
+    ) -> NumericImportResult
+        reaches none
+    {
+        match evaluation == FLOAT_EVAL_COMPILE_TIME {
+            true ->
+                match classify_scalar(arg, format).class_ordinal == FLOAT_CLASS_NAN {
+                    true -> ok_scalar(scalar_undetermined_nan(format)),
+                    false -> flip_sign(arg)
+                },
+            false -> flip_sign(arg)
+        }
+    }
+
+    machine flip_sign(
+        arg: NumericScalar
+    ) -> NumericImportResult
+        reaches none
+    {
+        match arg.kind {
+            1u8 -> ok_scalar(scalar_f32(arg.f32_bits ^ 0x80000000u32)),
+            2u8 -> ok_scalar(scalar_f64(arg.f64_bits ^ 0x8000000000000000u64)),
+            3u8 -> ok_scalar(arg),
+            4u8 -> ok_scalar(arg),
+            _ -> err_rejected()
+        }
+    }
+
+    machine eval_min_max(
+        is_min: bool,
+        format: u8,
+        args: @[NumericScalar]
+    ) -> NumericImportResult
+        requires args.length >= 1u64
+        reaches none
+    {
+        match args.length < 2u64 {
+            true -> err_rejected(),
+            false -> {
+                let a: NumericScalar = args[0];
+                let b: NumericScalar = args[1];
+                match is_float_scalar_for_format(b, format) {
+                    false -> err_rejected(),
+                    true -> {
+                        let op: u8 = match is_min {
+                            true -> CMP_LESS,
+                            false -> CMP_GREATER
+                        };
+                        match compare_floats(a, b, format, op) {
+                            true -> ok_scalar(a),
+                            false -> ok_scalar(b)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_compare(
+        format: u8,
+        cmp: u8,
+        args: @[NumericScalar]
+    ) -> NumericImportResult
+        requires args.length >= 1u64
+        reaches none
+    {
+        match args.length < 2u64 {
+            true -> err_rejected(),
+            false -> {
+                let a: NumericScalar = args[0];
+                let b: NumericScalar = args[1];
+                match is_float_scalar_for_format(b, format) {
+                    false -> err_rejected(),
+                    true -> ok_scalar(scalar_bool(compare_floats(a, b, format, cmp)))
+                }
+            }
+        }
+    }
+}

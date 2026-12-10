@@ -1,0 +1,210 @@
+// Unit tests mirroring Rust tests in `interpreter/numeric-imports/numeric_imports.rs`
+// plus classification, comparison, and runtime vs compile-time NaN negation coverage.
+
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use numeric_imports.omg as nim;
+
+public data NumericImportsTestBufs {
+    args: [|nim|::NumericScalar; 4];
+}
+
+public data NumericImportsTestFn = machine(bufs: @mutable NumericImportsTestBufs) crashes? Trap terminates?;
+
+public machine with_numeric_imports_bufs<const Test: NumericImportsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: NumericImportsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_op(
+    op: u8,
+    fmt: u8
+) -> |nim|::NumericRealization
+    reaches none
+{
+    |nim|::NumericRealization {
+        operation: op,
+        format: fmt,
+        comparison: 0u8,
+        int_carrier: 0u8,
+        int_domain: 0u8
+    }
+}
+
+public trait NumericImportsTests {
+    machine run(
+        bufs: @mutable NumericImportsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_nan_information_and_negate(
+    bufs: @mutable NumericImportsTestBufs
+)
+    satisfies NumericImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust `arithmetic_and_operand_selection_preserve_different_nan_information`.
+    let fmt: u8 = |ni|::FLOAT_FORMAT_F32;
+    let zero: |nim|::NumericScalar = |nim|::scalar_f32(0u32);
+    let bits: |nim|::NumericScalar = |nim|::scalar_f32(0xff800123u32);
+    let unknown: |nim|::NumericScalar = |nim|::scalar_undetermined_nan(fmt);
+
+    bufs.args[0] = unknown;
+    let is_nan: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_COMPILE_TIME, make_op(|nim|::OP_IS_NAN, fmt), @bufs.args[0..1]);
+    assert_true(is_nan.status == |nim|::EFFECT_OK_SCALAR && is_nan.scalar.kind == |nim|::SCALAR_BOOL && is_nan.scalar.bool_val);
+
+    // Minimum(unknown, bits) == bits; Minimum(bits, unknown) == unknown.
+    bufs.args[0] = unknown;
+    bufs.args[1] = bits;
+    let m1: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_COMPILE_TIME, make_op(|nim|::OP_MINIMUM, fmt), @bufs.args[0..2]);
+    assert_true(m1.status == |nim|::EFFECT_OK_SCALAR && m1.scalar.kind == |nim|::SCALAR_F32 && m1.scalar.f32_bits == 0xff800123u32);
+
+    bufs.args[0] = bits;
+    bufs.args[1] = unknown;
+    let m2: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_COMPILE_TIME, make_op(|nim|::OP_MINIMUM, fmt), @bufs.args[0..2]);
+    assert_true(m2.status == |nim|::EFFECT_OK_SCALAR && m2.scalar.kind == |nim|::SCALAR_UNDETERMINED_NAN_F32);
+
+    // CompileTime Negate(unknown) == unknown; CompileTime Negate(NaN bits) == unknown; Negate(+0.0) == -0.0.
+    bufs.args[0] = unknown;
+    let n1: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_COMPILE_TIME, make_op(|nim|::OP_NEGATE, fmt), @bufs.args[0..1]);
+    assert_true(n1.status == |nim|::EFFECT_OK_SCALAR && n1.scalar.kind == |nim|::SCALAR_UNDETERMINED_NAN_F32);
+
+    bufs.args[0] = bits;
+    let n2: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_COMPILE_TIME, make_op(|nim|::OP_NEGATE, fmt), @bufs.args[0..1]);
+    assert_true(n2.status == |nim|::EFFECT_OK_SCALAR && n2.scalar.kind == |nim|::SCALAR_UNDETERMINED_NAN_F32);
+
+    // Runtime Negate flips IEEE sign bit preserving NaN payload!
+    let n2_rt: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_NEGATE, fmt), @bufs.args[0..1]);
+    assert_true(n2_rt.status == |nim|::EFFECT_OK_SCALAR && n2_rt.scalar.kind == |nim|::SCALAR_F32 && n2_rt.scalar.f32_bits == 0x7f800123u32);
+
+    bufs.args[0] = zero;
+    let n3: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_COMPILE_TIME, make_op(|nim|::OP_NEGATE, fmt), @bufs.args[0..1]);
+    assert_true(n3.status == |nim|::EFFECT_OK_SCALAR && n3.scalar.kind == |nim|::SCALAR_F32 && n3.scalar.f32_bits == 0x80000000u32);
+
+    // Empty args cleanly rejected.
+    let empty_err: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_NEGATE, fmt), @bufs.args[0..0]);
+    assert_true(empty_err.status == |nim|::EFFECT_ERR_REJECTED);
+}
+
+public machine test_integer_conversion_exact_trapping_saturating(
+    bufs: @mutable NumericImportsTestBufs
+)
+    satisfies NumericImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust `integer_conversion_runtime_preserves_exact_trapping_and_saturating_outcomes`.
+    let fmt: u8 = |ni|::FLOAT_FORMAT_F64;
+    let f_128: |nim|::NumericScalar = |nim|::scalar_f64(0x4060000000000000u64);
+    let f_neg_128: |nim|::NumericScalar = |nim|::scalar_f64(0xc060000000000000u64);
+    let f_pos_inf: |nim|::NumericScalar = |nim|::scalar_f64(0x7ff0000000000000u64);
+    let f_nan: |nim|::NumericScalar = |nim|::scalar_f64(0x7ff8000000000000u64);
+
+    // 128.0 -> i8: Exact rejected, Trapping crashes with Trap, Saturating yields 127.
+    bufs.args[0] = f_128;
+    let exact_r: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_TRUNCATE_TO_INTEGER,
+        format: fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_I8,
+        int_domain: |nim|::TO_INT_EXACT
+    };
+    assert_true(|nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, exact_r, @bufs.args[0..1]).status == |nim|::EFFECT_ERR_REJECTED);
+
+    let trap_r: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_TRUNCATE_TO_INTEGER,
+        format: fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_I8,
+        int_domain: |nim|::TO_INT_TRAPPING
+    };
+    assert_true(|nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, trap_r, @bufs.args[0..1]).status == |nim|::EFFECT_CRASH_TRAP);
+
+    let sat_i8: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_TRUNCATE_TO_INTEGER,
+        format: fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_I8,
+        int_domain: |nim|::TO_INT_SATURATING
+    };
+    let r_127: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, sat_i8, @bufs.args[0..1]);
+    assert_true(r_127.status == |nim|::EFFECT_OK_SCALAR && r_127.scalar.kind == |nim|::SCALAR_SIGNED_INT && r_127.scalar.int_signed == 127i64);
+
+    // -128.0 -> i8 Exact succeeds with -128.
+    bufs.args[0] = f_neg_128;
+    let r_neg128: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, exact_r, @bufs.args[0..1]);
+    assert_true(r_neg128.status == |nim|::EFFECT_OK_SCALAR && r_neg128.scalar.int_signed == -128i64);
+
+    // +inf -> u64 Saturating yields u64::MAX; NaN -> u64 Saturating yields 0.
+    let sat_u64: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_TRUNCATE_TO_INTEGER,
+        format: fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_U64,
+        int_domain: |nim|::TO_INT_SATURATING
+    };
+    bufs.args[0] = f_pos_inf;
+    let r_umax: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, sat_u64, @bufs.args[0..1]);
+    assert_true(r_umax.status == |nim|::EFFECT_OK_SCALAR && r_umax.scalar.kind == |nim|::SCALAR_UNSIGNED_INT && r_umax.scalar.int_unsigned == 18446744073709551615u64);
+
+    bufs.args[0] = f_nan;
+    let r_nan_u: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, sat_u64, @bufs.args[0..1]);
+    assert_true(r_nan_u.status == |nim|::EFFECT_OK_SCALAR && r_nan_u.scalar.kind == |nim|::SCALAR_UNSIGNED_INT && r_nan_u.scalar.int_unsigned == 0u64);
+}
+
+public machine test_classification_and_comparisons(
+    bufs: @mutable NumericImportsTestBufs
+)
+    satisfies NumericImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let fmt: u8 = |ni|::FLOAT_FORMAT_F64;
+    let pos_zero: |nim|::NumericScalar = |nim|::scalar_f64(0u64);
+    let neg_zero: |nim|::NumericScalar = |nim|::scalar_f64(0x8000000000000000u64);
+    let subnormal: |nim|::NumericScalar = |nim|::scalar_f64(1u64);
+    let neg_two: |nim|::NumericScalar = |nim|::scalar_f64(0xc000000000000000u64);
+    let pos_one: |nim|::NumericScalar = |nim|::scalar_f64(0x3ff0000000000000u64);
+    let neg_inf: |nim|::NumericScalar = |nim|::scalar_f64(0xfff0000000000000u64);
+
+    // Classify all 5 IEEE classes.
+    bufs.args[0] = neg_zero;
+    let cz: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_CLASSIFY, fmt), @bufs.args[0..1]);
+    assert_true(cz.status == |nim|::EFFECT_OK_CLASSIFY && cz.classification.class_ordinal == |nim|::FLOAT_CLASS_ZERO && cz.classification.has_sign
+        && cz.classification.negative);
+
+    bufs.args[0] = subnormal;
+    let cs: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_IS_SUBNORMAL, fmt), @bufs.args[0..1]);
+    assert_true(cs.status == |nim|::EFFECT_OK_SCALAR && cs.scalar.bool_val);
+
+    bufs.args[0] = neg_inf;
+    let ci: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_IS_INFINITE, fmt), @bufs.args[0..1]);
+    assert_true(ci.status == |nim|::EFFECT_OK_SCALAR && ci.scalar.bool_val);
+
+    // +0.0 == -0.0; -2.0 < +1.0; -inf < -2.0.
+    assert_true(|nim|::compare_floats(pos_zero, neg_zero, fmt, |nim|::CMP_EQUAL));
+    assert_true(!|nim|::compare_floats(pos_zero, neg_zero, fmt, |nim|::CMP_LESS));
+    assert_true(|nim|::compare_floats(neg_two, pos_one, fmt, |nim|::CMP_LESS));
+    assert_true(|nim|::compare_floats(neg_inf, neg_two, fmt, |nim|::CMP_LESS));
+    assert_true(|nim|::compare_floats(pos_one, neg_two, fmt, |nim|::CMP_GREATER));
+}

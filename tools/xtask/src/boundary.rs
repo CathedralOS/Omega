@@ -1680,6 +1680,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "terminal_authority_receipts",
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
+    (
+        "source/subsystems/interpreter/numeric-imports",
+        "interpreter_numeric_imports",
+    ),
     ("source/subsystems/package-manager", "omega_package_manager"),
     ("source/foundation/bignum", "omega_bignum"),
     ("source/foundation/source-text", "omega_source_text"),
