@@ -111,8 +111,8 @@ pub(crate) struct DynamicLayoutPlan {
     pub(crate) text_file_offset: u64,
     pub(crate) data_file_offset: u64,
     pub(crate) image_layout: FinalImageLayout,
-    pub(crate) sections: Vec<PlannedSection>,
-    pub(crate) program_headers: Vec<PlannedProgramHeader>,
+    pub(crate) sections: [PlannedSection; SECTION_COUNT],
+    pub(crate) program_headers: [PlannedProgramHeader; DYNAMIC_PROGRAM_HEADER_COUNT],
     pub(crate) section_header_table_file_offset: u64,
     pub(crate) total_file_size: usize,
     pub(crate) imports: Vec<ElfImportRequest>,
@@ -213,7 +213,7 @@ pub(crate) fn plan_dynamic_layout(
         _ => unreachable!(),
     };
 
-    let mut sections = vec![
+    let mut sections = [
         PlannedSection {
             index: DynamicSectionIndex::Null as u32,
             name_offset: 0,
@@ -483,7 +483,7 @@ pub(crate) fn plan_dynamic_layout(
 
     let interp = &sections[DynamicSectionIndex::Interpreter as usize];
     let dynamic = &sections[DynamicSectionIndex::DynamicTable as usize];
-    let program_headers = vec![
+    let program_headers = [
         PlannedProgramHeader {
             segment_type: PT_INTERP,
             flags: PF_R,

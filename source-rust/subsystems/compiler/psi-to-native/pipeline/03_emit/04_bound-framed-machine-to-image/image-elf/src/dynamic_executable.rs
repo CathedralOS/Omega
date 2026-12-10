@@ -4,7 +4,6 @@ from the Step 1 layout plan and Step 2 resolved sections/relocations, wrap the
 result in `ValidatedElfDynamicExecutable`, and expose `emit_elf_dynamic_executable`.
 */
 
-use crate::image_elf::bytes::{write_u16, write_u32, write_u64};
 use crate::image_elf::constants::{
     ELF_HEADER_SIZE, ELF64_SECTION_HEADER_SIZE, PROGRAM_HEADER_SIZE, SECTION_COUNT,
 };
@@ -205,34 +204,41 @@ fn emit_dynamic_bytes(
     // Header, text, data, each section and the section header table.
     let mut fragments = Vec::with_capacity(plan.sections.len() + 4);
 
-    let mut header_prefix =
-        Vec::with_capacity(ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * DYNAMIC_PROGRAM_HEADER_COUNT);
-    header_prefix.extend([0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0]);
-    header_prefix.extend([0; 7]);
-    write_u16(&mut header_prefix, ET_EXEC);
-    write_u16(&mut header_prefix, machine);
-    write_u32(&mut header_prefix, EV_CURRENT);
-    write_u64(&mut header_prefix, plan.entry_address);
-    write_u64(&mut header_prefix, ELF_HEADER_SIZE as u64);
-    write_u64(&mut header_prefix, plan.section_header_table_file_offset);
-    write_u32(&mut header_prefix, 0);
-    write_u16(&mut header_prefix, ELF_HEADER_SIZE as u16);
-    write_u16(&mut header_prefix, PROGRAM_HEADER_SIZE as u16);
-    write_u16(&mut header_prefix, DYNAMIC_PROGRAM_HEADER_COUNT as u16);
-    write_u16(&mut header_prefix, ELF64_SECTION_HEADER_SIZE as u16);
-    write_u16(&mut header_prefix, SECTION_COUNT as u16);
-    write_u16(&mut header_prefix, SECTION_NAME_TABLE_INDEX);
-    for phdr in &plan.program_headers {
-        write_u32(&mut header_prefix, phdr.segment_type);
-        write_u32(&mut header_prefix, phdr.flags);
-        write_u64(&mut header_prefix, phdr.file_offset);
-        write_u64(&mut header_prefix, phdr.virtual_address);
-        write_u64(&mut header_prefix, phdr.physical_address);
-        write_u64(&mut header_prefix, phdr.file_size);
-        write_u64(&mut header_prefix, phdr.memory_size);
-        write_u64(&mut header_prefix, phdr.alignment);
+    let header_len = ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * DYNAMIC_PROGRAM_HEADER_COUNT;
+    {
+        let header_slice = bytes.get_mut(0..header_len).ok_or_else(|| {
+            Diagnostic::error("dynamic ELF header fragment exceeds allocated file")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
+        let mut cursor = SliceWriter::new(header_slice);
+        cursor.write_bytes(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0]);
+        cursor.skip(7);
+        cursor.write_u16(ET_EXEC);
+        cursor.write_u16(machine);
+        cursor.write_u32(EV_CURRENT);
+        cursor.write_u64(plan.entry_address);
+        cursor.write_u64(ELF_HEADER_SIZE as u64);
+        cursor.write_u64(plan.section_header_table_file_offset);
+        cursor.write_u32(0);
+        cursor.write_u16(ELF_HEADER_SIZE as u16);
+        cursor.write_u16(PROGRAM_HEADER_SIZE as u16);
+        cursor.write_u16(DYNAMIC_PROGRAM_HEADER_COUNT as u16);
+        cursor.write_u16(ELF64_SECTION_HEADER_SIZE as u16);
+        cursor.write_u16(SECTION_COUNT as u16);
+        cursor.write_u16(SECTION_NAME_TABLE_INDEX);
+        for phdr in &plan.program_headers {
+            cursor.write_u32(phdr.segment_type);
+            cursor.write_u32(phdr.flags);
+            cursor.write_u64(phdr.file_offset);
+            cursor.write_u64(phdr.virtual_address);
+            cursor.write_u64(phdr.physical_address);
+            cursor.write_u64(phdr.file_size);
+            cursor.write_u64(phdr.memory_size);
+            cursor.write_u64(phdr.alignment);
+        }
+        debug_assert_eq!(cursor.pos, header_len);
     }
-    write_fragment(&mut bytes, &mut fragments, 0, &header_prefix)?;
+    fragments.push(0..header_len);
 
     let text = write_fragment(
         &mut bytes,
@@ -274,25 +280,36 @@ fn emit_dynamic_bytes(
         write_fragment(&mut bytes, &mut fragments, section.file_offset, payload)?;
     }
 
-    let mut shdr_table = Vec::with_capacity(SECTION_COUNT * ELF64_SECTION_HEADER_SIZE);
-    for section in &plan.sections {
-        write_u32(&mut shdr_table, section.name_offset);
-        write_u32(&mut shdr_table, section.section_type);
-        write_u64(&mut shdr_table, section.flags);
-        write_u64(&mut shdr_table, section.virtual_address);
-        write_u64(&mut shdr_table, section.file_offset);
-        write_u64(&mut shdr_table, section.byte_size);
-        write_u32(&mut shdr_table, section.link);
-        write_u32(&mut shdr_table, section.info);
-        write_u64(&mut shdr_table, section.alignment);
-        write_u64(&mut shdr_table, section.entry_size);
+    let shdr_start = usize::try_from(plan.section_header_table_file_offset).map_err(|_| {
+        Diagnostic::error("dynamic ELF file offset exceeds usize")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
+    let shdr_len = SECTION_COUNT * ELF64_SECTION_HEADER_SIZE;
+    let shdr_end = shdr_start.checked_add(shdr_len).ok_or_else(|| {
+        Diagnostic::error("dynamic ELF fragment end overflows usize")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
+    {
+        let shdr_slice = bytes.get_mut(shdr_start..shdr_end).ok_or_else(|| {
+            Diagnostic::error("dynamic ELF fragment exceeds allocated file")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
+        let mut cursor = SliceWriter::new(shdr_slice);
+        for section in &plan.sections {
+            cursor.write_u32(section.name_offset);
+            cursor.write_u32(section.section_type);
+            cursor.write_u64(section.flags);
+            cursor.write_u64(section.virtual_address);
+            cursor.write_u64(section.file_offset);
+            cursor.write_u64(section.byte_size);
+            cursor.write_u32(section.link);
+            cursor.write_u32(section.info);
+            cursor.write_u64(section.alignment);
+            cursor.write_u64(section.entry_size);
+        }
+        debug_assert_eq!(cursor.pos, shdr_len);
     }
-    write_fragment(
-        &mut bytes,
-        &mut fragments,
-        plan.section_header_table_file_offset,
-        &shdr_table,
-    )?;
+    fragments.push(shdr_start..shdr_end);
     require_disjoint_fragments(&mut fragments)?;
 
     // Keep the relocated image for replay and borrow the published sections from the container.
@@ -317,6 +334,39 @@ fn emit_dynamic_bytes(
         data_regions,
         import_data_regions: resolved.import_data_regions,
     })
+}
+
+struct SliceWriter<'a> {
+    dst: &'a mut [u8],
+    pos: usize,
+}
+
+impl<'a> SliceWriter<'a> {
+    fn new(dst: &'a mut [u8]) -> Self {
+        Self { dst, pos: 0 }
+    }
+
+    fn skip(&mut self, len: usize) {
+        self.pos += len;
+    }
+
+    fn write_bytes(&mut self, src: &[u8]) {
+        let end = self.pos + src.len();
+        self.dst[self.pos..end].copy_from_slice(src);
+        self.pos = end;
+    }
+
+    fn write_u16(&mut self, value: u16) {
+        self.write_bytes(&value.to_le_bytes());
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.write_bytes(&value.to_le_bytes());
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.write_bytes(&value.to_le_bytes());
+    }
 }
 
 /// Copy one fragment into the file and record its file range for the overlap

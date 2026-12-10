@@ -2,12 +2,16 @@ use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use static_executable.omg as se;
 use dynamic_tables.omg as dt;
+use dynamic_layout.omg as dl;
+use dynamic_executable.omg as de;
 
 public data ElfTestBufs {
-    file_buf: [u8; 8256];
+    file_buf: [u8; 16384];
     table_buf: [u8; 512];
     sysv: |dt|::ElfSysvHash;
     gnu: |dt|::ElfGnuHash;
+    dyn_plan: |dl|::DynamicLayoutPlan;
+    dyn_frags: [|dt|::FileFragment; 32];
 }
 
 public data ElfTestFn = machine(bufs: @mutable ElfTestBufs) crashes? Trap terminates?;
@@ -302,4 +306,377 @@ public machine test_dynamic_layout_envelopes_and_fragments(
         |dt|::FileFragment { start: 199u64, end: 250u64 }
     ];
     require_ok(!|dt|::require_disjoint_fragments(@bad_frags[..]));
+}
+
+public machine test_dynamic_elf_layout_and_emission_end_to_end(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+    terminates?
+{
+    let interp: [u8; 28] = "/lib64/ld-linux-x86-64.so.2\0";
+    let dynstr: [u8; 16] = "\0libc.so.6\0exit\0";
+    let dynsym: [u8; 48] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        11u8,
+        0u8,
+        0u8,
+        0u8,
+        18u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let sysv_hash: [u8; 20] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let versym: [u8; 4] = [0u8, 0u8, 2u8, 0u8];
+    let verneed: [u8; 32] = [
+        1u8,
+        0u8,
+        1u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        16u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let gnu_hash: [u8; 32] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let plt: [u8; 32] = [
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0xc3u8
+    ];
+    let got_plt: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let rela_plt: [u8; 24] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let rela_dyn: [u8; 0] = [];
+    let text: [u8; 8] = [0x31u8, 0xffu8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8];
+    let data: [u8; 8] = [0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8];
+
+    let dyn_sz: |cb|::OptU64 = |dt|::dynamic_table_byte_size(1u64, true);
+    require_ok(dyn_sz.some && dyn_sz.value == 304u64);
+
+    let inp: |dl|::DynamicLayoutInputs = |dl|::DynamicLayoutInputs {
+        arch: |tp|::ARCH_X86_64,
+        text_len: 8u64,
+        data_len: 8u64,
+        bss_size: 32u64,
+        bss_alignment: 8u64,
+        pointer_alignment: 8u64,
+        entry_offset: 0u64,
+        interp_len: 28u64,
+        dynstr_len: 16u64,
+        dynsym_len: 48u64,
+        sysv_hash_len: 20u64,
+        versym_len: 4u64,
+        verneed_len: 32u64,
+        verneed_count: 1u32,
+        gnu_hash_len: 32u64,
+        plt_len: 32u64,
+        got_plt_len: 32u64,
+        rela_plt_len: 24u64,
+        rela_dyn_len: 0u64,
+        dynamic_len: 304u64
+    };
+    require_ok(|dl|::plan_dynamic_layout(inp, @mutable bufs.dyn_plan));
+    require_ok(bufs.dyn_plan.ok && bufs.dyn_plan.text_file_offset == 4096u64 && bufs.dyn_plan.total_file_size <= 16384u64);
+    require_ok(bufs.dyn_plan.program_headers[0u64].segment_type == |se|::PT_INTERP);
+    require_ok(bufs.dyn_plan.program_headers[1u64].flags == |se|::PF_R);
+    require_ok(bufs.dyn_plan.program_headers[2u64].flags == (|se|::PF_R | |se|::PF_X));
+    require_ok(bufs.dyn_plan.program_headers[3u64].flags == (|se|::PF_R | |se|::PF_W));
+    require_ok(bufs.dyn_plan.program_headers[4u64].segment_type == |se|::PT_DYNAMIC);
+
+    // Encode .dynamic table using exact planned section addresses.
+    let needed: [u32; 1] = [1u32];
+    let addrs: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
+        got_plt: bufs.dyn_plan.sections[9u64].virtual_address,
+        sysv_hash: bufs.dyn_plan.sections[4u64].virtual_address,
+        gnu_hash: bufs.dyn_plan.sections[7u64].virtual_address,
+        dynstr: bufs.dyn_plan.sections[2u64].virtual_address,
+        dynsym: bufs.dyn_plan.sections[3u64].virtual_address,
+        rela_plt: bufs.dyn_plan.sections[10u64].virtual_address,
+        rela_dyn: bufs.dyn_plan.sections[11u64].virtual_address,
+        versym: bufs.dyn_plan.sections[5u64].virtual_address,
+        verneed: bufs.dyn_plan.sections[6u64].virtual_address
+    };
+    let r_dyn: |cb|::WriteResult = |dt|::encode_dynamic_table(@mutable bufs.table_buf[..], 0u64, @needed[..], 16u64, 24u64, 0u64, 1u64, @addrs);
+    require_ok(r_dyn.ok && r_dyn.next_pos == 304u64);
+
+    // Emit the full 14-section, 5-phdr dynamic ELF64 executable!
+    let emitted: |de|::DynamicEmitResult = |de|::emit_dynamic_elf_executable(
+        @bufs.dyn_plan,
+        @text[..],
+        @data [..],
+        @interp[..],
+        @dynstr[..],
+        @dynsym[..],
+        @sysv_hash[..],
+        @versym[..],
+        @verneed[..],
+        @gnu_hash[..],
+        @plt[..],
+        @got_plt[..],
+        @rela_plt[..],
+        @rela_dyn[..],
+        @bufs.table_buf[0..304],
+        @mutable bufs.file_buf[..],
+        @mutable bufs.dyn_frags
+    );
+    require_ok(emitted.status == |de|::DYN_EMIT_OK && emitted.total_bytes == bufs.dyn_plan.total_file_size && emitted.fragment_count == 16u64);
+    // Verify ELF64 header: e_phnum=5, e_shnum=14, e_shstrndx=13, e_shoff=shdr_file_offset.
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[56u64], bufs.file_buf[57u64]) == 5u16);
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[60u64], bufs.file_buf[61u64]) == 14u16);
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[62u64], bufs.file_buf[63u64]) == 13u16);
+    require_ok(bufs.file_buf[4096u64] == 0x31u8 && bufs.file_buf[4103u64] == 0xc3u8);
+
+    // Payload size drift must be rejected cleanly.
+    let drifted: |de|::DynamicEmitResult = |de|::emit_dynamic_elf_executable(
+        @bufs.dyn_plan,
+        @text[..],
+        @data [..],
+        @interp[0..10],
+        @dynstr[..],
+        @dynsym[..],
+        @sysv_hash[..],
+        @versym[..],
+        @verneed[..],
+        @gnu_hash[..],
+        @plt[..],
+        @got_plt[..],
+        @rela_plt[..],
+        @rela_dyn[..],
+        @bufs.table_buf[0..304],
+        @mutable bufs.file_buf[..],
+        @mutable bufs.dyn_frags
+    );
+    require_ok(drifted.status == |de|::DYN_EMIT_ERR_SIZE_DRIFT);
+
+    // Verify AArch64 64 KiB page planning also succeeds cleanly.
+    let arm_inp: |dl|::DynamicLayoutInputs = |dl|::DynamicLayoutInputs {
+        arch: |tp|::ARCH_AARCH64,
+        text_len: 8u64,
+        data_len: 8u64,
+        bss_size: 16u64,
+        bss_alignment: 8u64,
+        pointer_alignment: 8u64,
+        entry_offset: 0u64,
+        interp_len: 28u64,
+        dynstr_len: 16u64,
+        dynsym_len: 48u64,
+        sysv_hash_len: 20u64,
+        versym_len: 4u64,
+        verneed_len: 32u64,
+        verneed_count: 1u32,
+        gnu_hash_len: 32u64,
+        plt_len: 32u64,
+        got_plt_len: 32u64,
+        rela_plt_len: 24u64,
+        rela_dyn_len: 0u64,
+        dynamic_len: 304u64
+    };
+    require_ok(|dl|::plan_dynamic_layout(arm_inp, @mutable bufs.dyn_plan));
+    require_ok(bufs.dyn_plan.ok && bufs.dyn_plan.text_file_offset == 65536u64 && bufs.dyn_plan.program_headers[2u64].alignment == 65536u64);
 }
