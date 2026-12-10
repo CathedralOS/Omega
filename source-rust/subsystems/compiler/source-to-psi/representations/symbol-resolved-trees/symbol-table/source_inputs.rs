@@ -321,7 +321,7 @@ impl SourceCatalogue {
             selected[admitted.0] = true;
         }
         if selection.toolchain_digests[admitted.0].is_some() {
-            selection.refresh_selected_toolchain_identities();
+            selection.insert_selected_toolchain_identity(admitted);
         }
         &selection.files[admitted.0]
     }
@@ -478,7 +478,17 @@ impl SourceMap {
     }
 
     pub fn retains_source_storage(&self, predecessor: &Self) -> bool {
-        self.files.starts_with(&predecessor.files)
+        self.files.len() >= predecessor.files.len()
+            && self.files.iter().zip(&predecessor.files).all(|(a, b)| {
+                a.source_id == b.source_id
+                    && a.origin == b.origin
+                    && a.dependency_scope == b.dependency_scope
+                    && a.resolution_stratum == b.resolution_stratum
+                    && a.package_identity == b.package_identity
+                    && a.path == b.path
+                    && a.package_root == b.package_root
+                    && (Arc::ptr_eq(&a.source, &b.source) || a.source == b.source)
+            })
     }
 
     pub fn select_checked_instance(
@@ -493,13 +503,13 @@ impl SourceMap {
     ) -> &SourceFile {
         let source = source.into();
         let retained = self.files.iter().rposition(|file| {
-            file.path == path
-                && file.source == source
-                && file.package_root == package_root
-                && file.package_identity == package_identity
+            file.dependency_scope == dependency_scope
                 && file.origin == origin
                 && file.resolution_stratum == resolution_stratum
-                && file.dependency_scope == dependency_scope
+                && file.package_identity == package_identity
+                && file.path == path
+                && file.package_root == package_root
+                && (Arc::ptr_eq(&file.source, &source) || file.source == source)
         });
         if let Some(position) = retained {
             if let SourceSelection::Explicit(selected) = &mut self.selection
@@ -507,7 +517,7 @@ impl SourceMap {
             {
                 selected[position] = true;
                 if self.toolchain_digests[position].is_some() {
-                    self.refresh_selected_toolchain_identities();
+                    self.insert_selected_toolchain_identity(SourceId(position));
                 }
             }
             return &self.files[position];
@@ -791,6 +801,21 @@ impl SourceMap {
         resolution_stratum: SourceResolutionStratum,
         dependency_scope: DependencyScope,
     ) -> &SourceFile {
+        let source = source.into();
+        let reused_metadata = origin
+            .is_toolchain()
+            .then(|| {
+                self.files.iter().rposition(|existing| {
+                    existing.origin == origin
+                        && existing.resolution_stratum == resolution_stratum
+                        && existing.package_identity == package_identity
+                        && existing.path == path
+                        && existing.package_root == package_root
+                        && (Arc::ptr_eq(&existing.source, &source) || existing.source == source)
+                })
+            })
+            .flatten();
+        let source = reused_metadata.map_or(source, |idx| Arc::clone(&self.files[idx].source));
         let file = SourceFile {
             source_id: SourceId(self.files.len()),
             path,
@@ -799,11 +824,20 @@ impl SourceMap {
             dependency_scope,
             origin,
             resolution_stratum,
-            source: source.into(),
+            source,
         };
-        let bundled = recognize_bundled_file(&file);
-        let digest = admit_toolchain_digest(&file);
-        let logical_filename = file.logical_filename();
+        let (bundled, digest, logical_filename) = match reused_metadata {
+            Some(idx) => (
+                self.bundled_files[idx],
+                self.toolchain_digests[idx].clone(),
+                self.logical_filenames[idx].clone(),
+            ),
+            None => (
+                recognize_bundled_file(&file),
+                admit_toolchain_digest(&file),
+                file.logical_filename(),
+            ),
+        };
         let source_id = file.source_id;
         self.files.push(file);
         self.bundled_files.push(bundled);
@@ -975,6 +1009,35 @@ impl SourceMap {
             &self.toolchain_digests,
             &self.selection,
         );
+    }
+
+    fn insert_selected_toolchain_identity(&mut self, source_id: SourceId) {
+        let Some(digest) = self
+            .toolchain_digests
+            .get(source_id.0)
+            .and_then(Option::as_ref)
+        else {
+            return;
+        };
+        match (&mut self.selected_toolchain_identities, digest) {
+            (Ok(identities), Ok(hash)) => {
+                if identities
+                    .last()
+                    .is_none_or(|(last_id, _)| last_id.0 < source_id.0)
+                {
+                    identities.push((source_id, *hash));
+                } else {
+                    match identities.binary_search_by_key(&source_id.0, |(id, _)| id.0) {
+                        Ok(pos) => identities[pos] = (source_id, *hash),
+                        Err(pos) => identities.insert(pos, (source_id, *hash)),
+                    }
+                }
+            }
+            (Ok(_), Err(error)) => {
+                self.selected_toolchain_identities = Err(error.clone());
+            }
+            (Err(_), _) => {}
+        }
     }
 
     /// Admitted toolchain revision digest for one source file in this map.

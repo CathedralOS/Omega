@@ -15,24 +15,31 @@ pub(crate) fn load_source_files(
     timings.record_result_counted(
         stages::LOAD_FILES,
         || {
-            let mut loaded = Vec::with_capacity(frontier.len());
-
-            for (path, scope) in frontier {
+            use worker_budget::prelude::*;
+            let read_one = |(path, scope): (PathBuf, DependencyScope)| {
                 let source = filesystem.read_to_string(&path).map_err(|error| {
                     vec![
                         Diagnostic::error(format!("failed to read {}: {error}", path.display()))
                             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                     ]
                 })?;
-
-                loaded.push(SourceContents {
+                Ok(SourceContents {
                     path,
                     source,
                     scope,
-                });
+                })
+            };
+            if frontier.len() > 1 && worker_budget::current_workers() > 1 {
+                frontier
+                    .into_par_iter()
+                    .map(read_one)
+                    .collect::<Result<Vec<SourceContents>, Vec<Diagnostic>>>()
+            } else {
+                frontier
+                    .into_iter()
+                    .map(read_one)
+                    .collect::<Result<Vec<SourceContents>, Vec<Diagnostic>>>()
             }
-
-            Ok(loaded)
         },
         |result| match result {
             Ok(loaded) => BoundaryCounts::new(
