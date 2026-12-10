@@ -1,0 +1,8 @@
+use storage_access_test.omg as satest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_storage_access" };
+    _ = builder.tests.group::<|satest|::InterpreterStorageAccessTests::run>();
+}

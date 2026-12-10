@@ -7,12 +7,12 @@ use access_vocabulary::{
     AccessOperation, AccessPlanDiagnostic, AtomicAccessOperation, BorrowPolarity, ObservationModel,
 };
 
-pub(crate) fn authorize_descriptor(
-    descriptor: FieldAccessDescriptor,
+fn validate_descriptor_authorization(
+    descriptor: &FieldAccessDescriptor,
     current_borrow: BorrowPolarity,
     source_loan: BorrowPolarity,
     operation: AccessOperation,
-) -> Result<AuthorizedFieldAccess, AccessPlanDiagnostic> {
+) -> Result<(), AccessPlanDiagnostic> {
     validate_operation_ordering(operation)?;
     let borrow_permits = match operation.receiver_polarity() {
         BorrowPolarity::Shared => true,
@@ -47,18 +47,28 @@ pub(crate) fn authorize_descriptor(
         }
     };
     if borrow_permits && permission_admits {
-        Ok(AuthorizedFieldAccess {
-            descriptor,
-            current_borrow,
-            source_loan,
-            operation,
-        })
+        Ok(())
     } else {
         Err(AccessPlanDiagnostic(format!(
             "field `{}` does not permit {operation:?} through a {current_borrow:?} current borrow over a {source_loan:?} source loan",
             descriptor.field(),
         )))
     }
+}
+
+pub(crate) fn authorize_descriptor(
+    descriptor: FieldAccessDescriptor,
+    current_borrow: BorrowPolarity,
+    source_loan: BorrowPolarity,
+    operation: AccessOperation,
+) -> Result<AuthorizedFieldAccess, AccessPlanDiagnostic> {
+    validate_descriptor_authorization(&descriptor, current_borrow, source_loan, operation)?;
+    Ok(AuthorizedFieldAccess {
+        descriptor,
+        current_borrow,
+        source_loan,
+        operation,
+    })
 }
 
 pub(crate) fn validate_operation_ordering(
@@ -151,7 +161,13 @@ impl AccessAuthorization for ValidatedAccessFields {
                 format!("field `{}` is inaccessible", entry.field())
             })
         })?;
-        authorize_descriptor(descriptor.clone(), current_borrow, source_loan, operation)
+        validate_descriptor_authorization(descriptor, current_borrow, source_loan, operation)?;
+        Ok(AuthorizedFieldAccess {
+            descriptor: descriptor.clone(),
+            current_borrow,
+            source_loan,
+            operation,
+        })
     }
 
     fn authorize_region_projection(
