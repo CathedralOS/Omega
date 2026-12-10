@@ -1485,28 +1485,28 @@ impl<'a> Printer<'a> {
 
     fn find_statement_boundary(
         &self,
-        start_token_index: usize,
-        end_token_index: usize,
+        statement_start_token_index: usize,
+        token_limit_index: usize,
     ) -> (usize, Option<usize>) {
-        let mut token_index = start_token_index;
+        let mut scan_token_index = statement_start_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < end_token_index {
-            let token_kind = self.tokens[token_index].kind;
+        while scan_token_index < token_limit_index {
+            let token_kind = self.tokens[scan_token_index].kind;
             let is_top_level_token =
                 parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0;
             if is_top_level_token {
                 if token_kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
-                    return (token_index, Some(token_index));
+                    return (scan_token_index, Some(scan_token_index));
                 }
-                if token_index > start_token_index
+                if scan_token_index > statement_start_token_index
                     && (self
-                        .find_machine_declaration_keyword(token_index, end_token_index)
+                        .find_machine_declaration_keyword(scan_token_index, token_limit_index)
                         .is_some()
-                        || self.is_declaration_with_block(token_index, end_token_index))
+                        || self.is_declaration_with_block(scan_token_index, token_limit_index))
                 {
-                    return (token_index, None);
+                    return (scan_token_index, None);
                 }
                 if matches!(
                     token_kind,
@@ -1516,11 +1516,12 @@ impl<'a> Printer<'a> {
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let one_based_closing_index = self.matching_delimiter_indexes[token_index];
-                    if one_based_closing_index != 0 {
-                        let closing_token_index = (one_based_closing_index - 1) as usize;
-                        if closing_token_index < end_token_index {
-                            token_index = closing_token_index + 1;
+                    let one_based_closing_token_index =
+                        self.matching_delimiter_indexes[scan_token_index];
+                    if one_based_closing_token_index != 0 {
+                        let closing_token_index = (one_based_closing_token_index - 1) as usize;
+                        if closing_token_index < token_limit_index {
+                            scan_token_index = closing_token_index + 1;
                             continue;
                         }
                     }
@@ -1541,9 +1542,9 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
-            token_index += 1;
+            scan_token_index += 1;
         }
-        (end_token_index, None)
+        (token_limit_index, None)
     }
 
     fn format_expression_token_range(
@@ -2673,28 +2674,28 @@ impl<'a> Printer<'a> {
             return;
         }
         let mut item_start_token_index = list_start_token_index;
-        let mut token_index = list_start_token_index;
+        let mut scan_token_index = list_start_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
         let mut generic_depth = 0usize;
-        while token_index < list_limit_token_index {
-            let token_kind = self.tokens[token_index].kind;
+        while scan_token_index < list_limit_token_index {
+            let token_kind = self.tokens[scan_token_index].kind;
             if parenthesis_depth == 0
                 && bracket_depth == 0
                 && brace_depth == 0
                 && generic_depth == 0
             {
                 if token_kind == TokenKind::Punctuation(PunctuationKind::Comma) {
-                    if item_start_token_index < token_index {
+                    if item_start_token_index < scan_token_index {
                         self.scratch_item_token_ranges.push((
                             item_start_token_index,
-                            token_index,
-                            Some(token_index),
+                            scan_token_index,
+                            Some(scan_token_index),
                         ));
                     }
-                    item_start_token_index = token_index + 1;
-                    token_index += 1;
+                    item_start_token_index = scan_token_index + 1;
+                    scan_token_index += 1;
                     continue;
                 }
                 if matches!(
@@ -2705,11 +2706,13 @@ impl<'a> Printer<'a> {
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let one_based_closing_index = self.matching_delimiter_indexes[token_index];
-                    if one_based_closing_index != 0 {
-                        let closing_delimiter_index = (one_based_closing_index - 1) as usize;
-                        if closing_delimiter_index < list_limit_token_index {
-                            token_index = closing_delimiter_index + 1;
+                    let one_based_closing_token_index =
+                        self.matching_delimiter_indexes[scan_token_index];
+                    if one_based_closing_token_index != 0 {
+                        let closing_delimiter_token_index =
+                            (one_based_closing_token_index - 1) as usize;
+                        if closing_delimiter_token_index < list_limit_token_index {
+                            scan_token_index = closing_delimiter_token_index + 1;
                             continue;
                         }
                     }
@@ -2729,18 +2732,18 @@ impl<'a> Printer<'a> {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
                     generic_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
                     generic_depth = generic_depth.saturating_sub(1)
                 }
                 _ => {}
             }
-            token_index += 1;
+            scan_token_index += 1;
         }
         if item_start_token_index < list_limit_token_index {
             self.scratch_item_token_ranges.push((
