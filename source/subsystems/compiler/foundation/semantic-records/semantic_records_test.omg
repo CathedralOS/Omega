@@ -9,6 +9,10 @@ use semantic-records/authored_storage.omg as astor;
 use semantic-records/byte_predicates.omg as bp;
 use semantic-records/structural_path_encoding.omg as spe;
 use semantic-records/bit_ranges.omg as br;
+use semantic-records/identity.omg as id;
+use semantic-records/scalars.omg as sc;
+use semantic-records/content.omg as cnt;
+use numerics/integer_carrier.omg as ic;
 
 public data SemanticRecordsTestBufs {
     buf: [u8; 128];
@@ -356,4 +360,140 @@ public machine test_storage_predicates_paths_and_bit_ranges(
     let s_mix: |br|::OptSignedBounds = |br|::signed_bitwise_bounds(4u64, |br|::BIT_OP_XOR, -2i64, 2i64, 1i64, 3i64);
     require_true(s_mix.some && s_mix.low == -8i64 && s_mix.high == 7i64);
     require_true(!|br|::signed_bitwise_bounds(4u64, |br|::BIT_OP_AND, -9i64, 0i64, 0i64, 1i64).some);
+}
+
+public machine test_identity_scalars_and_content(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. WorkScheduleIdentity, InvocationSite, and CallingSignatureId.
+    require_true(!|id|::work_schedule_identity_is_valid(0u32));
+    require_true(|id|::work_schedule_identity_is_valid(3u32));
+    let op_site: |id|::OptInvocationSite = |id|::invocation_site_from_tagged(|id|::INVOC_SITE_OPERATION, 9u64);
+    require_true(op_site.some && |id|::invocation_site_operation_id(op_site.site) == 9u64);
+    require_true(!|id|::invocation_site_from_tagged(|id|::INVOC_SITE_OPERATION, 0u64).some);
+
+    let cleanup: |id|::InvocationSite = |id|::InvocationSite {
+        kind: |id|::INVOC_SITE_CLEANUP,
+        id: 7u64,
+        action_ordinal: 2u32
+    };
+    let enc_cl: |cb|::WriteResult = |id|::invocation_site_encode_identity(cleanup, @mutable bufs.buf[..], 0u64);
+    require_true(enc_cl.ok && enc_cl.next_pos == 13u64 && bufs.buf[0u64] == |id|::INVOC_SITE_CLEANUP && bufs.buf[1u64] == 7u8 && bufs.buf[9u64] == 2u8);
+
+    let req: [u8; 9] = "Io::write";
+    let decl_app: [u8; 10] = "Std::Io<1>";
+    let op_pool: [u8; 6] = "u8Text";
+    let ops_ok: [|id|::CallingStaticOperandView; 2] = [
+        |id|::CallingStaticOperandView {
+            ordinal: 0u32,
+            kind: |id|::CALL_OPERAND_TYPE,
+            id_start: 0u64,
+            id_len: 2u64
+        },
+        |id|::CallingStaticOperandView {
+            ordinal: 1u32,
+            kind: |id|::CALL_OPERAND_TYPE,
+            id_start: 2u64,
+            id_len: 4u64
+        }
+    ];
+    let ops_dup: [|id|::CallingStaticOperandView; 2] = [
+        |id|::CallingStaticOperandView {
+            ordinal: 1u32,
+            kind: |id|::CALL_OPERAND_TYPE,
+            id_start: 0u64,
+            id_len: 2u64
+        },
+        |id|::CallingStaticOperandView {
+            ordinal: 1u32,
+            kind: |id|::CALL_OPERAND_TYPE,
+            id_start: 2u64,
+            id_len: 4u64
+        }
+    ];
+    require_true(|id|::calling_abi_validate(@req[..], @decl_app[..], @ops_ok[..], @op_pool[..]));
+    require_true(!|id|::calling_abi_validate(@req[..], @decl_app[..], @ops_dup[..], @op_pool[..]));
+    let sig_a: u64 = |id|::calling_signature_id_for_application(@req[..], @decl_app[..], @ops_ok[..], @op_pool[..]);
+    let sig_b: u64 = |id|::calling_signature_id_for_application(@decl_app[..], @req[..], @ops_ok[..], @op_pool[..]);
+    require_true(sig_a != 0u64 && sig_b != 0u64 && sig_a != sig_b);
+
+    // 2. ClosedIntegerType, BoundedSignedInteger, AtomicCellType, and ScalarType identity encoding.
+    let i8_opt: |sc|::OptClosedIntegerType = |sc|::closed_int_new(|ic|::SIGN_SIGNED, 8u16);
+    require_true(i8_opt.some && !|sc|::closed_int_is_address(i8_opt.value));
+    require_true(!|sc|::closed_int_new(|ic|::SIGN_SIGNED, 0u16).some);
+    require_true(!|sc|::closed_int_new(|ic|::SIGN_SIGNED, 4097u16).some);
+    require_true(|sc|::closed_int_address(64u16).some && !|sc|::closed_int_address(129u16).some);
+
+    let b_ok: |sc|::OptBoundedSignedInteger = |sc|::bounded_signed_new(i8_opt.value, -128i64, -128i64);
+    require_true(b_ok.some && |sc|::bounded_signed_contains(b_ok.value, -128i64) && !|sc|::bounded_signed_contains(b_ok.value, -127i64));
+    require_true(!|sc|::bounded_signed_new(i8_opt.value, -129i64, 0i64).some);
+    require_true(!|sc|::bounded_signed_new(|sc|::closed_int_supported_address(), 0i64, 1i64).some);
+
+    let sc_u32: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 32u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let sc_addr: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_ADDRESS,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 64u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    require_true(|sc|::atomic_cell_scalar_supported(sc_u32));
+    require_true(!|sc|::atomic_cell_scalar_supported(sc_addr));
+    let id_enc: |cb|::WriteResult = |sc|::encode_scalar_type_identity(sc_u32, @mutable bufs.buf[..], 0u64);
+    require_true(id_enc.ok && id_enc.next_pos == 5u64 && bufs.buf[0u64] == 2u8 && bufs.buf[1u64] == 1u8 && bufs.buf[2u64] == 2u8 && bufs.buf[3u64] == 32u8
+        && bufs.buf[4u64] == 0u8);
+
+    // 3. Streaming ContentConservation report fingerprint.
+    let alg_param: [u8; 7] = "Address";
+    let seg_names: [u8; 5] = "bytes";
+    let segs: [|cnt|::ContentPlaceSegmentView; 1] = [|cnt|::ContentPlaceSegmentView { kind: |cnt|::CONTENT_SEG_FIELD, name_start: 0u64, name_len: 5u64, fixed_index: 0u64 }];
+    let p_in: |cnt|::ContentProjectionReport = |cnt|::ContentProjectionReport {
+        domain_id: 1u32,
+        projection_fingerprint: 2u64,
+        version: |cnt|::CONTENT_VER_ENTRY,
+        place_kind: |cnt|::PLACE_KIND_PARAMETER,
+        param_position: 0u32,
+        producer_id: 0u64,
+        structural_type_id: 0u64
+    };
+    let p_out: |cnt|::ContentProjectionReport = |cnt|::ContentProjectionReport {
+        domain_id: 1u32,
+        projection_fingerprint: 2u64,
+        version: |cnt|::CONTENT_VER_CURRENT,
+        place_kind: |cnt|::PLACE_KIND_RESULT,
+        param_position: 0u32,
+        producer_id: 0u64,
+        structural_type_id: 0u64
+    };
+    let fp1: |cnt|::OptFingerprint = |cnt|::content_conservation_fingerprint_pair(
+        |cnt|::CONTENT_ALG_INTERVAL_SET,
+        @alg_param[..],
+        p_in,
+        @segs[..],
+        p_out,
+        @segs[..],
+        @seg_names[..]
+    );
+    let fp2: |cnt|::OptFingerprint = |cnt|::content_conservation_fingerprint_pair(
+        |cnt|::CONTENT_ALG_COUNTED_QUANTITY,
+        @alg_param[..],
+        p_in,
+        @segs[..],
+        p_out,
+        @segs[..],
+        @seg_names[..]
+    );
+    require_true(fp1.some && fp2.some && fp1.fingerprint != fp2.fingerprint);
 }

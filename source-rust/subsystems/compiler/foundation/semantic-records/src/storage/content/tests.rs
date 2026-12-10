@@ -119,3 +119,52 @@ fn block_parameters_cannot_supply_entry_or_current_content_authority() {
         );
     }
 }
+
+#[test]
+fn streaming_content_fingerprints_match_materialized_wire_bytes() {
+    use super::{ContentProjectionExpression, ContentProjectionScalar, encode_fingerprint_string};
+
+    let algebra = ContentAlgebra {
+        kind: ContentAlgebraKind::IntervalSet,
+        parameter: "Address".into(),
+    };
+    let expr = ContentProjectionExpression::IntervalSet(vec![(
+        ContentProjectionScalar::SubjectField(vec!["base".into()]),
+        ContentProjectionScalar::Add(
+            Box::new(ContentProjectionScalar::SubjectField(vec!["base".into()])),
+            Box::new(ContentProjectionScalar::Natural("8".into())),
+        ),
+    )]);
+    let mut expected = vec![3u8];
+    encode_fingerprint_string("Address", &mut expected);
+    expected.push(3);
+    expected.extend_from_slice(&1u64.to_le_bytes());
+    expected.push(1);
+    expected.extend_from_slice(&1u64.to_le_bytes());
+    encode_fingerprint_string("base", &mut expected);
+    expected.push(5);
+    expected.push(1);
+    expected.push(1);
+    expected.extend_from_slice(&1u64.to_le_bytes());
+    encode_fingerprint_string("base", &mut expected);
+    expected.push(3);
+    encode_fingerprint_string("8", &mut expected);
+    let mut ref_hash = wire::fnv1a::Fnv1a::new();
+    ref_hash.bytes(&expected);
+    assert_eq!(expr.report_fingerprint(&algebra), ref_hash.finish());
+
+    let param = PlaceId::new(1).expect("param");
+    let result = PlaceId::new(2).expect("result");
+    let cons = ContentConservation::new(
+        algebra,
+        projection(param, ContentPlaceVersion::Entry, "bytes"),
+        projection(result, ContentPlaceVersion::Current, "bytes"),
+    );
+    let places = BTreeMap::from([
+        (param, StructuralPlaceKind::Parameter { position: 0 }),
+        (result, StructuralPlaceKind::Result),
+    ]);
+    assert!(
+        content_conservation_report_fingerprint(&cons, |id| places.get(&id).copied()).is_some()
+    );
+}

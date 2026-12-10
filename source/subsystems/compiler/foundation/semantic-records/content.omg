@@ -1,0 +1,183 @@
+// Streaming FNV-1a report fingerprints for content conservation algebras and projections.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs` 1:1.
+
+use {wire}/fnv1a.omg as fnv;
+
+// ContentAlgebraKind canonical wire tags.
+public const CONTENT_ALG_COUNTED_QUANTITY: u8 = 2u8;
+public const CONTENT_ALG_INTERVAL_SET: u8 = 3u8;
+
+// ContentPlaceVersion canonical wire tags.
+public const CONTENT_VER_ENTRY: u8 = 1u8;
+public const CONTENT_VER_CURRENT: u8 = 2u8;
+
+// ContentPlaceSegment canonical wire tags.
+public const CONTENT_SEG_FIELD: u8 = 1u8;
+public const CONTENT_SEG_FIXED_INDEX: u8 = 2u8;
+public const CONTENT_SEG_CASE: u8 = 3u8;
+
+// StructuralPlaceKind tags permitted in content conservation reports.
+public const PLACE_KIND_PARAMETER: u8 = 1u8;
+public const PLACE_KIND_RESULT: u8 = 3u8;
+public const PLACE_KIND_OP_RESULT: u8 = 4u8;
+
+const DOMAIN_CONTENT_CONSERVATION: [u8; 23] = "content-conservation-v1";
+
+public data ContentPlaceSegmentView [copy] {
+    kind: u8;
+    name_start: u64;
+    name_len: u64;
+    fixed_index: u64;
+}
+
+public data ContentProjectionReport [copy] {
+    domain_id: u32;
+    projection_fingerprint: u64;
+    version: u8;
+    place_kind: u8;
+    param_position: u32;
+    producer_id: u64;
+    structural_type_id: u64;
+}
+
+public machine content_hash_algebra(
+    h: @mutable |fnv|::Fnv1a,
+    algebra_kind: u8,
+    parameter: @[u8]
+)
+    terminates?
+{
+    |fnv|::fnv1a_byte(h, algebra_kind);
+    |fnv|::fnv1a_bytes_framed(h, parameter);
+}
+
+public machine content_hash_projection_term(
+    h: @mutable |fnv|::Fnv1a,
+    proj: ContentProjectionReport,
+    segments: @[ContentPlaceSegmentView],
+    names: @[u8]
+) -> bool
+    terminates?
+{
+    match proj.place_kind == PLACE_KIND_PARAMETER || proj.place_kind == PLACE_KIND_RESULT || proj.place_kind == PLACE_KIND_OP_RESULT {
+        false -> false,
+        true -> {
+            |fnv|::fnv1a_byte(h, 1u8); // ContentTerm::Projection tag
+            |fnv|::fnv1a_u32(h, proj.domain_id);
+            |fnv|::fnv1a_u64(h, proj.projection_fingerprint);
+            |fnv|::fnv1a_byte(h, proj.version);
+            hash_place_kind(h, proj);
+            |fnv|::fnv1a_u64(h, segments.length);
+            hash_segments(h, segments, names, 0u64)
+        }
+    }
+
+    machine hash_place_kind(
+        h: @mutable |fnv|::Fnv1a,
+        proj: ContentProjectionReport
+    )
+        terminates?
+    {
+        match proj.place_kind {
+            1u8 -> {
+                |fnv|::fnv1a_byte(h, 1u8);
+                |fnv|::fnv1a_u32(h, proj.param_position);
+            },
+            3u8 -> |fnv|::fnv1a_byte(h, 3u8),
+            _ -> {
+                |fnv|::fnv1a_byte(h, 4u8);
+                |fnv|::fnv1a_u64(h, proj.producer_id);
+                |fnv|::fnv1a_u64(h, proj.structural_type_id);
+            }
+        };
+    }
+
+    machine hash_segments(
+        h: @mutable |fnv|::Fnv1a,
+        segments: @[ContentPlaceSegmentView],
+        names: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= segments.length
+        terminates?
+    {
+        transition i < segments.length {
+            true -> hash_one_seg(h, segments, names, i),
+            _ -> true
+        }
+    }
+
+    machine hash_one_seg(
+        h: @mutable |fnv|::Fnv1a,
+        segments: @[ContentPlaceSegmentView],
+        names: @[u8],
+        i: u64
+    ) -> bool
+        requires i < segments.length
+        terminates?
+    {
+        let seg: ContentPlaceSegmentView = segments[i];
+        match seg.kind {
+            1u8 -> hash_named_seg(h, 1u8, seg, segments, names, i),
+            2u8 -> {
+                |fnv|::fnv1a_byte(h, 2u8);
+                |fnv|::fnv1a_u64(h, seg.fixed_index);
+                hash_segments(h, segments, names, i + 1u64)
+            },
+            3u8 -> hash_named_seg(h, 3u8, seg, segments, names, i),
+            _ -> false
+        }
+    }
+
+    machine hash_named_seg(
+        h: @mutable |fnv|::Fnv1a,
+        tag: u8,
+        seg: ContentPlaceSegmentView,
+        segments: @[ContentPlaceSegmentView],
+        names: @[u8],
+        i: u64
+    ) -> bool
+        requires i < segments.length
+        terminates?
+    {
+        match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
+            false -> false,
+            true -> {
+                |fnv|::fnv1a_byte(h, tag);
+                |fnv|::fnv1a_bytes_framed(h, @names[seg.name_start..(seg.name_start + seg.name_len)]);
+                hash_segments(h, segments, names, i + 1u64)
+            }
+        }
+    }
+}
+
+public data OptFingerprint [copy] {
+    some: bool;
+    fingerprint: u64;
+}
+
+// Streaming report fingerprint for a two-projection `ContentConservation` equation.
+public machine content_conservation_fingerprint_pair(
+    algebra_kind: u8,
+    algebra_parameter: @[u8],
+    left: ContentProjectionReport,
+    left_segs: @[ContentPlaceSegmentView],
+    right: ContentProjectionReport,
+    right_segs: @[ContentPlaceSegmentView],
+    names: @[u8]
+) -> OptFingerprint
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable h, @DOMAIN_CONTENT_CONSERVATION[..]);
+    content_hash_algebra(@mutable h, algebra_kind, algebra_parameter);
+    let ok_l: bool = content_hash_projection_term(@mutable h, left, left_segs, names);
+    let ok_r: bool = match ok_l {
+        true -> content_hash_projection_term(@mutable h, right, right_segs, names),
+        _ -> false
+    };
+    match ok_r {
+        true -> OptFingerprint { some: true, fingerprint: |fnv|::fnv1a_finish(h) },
+        _ -> OptFingerprint { some: false, fingerprint: 0u64 }
+    }
+}

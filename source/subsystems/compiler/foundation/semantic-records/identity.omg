@@ -1,0 +1,238 @@
+// Typed semantic identities, invocation site encoding, and calling ABI signature hashing.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/identity/identity.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/fnv1a.omg as fnv;
+
+// BoundaryRequirementKind.
+public const BOUNDARY_REQ_MACHINE: u8 = 0u8;
+public const BOUNDARY_REQ_TRAIT: u8 = 1u8;
+public const BOUNDARY_REQ_OPERATOR: u8 = 2u8;
+
+// ExternalCompletionKind & BoundaryCompletion.
+public const EXT_COMPLETION_PROCESS_EXIT: u8 = 0u8;
+public const BOUNDARY_COMPLETION_NORMAL: u8 = 0u8;
+public const BOUNDARY_COMPLETION_EXTERNAL: u8 = 1u8;
+
+// InvocationSite kinds (canonical wire tags 0..=3).
+public const INVOC_SITE_OPERATION: u8 = 0u8;
+public const INVOC_SITE_EXTERNAL_COMPLETION: u8 = 1u8;
+public const INVOC_SITE_INVOKE_NO_NORMAL: u8 = 2u8;
+public const INVOC_SITE_CLEANUP: u8 = 3u8;
+
+// CallingDeclarationOwner.
+public const CALL_OWNER_BOUNDARY_TRAIT: u8 = 0u8;
+public const CALL_OWNER_TOP_LEVEL_REQ: u8 = 1u8;
+
+// CallingOperandKind (canonical tags 0..=6).
+public const CALL_OPERAND_TYPE: u8 = 0u8;
+public const CALL_OPERAND_CONST: u8 = 1u8;
+public const CALL_OPERAND_VALUE: u8 = 2u8;
+public const CALL_OPERAND_MACHINE: u8 = 3u8;
+public const CALL_OPERAND_IMPLEMENTATION: u8 = 4u8;
+public const CALL_OPERAND_PROPOSITION: u8 = 5u8;
+public const CALL_OPERAND_PROOF: u8 = 6u8;
+
+const DOMAIN_DECL_ABI_APP: [u8; 36] = "omega.declaration-abi-application.v1";
+
+public data InvocationSite [copy] {
+    kind: u8;
+    id: u64;
+    action_ordinal: u32;
+}
+
+public data OptInvocationSite [copy] {
+    some: bool;
+    site: InvocationSite;
+}
+
+public data CallingStaticOperandView [copy] {
+    ordinal: u32;
+    kind: u8;
+    id_start: u64;
+    id_len: u64;
+}
+
+public machine work_schedule_identity_is_valid(
+    marker: u32
+) -> bool {
+    marker != 0u32
+}
+
+public machine invocation_site_from_tagged(
+    tag: u8,
+    identity: u64
+) -> OptInvocationSite {
+    match identity != 0u64 && tag <= INVOC_SITE_INVOKE_NO_NORMAL {
+        true -> OptInvocationSite {
+                some: true,
+                site: InvocationSite { kind: tag, id: identity, action_ordinal: 0u32 }
+            },
+        _ -> OptInvocationSite {
+                some: false,
+                site: InvocationSite { kind: 0u8, id: 0u64, action_ordinal: 0u32 }
+            }
+    }
+}
+
+public machine invocation_site_operation_id(
+    site: InvocationSite
+) -> u64 {
+    match site.kind == INVOC_SITE_OPERATION {
+        true -> site.id,
+        _ -> 0u64
+    }
+}
+
+public machine invocation_site_encode_identity(
+    site: InvocationSite,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    match site.kind <= INVOC_SITE_CLEANUP {
+        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> write_site(site, out, pos)
+    }
+
+    machine write_site(
+        site: InvocationSite,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, site.kind);
+        match w1.ok && w1.next_pos <= out.length {
+            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            true -> write_id(site, out, w1.next_pos)
+        }
+    }
+
+    machine write_id(
+        site: InvocationSite,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let w2: |cb|::WriteResult = |cb|::write_u64(out, pos, site.id);
+        match w2.ok && w2.next_pos <= out.length {
+            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            true ->
+                match site.kind == INVOC_SITE_CLEANUP {
+                    true -> |cb|::write_u32(out, w2.next_pos, site.action_ordinal),
+                    _ -> w2
+                }
+        }
+    }
+}
+
+public machine calling_abi_validate(
+    requirement: @[u8],
+    declaring_application: @[u8],
+    operands: @[CallingStaticOperandView],
+    pool: @[u8]
+) -> bool
+    terminates?
+{
+    match requirement.length == 0u64 || declaring_application.length == 0u64 {
+        true -> false,
+        _ -> check_ops(operands, pool, 0u64, false, 0u32)
+    }
+
+    machine check_ops(
+        operands: @[CallingStaticOperandView],
+        pool: @[u8],
+        i: u64,
+        has_prev: bool,
+        prev_ord: u32
+    ) -> bool
+        requires i <= operands.length
+        terminates?
+    {
+        transition i < operands.length {
+            true -> check_one(operands, pool, i, has_prev, prev_ord),
+            _ -> true
+        }
+    }
+
+    machine check_one(
+        operands: @[CallingStaticOperandView],
+        pool: @[u8],
+        i: u64,
+        has_prev: bool,
+        prev_ord: u32
+    ) -> bool
+        requires i < operands.length
+        terminates?
+    {
+        let op: CallingStaticOperandView = operands[i];
+        let range_ok: bool = op.id_len > 0u64 && op.id_start <= pool.length && op.id_len <= pool.length - op.id_start && op.kind <= CALL_OPERAND_PROOF;
+        let ord_ok: bool = !has_prev || op.ordinal > prev_ord;
+        match range_ok && ord_ok {
+            true -> check_ops(operands, pool, i + 1u64, true, op.ordinal),
+            _ -> false
+        }
+    }
+}
+
+// Computes `CallingSignatureId::for_application` using framed FNV-1a (bit-for-bit parity with Rust).
+public machine calling_signature_id_for_application(
+    requirement: @[u8],
+    declaring_application: @[u8],
+    operands: @[CallingStaticOperandView],
+    pool: @[u8]
+) -> u64
+    terminates?
+{
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable h, @DOMAIN_DECL_ABI_APP[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h, requirement);
+    |fnv|::fnv1a_bytes_framed(@mutable h, declaring_application);
+    hash_ops(@mutable h, operands, pool, 0u64);
+    |fnv|::fnv1a_finish_or(h, 1u64)
+
+    machine hash_ops(
+        h: @mutable |fnv|::Fnv1a,
+        operands: @[CallingStaticOperandView],
+        pool: @[u8],
+        i: u64
+    )
+        requires i <= operands.length
+        terminates?
+    {
+        transition i < operands.length {
+            true -> hash_one(h, operands, pool, i),
+            _ -> done()
+        }
+    }
+
+    machine hash_one(
+        h: @mutable |fnv|::Fnv1a,
+        operands: @[CallingStaticOperandView],
+        pool: @[u8],
+        i: u64
+    )
+        requires i < operands.length
+        terminates?
+    {
+        let op: CallingStaticOperandView = operands[i];
+        let ord_bytes: [u8; 4] = |cb|::u32_to_le_bytes(op.ordinal);
+        let tag_bytes: [u8; 1] = [op.kind];
+        |fnv|::fnv1a_bytes_framed(h, @ord_bytes[..]);
+        |fnv|::fnv1a_bytes_framed(h, @tag_bytes[..]);
+        match op.id_start <= pool.length && op.id_len <= pool.length - op.id_start {
+            true -> |fnv|::fnv1a_bytes_framed(h, @pool[op.id_start..(op.id_start + op.id_len)]),
+            _ -> done()
+        };
+        hash_ops(h, operands, pool, i + 1u64)
+    }
+
+    machine done() {
+    }
+}

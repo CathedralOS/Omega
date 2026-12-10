@@ -234,36 +234,36 @@ impl Drop for ContentProjectionScalar {
 }
 
 impl ContentProjectionScalar {
-    fn encode_report(&self, output: &mut Vec<u8>) {
+    fn hash_report(&self, hash: &mut wire::fnv1a::Fnv1a) {
         let mut pending = Vec::new();
         let mut current = self;
         loop {
             match current {
                 Self::SubjectField(path) | Self::RuntimeScalarEmbedding(path) => {
-                    output.push(if matches!(current, Self::SubjectField(_)) {
+                    hash.byte(if matches!(current, Self::SubjectField(_)) {
                         1
                     } else {
                         2
                     });
-                    wire::codec_bytes::push_encoded(output, (path.len() as u64).to_le_bytes());
+                    hash.u64(path.len() as u64);
                     for segment in path {
-                        encode_fingerprint_string(segment, output);
+                        hash.string_framed(segment);
                     }
                 }
                 Self::Natural(value) => {
-                    output.push(3);
-                    encode_fingerprint_string(value, output);
+                    hash.byte(3);
+                    hash.string_framed(value);
                 }
                 Self::Successor(value) => {
-                    output.push(4);
+                    hash.byte(4);
                     current = value.as_ref();
                     continue;
                 }
                 Self::Add(left, right)
                 | Self::Subtract(left, right)
                 | Self::Multiply(left, right) => {
-                    output.push(5);
-                    output.push(match current {
+                    hash.byte(5);
+                    hash.byte(match current {
                         Self::Add(_, _) => 1,
                         Self::Subtract(_, _) => 2,
                         Self::Multiply(_, _) => 3,
@@ -285,27 +285,22 @@ impl ContentProjectionScalar {
 impl ContentProjectionExpression {
     /// Reports the canonical content projection checked against the published domain.
     pub fn report_fingerprint(&self, algebra: &ContentAlgebra) -> u64 {
-        let mut bytes = vec![match algebra.kind {
-            ContentAlgebraKind::IntervalSet => 3,
-            ContentAlgebraKind::CountedQuantity => 2,
-        }];
-        encode_fingerprint_string(&algebra.parameter, &mut bytes);
+        let mut hash = wire::fnv1a::Fnv1a::new();
+        hash_fingerprint_algebra(algebra, &mut hash);
         match self {
             Self::IntervalSet(members) => {
-                bytes.push(3);
-                wire::codec_bytes::push_encoded(&mut bytes, (members.len() as u64).to_le_bytes());
+                hash.byte(3);
+                hash.u64(members.len() as u64);
                 for (start, end) in members {
-                    start.encode_report(&mut bytes);
-                    end.encode_report(&mut bytes);
+                    start.hash_report(&mut hash);
+                    end.hash_report(&mut hash);
                 }
             }
             Self::CountedQuantity(magnitude) => {
-                bytes.push(2);
-                magnitude.encode_report(&mut bytes);
+                hash.byte(2);
+                magnitude.hash_report(&mut hash);
             }
         }
-        let mut hash = wire::fnv1a::Fnv1a::new();
-        hash.bytes(&bytes);
         hash.finish()
     }
 }
@@ -499,13 +494,11 @@ impl ContentConservation {
         &self,
         place_kind: impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
     ) -> Option<u64> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"content-conservation-v1");
-        encode_fingerprint_algebra(self.algebra(), &mut bytes);
-        encode_fingerprint_term(self.left(), &place_kind, &mut bytes)?;
-        encode_fingerprint_term(self.right(), &place_kind, &mut bytes)?;
         let mut hash = wire::fnv1a::Fnv1a::new();
-        hash.bytes(&bytes);
+        hash.bytes(b"content-conservation-v1");
+        hash_fingerprint_algebra(self.algebra(), &mut hash);
+        hash_fingerprint_term(self.left(), &place_kind, &mut hash)?;
+        hash_fingerprint_term(self.right(), &place_kind, &mut hash)?;
         Some(hash.finish())
     }
 
@@ -528,76 +521,73 @@ pub fn content_conservation_report_fingerprint(
     conservation.report_fingerprint(place_kind)
 }
 
-fn encode_fingerprint_algebra(algebra: &ContentAlgebra, output: &mut Vec<u8>) {
-    output.push(match algebra.kind {
+fn hash_fingerprint_algebra(algebra: &ContentAlgebra, hash: &mut wire::fnv1a::Fnv1a) {
+    hash.byte(match algebra.kind {
         ContentAlgebraKind::IntervalSet => 3,
         ContentAlgebraKind::CountedQuantity => 2,
     });
-    encode_fingerprint_string(&algebra.parameter, output);
+    hash.string_framed(&algebra.parameter);
 }
 
-fn encode_fingerprint_term(
+fn hash_fingerprint_term(
     term: &ContentTerm,
     place_kind: &impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
-    output: &mut Vec<u8>,
+    hash: &mut wire::fnv1a::Fnv1a,
 ) -> Option<()> {
     match term {
         ContentTerm::Projection {
             projection,
             subject,
         } => {
-            output.push(1);
-            output.extend_from_slice(&u32::try_from(projection.domain.get()).ok()?.to_le_bytes());
-            crate::codec_bytes::push_encoded(
-                output,
-                projection.projection_report_fingerprint.to_le_bytes(),
-            );
-            output.push(match subject.version {
+            hash.byte(1);
+            hash.u32(u32::try_from(projection.domain.get()).ok()?);
+            hash.u64(projection.projection_report_fingerprint);
+            hash.byte(match subject.version {
                 ContentPlaceVersion::Entry => 1,
                 ContentPlaceVersion::Current => 2,
             });
             match place_kind(subject.root)? {
                 StructuralPlaceKind::Parameter { position } => {
-                    output.push(1);
-                    crate::codec_bytes::push_encoded(output, position.to_le_bytes());
+                    hash.byte(1);
+                    hash.u32(position);
                 }
-                StructuralPlaceKind::Result => output.push(3),
+                StructuralPlaceKind::Result => hash.byte(3),
                 StructuralPlaceKind::OperationResult {
                     producer,
                     structural_type,
                 } => {
-                    output.push(4);
-                    crate::codec_bytes::push_encoded(output, producer.get().to_le_bytes());
-                    crate::codec_bytes::push_encoded(output, structural_type.get().to_le_bytes());
+                    hash.byte(4);
+                    hash.u64(producer.get());
+                    hash.u64(structural_type.get());
                 }
                 StructuralPlaceKind::ByteSequenceLiteral { .. }
                 | StructuralPlaceKind::BlockParameter { .. }
                 | StructuralPlaceKind::ProviderAttachment { .. }
                 | StructuralPlaceKind::TrivialAffineLocal { .. } => return None,
             }
-            crate::codec_bytes::push_encoded(output, (subject.segments.len() as u64).to_le_bytes());
+            hash.u64(subject.segments.len() as u64);
             for segment in &subject.segments {
                 match segment {
                     ContentPlaceSegment::Case(name) => {
-                        output.push(3);
-                        encode_fingerprint_string(name, output);
+                        hash.byte(3);
+                        hash.string_framed(name);
                     }
                     ContentPlaceSegment::Field(name) => {
-                        output.push(1);
-                        encode_fingerprint_string(name, output);
+                        hash.byte(1);
+                        hash.string_framed(name);
                     }
                     ContentPlaceSegment::FixedIndex(index) => {
-                        output.push(2);
-                        crate::codec_bytes::push_encoded(output, index.to_le_bytes());
+                        hash.byte(2);
+                        hash.u64(*index);
                     }
                 }
             }
         }
         ContentTerm::Separate(terms) => {
-            output.push(2);
-            crate::codec_bytes::push_encoded(output, (terms.len() as u64).to_le_bytes());
+            hash.byte(2);
+            hash.u64(terms.len() as u64);
             for term in terms {
-                encode_fingerprint_term(term, place_kind, output)?;
+                hash_fingerprint_term(term, place_kind, hash)?;
             }
         }
     }
@@ -609,28 +599,46 @@ pub fn encode_fingerprint_string(value: &str, output: &mut Vec<u8>) {
     output.extend_from_slice(value.as_bytes());
 }
 
+fn validate_projection_leaf(
+    projection: ContentProjectionIdentity,
+    subject: &ContentStructuralPlace,
+) -> Result<(), PropositionError> {
+    if projection.projection_report_fingerprint == 0 {
+        return Err(PropositionError::ZeroContentProjectionFingerprint);
+    }
+    let mut empty_field = false;
+    for segment in &subject.segments {
+        match segment {
+            ContentPlaceSegment::Case(name) if name.is_empty() => {
+                return Err(PropositionError::EmptyContentCaseName);
+            }
+            ContentPlaceSegment::Field(name) if name.is_empty() => {
+                empty_field = true;
+            }
+            _ => {}
+        }
+    }
+    if empty_field {
+        return Err(PropositionError::EmptyContentFieldName);
+    }
+    Ok(())
+}
+
 fn validate_term(term: &ContentTerm) -> Result<(), PropositionError> {
+    if let ContentTerm::Projection {
+        projection,
+        subject,
+    } = term
+    {
+        return validate_projection_leaf(*projection, subject);
+    }
     let mut pending = vec![term];
     while let Some(term) = pending.pop() {
         match term {
             ContentTerm::Projection {
                 projection,
                 subject,
-            } => {
-                if projection.projection_report_fingerprint == 0 {
-                    return Err(PropositionError::ZeroContentProjectionFingerprint);
-                }
-                if subject.segments.iter().any(
-                    |segment| matches!(segment, ContentPlaceSegment::Case(name) if name.is_empty()),
-                ) {
-                    return Err(PropositionError::EmptyContentCaseName);
-                }
-                if subject.segments.iter().any(
-                    |segment| matches!(segment, ContentPlaceSegment::Field(name) if name.is_empty()),
-                ) {
-                    return Err(PropositionError::EmptyContentFieldName);
-                }
-            }
+            } => validate_projection_leaf(*projection, subject)?,
             ContentTerm::Separate(terms) => {
                 if terms.len() < 2 {
                     return Err(PropositionError::NonCanonicalContentSeparationArity(

@@ -1,0 +1,245 @@
+// Closed integer types, bounded integer types, IEEE float comparisons, atomic cell legality, and canonical scalar identity encoding.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/scalars/` and `storage/atomic_cell.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use numerics/integer_carrier.omg as ic;
+
+// IntegerCarrier kinds (canonical identity tags 1..=3).
+public const INT_CARRIER_FIXED: u8 = 1u8;
+public const INT_CARRIER_ADDRESS: u8 = 2u8;
+public const INT_CARRIER_UNBOUNDED: u8 = 3u8;
+
+// ScalarType kinds (canonical identity tags 1..=4).
+public const SCALAR_TYPE_BOOLEAN: u8 = 1u8;
+public const SCALAR_TYPE_INTEGER: u8 = 2u8;
+public const SCALAR_TYPE_IEEE_FLOAT: u8 = 3u8;
+public const SCALAR_TYPE_CALLABLE: u8 = 4u8;
+
+// IeeeFloatFormat identity tags (1 = Binary32, 2 = Binary64).
+public const IEEE_FMT_BINARY32: u8 = 1u8;
+public const IEEE_FMT_BINARY64: u8 = 2u8;
+
+// IeeeFloatComparisonOperation ordinals (0..=5).
+public const IEEE_CMP_EQUAL: u8 = 0u8;
+public const IEEE_CMP_NOT_EQUAL: u8 = 1u8;
+public const IEEE_CMP_LESS: u8 = 2u8;
+public const IEEE_CMP_LESS_OR_EQUAL: u8 = 3u8;
+public const IEEE_CMP_GREATER: u8 = 4u8;
+public const IEEE_CMP_GREATER_OR_EQUAL: u8 = 5u8;
+
+// Maximum host-closed fixed integer width matching `MAXIMUM_FIXED_INTEGER_WIDTH` (4096).
+public const MAX_CLOSED_FIXED_WIDTH: u16 = 4096u16;
+public const MAX_CLOSED_ADDRESS_WIDTH: u16 = 128u16;
+
+public data ClosedIntegerType [copy] {
+    carrier: u8;
+    fixed: |ic|::FixedInteger;
+}
+
+public data OptClosedIntegerType [copy] {
+    some: bool;
+    value: ClosedIntegerType;
+}
+
+public data BoundedSignedInteger [copy] {
+    closed: ClosedIntegerType;
+    minimum: i64;
+    maximum: i64;
+}
+
+public data OptBoundedSignedInteger [copy] {
+    some: bool;
+    value: BoundedSignedInteger;
+}
+
+public data ScalarTypeDesc [copy] {
+    kind: u8;
+    int_carrier: u8;
+    int_sign: u8;
+    int_bits: u16;
+    float_format: u8;
+    callable_contract_id: u64;
+}
+
+public machine closed_int_supported_address(
+) -> ClosedIntegerType {
+    ClosedIntegerType {
+        carrier: INT_CARRIER_ADDRESS,
+        fixed: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 64u64 }
+    }
+}
+
+public machine closed_int_new(
+    sign: u8,
+    bits: u16
+) -> OptClosedIntegerType {
+    match (sign == |ic|::SIGN_SIGNED || sign == |ic|::SIGN_UNSIGNED) && bits >= 1u16 && bits <= MAX_CLOSED_FIXED_WIDTH {
+        true ->
+            OptClosedIntegerType {
+                some: true,
+                value: ClosedIntegerType {
+                    carrier: INT_CARRIER_FIXED,
+                    fixed: |ic|::FixedInteger { sign: sign, width: bits as u64 }
+                }
+            },
+        _ -> OptClosedIntegerType { some: false, value: closed_int_supported_address() }
+    }
+}
+
+public machine closed_int_address(
+    bits: u16
+) -> OptClosedIntegerType {
+    match bits >= 1u16 && bits <= MAX_CLOSED_ADDRESS_WIDTH {
+        true ->
+            OptClosedIntegerType {
+                some: true,
+                value: ClosedIntegerType {
+                    carrier: INT_CARRIER_ADDRESS,
+                    fixed: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: bits as u64 }
+                }
+            },
+        _ -> OptClosedIntegerType { some: false, value: closed_int_supported_address() }
+    }
+}
+
+public machine closed_int_is_address(
+    t: ClosedIntegerType
+) -> bool {
+    t.carrier == INT_CARRIER_ADDRESS
+}
+
+public machine bounded_signed_new(
+    closed: ClosedIntegerType,
+    minimum: i64,
+    maximum: i64
+) -> OptBoundedSignedInteger
+    terminates?
+{
+    let ok: bool = closed.carrier == INT_CARRIER_FIXED && closed.fixed.sign == |ic|::SIGN_SIGNED && minimum <= maximum && |ic|::fixed_int_admits_i64(
+        closed.fixed,
+        minimum
+    ) && |ic|::fixed_int_admits_i64(closed.fixed, maximum);
+    match ok {
+        true -> OptBoundedSignedInteger {
+                some: true,
+                value: BoundedSignedInteger { closed: closed, minimum: minimum, maximum: maximum }
+            },
+        _ -> OptBoundedSignedInteger {
+                some: false,
+                value: BoundedSignedInteger {
+                    closed: closed_int_supported_address(),
+                    minimum: 0i64,
+                    maximum: 0i64
+                }
+            }
+    }
+}
+
+public machine bounded_signed_contains(
+    b: BoundedSignedInteger,
+    value: i64
+) -> bool
+    terminates?
+{
+    |ic|::fixed_int_admits_i64(b.closed.fixed, value) && b.minimum <= value && value <= b.maximum
+}
+
+// AtomicCellType::is_supported: Boolean, or non-address fixed integer of width 8, 16, 32, or 64.
+public machine atomic_cell_scalar_supported(
+    scalar: ScalarTypeDesc
+) -> bool {
+    match scalar.kind {
+        1u8 -> true, // Boolean
+        2u8 ->
+            scalar.int_carrier == INT_CARRIER_FIXED && (scalar.int_bits == 8u16 || scalar.int_bits == 16u16 || scalar.int_bits == 32u16 || scalar.int_bits == 64u16),
+        _ -> false
+    }
+}
+
+// Encodes `ScalarType` identity bytes matching `identity_encoding.rs` 1:1.
+public machine encode_scalar_type_identity(
+    scalar: ScalarTypeDesc,
+    out: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    requires pos <= out.length
+    terminates?
+{
+    match scalar.kind {
+        1u8 -> |cb|::write_byte(out, pos, 1u8),
+        2u8 -> encode_int(scalar, out, pos),
+        3u8 -> encode_float(scalar.float_format, out, pos),
+        4u8 -> encode_callable(scalar.callable_contract_id, out, pos),
+        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+    }
+
+    machine encode_float(
+        fmt: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        match fmt == IEEE_FMT_BINARY32 || fmt == IEEE_FMT_BINARY64 {
+            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            true -> {
+                let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 3u8);
+                match w1.ok && w1.next_pos <= out.length {
+                    true -> |cb|::write_byte(out, w1.next_pos, fmt),
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                }
+            }
+        }
+    }
+
+    machine encode_callable(
+        contract_id: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 4u8);
+        match w1.ok && w1.next_pos <= out.length {
+            true -> |cb|::write_u64(out, w1.next_pos, contract_id),
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        }
+    }
+
+    machine encode_int(
+        scalar: ScalarTypeDesc,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= out.length
+        terminates?
+    {
+        let sign_tag: u8 = match scalar.int_sign == |ic|::SIGN_SIGNED {
+            true -> 1u8,
+            _ -> 2u8
+        };
+        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
+        match w1.ok && w1.next_pos <= out.length {
+            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            true -> {
+                let w2: |cb|::WriteResult = |cb|::write_byte(out, w1.next_pos, scalar.int_carrier);
+                match w2.ok && w2.next_pos <= out.length {
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    true -> {
+                        let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, sign_tag);
+                        match w3.ok && w3.next_pos <= out.length {
+                            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                            true ->
+                                match scalar.int_carrier == INT_CARRIER_UNBOUNDED {
+                                    true -> w3,
+                                    _ -> |cb|::write_u16(out, w3.next_pos, scalar.int_bits)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
