@@ -21,6 +21,7 @@ Omega and are not restricted to that subset.
 | --- | --- |
 | [application](application) | Hosted `omega` CLI, project loading, command dispatch and output. |
 | [foundation/arena](foundation/arena) | Generational handles, contiguous handle spans, inline-to-spilled `HandleSet`, `SlotArena`, dense `IdTable`/`IdSet`, and `IndexHasher` (`omega_arena`). |
+| [foundation/bignum](foundation/bignum) | Exact arbitrary-precision `BigInt`, gcd-reduced `BigRational`, `ExactFloat`, IEEE-754 bit codecs, and decimal/radix text conversion (`omega_bignum`). |
 | [foundation/diagnostics](foundation/diagnostics) | Structured compiler diagnostics, 360 refusal kinds, resource provisions, and text/location formatting (`omega_diagnostics`). |
 | [foundation/record-storage](foundation/record-storage) | Bounded graph-preserving binary record writer/reader with shared identity, renumbering, and generation remapping (`omega_record_storage`). |
 | [foundation/source-text](foundation/source-text) | Byte-offset source spans, UTF-8 positions, shared byte ranges, and escaped literal formatting (`omega_source_text`). |

@@ -73,11 +73,27 @@ pub(super) fn mul_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
     result
 }
 
-pub(super) fn mul_magnitudes_by_u64(a: &[u64], b: u64) -> Vec<u64> {
-    if b == 0 || a.is_empty() {
-        return Vec::new();
+pub(super) fn mul_add_u64_in_place(magnitude: &mut Vec<u64>, factor: u64, addend: u64) {
+    if factor == 0 {
+        magnitude.clear();
+        if addend != 0 {
+            magnitude.push(addend);
+        }
+        return;
     }
-    mul_magnitudes(a, &[b])
+    let mut carry = u128::from(addend);
+    let factor = u128::from(factor);
+    for limb in magnitude.iter_mut() {
+        let value = u128::from(*limb) * factor + carry;
+        *limb = value as u64;
+        carry = value >> 64;
+    }
+    if carry != 0 {
+        magnitude.push(carry as u64);
+    }
+    while magnitude.last() == Some(&0) {
+        magnitude.pop();
+    }
 }
 
 pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>, Vec<u64>) {
@@ -96,12 +112,13 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
             },
         );
     }
-    let total_bits = dividend.len() * 64;
+    let top_limb = *dividend.last().expect("dividend >= divisor is non-empty");
+    let total_bits = (dividend.len() - 1) * 64 + (64 - top_limb.leading_zeros() as usize);
     let mut quotient = vec![0u64; dividend.len()];
-    let mut remainder: Vec<u64> = Vec::new();
+    let mut remainder: Vec<u64> = Vec::with_capacity(divisor.len() + 1);
     for bit in (0..total_bits).rev() {
-        remainder = shift_left_one(&remainder);
-        if dividend[bit / 64] >> (bit % 64) & 1 == 1 {
+        shift_left_one_in_place(&mut remainder);
+        if (dividend[bit / 64] >> (bit % 64)) & 1 == 1 {
             if remainder.is_empty() {
                 remainder.push(1);
             } else {
@@ -109,7 +126,7 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
             }
         }
         if cmp_magnitudes(&remainder, divisor) != Ordering::Less {
-            remainder = sub_magnitudes(&remainder, divisor);
+            sub_magnitudes_in_place(&mut remainder, divisor);
             quotient[bit / 64] |= 1 << (bit % 64);
         }
     }
@@ -119,30 +136,54 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
     (quotient, remainder)
 }
 
-fn shift_left_one(magnitude: &[u64]) -> Vec<u64> {
-    let mut result = Vec::with_capacity(magnitude.len() + 1);
+fn shift_left_one_in_place(magnitude: &mut Vec<u64>) {
     let mut carry = 0u64;
-    for limb in magnitude {
-        result.push((limb << 1) | carry);
-        carry = limb >> 63;
+    for limb in magnitude.iter_mut() {
+        let next_carry = *limb >> 63;
+        *limb = (*limb << 1) | carry;
+        carry = next_carry;
     }
     if carry != 0 {
-        result.push(carry);
+        magnitude.push(carry);
     }
-    result
+}
+
+fn sub_magnitudes_in_place(a: &mut Vec<u64>, b: &[u64]) {
+    debug_assert!(cmp_magnitudes(a, b) != Ordering::Less);
+    let mut borrow = 0u64;
+    for (index, limb) in a.iter_mut().enumerate() {
+        let subtrahend = *b.get(index).unwrap_or(&0);
+        let (difference, underflow_a) = limb.overflowing_sub(borrow);
+        let (difference, underflow_b) = difference.overflowing_sub(subtrahend);
+        borrow = u64::from(underflow_a) + u64::from(underflow_b);
+        *limb = difference;
+        if borrow == 0 && index + 1 >= b.len() {
+            break;
+        }
+    }
+    while a.last() == Some(&0) {
+        a.pop();
+    }
 }
 
 pub(super) fn short_div_rem(magnitude: &[u64], divisor: u64) -> (Vec<u64>, u64) {
     debug_assert!(divisor != 0);
-    let mut quotient = vec![0u64; magnitude.len()];
+    let mut quotient = magnitude.to_vec();
+    let remainder = short_div_rem_in_place(&mut quotient, divisor);
+    (quotient, remainder)
+}
+
+pub(super) fn short_div_rem_in_place(magnitude: &mut Vec<u64>, divisor: u64) -> u64 {
+    debug_assert!(divisor != 0);
     let mut remainder = 0u128;
-    for index in (0..magnitude.len()).rev() {
-        let accumulator = (remainder << 64) | u128::from(magnitude[index]);
-        quotient[index] = (accumulator / u128::from(divisor)) as u64;
-        remainder = accumulator % u128::from(divisor);
+    let divisor = u128::from(divisor);
+    for limb in magnitude.iter_mut().rev() {
+        let accumulator = (remainder << 64) | u128::from(*limb);
+        *limb = (accumulator / divisor) as u64;
+        remainder = accumulator % divisor;
     }
-    while quotient.last() == Some(&0) {
-        quotient.pop();
+    while magnitude.last() == Some(&0) {
+        magnitude.pop();
     }
-    (quotient, remainder as u64)
+    remainder as u64
 }
