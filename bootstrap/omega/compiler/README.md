@@ -23,8 +23,8 @@ files in dependency packages (`core`, `allocation`, `system`) are skipped via
 the subject package, Build-selected provider/ceiling owners, and their
 transitive `use` closure stay checked in full. The maintained Rust
 compiler is a development comparator, never a semantic stage hidden inside the
-bootstrap route. Formal bootstrap correctness certificates are outside current
-acceptance; ordinary language checks and contracts still apply.
+bootstrap route. Bootstrap acceptance uses ordinary language checks and contracts.
+Formal verification of the complete compiler lies outside those criteria.
 
 The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
