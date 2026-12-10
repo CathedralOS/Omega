@@ -1,0 +1,125 @@
+// Float projection contract identities and rules (`Float::meaning32`, `Float::meaning64`).
+// Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/float_projection.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+
+public const FLOAT_PROJ_NONE: u8 = 0u8;
+public const FLOAT_PROJ_MEANING32: u8 = 1u8;
+public const FLOAT_PROJ_MEANING64: u8 = 2u8;
+
+public const FLOAT_PROJECTION_CATALOG_VERSION: u16 = 1u16;
+
+const FLOAT_PROJ_DOMAIN: [u8; 30] = "psi-float-projection-contract\0";
+const CORE_SOURCE: [u8; 20] = "float_operations.omg";
+const MEANING_SOURCE: [u8; 17] = "float_meaning.omg";
+const OP_ID_32: [u8; 27] = "toolchain::Float::meaning32";
+const OP_ID_64: [u8; 27] = "toolchain::Float::meaning64";
+const SHAPE_TAG: [u8; 54] = "private-contract-free-ordinary-tokenless-one-parameter";
+const CARRIER_F32: [u8; 3] = "f32";
+const CARRIER_F64: [u8; 3] = "f64";
+const RESULT_ID: [u8; 23] = "toolchain::FloatMeaning";
+const NS_FLOAT: [u8; 5] = "Float";
+const NAME_M32: [u8; 9] = "meaning32";
+const NAME_M64: [u8; 9] = "meaning64";
+
+public data FloatProjectionContractIdentity [copy] {
+    format: u16;
+    operation: u8;
+    declaration: u8;
+    catalog_version: u16;
+    commitment: [u8; 32];
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> cmp_loop(a, b, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine float_proj_from_source_identity(
+    namespace: @[u8],
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    match bytes_eq(namespace, @NS_FLOAT[..]) {
+        true ->
+            match bytes_eq(name, @NAME_M32[..]) {
+                true -> FLOAT_PROJ_MEANING32,
+                _ ->
+                    match bytes_eq(name, @NAME_M64[..]) {
+                        true -> FLOAT_PROJ_MEANING64,
+                        _ -> FLOAT_PROJ_NONE
+                    }
+            },
+        _ -> FLOAT_PROJ_NONE
+    }
+}
+
+public machine float_proj_contract_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    op: u8
+) -> FloatProjectionContractIdentity
+    terminates?
+{
+    let is64: bool = op == FLOAT_PROJ_MEANING64;
+    let format: u16 = match is64 {
+        true -> 64u16,
+        _ -> 32u16
+    };
+    let op_byte: u8 = match is64 {
+        true -> 2u8,
+        _ -> 1u8
+    };
+    |dde|::dde_init(enc, @FLOAT_PROJ_DOMAIN[..]);
+    let fmt_bytes: [u8; 2] = |cb|::u16_to_le_bytes(format);
+    |dde|::dde_raw(enc, @fmt_bytes[..]);
+    |dde|::dde_byte(enc, op_byte);
+    |dde|::dde_byte(enc, op_byte);
+    let ver_bytes: [u8; 2] = |cb|::u16_to_le_bytes(FLOAT_PROJECTION_CATALOG_VERSION);
+    |dde|::dde_raw(enc, @ver_bytes[..]);
+    |dde|::dde_bytes(enc, @CORE_SOURCE[..]);
+    |dde|::dde_bytes(enc, @MEANING_SOURCE[..]);
+    match is64 {
+        true -> |dde|::dde_bytes(enc, @OP_ID_64[..]),
+        _ -> |dde|::dde_bytes(enc, @OP_ID_32[..])
+    };
+    |dde|::dde_bytes(enc, @SHAPE_TAG[..]);
+    match is64 {
+        true -> |dde|::dde_bytes(enc, @CARRIER_F64[..]),
+        _ -> |dde|::dde_bytes(enc, @CARRIER_F32[..])
+    };
+    |dde|::dde_bytes(enc, @RESULT_ID[..]);
+    FloatProjectionContractIdentity {
+        format: format,
+        operation: op_byte,
+        declaration: op_byte,
+        catalog_version: FLOAT_PROJECTION_CATALOG_VERSION,
+        commitment: |dde|::dde_finish(enc)
+    }
+}

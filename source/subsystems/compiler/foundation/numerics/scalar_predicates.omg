@@ -1,0 +1,537 @@
+// Scalar predicate AST, kind-checking, and iterative cycle-safe short-circuiting evaluator.
+// Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/scalar_predicates.rs` 1:1.
+
+public const SCALAR_UNKNOWN: u8 = 0u8;
+public const SCALAR_INTEGER: u8 = 1u8;
+public const SCALAR_BOOLEAN: u8 = 2u8;
+
+public const KIND_NONE: u8 = 0u8;
+public const KIND_INTEGER: u8 = 1u8;
+public const KIND_BOOLEAN: u8 = 2u8;
+
+public const PRED_OP_AND: u8 = 0u8;
+public const PRED_OP_OR: u8 = 1u8;
+public const PRED_OP_EQUAL: u8 = 2u8;
+public const PRED_OP_NOT_EQUAL: u8 = 3u8;
+public const PRED_OP_LESS: u8 = 4u8;
+public const PRED_OP_LESS_OR_EQUAL: u8 = 5u8;
+public const PRED_OP_GREATER: u8 = 6u8;
+public const PRED_OP_GREATER_OR_EQUAL: u8 = 7u8;
+
+public const PNODE_MISSING: u8 = 0u8;
+public const PNODE_VALUE: u8 = 1u8;
+public const PNODE_LEAF: u8 = 2u8;
+public const PNODE_FORWARD: u8 = 3u8;
+public const PNODE_NOT: u8 = 4u8;
+public const PNODE_BINARY: u8 = 5u8;
+
+public const PSTEP_ENTER: u8 = 0u8;
+public const PSTEP_LEAVE: u8 = 1u8;
+public const PSTEP_NOT: u8 = 2u8;
+public const PSTEP_LEFT: u8 = 3u8;
+public const PSTEP_RIGHT: u8 = 4u8;
+
+public data ScalarValue [copy] {
+    kind: u8;
+    int_val: i64;
+    bool_val: bool;
+}
+
+public data PredicateNode [copy] {
+    kind: u8;
+    value: ScalarValue;
+    leaf_id: u32;
+    operator: u8;
+    left: u32;
+    right: u32;
+}
+
+public data EvalScalarResult [copy] {
+    some: bool;
+    value: ScalarValue;
+}
+
+public machine scalar_unknown(
+) -> ScalarValue {
+    ScalarValue { kind: SCALAR_UNKNOWN, int_val: 0i64, bool_val: false }
+}
+
+public machine scalar_int(
+    v: i64
+) -> ScalarValue {
+    ScalarValue { kind: SCALAR_INTEGER, int_val: v, bool_val: false }
+}
+
+public machine scalar_bool(
+    v: bool
+) -> ScalarValue {
+    ScalarValue { kind: SCALAR_BOOLEAN, int_val: 0i64, bool_val: v }
+}
+
+public machine pred_op_compare_i64(
+    op: u8,
+    left: i64,
+    right: i64
+) -> EvalScalarResult {
+    match op {
+        2u8 -> EvalScalarResult { some: true, value: scalar_bool(left == right) },
+        3u8 -> EvalScalarResult { some: true, value: scalar_bool(left != right) },
+        4u8 -> EvalScalarResult { some: true, value: scalar_bool(left < right) },
+        5u8 -> EvalScalarResult { some: true, value: scalar_bool(left <= right) },
+        6u8 -> EvalScalarResult { some: true, value: scalar_bool(left > right) },
+        7u8 -> EvalScalarResult { some: true, value: scalar_bool(left >= right) },
+        _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+    }
+}
+
+public machine predicate_node_value_kind(
+    node: PredicateNode,
+    left_kind: u8,
+    right_kind: u8,
+    leaf_kind: u8
+) -> u8 {
+    match node.kind {
+        1u8 ->
+            match node.value.kind {
+                1u8 -> KIND_INTEGER,
+                2u8 -> KIND_BOOLEAN,
+                _ -> KIND_NONE
+            },
+        2u8 -> leaf_kind,
+        3u8 -> left_kind,
+        4u8 ->
+            match left_kind == KIND_BOOLEAN {
+                true -> KIND_BOOLEAN,
+                _ -> KIND_NONE
+            },
+        5u8 ->
+            match node.operator {
+                0u8 ->
+                    match left_kind == KIND_BOOLEAN && right_kind == KIND_BOOLEAN {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                1u8 ->
+                    match left_kind == KIND_BOOLEAN && right_kind == KIND_BOOLEAN {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                2u8 ->
+                    match left_kind != KIND_NONE && left_kind == right_kind {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                3u8 ->
+                    match left_kind != KIND_NONE && left_kind == right_kind {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                4u8 ->
+                    match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                5u8 ->
+                    match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                6u8 ->
+                    match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                7u8 ->
+                    match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
+                        true -> KIND_BOOLEAN,
+                        _ -> KIND_NONE
+                    },
+                _ -> KIND_NONE
+            },
+        _ -> KIND_NONE
+    }
+}
+
+// Iterative cycle-detecting short-circuiting predicate evaluator over a flat node slice.
+// `allow_bool_cmp`: whether `==` / `!=` on booleans is admitted (mirrors `comparison_is_admitted`).
+public machine evaluate_predicate_nodes(
+    root: u32,
+    nodes: @[PredicateNode],
+    leaf_present: @[bool],
+    leaf_values: @[ScalarValue],
+    allow_bool_cmp: bool
+) -> EvalScalarResult
+    requires leaf_present.length == leaf_values.length
+    terminates?
+{
+    mutable st_kind: [u8; 64];
+    mutable st_ref: [u32; 64];
+    mutable st_op: [u8; 64];
+    mutable st_val: [ScalarValue; 64];
+    mutable active: [u32; 64];
+
+    st_kind[0u64] = PSTEP_ENTER;
+    st_ref[0u64] = root;
+    step_loop(
+        nodes,
+        leaf_present,
+        leaf_values,
+        allow_bool_cmp,
+        @mutable st_kind,
+        @mutable st_ref,
+        @mutable st_op,
+        @mutable st_val,
+        1u64,
+        @mutable active,
+        0u64,
+        false,
+        scalar_unknown(),
+        0u64
+    )
+
+    machine active_contains(
+        active: @[u32; 64],
+        len: u64,
+        target: u32,
+        i: u64
+    ) -> bool
+        requires i <= len && len <= 64u64
+        terminates?
+    {
+        transition i < len {
+            true ->
+                match active[i] == target {
+                    true -> true,
+                    _ -> active_contains(active, len, target, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine step_loop(
+        nodes: @[PredicateNode],
+        leaf_present: @[bool],
+        leaf_values: @[ScalarValue],
+        allow_bool_cmp: bool,
+        st_kind: @mutable [u8; 64],
+        st_ref: @mutable [u32; 64],
+        st_op: @mutable [u8; 64],
+        st_val: @mutable [ScalarValue; 64],
+        sp: u64,
+        active: @mutable [u32; 64],
+        ap: u64,
+        has_val: bool,
+        cur_val: ScalarValue,
+        fuel: u64
+    ) -> EvalScalarResult
+        requires sp <= 64u64 && ap <= 64u64 && fuel <= 512u64
+        requires leaf_present.length == leaf_values.length
+        terminates?
+    {
+        transition sp > 0u64 && fuel < 512u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let sk: u8 = st_kind[top];
+                let sref: u32 = st_ref[top];
+                let sop: u8 = st_op[top];
+                let sval: ScalarValue = st_val[top];
+                match sk {
+                    0u8 -> {
+                        // Enter(sref)
+                        let idx: u64 = sref as u64;
+                        match idx >= nodes.length || active_contains(active, ap, sref, 0u64) || ap >= 64u64 || top + 3u64 > 64u64 {
+                            true -> EvalScalarResult { some: false, value: scalar_unknown() },
+                            _ -> {
+                                active[ap] = sref;
+                                st_kind[top] = PSTEP_LEAVE;
+                                let nd: PredicateNode = nodes[idx];
+                                match nd.kind {
+                                    1u8 ->
+                                        step_loop(
+                                            nodes,
+                                            leaf_present,
+                                            leaf_values,
+                                            allow_bool_cmp,
+                                            st_kind,
+                                            st_ref,
+                                            st_op,
+                                            st_val,
+                                            top + 1u64,
+                                            active,
+                                            ap + 1u64,
+                                            true,
+                                            nd.value,
+                                            fuel + 1u64
+                                        ),
+                                    2u8 -> {
+                                        let li: u64 = nd.leaf_id as u64;
+                                        match li < leaf_present.length && leaf_present[li] {
+                                            true ->
+                                                step_loop(
+                                                    nodes,
+                                                    leaf_present,
+                                                    leaf_values,
+                                                    allow_bool_cmp,
+                                                    st_kind,
+                                                    st_ref,
+                                                    st_op,
+                                                    st_val,
+                                                    top + 1u64,
+                                                    active,
+                                                    ap + 1u64,
+                                                    true,
+                                                    leaf_values[li],
+                                                    fuel + 1u64
+                                                ),
+                                            _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                        }
+                                    },
+                                    3u8 -> {
+                                        st_kind[top + 1u64] = PSTEP_ENTER;
+                                        st_ref[top + 1u64] = nd.left;
+                                        step_loop(
+                                            nodes,
+                                            leaf_present,
+                                            leaf_values,
+                                            allow_bool_cmp,
+                                            st_kind,
+                                            st_ref,
+                                            st_op,
+                                            st_val,
+                                            top + 2u64,
+                                            active,
+                                            ap + 1u64,
+                                            has_val,
+                                            cur_val,
+                                            fuel + 1u64
+                                        )
+                                    },
+                                    4u8 -> {
+                                        st_kind[top + 1u64] = PSTEP_NOT;
+                                        st_kind[top + 2u64] = PSTEP_ENTER;
+                                        st_ref[top + 2u64] = nd.left;
+                                        step_loop(
+                                            nodes,
+                                            leaf_present,
+                                            leaf_values,
+                                            allow_bool_cmp,
+                                            st_kind,
+                                            st_ref,
+                                            st_op,
+                                            st_val,
+                                            top + 3u64,
+                                            active,
+                                            ap + 1u64,
+                                            has_val,
+                                            cur_val,
+                                            fuel + 1u64
+                                        )
+                                    },
+                                    5u8 -> {
+                                        st_kind[top + 1u64] = PSTEP_LEFT;
+                                        st_op[top + 1u64] = nd.operator;
+                                        st_ref[top + 1u64] = nd.right;
+                                        st_kind[top + 2u64] = PSTEP_ENTER;
+                                        st_ref[top + 2u64] = nd.left;
+                                        step_loop(
+                                            nodes,
+                                            leaf_present,
+                                            leaf_values,
+                                            allow_bool_cmp,
+                                            st_kind,
+                                            st_ref,
+                                            st_op,
+                                            st_val,
+                                            top + 3u64,
+                                            active,
+                                            ap + 1u64,
+                                            has_val,
+                                            cur_val,
+                                            fuel + 1u64
+                                        )
+                                    },
+                                    _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                }
+                            }
+                        }
+                    },
+                    1u8 ->
+                        // Leave
+                        match ap == 0u64 {
+                            true -> EvalScalarResult { some: false, value: scalar_unknown() },
+                            _ ->
+                                step_loop(
+                                    nodes,
+                                    leaf_present,
+                                    leaf_values,
+                                    allow_bool_cmp,
+                                    st_kind,
+                                    st_ref,
+                                    st_op,
+                                    st_val,
+                                    top,
+                                    active,
+                                    ap - 1u64,
+                                    has_val,
+                                    cur_val,
+                                    fuel + 1u64
+                                )
+                        },
+                    2u8 ->
+                        // Not
+                        match has_val && cur_val.kind == SCALAR_BOOLEAN {
+                            true ->
+                                step_loop(
+                                    nodes,
+                                    leaf_present,
+                                    leaf_values,
+                                    allow_bool_cmp,
+                                    st_kind,
+                                    st_ref,
+                                    st_op,
+                                    st_val,
+                                    top,
+                                    active,
+                                    ap,
+                                    true,
+                                    scalar_bool(!cur_val.bool_val),
+                                    fuel + 1u64
+                                ),
+                            _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                        },
+                    3u8 ->
+                        // Left(sop, right = sref)
+                        match !has_val {
+                            true -> EvalScalarResult { some: false, value: scalar_unknown() },
+                            _ -> {
+                                let short_and: bool = cur_val.kind == SCALAR_BOOLEAN && !cur_val.bool_val && sop == PRED_OP_AND;
+                                let short_or: bool = cur_val.kind == SCALAR_BOOLEAN && cur_val.bool_val && sop == PRED_OP_OR;
+                                match short_and || short_or {
+                                    true ->
+                                        step_loop(
+                                            nodes,
+                                            leaf_present,
+                                            leaf_values,
+                                            allow_bool_cmp,
+                                            st_kind,
+                                            st_ref,
+                                            st_op,
+                                            st_val,
+                                            top,
+                                            active,
+                                            ap,
+                                            true,
+                                            cur_val,
+                                            fuel + 1u64
+                                        ),
+                                    _ ->
+                                        match top + 2u64 > 64u64 {
+                                            true -> EvalScalarResult { some: false, value: scalar_unknown() },
+                                            _ -> {
+                                                st_kind[top] = PSTEP_RIGHT;
+                                                st_op[top] = sop;
+                                                st_val[top] = cur_val;
+                                                st_kind[top + 1u64] = PSTEP_ENTER;
+                                                st_ref[top + 1u64] = sref;
+                                                step_loop(
+                                                    nodes,
+                                                    leaf_present,
+                                                    leaf_values,
+                                                    allow_bool_cmp,
+                                                    st_kind,
+                                                    st_ref,
+                                                    st_op,
+                                                    st_val,
+                                                    top + 2u64,
+                                                    active,
+                                                    ap,
+                                                    false,
+                                                    scalar_unknown(),
+                                                    fuel + 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        },
+                    _ ->
+                        // Right(sop, left = sval)
+                        match !has_val {
+                            true -> EvalScalarResult { some: false, value: scalar_unknown() },
+                            _ -> {
+                                let is_logic: bool = sop == PRED_OP_AND || sop == PRED_OP_OR;
+                                match sval.kind == SCALAR_BOOLEAN && cur_val.kind == SCALAR_BOOLEAN {
+                                    true ->
+                                        match !is_logic && !allow_bool_cmp {
+                                            true -> EvalScalarResult { some: false, value: scalar_unknown() },
+                                            _ -> {
+                                                let ok_op: bool = sop == PRED_OP_AND || sop == PRED_OP_OR || sop == PRED_OP_EQUAL || sop == PRED_OP_NOT_EQUAL;
+                                                match ok_op {
+                                                    true -> {
+                                                        let bres: bool = match sop {
+                                                            0u8 -> sval.bool_val && cur_val.bool_val,
+                                                            1u8 -> sval.bool_val || cur_val.bool_val,
+                                                            2u8 -> sval.bool_val == cur_val.bool_val,
+                                                            _ -> sval.bool_val != cur_val.bool_val
+                                                        };
+                                                        step_loop(
+                                                            nodes,
+                                                            leaf_present,
+                                                            leaf_values,
+                                                            allow_bool_cmp,
+                                                            st_kind,
+                                                            st_ref,
+                                                            st_op,
+                                                            st_val,
+                                                            top,
+                                                            active,
+                                                            ap,
+                                                            true,
+                                                            scalar_bool(bres),
+                                                            fuel + 1u64
+                                                        )
+                                                    },
+                                                    _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                                }
+                                            }
+                                        },
+                                    _ ->
+                                        match sval.kind == SCALAR_INTEGER && cur_val.kind == SCALAR_INTEGER {
+                                            true -> {
+                                                let cmp: EvalScalarResult = pred_op_compare_i64(sop, sval.int_val, cur_val.int_val);
+                                                match cmp.some {
+                                                    true ->
+                                                        step_loop(
+                                                            nodes,
+                                                            leaf_present,
+                                                            leaf_values,
+                                                            allow_bool_cmp,
+                                                            st_kind,
+                                                            st_ref,
+                                                            st_op,
+                                                            st_val,
+                                                            top,
+                                                            active,
+                                                            ap,
+                                                            true,
+                                                            cmp.value,
+                                                            fuel + 1u64
+                                                        ),
+                                                    _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                                }
+                                            },
+                                            _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            _ ->
+                match sp == 0u64 && has_val {
+                    true -> EvalScalarResult { some: true, value: cur_val },
+                    _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                }
+        }
+    }
+}

@@ -48,7 +48,7 @@ pub fn evaluate<Observation>(
     steps: &[IntegerBoundStep<Observation>],
     observe: &mut impl FnMut(&Observation) -> Result<BigInt, String>,
 ) -> Result<(BigInt, BigInt), String> {
-    let mut values: Vec<(BigInt, BigInt)> = Vec::new();
+    let mut values: Vec<(BigInt, BigInt)> = Vec::with_capacity(steps.len().min(16));
     for step in steps {
         match step {
             IntegerBoundStep::Missing => return Err("missing integer bound step".to_owned()),
@@ -105,22 +105,16 @@ pub fn evaluate<Observation>(
                         (low, high)
                     }
                     IntegerBoundStep::Multiply => {
-                        let corners = [
+                        let [c0, c1, c2, c3] = [
                             left_low.mul(&right_low),
                             left_low.mul(&right_high),
                             left_high.mul(&right_low),
                             left_high.mul(&right_high),
                         ];
-                        let low = corners
-                            .iter()
-                            .min()
-                            .cloned()
-                            .ok_or_else(|| "missing product corners".to_owned())?;
-                        let high = corners
-                            .iter()
-                            .max()
-                            .cloned()
-                            .ok_or_else(|| "missing product corners".to_owned())?;
+                        let (min_a, max_a) = if c0 <= c1 { (c0, c1) } else { (c1, c0) };
+                        let (min_b, max_b) = if c2 <= c3 { (c2, c3) } else { (c3, c2) };
+                        let low = if min_a <= min_b { min_a } else { min_b };
+                        let high = if max_a >= max_b { max_a } else { max_b };
                         (low, high)
                     }
                     IntegerBoundStep::Union => (left_low.min(right_low), left_high.max(right_high)),

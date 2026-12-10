@@ -88,10 +88,17 @@ impl FixedInteger {
     /// Parses a canonical positive decimal width with an already selected sign.
     pub fn from_decimal_digits(sign: IntegerSign, digits: &str) -> Option<Self> {
         let bytes = digits.as_bytes();
-        if bytes.is_empty() || bytes[0] == b'0' || !bytes.iter().all(u8::is_ascii_digit) {
+        if bytes.is_empty() || bytes[0] == b'0' {
             return None;
         }
-        Self::new(sign, digits.parse().ok()?)
+        let mut width = 0u64;
+        for &byte in bytes {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            width = width.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+        }
+        Self::new(sign, width)
     }
 
     /*
@@ -100,16 +107,19 @@ impl FixedInteger {
     */
     pub fn admits(self, value: &BigInt) -> bool {
         let width = self.width();
-        let within = |bits: usize, limit: u64| u64::try_from(bits).is_ok_and(|bits| bits <= limit);
+        let bits = match u64::try_from(value.bit_length()) {
+            Ok(bits) => bits,
+            Err(_) => return false,
+        };
         match (self.sign, value.is_negative()) {
             (IntegerSign::Unsigned, true) => false,
-            (IntegerSign::Unsigned, false) => within(value.bit_length(), width),
-            (IntegerSign::Signed, false) => within(value.bit_length(), width - 1),
+            (IntegerSign::Unsigned, false) => bits <= width,
+            (IntegerSign::Signed, false) => bits < width,
             /* `-2^(width-1)` is the one negative value with `width` magnitude bits. */
-            (IntegerSign::Signed, true) => within(
-                value.abs().sub(&BigInt::from_u64(1)).bit_length(),
-                width - 1,
-            ),
+            (IntegerSign::Signed, true) => {
+                bits < width
+                    || (bits == width && is_magnitude_power_of_two(value.magnitude_words()))
+            }
         }
     }
 
@@ -154,6 +164,13 @@ impl fmt::Display for FixedInteger {
         };
         write!(formatter, "{sign}{}", self.width)
     }
+}
+
+fn is_magnitude_power_of_two(words: &[u64]) -> bool {
+    let Some((&last, lower)) = words.split_last() else {
+        return false;
+    };
+    last.is_power_of_two() && lower.iter().all(|&word| word == 0)
 }
 
 #[cfg(test)]

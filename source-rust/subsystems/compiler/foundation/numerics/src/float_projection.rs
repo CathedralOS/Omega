@@ -32,39 +32,43 @@ pub struct FloatProjectionRule {
 
 impl FloatProjectionOperation {
     pub fn contract_identity(self) -> FloatProjectionContractIdentity {
-        let (format, operation, declaration, source_carrier) = match self {
-            Self::Meaning32 => (32_u16, 1_u8, 1_u8, "f32"),
-            Self::Meaning64 => (64_u16, 2_u8, 2_u8, "f64"),
+        use std::sync::OnceLock;
+        static MEANING32: OnceLock<FloatProjectionContractIdentity> = OnceLock::new();
+        static MEANING64: OnceLock<FloatProjectionContractIdentity> = OnceLock::new();
+        let slot = match self {
+            Self::Meaning32 => &MEANING32,
+            Self::Meaning64 => &MEANING64,
         };
-        let operator_identity = format!(
-            "toolchain::{}::{}",
-            self.source_namespace(),
-            self.source_name(),
-        );
-        let mut hasher =
-            crate::digest_encoder::DomainDigestEncoder::new(FLOAT_PROJECTION_CONTRACT_DOMAIN);
-        hasher.raw(&format.to_le_bytes());
-        hasher.byte(operation);
-        hasher.byte(declaration);
-        hasher.raw(&FLOAT_PROJECTION_CATALOG_VERSION.to_le_bytes());
-        for owner in [
-            FLOAT_PROJECTION_CORE_SOURCE,
-            FLOAT_MEANING_CORE_SOURCE,
-            operator_identity.as_str(),
-            "private-contract-free-ordinary-tokenless-one-parameter",
-            source_carrier,
-            FLOAT_MEANING_RESULT_IDENTITY,
-        ] {
-            hasher.u64(owner.len() as u64);
-            hasher.raw(owner.as_bytes());
-        }
-        FloatProjectionContractIdentity {
-            format,
-            operation,
-            declaration,
-            catalog_version: FLOAT_PROJECTION_CATALOG_VERSION,
-            commitment: hasher.finish(),
-        }
+        *slot.get_or_init(|| {
+            let (format, operation, declaration, operator_identity, source_carrier) = match self {
+                Self::Meaning32 => (32_u16, 1_u8, 1_u8, "toolchain::Float::meaning32", "f32"),
+                Self::Meaning64 => (64_u16, 2_u8, 2_u8, "toolchain::Float::meaning64", "f64"),
+            };
+            let mut hasher =
+                crate::digest_encoder::DomainDigestEncoder::new(FLOAT_PROJECTION_CONTRACT_DOMAIN);
+            hasher.raw(&format.to_le_bytes());
+            hasher.byte(operation);
+            hasher.byte(declaration);
+            hasher.raw(&FLOAT_PROJECTION_CATALOG_VERSION.to_le_bytes());
+            for owner in [
+                FLOAT_PROJECTION_CORE_SOURCE,
+                FLOAT_MEANING_CORE_SOURCE,
+                operator_identity,
+                "private-contract-free-ordinary-tokenless-one-parameter",
+                source_carrier,
+                FLOAT_MEANING_RESULT_IDENTITY,
+            ] {
+                hasher.u64(owner.len() as u64);
+                hasher.raw(owner.as_bytes());
+            }
+            FloatProjectionContractIdentity {
+                format,
+                operation,
+                declaration,
+                catalog_version: FLOAT_PROJECTION_CATALOG_VERSION,
+                commitment: hasher.finish(),
+            }
+        })
     }
 
     pub const fn source_namespace(self) -> &'static str {

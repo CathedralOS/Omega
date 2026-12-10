@@ -60,22 +60,25 @@ impl<Reference: Copy, Leaf> PredicateNode<Reference, Leaf> {
         leaf: &mut impl FnMut(&Leaf) -> Result<PredicateValueKind, &'static str>,
     ) -> Result<PredicateValueKind, &'static str> {
         use PredicateValueKind::{Boolean, Integer};
-        match self.try_map(reference, leaf)? {
-            PredicateNode::Missing | PredicateNode::Value(ScalarValue::Unknown) => {
+        match self {
+            Self::Missing | Self::Value(ScalarValue::Unknown) => {
                 Err("scalar predicate contains an absent value")
             }
-            PredicateNode::Value(ScalarValue::Boolean(_)) => Ok(Boolean),
-            PredicateNode::Value(ScalarValue::Integer(_)) => Ok(Integer),
-            PredicateNode::Leaf(kind) | PredicateNode::Forward(kind) => Ok(kind),
-            PredicateNode::Not(Boolean) => Ok(Boolean),
-            PredicateNode::Not(Integer) => {
-                Err("scalar predicate negation requires a Boolean operand")
-            }
-            PredicateNode::Binary {
+            Self::Value(ScalarValue::Boolean(_)) => Ok(Boolean),
+            Self::Value(ScalarValue::Integer(_)) => Ok(Integer),
+            Self::Leaf(value) => leaf(value),
+            Self::Forward(child) => reference(*child),
+            Self::Not(child) => match reference(*child)? {
+                Boolean => Ok(Boolean),
+                Integer => Err("scalar predicate negation requires a Boolean operand"),
+            },
+            Self::Binary {
                 operator,
                 left,
                 right,
             } => {
+                let left = reference(*left)?;
+                let right = reference(*right)?;
                 let formed = match operator {
                     PredicateOperator::And | PredicateOperator::Or => {
                         left == Boolean && right == Boolean
