@@ -63,7 +63,12 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         let selected = verified_input
             .and_then(|facts| facts.assembly_call_plan(function.machine))
             .map(|checked| &checked.call);
-        if let Some(abi) = derive_fixed_scalar_function_abi(function, target, selected)? {
+        if let Some(abi) = derive_fixed_scalar_function_abi(
+            function,
+            target,
+            selected,
+            verified_input.is_some_and(|facts| facts.permits_extended_arguments(function.machine)),
+        )? {
             scalar_abis.insert(function.machine, abi);
         }
     }

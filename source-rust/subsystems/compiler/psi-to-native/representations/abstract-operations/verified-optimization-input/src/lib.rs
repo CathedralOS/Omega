@@ -479,6 +479,12 @@ pub struct AdmittedLoweringFacts {
 }
 
 impl AdmittedLoweringFacts {
+    pub fn permits_extended_arguments(&self, machine: semantic_vocabulary::MachineId) -> bool {
+        self.native_execution_scope
+            .as_ref()
+            .is_some_and(|scope| scope.permits_extended_arguments(machine))
+    }
+
     pub fn assembly_call_plan(
         &self,
         machine: semantic_vocabulary::MachineId,

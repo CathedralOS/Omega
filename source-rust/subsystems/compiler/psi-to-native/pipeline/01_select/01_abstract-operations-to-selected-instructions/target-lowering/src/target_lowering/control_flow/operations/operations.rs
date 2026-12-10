@@ -1128,6 +1128,7 @@ pub(crate) fn lower_operation(
                         let signature = super::call_signature::prepare(
                             site.function.machine,
                             abstract_operations::AbstractCallSignature::Machine(callee),
+                            None,
                             target,
                             site.types,
                         )?;

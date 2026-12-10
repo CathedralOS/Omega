@@ -142,6 +142,7 @@ fn register_constraint_catalog_closes_the_required_aarch64_inventory() {
     assert_eq!(
         catalog.required.len(),
         AARCH64_REQUIRED_REGISTER_CONSTRAINTS.len()
+            + 4 * 7 // private scalar and unit calls on both ABIs
             + aarch64_indirect_aggregate_call_keys(false).len()
             + aarch64_indirect_aggregate_call_keys(true).len()
             + aarch64_float_scalar_call_keys(false).len()

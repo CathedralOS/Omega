@@ -1,0 +1,20 @@
+machine matches_arguments(
+    a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64,
+    h: u64, i: u64, j: u64, k: u64, l: u64, m: u64
+) -> bool {
+    a == 1u64 && b == 2u64 && c == 3u64 && d == 4u64 && e == 5u64 &&
+    f == 6u64 && g == 7u64 && h == 8u64 && i == 9u64 && j == 10u64 &&
+    k == 11u64 && l == 12u64 && m == 13u64
+}
+
+machine main() crashes? Trap {
+    let correct: bool = matches_arguments(
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64,
+        8u64, 9u64, 10u64, 11u64, 12u64, 13u64
+    );
+    transition correct {
+        true -> {},
+        false -> bad()
+    }
+    machine bad() crashes? Trap { crash Trap; }
+}

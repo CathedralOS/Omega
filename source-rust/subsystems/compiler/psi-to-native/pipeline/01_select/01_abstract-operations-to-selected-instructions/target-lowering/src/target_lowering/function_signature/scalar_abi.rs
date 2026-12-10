@@ -48,6 +48,7 @@ pub(crate) fn derive_fixed_scalar_function_abi(
     function: &AbstractFunction,
     target: NativeTarget,
     selected: Option<&calling_conventions::CallPlan>,
+    direct_only: bool,
 ) -> Result<Option<ScalarFunctionAbi>, LoweringError> {
     if !function.structural_parameters.is_empty() || !function.entry_claims.is_empty() {
         return Ok(None);
@@ -77,17 +78,24 @@ pub(crate) fn derive_fixed_scalar_function_abi(
     let call_plan = match selected {
         // The register return was admitted against this exact plan before inlining.
         Some(plan) => plan.clone(),
-        None => evaluate_call_plan(
-            CallingPolicy::native_for_target(target),
-            &CallSignature {
-                parameters: parameter_types_and_shapes
-                    .iter()
-                    .map(|(_, shape)| *shape)
-                    .collect(),
-                result: result_shape,
-            },
-        )
-        .map_err(LoweringError::AbiPlan)?,
+        None => {
+            let evaluate = if direct_only {
+                calling_conventions::evaluate_direct_only_call_plan
+            } else {
+                evaluate_call_plan
+            };
+            evaluate(
+                CallingPolicy::native_for_target(target),
+                &CallSignature {
+                    parameters: parameter_types_and_shapes
+                        .iter()
+                        .map(|(_, shape)| *shape)
+                        .collect(),
+                    result: result_shape,
+                },
+            )
+            .map_err(LoweringError::AbiPlan)?
+        }
     };
     let result = match (function.result.scalar(), call_plan.result.as_ref()) {
         (None, None) => None,

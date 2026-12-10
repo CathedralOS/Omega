@@ -610,6 +610,7 @@ impl IpraClobberTable {
                     && let Some(callee_clobbers) = self.get(callee_id)
                 {
                     clobbered.extend_slice(callee_clobbers);
+                    extended_argument_writes(&mut clobbered, inst, physical);
                     for &unit in &inst.clobbers {
                         if !ctx.is_allocatable_unit(unit) {
                             clobbered.insert(unit);
@@ -632,6 +633,33 @@ impl IpraClobberTable {
         clobbered.subtract(&ctx.callee_saved);
 
         self.insert(func.machine, clobbered.to_sorted_vec());
+    }
+}
+
+/// Argument setup can overwrite a private input even when the callee never reads it.
+fn extended_argument_writes(
+    clobbers: &mut UnitBitSet,
+    inst: &selected_instructions::SelectedInstruction,
+    physical: &ValidatedPhysicalRegisterModel,
+) {
+    if inst.operands.len() <= 8 || physical.model().architecture != Architecture::Aarch64 {
+        return;
+    }
+    for operand in inst
+        .operands
+        .iter()
+        .skip(8)
+        .take_while(|op| op.access == RegisterOperandAccess::Use)
+    {
+        if let Some(view) = operand.fixed_view.and_then(|id| physical.model().view(id))
+            && matches!(
+                view.name.as_str(),
+                "x9" | "x10" | "x11" | "x12" | "x13" | "x14" | "x15"
+            )
+        {
+            clobbers.extend_slice(&view.write_units);
+            clobbers.extend_slice(&view.units);
+        }
     }
 }
 
@@ -684,6 +712,7 @@ pub(crate) fn refine_caller_legality<'a>(
             let after_point = LiveRangePoint(domain.start.0 + (inst_idx as u32) * 2 + 1);
             let mut effective = UnitBitSet::default();
             effective.extend_slice(callee_clobbers);
+            extended_argument_writes(&mut effective, inst, physical);
             effective.extend_slice(&inst.implicit_defs);
             for &unit in &inst.clobbers {
                 if !ctx.is_allocatable_unit(unit) {
@@ -1321,6 +1350,41 @@ mod tests {
             assert!(
                 is_callee_saved_view(&env, v_live_foreign),
                 "{target:?}: foreign FFI call must conservatively use callee-saved reg"
+            );
+        }
+    }
+
+    #[test]
+    fn private_argument_setup_writes_only_the_extra_inputs_in_use() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let inputs: Vec<_> = (0..13).map(VirtualRegisterId).collect();
+        let inst = make_inst(
+            0,
+            &env,
+            env.selected_keys().call_unit[13],
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+            },
+            &inputs,
+        );
+        let mut written = UnitBitSet::default();
+        extended_argument_writes(&mut written, &inst, env.physical());
+        for (name, expected) in [
+            ("x8", false),
+            ("x9", true),
+            ("x10", true),
+            ("x11", true),
+            ("x12", true),
+            ("x13", true),
+            ("x14", false),
+            ("x15", false),
+        ] {
+            let view = env.physical().model().view_named(name).unwrap();
+            assert!(
+                view.units
+                    .iter()
+                    .all(|unit| written.contains(*unit) == expected),
+                "{name}"
             );
         }
     }
