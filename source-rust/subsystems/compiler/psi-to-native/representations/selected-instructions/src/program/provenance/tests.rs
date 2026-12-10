@@ -67,3 +67,31 @@ fn work_custody_binds_sites_uniqueness_and_units() {
         .work_settles_only_claimed_sites()
     );
 }
+
+#[test]
+fn work_custody_checks_large_settlement_batches_without_false_positives() {
+    let operations: Vec<OperationId> = (1..=20)
+        .map(|id| OperationId::new(id).expect("operation id"))
+        .collect();
+    let work: Vec<WorkSettlement> = operations
+        .iter()
+        .enumerate()
+        .map(|(index, &operation)| WorkSettlement {
+            site: PsiProvenance::Operation(operation),
+            units: (index as u64) + 1,
+        })
+        .collect();
+    let mut large =
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            operations,
+            work,
+            ..Default::default()
+        });
+    assert!(large.work_settles_only_claimed_sites());
+
+    large.work.push(WorkSettlement {
+        site: PsiProvenance::Operation(OperationId::new(10).expect("operation id")),
+        units: 1,
+    });
+    assert!(!large.work_settles_only_claimed_sites());
+}

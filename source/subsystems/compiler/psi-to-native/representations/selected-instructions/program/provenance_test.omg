@@ -1,0 +1,178 @@
+// Unit & parity tests for `provenance.omg`.
+
+use provenance.omg as prov;
+
+public data ProvenanceTestBufs {
+    p: |prov|::SelectedInstructionProvenance;
+}
+
+public trait ProvenanceTests {
+    machine run(
+        bufs: @mutable ProvenanceTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ProvenanceTestFn = machine(bufs: @mutable ProvenanceTestBufs) crashes? Trap terminates?;
+
+public machine with_provenance_bufs<const Test: ProvenanceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ProvenanceTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine push_many_ops_and_work(
+    p: @mutable |prov|::SelectedInstructionProvenance,
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 32u64
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let id: u32 = (i + 1u64) as u32;
+            _ = |prov|::prov_push_operation(p, id);
+            _ = |prov|::prov_push_work(
+                p,
+                |prov|::WorkSettlement {
+                    site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: id },
+                    units: i + 1u64
+                }
+            );
+            push_many_ops_and_work(p, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine test_work_custody_binds_sites_uniqueness_and_units(
+    bufs: @mutable ProvenanceTestBufs
+)
+    satisfies ProvenanceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty provenance is valid
+    |prov|::prov_init(@mutable bufs.p);
+    require_true(|prov|::prov_is_empty(@bufs.p));
+    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+
+    // Claimed operation + edge with distinct nonzero work settlements
+    require_true(|prov|::prov_push_operation(@mutable bufs.p, 2u32));
+    require_true(|prov|::prov_push_edge(@mutable bufs.p, 3u32));
+    require_true(!|prov|::prov_is_empty(@bufs.p));
+    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
+            units: 7u64
+        }
+    ));
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 3u32 },
+            units: 11u64
+        }
+    ));
+    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+
+    // Forged unclaimed operation
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 41u32 },
+            units: 1u64
+        }
+    ));
+    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+
+    // Clear work restores validity; forged unclaimed edge rejected
+    |prov|::prov_clear_work(@mutable bufs.p);
+    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 43u32 },
+            units: 1u64
+        }
+    ));
+    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+
+    // Duplicate settlement of same operation rejected
+    |prov|::prov_clear_work(@mutable bufs.p);
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
+            units: 7u64
+        }
+    ));
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
+            units: 1u64
+        }
+    ));
+    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+
+    // Zero units rejected
+    |prov|::prov_clear_work(@mutable bufs.p);
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 3u32 },
+            units: 0u64
+        }
+    ));
+    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+
+    // Edge site with same numeric id as claimed operation (2) rejected
+    |prov|::prov_clear_work(@mutable bufs.p);
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 2u32 },
+            units: 1u64
+        }
+    ));
+    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+
+    // Large (20-entry) batch parity: valid when distinct, rejected on duplicate
+    |prov|::prov_init(@mutable bufs.p);
+    push_many_ops_and_work(@mutable bufs.p, 0u64, 20u64);
+    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    require_true(|prov|::prov_push_work(
+        @mutable bufs.p,
+        |prov|::WorkSettlement {
+            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 10u32 },
+            units: 1u64
+        }
+    ));
+    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+}
