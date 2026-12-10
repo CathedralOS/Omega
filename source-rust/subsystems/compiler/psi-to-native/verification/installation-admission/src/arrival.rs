@@ -121,19 +121,35 @@ pub fn compose(
             alignment: row.alignment,
         });
     }
-    inputs.sort_unstable_by_key(|entry| entry.placement);
-    if inputs
-        .windows(2)
-        .any(|pair| pair[0].placement == pair[1].placement)
-    {
-        return Err(Error::Mismatch("arrival placement is duplicated"));
+    if inputs.len() > 1 {
+        inputs.sort_unstable_by_key(|entry| entry.placement);
+        if inputs
+            .windows(2)
+            .any(|pair| pair[0].placement == pair[1].placement)
+        {
+            return Err(Error::Mismatch("arrival placement is duplicated"));
+        }
     }
-    let mut vectors: Vec<_> = inputs.iter().map(|entry| entry.vector).collect();
-    vectors.sort_unstable();
-    if vectors.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(Error::Mismatch("arrival vector is duplicated"));
+    let mut seen_vectors = [false; 256];
+    let mut arch_mask: u32 = 0;
+    let mut nmi_index = None;
+    let mut mc_index = None;
+    for (index, entry) in inputs.iter().enumerate() {
+        let slot = &mut seen_vectors[usize::from(entry.vector)];
+        if *slot {
+            return Err(Error::Mismatch("arrival vector is duplicated"));
+        }
+        *slot = true;
+        if entry.vector < 32 {
+            arch_mask |= 1u32 << entry.vector;
+        }
+        if entry.vector == 2 {
+            nmi_index = Some(index);
+        } else if entry.vector == 18 {
+            mc_index = Some(index);
+        }
     }
-    if !(0..32).all(|vector| vectors.binary_search(&vector).is_ok()) {
+    if arch_mask != u32::MAX {
         return Err(Error::Mismatch(
             "fatal installation does not cover every architectural exception destination",
         ));
@@ -146,10 +162,13 @@ pub fn compose(
     let mut peaks = vec![0; inputs.len()];
     let mut simultaneous = vec![Vec::new(); inputs.len()];
     let mut root_peak = 0;
+    let mut history = Vec::with_capacity(3);
     for first in 0..inputs.len() {
-        let mut history = vec![first];
+        history.clear();
+        history.push(first);
         histories(
             &inputs,
+            [nmi_index, mc_index],
             &mut history,
             &mut peaks,
             &mut simultaneous,
@@ -160,8 +179,10 @@ pub fn compose(
         let index = inputs
             .binary_search_by_key(&row.placement_index, |entry| entry.placement)
             .map_err(|_| Error::Mismatch("arrival requirement is outside its complete roster"))?;
-        simultaneous[index].sort_unstable();
-        simultaneous[index].dedup();
+        if simultaneous[index].len() > 1 {
+            simultaneous[index].sort_unstable();
+            simultaneous[index].dedup();
+        }
         row.arrival = Some(InstalledArrivalStackDemand {
             physical_entry,
             root_reserve_bytes: root_peak,
@@ -174,24 +195,28 @@ pub fn compose(
 
 fn histories(
     entries: &[Entry],
+    nested_targets: [Option<usize>; 2],
     history: &mut Vec<usize>,
     peaks: &mut [u64],
     simultaneous: &mut [Vec<usize>],
     root_peak: &mut u64,
 ) -> Result<(), Error> {
     let mut active = None;
-    let mut occupancy: Vec<(Option<u16>, u64)> = vec![(None, 0)];
+    let mut occupancy = [(None, 0u64); 4];
+    let mut occupancy_len = 1usize;
     for &index in history.iter() {
         let entry = &entries[index];
         if let Some(domain) = entry.domain {
             active = Some(domain);
         }
-        let position = occupancy
+        let position = occupancy[..occupancy_len]
             .iter()
             .position(|(domain, _)| *domain == active)
             .unwrap_or_else(|| {
-                occupancy.push((active, 0));
-                occupancy.len() - 1
+                let pos = occupancy_len;
+                occupancy[pos] = (active, 0);
+                occupancy_len += 1;
+                pos
             });
         let alignment = u64::from(entry.alignment);
         if alignment == 0 || !alignment.is_power_of_two() {
@@ -205,7 +230,7 @@ fn histories(
             .ok_or(Error::Overflow)?;
         occupancy[position].1 = bytes;
     }
-    for (domain, bytes) in occupancy {
+    for &(domain, bytes) in &occupancy[..occupancy_len] {
         if domain.is_none() {
             *root_peak = (*root_peak).max(bytes);
         }
@@ -232,15 +257,20 @@ fn histories(
             simultaneous[right].push(entries[left].placement);
         }
     }
-    for vector in [2, 18] {
-        if history.iter().any(|&index| entries[index].vector == vector) {
+    for next in nested_targets.into_iter().flatten() {
+        if history.contains(&next) {
             continue;
         }
-        if let Some(next) = entries.iter().position(|entry| entry.vector == vector) {
-            history.push(next);
-            histories(entries, history, peaks, simultaneous, root_peak)?;
-            history.pop();
-        }
+        history.push(next);
+        histories(
+            entries,
+            nested_targets,
+            history,
+            peaks,
+            simultaneous,
+            root_peak,
+        )?;
+        history.pop();
     }
     Ok(())
 }

@@ -40,8 +40,8 @@ impl BoundInstallationAuthority {
         if entry != resources.program()
             || root.is_some_and(|root| root.adapter != entry.machine)
             || plan.target != entry.target
-            || physical.identity != physical.recomputed_identity()
             || !plan.post_allocation_machine.names(&physical.machine)
+            || physical.identity != physical.recomputed_identity()
         {
             return Err(
                 "installation resources differ from the final physical program, target or entry",
@@ -70,24 +70,29 @@ impl BoundInstallationAuthority {
                 return Err("installed stack guard differs from the retained handler measurement");
             }
         }
+        let mut entries = Vec::new();
         for scope in resources.installed_interrupts().scopes() {
             let first = actual.partition_point(|row| {
                 (row.installation_machine, row.operation) < (scope.machine(), scope.operation())
             });
-            let end = actual.partition_point(|row| {
-                (row.installation_machine, row.operation) <= (scope.machine(), scope.operation())
-            });
+            let end = first
+                + actual[first..].partition_point(|row| {
+                    (row.installation_machine, row.operation)
+                        <= (scope.machine(), scope.operation())
+                });
             if first == end {
                 continue;
             }
-            let entries = resources
-                .installed_interrupts()
-                .entries()
-                .iter()
-                .filter(|entry| {
-                    entry.machine == scope.machine() && entry.operation == scope.operation()
-                })
-                .collect::<Vec<_>>();
+            entries.clear();
+            entries.extend(
+                resources
+                    .installed_interrupts()
+                    .entries()
+                    .iter()
+                    .filter(|entry| {
+                        entry.machine == scope.machine() && entry.operation == scope.operation()
+                    }),
+            );
             arrival::compose(scope, &entries, &mut actual[first..end], root).map_err(|error| {
                 match error {
                     arrival::ArrivalCompositionError::Mismatch(reason) => reason,

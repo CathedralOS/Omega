@@ -1,0 +1,151 @@
+// Bind one physical program and checked frame to exact handler measurements.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/authority.rs` 1:1.
+
+use admit_installation_guards.omg as grd;
+use arrival.omg as arr;
+
+public const AUTH_OK: u32 = 0u32;
+public const AUTH_ERR_PROGRAM_MISMATCH: u32 = 1u32;
+public const AUTH_ERR_MISSING_HANDLER: u32 = 2u32;
+public const AUTH_ERR_NOT_FINITE_UNCOMPOSED: u32 = 3u32;
+public const AUTH_ERR_KEY_DIFFERS: u32 = 4u32;
+public const AUTH_ERR_GUARD_DIFFERS: u32 = 5u32;
+
+public data PhysicalProgramHeader [copy] {
+    psi: u64;
+    target: u32;
+    entry_machine: u32;
+    identity: u64;
+    recomputed_identity: u64;
+}
+
+public data FramePlanHeader [copy] {
+    target: u32;
+    frame_digest: u64;
+    names_physical_machine: bool;
+}
+
+public data BoundInstallationAuthority [copy] {
+    program: |grd|::BoundInstalledEntry;
+    physical_program_identity: u64;
+    frame_digest: u64;
+}
+
+public data AuthorityVerifyOutcome [copy] {
+    status: u32;
+    authority: BoundInstallationAuthority;
+}
+
+public machine authority_matches_frame(
+    authority: BoundInstallationAuthority,
+    physical_program_identity: u64,
+    frame_digest: u64
+) -> bool {
+    authority.physical_program_identity == physical_program_identity && authority.frame_digest == frame_digest
+}
+
+machine req_exact_eq(
+    a: |grd|::InstalledStackRequirement,
+    b: |grd|::InstalledStackRequirement
+) -> bool {
+    a.installation_machine == b.installation_machine && a.operation_id == b.operation_id && a.placement_index == b.placement_index && a.psi == b.psi
+        && a.target == b.target && a.entry_machine == b.entry_machine && a.body_bytes == b.body_bytes && a.bridge_bytes == b.bridge_bytes && a.call_stack_bias == b.call_stack_bias
+        && a.alignment == b.alignment && a.has_fault_exclusion == b.has_fault_exclusion && a.has_arrival == b.has_arrival && a.arrival_root_reserve == b.arrival_root_reserve
+        && a.arrival_domain_bytes == b.arrival_domain_bytes
+}
+
+machine check_uncomposed_iter(
+    actual: @[|grd|::InstalledStackRequirement],
+    expected: @[|grd|::InstalledStackRequirement],
+    idx: u64
+) -> u32
+    requires actual.length == expected.length && idx <= actual.length
+    terminates?
+{
+    transition (idx >= actual.length) {
+        true -> AUTH_OK,
+        false -> {
+            let m: |grd|::InstalledStackRequirement = actual[idx];
+            let g: |grd|::InstalledStackRequirement = expected[idx];
+            let invalid_uncomposed: bool = m.has_arrival || !|grd|::own_stack_bytes_ok(m) || !|grd|::is_power_of_two_u32(m.alignment);
+            transition (invalid_uncomposed) {
+                true -> AUTH_ERR_NOT_FINITE_UNCOMPOSED,
+                false -> {
+                    let same_key: bool = |grd|::placement_key_eq(|grd|::req_placement_key(m), |grd|::req_placement_key(g));
+                    transition (!same_key) {
+                        true -> AUTH_ERR_KEY_DIFFERS,
+                        false -> check_uncomposed_iter(actual, expected, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_exact_reqs_iter(
+    actual: @[|grd|::InstalledStackRequirement],
+    expected: @[|grd|::InstalledStackRequirement],
+    idx: u64
+) -> bool
+    requires actual.length == expected.length && idx <= actual.length
+    terminates?
+{
+    transition (idx >= actual.length) {
+        true -> true,
+        false -> {
+            transition (!req_exact_eq(actual[idx], expected[idx])) {
+                true -> false,
+                false -> check_exact_reqs_iter(actual, expected, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine verify_bound_installation_authority(
+    physical: PhysicalProgramHeader,
+    frame: FramePlanHeader,
+    resources_program: |grd|::BoundInstalledEntry,
+    expected: @[|grd|::InstalledStackRequirement],
+    actual: @[|grd|::InstalledStackRequirement],
+    root: |arr|::PhysicalStackRoot
+) -> AuthorityVerifyOutcome
+    terminates?
+{
+    let zero_auth: BoundInstallationAuthority = BoundInstallationAuthority {
+        program: resources_program,
+        physical_program_identity: 0u64,
+        frame_digest: 0u64
+    };
+    let prog_mismatch: bool = physical.psi != resources_program.psi || physical.target != resources_program.target || physical.entry_machine != resources_program.machine_id
+        || (root.present && root.adapter_machine != physical.entry_machine) || frame.target != physical.target || !frame.names_physical_machine
+        || physical.identity != physical.recomputed_identity;
+    transition (prog_mismatch) {
+        true -> AuthorityVerifyOutcome { status: AUTH_ERR_PROGRAM_MISMATCH, authority: zero_auth },
+        false -> {
+            transition (actual.length != expected.length) {
+                true -> AuthorityVerifyOutcome { status: AUTH_ERR_MISSING_HANDLER, authority: zero_auth },
+                false -> {
+                    let uncomp_st: u32 = check_uncomposed_iter(actual, expected, 0u64);
+                    transition (uncomp_st != AUTH_OK) {
+                        true -> AuthorityVerifyOutcome { status: uncomp_st, authority: zero_auth },
+                        false -> {
+                            let eq_all: bool = check_exact_reqs_iter(actual, expected, 0u64);
+                            transition (!eq_all) {
+                                true -> AuthorityVerifyOutcome { status: AUTH_ERR_GUARD_DIFFERS, authority: zero_auth },
+                                false ->
+                                    AuthorityVerifyOutcome {
+                                        status: AUTH_OK,
+                                        authority: BoundInstallationAuthority {
+                                            program: resources_program,
+                                            physical_program_identity: physical.identity,
+                                            frame_digest: frame.frame_digest
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

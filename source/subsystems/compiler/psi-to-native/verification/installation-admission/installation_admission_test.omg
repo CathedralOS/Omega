@@ -1,0 +1,388 @@
+use admit_installation_guards.omg as grd;
+use arrival.omg as arr;
+use authority.omg as auth;
+use ram.omg as rm;
+use cpu.omg as cp;
+use selected.omg as sel;
+
+public data InstallationAdmissionBufs {
+    entries: [|grd|::PlacementKey; 8];
+    reqs: [|grd|::InstalledStackRequirement; 40];
+    expected_reqs: [|grd|::InstalledStackRequirement; 8];
+    active_ops: [|grd|::OperationKey; 8];
+    arr_entries: [|arr|::ArrivalEntryInput; 40];
+    arr_scratch: |arr|::ArrivalComposeScratch;
+    ram_bodies: [|rm|::SourceFunctionRamRecord; 4];
+    ram_obs: [|rm|::RamObligationRecord; 8];
+    ram_helpers: [|rm|::CheckedHelperRecord; 4];
+    ram_sel_fns: [|rm|::SelectedFunctionCallsRecord; 4];
+    ram_calls: [|rm|::PhysicalCallRecord; 8];
+    ram_machines: [u32; 8];
+    cpu_model: [|cp|::UnitDescriptor; 8];
+    cpu_written: [bool; 8];
+    cpu_read: [bool; 8];
+    dom_blocks: [|sel|::BlockSpec; 8];
+    dom_succs: [u32; 16];
+    dom_graph: |sel|::DominatorGraph;
+    sel_owners: [|sel|::InstructionOwner; 8];
+    phys_owners: [|sel|::InstructionOwner; 8];
+    seen_owners: [bool; 8];
+    term_blocks: [|sel|::BlockTerminationCheckRecord; 4];
+}
+
+public trait InstallationAdmissionTests {
+    machine run(
+        bufs: @mutable InstallationAdmissionBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data InstallationAdmissionTestFn = machine(bufs: @mutable InstallationAdmissionBufs) crashes? Trap terminates?;
+
+public machine with_installation_admission_bufs<const Test: InstallationAdmissionTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: InstallationAdmissionBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: admit_planned_guards & validate_stack_requirements + BoundInstallationAuthority::verify.
+public machine test_guards_and_authority_verify(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let prog: |grd|::BoundInstalledEntry = |grd|::BoundInstalledEntry { psi: 6666u64, target: 1u32, machine_id: 1u32 };
+    let no_exec: |grd|::InstalledEntryExecution = |grd|::InstalledEntryExecution {
+        present: false,
+        psi: 0u64,
+        target: 0u32,
+        machine_id: 0u32,
+        is_current_in_cohort: false,
+        permits_vector_registers: true
+    };
+
+    // Foreign cohort rejected.
+    let f_out: |grd|::PlannedGuardsOutcome = |grd|::admit_planned_guards(
+        prog,
+        9999u64,
+        6666u64,
+        no_exec,
+        @mutable bufs.entries[..],
+        0u64,
+        @mutable bufs.reqs[..],
+        0u64,
+        @bufs.active_ops[0u64..0u64]
+    );
+    require_true(f_out.status == |grd|::GUARD_ERR_FOREIGN_PROGRAM);
+
+    // Valid measured requirement succeeds.
+    bufs.entries[0u64] = |grd|::PlacementKey { machine_id: 1u32, operation_id: 2u32, placement_index: 0u64 };
+    bufs.reqs[0u64] = |grd|::InstalledStackRequirement {
+        installation_machine: 1u32,
+        operation_id: 2u32,
+        placement_index: 0u64,
+        psi: 6666u64,
+        target: 1u32,
+        entry_machine: 1u32,
+        body_bytes: 16u64,
+        bridge_bytes: 160u64,
+        call_stack_bias: 8u64,
+        alignment: 16u32,
+        has_fault_exclusion: false,
+        has_arrival: false,
+        arrival_root_reserve: 0u64,
+        arrival_domain_bytes: 0u64
+    };
+    bufs.active_ops[0u64] = |grd|::OperationKey { machine_id: 1u32, operation_id: 2u32 };
+
+    let ok: |grd|::PlannedGuardsOutcome = |grd|::admit_planned_guards(
+        prog,
+        6666u64,
+        6666u64,
+        no_exec,
+        @mutable bufs.entries[..],
+        1u64,
+        @mutable bufs.reqs[..],
+        1u64,
+        @bufs.active_ops[0u64..1u64]
+    );
+    require_true(ok.status == |grd|::GUARD_OK && ok.permits_opportunistic_vectors);
+
+    // Bad alignment & overflow rejected.
+    bufs.reqs[0u64].alignment = 3u32;
+    let bad_align: u32 = |grd|::validate_stack_requirements(prog, @mutable bufs.entries[..], 1u64, @mutable bufs.reqs[..], 1u64);
+    require_true(bad_align == |grd|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    bufs.reqs[0u64].alignment = 16u32;
+    bufs.reqs[0u64].body_bytes = 18446744073709551615u64;
+    let bad_ovf: u32 = |grd|::validate_stack_requirements(prog, @mutable bufs.entries[..], 1u64, @mutable bufs.reqs[..], 1u64);
+    require_true(bad_ovf == |grd|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    bufs.reqs[0u64].body_bytes = 16u64;
+
+    // Duplicate entry rejected.
+    bufs.entries[1u64] = bufs.entries[0u64];
+    let dup_e: u32 = |grd|::validate_stack_requirements(prog, @mutable bufs.entries[..], 2u64, @mutable bufs.reqs[..], 1u64);
+    require_true(dup_e == |grd|::GUARD_ERR_DUPLICATE_ENTRY_OR_REQ);
+
+    // Authority verify succeeds on matching program & frame, rejects drifted frame.
+    bufs.expected_reqs[0u64] = bufs.reqs[0u64];
+    let phys_hdr: |auth|::PhysicalProgramHeader = |auth|::PhysicalProgramHeader {
+        psi: 6666u64,
+        target: 1u32,
+        entry_machine: 1u32,
+        identity: 555u64,
+        recomputed_identity: 555u64
+    };
+    let frame_hdr: |auth|::FramePlanHeader = |auth|::FramePlanHeader {
+        target: 1u32,
+        frame_digest: 777u64,
+        names_physical_machine: true
+    };
+    let no_root: |arr|::PhysicalStackRoot = |arr|::PhysicalStackRoot { present: false, adapter_machine: 0u32, semantic_entry: 0u32 };
+    let auth_ok: |auth|::AuthorityVerifyOutcome = |auth|::verify_bound_installation_authority(
+        phys_hdr,
+        frame_hdr,
+        prog,
+        @bufs.expected_reqs[0u64..1u64],
+        @bufs.reqs[0u64..1u64],
+        no_root
+    );
+    require_true(auth_ok.status == |auth|::AUTH_OK);
+    require_true(|auth|::authority_matches_frame(auth_ok.authority, 555u64, 777u64));
+    require_true(!|auth|::authority_matches_frame(auth_ok.authority, 555u64, 888u64))
+}
+
+machine fill_32_vectors_iter(
+    arr_entries: @mutable [|arr|::ArrivalEntryInput; 40],
+    reqs: @mutable [|grd|::InstalledStackRequirement; 40],
+    idx: u64
+)
+    requires idx <= 32u64
+    terminates?
+{
+    transition (idx >= 32u64) {
+        true -> {
+        },
+        false -> {
+            let is_nmi: bool = idx == 2u64;
+            let is_mc: bool = idx == 18u64;
+            let has_dom: bool = is_nmi || is_mc;
+            let dom_cls: u16 = match is_nmi {
+                true -> 1u16,
+                false -> {
+                    match is_mc {
+                        true -> 2u16,
+                        false -> 0u16
+                    }
+                }
+            };
+            arr_entries[idx] = |arr|::ArrivalEntryInput {
+                placement_index: idx,
+                vector: idx as u16,
+                has_dedicated_domain: has_dom,
+                domain_class: dom_cls,
+                bytes: 64u64,
+                alignment: 16u32
+            };
+            reqs[idx] = |grd|::InstalledStackRequirement {
+                installation_machine: 1u32,
+                operation_id: 2u32,
+                placement_index: idx,
+                psi: 6666u64,
+                target: 1u32,
+                entry_machine: 1u32,
+                body_bytes: 64u64,
+                bridge_bytes: 0u64,
+                call_stack_bias: 0u64,
+                alignment: 16u32,
+                has_fault_exclusion: true,
+                has_arrival: false,
+                arrival_root_reserve: 0u64,
+                arrival_domain_bytes: 0u64
+            };
+            fill_32_vectors_iter(arr_entries, reqs, idx + 1u64)
+        }
+    }
+}
+
+// Test 2: arrival domain composition (32 architectural vectors + NMI/MC distinct dedicated domains vs collision).
+public machine test_arrival_domain_composition(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    fill_32_vectors_iter(@mutable bufs.arr_entries, @mutable bufs.reqs, 0u64);
+    let scope: |arr|::ArrivalScopeSpec = |arr|::ArrivalScopeSpec {
+        machine_id: 1u32,
+        operation_id: 2u32,
+        fatal_count: 32u64,
+        ack_count: 0u64,
+        has_delivery: true,
+        delivery_psi: 6666u64,
+        delivery_entry: 1u32,
+        has_context_anchor: true
+    };
+    let root: |arr|::PhysicalStackRoot = |arr|::PhysicalStackRoot { present: true, adapter_machine: 1u32, semantic_entry: 1u32 };
+    let ok: u32 = |arr|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch);
+    require_true(ok == |arr|::ARRIVAL_OK);
+    require_true(bufs.reqs[0u64].has_arrival);
+    require_true(bufs.reqs[0u64].arrival_root_reserve == 64u64);
+    require_true(bufs.reqs[2u64].arrival_domain_bytes == 64u64);
+    require_true(bufs.reqs[18u64].arrival_domain_bytes == 64u64);
+
+    // Putting NMI (vector 2) and MC (vector 18) on the SAME dedicated stack domain must be rejected!
+    bufs.arr_entries[18u64].domain_class = 1u16;
+    let collide: u32 = |arr|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch);
+    require_true(collide == |arr|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP)
+}
+
+// Test 3: RAM source validation, CPU footprint & mask checks, and selected dominators/correlation/termination.
+public machine test_ram_cpu_and_selected_checks(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // RAM: boundary obligation satisfied by Context helper + another satisfied by concrete call inside closure.
+    let scope: |rm|::RamExecutionScope = |rm|::RamExecutionScope {
+        cohort_psi: 500u64,
+        source_psi: 500u64,
+        source_entry: 1u32,
+        exec_entry: 1u32,
+        scope_machine: 1u32,
+        scope_operation: 10u32,
+        placement_application: 0u32
+    };
+    bufs.ram_bodies[0u64] = |rm|::SourceFunctionRamRecord {
+        machine_id: 1u32,
+        obligations_start: 0u64,
+        obligations_len: 2u64
+    };
+    bufs.ram_obs[0u64] = |rm|::RamObligationRecord { source_kind: |rm|::RAM_SOURCE_BOUNDARY, source_id: 20u32 };
+    bufs.ram_obs[1u64] = |rm|::RamObligationRecord { source_kind: |rm|::RAM_SOURCE_BOUNDARY, source_id: 21u32 };
+    bufs.ram_helpers[0u64] = |rm|::CheckedHelperRecord {
+        installation_machine: 1u32,
+        installation_op: 10u32,
+        callback_application: 0u32,
+        machine_id: 1u32,
+        operation_id: 20u32,
+        helper_kind: |rm|::HELPER_KIND_CONTEXT
+    };
+    bufs.ram_sel_fns[0u64] = |rm|::SelectedFunctionCallsRecord { machine_id: 1u32, calls_start: 0u64, calls_len: 1u64 };
+    bufs.ram_calls[0u64] = |rm|::PhysicalCallRecord {
+        owner_kind: |rm|::OWNER_KIND_OPERATION,
+        owner_id: 21u32,
+        targets_machine: true,
+        target_machine_id: 2u32
+    };
+    bufs.ram_machines[0u64] = 1u32;
+    bufs.ram_machines[1u64] = 2u32;
+
+    let ram_ok: u32 = |rm|::validate_installed_ram(
+        scope,
+        @bufs.ram_bodies[0u64..1u64],
+        @bufs.ram_obs[0u64..2u64],
+        @bufs.ram_helpers[0u64..1u64],
+        @bufs.ram_sel_fns[0u64..1u64],
+        @bufs.ram_calls[0u64..1u64],
+        @bufs.ram_machines[0u64..2u64]
+    );
+    require_true(ram_ok == |rm|::RAM_OK);
+
+    // Nested Install helper rejected.
+    bufs.ram_helpers[0u64].helper_kind = |rm|::HELPER_KIND_INSTALL;
+    let ram_inst: u32 = |rm|::validate_installed_ram(
+        scope,
+        @bufs.ram_bodies[0u64..1u64],
+        @bufs.ram_obs[0u64..2u64],
+        @bufs.ram_helpers[0u64..1u64],
+        @bufs.ram_sel_fns[0u64..1u64],
+        @bufs.ram_calls[0u64..1u64],
+        @bufs.ram_machines[0u64..2u64]
+    );
+    require_true(ram_inst == |rm|::RAM_ERR_NESTED_INSTALL);
+
+    // CPU footprint & mask check.
+    bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
+        valid: true,
+        kind: |cp|::UNIT_KIND_INTEGER_LANE,
+        has_calling_plan_register: true,
+        register_bit: 1u64
+    };
+    bufs.cpu_model[1u64] = |cp|::UnitDescriptor {
+        valid: true,
+        kind: |cp|::UNIT_KIND_VECTOR_LANE,
+        has_calling_plan_register: true,
+        register_bit: 2u64
+    };
+    bufs.cpu_written[0u64] = true;
+    bufs.cpu_written[1u64] = false;
+    bufs.cpu_read[0u64] = false;
+    bufs.cpu_read[1u64] = true;
+    let fp: |cp|::FinishFootprintOutcome = |cp|::finish_cpu_footprint(
+        @bufs.cpu_model[0u64..2u64],
+        @bufs.cpu_written[0u64..2u64],
+        @bufs.cpu_read[0u64..2u64],
+        0u32,
+        0u32
+    );
+    require_true(fp.status == |cp|::CPU_OK);
+    require_true(|cp|::require_without_floating_state(fp.body_effects) == |cp|::CPU_ERR_VECTOR_STATE);
+    require_true(|cp|::check_mask_operation(|cp|::PREEMPTION_MASKED, |cp|::REG_OP_INTERRUPT_ENABLE) == |cp|::CPU_ERR_MASKED_UNMASK);
+    require_true(|cp|::is_call_control_effect(|cp|::CTRL_DIRECT_CALL));
+    require_true(!|cp|::is_call_control_effect(|cp|::CTRL_FALL_THROUGH));
+
+    // Selected CFG dominators: diamond 0 -> {1, 2} -> 3; 0 dominates 3, 1 does not dominate 3.
+    bufs.dom_blocks[0u64] = |sel|::BlockSpec { block_id: 0u32, succ_start: 0u64, succ_len: 2u64 };
+    bufs.dom_blocks[1u64] = |sel|::BlockSpec { block_id: 1u32, succ_start: 2u64, succ_len: 1u64 };
+    bufs.dom_blocks[2u64] = |sel|::BlockSpec { block_id: 2u32, succ_start: 3u64, succ_len: 1u64 };
+    bufs.dom_blocks[3u64] = |sel|::BlockSpec { block_id: 3u32, succ_start: 4u64, succ_len: 0u64 };
+    bufs.dom_succs[0u64] = 1u32;
+    bufs.dom_succs[1u64] = 2u32;
+    bufs.dom_succs[2u64] = 3u32;
+    bufs.dom_succs[3u64] = 3u32;
+    let d_st: u32 = |sel|::build_dominator_graph(@bufs.dom_blocks[0u64..4u64], @bufs.dom_succs[0u64..4u64], 0u32, @mutable bufs.dom_graph);
+    require_true(d_st == |sel|::SEL_OK);
+    require_true(|sel|::graph_block_dominates(@bufs.dom_graph, 0u64, 3u64));
+    require_true(!|sel|::graph_block_dominates(@bufs.dom_graph, 1u64, 3u64));
+
+    // Correlation & privileged termination & fault classification.
+    bufs.sel_owners[0u64] = |sel|::InstructionOwner { machine_id: 1u32, instruction_id: 10u32 };
+    bufs.sel_owners[1u64] = |sel|::InstructionOwner { machine_id: 1u32, instruction_id: 11u32 };
+    bufs.phys_owners[0u64] = bufs.sel_owners[1u64];
+    bufs.phys_owners[1u64] = bufs.sel_owners[0u64];
+    let cor_ok: u32 = |sel|::correlate_native_instruction_sources(@bufs.sel_owners[0u64..2u64], @bufs.phys_owners[0u64..2u64], @mutable bufs.seen_owners[..]);
+    require_true(cor_ok == |sel|::SEL_OK);
+
+    bufs.term_blocks[0u64] = |sel|::BlockTerminationCheckRecord {
+        has_nonterminal_privileged_crash: false,
+        is_trap_terminator: true,
+        terminal_kind: |sel|::INSTR_KIND_PRIVILEGED_CRASH
+    };
+    let pt_ok: u32 = |sel|::verify_privileged_termination(true, 10u64, 1u32, 1u32, true, 10u64, 1u32, 1u32, @bufs.term_blocks[0u64..1u64]);
+    require_true(pt_ok == |sel|::SEL_OK);
+    require_true(|sel|::classify_fault_operation(true, true, true) == |sel|::FAULT_OP_CALL);
+    require_true(|sel|::classify_fault_operation(false, true, true) == |sel|::FAULT_OP_MEMORY_OR_STACK);
+    require_true(|sel|::classify_fault_operation(false, false, true) == |sel|::FAULT_OP_PRIVILEGED)
+}

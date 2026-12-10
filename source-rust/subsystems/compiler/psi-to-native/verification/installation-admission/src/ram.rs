@@ -18,12 +18,14 @@ pub fn validate(
         ));
     }
     let mut bodies: Vec<_> = source.functions.iter().collect();
-    bodies.sort_unstable_by_key(|body| body.machine);
-    if bodies
-        .windows(2)
-        .any(|pair| pair[0].machine == pair[1].machine)
-    {
-        return Err(Error::Mismatch("installed RAM source body is duplicated"));
+    if bodies.len() > 1 {
+        bodies.sort_unstable_by_key(|body| body.machine);
+        if bodies
+            .windows(2)
+            .any(|pair| pair[0].machine == pair[1].machine)
+        {
+            return Err(Error::Mismatch("installed RAM source body is duplicated"));
+        }
     }
     let mut helpers: Vec<_> = cohort
         .helpers()
@@ -34,14 +36,17 @@ pub fn validate(
                 && helper.callback_application() == execution.entry().placement.application_index
         })
         .collect();
-    helpers.sort_unstable_by_key(|helper| (helper.machine(), helper.operation()));
-    if helpers.windows(2).any(|pair| {
-        (pair[0].machine(), pair[0].operation()) == (pair[1].machine(), pair[1].operation())
-    }) {
-        return Err(Error::Mismatch(
-            "installed RAM helper identity is duplicated",
-        ));
+    if helpers.len() > 1 {
+        helpers.sort_unstable_by_key(|helper| (helper.machine(), helper.operation()));
+        if helpers.windows(2).any(|pair| {
+            (pair[0].machine(), pair[0].operation()) == (pair[1].machine(), pair[1].operation())
+        }) {
+            return Err(Error::Mismatch(
+                "installed RAM helper identity is duplicated",
+            ));
+        }
     }
+    let mut calls = Vec::new();
     for function in selected.functions.iter() {
         let body = bodies
             .binary_search_by_key(&function.machine, |body| body.machine)
@@ -50,8 +55,14 @@ pub fn validate(
             .ok_or(Error::Mismatch(
                 "installed RAM closure has no exact original body",
             ))?;
-        let mut calls: Vec<_> = function.calls.iter().collect();
-        calls.sort_unstable_by_key(|call| call.owner);
+        if body.ram_obligations.is_empty() {
+            continue;
+        }
+        calls.clear();
+        calls.extend(function.calls.iter());
+        if calls.len() > 1 {
+            calls.sort_unstable_by_key(|call| call.owner);
+        }
         for obligation in &body.ram_obligations {
             let fail = |reason| Error::InstalledMemorySource {
                 machine: body.machine,

@@ -75,26 +75,29 @@ pub fn correlate_native_instruction_sources(
     selected: &post_allocation_machine::PostAllocationMachineProgram,
     physical: impl IntoIterator<Item = (MachineId, SelectedInstructionId)>,
 ) -> Result<Vec<(MachineId, &SelectedInstruction)>, Error> {
-    let mut instructions: Vec<_> = selected
+    let total_instructions: usize = selected
         .functions
         .iter()
-        .flat_map(|function| {
-            function.blocks.iter().flat_map(move |block| {
-                block
-                    .instructions
-                    .iter()
-                    .chain(std::iter::once(
-                        selected_instructions::terminator_instruction(&block.terminator),
-                    ))
-                    .map(move |instruction| ((function.machine, instruction.id), instruction))
-            })
-        })
-        .collect();
-    instructions.sort_unstable_by_key(|row| row.0);
-    if instructions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(Error::Mismatch(
-            "installed fault analysis has duplicate selected instructions",
-        ));
+        .flat_map(|function| function.blocks.iter())
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    let mut instructions = Vec::with_capacity(total_instructions);
+    for function in selected.functions.iter() {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                instructions.push(((function.machine, instruction.id), instruction));
+            }
+            let term = selected_instructions::terminator_instruction(&block.terminator);
+            instructions.push(((function.machine, term.id), term));
+        }
+    }
+    if instructions.len() > 1 {
+        instructions.sort_unstable_by_key(|row| row.0);
+        if instructions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(Error::Mismatch(
+                "installed fault analysis has duplicate selected instructions",
+            ));
+        }
     }
     let mut seen = vec![false; instructions.len()];
     let mut correlated = Vec::with_capacity(instructions.len());
@@ -112,7 +115,7 @@ pub fn correlate_native_instruction_sources(
         let ((machine, _), source) = instructions[index];
         correlated.push((machine, source));
     }
-    if seen.iter().any(|present| !present) {
+    if correlated.len() != instructions.len() {
         return Err(Error::Mismatch(
             "installed physical closure omits a selected instruction",
         ));

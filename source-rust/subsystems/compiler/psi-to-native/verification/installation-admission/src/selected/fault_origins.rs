@@ -16,6 +16,9 @@ pub fn capture(
         }),
     )
     .map_err(|error| error.to_string())?;
+    if selected.functions.len() != physical.functions.len() {
+        return Err("installed fault analysis changed its exact function roster".into());
+    }
     let mut machines: Vec<_> = selected
         .functions
         .iter()
@@ -26,8 +29,10 @@ pub fn capture(
         .iter()
         .map(|function| function.machine)
         .collect();
-    machines.sort_unstable();
-    physical_machines.sort_unstable();
+    if machines.len() > 1 {
+        machines.sort_unstable();
+        physical_machines.sort_unstable();
+    }
     if machines != physical_machines || machines.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("installed fault analysis changed its exact function roster".into());
     }
@@ -68,6 +73,9 @@ pub fn capture(
 
 pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
     use machine_code::fault_origins::FaultOperation;
+    if let Some(target) = kind.call_target() {
+        return FaultOperation::Call(target);
+    }
     let memory = kind.direct_frame_access().is_some()
         || matches!(
             *kind,
@@ -102,6 +110,9 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
                 | Kind::ReturnScalar
                 | Kind::ReturnAggregate { .. }
         );
+    if memory {
+        return FaultOperation::MemoryOrStack;
+    }
     let privileged = match *kind {
         Kind::PrivilegedCrash | Kind::PortWrite { .. } => true,
         Kind::RegisterAccess { operation } => matches!(
@@ -130,12 +141,7 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
         ),
         _ => false,
     };
-
-    if let Some(target) = kind.call_target() {
-        FaultOperation::Call(target)
-    } else if memory {
-        FaultOperation::MemoryOrStack
-    } else if privileged {
+    if privileged {
         FaultOperation::Privileged
     } else {
         FaultOperation::Other

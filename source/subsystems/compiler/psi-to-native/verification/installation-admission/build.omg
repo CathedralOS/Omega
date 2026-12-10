@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use installation_admission_test.omg as iat;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "installation_admission" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = builder.tests.group::<|iat|::InstallationAdmissionTests::run, |iat|::with_installation_admission_bufs>();
+}

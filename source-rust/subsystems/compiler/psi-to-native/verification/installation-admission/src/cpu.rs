@@ -217,24 +217,29 @@ impl Footprint {
                 RegisterUnitKind::FloatingControl => MachineState::ControlState,
                 RegisterUnitKind::Zero => continue,
             };
+            let in_units = self.units.contains(unit);
+            let in_reads = self.reads.contains(unit);
             self.states = self.states.union(MachineStateSet::new([state]));
-            if self.units.contains(unit) {
+            if in_units {
                 self.clobbered = self.clobbered.union(MachineStateSet::new([state]));
             }
-            if self.reads.contains(unit)
-                && let Some(register) = register_for_unit(model, *unit)
-            {
-                reads.push(register);
-            }
-            if self.units.contains(unit)
+            let tracks_write = in_units
                 && matches!(
                     declaration.kind,
                     RegisterUnitKind::IntegerLane
                         | RegisterUnitKind::VectorLane
                         | RegisterUnitKind::StackPointer
-                )
-            {
-                if let Some(register) = register_for_unit(model, *unit) {
+                );
+            let register = if in_reads || tracks_write {
+                register_for_unit(model, *unit, declaration.kind)
+            } else {
+                None
+            };
+            if in_reads && let Some(register) = register {
+                reads.push(register);
+            }
+            if tracks_write {
+                if let Some(register) = register {
                     registers.push(register);
                 } else if declaration.kind != RegisterUnitKind::StackPointer {
                     return Err(Error::Unsupported(
@@ -257,67 +262,107 @@ impl Footprint {
     }
 }
 
+const AARCH64_X_NAMES: [&str; 31] = [
+    "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+    "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27",
+    "x28", "x29", "x30",
+];
+const AARCH64_Q_NAMES: [&str; 32] = [
+    "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "q13", "q14",
+    "q15", "q16", "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27",
+    "q28", "q29", "q30", "q31",
+];
+const AARCH64_D_NAMES: [&str; 32] = [
+    "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13", "d14",
+    "d15", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27",
+    "d28", "d29", "d30", "d31",
+];
+const X86_YMM_NAMES: [&str; 16] = [
+    "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10",
+    "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+];
+const X86_XMM_NAMES: [&str; 16] = [
+    "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",
+    "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
+
 fn register_for_unit(
     model: &PhysicalRegisterModel,
     unit: RegisterUnitId,
+    kind: RegisterUnitKind,
 ) -> Option<MachineRegister> {
     use MachineRegister::*;
+    let check_general = !matches!(kind, RegisterUnitKind::VectorLane);
+    let check_vector = !matches!(
+        kind,
+        RegisterUnitKind::IntegerLane | RegisterUnitKind::StackPointer
+    );
     if model.view_named("x0").is_some() {
-        for index in 0..31 {
-            if model
-                .view_named(&format!("x{index}"))
-                .is_some_and(|view| view.units.contains(&unit))
-            {
-                return Some(Aarch64X(index));
+        if check_general {
+            for (index, name) in AARCH64_X_NAMES.iter().enumerate() {
+                if model
+                    .view_named(name)
+                    .is_some_and(|view| view.units.contains(&unit))
+                {
+                    return Some(Aarch64X(index as u8));
+                }
             }
         }
-        for index in 0..32 {
-            if model
-                .view_named(&format!("q{index}"))
-                .or_else(|| model.view_named(&format!("d{index}")))
-                .is_some_and(|view| view.units.contains(&unit))
-            {
-                return Some(Aarch64V(index));
+        if check_vector {
+            for index in 0..32 {
+                if model
+                    .view_named(AARCH64_Q_NAMES[index])
+                    .or_else(|| model.view_named(AARCH64_D_NAMES[index]))
+                    .is_some_and(|view| view.units.contains(&unit))
+                {
+                    return Some(Aarch64V(index as u8));
+                }
             }
         }
         return None;
     }
-    let general = [
-        ("rax", X86Rax),
-        ("rcx", X86Rcx),
-        ("rdx", X86Rdx),
-        ("rbx", X86Rbx),
-        ("rsp", X86Rsp),
-        ("rbp", X86Rbp),
-        ("rsi", X86Rsi),
-        ("rdi", X86Rdi),
-        ("r8", X86R8),
-        ("r9", X86R9),
-        ("r10", X86R10),
-        ("r11", X86R11),
-        ("r12", X86R12),
-        ("r13", X86R13),
-        ("r14", X86R14),
-        ("r15", X86R15),
-    ];
-    for (name, register) in general {
-        if model
-            .view_named(name)
-            .is_some_and(|view| view.units.contains(&unit))
-        {
-            return Some(register);
+    if check_general {
+        const GENERAL: [(&str, MachineRegister); 16] = [
+            ("rax", X86Rax),
+            ("rcx", X86Rcx),
+            ("rdx", X86Rdx),
+            ("rbx", X86Rbx),
+            ("rsp", X86Rsp),
+            ("rbp", X86Rbp),
+            ("rsi", X86Rsi),
+            ("rdi", X86Rdi),
+            ("r8", X86R8),
+            ("r9", X86R9),
+            ("r10", X86R10),
+            ("r11", X86R11),
+            ("r12", X86R12),
+            ("r13", X86R13),
+            ("r14", X86R14),
+            ("r15", X86R15),
+        ];
+        for (name, register) in GENERAL {
+            if model
+                .view_named(name)
+                .is_some_and(|view| view.units.contains(&unit))
+            {
+                return Some(register);
+            }
         }
     }
-    (0..16)
-        .find(|index| {
-            model
-                .view_named(&format!("ymm{index}"))
+    if check_vector {
+        for index in 0..16 {
+            if model
+                .view_named(X86_YMM_NAMES[index])
                 .is_some_and(|view| view.units.contains(&unit))
                 || model
-                    .view_named(&format!("xmm{index}"))
+                    .view_named(X86_XMM_NAMES[index])
                     .is_some_and(|view| view.units.contains(&unit))
-        })
-        .map(X86Xmm)
+            {
+                return Some(X86Xmm(index as u8));
+            }
+        }
+    }
+    None
 }
 
 pub fn authenticated_callable_cpu_targets<'a>(
@@ -413,7 +458,7 @@ pub fn check_mask_operation(
     Ok(())
 }
 
-pub fn is_call(control: MachineEncodedControlEffect) -> bool {
+pub const fn is_call(control: MachineEncodedControlEffect) -> bool {
     matches!(
         control,
         MachineEncodedControlEffect::DirectRelativeCallV1
