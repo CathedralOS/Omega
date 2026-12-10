@@ -4,7 +4,6 @@ use component_description::{
 };
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// One dependency's own Build and target-specific source publication.
@@ -19,7 +18,17 @@ pub struct ComponentSourcePublication {
     pub semantic_bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
 }
 
-pub(crate) type VerifiedSuppliers = BTreeMap<PackageKeyIdentity, Supplier>;
+pub(crate) type VerifiedSuppliers = Vec<(PackageKeyIdentity, Supplier)>;
+
+pub(crate) fn supplier(
+    suppliers: &VerifiedSuppliers,
+    package: PackageKeyIdentity,
+) -> Option<&Supplier> {
+    suppliers
+        .binary_search_by_key(&package, |(key, _)| *key)
+        .ok()
+        .map(|pos| &suppliers[pos].1)
+}
 
 pub(crate) struct Supplier {
     pub component: Arc<VerifiedComponent>,
@@ -35,7 +44,7 @@ pub(crate) struct Supplier {
 /// Verify each provider under the descriptions its own Build selected. A diamond
 /// shares the finished package, and a back edge rejects the selection before native lowering.
 pub(super) fn verify(
-    roots: BTreeSet<PackageKeyIdentity>,
+    roots: impl IntoIterator<Item = PackageKeyIdentity>,
     profile: target::TargetProfile,
     mut publish: impl FnMut(
         PackageKeyIdentity,
@@ -44,25 +53,31 @@ pub(super) fn verify(
 ) -> Result<VerifiedSuppliers, Vec<Diagnostic>> {
     enum Visit {
         Open(PackageKeyIdentity),
-        Finish(
-            Box<ComponentSourcePublication>,
-            BTreeSet<PackageKeyIdentity>,
-        ),
+        Finish(Box<ComponentSourcePublication>, Vec<PackageKeyIdentity>),
     }
     let mut pending: Vec<_> = roots.into_iter().map(Visit::Open).collect();
-    let mut open = BTreeSet::new();
-    let mut verified = VerifiedSuppliers::new();
+    let mut open: Vec<PackageKeyIdentity> = Vec::new();
+    let mut verified: VerifiedSuppliers = Vec::new();
     while let Some(visit) = pending.pop() {
         match visit {
-            Visit::Open(package) if verified.contains_key(&package) => continue,
+            Visit::Open(package)
+                if verified
+                    .binary_search_by_key(&package, |(key, _)| *key)
+                    .is_ok() =>
+            {
+                continue;
+            }
             Visit::Open(package) => {
-                if !open.insert(package) {
-                    return Err(vec![
-                        Diagnostic::error("cyclic independent supplier selection")
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
-                            ),
-                    ]);
+                match open.binary_search(&package) {
+                    Ok(_) => {
+                        return Err(vec![
+                            Diagnostic::error("cyclic independent supplier selection")
+                                .with_refusal_kind(
+                                    diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
+                                ),
+                        ]);
+                    }
+                    Err(insert_pos) => open.insert(insert_pos, package),
                 }
                 let component = publish(package, profile)?;
                 if component.package != package {
@@ -73,15 +88,16 @@ pub(super) fn verify(
                             ),
                     ]);
                 }
-                let dependencies =
-                    component
-                        .providers
-                        .independent_packages()
-                        .map_err(|reason| {
-                            vec![Diagnostic::error(reason).with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
-                            )]
-                        })?;
+                let dependencies: Vec<PackageKeyIdentity> = component
+                    .providers
+                    .independent_packages()
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
+                        )]
+                    })?
+                    .into_iter()
+                    .collect();
                 let children: Vec<_> = dependencies.iter().copied().map(Visit::Open).collect();
                 pending.push(Visit::Finish(Box::new(component), dependencies));
                 pending.extend(children);
@@ -91,8 +107,7 @@ pub(super) fn verify(
                 let descriptions = dependencies
                     .into_iter()
                     .map(|dependency| {
-                        verified
-                            .get(&dependency)
+                        supplier(&verified, dependency)
                             .map(|supplier| (dependency, Arc::clone(&supplier.component)))
                             .ok_or_else(|| {
                                 vec![
@@ -105,12 +120,15 @@ pub(super) fn verify(
                                 ]
                             })
                     })
-                    .collect::<Result<_, _>>()?;
-                verified.insert(
-                    package,
-                    verify_publication(*component, profile, descriptions)?,
-                );
-                open.remove(&package);
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = verify_publication(*component, profile, descriptions)?;
+                match verified.binary_search_by_key(&package, |(key, _)| *key) {
+                    Ok(pos) => verified[pos].1 = result,
+                    Err(insert_pos) => verified.insert(insert_pos, (package, result)),
+                }
+                if let Ok(pos) = open.binary_search(&package) {
+                    open.remove(pos);
+                }
             }
         }
     }
@@ -120,7 +138,7 @@ pub(super) fn verify(
 fn verify_publication(
     component: ComponentSourcePublication,
     profile: target::TargetProfile,
-    descriptions: BTreeMap<PackageKeyIdentity, Arc<VerifiedComponent>>,
+    descriptions: Vec<(PackageKeyIdentity, Arc<VerifiedComponent>)>,
 ) -> Result<Supplier, Vec<Diagnostic>> {
     let refuse = |reason: String| {
         vec![

@@ -78,10 +78,10 @@ pub(crate) fn admit_provider_demand<Publisher>(
 pub fn select_published_providers<Publisher>(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     demand: provider_demand::IssuedProviderDemand<Publisher>,
-    components: std::collections::BTreeMap<
+    components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
 ) -> Result<PublishedSelection<Publisher, SelectedExecution>, TargetPreparationError> {
     select_published_providers_with_analyses(authorization, demand, components, None)
 }
@@ -89,10 +89,10 @@ pub fn select_published_providers<Publisher>(
 pub(crate) fn select_published_providers_with_analyses<Publisher>(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     demand: provider_demand::IssuedProviderDemand<Publisher>,
-    components: std::collections::BTreeMap<
+    components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
     shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
 ) -> Result<PublishedSelection<Publisher, SelectedExecution>, TargetPreparationError> {
     admit_provider_demand(&authorization, &demand).map_err(|error| {
@@ -121,10 +121,10 @@ impl<Publisher> PublishedSelection<Publisher, SelectedExecution> {
 
 fn plan_provider_inputs(
     demand: ProviderDemandInputs,
-    components: std::collections::BTreeMap<
+    components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
     shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
 ) -> Result<SelectedExecution, TargetPreparationError> {
     use crate::execution::{NativeProgramPlanningError, TargetPlanningRefusal};

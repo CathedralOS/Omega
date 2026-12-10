@@ -166,7 +166,7 @@ pub fn prepare_source_cohort_program_with_timings(
     let supplied = super::components::verify(packages, target.profile, publish)?;
     let descriptions = supplied
         .iter()
-        .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))
+        .map(|(package, supplier)| (*package, Arc::clone(&supplier.component)))
         .collect();
     let psi_bytes = timings
         .is_enabled()
@@ -231,9 +231,11 @@ pub fn review_source_providers(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     publication: provider_demand::PublishedTargetProviders,
     target: SourceNativeTarget<'_>,
-    components: std::collections::BTreeMap<
-        semantic_vocabulary::PackageKeyIdentity,
-        Arc<component_description::VerifiedComponent>,
+    components: impl IntoIterator<
+        Item = (
+            semantic_vocabulary::PackageKeyIdentity,
+            Arc<component_description::VerifiedComponent>,
+        ),
     >,
     package: semantic_vocabulary::PackageKeyIdentity,
 ) -> Result<
@@ -253,7 +255,7 @@ pub fn review_source_providers(
     let selected = provider_realization::bind(provider_realization::PublishedProviderSelection {
         authorization: authorization.into(),
         demand: issued,
-        components,
+        components: components.into_iter().collect(),
     })?;
     let artifact = selected.published_authorization().shared_artifact();
     let interfaces = &artifact.semantic_module().interfaces;
@@ -490,7 +492,7 @@ fn prepare_issued_program<Publisher>(
         .then(|| authorization.artifact().semantic_module().operation_count());
     let descriptions = components
         .iter()
-        .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))
+        .map(|(package, supplier)| (*package, Arc::clone(&supplier.component)))
         .collect();
     let (terminal, permissions) = timings.record_result_counted(
         StageMeta::new("Native 01 binding", "IssuedDemand", "BoundProgram"),

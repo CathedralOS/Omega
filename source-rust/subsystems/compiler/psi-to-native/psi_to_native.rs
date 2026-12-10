@@ -108,7 +108,7 @@ impl NativeProgram {
     > {
         self.suppliers
             .iter()
-            .map(|(&package, supplier)| (package, supplier.component.as_ref()))
+            .map(|(package, supplier)| (*package, supplier.component.as_ref()))
     }
 
     pub fn emit(

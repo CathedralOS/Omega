@@ -1,0 +1,334 @@
+// Flat sorted component-supplier lookup, dense O(1) component entry ABI formal-ordinal
+// mapping, last-entry-wins callback placement lookup, and installation assumption
+// uniqueness checks.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/{driver/{inputs/{components.rs,inputs.rs},image/{components/components.rs,callback_thunks/callback_thunks.rs}},pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/target_supply/plan_realization.rs}` 1:1.
+
+public const CS_OK: u8 = 0u8;
+public const CS_ERR_NON_SEMANTIC_FORMAL: u8 = 1u8;
+public const CS_ERR_ROSTER_MISMATCH: u8 = 2u8;
+public const CS_ERR_DUPLICATE_ASSUMPTION: u8 = 3u8;
+public const CS_ERR_CAPACITY: u8 = 4u8;
+
+public const ASSUMPTION_BOOTSTRAP: u8 = 0u8;
+public const ASSUMPTION_DELIVERY: u8 = 1u8;
+
+public data SupplierRow [copy] {
+    package_key: u64;
+    component_id: u64;
+}
+
+public data SupplierLookupResult [copy] {
+    found: bool;
+    component_id: u64;
+}
+
+public data FormalProjectionRow [copy] {
+    is_semantic_formal: bool;
+    formal_ordinal: u64;
+    native_ordinal: u32;
+}
+
+public data PlacementBodyRow [copy] {
+    placement_index: u32;
+    body_id: u64;
+}
+
+public data AssumptionRow [copy] {
+    kind: u8;
+    entry_machine: u32;
+    installation_op: u32;
+}
+
+public data AssumptionKey [copy] {
+    entry_machine: u32;
+    installation_op: u32;
+}
+
+machine find_supplier_loop(
+    suppliers: @[SupplierRow],
+    package_key: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> SupplierLookupResult
+    requires lo <= hi && hi <= suppliers.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> SupplierLookupResult { found: false, component_id: 0u64 },
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> SupplierLookupResult { found: false, component_id: 0u64 },
+                true -> {
+                    let row: SupplierRow = suppliers[mid];
+                    match row.package_key == package_key {
+                        true -> SupplierLookupResult { found: true, component_id: row.component_id },
+                        false ->
+                            match row.package_key < package_key {
+                                true -> find_supplier_loop(suppliers, package_key, mid + 1u64, hi, rem - 1u64),
+                                false -> find_supplier_loop(suppliers, package_key, lo, mid, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PublishedComponentSuppliers::supplier` and `driver::inputs::components::supplier`.
+public machine find_sorted_supplier(
+    suppliers: @[SupplierRow],
+    package_key: u64
+) -> SupplierLookupResult {
+    find_supplier_loop(suppliers, package_key, 0u64, suppliers.length, suppliers.length)
+}
+
+machine clear_ordinals_loop(
+    present: @mutable [bool],
+    idx: u64
+) -> bool
+    requires idx <= present.length
+    terminates by (present.length - idx)
+{
+    match idx < present.length {
+        false -> true,
+        true -> {
+            present[idx] = false;
+            clear_ordinals_loop(present, idx + 1u64)
+        }
+    }
+}
+
+machine populate_ordinals_loop(
+    projections: @[FormalProjectionRow],
+    formal_count: u64,
+    present: @mutable [bool],
+    native_out: @mutable [u32],
+    populated: u64,
+    idx: u64
+) -> u8
+    requires idx <= projections.length && formal_count <= present.length && formal_count <= native_out.length && populated <= formal_count
+    terminates by (projections.length - idx)
+{
+    match idx < projections.length {
+        false ->
+            match populated == formal_count {
+                true -> CS_OK,
+                false -> CS_ERR_ROSTER_MISMATCH
+            },
+        true -> {
+            let row: FormalProjectionRow = projections[idx];
+            match row.is_semantic_formal {
+                false -> CS_ERR_NON_SEMANTIC_FORMAL,
+                true ->
+                    match row.formal_ordinal < formal_count {
+                        false -> CS_ERR_ROSTER_MISMATCH,
+                        true -> {
+                            let was_present: bool = present[row.formal_ordinal];
+                            present[row.formal_ordinal] = true;
+                            native_out[row.formal_ordinal] = row.native_ordinal;
+                            match was_present {
+                                true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated, idx + 1u64),
+                                false ->
+                                    match populated < formal_count {
+                                        true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated + 1u64, idx + 1u64),
+                                        false -> CS_ERR_ROSTER_MISMATCH
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors dense O(1) `ordinals: Vec<Option<u32>>` mapping in `driver/image/components/components.rs`.
+public machine map_component_entry_ordinals(
+    projections: @[FormalProjectionRow],
+    formal_count: u64,
+    present_scratch: @mutable [bool],
+    native_out: @mutable [u32]
+) -> u8 {
+    match formal_count <= present_scratch.length && formal_count <= native_out.length {
+        false -> CS_ERR_CAPACITY,
+        true -> {
+            _ = clear_ordinals_loop(present_scratch, 0u64);
+            populate_ordinals_loop(projections, formal_count, present_scratch, native_out, 0u64, 0u64)
+        }
+    }
+}
+
+machine upper_bound_placement_loop(
+    positions: @[PlacementBodyRow],
+    placement: u32,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= positions.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match positions[mid].placement_index <= placement {
+                        true -> upper_bound_placement_loop(positions, placement, mid + 1u64, hi, rem - 1u64),
+                        false -> upper_bound_placement_loop(positions, placement, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors last-entry-wins sorted `positions.partition_point` lookup in `callback_thunks.rs`.
+public machine find_last_placement_body(
+    positions: @[PlacementBodyRow],
+    placement: u32
+) -> SupplierLookupResult {
+    let end: u64 = upper_bound_placement_loop(positions, placement, 0u64, positions.length, positions.length);
+    match end > 0u64 && end <= positions.length {
+        false -> SupplierLookupResult { found: false, component_id: 0u64 },
+        true -> {
+            let row: PlacementBodyRow = positions[end - 1u64];
+            match row.placement_index == placement {
+                true -> SupplierLookupResult { found: true, component_id: row.body_id },
+                false -> SupplierLookupResult { found: false, component_id: 0u64 }
+            }
+        }
+    }
+}
+
+machine assumption_key_less(
+    a: AssumptionKey,
+    b: AssumptionKey
+) -> bool {
+    match a.entry_machine < b.entry_machine {
+        true -> true,
+        false ->
+            match a.entry_machine > b.entry_machine {
+                true -> false,
+                false -> a.installation_op < b.installation_op
+            }
+    }
+}
+
+machine lower_bound_assumption_loop(
+    keys: @[AssumptionKey],
+    count: u64,
+    key: AssumptionKey,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires lo <= hi && hi <= count && count <= keys.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match assumption_key_less(keys[mid], key) {
+                        true -> lower_bound_assumption_loop(keys, count, key, mid + 1u64, hi, rem - 1u64),
+                        false -> lower_bound_assumption_loop(keys, count, key, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_assumption_loop(
+    keys: @mutable [AssumptionKey],
+    insert_pos: u64,
+    cur: u64
+) -> bool
+    requires insert_pos <= cur && cur < keys.length
+    terminates by (cur - insert_pos)
+{
+    match cur > insert_pos {
+        false -> true,
+        true -> {
+            keys[cur] = keys[cur - 1u64];
+            shift_right_assumption_loop(keys, insert_pos, cur - 1u64)
+        }
+    }
+}
+
+machine validate_assumptions_loop(
+    assumptions: @[AssumptionRow],
+    bootstrap: @mutable [AssumptionKey],
+    b_count: u64,
+    delivery: @mutable [AssumptionKey],
+    d_count: u64,
+    idx: u64
+) -> u8
+    requires idx <= assumptions.length && b_count <= bootstrap.length && d_count <= delivery.length
+    terminates by (assumptions.length - idx)
+{
+    match idx < assumptions.length {
+        false -> CS_OK,
+        true -> {
+            let row: AssumptionRow = assumptions[idx];
+            let key: AssumptionKey = AssumptionKey {
+                entry_machine: row.entry_machine,
+                installation_op: row.installation_op
+            };
+            match row.kind == ASSUMPTION_BOOTSTRAP {
+                true -> {
+                    let pos: u64 = lower_bound_assumption_loop(@bootstrap[..], b_count, key, 0u64, b_count, b_count);
+                    let is_dup: bool = match pos < b_count && pos < bootstrap.length {
+                        true -> bootstrap[pos].entry_machine == key.entry_machine && bootstrap[pos].installation_op == key.installation_op,
+                        false -> false
+                    };
+                    match is_dup {
+                        true -> CS_ERR_DUPLICATE_ASSUMPTION,
+                        false ->
+                            match b_count < bootstrap.length && pos <= b_count {
+                                false -> CS_ERR_CAPACITY,
+                                true -> {
+                                    _ = shift_right_assumption_loop(bootstrap, pos, b_count);
+                                    bootstrap[pos] = key;
+                                    validate_assumptions_loop(assumptions, bootstrap, b_count + 1u64, delivery, d_count, idx + 1u64)
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let pos: u64 = lower_bound_assumption_loop(@delivery[..], d_count, key, 0u64, d_count, d_count);
+                    let is_dup: bool = match pos < d_count && pos < delivery.length {
+                        true -> delivery[pos].entry_machine == key.entry_machine && delivery[pos].installation_op == key.installation_op,
+                        false -> false
+                    };
+                    match is_dup {
+                        true -> CS_ERR_DUPLICATE_ASSUMPTION,
+                        false ->
+                            match d_count < delivery.length && pos <= d_count {
+                                false -> CS_ERR_CAPACITY,
+                                true -> {
+                                    _ = shift_right_assumption_loop(delivery, pos, d_count);
+                                    delivery[pos] = key;
+                                    validate_assumptions_loop(assumptions, bootstrap, b_count, delivery, d_count + 1u64, idx + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_installation_environment_inputs` per-kind uniqueness check in `driver/inputs/inputs.rs`.
+public machine validate_unique_assumptions(
+    assumptions: @[AssumptionRow],
+    bootstrap_scratch: @mutable [AssumptionKey],
+    delivery_scratch: @mutable [AssumptionKey]
+) -> u8 {
+    validate_assumptions_loop(assumptions, bootstrap_scratch, 0u64, delivery_scratch, 0u64, 0u64)
+}

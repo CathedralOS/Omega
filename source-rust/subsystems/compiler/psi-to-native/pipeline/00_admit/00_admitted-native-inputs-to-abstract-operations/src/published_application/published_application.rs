@@ -666,10 +666,10 @@ pub(crate) fn bind_published_application<Publisher>(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     demand: provider_demand::IssuedProviderDemand<Publisher>,
     settings: NativeApplicationSettings<'_>,
-    components: std::collections::BTreeMap<
+    components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
     behavior_exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
     cohort_extra_roots: &[semantic_vocabulary::MachineId],
 ) -> Result<
