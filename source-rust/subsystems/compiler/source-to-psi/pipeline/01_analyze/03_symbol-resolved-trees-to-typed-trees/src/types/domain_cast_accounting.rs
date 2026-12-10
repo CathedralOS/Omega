@@ -172,18 +172,16 @@ pub(crate) fn call_operand_destination(
     let (carrier, view, slice_constraints) = match program
         .type_reference_table
         .type_reference(unconstrained)
-        .clone()
     {
         TypeReferenceNode::Reference {
             referee,
             access,
             lifetime,
         } if slice_element => {
+            let (referee, access, lifetime) = (*referee, *access, lifetime.clone());
             let (slice_base, slice_constraints) = flatten(program, referee);
-            let TypeReferenceNode::Slice { element_type } = program
-                .type_reference_table
-                .type_reference(slice_base)
-                .clone()
+            let TypeReferenceNode::Slice { element_type } =
+                *program.type_reference_table.type_reference(slice_base)
             else {
                 let display = program.display_type_reference_with_constraints(destination);
                 return Err(refuse(
@@ -204,11 +202,14 @@ pub(crate) fn call_operand_destination(
             referee,
             access,
             lifetime,
-        } => (
-            flatten(program, referee).0,
-            Some((access, lifetime)),
-            Vec::new(),
-        ),
+        } => {
+            let (referee, access, lifetime) = (*referee, *access, lifetime.clone());
+            (
+                flatten(program, referee).0,
+                Some((access, lifetime)),
+                Vec::new(),
+            )
+        }
         _ if slice_element => {
             let display = program.display_type_reference_with_constraints(destination);
             return Err(refuse(
@@ -275,11 +276,13 @@ impl PreparedCasts {
             });
         }
         // A non-first entry's operand is the previous entry of the same run.
-        let inner: Vec<ExpressionHandle> = sites
+        let expr_key = |handle: ExpressionHandle| (handle.arena_index(), handle.generation());
+        let mut inner: Vec<ExpressionHandle> = sites
             .iter()
             .filter(|(_, cast)| !cast.form.entry().is_some_and(|entry| entry.first))
             .map(|(_, cast)| cast.value)
             .collect();
+        inner.sort_unstable_by_key(|handle| expr_key(*handle));
         // A retained constant and its exact initializer entry share source
         // expressions. They are one source owner, unlike two unrelated callables
         // that happen to retain the same expression handle.
@@ -315,7 +318,11 @@ impl PreparedCasts {
             .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
         }
         let mut runs: Vec<Run> = Vec::new();
-        for (outermost, _) in sites.iter().filter(|(handle, _)| !inner.contains(handle)) {
+        for (outermost, _) in sites.iter().filter(|(handle, _)| {
+            inner
+                .binary_search_by_key(&expr_key(*handle), |h| expr_key(*h))
+                .is_err()
+        }) {
             runs.push(read_run(program, *outermost));
         }
 
@@ -403,22 +410,41 @@ fn flatten(
     program: &TypedTrees,
     mut reference: TypeReferenceHandle,
 ) -> (TypeReferenceHandle, Vec<TypeConstraintNode>) {
-    let mut layers = Vec::new();
+    let TypeReferenceNode::Constrained {
+        base_type,
+        constraints,
+    } = program.type_reference_table.type_reference(reference)
+    else {
+        return (reference, Vec::new());
+    };
+    let first_constraints = *constraints;
+    reference = *base_type;
+    if !matches!(
+        program.type_reference_table.type_reference(reference),
+        TypeReferenceNode::Constrained { .. }
+    ) {
+        return (
+            reference,
+            program
+                .type_reference_table
+                .constraints(first_constraints)
+                .to_vec(),
+        );
+    }
+    let mut layers = vec![first_constraints];
     while let TypeReferenceNode::Constrained {
         base_type,
         constraints,
     } = program.type_reference_table.type_reference(reference)
     {
-        layers.push(
-            program
-                .type_reference_table
-                .constraints(*constraints)
-                .to_vec(),
-        );
+        layers.push(*constraints);
         reference = *base_type;
     }
-    layers.reverse();
-    (reference, layers.into_iter().flatten().collect())
+    let mut flat = Vec::new();
+    for layer in layers.into_iter().rev() {
+        flat.extend_from_slice(program.type_reference_table.constraints(layer));
+    }
+    (reference, flat)
 }
 
 /// Follow the declaration's own parent membership at the child's exact application.
@@ -539,7 +565,6 @@ fn refuse_qualified_carrier_operand(
     let Some(carrier_cast) = program.expression_table.cast_node(first_cast.value) else {
         return Ok(());
     };
-    let target = program.display_type_reference(carrier_cast.target_type);
     let converted = owner.and_then(|owner| declared_type(program, owner, carrier_cast.value));
     let Some(converted) = converted else {
         if is_anonymous_literal(program, carrier_cast.value) {
@@ -567,6 +592,7 @@ fn refuse_qualified_carrier_operand(
     if carried.is_empty() {
         return Ok(());
     }
+    let target = program.display_type_reference(carrier_cast.target_type);
     let removal = carried
         .iter()
         .map(|label| format!("-{label}"))
@@ -603,7 +629,6 @@ fn operand_type(
 ) -> Result<TypeReferenceHandle, Unaccounted> {
     let (first, first_cast, _) = run[0];
     let operand = first_cast.value;
-    let label = entry_label(program, &first_cast);
     let destination = cast_destinations.get(run[run.len() - 1].0);
     // A quoted or array literal received by a fixed array is that array's
     // plain carrier: `"000" as +Utf8` into `[u8; 3] in Utf8` is the 3-byte
@@ -668,17 +693,16 @@ fn operand_type(
         program.expression_table.expression(operand),
         ExpressionNode::String(_)
     ) {
-        let Some(TypeReferenceNode::Reference {
-            referee,
-            access: language_core::ReferenceAccess::Shared,
-            ..
-        }) = destination.map(|destination| {
-            program
-                .type_reference_table
-                .type_reference(destination)
-                .clone()
-        })
-        else {
+        let Some(referee) = destination.and_then(|destination| {
+            match program.type_reference_table.type_reference(destination) {
+                TypeReferenceNode::Reference {
+                    referee,
+                    access: language_core::ReferenceAccess::Shared,
+                    ..
+                } => Some(*referee),
+                _ => None,
+            }
+        }) else {
             return Err(Unaccounted::Deferred(
                 DeferredRequest::DomainCastOperandType,
             ));
@@ -720,6 +744,7 @@ fn operand_type(
             return Ok(domain.target_type);
         }
     }
+    let label = entry_label(program, &first_cast);
     Err(refuse(
         program,
         first,
@@ -1216,12 +1241,14 @@ fn account_run(
                         } else {
                             arena::HandleSpan::empty()
                         };
-                        removed_domains.push(crate::source_state::expression::ResolvedDomainEntry {
-                            symbol,
-                            semantic_id,
-                            arguments,
-                            entry: entry.handle,
-                        });
+                        removed_domains.push(
+                            crate::source_state::expression::ResolvedDomainEntry {
+                                symbol,
+                                semantic_id,
+                                arguments,
+                                entry: entry.handle,
+                            },
+                        );
                     }
                 }
             }

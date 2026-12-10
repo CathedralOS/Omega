@@ -5,19 +5,20 @@ pub(crate) fn land_owned_fixed_byte_literal(
     value: ExpressionHandle,
     destination: TypeReferenceHandle,
 ) -> Result<(), Diagnostic> {
-    let ExpressionNode::String(bytes) = program.expression_table.expression(value).clone() else {
+    if !matches!(
+        program.expression_table.expression(value),
+        ExpressionNode::String(_)
+    ) {
         return Ok(());
-    };
+    }
     let mut carrier = destination;
     while let TypeReferenceNode::Constrained { base_type, .. } =
         program.type_reference_table.type_reference(carrier)
     {
         carrier = *base_type;
     }
-    let TypeReferenceNode::FixedArray {
-        element_type,
-        length: _,
-    } = program.type_reference_table.type_reference(carrier).clone()
+    let TypeReferenceNode::FixedArray { element_type, .. } =
+        *program.type_reference_table.type_reference(carrier)
     else {
         return Ok(());
     };
@@ -36,7 +37,10 @@ pub(crate) fn land_owned_fixed_byte_literal(
         ))
         .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));
     };
-    let actual = bytes.len();
+    let actual = match program.expression_table.expression(value) {
+        ExpressionNode::String(bytes) => bytes.len(),
+        _ => unreachable!("checked string literal above"),
+    };
     if actual != width {
         return Err(Diagnostic::error(format!(
             "byte literal has {actual} byte(s), but fixed array `{}` requires exactly {width}",
@@ -45,6 +49,9 @@ pub(crate) fn land_owned_fixed_byte_literal(
         .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));
     }
 
+    let ExpressionNode::String(bytes) = program.expression_table.expression(value).clone() else {
+        unreachable!("checked string literal above");
+    };
     let elements = bytes
         .iter()
         .map(|byte| {
