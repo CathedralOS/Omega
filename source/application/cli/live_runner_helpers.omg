@@ -627,7 +627,11 @@ public machine report_err_compiler_fail(
     |stderr_svc|::ErrorConsole::write(", pos=");
     write_err_u64(pos);
     |stderr_svc|::ErrorConsole::write("): ");
-    write_msg(code, fallback_stage);
+    let chk_op: u64 = match cs.err_kind != 0 && cs.err_inst > 0 && cs.err_inst < |fir|::MAX_INSTS {
+        true -> ir.insts[cs.err_inst].op as u64,
+        _ -> 0
+    };
+    write_msg(code, ir.err_diag as u64, cs.err_inst, chk_op, fallback_stage);
 
     machine write_stage(
         is_chk: bool,
@@ -650,14 +654,32 @@ public machine report_err_compiler_fail(
 
     machine write_msg(
         code: u8,
+        ir_diag: u64,
+        chk_inst: u64,
+        chk_op: u64,
         fallback_stage: @[u8]
     )
         reaches |process_authority|::StandardError
         terminates?
     {
-        transition code != 0 {
-            true -> |stderr_svc|::ErrorConsole::write_line(|diag|::chk_message(code)),
-            _ -> |stderr_svc|::ErrorConsole::write_line(fallback_stage)
+        match code != 0 {
+            true -> |stderr_svc|::ErrorConsole::write(|diag|::chk_message(code)),
+            _ -> |stderr_svc|::ErrorConsole::write(fallback_stage)
+        };
+        transition {
+            chk_inst > 0 -> {
+                |stderr_svc|::ErrorConsole::write(" [inst=");
+                write_err_u64(chk_inst);
+                |stderr_svc|::ErrorConsole::write(" op=");
+                write_err_u64(chk_op);
+                |stderr_svc|::ErrorConsole::write_line("]");
+            },
+            ir_diag > 0 -> {
+                |stderr_svc|::ErrorConsole::write(" [diag=");
+                write_err_u64(ir_diag);
+                |stderr_svc|::ErrorConsole::write_line("]");
+            },
+            _ -> |stderr_svc|::ErrorConsole::write_line("")
         }
     }
 }
