@@ -1,0 +1,8 @@
+use theorems_test.omg as thtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_proofs_theorems" };
+    _ = builder.tests.group::<|thtest|::PsiProofsTheoremsTests::run>();
+}

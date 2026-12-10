@@ -1,0 +1,117 @@
+// Port of `source-rust/subsystems/compiler/psi/proofs/proof_application_scope.rs`.
+
+public const SCOPE_DECL_MISSING: u8 = 0u8;
+public const SCOPE_DECL_NOMINAL: u8 = 1u8;
+public const SCOPE_DECL_CALLABLE: u8 = 2u8;
+public const SCOPE_DECL_OPERATOR: u8 = 3u8;
+public const SCOPE_DECL_UNAVAILABLE: u8 = 4u8;
+
+public const CALLABLE_TARGET_MACHINE: u8 = 1u8;
+public const CALLABLE_TARGET_BOUNDARY: u8 = 2u8;
+
+public data ProofScopeDeclarationRow [copy] {
+    kind: u8;
+    identity_or_machine: u64;
+}
+
+public data ProofCallableAssociationRow [copy] {
+    present: bool;
+    declaration_id: u32;
+    target_kind: u8;
+    target_id: u64;
+}
+
+public data ProofCallableHeaderRow [copy] {
+    declaration_id: u32;
+    has_callable: bool;
+    callable_identity: u64;
+    product_eligible: bool;
+    supplies_checked_body: bool;
+    type_parameter_count: u64;
+    has_compiler_evaluation: bool;
+    has_synchronous_invocations: bool;
+}
+
+public data ProofCheckedRecursiveCall [copy] {
+    caller: u32;
+    call_ordinal: u32;
+    callee: u32;
+}
+
+public data ProofDeclarationLookup [copy] {
+    found: bool;
+    declaration_id: u32;
+}
+
+public data ScopeDeclarationLookup [copy] {
+    found: bool;
+    decl: ProofScopeDeclarationRow;
+}
+
+machine find_callable_decl_step(
+    callables: @[ProofCallableAssociationRow],
+    idx: u64,
+    len: u64,
+    target_kind: u8,
+    target_id: u64
+) -> ProofDeclarationLookup
+    requires idx <= len
+    requires len <= callables.length
+    terminates?
+{
+    transition idx == len {
+        true -> ProofDeclarationLookup { found: false, declaration_id: 0u32 },
+        false -> {
+            let row: ProofCallableAssociationRow = callables[idx];
+            transition row.present && row.target_kind == target_kind && row.target_id == target_id {
+                true -> ProofDeclarationLookup { found: true, declaration_id: row.declaration_id },
+                false -> find_callable_decl_step(callables, idx + 1u64, len, target_kind, target_id)
+            }
+        }
+    }
+}
+
+// Mirrors `ProofApplicationScope::callable_declaration`.
+public machine scope_callable_declaration(
+    callables: @[ProofCallableAssociationRow],
+    len: u64,
+    target_kind: u8,
+    target_id: u64
+) -> ProofDeclarationLookup
+    requires len <= callables.length
+    terminates?
+{
+    find_callable_decl_step(callables, 0u64, len, target_kind, target_id)
+}
+
+// Mirrors `ProofApplicationScope::declaration` (1-based `ProofDeclarationId` lookup).
+public machine scope_declaration(
+    declarations: @[ProofScopeDeclarationRow],
+    len: u64,
+    declaration_id: u32
+) -> ScopeDeclarationLookup
+    requires len <= declarations.length
+{
+    transition declaration_id == 0u32 {
+        true -> ScopeDeclarationLookup {
+                found: false,
+                decl: ProofScopeDeclarationRow { kind: SCOPE_DECL_MISSING, identity_or_machine: 0u64 }
+            },
+        false -> {
+            let pos: u64 = (declaration_id - 1u32) as u64;
+            transition pos < len {
+                false -> ScopeDeclarationLookup {
+                        found: false,
+                        decl: ProofScopeDeclarationRow { kind: SCOPE_DECL_MISSING, identity_or_machine: 0u64 }
+                    },
+                true -> ScopeDeclarationLookup { found: true, decl: declarations[pos] }
+            }
+        }
+    }
+}
+
+public machine callable_header_is_ready(
+    header: ProofCallableHeaderRow
+) -> bool {
+    header.has_callable && header.has_compiler_evaluation && header.has_synchronous_invocations
+}

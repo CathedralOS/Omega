@@ -1,0 +1,172 @@
+use theorems.omg as th;
+use proof_application_scope.omg as pas;
+
+public trait PsiProofsTheoremsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine theorem_parameters_and_invariants_test()
+    satisfies PsiProofsTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_subjects: [|th|::TheoremDataSubject; 2] = [
+        |th|::TheoremDataSubject { place: 1u64, structural_type: 10u64 },
+        |th|::TheoremDataSubject { place: 2u64, structural_type: 20u64 }
+    ];
+    let bad_subjects: [|th|::TheoremDataSubject; 2] = [
+        |th|::TheoremDataSubject { place: 1u64, structural_type: 10u64 },
+        |th|::TheoremDataSubject { place: 4u64, structural_type: 20u64 }
+    ];
+    let contract: |th|::TheoremContractSummary = |th|::TheoremContractSummary {
+        param_count: 3u64,
+        data_subjects_start: 0u64,
+        data_subjects_len: 2u64,
+        requires_len: 1u64,
+        ensures_len: 2u64,
+        proof_parameters_len: 1u64
+    };
+    expect(|th|::theorem_data_subjects_well_numbered(contract, @good_subjects[..]));
+    expect(!|th|::theorem_data_subjects_well_numbered(contract, @bad_subjects[..]));
+
+    let app_ok: |th|::TheoremApplication = |th|::TheoremApplication {
+        machine_id: 5u64,
+        edge: 1u64,
+        successor: 2u64,
+        source: |th|::TheoremSource { kind: |th|::THEOREM_SOURCE_NAMED, id: 7u64 },
+        arguments_len: 3u64,
+        data_arguments_len: 2u64,
+        requirements_len: 1u64,
+        instantiation_len: 1u64
+    };
+    let app_bad: |th|::TheoremApplication = |th|::TheoremApplication {
+        machine_id: 5u64,
+        edge: 1u64,
+        successor: 2u64,
+        source: |th|::TheoremSource { kind: |th|::THEOREM_SOURCE_FORMAL, id: 0u64 },
+        arguments_len: 2u64,
+        data_arguments_len: 2u64,
+        requirements_len: 1u64,
+        instantiation_len: 1u64
+    };
+    expect(|th|::theorem_source_is_named(app_ok.source) && !|th|::theorem_source_is_formal(app_ok.source));
+    expect(|th|::theorem_source_is_formal(app_bad.source));
+    expect(|th|::theorem_application_matches_arity(app_ok, contract));
+    expect(!|th|::theorem_application_matches_arity(app_bad, contract));
+
+    let fmt_ok: |th|::TerminalIdentityFormation = |th|::TerminalIdentityFormation {
+        source_owner: 1u64,
+        source_carrier: 2u64,
+        subject_carriers_start: 0u64,
+        subject_carriers_len: 3u64,
+        subject_origins_len: 3u64,
+        declaration: 9u32
+    };
+    expect(|th|::identity_formation_is_balanced(fmt_ok));
+
+    let crash_ok: |th|::OperationCrashContract = |th|::OperationCrashContract {
+        machine_id: 1u64,
+        operation_id: 2u64,
+        published_routes_mask: 3u32,
+        crash_continuations_mask: 1u32
+    };
+    let crash_bad: |th|::OperationCrashContract = |th|::OperationCrashContract {
+        machine_id: 1u64,
+        operation_id: 2u64,
+        published_routes_mask: 1u32,
+        crash_continuations_mask: 2u32
+    };
+    expect(|th|::crash_contract_continuations_within_published(crash_ok));
+    expect(!|th|::crash_contract_continuations_within_published(crash_bad));
+
+    let edge_ok: |th|::ProofRecursiveEdge = |th|::ProofRecursiveEdge {
+        caller_contract: 1u64,
+        callee_contract: 2u64,
+        site_kind: |th|::RECURSIVE_SITE_STATEMENT,
+        statement_index: 4u64,
+        strict_path_len: 2u64
+    };
+    expect(|th|::recursive_edge_has_strict_descent(edge_ok));
+}
+
+machine proof_application_scope_lookup_test()
+    satisfies PsiProofsTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let decls: [|pas|::ProofScopeDeclarationRow; 3] = [
+        |pas|::ProofScopeDeclarationRow { kind: |pas|::SCOPE_DECL_NOMINAL, identity_or_machine: 100u64 },
+        |pas|::ProofScopeDeclarationRow {
+            kind: |pas|::SCOPE_DECL_CALLABLE,
+            identity_or_machine: 200u64
+        },
+        |pas|::ProofScopeDeclarationRow {
+            kind: |pas|::SCOPE_DECL_OPERATOR,
+            identity_or_machine: 300u64
+        }
+    ];
+    let callables: [|pas|::ProofCallableAssociationRow; 3] = [
+        |pas|::ProofCallableAssociationRow {
+            present: false,
+            declaration_id: 0u32,
+            target_kind: 0u8,
+            target_id: 0u64
+        },
+        |pas|::ProofCallableAssociationRow {
+            present: true,
+            declaration_id: 2u32,
+            target_kind: |pas|::CALLABLE_TARGET_MACHINE,
+            target_id: 42u64
+        },
+        |pas|::ProofCallableAssociationRow {
+            present: true,
+            declaration_id: 3u32,
+            target_kind: |pas|::CALLABLE_TARGET_BOUNDARY,
+            target_id: 77u64
+        }
+    ];
+
+    // 1-based declaration lookup (0 is invalid, 2 -> index 1)
+    let d0: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 3u64, 0u32);
+    let d2: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 3u64, 2u32);
+    let d4: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 3u64, 4u32);
+    expect(!d0.found && !d4.found);
+    expect(d2.found && d2.decl.kind == |pas|::SCOPE_DECL_CALLABLE && d2.decl.identity_or_machine == 200u64);
+
+    // Callable association lookup
+    let c_mach: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 3u64, |pas|::CALLABLE_TARGET_MACHINE, 42u64);
+    let c_bnd: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 3u64, |pas|::CALLABLE_TARGET_BOUNDARY, 77u64);
+    let c_miss: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 3u64, |pas|::CALLABLE_TARGET_MACHINE, 77u64);
+    expect(c_mach.found && c_mach.declaration_id == 2u32);
+    expect(c_bnd.found && c_bnd.declaration_id == 3u32);
+    expect(!c_miss.found);
+
+    // Header readiness
+    let ready: |pas|::ProofCallableHeaderRow = |pas|::ProofCallableHeaderRow {
+        declaration_id: 2u32,
+        has_callable: true,
+        callable_identity: 10u64,
+        product_eligible: true,
+        supplies_checked_body: true,
+        type_parameter_count: 1u64,
+        has_compiler_evaluation: true,
+        has_synchronous_invocations: true
+    };
+    expect(|pas|::callable_header_is_ready(ready));
+}
