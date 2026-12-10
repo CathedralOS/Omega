@@ -115,66 +115,66 @@ pub enum ClosedConformanceCallableResult {
     Structural(semantic_vocabulary::StructuralTypeId),
 }
 
-fn closed_conformance_application_bytes(
+fn write_closed_conformance_application_bytes(
     identities: &TerminalIdentityTable,
     application: &ClosedConformanceApplication,
-) -> Vec<u8> {
-    fn push(bytes: &mut Vec<u8>, value: &str) {
-        bytes.extend((value.len() as u64).to_le_bytes());
-        bytes.extend(value.as_bytes());
+    sink: &mut impl FnMut(&[u8]),
+) {
+    fn push(sink: &mut impl FnMut(&[u8]), value: &str) {
+        sink(&(value.len() as u64).to_le_bytes());
+        sink(value.as_bytes());
     }
 
-    let mut bytes = Vec::new();
     macro_rules! identity {
         ($identity:expr) => {
-            push(&mut bytes, identities.text($identity).unwrap_or_default())
+            push(sink, identities.text($identity).unwrap_or_default())
         };
     }
     identity!(application.declaration_identity);
     identity!(application.trait_identity);
-    bytes.extend((application.trait_lifetime_arguments.len() as u64).to_le_bytes());
+    sink(&(application.trait_lifetime_arguments.len() as u64).to_le_bytes());
     for argument in &application.trait_lifetime_arguments {
-        push(&mut bytes, argument);
+        push(sink, argument);
     }
-    bytes.extend((application.telescope.len() as u64).to_le_bytes());
+    sink(&(application.telescope.len() as u64).to_le_bytes());
     for binding in &application.telescope {
-        push(&mut bytes, &binding.parameter);
-        bytes.push(match binding.kind {
+        push(sink, &binding.parameter);
+        let kind = match binding.kind {
             ClosedConformanceParameterKind::Lifetime => 1,
             ClosedConformanceParameterKind::Type => 2,
             ClosedConformanceParameterKind::Const => 3,
             ClosedConformanceParameterKind::Machine => 4,
-        });
-        push(&mut bytes, &binding.argument);
+        };
+        sink(&[kind]);
+        push(sink, &binding.argument);
     }
-    bytes.extend((application.trait_arguments.len() as u64).to_le_bytes());
+    sink(&(application.trait_arguments.len() as u64).to_le_bytes());
     for argument in &application.trait_arguments {
-        push(&mut bytes, argument);
+        push(sink, argument);
     }
-    bytes.extend((application.realization_callables.len() as u64).to_le_bytes());
+    sink(&(application.realization_callables.len() as u64).to_le_bytes());
     for callable in &application.realization_callables {
         identity!(callable.source_callable_identity);
-        bytes.extend(callable_bytes(callable.callable));
-        bytes.extend(callable_result_bytes(callable.result));
+        write_callable_bytes(callable.callable, sink);
+        write_callable_result_bytes(callable.result, sink);
     }
-    bytes.extend(schema_application_bytes(identities, application));
-    bytes.extend((application.rows.len() as u64).to_le_bytes());
+    write_schema_application_bytes(identities, application, sink);
+    sink(&(application.rows.len() as u64).to_le_bytes());
     for row in &application.rows {
         identity!(row.requirement_declaration.identity());
         identity!(row.declaring_trait_identity);
         identity!(row.public_requirement_identity);
-        bytes.extend((row.family_tuple.len() as u64).to_le_bytes());
+        sink(&(row.family_tuple.len() as u64).to_le_bytes());
         for identity in &row.family_tuple {
-            push(&mut bytes, identities.text(*identity).unwrap_or_default());
+            push(sink, identities.text(*identity).unwrap_or_default());
         }
         identity!(row.requirement_identity);
         identity!(row.realization_identity);
-        bytes.push(u8::from(row.realization_callable_identity.is_some()));
+        sink(&[u8::from(row.realization_callable_identity.is_some())]);
         if let Some(identity) = &row.realization_callable_identity {
-            push(&mut bytes, identities.text(*identity).unwrap_or_default());
+            push(sink, identities.text(*identity).unwrap_or_default());
         }
     }
-    bytes
 }
 
 pub fn closed_conformance_application_report_fingerprint(
@@ -182,82 +182,83 @@ pub fn closed_conformance_application_report_fingerprint(
     application: &ClosedConformanceApplication,
 ) -> u64 {
     let mut hash = wire::fnv1a::Fnv1a::new();
-    hash.bytes(&closed_conformance_application_bytes(
-        identities,
-        application,
-    ));
+    write_closed_conformance_application_bytes(identities, application, &mut |chunk| {
+        hash.bytes(chunk);
+    });
     hash.finish()
 }
 
-fn callable_result_bytes(result: ClosedConformanceCallableResult) -> Vec<u8> {
+fn write_callable_result_bytes(
+    result: ClosedConformanceCallableResult,
+    sink: &mut impl FnMut(&[u8]),
+) {
     use semantic_vocabulary::{IeeeFloatFormat, IntegerCarrier, IntegerSign, ScalarType};
     match result {
-        ClosedConformanceCallableResult::Unit => vec![1],
+        ClosedConformanceCallableResult::Unit => sink(&[1]),
         ClosedConformanceCallableResult::Structural(identity) => {
-            let mut bytes = vec![3];
-            bytes.extend(identity.get().to_le_bytes());
-            bytes
+            let mut buf = [0u8; 9];
+            buf[0] = 3;
+            buf[1..9].copy_from_slice(&identity.get().to_le_bytes());
+            sink(&buf);
         }
-        ClosedConformanceCallableResult::Scalar(ScalarType::Boolean) => vec![2, 1],
+        ClosedConformanceCallableResult::Scalar(ScalarType::Boolean) => sink(&[2, 1]),
         ClosedConformanceCallableResult::Scalar(ScalarType::Callable(contract)) => {
-            let mut bytes = vec![2, 4];
-            bytes.extend(contract.get().to_le_bytes());
-            bytes
+            let mut buf = [0u8; 10];
+            buf[0] = 2;
+            buf[1] = 4;
+            buf[2..10].copy_from_slice(&contract.get().to_le_bytes());
+            sink(&buf);
         }
         ClosedConformanceCallableResult::Scalar(ScalarType::Integer(integer)) => {
-            let mut bytes = vec![
-                2,
-                2,
-                match (integer.carrier(), integer.sign()) {
-                    (IntegerCarrier::Fixed, IntegerSign::Signed) => 1,
-                    (IntegerCarrier::Fixed, IntegerSign::Unsigned) => 2,
-                    (IntegerCarrier::Address, IntegerSign::Unsigned) => 3,
-                    (IntegerCarrier::Unbounded, IntegerSign::Signed) => 4,
-                    (IntegerCarrier::Unbounded, IntegerSign::Unsigned) => 5,
-                    (IntegerCarrier::Address, IntegerSign::Signed) => {
-                        unreachable!("address carriers are unsigned")
-                    }
-                },
-            ];
-            integer.write_width_identity(|width| bytes.extend_from_slice(width));
-            bytes
+            let tag = match (integer.carrier(), integer.sign()) {
+                (IntegerCarrier::Fixed, IntegerSign::Signed) => 1,
+                (IntegerCarrier::Fixed, IntegerSign::Unsigned) => 2,
+                (IntegerCarrier::Address, IntegerSign::Unsigned) => 3,
+                (IntegerCarrier::Unbounded, IntegerSign::Signed) => 4,
+                (IntegerCarrier::Unbounded, IntegerSign::Unsigned) => 5,
+                (IntegerCarrier::Address, IntegerSign::Signed) => {
+                    unreachable!("address carriers are unsigned")
+                }
+            };
+            sink(&[2, 2, tag]);
+            integer.write_width_identity(|width| sink(width));
         }
-        ClosedConformanceCallableResult::Scalar(ScalarType::IeeeFloat(format)) => vec![
-            2,
-            3,
-            match format {
+        ClosedConformanceCallableResult::Scalar(ScalarType::IeeeFloat(format)) => {
+            let tag = match format {
                 IeeeFloatFormat::Binary32 => 1,
                 IeeeFloatFormat::Binary64 => 2,
-            },
-        ],
+            };
+            sink(&[2, 3, tag]);
+        }
     }
 }
 
-fn callable_bytes(callable: crate::TargetMachineCallable) -> Vec<u8> {
+fn write_callable_bytes(callable: crate::TargetMachineCallable, sink: &mut impl FnMut(&[u8])) {
     let (tag, identity) = match callable {
         crate::TargetMachineCallable::Machine(machine) => (1, machine.get()),
         crate::TargetMachineCallable::Boundary(boundary) => (2, boundary.get()),
     };
-    let mut bytes = vec![tag];
-    bytes.extend(identity.to_le_bytes());
-    bytes
+    let mut buf = [0u8; 9];
+    buf[0] = tag;
+    buf[1..9].copy_from_slice(&identity.to_le_bytes());
+    sink(&buf);
 }
 
-fn schema_application_bytes(
+fn write_schema_application_bytes(
     identities: &TerminalIdentityTable,
     application: &ClosedConformanceApplication,
-) -> Vec<u8> {
+    sink: &mut impl FnMut(&[u8]),
+) {
     fn text(
-        bytes: &mut Vec<u8>,
+        sink: &mut impl FnMut(&[u8]),
         identities: &TerminalIdentityTable,
         identity: TerminalIdentityIndex,
     ) {
         let value = identities.text(identity).unwrap_or_default().as_bytes();
-        bytes.extend((value.len() as u64).to_le_bytes());
-        bytes.extend(value);
+        sink(&(value.len() as u64).to_le_bytes());
+        sink(value);
     }
-    let mut bytes = Vec::new();
-    bytes.extend((application.schemas.len() as u64).to_le_bytes());
+    sink(&(application.schemas.len() as u64).to_le_bytes());
     for schema in &application.schemas {
         for identity in [
             schema.requirement_declaration.identity(),
@@ -266,75 +267,75 @@ fn schema_application_bytes(
             schema.requirement_identity,
             schema.realization_identity,
         ] {
-            text(&mut bytes, identities, identity);
+            text(sink, identities, identity);
         }
-        bytes.push(match schema.kind {
+        let kind = match schema.kind {
             ClosedConformanceSchemaKind::Nongeneric => 1,
             ClosedConformanceSchemaKind::Finite => 2,
             ClosedConformanceSchemaKind::Open => 3,
-        });
-        bytes.extend((schema.definition.len() as u64).to_le_bytes());
-        bytes.extend(&schema.definition);
-        bytes.extend(schema.lifetime_parameter_count.to_le_bytes());
-        bytes.extend((schema.parameter_kinds.len() as u64).to_le_bytes());
-        bytes.extend(&schema.parameter_kinds);
-        bytes.push(u8::from(schema.finite_tuples.is_some()));
+        };
+        sink(&[kind]);
+        sink(&(schema.definition.len() as u64).to_le_bytes());
+        sink(&schema.definition);
+        sink(&schema.lifetime_parameter_count.to_le_bytes());
+        sink(&(schema.parameter_kinds.len() as u64).to_le_bytes());
+        sink(&schema.parameter_kinds);
+        sink(&[u8::from(schema.finite_tuples.is_some())]);
         if let Some(tuples) = &schema.finite_tuples {
-            bytes.extend((tuples.len() as u64).to_le_bytes());
+            sink(&(tuples.len() as u64).to_le_bytes());
             for tuple in tuples {
-                bytes.extend((tuple.len() as u64).to_le_bytes());
+                sink(&(tuple.len() as u64).to_le_bytes());
                 for member in tuple {
-                    text(&mut bytes, identities, *member);
+                    text(sink, identities, *member);
                 }
             }
         }
     }
-    bytes.extend((application.static_applications.len() as u64).to_le_bytes());
+    sink(&(application.static_applications.len() as u64).to_le_bytes());
     for applied in &application.static_applications {
         for identity in [
             applied.public_requirement_identity,
             applied.realization_identity,
             applied.source_callable_identity,
         ] {
-            text(&mut bytes, identities, identity);
+            text(sink, identities, identity);
         }
-        bytes.extend(callable_bytes(applied.callable));
-        bytes.push(u8::from(applied.application_commitment.is_some()));
+        write_callable_bytes(applied.callable, sink);
+        sink(&[u8::from(applied.application_commitment.is_some())]);
         if let Some(commitment) = applied.application_commitment {
-            bytes.extend(commitment);
+            sink(&commitment);
         }
-        bytes.extend((applied.method_arguments.len() as u64).to_le_bytes());
+        sink(&(applied.method_arguments.len() as u64).to_le_bytes());
         for argument in &applied.method_arguments {
             match argument {
                 crate::ClosedReachArgument::Type(identity) => {
-                    bytes.push(1);
-                    text(&mut bytes, identities, *identity);
+                    sink(&[1]);
+                    text(sink, identities, *identity);
                 }
                 crate::ClosedReachArgument::Const(identity) => {
-                    bytes.push(2);
-                    text(&mut bytes, identities, *identity);
+                    sink(&[2]);
+                    text(sink, identities, *identity);
                 }
                 crate::ClosedReachArgument::Proposition(identity) => {
-                    bytes.push(3);
-                    text(&mut bytes, identities, *identity);
+                    sink(&[3]);
+                    text(sink, identities, *identity);
                 }
                 crate::ClosedReachArgument::Machine {
                     identity,
                     contract_commitment,
                 } => {
-                    bytes.push(4);
-                    text(&mut bytes, identities, *identity);
-                    bytes.extend(contract_commitment);
+                    sink(&[4]);
+                    text(sink, identities, *identity);
+                    sink(contract_commitment);
                 }
                 crate::ClosedReachArgument::Conformance { identity, value } => {
-                    bytes.push(5);
-                    text(&mut bytes, identities, *identity);
-                    text(&mut bytes, identities, *value);
+                    sink(&[5]);
+                    text(sink, identities, *identity);
+                    text(sink, identities, *value);
                 }
             }
         }
     }
-    bytes
 }
 
 pub fn closed_conformance_application_commitment(
@@ -344,10 +345,9 @@ pub fn closed_conformance_application_commitment(
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
         b"omega.psi.terminal.closed-conformance-application.v8\0",
     );
-    digest.raw(&closed_conformance_application_bytes(
-        identities,
-        application,
-    ));
+    write_closed_conformance_application_bytes(identities, application, &mut |chunk| {
+        digest.raw(chunk);
+    });
     ClosedConformanceApplicationCommitment::from_digest(digest.finish())
 }
 

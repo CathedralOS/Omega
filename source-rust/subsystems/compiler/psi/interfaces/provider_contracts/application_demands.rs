@@ -14,7 +14,7 @@ impl TerminalBoundaryApplicationDemands {
         terminal_psi: TerminalPsiIdentity,
         mut rows: Vec<TerminalBoundaryApplicationDemand>,
     ) -> Result<Self, &'static str> {
-        rows.sort_by_key(|row| row.terminal_operation().get());
+        rows.sort_unstable_by_key(|row| row.terminal_operation().get());
         if rows
             .windows(2)
             .any(|pair| pair[0].terminal_operation() == pair[1].terminal_operation())

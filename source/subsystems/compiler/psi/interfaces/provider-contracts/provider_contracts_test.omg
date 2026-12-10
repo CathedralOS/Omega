@@ -1,0 +1,211 @@
+use applications.omg as app;
+use application_demands.omg as demands;
+use conformances.omg as conf;
+use external_providers.omg as ext;
+
+public trait PsiInterfacesProviderContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Mirrors `application_demands.rs::exact_application_requires_nonempty_contiguous_tagged_arguments`
+// and `scoped_demands_sort_unique_operations_and_bind_their_terminal_identity`.
+machine exact_application_and_scoped_demands_test()
+    satisfies PsiInterfacesProviderContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable args: [|app|::BoundaryApplicationArg; 2];
+    args[0u64] = |app|::arg_type(1u32, 4u32);
+    let bad_empty: bool = !|app|::boundary_application_exact_valid(@args[..], 0u64);
+    let bad_offset: bool = !|app|::boundary_application_exact_valid(@args[..], 1u64);
+
+    args[0u64] = |app|::arg_type(0u32, 4u32);
+    args[1u64] = |app|::BoundaryApplicationArg {
+        kind: |app|::ARG_KIND_CONST,
+        binder_ordinal: 1u32,
+        type_or_carrier_identity: 5u32,
+        value_type_len: 3u64,
+        value_encoding_len: 14u64
+    };
+    let good_exact: bool = |app|::boundary_application_exact_valid(@args[..], 2u64);
+
+    let req: |app|::BoundaryOperatorRequirement = |app|::BoundaryOperatorRequirement {
+        declaration_identity: 1u32,
+        overload_len: 21u64,
+        has_package: false,
+        package_id: 0u64
+    };
+    let d1: |app|::BoundaryApplicationDemand = |app|::BoundaryApplicationDemand {
+        terminal_operation: 1u64,
+        requirement: req,
+        is_exact: false,
+        args_start: 0u64,
+        args_len: 0u64
+    };
+    let d2: |app|::BoundaryApplicationDemand = |app|::BoundaryApplicationDemand {
+        terminal_operation: 2u64,
+        requirement: req,
+        is_exact: false,
+        args_start: 0u64,
+        args_len: 0u64
+    };
+
+    mutable raw: [|app|::BoundaryApplicationDemand; 3];
+    raw[0u64] = d2;
+    raw[1u64] = d1;
+    let scoped: |demands|::ScopedDemandsResult = |demands|::build_scoped_demands(1u64, 1u64, @raw[..], 2u64);
+
+    raw[0u64] = d1;
+    raw[1u64] = d2;
+    raw[2u64] = d1;
+    let dup: |demands|::ScopedDemandsResult = |demands|::build_scoped_demands(1u64, 1u64, @raw[..], 3u64);
+
+    require_true(bad_empty && bad_offset && good_exact && |app|::operator_requirement_valid(req) && scoped.ok && scoped.len == 2u64 && scoped.rows[0u64].terminal_operation == 1u64
+        && scoped.rows[1u64].terminal_operation == 2u64 && |demands|::validate_for_terminal(scoped, 1u64, 1u64) && !|demands|::validate_for_terminal(
+        scoped,
+        2u64,
+        2u64
+    ) && !dup.ok && |app|::demands_catalog_strictly_ordered(@scoped.rows[..], 2u64));
+}
+
+// Mirrors `conformances.rs::family_tuple_enters_row_commitment_and_report_fingerprint`.
+machine family_tuple_fingerprint_test()
+    satisfies PsiInterfacesProviderContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: [u8; 8];
+    pool[0u64] = 65u8; // "A"
+    pool[1u64] = 66u8; // "B"
+    pool[2u64] = 49u8; // "16" -> '1','6'
+    pool[3u64] = 54u8;
+    pool[4u64] = 52u8; // "4" -> '4'
+
+    mutable spans: [|conf|::TextSpan; 4];
+    spans[0u64] = |conf|::TextSpan { start: 0u64, len: 1u64 }; // "A"
+    spans[1u64] = |conf|::TextSpan { start: 1u64, len: 1u64 }; // "B"
+    spans[2u64] = |conf|::TextSpan { start: 2u64, len: 2u64 }; // "16"
+    spans[3u64] = |conf|::TextSpan { start: 4u64, len: 1u64 }; // "4"
+
+    mutable tuples: [u64; 4];
+    tuples[0u64] = 2u64; // [16, 4]
+    tuples[1u64] = 3u64;
+    tuples[2u64] = 3u64; // [4, 16]
+    tuples[3u64] = 2u64;
+
+    mutable rows: [|conf|::ConformanceRow; 3];
+    rows[0u64] = |conf|::ConformanceRow {
+        requirement_decl_text: 0u64,
+        declaring_trait_text: 0u64,
+        public_requirement_text: 0u64,
+        family_tuple_start: 0u64,
+        family_tuple_len: 0u64,
+        requirement_text: 0u64,
+        realization_text: 1u64,
+        has_realization_callable: false,
+        realization_callable_text: 0u64
+    };
+    rows[1u64] = rows[0u64];
+    rows[1u64].family_tuple_start = 0u64;
+    rows[1u64].family_tuple_len = 2u64;
+
+    rows[2u64] = rows[0u64];
+    rows[2u64].family_tuple_start = 2u64;
+    rows[2u64].family_tuple_len = 2u64;
+
+    let app0: |conf|::ClosedConformanceSummary = |conf|::ClosedConformanceSummary {
+        declaration_text: 0u64,
+        trait_text: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    };
+    let app1: |conf|::ClosedConformanceSummary = |conf|::ClosedConformanceSummary {
+        declaration_text: 0u64,
+        trait_text: 1u64,
+        rows_start: 1u64,
+        rows_len: 1u64
+    };
+    let app2: |conf|::ClosedConformanceSummary = |conf|::ClosedConformanceSummary {
+        declaration_text: 0u64,
+        trait_text: 1u64,
+        rows_start: 2u64,
+        rows_len: 1u64
+    };
+
+    let fp0: u64 = |conf|::conformance_report_fingerprint(app0, @rows[..], @tuples[..], @spans[..], @pool[..]);
+    let fp1: u64 = |conf|::conformance_report_fingerprint(app1, @rows[..], @tuples[..], @spans[..], @pool[..]);
+    let fp2: u64 = |conf|::conformance_report_fingerprint(app2, @rows[..], @tuples[..], @spans[..], @pool[..]);
+    let fp1_again: u64 = |conf|::conformance_report_fingerprint(app1, @rows[..], @tuples[..], @spans[..], @pool[..]);
+
+    require_true(fp0 != fp1 && fp1 != fp2 && fp0 != fp2 && fp1 == fp1_again);
+}
+
+machine external_provider_and_numeric_intrinsic_test()
+    satisfies PsiInterfacesProviderContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable p: |ext|::ExternalProviderSummary = |ext|::ExternalProviderSummary {
+        has_sealed_intrinsic: false,
+        has_numeric_intrinsic: true,
+        numeric_signature_valid: true,
+        has_requirement_schema: true,
+        schema_ids_present: true,
+        target_empty: false,
+        declaration_ids_present: true,
+        contract_is_zero: false,
+        has_specialization: false,
+        specialization_valid: true,
+        has_provider: true,
+        provider_ids_present: true,
+        binding_kind: |ext|::BINDING_VTABLE_FIELD,
+        binding_field_len: 4u64
+    };
+    let ok_p: bool = |ext|::validate_external_provider(p);
+
+    p.binding_field_len = 0u64;
+    let bad_empty_field: bool = !|ext|::validate_external_provider(p);
+
+    p.binding_field_len = 4u64;
+    p.has_requirement_schema = false;
+    let bad_no_schema: bool = !|ext|::validate_external_provider(p);
+
+    mutable num: |ext|::NumericBoundaryCheck = |ext|::NumericBoundaryCheck {
+        has_numeric_intrinsic: true,
+        signature_supported: true,
+        is_callable_role: true,
+        is_normal_return: true,
+        has_attachment: false,
+        structural_param_count: 0u64,
+        scalar_param_count: 2u64,
+        expected_operand_count: 2u64,
+        all_scalar_params_match: true,
+        result_is_scalar: false,
+        result_scalar_matches_primitive: false,
+        result_scalar_is_bool: false,
+        result_structural_is_float_class: true,
+        expected_result_kind: |ext|::NUM_RES_FLOAT_CLASS
+    };
+    let ok_num: bool = |ext|::validate_numeric_intrinsic(num);
+    num.result_structural_is_float_class = false;
+    let bad_num: bool = !|ext|::validate_numeric_intrinsic(num);
+
+    require_true(ok_p && bad_empty_field && bad_no_schema && ok_num && bad_num);
+}

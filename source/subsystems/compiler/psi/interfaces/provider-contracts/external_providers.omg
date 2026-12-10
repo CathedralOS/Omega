@@ -1,0 +1,85 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/external_providers.rs`
+// and `numeric_intrinsics.rs`.
+
+public const BINDING_COMPILER_INTRINSIC: u8 = 0u8;
+public const BINDING_VTABLE_FIELD: u8 = 1u8;
+public const BINDING_TABLE_FUNCTION: u8 = 2u8;
+public const BINDING_DIRECT_SYMBOL: u8 = 3u8;
+
+public data ExternalProviderSummary [copy] {
+    has_sealed_intrinsic: bool;
+    has_numeric_intrinsic: bool;
+    numeric_signature_valid: bool;
+    has_requirement_schema: bool;
+    schema_ids_present: bool;
+    target_empty: bool;
+    declaration_ids_present: bool;
+    contract_is_zero: bool;
+    has_specialization: bool;
+    specialization_valid: bool;
+    has_provider: bool;
+    provider_ids_present: bool;
+    binding_kind: u8;
+    binding_field_len: u64;
+}
+
+// Mirrors `ExternalProviderConformance::validate`.
+public machine validate_external_provider(
+    p: ExternalProviderSummary
+) -> bool {
+    let sealed_ok: bool = !p.has_sealed_intrinsic || (!p.has_numeric_intrinsic && p.binding_kind == BINDING_COMPILER_INTRINSIC);
+    let numeric_schema_ok: bool = !p.has_numeric_intrinsic || p.has_requirement_schema;
+    let schema_ok: bool = !p.has_requirement_schema || p.schema_ids_present;
+    let target_and_num_ok: bool = !p.target_empty && (!p.has_numeric_intrinsic || p.numeric_signature_valid);
+    let decl_ok: bool = p.declaration_ids_present && !p.contract_is_zero;
+    let spec_ok: bool = !p.has_specialization || p.specialization_valid;
+    let prov_ok: bool = !p.has_provider || p.provider_ids_present;
+    let binding_ok: bool = match p.binding_kind == BINDING_VTABLE_FIELD || p.binding_kind == BINDING_TABLE_FUNCTION {
+        true -> p.binding_field_len > 0u64,
+        false -> true
+    };
+    sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok && binding_ok
+}
+
+public const NUM_RES_PRIMITIVE: u8 = 0u8;
+public const NUM_RES_BOOLEAN: u8 = 1u8;
+public const NUM_RES_FLOAT_CLASS: u8 = 2u8;
+
+public data NumericBoundaryCheck [copy] {
+    has_numeric_intrinsic: bool;
+    signature_supported: bool;
+    is_callable_role: bool;
+    is_normal_return: bool;
+    has_attachment: bool;
+    structural_param_count: u64;
+    scalar_param_count: u64;
+    expected_operand_count: u64;
+    all_scalar_params_match: bool;
+    result_is_scalar: bool;
+    result_scalar_matches_primitive: bool;
+    result_scalar_is_bool: bool;
+    result_structural_is_float_class: bool;
+    expected_result_kind: u8;
+}
+
+// Mirrors `validate_numeric_intrinsic_signature`.
+public machine validate_numeric_intrinsic(
+    c: NumericBoundaryCheck
+) -> bool {
+    match !c.has_numeric_intrinsic {
+        true -> true,
+        false -> {
+            let sig_ok: bool = c.signature_supported && c.is_callable_role && c.is_normal_return && !c.has_attachment && c.structural_param_count == 0u64
+                && c.scalar_param_count == c.expected_operand_count && c.all_scalar_params_match;
+            let res_ok: bool = match c.expected_result_kind == NUM_RES_PRIMITIVE {
+                true -> c.result_is_scalar && c.result_scalar_matches_primitive,
+                false ->
+                    match c.expected_result_kind == NUM_RES_BOOLEAN {
+                        true -> c.result_is_scalar && c.result_scalar_is_bool,
+                        false -> !c.result_is_scalar && c.result_structural_is_float_class
+                    }
+            };
+            sig_ok && res_ok
+        }
+    }
+}

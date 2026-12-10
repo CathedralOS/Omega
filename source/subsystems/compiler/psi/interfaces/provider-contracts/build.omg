@@ -1,0 +1,8 @@
+use provider_contracts_test.omg as pctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_interfaces_provider_contracts" };
+    _ = builder.tests.group::<|pctest|::PsiInterfacesProviderContractsTests::run>();
+}

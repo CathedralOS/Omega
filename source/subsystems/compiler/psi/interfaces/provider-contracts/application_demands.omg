@@ -1,0 +1,97 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/application_demands.rs`.
+
+use applications.omg as app;
+
+public data ScopedDemandsResult [copy] {
+    ok: bool;
+    terminal_psi_lo: u64;
+    terminal_psi_hi: u64;
+    len: u64;
+    rows: [|app|::BoundaryApplicationDemand; 16];
+}
+
+machine insert_sorted_step(
+    rows: @mutable [|app|::BoundaryApplicationDemand],
+    pos: u64
+) -> bool
+    requires pos < rows.length
+    terminates?
+{
+    transition pos == 0u64 {
+        true -> true,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            let a: |app|::BoundaryApplicationDemand = rows[prev];
+            let b: |app|::BoundaryApplicationDemand = rows[pos];
+            transition a.terminal_operation == b.terminal_operation {
+                true -> false,
+                false -> {
+                    transition a.terminal_operation < b.terminal_operation {
+                        true -> true,
+                        false -> {
+                            rows[prev] = b;
+                            rows[pos] = a;
+                            insert_sorted_step(rows, prev)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_scoped_step(
+    input: @[|app|::BoundaryApplicationDemand],
+    idx: u64,
+    len: u64,
+    out: @mutable [|app|::BoundaryApplicationDemand]
+) -> bool
+    requires idx <= len
+    requires len <= input.length
+    requires len <= out.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            out[idx] = input[idx];
+            transition insert_sorted_step(out, idx) {
+                false -> false,
+                true -> build_scoped_step(input, idx + 1u64, len, out)
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalBoundaryApplicationDemands::new`: sorts by `terminal_operation` and rejects duplicates.
+public machine build_scoped_demands(
+    terminal_psi_lo: u64,
+    terminal_psi_hi: u64,
+    input: @[|app|::BoundaryApplicationDemand],
+    len: u64
+) -> ScopedDemandsResult
+    requires len <= input.length
+    requires len <= 16u64
+    terminates?
+{
+    mutable rows: [|app|::BoundaryApplicationDemand; 16];
+    let ok: bool = build_scoped_step(input, 0u64, len, @mutable rows[..]);
+    ScopedDemandsResult {
+        ok: ok,
+        terminal_psi_lo: terminal_psi_lo,
+        terminal_psi_hi: terminal_psi_hi,
+        len: match ok {
+            true -> len,
+            false -> 0u64
+        },
+        rows: rows
+    }
+}
+
+public machine validate_for_terminal(
+    demands: ScopedDemandsResult,
+    terminal_psi_lo: u64,
+    terminal_psi_hi: u64
+) -> bool {
+    demands.ok && demands.terminal_psi_lo == terminal_psi_lo && demands.terminal_psi_hi == terminal_psi_hi
+}
