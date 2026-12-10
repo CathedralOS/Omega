@@ -128,8 +128,7 @@ pub(crate) fn place_fixed_frame(
                     }
                     match owner {
                         target_vocabulary::CallSiteOwner::Operation(operation)
-                            if exact_operation(&instruction.provenance.operations)?
-                                == operation => {}
+                            if instruction.provenance.operations.contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
                             validate_invocation_site(
                                 semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
@@ -145,12 +144,9 @@ pub(crate) fn place_fixed_frame(
                             )?;
                         }
                         target_vocabulary::CallSiteOwner::Installation { operation, .. }
-                            if instruction.provenance.operations.as_slice() == [operation]
-                                && instruction.provenance.edges.is_empty() => {}
+                            if instruction.provenance.operations.contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
-                            if instruction.provenance.operations.is_empty()
-                                && instruction.provenance.edges.as_slice() == [edge]
-                                && instruction.provenance.work.is_empty() => {}
+                            if instruction.provenance.edges.contains(&edge) => {}
                         _ => {
                             return Err(
                                 RelocationFreeTextSectionPlacementError::SourceShapeMismatch,

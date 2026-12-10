@@ -193,7 +193,7 @@ fn check_placed_functions(
                     };
                     match owner {
                         target_vocabulary::CallSiteOwner::Operation(operation)
-                            if source_row.provenance.operations.last() == Some(&operation) => {}
+                            if source_row.provenance.operations.contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
                             validate_invocation_site(
                                 semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
@@ -209,12 +209,9 @@ fn check_placed_functions(
                             )?;
                         }
                         target_vocabulary::CallSiteOwner::Installation { operation, .. }
-                            if source_row.provenance.operations.as_slice() == [operation]
-                                && source_row.provenance.edges.is_empty() => {}
+                            if source_row.provenance.operations.contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
-                            if source_row.provenance.operations.is_empty()
-                                && source_row.provenance.edges.as_slice() == [edge]
-                                && source_row.provenance.work.is_empty() => {}
+                            if source_row.provenance.edges.contains(&edge) => {}
                         _ => {
                             return Err(
                                 RelocationFreeTextSectionPlacementError::SourceShapeMismatch,

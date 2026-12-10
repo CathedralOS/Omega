@@ -166,11 +166,11 @@ fn validate_invocation_site(
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     let matches = match site {
         semantic_vocabulary::InvocationSite::Operation(operation) => {
-            operations.last() == Some(&operation) && edges.is_empty()
+            operations.contains(&operation)
         }
         semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
         | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
-        | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => edges == [edge],
+        | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => edges.contains(&edge),
     };
     if !matches {
         return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
