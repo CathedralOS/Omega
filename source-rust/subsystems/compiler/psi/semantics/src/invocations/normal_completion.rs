@@ -49,7 +49,9 @@ pub fn structural_return_carrier_matches(
 pub struct ReturnSources<'machine> {
     machine: &'machine TerminalMachine,
     scalars: Vec<&'machine ValueDeclaration>,
+    dense_scalars: bool,
     places: Vec<StructuralSource>,
+    dense_places: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -75,9 +77,17 @@ impl<'machine> ReturnSources<'machine> {
                     .filter_map(|operation| operation.result.scalar_ref()),
             )
             .collect();
-        scalars.sort_unstable_by_key(|value| value.id);
-        if scalars.windows(2).any(|pair| pair[0].id == pair[1].id) {
-            return Err("normal return sources repeat a scalar identity");
+        if !scalars.windows(2).all(|pair| pair[0].id <= pair[1].id) {
+            scalars.sort_unstable_by_key(|value| value.id);
+        }
+        let mut dense_scalars = true;
+        for (idx, value) in scalars.iter().enumerate() {
+            if idx > 0 && scalars[idx - 1].id == value.id {
+                return Err("normal return sources repeat a scalar identity");
+            }
+            if value.id.get() != (idx as u64) + 1 {
+                dense_scalars = false;
+            }
         }
         let mut contracts: Vec<_> = machine
             .structural_parameters
@@ -101,22 +111,37 @@ impl<'machine> ReturnSources<'machine> {
                 })
             }))
             .collect();
-        contracts.sort_unstable_by_key(|row| row.place);
-        if contracts
+        if !contracts
             .windows(2)
-            .any(|pair| pair[0].place == pair[1].place)
+            .all(|pair| pair[0].place <= pair[1].place)
         {
-            return Err("normal return sources repeat a structural identity");
+            contracts.sort_unstable_by_key(|row| row.place);
         }
+        let mut dense_contracts = true;
+        for (idx, row) in contracts.iter().enumerate() {
+            if idx > 0 && contracts[idx - 1].place == row.place {
+                return Err("normal return sources repeat a structural identity");
+            }
+            if row.place.get() != (idx as u64) + 1 {
+                dense_contracts = false;
+            }
+        }
+        let find_contract = |place: PlaceId| -> Option<StructuralSource> {
+            if dense_contracts {
+                let slot = usize::try_from(place.get()).ok()?.checked_sub(1)?;
+                return contracts.get(slot).copied();
+            }
+            contracts
+                .binary_search_by_key(&place, |row| row.place)
+                .ok()
+                .map(|index| contracts[index])
+        };
         let mut places = Vec::with_capacity(machine.structural_places.len());
         for declaration in &machine.structural_places {
             let contract = match declaration.kind {
                 StructuralPlaceKind::Parameter { .. }
                 | StructuralPlaceKind::BlockParameter { .. }
-                | StructuralPlaceKind::OperationResult { .. } => contracts
-                    .binary_search_by_key(&declaration.id, |row| row.place)
-                    .ok()
-                    .map(|index| contracts[index]),
+                | StructuralPlaceKind::OperationResult { .. } => find_contract(declaration.id),
                 StructuralPlaceKind::TrivialAffineLocal {
                     structural_type, ..
                 } => Some(StructuralSource {
@@ -141,20 +166,34 @@ impl<'machine> ReturnSources<'machine> {
             };
             places.extend(contract);
         }
-        places.sort_unstable_by_key(|row| row.place);
-        if places.windows(2).any(|pair| pair[0].place == pair[1].place) {
-            return Err("normal return sources repeat a structural place");
+        if !places.windows(2).all(|pair| pair[0].place <= pair[1].place) {
+            places.sort_unstable_by_key(|row| row.place);
+        }
+        let mut dense_places = true;
+        for (idx, row) in places.iter().enumerate() {
+            if idx > 0 && places[idx - 1].place == row.place {
+                return Err("normal return sources repeat a structural place");
+            }
+            if row.place.get() != (idx as u64) + 1 {
+                dense_places = false;
+            }
         }
         Ok(Self {
             machine,
             scalars,
+            dense_scalars,
             places,
+            dense_places,
         })
     }
 
     /// Executable input/producer types only. A signature result placeholder,
     /// erased input or foreign ID supplies no runtime scalar in this machine.
     pub fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
+        if self.dense_scalars {
+            let slot = usize::try_from(value.get()).ok()?.checked_sub(1)?;
+            return self.scalars.get(slot).map(|row| row.scalar_type);
+        }
         self.scalars
             .binary_search_by_key(&value, |value| value.id)
             .ok()
@@ -227,15 +266,24 @@ impl<'machine> ReturnSources<'machine> {
         lookup_type: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     ) -> Result<(), &'static str> {
         const WRONG_CUSTODY: &str = "whole-root discard has no owned affine source";
+        let find_place_decl = |place: PlaceId| {
+            let all = &self.machine.structural_places;
+            if let Some(slot) = usize::try_from(place.get())
+                .ok()
+                .and_then(|raw| raw.checked_sub(1))
+                && let Some(row) = all.get(slot)
+                && row.id == place
+            {
+                return Some(row);
+            }
+            all.binary_search_by_key(&place, |row| row.id)
+                .ok()
+                .map(|index| &all[index])
+        };
         let mut carried = Vec::new();
         for block in &self.machine.blocks {
             for parameter in &block.structural_parameters {
-                let kind = self
-                    .machine
-                    .structural_places
-                    .binary_search_by_key(&parameter.place, |place| place.id)
-                    .ok()
-                    .map(|index| &self.machine.structural_places[index])
+                let kind = find_place_decl(parameter.place)
                     .filter(|place| {
                         place.kind
                             == StructuralPlaceKind::BlockParameter {
@@ -263,8 +311,8 @@ impl<'machine> ReturnSources<'machine> {
         carried.sort_unstable();
         validate_carried_permissions(self.machine, &carried, |place| {
             let source = self.structural(place).ok()?;
-            let multiplicity = self
-                .source_multiplicity(source, &carried, &lookup_type)
+            let (multiplicity, _) = self
+                .source_multiplicity_and_declaration(source, &carried, &lookup_type)
                 .ok()?;
             Some((source.structural_type, multiplicity, source.access))
         })?;
@@ -275,8 +323,8 @@ impl<'machine> ReturnSources<'machine> {
                         continue;
                     };
                     let source = self.structural(*place).map_err(|_| WRONG_CUSTODY)?;
-                    let multiplicity = self.source_multiplicity(source, &carried, &lookup_type)?;
-                    let declaration = lookup_type(source.structural_type).ok_or(WRONG_CUSTODY)?;
+                    let (multiplicity, declaration) =
+                        self.source_multiplicity_and_declaration(source, &carried, &lookup_type)?;
                     if source.access != StructuralAccess::Owned
                         || multiplicity != StructuralMultiplicity::Affine
                         || declaration.owns_linear_claim
@@ -289,12 +337,12 @@ impl<'machine> ReturnSources<'machine> {
         Ok(())
     }
 
-    fn source_multiplicity<'types>(
+    fn source_multiplicity_and_declaration<'types>(
         &self,
         source: &StructuralSource,
         carried: &[PlaceId],
         lookup_type: &impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
-    ) -> Result<StructuralMultiplicity, &'static str> {
+    ) -> Result<(StructuralMultiplicity, &'types StructuralTypeDeclaration), &'static str> {
         const WRONG_CUSTODY: &str = "whole-root discard has no owned affine source";
         let declaration = lookup_type(source.structural_type)
             .filter(|declaration| declaration.id == source.structural_type)
@@ -313,10 +361,20 @@ impl<'machine> ReturnSources<'machine> {
         if actual != required {
             return Err(WRONG_CUSTODY);
         }
-        Ok(actual)
+        Ok((actual, declaration))
     }
 
     fn structural(&self, source: PlaceId) -> Result<&StructuralSource, &'static str> {
+        if self.dense_places {
+            if let Some(slot) = usize::try_from(source.get())
+                .ok()
+                .and_then(|raw| raw.checked_sub(1))
+                && let Some(row) = self.places.get(slot)
+            {
+                return Ok(row);
+            }
+            return Err("structural return has no actual source declaration");
+        }
         let index = self
             .places
             .binary_search_by_key(&source, |row| row.place)

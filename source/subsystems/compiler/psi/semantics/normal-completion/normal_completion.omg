@@ -1,0 +1,151 @@
+// 1:1 Omega port of normal return carrier validation and whole-root discard
+// custody checks from `psi/semantics/src/invocations/normal_completion.rs`:
+// - `structural_return_carrier_matches`
+// - `validate_normal_return` (Unit / Scalar / Structural + owned ProvedEmpty exception)
+// - `validate_whole_discard` (carried permission override + owned affine + !owns_linear_claim)
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const RES_UNIT: u32 = 0u32;
+public const RES_SCALAR: u32 = 1u32;
+public const RES_STRUCTURAL: u32 = 2u32;
+
+public const TERM_OTHER: u32 = 0u32;
+public const TERM_RETURN_UNIT: u32 = 1u32;
+public const TERM_RETURN_SCALAR: u32 = 2u32;
+public const TERM_RETURN_STRUCTURAL: u32 = 3u32;
+
+public const RET_OK: u32 = 0u32;
+public const RET_ERR_UNIT_MISMATCH: u32 = 1u32;
+public const RET_ERR_SCALAR_MISMATCH: u32 = 2u32;
+public const RET_ERR_STRUCTURAL_MISSING: u32 = 3u32;
+public const RET_ERR_STRUCTURAL_MISMATCH: u32 = 4u32;
+
+public const DISCARD_OK: u32 = 0u32;
+public const DISCARD_ERR_WRONG_CUSTODY: u32 = 1u32;
+
+public data StructuralReturnDesc [copy] {
+    result_type: u64;
+    result_mult: u32;
+    source_type: u64;
+    source_mult: u32;
+    source_copyable: bool;
+    source_owns_linear_claim: bool;
+    source_is_shared_ref: bool;
+}
+
+public data ReturnCheckInput [copy] {
+    expected_kind: u32;
+    expected_type: u64;
+    term_kind: u32;
+    has_actual_source: bool;
+    actual_type: u64;
+    actual_access: u32;
+    actual_proved_empty: bool;
+}
+
+public data DiscardCustodyInput [copy] {
+    has_source: bool;
+    has_type_decl: bool;
+    source_access: u32;
+    decl_mult: u32;
+    decl_owns_linear_claim: bool;
+    has_explicit_mult: bool;
+    explicit_mult: u32;
+    has_required_result_mult: bool;
+    required_result_mult: u32;
+    is_carried_param: bool;
+}
+
+/// 1:1 port of `normal_completion::structural_return_carrier_matches`.
+public machine structural_return_carrier_matches(
+    d: StructuralReturnDesc
+) -> bool {
+    d.source_type == d.result_type && (d.source_mult == d.result_mult || (d.source_mult == MULT_AFFINE && d.result_mult == MULT_UNRESTRICTED && d.source_copyable
+        && !d.source_owns_linear_claim && d.source_is_shared_ref))
+}
+
+/// 1:1 port of `ReturnSources::is_uninhabited_return`.
+public machine is_uninhabited_return(
+    term_kind: u32,
+    has_actual_source: bool,
+    actual_access: u32,
+    actual_proved_empty: bool
+) -> bool {
+    term_kind == TERM_RETURN_STRUCTURAL && has_actual_source && actual_access == ACCESS_OWNED && actual_proved_empty
+}
+
+/// 1:1 port of `ReturnSources::validate_return`.
+public machine validate_normal_return(
+    inp: ReturnCheckInput
+) -> u32 {
+    match inp.term_kind == TERM_RETURN_UNIT {
+        true ->
+            match inp.expected_kind == RES_UNIT {
+                true -> RET_OK,
+                _ -> RET_ERR_UNIT_MISMATCH
+            },
+        _ ->
+            match inp.term_kind == TERM_RETURN_SCALAR {
+                true ->
+                    match inp.expected_kind == RES_SCALAR && inp.has_actual_source && inp.actual_type == inp.expected_type {
+                        true -> RET_OK,
+                        _ -> RET_ERR_SCALAR_MISMATCH
+                    },
+                _ ->
+                    match inp.term_kind == TERM_RETURN_STRUCTURAL {
+                        true ->
+                            match !inp.has_actual_source {
+                                true -> RET_ERR_STRUCTURAL_MISSING,
+                                _ ->
+                                    match inp.expected_kind == RES_STRUCTURAL && inp.actual_type == inp.expected_type {
+                                        true -> RET_OK,
+                                        _ ->
+                                            match is_uninhabited_return(inp.term_kind, inp.has_actual_source, inp.actual_access, inp.actual_proved_empty) {
+                                                true -> RET_OK,
+                                                _ -> RET_ERR_STRUCTURAL_MISMATCH
+                                            }
+                                    }
+                            },
+                        _ -> RET_OK
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `ReturnSources::validate_whole_discards` per-discard check.
+public machine validate_whole_discard(
+    inp: DiscardCustodyInput
+) -> u32 {
+    match !inp.has_source || !inp.has_type_decl {
+        true -> DISCARD_ERR_WRONG_CUSTODY,
+        _ -> {
+            let declared: u32 = match inp.source_access == ACCESS_OWNED {
+                true -> inp.decl_mult,
+                _ -> MULT_UNRESTRICTED
+            };
+            let actual: u32 = match inp.has_explicit_mult {
+                true -> inp.explicit_mult,
+                _ -> declared
+            };
+            let required: u32 = match inp.has_required_result_mult {
+                true -> inp.required_result_mult,
+                _ ->
+                    match inp.is_carried_param {
+                        true -> MULT_AFFINE,
+                        _ -> declared
+                    }
+            };
+            match actual != required || inp.source_access != ACCESS_OWNED || actual != MULT_AFFINE || inp.decl_owns_linear_claim {
+                true -> DISCARD_ERR_WRONG_CUSTODY,
+                _ -> DISCARD_OK
+            }
+        }
+    }
+}
