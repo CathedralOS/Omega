@@ -3745,6 +3745,126 @@ machine main() -> u8 terminates? {
     )
 
 
+def statement_arm_impure_conjunct_and_entry_u64_cases():
+    pos_src = rb"""
+machine is_ok(b: u8) -> bool {
+    (b & 192u8) == 128u8
+}
+
+machine check_pair(bytes: @[u8], p1: u64, end: u64, b1: u8) -> bool
+    requires p1 < end && end <= bytes.length
+    terminates?
+{
+    let p2: u64 = p1 + 1;
+    let b1_ok: bool = is_ok(b1);
+    match b1_ok && p2 < end {
+        true ->
+            match is_ok(bytes[p2]) {
+                true -> true,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+machine accept_cap(n: u64) -> u64
+    requires n <= 100
+{
+    n
+}
+
+machine sum_in_cap(start: u64, len: u64) -> u64 {
+    match start <= 100 && len <= 100 - start {
+        true -> accept_cap(start + len),
+        _ -> 0
+    }
+}
+
+machine count_step(limit: u64, i: u64, nl: u64, flag: bool) -> u64
+    requires i <= limit && nl <= i
+{
+    transition i < limit {
+        true ->
+            match flag {
+                true -> nl + 1,
+                _ -> nl
+            },
+        _ -> nl
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable buf: [u8; 3];
+    buf[0] = 128u8; buf[1] = 128u8; buf[2] = 128u8;
+    let ok: bool = check_pair(@buf[0..3], 0, 3, 128u8);
+    let s: u64 = sum_in_cap(30, 12);
+    let c: u64 = count_step(10, 4, 2, true);
+    match ok && s == 42 && c == 3 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_mut_leaf = rb"""
+machine is_ok(b: u8) -> bool { (b & 192u8) == 128u8 }
+machine bad(bytes: @[u8], end: u64) -> u8
+    requires end <= bytes.length
+{
+    mutable idx: u64 = 0;
+    match is_ok(128u8) && idx < end {
+        true -> {
+            idx = 999;
+            bytes[idx]
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 {
+    mutable buf: [u8; 2];
+    bad(@buf[0..2], 2)
+}
+"""
+    neg_sum_cap = rb"""
+machine accept_cap(n: u64) -> u64
+    requires n <= 100
+{
+    n
+}
+machine bad(start: u64, len: u64) -> u64 {
+    match start <= 101 && len <= 101 - start {
+        true -> accept_cap(start + len),
+        _ -> 0
+    }
+}
+machine main() -> u8 { let _: u64 = bad(50, 50); 0 }
+"""
+    neg_unrelated_u64 = rb"""
+machine bad(limit: u64, i: u64, other: u64) -> u64
+    requires i <= limit
+{
+    transition i < limit {
+        true -> other + 1,
+        _ -> other
+    }
+}
+machine main() -> u8 { let _: u64 = bad(10, 4, 2); 0 }
+"""
+    return (
+        [
+            ("statement-arm-impure-conjunct-and-entry-u64",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("statement-arm-mutable-leaf-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_mut_leaf)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("sum-ceiling-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_sum_cap)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("entry-u64-successor-unrelated-param-refused",
+             encode([("app", 0)], [], [(0, neg_unrelated_u64)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3859,4 +3979,7 @@ if __name__ == "__main__":
     mo_pos, mo_neg = modulo_order_and_field_bounds_cases()
     programs.extend(mo_pos)
     refusals.extend(mo_neg)
+    si_pos2, si_neg2 = statement_arm_impure_conjunct_and_entry_u64_cases()
+    programs.extend(si_pos2)
+    refusals.extend(si_neg2)
     run_cases(__doc__, programs, refusals)

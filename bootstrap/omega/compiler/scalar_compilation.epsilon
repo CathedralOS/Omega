@@ -9389,8 +9389,10 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine exact_sum(row: OmegaBinaryExpressionSyntax) {
-        transition (minimum == 0) && (maximum >= 0) && (self.preserved_sum_ceiling(source, state_index, before,
-            row.left, row.right, maximum, guard, truth) == 1) {
+        transition (minimum <= 0) && (maximum >= 0) &&
+            ((self.preserved_sum_ceiling(source, state_index, before, row.left, row.right, maximum, guard, truth) == 1) ||
+             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, 0), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, 0)) == 1)) {
             true -> return 1
             _ -> addition(row)
         }
