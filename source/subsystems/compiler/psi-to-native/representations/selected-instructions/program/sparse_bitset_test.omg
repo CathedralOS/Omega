@@ -1,0 +1,116 @@
+// Unit & parity tests for `sparse_bitset.omg`.
+
+use sparse_bitset.omg as sb;
+
+public data SparseBitSetTestBufs {
+    builder: |sb|::BitSetBuilder;
+    set: |sb|::SparseBitSet;
+}
+
+public trait SparseBitSetTests {
+    machine run(
+        bufs: @mutable SparseBitSetTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SparseBitSetTestFn = machine(bufs: @mutable SparseBitSetTestBufs) crashes? Trap terminates?;
+
+public machine with_sparse_bitset_bufs<const Test: SparseBitSetTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SparseBitSetTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_bitset_builder_sparse_lookup_rank_and_spans(
+    bufs: @mutable SparseBitSetTestBufs
+)
+    satisfies SparseBitSetTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty set queries
+    |sb|::sparse_bitset_init(@mutable bufs.set);
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 0u32));
+    require_true(!|sb|::sparse_bitset_word_and_rank(@bufs.set, 0u32).present);
+    require_true(|sb|::sparse_bitset_max_word_count(@bufs.set) == 0u64);
+
+    // Dense + sparse overflow build (mirrors blocks.rs test)
+    |sb|::bitset_builder_init(@mutable bufs.builder);
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 0u32));
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 63u32));
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 64u32));
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 4095u32));
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 4096u32));
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 131072u32));
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 4294967295u32));
+    // Duplicate insertions stay idempotent
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 64u32));
+    require_true(|sb|::bitset_builder_set(@mutable bufs.builder, 131072u32));
+
+    |sb|::bitset_builder_finish(@bufs.builder, @mutable bufs.set);
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 0u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 63u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 64u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 4095u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 4096u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 131072u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 4294967295u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 1u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 62u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 65u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 4094u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 4097u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 131071u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 4294967294u32));
+
+    // Rank checks: word 0 has bits 0 and 63 -> bit 0 has rank 0, bit 63 has rank 1
+    let r0: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank(@bufs.set, 0u32);
+    let r63: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank(@bufs.set, 63u32);
+    let r64: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank(@bufs.set, 64u32);
+    require_true(r0.present && r0.word_index == 0u64 && r0.rank == 0u64);
+    require_true(r63.present && r63.word_index == 0u64 && r63.rank == 1u64);
+    require_true(r64.present && r64.word_index == 1u64 && r64.rank == 0u64);
+    require_true(!|sb|::sparse_bitset_word_and_rank(@bufs.set, 2u32).present);
+
+    // Offset dense contiguous words (words 10, 11, 12) exercise O(1) distance fast path
+    |sb|::sparse_bitset_init(@mutable bufs.set);
+    require_true(|sb|::sparse_bitset_set(@mutable bufs.set, 640u32));
+    require_true(|sb|::sparse_bitset_set(@mutable bufs.set, 704u32));
+    require_true(|sb|::sparse_bitset_set(@mutable bufs.set, 768u32));
+    require_true(!|sb|::sparse_bitset_test(@bufs.set, 639u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 640u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 704u32));
+    require_true(|sb|::sparse_bitset_test(@bufs.set, 768u32));
+    require_true(|sb|::sparse_bitset_max_word_count(@bufs.set) == 13u64);
+
+    // RegisterSpan interior detection
+    let s0: |sb|::RegisterSpan = |sb|::register_span_at(2u64);
+    let s1: |sb|::RegisterSpan = |sb|::register_span_include(s0, 2u64);
+    let s2: |sb|::RegisterSpan = |sb|::register_span_include(s1, 63u64);
+    let s3: |sb|::RegisterSpan = |sb|::register_span_include(s2, 64u64);
+    require_true(s1.first == 2u64 && s1.last == 2u64 && !s1.has_interior);
+    require_true(s2.first == 2u64 && s2.last == 63u64 && !s2.has_interior);
+    require_true(s3.first == 2u64 && s3.last == 64u64 && s3.has_interior);
+}
