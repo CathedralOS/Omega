@@ -3978,16 +3978,16 @@ mod tests {
                         });
                     };
                     push(K::CompareI64, keys.compare_i64, &[0, 1]);
+                    push(
+                        K::MaterializeI64 {
+                            value: IntegerValue::Unsigned(immediate),
+                        },
+                        keys.materialize_i64,
+                        &[2],
+                    );
                     if kind == K::BitwiseNotI64 {
                         push(kind, keys.copy_i64, &[1, 3]);
                     } else {
-                        push(
-                            K::MaterializeI64 {
-                                value: IntegerValue::Unsigned(immediate),
-                            },
-                            keys.materialize_i64,
-                            &[2],
-                        );
                         if kind == K::WrappingAddI64 {
                             push(kind, keys.add_i64, &[1, 2, 3]);
                         } else {
@@ -4003,6 +4003,18 @@ mod tests {
                     );
                     let (mut f, env, keys, class) =
                         build_single_block_fn(target, 2, 3, insts, VirtualRegisterId(4));
+                    for inst in &f.blocks[0].instructions {
+                        for operand in &inst.operands {
+                            if operand.access == RegisterOperandAccess::Def {
+                                Arc::make_mut(&mut f.contracts).virtual_registers
+                                    [operand.virtual_register.0 as usize]
+                                    .origin = VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: inst.id,
+                                    operand: operand.operand,
+                                };
+                            }
+                        }
+                    }
                     optimize_function_aegraph(&mut f, &env, &keys, class, None);
                     let body = &f.blocks[0].instructions;
                     if let Some(transform) =

@@ -264,8 +264,12 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::MaterializeBooleanI64LessOrEqual => (Fam::MaterializeBooleanI64LessOrEqual, S::Cset(enc::LE)),
         Kind::SelectI64 { condition } => (Fam::SelectI64, S::Csel(aarch64_select_cond(condition), 0)),
         Kind::SelectTransformedI64 { condition, transform } => {
-            use selected_instructions::SelectArmTransform::*;
-            let bits = match transform { Increment => 1 << 10, Invert => 1 << 30, Negate => (1 << 30) | (1 << 10) };
+            use selected_instructions::SelectArmTransform as T;
+            let bits = match transform {
+                T::Increment => 1 << 10,
+                T::Invert => 1 << 30,
+                T::Negate => (1 << 30) | (1 << 10),
+            };
             (Fam::SelectI64, S::Csel(aarch64_select_cond(condition), bits))
         },
         Kind::ConditionalCompareI64 { condition, nzcv } => (
