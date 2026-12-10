@@ -1,0 +1,371 @@
+// 1:1 port of `structural/content_transformations/forwarding.rs`.
+// Version: 0 = Entry, 1 = Current
+// TermKind: 0 = Projection, 1 = Separate
+public data ContentLawSide [copy] {
+    is_projection: bool;
+    projection: u64;
+    root_place: u64;
+    version: u64;
+    path_tag: u64;
+    has_case_step: bool;
+}
+
+public data ContentLaw [copy] {
+    algebra: u64;
+    left: ContentLawSide;
+    right: ContentLawSide;
+}
+
+public data ForwardingSubjects [copy] {
+    ok: bool;
+    code: u64;
+    projection: u64;
+    entry_place: u64;
+    entry_path_tag: u64;
+    entry_has_case: bool;
+    output_place: u64;
+    output_path_tag: u64;
+    output_has_case: bool;
+}
+
+public machine projection_subjects(
+    law: ContentLaw
+) -> ForwardingSubjects {
+    transition (law.left.is_projection && law.right.is_projection) {
+        false ->
+            ForwardingSubjects {
+                ok: false,
+                code: 1u64,
+                projection: 0u64,
+                entry_place: 0u64,
+                entry_path_tag: 0u64,
+                entry_has_case: false,
+                output_place: 0u64,
+                output_path_tag: 0u64,
+                output_has_case: false
+            },
+        true -> {
+            transition (law.left.version == 0u64 && law.right.version == 1u64) {
+                true -> {
+                    transition (law.left.projection == law.right.projection) {
+                        true ->
+                            ForwardingSubjects {
+                                ok: true,
+                                code: 0u64,
+                                projection: law.left.projection,
+                                entry_place: law.left.root_place,
+                                entry_path_tag: law.left.path_tag,
+                                entry_has_case: law.left.has_case_step,
+                                output_place: law.right.root_place,
+                                output_path_tag: law.right.path_tag,
+                                output_has_case: law.right.has_case_step
+                            },
+                        false ->
+                            ForwardingSubjects {
+                                ok: false,
+                                code: 3u64,
+                                projection: 0u64,
+                                entry_place: 0u64,
+                                entry_path_tag: 0u64,
+                                entry_has_case: false,
+                                output_place: 0u64,
+                                output_path_tag: 0u64,
+                                output_has_case: false
+                            }
+                    }
+                },
+                false -> {
+                    transition (law.left.version == 1u64 && law.right.version == 0u64) {
+                        true -> {
+                            transition (law.left.projection == law.right.projection) {
+                                true ->
+                                    ForwardingSubjects {
+                                        ok: true,
+                                        code: 0u64,
+                                        projection: law.left.projection,
+                                        entry_place: law.right.root_place,
+                                        entry_path_tag: law.right.path_tag,
+                                        entry_has_case: law.right.has_case_step,
+                                        output_place: law.left.root_place,
+                                        output_path_tag: law.left.path_tag,
+                                        output_has_case: law.left.has_case_step
+                                    },
+                                false ->
+                                    ForwardingSubjects {
+                                        ok: false,
+                                        code: 3u64,
+                                        projection: 0u64,
+                                        entry_place: 0u64,
+                                        entry_path_tag: 0u64,
+                                        entry_has_case: false,
+                                        output_place: 0u64,
+                                        output_path_tag: 0u64,
+                                        output_has_case: false
+                                    }
+                            }
+                        },
+                        false ->
+                            ForwardingSubjects {
+                                ok: false,
+                                code: 2u64,
+                                projection: 0u64,
+                                entry_place: 0u64,
+                                entry_path_tag: 0u64,
+                                entry_has_case: false,
+                                output_place: 0u64,
+                                output_path_tag: 0u64,
+                                output_has_case: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// BodyOpKind:
+//   0 = MoveStructuralValue / MoveStructuralField / DecomposeStructuralValue
+//       / EstablishRecord / EstablishStructuralCase / EstablishStructuralArray
+//       / StructuralLeafCopy / PrimitiveScalarRead
+//   1 = DirectCall or BoundaryCall
+//   2 = MutatingOrOtherOp
+public data ForwardingOp [copy] {
+    kind: u64;
+    has_structural_result: bool;
+    all_structural_args_owned: bool;
+}
+
+public machine operation_allowed_in_forwarding(
+    op: ForwardingOp
+) -> bool {
+    transition (op.kind) {
+        0u64 -> true,
+        1u64 -> {
+            op.has_structural_result && op.all_structural_args_owned
+        },
+        _ -> false
+    }
+}
+
+machine all_ops_allowed_loop(
+    ops: @[ForwardingOp],
+    idx: u64
+) -> bool
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    transition (idx >= ops.length) {
+        true -> true,
+        false -> {
+            transition (operation_allowed_in_forwarding(ops[idx])) {
+                true -> all_ops_allowed_loop(ops, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public data EntryClaimRow [copy] {
+    claim: u64;
+    input_place: u64;
+    path_tag: u64;
+    projection: u64;
+    algebra: u64;
+    owned_entry_matches: bool;
+}
+
+data ClaimLookup [copy] {
+    count: u64;
+    claim: u64;
+}
+
+machine find_unique_entry_claim_loop(
+    rows: @[EntryClaimRow],
+    place: u64,
+    path_tag: u64,
+    projection: u64,
+    algebra: u64,
+    idx: u64,
+    found_claim: u64,
+    count: u64
+) -> ClaimLookup
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition (idx >= rows.length) {
+        true -> ClaimLookup { count: count, claim: found_claim },
+        false -> {
+            let r: EntryClaimRow = rows[idx];
+            transition (r.input_place == place && r.path_tag == path_tag && r.projection == projection && r.algebra == algebra && r.owned_entry_matches) {
+                true -> {
+                    transition (count == 0u64) {
+                        true -> find_unique_entry_claim_loop(rows, place, path_tag, projection, algebra, idx + 1u64, r.claim, 1u64),
+                        false -> ClaimLookup { count: 2u64, claim: found_claim }
+                    }
+                },
+                false -> find_unique_entry_claim_loop(rows, place, path_tag, projection, algebra, idx + 1u64, found_claim, count)
+            }
+        }
+    }
+}
+
+// BlockTermKind:
+//   0 = CleanTransfer (Jump / Conditional / StructuralCase / Crash / EliminateEmpty)
+//   1 = ReturnStructural
+//   2 = OtherTerminator (Return / ReturnUnit / InvokeNoNormal / etc.)
+public data ForwardingBlockTerm [copy] {
+    kind: u64;
+    has_invoked_cleanup: bool;
+    has_unique_returned_claim_at_path: bool;
+    returned_single_root_claim: u64;
+}
+
+public data ForwardingOutcome [copy] {
+    ok: bool;
+    code: u64;
+    claim: u64;
+}
+
+machine check_blocks_loop(
+    blocks: @[ForwardingBlockTerm],
+    expected_claim: u64,
+    idx: u64,
+    saw_return: bool
+) -> ForwardingOutcome
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition (idx >= blocks.length) {
+        true -> {
+            transition (saw_return) {
+                true -> ForwardingOutcome { ok: true, code: 0u64, claim: expected_claim },
+                false -> ForwardingOutcome { ok: false, code: 10u64, claim: 0u64 }
+            }
+        },
+        false -> {
+            let b: ForwardingBlockTerm = blocks[idx];
+            transition (b.has_invoked_cleanup) {
+                true -> ForwardingOutcome { ok: false, code: 7u64, claim: 0u64 },
+                false -> {
+                    transition (b.kind) {
+                        0u64 -> check_blocks_loop(blocks, expected_claim, idx + 1u64, saw_return),
+                        1u64 -> {
+                            transition (b.has_unique_returned_claim_at_path) {
+                                false -> ForwardingOutcome { ok: false, code: 8u64, claim: 0u64 },
+                                true -> {
+                                    transition (b.returned_single_root_claim == expected_claim) {
+                                        true -> check_blocks_loop(blocks, expected_claim, idx + 1u64, true),
+                                        false -> ForwardingOutcome { ok: false, code: 9u64, claim: 0u64 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> ForwardingOutcome { ok: false, code: 11u64, claim: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_forwarding_body(
+    law: ContentLaw,
+    result_place: u64,
+    formal_is_owned: bool,
+    entry_claims: @[EntryClaimRow],
+    ops: @[ForwardingOp],
+    blocks: @[ForwardingBlockTerm]
+) -> ForwardingOutcome {
+    let sub: ForwardingSubjects = projection_subjects(law);
+    transition (sub.ok) {
+        false -> ForwardingOutcome { ok: false, code: sub.code, claim: 0u64 },
+        true -> {
+            transition (sub.output_place == result_place && formal_is_owned) {
+                false -> ForwardingOutcome { ok: false, code: 4u64, claim: 0u64 },
+                true -> {
+                    transition (sub.entry_has_case || sub.output_has_case) {
+                        true -> ForwardingOutcome { ok: false, code: 5u64, claim: 0u64 },
+                        false -> {
+                            let lu: ClaimLookup = find_unique_entry_claim_loop(
+                                entry_claims,
+                                sub.entry_place,
+                                sub.entry_path_tag,
+                                sub.projection,
+                                law.algebra,
+                                0u64,
+                                0u64,
+                                0u64
+                            );
+                            transition (lu.count == 1u64) {
+                                false -> ForwardingOutcome { ok: false, code: 6u64, claim: 0u64 },
+                                true -> {
+                                    transition (all_ops_allowed_loop(ops, 0u64)) {
+                                        false -> ForwardingOutcome { ok: false, code: 12u64, claim: 0u64 },
+                                        true -> check_blocks_loop(blocks, lu.claim, 0u64, false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data CalleeGuaranteeRow [copy] {
+    is_conservation: bool;
+    law: ContentLaw;
+    proved_claim: u64;
+}
+
+machine select_call_input_loop(
+    rows: @[CalleeGuaranteeRow],
+    result_place: u64,
+    wanted_path_tag: u64,
+    wanted_projection: u64,
+    idx: u64,
+    has_found: bool,
+    found_claim: u64
+) -> ForwardingOutcome
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition (idx >= rows.length) {
+        true -> {
+            transition (has_found) {
+                true -> ForwardingOutcome { ok: true, code: 0u64, claim: found_claim },
+                false -> ForwardingOutcome { ok: false, code: 20u64, claim: 0u64 }
+            }
+        },
+        false -> {
+            let row: CalleeGuaranteeRow = rows[idx];
+            transition (row.is_conservation) {
+                false -> select_call_input_loop(rows, result_place, wanted_path_tag, wanted_projection, idx + 1u64, has_found, found_claim),
+                true -> {
+                    let sub: ForwardingSubjects = projection_subjects(row.law);
+                    transition (sub.ok && sub.projection == wanted_projection && sub.output_place == result_place && sub.output_path_tag == wanted_path_tag) {
+                        false -> select_call_input_loop(rows, result_place, wanted_path_tag, wanted_projection, idx + 1u64, has_found, found_claim),
+                        true -> {
+                            transition (has_found && found_claim != row.proved_claim) {
+                                true -> ForwardingOutcome { ok: false, code: 21u64, claim: 0u64 },
+                                false -> select_call_input_loop(rows, result_place, wanted_path_tag, wanted_projection, idx + 1u64, true, row.proved_claim)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_call_input(
+    rows: @[CalleeGuaranteeRow],
+    result_place: u64,
+    wanted_path_tag: u64,
+    wanted_projection: u64
+) -> ForwardingOutcome {
+    select_call_input_loop(rows, result_place, wanted_path_tag, wanted_projection, 0u64, false, 0u64)
+}

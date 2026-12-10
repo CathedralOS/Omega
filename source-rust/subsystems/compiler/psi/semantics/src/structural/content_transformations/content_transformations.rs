@@ -67,7 +67,7 @@ pub fn structural_path<'a>(
     root: StructuralTypeId,
     segments: &[ContentPlaceSegment],
 ) -> Option<Vec<StructuralPathSegment>> {
-    let mut path = Vec::new();
+    let mut path = Vec::with_capacity(segments.len());
     for segment in segments {
         path.push(match segment {
             ContentPlaceSegment::Field(identity) => {
@@ -136,18 +136,20 @@ pub(crate) fn claim_term(bindings: &[ContentClaimProjection]) -> Result<ContentT
     {
         return Err("content transformation requires current claim projections");
     }
-    let mut terms = bindings
+    if let [single] = bindings {
+        return Ok(ContentTerm::Projection {
+            projection: single.projection,
+            subject: single.subject.clone(),
+        });
+    }
+    let terms = bindings
         .iter()
         .map(|binding| ContentTerm::Projection {
             projection: binding.projection,
             subject: binding.subject.clone(),
         })
         .collect::<Vec<_>>();
-    if terms.len() == 1 {
-        Ok(terms.remove(0))
-    } else {
-        ContentTerm::separate(terms).map_err(|_| "content transformation repeats a projection")
-    }
+    ContentTerm::separate(terms).map_err(|_| "content transformation repeats a projection")
 }
 
 pub fn place_type(
@@ -301,10 +303,14 @@ pub fn validate_parent_memberships(
             });
         }
     }
-    actual.sort();
-    actual.dedup();
-    expected.sort();
-    expected.dedup();
+    if actual.len() > 1 {
+        actual.sort();
+        actual.dedup();
+    }
+    if expected.len() > 1 {
+        expected.sort();
+        expected.dedup();
+    }
     if actual != expected {
         return Err("content inputs differ from the parent's complete current membership roster");
     }
@@ -336,11 +342,15 @@ pub(crate) fn validate_contract(
     {
         return Err("content transformation rosters are not strictly canonical");
     }
-    let arguments = std::iter::once(source).chain(parents).collect::<Vec<_>>();
-    for (position, argument) in arguments.iter().enumerate() {
+    if source.access != StructuralAccess::Owned || source.place == result.place {
+        return Err("content transformation requires disjoint owned operands");
+    }
+    for (position, argument) in parents.iter().enumerate() {
         if argument.access != StructuralAccess::Owned
             || argument.place == result.place
-            || arguments[..position].iter().any(|previous| {
+            || (source.place == argument.place
+                && crate::structural_paths_may_overlap(&source.path, &argument.path))
+            || parents[..position].iter().any(|previous| {
                 previous.place == argument.place
                     && crate::structural_paths_may_overlap(&previous.path, &argument.path)
             })
@@ -492,8 +502,12 @@ pub fn validate_memberships(
             }
         }
     }
-    whole.sort();
-    projected.sort();
+    if whole.len() > 1 {
+        whole.sort();
+    }
+    if projected.len() > 1 {
+        projected.sort();
+    }
     if whole != result.qualifications || projected != result.projected_qualifications {
         return Err("content result memberships differ from inherited and derived occurrences");
     }

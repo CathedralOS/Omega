@@ -34,6 +34,13 @@ fn checked_returns_with(
     analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
     machine: &TerminalMachine,
 ) -> Result<Vec<(usize, Vec<ClaimId>)>, super::ConservationRefusal> {
+    if !machine
+        .ensures
+        .iter()
+        .any(|clause| matches!(clause.proposition, Proposition::ContentConservation(_)))
+    {
+        return Ok(Vec::new());
+    }
     let mut proved = Vec::new();
     let mut origins = ancestry::OriginTraversal::unchanged_content().with_analyses(analyses);
     let types = crate::descriptor_lifetimes::locations::IndexedOrSlice::new(
