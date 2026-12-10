@@ -4,7 +4,6 @@ We construct whole-function exit contracts from the current machine layout, chec
 Artifact validation calls `validate_exit_record_for_current_layout` after separately validating the layout and optimization. That path checks the stored contract independently, including callee-saved and link-register effects, returns, process exits and authored crashes. Original-input correspondence is checked separately from these current-output obligations.
 */
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use machine_code::FunctionFragmentControlProvenance as Control;
@@ -40,6 +39,105 @@ use frame_admission::frame_layout::{
 use machine_code::TargetFrameProtocolEncodingPlan;
 
 pub(crate) use machine_code::exit_requirements::WholeFunctionExitContractError;
+
+#[derive(Default, Clone, PartialEq, Eq)]
+pub(super) struct UnitSet {
+    low: u128,
+    high: Vec<RegisterUnitId>,
+}
+
+impl UnitSet {
+    pub(super) fn from_slice(units: &[RegisterUnitId]) -> Self {
+        let mut set = Self::default();
+        for &unit in units {
+            set.insert(unit);
+        }
+        set
+    }
+
+    #[inline]
+    pub(super) fn insert(&mut self, unit: RegisterUnitId) {
+        if (unit.0 as usize) < 128 {
+            self.low |= 1u128 << unit.0;
+        } else if let Err(pos) = self.high.binary_search(&unit) {
+            self.high.insert(pos, unit);
+        }
+    }
+
+    #[inline]
+    pub(super) fn contains(&self, unit: &RegisterUnitId) -> bool {
+        if (unit.0 as usize) < 128 {
+            (self.low & (1u128 << unit.0)) != 0
+        } else {
+            !self.high.is_empty() && self.high.binary_search(unit).is_ok()
+        }
+    }
+
+    pub(super) fn to_sorted_vec(&self) -> Vec<RegisterUnitId> {
+        let low_count = self.low.count_ones() as usize;
+        if low_count == 0 && self.high.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(low_count + self.high.len());
+        let mut bits = self.low;
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as u16;
+            bits &= bits - 1;
+            out.push(RegisterUnitId(bit));
+        }
+        out.extend_from_slice(&self.high);
+        out
+    }
+
+    pub(super) fn eq_sorted_slice(&self, expected: &[RegisterUnitId]) -> bool {
+        let low_count = self.low.count_ones() as usize;
+        if expected.len() != low_count + self.high.len() {
+            return false;
+        }
+        let mut idx = 0usize;
+        let mut bits = self.low;
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as u16;
+            bits &= bits - 1;
+            if expected[idx] != RegisterUnitId(bit) {
+                return false;
+            }
+            idx += 1;
+        }
+        expected[idx..] == self.high[..]
+    }
+}
+
+pub(super) fn sorted_dedup_index<K: Copy + Ord, V>(
+    iter: impl IntoIterator<Item = (K, V)>,
+) -> Vec<(K, V)> {
+    let mut entries: Vec<(K, V)> = iter.into_iter().collect();
+    if entries.len() > 1 {
+        entries.sort_by_key(|a| a.0);
+        let mut write = 0usize;
+        let len = entries.len();
+        for read in 0..len {
+            if read + 1 < len && entries[read].0 == entries[read + 1].0 {
+                continue;
+            }
+            if write != read {
+                entries.swap(write, read);
+            }
+            write += 1;
+        }
+        entries.truncate(write);
+    }
+    entries
+}
+
+#[inline]
+pub(super) fn lookup_sorted<K: Copy + Ord, V>(entries: &[(K, V)], key: K) -> Option<&V> {
+    entries
+        .binary_search_by_key(&key, |&(k, _)| k)
+        .ok()
+        .map(|pos| &entries[pos].1)
+}
+
 #[derive(Clone, Copy)]
 enum EntryAssumptionKind {
     ActivationStack,
@@ -62,9 +160,9 @@ struct ValidationInputs<'a> {
 struct ValidationContext {
     stack_pointer: RegisterViewId,
     link_register: Option<RegisterViewId>,
-    stack_units: BTreeSet<RegisterUnitId>,
-    link_units: BTreeSet<RegisterUnitId>,
-    callee_saved: BTreeSet<RegisterUnitId>,
+    stack_units: UnitSet,
+    link_units: UnitSet,
+    callee_saved: UnitSet,
 }
 
 /// The ABI exit checks read the admitted obligations, frame and resolved offsets.

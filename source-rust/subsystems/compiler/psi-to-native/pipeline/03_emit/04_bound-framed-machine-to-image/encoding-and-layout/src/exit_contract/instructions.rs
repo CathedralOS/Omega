@@ -3,17 +3,19 @@ use super::*;
 pub(super) fn frame_permissions(
     physical: &ValidatedPhysicalRegisterModel,
     frame: Option<&FunctionTargetFrameLayout>,
-) -> Result<(BTreeSet<RegisterUnitId>, bool), WholeFunctionExitContractError> {
+) -> Result<(UnitSet, bool), WholeFunctionExitContractError> {
     let Some(frame) = frame else {
-        return Ok((BTreeSet::new(), false));
+        return Ok((UnitSet::default(), false));
     };
-    let mut units = BTreeSet::new();
+    let mut units = UnitSet::default();
     for slot in &frame.callee_save_slots {
         let view = physical
             .model()
             .view(slot.storage_view)
             .ok_or(WholeFunctionExitContractError::InvalidConvention)?;
-        units.extend(view.units.iter().copied());
+        for &unit in &view.units {
+            units.insert(unit);
+        }
     }
     Ok((
         units,
@@ -28,12 +30,12 @@ pub(super) fn frame_permissions(
 pub(super) fn validate_preservation_writes(
     machine: &ExitRowRequirements,
     encoding: &ExitInstructionEncoding,
-    callee_saved: &BTreeSet<RegisterUnitId>,
-    link_units: &BTreeSet<RegisterUnitId>,
-    allowed_callee_saved: &BTreeSet<RegisterUnitId>,
+    callee_saved: &UnitSet,
+    link_units: &UnitSet,
+    allowed_callee_saved: &UnitSet,
     allow_link_write: bool,
     instruction: SelectedInstructionId,
-    modified_callee_saved: &mut BTreeSet<RegisterUnitId>,
+    modified_callee_saved: &mut UnitSet,
     encoded: &machine_code::SelectedFormEncodedRowStore,
 ) -> Result<(), WholeFunctionExitContractError> {
     let mut validate = |unit: &RegisterUnitId| {
@@ -439,30 +441,36 @@ pub(super) fn view<'model>(
     )
 }
 
+pub(super) type UniqueLayoutRows<'a> = Vec<(
+    (MachineId, SelectedInstructionId),
+    (
+        &'a machine_code::ResolvedSelectedBlockLayout,
+        &'a ResolvedSelectedFormRow,
+    ),
+)>;
+
 pub(super) fn unique_layout_rows(
     layout: &ResolvedMachineLayout,
-) -> Result<
-    BTreeMap<
-        (MachineId, SelectedInstructionId),
-        (
-            &machine_code::ResolvedSelectedBlockLayout,
-            &ResolvedSelectedFormRow,
-        ),
-    >,
-    WholeFunctionExitContractError,
-> {
+) -> Result<UniqueLayoutRows<'_>, WholeFunctionExitContractError> {
     use WholeFunctionExitContractError::DuplicateInstruction;
-    let mut rows = BTreeMap::new();
+    let total: usize = layout
+        .functions()
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .map(|b| b.instructions.len())
+        .sum();
+    let mut rows = Vec::with_capacity(total);
     for function in layout.functions() {
         for block in &function.blocks {
             for row in &block.instructions {
-                if rows
-                    .insert((function.machine, row.instruction), (block, row))
-                    .is_some()
-                {
-                    return Err(DuplicateInstruction(row.instruction));
-                }
+                rows.push(((function.machine, row.instruction), (block, row)));
             }
+        }
+    }
+    if rows.len() > 1 {
+        rows.sort_unstable_by_key(|&(key, _)| key);
+        if let Some(dup) = rows.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(DuplicateInstruction(dup[0].0.1));
         }
     }
     Ok(rows)
@@ -470,7 +478,7 @@ pub(super) fn unique_layout_rows(
 
 pub(super) fn transformed_implicit_writes_any(
     encoding: &ExitInstructionEncoding,
-    units: &BTreeSet<RegisterUnitId>,
+    units: &UnitSet,
     encoded: &machine_code::SelectedFormEncodedRowStore,
 ) -> bool {
     encoded

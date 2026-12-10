@@ -109,11 +109,11 @@ pub(super) fn check_validation_context(
     Ok(ValidationContext {
         stack_pointer: stack.id,
         link_register: link.map(|link| link.id),
-        stack_units: stack.units.iter().copied().collect(),
+        stack_units: UnitSet::from_slice(&stack.units),
         link_units: link
-            .map(|link| link.units.iter().copied().collect())
+            .map(|link| UnitSet::from_slice(&link.units))
             .unwrap_or_default(),
-        callee_saved: convention.callee_saved.iter().copied().collect(),
+        callee_saved: UnitSet::from_slice(&convention.callee_saved),
     })
 }
 
@@ -144,11 +144,18 @@ pub(super) fn check_ordinary_exit_roster(
     }
     let encoded = &encoding.decoded;
     let layout_rows = unique_layout_rows(layout)?;
-    let mut seen = BTreeSet::new();
+    let mut seen: Vec<MachineId> = Vec::with_capacity(contract.functions.len());
     for (claimed, function) in contract.functions.iter().zip(&selected.functions) {
+        let inserted = match seen.binary_search(&claimed.machine) {
+            Ok(_) => false,
+            Err(pos) => {
+                seen.insert(pos, claimed.machine);
+                true
+            }
+        };
         require_artifact(
             claimed.machine == function.machine
-                && seen.insert(claimed.machine)
+                && inserted
                 && claimed.entry_block == function.entry_block
                 && claimed.body_stack_delta == 0,
         )?;
@@ -199,7 +206,7 @@ pub(super) fn check_ordinary_exit_roster(
                     row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
                 })
             });
-        let mut modified = BTreeSet::new();
+        let mut modified = UnitSet::default();
         let mut returns = claimed.returns.iter();
         let mut process_exits = claimed.process_exits.iter();
         let mut crashes = claimed.crashes.iter();
@@ -232,9 +239,8 @@ pub(super) fn check_ordinary_exit_roster(
                 }
                 let key = (claimed.machine, instruction.id);
                 let encoding_row = &actual.encoding;
-                let (resolved_block, resolved) = layout_rows
-                    .get(&key)
-                    .ok_or(MissingInstruction(instruction.id))?;
+                let &(resolved_block, resolved) =
+                    lookup_sorted(&layout_rows, key).ok_or(MissingInstruction(instruction.id))?;
                 let relaxed_comparison = contract.layout_custody.relax_conditional_branches
                     && (instruction.comparison_branch() == Some(actual.alternative.key.family))
                     && actual.alternative.key.variant == 0
@@ -408,13 +414,7 @@ pub(super) fn check_ordinary_exit_roster(
                 claimed.machine,
             ));
         }
-        require_artifact(
-            claimed
-                .modified_callee_saved_units
-                .iter()
-                .copied()
-                .eq(modified),
-        )?;
+        require_artifact(modified.eq_sorted_slice(&claimed.modified_callee_saved_units))?;
     }
     Ok(())
 }
