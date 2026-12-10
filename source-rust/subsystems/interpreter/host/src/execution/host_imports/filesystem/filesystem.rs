@@ -11,7 +11,7 @@ close operations mark the guest descriptor or handle uncertain so OS number
 reuse cannot revive a stale guest handle.
 */
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType};
@@ -56,7 +56,7 @@ pub(super) struct FilesystemContext {
     /// The runner's private namespace; when present it answers every Linux
     /// kernel filesystem call instead of `linux`.
     private: Option<Rc<PrivateFilesystem>>,
-    descriptors: Rc<RefCell<BTreeMap<i32, NativeDescriptor>>>,
+    descriptors: Rc<RefCell<GuestDescriptorTable>>,
 }
 
 struct PrivateFilesystem {
@@ -69,6 +69,66 @@ struct PrivateFilesystem {
 enum NativeDescriptor {
     Open(i32),
     Uncertain, // Failed close may have retired the OS number; never let reuse revive a guest handle.
+}
+
+#[derive(Default)]
+struct GuestDescriptorTable {
+    entries: Vec<Option<NativeDescriptor>>,
+}
+
+impl GuestDescriptorTable {
+    fn slot_index(guest: i32) -> Option<usize> {
+        guest
+            .checked_sub(3)
+            .and_then(|offset| usize::try_from(offset).ok())
+    }
+
+    fn get(&self, guest: i32) -> Option<&NativeDescriptor> {
+        Self::slot_index(guest)
+            .and_then(|index| self.entries.get(index))
+            .and_then(Option::as_ref)
+    }
+
+    fn acquire(&mut self, native: i32) -> Result<i32, TerminalEffectRejection> {
+        if let Some(index) = self.entries.iter().position(Option::is_none) {
+            let guest = i32::try_from(index)
+                .ok()
+                .and_then(|offset| offset.checked_add(3))
+                .ok_or_else(|| rejection("guest filesystem descriptor namespace is exhausted"))?;
+            self.entries[index] = Some(NativeDescriptor::Open(native));
+            return Ok(guest);
+        }
+        let index = self.entries.len();
+        let guest = i32::try_from(index)
+            .ok()
+            .and_then(|offset| offset.checked_add(3))
+            .ok_or_else(|| rejection("guest filesystem descriptor namespace is exhausted"))?;
+        self.entries.push(Some(NativeDescriptor::Open(native)));
+        Ok(guest)
+    }
+
+    fn close_succeeded(&mut self, guest: i32) {
+        if let Some(slot) = Self::slot_index(guest).and_then(|index| self.entries.get_mut(index)) {
+            *slot = None;
+        }
+    }
+
+    fn mark_uncertain(&mut self, guest: i32) {
+        if let Some(slot @ Some(_)) =
+            Self::slot_index(guest).and_then(|index| self.entries.get_mut(index))
+        {
+            *slot = Some(NativeDescriptor::Uncertain);
+        }
+    }
+
+    #[cfg(test)]
+    fn insert_for_test(&mut self, guest: i32, state: NativeDescriptor) {
+        let index = Self::slot_index(guest).expect("test guest descriptor must be >= 3");
+        if index >= self.entries.len() {
+            self.entries.resize_with(index + 1, || None);
+        }
+        self.entries[index] = Some(state);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -291,7 +351,7 @@ impl FilesystemContext {
             darwin_mapped,
             #[cfg(target_os = "macos")]
             darwin_errno,
-            descriptors: Rc::new(RefCell::new(BTreeMap::new())),
+            descriptors: Rc::new(RefCell::new(GuestDescriptorTable::default())),
             linux: Rc::new(RefCell::new(linux)),
             private,
         })
@@ -333,7 +393,7 @@ impl FilesystemContext {
     }
 
     pub(super) fn declared_files(&self) -> Result<crate::ObservedFiles, TerminalRuntimeError> {
-        let mut observed = BTreeMap::new();
+        let mut observed = crate::ObservedFiles::new();
         if let Some(private) = &self.private {
             let state = private.state.borrow();
             let mut remaining = private.capture_bytes;
@@ -929,7 +989,7 @@ impl LibcFilesystemCall {
         *guest = i128::from(if current_directory && guest_descriptor == -2 {
             -2
         } else {
-            match self.context.descriptors.borrow().get(&guest_descriptor) {
+            match self.context.descriptors.borrow().get(guest_descriptor) {
                 Some(NativeDescriptor::Open(native)) => *native,
                 Some(NativeDescriptor::Uncertain) => {
                     return Err(rejection(
@@ -981,9 +1041,9 @@ impl LibcFilesystemCall {
                 .map_err(|_| rejection("closed descriptor exceeds its carrier"))?;
             let mut descriptors = self.context.descriptors.borrow_mut();
             if *value == 0 {
-                descriptors.remove(&guest);
-            } else if let Some(state) = descriptors.get_mut(&guest) {
-                *state = NativeDescriptor::Uncertain;
+                descriptors.close_succeeded(guest);
+            } else {
+                descriptors.mark_uncertain(guest);
             }
             return Ok(result);
         }
@@ -994,13 +1054,7 @@ impl LibcFilesystemCall {
             DescriptorEffect::Acquire | DescriptorEffect::OpenAt | DescriptorEffect::Duplicate => {
                 let native = i32::try_from(*value)
                     .map_err(|_| rejection("native descriptor exceeds its OS carrier"))?;
-                let mut descriptors = self.context.descriptors.borrow_mut();
-                let guest = (3..=i32::MAX)
-                    .find(|candidate| !descriptors.contains_key(candidate))
-                    .ok_or_else(|| {
-                        rejection("guest filesystem descriptor namespace is exhausted")
-                    })?;
-                descriptors.insert(guest, NativeDescriptor::Open(native));
+                let guest = self.context.descriptors.borrow_mut().acquire(native)?;
                 *value = i128::from(guest);
             }
             _ => {}
@@ -1216,7 +1270,7 @@ mod tests {
         call.context
             .descriptors
             .borrow_mut()
-            .insert(3, NativeDescriptor::Open(91));
+            .insert_for_test(3, NativeDescriptor::Open(91));
         assert!(!call.modeled_stream(&[descriptor(3)]));
         assert!(call.arguments(&[descriptor(3)]).is_err());
         assert!(call.arguments(&[descriptor(-1)]).is_err());
@@ -1228,7 +1282,7 @@ mod tests {
         call.context
             .descriptors
             .borrow_mut()
-            .insert(3, NativeDescriptor::Open(91));
+            .insert_for_test(3, NativeDescriptor::Open(91));
         assert_eq!(call.arguments(&[descriptor(3)]).unwrap(), [descriptor(91)]);
         assert_eq!(
             call.arguments(&[descriptor(999)]).unwrap(),
@@ -1249,7 +1303,7 @@ mod tests {
         call.context
             .descriptors
             .borrow_mut()
-            .insert(3, NativeDescriptor::Open(91));
+            .insert_for_test(3, NativeDescriptor::Open(91));
         let offset = TerminalScalarValue::Integer {
             scalar_type: IntegerType::new(IntegerSign::Signed, 64).unwrap(),
             value: IntegerValue::Signed(123),
@@ -1272,7 +1326,7 @@ mod tests {
         call.context
             .descriptors
             .borrow_mut()
-            .insert(3, NativeDescriptor::Uncertain);
+            .insert_for_test(3, NativeDescriptor::Uncertain);
         assert!(call.arguments(&[descriptor(3), offset.clone()]).is_err());
         call.namespace_admission = Err("unprovided extra service");
         assert!(call.arguments(&[descriptor(999), offset]).is_err());

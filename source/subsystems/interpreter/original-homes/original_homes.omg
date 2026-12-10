@@ -1,0 +1,527 @@
+// Data-oriented POSIX guest descriptor table and native-provider original-home
+// resident/reference/root tables for interpreted Psi execution.
+//
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/`:
+// - `filesystem/filesystem.rs` (`GuestDescriptorTable`)
+// - `native_provider/original_homes.rs` (`NativeContext::homes`,
+//   `OriginalHome::{cells, references}`, and `established_here`)
+
+public const FD_SLOT_EMPTY: u8 = 0u8;
+public const FD_SLOT_OPEN: u8 = 1u8;
+public const FD_SLOT_UNCERTAIN: u8 = 2u8;
+
+public const FD_TRANS_OK: u8 = 0u8;
+public const FD_TRANS_STD_REFUSED: u8 = 1u8;
+public const FD_TRANS_UNCERTAIN: u8 = 2u8;
+public const FD_TRANS_OUTSIDE: u8 = 3u8;
+
+public const HOME_OK: i32 = 0i32;
+public const HOME_ERR_MISMATCH: i32 = -1i32;
+public const HOME_ERR_CAPACITY: i32 = -2i32;
+
+// -----------------------------------------------------------------------------
+// 1. Dense O(1) POSIX guest descriptor table (`guest - 3`)
+// -----------------------------------------------------------------------------
+
+public data GuestDescriptorSlot [copy] {
+    state: u8;
+    native_fd: i32;
+}
+
+public data DescriptorTranslateResult [copy] {
+    status: u8;
+    native_fd: i32;
+}
+
+public data DescriptorAcquireResult [copy] {
+    ok: bool;
+    guest_fd: i32;
+    new_len: u64;
+}
+
+public machine translate_guest_descriptor(
+    slots: @[GuestDescriptorSlot],
+    len: u64,
+    guest_fd: i32,
+    allow_at_fdcwd: bool
+) -> DescriptorTranslateResult
+    requires len <= slots.length
+    terminates?
+{
+    transition (guest_fd >= 0i32 && guest_fd <= 2i32) {
+        true -> DescriptorTranslateResult { status: FD_TRANS_STD_REFUSED, native_fd: -1i32 },
+        false -> {
+            transition (allow_at_fdcwd && guest_fd == -2i32) {
+                true -> DescriptorTranslateResult { status: FD_TRANS_OK, native_fd: -2i32 },
+                false -> {
+                    transition (guest_fd < 3i32) {
+                        true -> DescriptorTranslateResult { status: FD_TRANS_OUTSIDE, native_fd: -1i32 },
+                        false -> {
+                            let idx: u64 = (guest_fd - 3i32) as u64;
+                            transition (idx >= len) {
+                                true -> DescriptorTranslateResult { status: FD_TRANS_OUTSIDE, native_fd: -1i32 },
+                                false -> {
+                                    let slot: GuestDescriptorSlot = slots[idx];
+                                    transition (slot.state == FD_SLOT_OPEN) {
+                                        true -> DescriptorTranslateResult { status: FD_TRANS_OK, native_fd: slot.native_fd },
+                                        false -> {
+                                            transition (slot.state == FD_SLOT_UNCERTAIN) {
+                                                true -> DescriptorTranslateResult { status: FD_TRANS_UNCERTAIN, native_fd: -1i32 },
+                                                false -> DescriptorTranslateResult { status: FD_TRANS_OUTSIDE, native_fd: -1i32 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_empty_fd_slot(
+    slots: @[GuestDescriptorSlot],
+    idx: u64,
+    len: u64
+) -> u64
+    requires idx <= len && len <= slots.length
+    terminates?
+{
+    transition (idx >= len) {
+        true -> len,
+        false -> {
+            transition (slots[idx].state == FD_SLOT_EMPTY) {
+                true -> idx,
+                false -> find_empty_fd_slot(slots, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine acquire_guest_descriptor(
+    slots: @mutable [GuestDescriptorSlot],
+    len: u64,
+    native_fd: i32
+) -> DescriptorAcquireResult
+    requires len <= slots.length && slots.length <= 1048576u64
+    ensures result.new_len <= slots.length
+    terminates?
+{
+    let free_idx: u64 = find_empty_fd_slot(@slots[..], 0u64, len);
+    transition (free_idx < len) {
+        true -> {
+            slots[free_idx] = GuestDescriptorSlot { state: FD_SLOT_OPEN, native_fd: native_fd };
+            DescriptorAcquireResult { ok: true, guest_fd: (free_idx as i32) + 3i32, new_len: len }
+        },
+        false -> {
+            transition (len >= slots.length) {
+                true -> DescriptorAcquireResult { ok: false, guest_fd: -1i32, new_len: len },
+                false -> {
+                    slots[len] = GuestDescriptorSlot { state: FD_SLOT_OPEN, native_fd: native_fd };
+                    DescriptorAcquireResult { ok: true, guest_fd: (len as i32) + 3i32, new_len: len + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+public machine close_guest_descriptor(
+    slots: @mutable [GuestDescriptorSlot],
+    len: u64,
+    guest_fd: i32,
+    succeeded: bool
+)
+    requires len <= slots.length
+    terminates?
+{
+    transition (guest_fd < 3i32) {
+        true -> {
+        },
+        false -> {
+            let idx: u64 = (guest_fd - 3i32) as u64;
+            transition (idx >= len) {
+                true -> {
+                },
+                false -> {
+                    transition (succeeded) {
+                        true -> {
+                            slots[idx] = GuestDescriptorSlot { state: FD_SLOT_EMPTY, native_fd: -1i32 };
+                        },
+                        false -> {
+                            transition (slots[idx].state != FD_SLOT_EMPTY) {
+                                true -> {
+                                    slots[idx] = GuestDescriptorSlot { state: FD_SLOT_UNCERTAIN, native_fd: -1i32 };
+                                },
+                                false -> {
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 2. Sorted original-home root table keyed by `(namespace, allocation)`
+// -----------------------------------------------------------------------------
+
+public data OriginalHomeEntry [copy] {
+    namespace: u64;
+    allocation: u64;
+    home_id: u64;
+    extent: u64;
+    alignment: u64;
+}
+
+public data IndexLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data HomeInsertResult [copy] {
+    status: i32;
+    index: u64;
+    new_count: u64;
+}
+
+machine cmp_root_key(
+    ns_a: u64,
+    alloc_a: u64,
+    ns_b: u64,
+    alloc_b: u64
+) -> i32
+    terminates?
+{
+    transition (ns_a < ns_b) {
+        true -> -1i32,
+        false -> {
+            transition (ns_a > ns_b) {
+                true -> 1i32,
+                false -> {
+                    transition (alloc_a < alloc_b) {
+                        true -> -1i32,
+                        false -> {
+                            transition (alloc_a > alloc_b) {
+                                true -> 1i32,
+                                false -> 0i32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_homes(
+    homes: @[OriginalHomeEntry],
+    lo: u64,
+    hi: u64,
+    namespace: u64,
+    allocation: u64
+) -> IndexLookup
+    requires lo <= hi && hi <= homes.length
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> IndexLookup { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let ord: i32 = cmp_root_key(homes[mid].namespace, homes[mid].allocation, namespace, allocation);
+            transition (ord == 0i32) {
+                true -> IndexLookup { found: true, index: mid },
+                false -> {
+                    transition (ord < 0i32) {
+                        true -> bsearch_homes(homes, mid + 1u64, hi, namespace, allocation),
+                        false -> bsearch_homes(homes, lo, mid, namespace, allocation)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_original_home(
+    homes: @[OriginalHomeEntry],
+    count: u64,
+    namespace: u64,
+    allocation: u64
+) -> IndexLookup
+    requires count <= homes.length
+    terminates?
+{
+    bsearch_homes(homes, 0u64, count, namespace, allocation)
+}
+
+machine shift_homes_right(
+    homes: @mutable [OriginalHomeEntry],
+    dst_idx: u64,
+    stop_idx: u64
+)
+    requires stop_idx <= dst_idx && dst_idx < homes.length
+    terminates?
+{
+    transition (dst_idx == stop_idx) {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = dst_idx - 1u64;
+            homes[dst_idx] = homes[prev];
+            shift_homes_right(homes, prev, stop_idx)
+        }
+    }
+}
+
+public machine ensure_original_home(
+    homes: @mutable [OriginalHomeEntry],
+    count: u64,
+    namespace: u64,
+    allocation: u64,
+    home_id: u64,
+    extent: u64,
+    alignment: u64
+) -> HomeInsertResult
+    requires count <= homes.length
+    ensures result.new_count <= homes.length
+    terminates?
+{
+    let lookup: IndexLookup = bsearch_homes(@homes[..], 0u64, count, namespace, allocation);
+    transition (lookup.found) {
+        true -> {
+            let idx: u64 = lookup.index;
+            transition (idx >= count) {
+                true -> HomeInsertResult { status: HOME_ERR_CAPACITY, index: 0u64, new_count: count },
+                false -> {
+                    let existing: OriginalHomeEntry = homes[idx];
+                    transition (existing.extent == extent && existing.alignment == alignment) {
+                        true -> HomeInsertResult { status: HOME_OK, index: idx, new_count: count },
+                        false -> HomeInsertResult { status: HOME_ERR_MISMATCH, index: idx, new_count: count }
+                    }
+                }
+            }
+        },
+        false -> {
+            let insert_idx: u64 = lookup.index;
+            transition (count >= homes.length || insert_idx > count) {
+                true -> HomeInsertResult { status: HOME_ERR_CAPACITY, index: 0u64, new_count: count },
+                false -> {
+                    shift_homes_right(homes, count, insert_idx);
+                    homes[insert_idx] = OriginalHomeEntry {
+                        namespace: namespace,
+                        allocation: allocation,
+                        home_id: home_id,
+                        extent: extent,
+                        alignment: alignment
+                    };
+                    HomeInsertResult { status: HOME_OK, index: insert_idx, new_count: count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 3. Sorted resident-cell / reference-slot path table (zero-clone slice lookup)
+// -----------------------------------------------------------------------------
+
+public data PathSlotEntry [copy] {
+    path_start: u64;
+    path_end: u64;
+    byte_offset: u64;
+    target_home: u64;
+    has_target: bool;
+}
+
+public data PathSlotEnsureResult [copy] {
+    status: i32;
+    new_count: u64;
+    new_pool_used: u64;
+}
+
+machine cmp_u64_slices(
+    a: @[u64],
+    b: @[u64],
+    idx: u64
+) -> i32
+    requires idx <= a.length && idx <= b.length
+    terminates?
+{
+    transition (idx == a.length || idx == b.length) {
+        true -> {
+            transition (a.length < b.length) {
+                true -> -1i32,
+                false -> {
+                    transition (a.length > b.length) {
+                        true -> 1i32,
+                        false -> 0i32
+                    }
+                }
+            }
+        },
+        false -> {
+            let ca: u64 = a[idx];
+            let cb: u64 = b[idx];
+            transition (ca < cb) {
+                true -> -1i32,
+                false -> {
+                    transition (ca > cb) {
+                        true -> 1i32,
+                        false -> cmp_u64_slices(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_path_slots(
+    entries: @[PathSlotEntry],
+    pool: @[u64],
+    lo: u64,
+    hi: u64,
+    path: @[u64]
+) -> IndexLookup
+    requires lo <= hi && hi <= entries.length
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> IndexLookup { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let entry: PathSlotEntry = entries[mid];
+            transition (entry.path_start <= entry.path_end && entry.path_end <= pool.length) {
+                false -> IndexLookup { found: false, index: mid },
+                true -> {
+                    let existing: @[u64] = @pool[entry.path_start..entry.path_end];
+                    let ord: i32 = cmp_u64_slices(existing, path, 0u64);
+                    transition (ord == 0i32) {
+                        true -> IndexLookup { found: true, index: mid },
+                        false -> {
+                            transition (ord < 0i32) {
+                                true -> bsearch_path_slots(entries, pool, mid + 1u64, hi, path),
+                                false -> bsearch_path_slots(entries, pool, lo, mid, path)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_path_slot(
+    entries: @[PathSlotEntry],
+    count: u64,
+    pool: @[u64],
+    path: @[u64]
+) -> IndexLookup
+    requires count <= entries.length
+    terminates?
+{
+    bsearch_path_slots(entries, pool, 0u64, count, path)
+}
+
+machine shift_path_slots_right(
+    entries: @mutable [PathSlotEntry],
+    dst_idx: u64,
+    stop_idx: u64
+)
+    requires stop_idx <= dst_idx && dst_idx < entries.length
+    terminates?
+{
+    transition (dst_idx == stop_idx) {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = dst_idx - 1u64;
+            entries[dst_idx] = entries[prev];
+            shift_path_slots_right(entries, prev, stop_idx)
+        }
+    }
+}
+
+machine copy_u64_path(
+    dst: @mutable [u64],
+    dst_offset: u64,
+    src: @[u64],
+    idx: u64
+)
+    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
+    terminates?
+{
+    transition (idx == src.length) {
+        true -> {
+        },
+        false -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_u64_path(dst, dst_offset, src, idx + 1u64)
+        }
+    }
+}
+
+public machine ensure_reference_slot(
+    entries: @mutable [PathSlotEntry],
+    count: u64,
+    pool: @mutable [u64],
+    pool_used: u64,
+    path: @[u64],
+    byte_offset: u64
+) -> PathSlotEnsureResult
+    requires count <= entries.length && pool_used <= pool.length
+    ensures result.new_count <= entries.length && result.new_pool_used <= pool.length
+    terminates?
+{
+    let lookup: IndexLookup = bsearch_path_slots(@entries[..], @pool[..], 0u64, count, path);
+    transition (lookup.found) {
+        true -> {
+            let idx: u64 = lookup.index;
+            transition (idx >= count) {
+                true -> PathSlotEnsureResult {
+                        status: HOME_ERR_CAPACITY,
+                        new_count: count,
+                        new_pool_used: pool_used
+                    },
+                false -> {
+                    transition (entries[idx].byte_offset == byte_offset) {
+                        true -> PathSlotEnsureResult { status: HOME_OK, new_count: count, new_pool_used: pool_used },
+                        false -> PathSlotEnsureResult {
+                                status: HOME_ERR_MISMATCH,
+                                new_count: count,
+                                new_pool_used: pool_used
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let insert_idx: u64 = lookup.index;
+            transition (count >= entries.length || insert_idx > count || path.length > pool.length - pool_used) {
+                true -> PathSlotEnsureResult {
+                        status: HOME_ERR_CAPACITY,
+                        new_count: count,
+                        new_pool_used: pool_used
+                    },
+                false -> {
+                    copy_u64_path(pool, pool_used, path, 0u64);
+                    shift_path_slots_right(entries, count, insert_idx);
+                    entries[insert_idx] = PathSlotEntry {
+                        path_start: pool_used,
+                        path_end: pool_used + path.length,
+                        byte_offset: byte_offset,
+                        target_home: 0u64,
+                        has_target: false
+                    };
+                    PathSlotEnsureResult {
+                        status: HOME_OK,
+                        new_count: count + 1u64,
+                        new_pool_used: pool_used + path.length
+                    }
+                }
+            }
+        }
+    }
+}

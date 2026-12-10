@@ -1,0 +1,8 @@
+use original_homes_test.omg as ohtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_original_homes" };
+    _ = builder.tests.group::<|ohtest|::InterpreterOriginalHomesTests::run>();
+}
