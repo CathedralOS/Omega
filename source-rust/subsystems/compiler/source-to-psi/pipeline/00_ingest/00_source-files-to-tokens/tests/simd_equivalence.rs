@@ -309,7 +309,10 @@ fn wave4_bitmask_and_simd_compact_match_scalar_oracle_on_real_omega_sources() {
         let off_1t = lex_unit_simd_compact_offsets_reusing(src, &mut scratch_offsets)
             .expect("1T simd compact offsets must succeed");
 
-        assert_eq!(bm_1t, *bm_par, "1T vs parallel bitmask mismatch on file {idx}");
+        assert_eq!(
+            bm_1t, *bm_par,
+            "1T vs parallel bitmask mismatch on file {idx}"
+        );
         assert_eq!(
             off_1t, *off_par,
             "1T vs parallel simd_compact mismatch on file {idx}"
@@ -352,7 +355,8 @@ fn compact_lexer_matches_scalar_oracle_on_real_omega_sources() {
             }
             (Err(c_err), Err(s_err)) => {
                 assert_eq!(
-                    c_err, s_err,
+                    c_err,
+                    s_err,
                     "compact vs scalar error mismatch on {}",
                     path.display()
                 );
@@ -478,11 +482,7 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
             }
             match (&bitmask_res, &scalar_res) {
                 (Ok(bm), Ok(scalar)) => {
-                    assert_bitmask_matches_scalar(
-                        bm,
-                        scalar,
-                        &format!("pad={pad}, case={case:?}"),
-                    );
+                    assert_bitmask_matches_scalar(bm, scalar, &format!("pad={pad}, case={case:?}"));
                 }
                 (Err(b_err), Err(s_err)) => {
                     assert_eq!(
@@ -524,6 +524,106 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
                 s.recycle(&mut scratch_scalar);
             }
         }
+    }
+}
+
+#[test]
+fn bitmask_radix_digits_match_scalar_across_chunk_boundaries() {
+    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut offsets_scratch = SimdCompactOffsetsScratch::default();
+    let mut oracle_scratch = TokenScratch::default();
+    let long_binary = format!("0b{}2", "1_".repeat(70));
+    let long_octal = format!("0o{}8.5", "7_".repeat(70));
+
+    for literal in [
+        "0b102",
+        "0B2",
+        "0b_2",
+        "0b1020b12",
+        "0o78",
+        "0O_9e+2",
+        "0b10suffix2",
+        "0o7_0_1",
+        "0x1g9",
+        "0X_aBcD09",
+        "identifier0b102",
+        &long_binary,
+        &long_octal,
+    ] {
+        for pad in [0, 14, 15, 16, 61, 62, 63, 64, 65] {
+            let input = format!("{}{literal}{}", " ".repeat(pad), " ".repeat(70));
+            let oracle = lex_unit_scalar_oracle(&input, &mut oracle_scratch).unwrap();
+            let bitmask = index_unit_bitmask_reusing(&input, &mut bitmask_scratch).unwrap();
+            let offsets =
+                lex_unit_simd_compact_offsets_reusing(&input, &mut offsets_scratch).unwrap();
+            let context = format!("{literal} at byte {pad}");
+            assert_bitmask_matches_scalar(&bitmask, &oracle, &context);
+            assert_simd_compact_matches_scalar(&offsets, &oracle, &context);
+            bitmask.recycle(&mut bitmask_scratch);
+            offsets.recycle(&mut offsets_scratch);
+            oracle.recycle(&mut oracle_scratch);
+        }
+    }
+}
+
+#[test]
+fn bitmask_operator_matches_are_longest_first_at_every_lane() {
+    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut oracle_scratch = TokenScratch::default();
+    let spellings = [
+        "+%", "+|", "+!", "+=", "-%", "-|", "-!", "-=", "->", "*%", "*|", "*!", "*=", "/%", "/|",
+        "/!", "/=", "%%", "%|", "%!", "%=", "<<", "<<%", "<<|", "<<!", "<=", "==", "!=", ">=",
+        "::", "&&", "||", "..", "..=", "===", "+||", "<<||", "<<%%", "<<!=", "<<<|", ">>", ">>>=",
+        "&&&", ":::::", "...=", ".....=", "/||", "/%%", "/!=",
+    ];
+
+    for spelling in spellings {
+        for offset in 0..64 {
+            for prefix in ["", "\"x\" ", "// x\n"] {
+                let input = format!("{prefix}{}{spelling}{}", " ".repeat(offset), " ".repeat(70),);
+                let oracle = lex_unit_scalar_oracle(&input, &mut oracle_scratch).unwrap();
+                let bitmask = index_unit_bitmask_reusing(&input, &mut bitmask_scratch).unwrap();
+                let context = format!("{spelling} at byte {offset} after {prefix:?}");
+                assert_bitmask_matches_scalar(&bitmask, &oracle, &context);
+                bitmask.recycle(&mut bitmask_scratch);
+                oracle.recycle(&mut oracle_scratch);
+            }
+        }
+    }
+}
+
+#[test]
+fn byte_batched_bitmask_workers_preserve_order_and_first_error() {
+    let mut scratch = ParallelBitmaskScratch::default();
+    let mut oracle_scratch = TokenScratch::default();
+    let large = "let value = 42;\n".repeat(8_192);
+    let bad_large = format!("{large}\x60");
+    let mut sources = vec!["0b102"; 128];
+    sources[0] = &large;
+    sources[1] = &bad_large;
+    sources[73] = "\"unterminated";
+
+    for threads in [0, 1, 2, 4, 8] {
+        let expected = lex_unit_scalar_oracle(&bad_large, &mut oracle_scratch).unwrap_err();
+        assert_eq!(
+            index_units_bitmask_parallel_reusing(&sources, threads, &mut scratch).unwrap_err(),
+            (1, expected),
+        );
+    }
+
+    sources[1] = "0o78";
+    sources[73] = "";
+    for threads in [0, 1, 2, 4, 8] {
+        let indices =
+            index_units_bitmask_parallel_reusing(&sources, threads, &mut scratch).unwrap();
+        assert_eq!(indices.len(), sources.len());
+        for (index, source) in indices.iter().zip(&sources) {
+            assert_eq!(index.source(), *source);
+            let oracle = lex_unit_scalar_oracle(source, &mut oracle_scratch).unwrap();
+            assert_bitmask_matches_scalar(index, &oracle, "byte-batched worker");
+            oracle.recycle(&mut oracle_scratch);
+        }
+        scratch.recycle(indices);
     }
 }
 
@@ -646,8 +746,7 @@ fn bench_lexer_throughput() {
     scalar_durations_ns.sort_unstable();
     let s_min = scalar_durations_ns[0] as f64;
     let s_max = scalar_durations_ns[scalar_durations_ns.len() - 1] as f64;
-    let s_avg =
-        scalar_durations_ns.iter().map(|&n| n as f64).sum::<f64>() / (scalar_reps as f64);
+    let s_avg = scalar_durations_ns.iter().map(|&n| n as f64).sum::<f64>() / (scalar_reps as f64);
     eprintln!(
         "SCALAR 1T  ( 5 reps): min={:.1} MiB/s ({:.3} GiB/s) | avg={:.1} MiB/s ({:.3} GiB/s) | max={:.1} MiB/s ({:.3} GiB/s) | min_ms={:.2} avg_ms={:.2} ns/tok={:.2}",
         to_mibs(s_max),
@@ -765,8 +864,8 @@ fn bench_lexer_throughput() {
 
     // Warmup Mode B & Mode A (1T)
     for _ in 0..5 {
-        let off = lex_unit_simd_compact_offsets_reusing(black_box(&corpus), &mut off_scratch)
-            .unwrap();
+        let off =
+            lex_unit_simd_compact_offsets_reusing(black_box(&corpus), &mut off_scratch).unwrap();
         black_box(off.starts());
         off.recycle(&mut off_scratch);
 
@@ -779,8 +878,8 @@ fn bench_lexer_throughput() {
     let mut bm_1t_ns = Vec::with_capacity(reps);
     for _ in 0..reps {
         let t0 = Instant::now();
-        let off = lex_unit_simd_compact_offsets_reusing(black_box(&corpus), &mut off_scratch)
-            .unwrap();
+        let off =
+            lex_unit_simd_compact_offsets_reusing(black_box(&corpus), &mut off_scratch).unwrap();
         let len = black_box(off.len());
         let dt = t0.elapsed().as_nanos() as u64;
         assert_eq!(len, token_count);
@@ -893,7 +992,10 @@ fn bench_wave5_sol_roofline() {
     let (corpus, files) = load_real_omega_corpus_files();
     let valid_files = files.len();
     let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
-    assert!(!corpus.is_empty(), "expected real .omg corpus under source/");
+    assert!(
+        !corpus.is_empty(),
+        "expected real .omg corpus under source/"
+    );
 
     // Build contiguous corpus buffer with file-boundary offsets so MT contiguous runs can
     // partition the exact same contiguous memory across threads with zero per-file Vec overhead.
