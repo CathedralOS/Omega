@@ -1,0 +1,8 @@
+use scalar_observations_test.omg as sotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_scalar_observations" };
+    _ = builder.tests.group::<|sotest|::PsiSemanticsScalarObservationsTests::run>();
+}
