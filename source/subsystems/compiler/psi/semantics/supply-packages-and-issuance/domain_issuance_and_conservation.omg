@@ -1,0 +1,177 @@
+// 1:1 port of supply/domain_issuance.rs and supply/provider_candidates/conservation.rs
+// RouteKind: 0 = ExactMachine, 1 = CheckedRequirement, 2 = BoundaryRequirement
+public data IssuerRouteCheck [copy] {
+    route_kind: u64;
+    issuer_identity: u64;
+    route_target_identity: u64;
+    machine_semantic_decl: u64;
+    machine_callable_id: u64;
+    has_specialization: bool;
+    template_callable_id: u64;
+    template_semantic_decl: u64;
+    template_text_non_empty: bool;
+    evidence_matches: bool;
+    closed_conformance_matches: bool;
+    provider_candidate_matches: bool;
+}
+
+// Mirrors domain_issuance::issuer_route_authorizes.
+public machine issuer_route_authorizes(
+    r: IssuerRouteCheck
+) -> bool {
+    transition (r.route_kind) {
+        0u64 -> {
+            let direct: bool = r.issuer_identity == r.machine_semantic_decl && ((!r.has_specialization && r.route_target_identity == r.machine_callable_id)
+                || r.evidence_matches);
+            let specialized: bool = r.has_specialization && r.route_target_identity == r.template_callable_id && r.issuer_identity == r.template_semantic_decl
+                && r.template_text_non_empty;
+            direct || specialized
+        },
+        1u64 -> r.closed_conformance_matches,
+        _ -> {
+            r.provider_candidate_matches || r.closed_conformance_matches
+        }
+    }
+}
+
+machine any_route_authorizes_loop(
+    routes: @[IssuerRouteCheck],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= routes.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (issuer_route_authorizes(routes[idx])) {
+                true -> true,
+                false -> any_route_authorizes_loop(routes, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors domain_issuance::excludes_machine: only excludes when checked declaration is present
+// and no route authorizes the machine.
+public machine excludes_machine(
+    has_checked_declaration: bool,
+    routes: @[IssuerRouteCheck],
+    len: u64
+) -> bool
+    requires len <= routes.length
+{
+    has_checked_declaration && !any_route_authorizes_loop(routes, len, 0u64)
+}
+
+// --- provider_candidates/conservation.rs: formal_places ---
+
+public data FormalParamRow [copy] {
+    boundary_index: u64;
+    candidate_index: u64;
+    boundary_place: u64;
+    boundary_type: u64;
+    boundary_position: u64;
+    actual_type: u64;
+    actual_position: u64;
+}
+
+machine check_param_rows_loop(
+    rows: @[FormalParamRow],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> 0u64,
+        false -> {
+            let r: FormalParamRow = rows[idx];
+            transition (r.boundary_index != idx || r.candidate_index != idx) {
+                true -> 1u64,
+                false -> {
+                    transition (r.actual_type != r.boundary_type || r.actual_position != r.boundary_position) {
+                        true -> 2u64,
+                        false -> check_param_rows_loop(rows, len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_dup_place_against_loop(
+    rows: @[FormalParamRow],
+    len: u64,
+    idx: u64,
+    target_place: u64
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (rows[idx].boundary_place == target_place) {
+                true -> true,
+                false -> has_dup_place_against_loop(rows, len, idx + 1u64, target_place)
+            }
+        }
+    }
+}
+
+machine places_unique_loop(
+    rows: @[FormalParamRow],
+    len: u64,
+    idx: u64,
+    result_place: u64
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let p: u64 = rows[idx].boundary_place;
+            transition (p == result_place || has_dup_place_against_loop(rows, len, idx + 1u64, p)) {
+                true -> false,
+                false -> places_unique_loop(rows, len, idx + 1u64, result_place)
+            }
+        }
+    }
+}
+
+// Status:
+//   0 = Ok, 1 = PermutedParam, 2 = CarrierOrPosMismatch,
+//   3 = ResultCarrierMismatch, 4 = DuplicateFormalPlace
+public machine validate_formal_places_mapping(
+    rows: @[FormalParamRow],
+    len: u64,
+    result_place: u64,
+    boundary_result_type: u64,
+    actual_result_type: u64
+) -> u64
+    requires len <= rows.length
+{
+    let param_status: u64 = check_param_rows_loop(rows, len, 0u64);
+    transition (param_status != 0u64) {
+        true -> param_status,
+        false -> {
+            transition (boundary_result_type != actual_result_type) {
+                true -> 3u64,
+                false -> {
+                    transition (!places_unique_loop(rows, len, 0u64, result_place)) {
+                        true -> 4u64,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}

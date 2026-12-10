@@ -23,6 +23,10 @@ pub(super) fn same(
         return public == actual;
     }
     let mut bindings = MemberFields { fields, supplied };
+    if public.len() == 1 {
+        return substitute_clause(&public[0], &mut bindings)
+            .is_ok_and(|mapped| mapped == actual[0]);
+    }
     let mut remaining: Vec<_> = actual.iter().collect();
     for clause in public {
         let Ok(mapped) = substitute_clause(clause, &mut bindings) else {
@@ -44,7 +48,7 @@ struct MemberFields<'a> {
 impl MemberFields<'_> {
     fn path(&self, root: PlaceId, path: &[Segment]) -> Result<Vec<Segment>, &'static str> {
         let mut mapped = path.to_vec();
-        if Some(root) == PlaceId::new(1)
+        if root.get() == 1
             && let Some(Segment::Field(id)) = mapped.first_mut()
         {
             let index = self

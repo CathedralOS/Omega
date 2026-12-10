@@ -1,0 +1,250 @@
+// 1:1 port of supply/packages/{requirements,owned}.rs
+// --- requirements.rs ---
+
+machine fields_identity_loop(
+    public_fields: @[u64],
+    supplied_fields: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= public_fields.length
+    requires len <= supplied_fields.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (public_fields[idx] == supplied_fields[idx]) {
+                true -> fields_identity_loop(public_fields, supplied_fields, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine fields_are_identical(
+    public_fields: @[u64],
+    pub_len: u64,
+    supplied_fields: @[u64],
+    sup_len: u64
+) -> bool
+    requires pub_len <= public_fields.length
+    requires sup_len <= supplied_fields.length
+{
+    transition (pub_len != sup_len) {
+        true -> false,
+        false -> fields_identity_loop(public_fields, supplied_fields, pub_len, 0u64)
+    }
+}
+
+machine find_field_pos_loop(
+    fields: @[u64],
+    len: u64,
+    idx: u64,
+    target: u64
+) -> u64
+    requires len <= fields.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> 999u64,
+        false -> {
+            transition (fields[idx] == target) {
+                true -> idx,
+                false -> find_field_pos_loop(fields, len, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+// Mirrors MemberFields::path: remaps leading Field(id) on self (root == 1);
+// returns 0 if self field is absent from public/supplied tables.
+public machine remap_self_field_id(
+    root_place: u64,
+    field_id: u64,
+    public_fields: @[u64],
+    pub_len: u64,
+    supplied_fields: @[u64],
+    sup_len: u64
+) -> u64
+    requires pub_len <= public_fields.length
+    requires sup_len <= supplied_fields.length
+{
+    transition (root_place != 1u64) {
+        true -> field_id,
+        false -> {
+            let pos: u64 = find_field_pos_loop(public_fields, pub_len, 0u64, field_id);
+            transition (pos >= sup_len) {
+                true -> 0u64,
+                false -> supplied_fields[pos]
+            }
+        }
+    }
+}
+
+public data FieldClause [copy] {
+    root: u64;
+    field_id: u64;
+    rhs_const: u64;
+}
+
+machine find_unused_matching_clause_loop(
+    actual: @[FieldClause],
+    len: u64,
+    idx: u64,
+    used_mask: u64,
+    mapped_root: u64,
+    mapped_field: u64,
+    rhs: u64
+) -> u64
+    requires len <= actual.length
+    requires len <= 16u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> 999u64,
+        false -> {
+            let bit: u64 = 1u64 << idx;
+            let c: FieldClause = actual[idx];
+            let hit: bool = (used_mask & bit) == 0u64 && c.root == mapped_root && c.field_id == mapped_field && c.rhs_const == rhs;
+            transition (hit) {
+                true -> idx,
+                false -> find_unused_matching_clause_loop(actual, len, idx + 1u64, used_mask, mapped_root, mapped_field, rhs)
+            }
+        }
+    }
+}
+
+machine match_clauses_loop(
+    public_clauses: @[FieldClause],
+    actual_clauses: @[FieldClause],
+    len: u64,
+    idx: u64,
+    used_mask: u64,
+    public_fields: @[u64],
+    pub_flen: u64,
+    supplied_fields: @[u64],
+    sup_flen: u64
+) -> bool
+    requires len <= public_clauses.length
+    requires len <= actual_clauses.length
+    requires len <= 16u64
+    requires pub_flen <= public_fields.length
+    requires sup_flen <= supplied_fields.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let c: FieldClause = public_clauses[idx];
+            let remapped: u64 = remap_self_field_id(c.root, c.field_id, public_fields, pub_flen, supplied_fields, sup_flen);
+            transition (remapped == 0u64) {
+                true -> false,
+                false -> {
+                    let hit: u64 = find_unused_matching_clause_loop(actual_clauses, len, 0u64, used_mask, c.root, remapped, c.rhs_const);
+                    transition (hit >= len) {
+                        true -> false,
+                        false ->
+                            match_clauses_loop(
+                                public_clauses,
+                                actual_clauses,
+                                len,
+                                idx + 1u64,
+                                used_mask | (1u64 << hit),
+                                public_fields,
+                                pub_flen,
+                                supplied_fields,
+                                sup_flen
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors requirements::same (empty fast-path, single-clause fast-path, multiset match).
+public machine requirements_same(
+    public_clauses: @[FieldClause],
+    pub_clen: u64,
+    actual_clauses: @[FieldClause],
+    act_clen: u64,
+    public_fields: @[u64],
+    pub_flen: u64,
+    supplied_fields: @[u64],
+    sup_flen: u64
+) -> bool
+    requires pub_clen <= public_clauses.length
+    requires act_clen <= actual_clauses.length
+    requires pub_clen <= 16u64
+    requires pub_flen <= public_fields.length
+    requires sup_flen <= supplied_fields.length
+{
+    transition (pub_clen != act_clen) {
+        true -> false,
+        false -> {
+            transition (pub_clen == 0u64) {
+                true -> true,
+                false -> match_clauses_loop(public_clauses, actual_clauses, pub_clen, 0u64, 0u64, public_fields, pub_flen, supplied_fields, sup_flen)
+            }
+        }
+    }
+}
+
+// --- owned.rs: origin chain following ---
+// LinkKind: 0 = None, 1 = Opening(opening_id), 2 = Move(prev_place, prev_cut)
+public data OwnedOriginNode [copy] {
+    kind: u64;
+    opening_or_prev_place: u64;
+}
+
+public data OwnedOriginResult [copy] {
+    found: bool;
+    opening_id: u64;
+}
+
+// Mirrors owned::origin loop with cycle detection over visited places (1-based IDs <= 16).
+machine follow_owned_origin_loop(
+    nodes: @[OwnedOriginNode],
+    len: u64,
+    cur_place: u64,
+    seen_mask: u64,
+    fuel: u64
+) -> OwnedOriginResult
+    requires len <= nodes.length
+    requires len <= 16u64
+    terminates by fuel
+{
+    transition (fuel == 0u64 || cur_place == 0u64 || cur_place > len) {
+        true -> OwnedOriginResult { found: false, opening_id: 0u64 },
+        false -> {
+            let bit: u64 = 1u64 << (cur_place - 1u64);
+            transition ((seen_mask & bit) != 0u64) {
+                true -> OwnedOriginResult { found: false, opening_id: 0u64 },
+                false -> {
+                    let n: OwnedOriginNode = nodes[cur_place - 1u64];
+                    transition (n.kind) {
+                        1u64 -> OwnedOriginResult { found: true, opening_id: n.opening_or_prev_place },
+                        2u64 -> follow_owned_origin_loop(nodes, len, n.opening_or_prev_place, seen_mask | bit, fuel - 1u64),
+                        _ -> OwnedOriginResult { found: false, opening_id: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine follow_owned_origin(
+    nodes: @[OwnedOriginNode],
+    len: u64,
+    start_place: u64
+) -> OwnedOriginResult
+    requires len <= nodes.length
+    requires len <= 16u64
+{
+    follow_owned_origin_loop(nodes, len, start_place, 0u64, 16u64)
+}
