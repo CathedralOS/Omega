@@ -1,0 +1,8 @@
+use native_layouts_test.omg as nltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_layouts_native_layouts" };
+    _ = builder.tests.group::<|nltest|::PsiLayoutsNativeLayoutsTests::run>();
+}
