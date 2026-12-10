@@ -99,6 +99,18 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine small() {
+        transition self.expr_u64_upper(source, state_index, before, expression, guard, truth, 16) {
+            OmegaWordUpper::AtMost{low, high} -> check_upper(low, high)
+            _ -> small_bound()
+        }
+    }
+    machine check_upper(low: i32, high: i32) {
+        transition omega_word_at_most(low, high, maximum, cap_high) {
+            1 -> return 1
+            _ -> small_bound()
+        }
+    }
+    machine small_bound() {
         return self.prove_bound(source, state_index, before, expression, 0,
             omega_small_ceiling(maximum, cap_high), guard, truth);
     }
