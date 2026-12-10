@@ -1,0 +1,73 @@
+// Pure Psi scalar evaluation charge accounting and receipt validation.
+// Mirrors `source-rust/subsystems/compiler/build/build-time/scalars/receipts.rs` 1:1.
+
+public const PURE_PSI_WORK_BUDGET: u64 = 100000;
+
+public const CHARGE_OK: u8 = 0;
+public const CHARGE_POLICY_CHANGED: u8 = 1;
+public const CHARGE_ATTRIBUTION_INCONSISTENT: u8 = 2;
+public const CHARGE_NO_EVALUATION_ENTRY: u8 = 3;
+
+public data SumResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine checked_sum_u64(
+    values: @[u64]
+) -> SumResult
+    terminates?
+{
+    scan(values, 0, 0)
+
+    machine scan(
+        vs: @[u64],
+        i: u64,
+        acc: u64
+    ) -> SumResult
+        requires i <= vs.length
+        requires acc <= PURE_PSI_WORK_BUDGET
+        terminates?
+    {
+        transition i < vs.length {
+            true -> {
+                let v: u64 = vs[i];
+                match v <= PURE_PSI_WORK_BUDGET {
+                    true -> {
+                        let next: u64 = acc + v;
+                        match next <= PURE_PSI_WORK_BUDGET {
+                            true -> scan(vs, i + 1, next),
+                            _ -> SumResult { ok: false, total: 0 }
+                        }
+                    },
+                    _ -> SumResult { ok: false, total: 0 }
+                }
+            },
+            _ -> SumResult { ok: true, total: acc }
+        }
+    }
+}
+
+public machine validate_scalar_charge(
+    schedule_matches: bool,
+    total_units: u64,
+    attribution_units: @[u64],
+    is_evaluate_entry: bool
+) -> u8
+    terminates?
+{
+    match !schedule_matches || total_units > PURE_PSI_WORK_BUDGET {
+        true -> CHARGE_POLICY_CHANGED,
+        _ -> {
+            let sum: SumResult = checked_sum_u64(attribution_units);
+            match !sum.ok || sum.total != total_units {
+                true -> CHARGE_ATTRIBUTION_INCONSISTENT,
+                _ ->
+                    match !is_evaluate_entry {
+                        true -> CHARGE_NO_EVALUATION_ENTRY,
+                        _ -> CHARGE_OK
+                    }
+            }
+        }
+    }
+}

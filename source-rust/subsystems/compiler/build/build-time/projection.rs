@@ -36,7 +36,9 @@ pub fn input_contents(
         &mut Vec::new(),
         &mut values,
     )?;
-    values.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    if !values.is_sorted_by(|left, right| left.path <= right.path) {
+        values.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
     Ok(TerminalStructuralContents {
         argument_index,
         values,

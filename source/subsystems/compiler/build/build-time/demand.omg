@@ -1,0 +1,295 @@
+// Scalar evaluation dependency ordering and cycle detection.
+// Mirrors `source-rust/subsystems/compiler/build/build-time/scalars/demand.rs` 1:1.
+
+public const ORDER_OK: u8 = 0;
+public const ORDER_DEPENDENCY_NOT_DISCOVERED: u8 = 1;
+public const ORDER_DEPENDENCY_CYCLE: u8 = 2;
+public const ORDER_SCRATCH_TOO_SMALL: u8 = 3;
+public const ORDER_INVALID_SLICE: u8 = 4;
+
+const STATE_UNVISITED: u8 = 0;
+const STATE_VISITING: u8 = 1;
+const STATE_COMPLETED: u8 = 2;
+
+const U64_MAX: u64 = 18446744073709551615;
+
+public data JobDependencySlice [copy] {
+    application_id: u32;
+    deps_start: u64;
+    deps_len: u64;
+    is_entry: bool;
+}
+
+public data ExecutionOrderResult [copy] {
+    ok: bool;
+    status: u8;
+    count: u64;
+    cycle_application_id: u32;
+}
+
+public data PushUniqueResult [copy] {
+    ok: bool;
+    inserted: bool;
+    new_len: u64;
+}
+
+public machine push_unique_u32(
+    items: @mutable [u32],
+    len: u64,
+    value: u32
+) -> PushUniqueResult
+    requires len <= items.length
+    terminates?
+{
+    match contains (items, len, value, 0) {
+        true -> PushUniqueResult { ok: true, inserted: false, new_len: len },
+        _ ->
+            match len < items.length {
+                true -> {
+                    items[len] = value;
+                    PushUniqueResult { ok: true, inserted: true, new_len: len + 1 }
+                },
+                _ -> PushUniqueResult { ok: false, inserted: false, new_len: len }
+            }
+    }
+
+    machine contains(
+        xs: @[u32],
+        n: u64,
+        v: u32,
+        i: u64
+    ) -> bool
+        requires n <= xs.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match xs[i] == v {
+                    true -> true,
+                    _ -> contains (xs, n, v, i + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine find_job(
+    jobs: @[JobDependencySlice],
+    app_id: u32
+) -> u64
+    terminates?
+{
+    scan(jobs, app_id, 0)
+
+    machine scan(
+        js: @[JobDependencySlice],
+        target: u32,
+        i: u64
+    ) -> u64
+        requires i <= js.length
+        terminates?
+    {
+        transition i < js.length {
+            true ->
+                match js[i].application_id == target {
+                    true -> i,
+                    _ -> scan(js, target, i + 1)
+                },
+            _ -> js.length
+        }
+    }
+}
+
+machine fail_order(
+    status: u8,
+    cycle_id: u32
+) -> ExecutionOrderResult
+    terminates?
+{
+    ExecutionOrderResult {
+        ok: false,
+        status: status,
+        count: 0,
+        cycle_application_id: cycle_id
+    }
+}
+
+// Post-order DFS topological sort with 3-state cycle detection.
+// `state`, `stack_pos`, `stack_edge`, and `out_order` must each have length >= `jobs.length`.
+public machine compute_execution_order(
+    jobs: @[JobDependencySlice],
+    dep_ids: @[u32],
+    state: @mutable [u8],
+    stack_pos: @mutable [u64],
+    stack_edge: @mutable [u64],
+    out_order: @mutable [u64]
+) -> ExecutionOrderResult
+    terminates?
+{
+    let n: u64 = jobs.length;
+    match state.length < n || stack_pos.length < n || stack_edge.length < n || out_order.length < n {
+        true -> fail_order(ORDER_SCRATCH_TOO_SMALL, 0u32),
+        _ -> {
+            clear_state(state, n, 0);
+            // Total DFS step bound: each node is pushed once (n) + popped once (n) + each edge scanned once (dep_ids.length).
+            let max_steps: u64 = match n <= U64_MAX / 4 {
+                true -> {
+                    let n4: u64 = n * 4;
+                    match dep_ids.length <= U64_MAX - n4 {
+                        true -> {
+                            let s: u64 = n4 + dep_ids.length;
+                            match s < U64_MAX {
+                                true -> s + 1,
+                                _ -> U64_MAX
+                            }
+                        },
+                        _ -> U64_MAX
+                    }
+                },
+                _ -> U64_MAX
+            };
+            outer(jobs, dep_ids, state, stack_pos, stack_edge, out_order, 0, 0, max_steps)
+        }
+    }
+
+    machine clear_state(
+        st: @mutable [u8],
+        n: u64,
+        i: u64
+    )
+        requires n <= st.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                st[i] = STATE_UNVISITED;
+                clear_state(st, n, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine outer(
+        js: @[JobDependencySlice],
+        ds: @[u32],
+        st: @mutable [u8],
+        s_pos: @mutable [u64],
+        s_edge: @mutable [u64],
+        out: @mutable [u64],
+        root: u64,
+        out_len: u64,
+        budget: u64
+    ) -> ExecutionOrderResult
+        requires root <= js.length
+        requires js.length <= st.length
+        requires js.length <= s_pos.length
+        requires js.length <= s_edge.length
+        requires js.length <= out.length
+        requires out_len <= js.length
+        terminates?
+    {
+        transition root < js.length {
+            true ->
+                match st[root] == STATE_COMPLETED {
+                    true -> outer(js, ds, st, s_pos, s_edge, out, root + 1, out_len, budget),
+                    _ -> {
+                        st[root] = STATE_VISITING;
+                        s_pos[0] = root;
+                        s_edge[0] = 0;
+                        dfs(js, ds, st, s_pos, s_edge, out, root, 1, out_len, budget)
+                    }
+                },
+            _ -> ExecutionOrderResult {
+                    ok: true,
+                    status: ORDER_OK,
+                    count: out_len,
+                    cycle_application_id: 0u32
+                }
+        }
+    }
+
+    machine dfs(
+        js: @[JobDependencySlice],
+        ds: @[u32],
+        st: @mutable [u8],
+        s_pos: @mutable [u64],
+        s_edge: @mutable [u64],
+        out: @mutable [u64],
+        root: u64,
+        sp: u64,
+        out_len: u64,
+        budget: u64
+    ) -> ExecutionOrderResult
+        requires root < js.length
+        requires js.length <= st.length
+        requires js.length <= s_pos.length
+        requires js.length <= s_edge.length
+        requires js.length <= out.length
+        requires sp <= js.length
+        requires out_len <= js.length
+        terminates?
+    {
+        transition sp > 0 && budget > 0 {
+            true -> {
+                let top: u64 = sp - 1;
+                let pos: u64 = s_pos[top];
+                let edge: u64 = s_edge[top];
+                match pos < js.length {
+                    true -> {
+                        let job: JobDependencySlice = js[pos];
+                        match edge == job.deps_len {
+                            true ->
+                                match out_len < js.length {
+                                    true -> {
+                                        st[pos] = STATE_COMPLETED;
+                                        out[out_len] = pos;
+                                        dfs(js, ds, st, s_pos, s_edge, out, root, top, out_len + 1, budget - 1)
+                                    },
+                                    _ -> fail_order(ORDER_SCRATCH_TOO_SMALL, 0u32)
+                                },
+                            _ ->
+                                match edge < job.deps_len && job.deps_start <= ds.length && job.deps_len <= ds.length - job.deps_start && job.deps_start <= U64_MAX - job.deps_len {
+                                    true -> {
+                                        let dep_id: u32 = ds[job.deps_start + edge];
+                                        s_edge[top] = edge + 1;
+                                        let dep_pos: u64 = find_job(js, dep_id);
+                                        match dep_pos < js.length {
+                                            true ->
+                                                match st[dep_pos] == STATE_VISITING {
+                                                    true -> fail_order(ORDER_DEPENDENCY_CYCLE, dep_id),
+                                                    _ ->
+                                                        match st[dep_pos] == STATE_COMPLETED {
+                                                            true -> dfs(js, ds, st, s_pos, s_edge, out, root, sp, out_len, budget - 1),
+                                                            _ ->
+                                                                match sp < js.length {
+                                                                    true -> {
+                                                                        st[dep_pos] = STATE_VISITING;
+                                                                        s_pos[sp] = dep_pos;
+                                                                        s_edge[sp] = 0;
+                                                                        dfs(js, ds, st, s_pos, s_edge, out, root, sp + 1, out_len, budget - 1)
+                                                                    },
+                                                                    _ -> fail_order(ORDER_DEPENDENCY_CYCLE, dep_id)
+                                                                }
+                                                        }
+                                                },
+                                            _ -> fail_order(ORDER_DEPENDENCY_NOT_DISCOVERED, dep_id)
+                                        }
+                                    },
+                                    _ -> fail_order(ORDER_INVALID_SLICE, 0u32)
+                                }
+                        }
+                    },
+                    _ -> fail_order(ORDER_INVALID_SLICE, 0u32)
+                }
+            },
+            _ ->
+                match sp == 0 {
+                    true -> outer(js, ds, st, s_pos, s_edge, out, root + 1, out_len, budget),
+                    _ -> fail_order(ORDER_DEPENDENCY_CYCLE, 0u32)
+                }
+        }
+    }
+}

@@ -155,47 +155,60 @@ fn boundary_names(
     module: &terminal_psi::TerminalModule,
     boundaries: &[semantic_vocabulary::BoundaryMachineId],
 ) -> String {
-    boundaries
-        .iter()
-        .map(|boundary| {
-            terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, *boundary)
-                .and_then(|declaration| module.identities.text(declaration.identity))
-                .filter(|identity| !identity.is_empty())
-                .map_or_else(
-                    || format!("{boundary:?}"),
-                    |identity| format!("`{identity}`"),
-                )
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    use std::fmt::Write;
+    let mut out = String::new();
+    for (index, boundary) in boundaries.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        match terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, *boundary)
+            .and_then(|declaration| module.identities.text(declaration.identity))
+            .filter(|identity| !identity.is_empty())
+        {
+            Some(identity) => {
+                let _ = write!(&mut out, "`{identity}`");
+            }
+            None => {
+                let _ = write!(&mut out, "{boundary:?}");
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
-    let mut completed = vec![false; jobs.len()];
+    const UNVISITED: u8 = 0;
+    const VISITING: u8 = 1;
+    const COMPLETED: u8 = 2;
+
+    let mut positions = std::collections::HashMap::with_capacity(jobs.len());
+    for (index, job) in jobs.iter().enumerate() {
+        positions.entry(job.application).or_insert(index);
+    }
+
+    let mut state = vec![UNVISITED; jobs.len()];
     let mut order = Vec::with_capacity(jobs.len());
+    let mut pending = Vec::new();
     for root in 0..jobs.len() {
-        if completed[root] {
+        if state[root] == COMPLETED {
             continue;
         }
-        let mut pending = vec![(root, 0)];
+        state[root] = VISITING;
+        pending.push((root, 0usize));
         while let Some((position, next_dependency)) = pending.last_mut() {
             let position = *position;
             if *next_dependency == jobs[position].dependencies.len() {
-                completed[position] = true;
+                state[position] = COMPLETED;
                 order.push(position);
                 pending.pop();
                 continue;
             }
             let dependency = jobs[position].dependencies[*next_dependency];
             *next_dependency += 1;
-            let dependency_position = jobs
-                .iter()
-                .position(|job| job.application == dependency)
+            let &dependency_position = positions
+                .get(&dependency)
                 .ok_or("scalar execution dependency was not discovered")?;
-            if pending
-                .iter()
-                .any(|(position, _)| *position == dependency_position)
-            {
+            if state[dependency_position] == VISITING {
                 let reason = match &jobs[position].execution {
                     Execution::Entry { prerequisites, .. } => {
                         prerequisites.dependency_reason(dependency)?
@@ -213,7 +226,8 @@ pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
                     dependency.get()
                 ));
             }
-            if !completed[dependency_position] {
+            if state[dependency_position] == UNVISITED {
+                state[dependency_position] = VISITING;
                 pending.push((dependency_position, 0));
             }
         }
