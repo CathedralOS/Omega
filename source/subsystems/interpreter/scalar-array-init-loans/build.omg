@@ -1,0 +1,8 @@
+use scalar_array_init_loans_test.omg as sailtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_scalar_array_init_loans" };
+    _ = builder.tests.group::<|sailtest|::ScalarArrayInitLoansTests::run>();
+}

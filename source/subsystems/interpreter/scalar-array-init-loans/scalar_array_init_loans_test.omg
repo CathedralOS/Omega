@@ -1,0 +1,172 @@
+use array_initialization.omg as ai;
+use array_loans.omg as al;
+
+public trait ScalarArrayInitLoansTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_row(
+    id: u64,
+    len: u64,
+    s0: u64,
+    s1: u64,
+    ty: u64,
+    init: bool,
+    kind: u64
+) -> |ai|::InitRow {
+    |ai|::InitRow {
+        home: |ai|::InitPlace {
+            opaque_identity: id,
+            len: len,
+            segments: [s0, s1, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        structural_type: ty,
+        initialized: init,
+        value_kind: kind
+    }
+}
+
+machine test_containing_longest_prefix_and_zeroed_elements()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+    terminates?
+{
+    // Root [1] is zeroed; child [1, 2] has an uninitialized vacancy.
+    let r0: |ai|::InitRow = mk_row(10u64, 1u64, 1u64, 0u64, 100u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
+    let r1: |ai|::InitRow = mk_row(10u64, 2u64, 1u64, 2u64, 101u64, false, |ai|::VALUE_ZEROED_ELEMENTS);
+    let pad: |ai|::InitRow = mk_row(0u64, 0u64, 0u64, 0u64, 0u64, false, 0u64);
+    let table: |ai|::InitTable = |ai|::InitTable { len: 2u64, rows: [r0, r1, pad, pad, pad, pad, pad, pad] };
+
+    let p_live: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 10u64,
+        len: 2u64,
+        segments: [1u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let p_vacant: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 10u64,
+        len: 3u64,
+        segments: [1u64, 2u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+
+    let m_live: |ai|::ContainingMatch = |ai|::find_containing_row(table, p_live, false);
+    let m_vacant: |ai|::ContainingMatch = |ai|::find_containing_row(table, p_vacant, false);
+
+    assert_true(m_live.found && m_live.prefix_len == 1u64 && |ai|::is_zeroed_element(table, p_live) && m_vacant.found && m_vacant.prefix_len == 2u64
+        && !|ai|::is_zeroed_element(table, p_vacant));
+}
+
+machine test_prepare_retirement_vacancy_preserves_kind()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |ai|::InitRow = mk_row(20u64, 1u64, 4u64, 0u64, 200u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
+    let r1: |ai|::InitRow = mk_row(30u64, 1u64, 4u64, 0u64, 300u64, false, |ai|::VALUE_EMPTY_ARRAY);
+    let pad: |ai|::InitRow = mk_row(0u64, 0u64, 0u64, 0u64, 0u64, false, 0u64);
+    let table: |ai|::InitTable = |ai|::InitTable { len: 2u64, rows: [r0, r1, pad, pad, pad, pad, pad, pad] };
+
+    let child_of_init: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 20u64,
+        len: 2u64,
+        segments: [4u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let self_root: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 20u64,
+        len: 1u64,
+        segments: [4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let child_of_uninit: |ai|::InitPlace = |ai|::InitPlace {
+        opaque_identity: 30u64,
+        len: 2u64,
+        segments: [4u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+
+    let v1: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy(table, child_of_init);
+    let v2: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy(table, self_root);
+    let v3: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy(table, child_of_uninit);
+
+    assert_true(v1.has_vacancy && v1.value_kind == |ai|::VALUE_ZEROED_ELEMENTS && v1.structural_type == 200u64 && !v2.has_vacancy && !v3.has_vacancy);
+}
+
+machine test_borrowed_array_memberships_and_loan_capture()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_weaken: |al|::LoanCheckInput = |al|::LoanCheckInput {
+        param_access: |al|::ACCESS_SHARED,
+        arg_access: |al|::ACCESS_SHARED,
+        param_multiplicity: |al|::MULT_UNRESTRICTED,
+        has_lent_collection: true,
+        fixed_array_formal: true,
+        param_whole_mask: 2u64,
+        param_proj_mask: 0u64,
+        value_whole_mask: 6u64,
+        value_proj_mask: 1u64,
+        source_access_admits: true,
+        collection_len_matches: true,
+        descriptor_home_matches: true
+    };
+    let mut_weaken_bad: |al|::LoanCheckInput = |al|::LoanCheckInput {
+        param_access: |al|::ACCESS_MUTABLE,
+        arg_access: |al|::ACCESS_MUTABLE,
+        param_multiplicity: |al|::MULT_UNRESTRICTED,
+        has_lent_collection: true,
+        fixed_array_formal: true,
+        param_whole_mask: 2u64,
+        param_proj_mask: 0u64,
+        value_whole_mask: 6u64,
+        value_proj_mask: 0u64,
+        source_access_admits: true,
+        collection_len_matches: true,
+        descriptor_home_matches: true
+    };
+    let mut_exact_ok: |al|::LoanCheckInput = |al|::LoanCheckInput {
+        param_access: |al|::ACCESS_MUTABLE,
+        arg_access: |al|::ACCESS_MUTABLE,
+        param_multiplicity: |al|::MULT_UNRESTRICTED,
+        has_lent_collection: true,
+        fixed_array_formal: true,
+        param_whole_mask: 6u64,
+        param_proj_mask: 1u64,
+        value_whole_mask: 6u64,
+        value_proj_mask: 1u64,
+        source_access_admits: true,
+        collection_len_matches: true,
+        descriptor_home_matches: true
+    };
+    let view_with_qual_bad: |al|::LoanCheckInput = |al|::LoanCheckInput {
+        param_access: |al|::ACCESS_SHARED,
+        arg_access: |al|::ACCESS_SHARED,
+        param_multiplicity: |al|::MULT_UNRESTRICTED,
+        has_lent_collection: true,
+        fixed_array_formal: false,
+        param_whole_mask: 2u64,
+        param_proj_mask: 0u64,
+        value_whole_mask: 2u64,
+        value_proj_mask: 0u64,
+        source_access_admits: true,
+        collection_len_matches: true,
+        descriptor_home_matches: true
+    };
+
+    assert_true(|al|::prepare_scalar_array_loan_check(shared_weaken) == |al|::LOAN_OK && |al|::prepare_scalar_array_loan_check(mut_weaken_bad) == |al|::LOAN_MALFORMED
+        && |al|::prepare_scalar_array_loan_check(mut_exact_ok) == |al|::LOAN_OK && |al|::prepare_scalar_array_loan_check(view_with_qual_bad) == |al|::LOAN_MALFORMED);
+}

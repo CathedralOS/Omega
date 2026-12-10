@@ -239,6 +239,9 @@ impl ArrayInitialization {
     }
 
     pub(crate) fn reclaim_orphan_records(&mut self, roots: &mut std::collections::BTreeSet<u64>) {
+        if self.rows.is_empty() {
+            return;
+        }
         // An empty array's marker owns its identity. The owner of a zeroed array
         // determines when its element defaults can be reclaimed.
         roots.extend(self.rows.iter().filter_map(|(home, state)| {
@@ -268,10 +271,16 @@ impl ArrayInitialization {
         if self.rows.is_empty() {
             return None;
         }
-        let mut prefix = home.clone();
-        if strict {
-            prefix.path.pop()?;
+        if !strict && let Some(state) = self.rows.get(home) {
+            return Some((home.path.len(), state));
         }
+        if home.path.is_empty() {
+            return None;
+        }
+        let mut prefix = StructuralRuntimePlace {
+            opaque_identity: home.opaque_identity,
+            path: home.path[..home.path.len() - 1].to_vec(),
+        };
         loop {
             if let Some(state) = self.rows.get(&prefix) {
                 return Some((prefix.path.len(), state));
@@ -345,15 +354,24 @@ impl ArrayInitialization {
                     indices.push(*index);
                 }
             }
-            indices.sort_unstable();
-            indices.dedup();
+            if indices.len() > 1 {
+                indices.sort_unstable();
+                indices.dedup();
+            }
             if u64::try_from(indices.len()).ok() != Some(length) {
                 return Ok(false);
             }
             for index in indices {
-                let mut child = home.clone();
-                child.path.push(StructuralPathSegment::FixedIndex(index));
-                pending.push((child, element));
+                let mut path = Vec::with_capacity(home.path.len() + 1);
+                path.extend_from_slice(&home.path);
+                path.push(StructuralPathSegment::FixedIndex(index));
+                pending.push((
+                    StructuralRuntimePlace {
+                        opaque_identity: home.opaque_identity,
+                        path,
+                    },
+                    element,
+                ));
             }
         }
         Ok(true)
@@ -396,6 +414,9 @@ impl ArrayInitialization {
         source: &StructuralRuntimePlace,
         destination: &StructuralRuntimePlace,
     ) -> Result<(), TerminalInterpretError> {
+        if original.rows.is_empty() {
+            return Ok(());
+        }
         if let Some(owner) = original.zero_element_type(types, source)? {
             self.establish_zeroed_elements(destination.clone(), owner)?;
         }
@@ -403,11 +424,17 @@ impl ArrayInitialization {
             self.establish(types, destination.clone(), structural_type)?;
         }
         for (home, state) in crate::storage::structural_storage::cells(&original.rows, source) {
-            let mut target = destination.clone();
-            target
-                .path
-                .extend_from_slice(&home.path[source.path.len()..]);
-            self.rows.insert(target, *state)?;
+            let suffix = &home.path[source.path.len()..];
+            let mut path = Vec::with_capacity(destination.path.len() + suffix.len());
+            path.extend_from_slice(&destination.path);
+            path.extend_from_slice(suffix);
+            self.rows.insert(
+                StructuralRuntimePlace {
+                    opaque_identity: destination.opaque_identity,
+                    path,
+                },
+                *state,
+            )?;
         }
         Ok(())
     }
@@ -443,8 +470,13 @@ impl ArrayInitialization {
         &mut self,
         mut retirement: ArrayRetirement,
     ) -> Result<(), TerminalInterpretError> {
-        crate::storage::structural_storage::prune_rows(&mut self.rows, &retirement.root);
-        self.rows.append(&mut retirement.vacancy)
+        if !self.rows.is_empty() {
+            crate::storage::structural_storage::prune_rows(&mut self.rows, &retirement.root);
+        }
+        if !retirement.vacancy.is_empty() {
+            self.rows.append(&mut retirement.vacancy)?;
+        }
+        Ok(())
     }
 }
 
