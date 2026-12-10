@@ -1,0 +1,265 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/collections/backing.rs`.
+// Classifies collection storage backings (inline vs borrowed), extents, view descriptors,
+// and coordinate preservation for whole-collection element views.
+
+public const STORAGE_INLINE: u8 = 0u8;
+public const STORAGE_BORROWED: u8 = 1u8;
+
+public const EXTENT_NONE: u8 = 0u8;
+public const EXTENT_PARAMETER: u8 = 1u8;
+public const EXTENT_APPLICATION: u8 = 2u8;
+public const EXTENT_FIXED: u8 = 3u8;
+public const EXTENT_LIVE_LENGTH: u8 = 4u8;
+public const EXTENT_STORED_LENGTH: u8 = 5u8;
+
+public const VIEW_DESC_NONE: u8 = 0u8;
+public const VIEW_DESC_STORED_LENGTH: u8 = 1u8;
+public const VIEW_DESC_DECLARED_LENGTH: u8 = 2u8;
+
+public const SHAPE_OTHER: u8 = 0u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY_LITERAL: u8 = 2u8;
+public const SHAPE_FIXED_ARRAY_PARAM: u8 = 3u8;
+public const SHAPE_FIXED_ARRAY_APP: u8 = 4u8;
+public const SHAPE_BYTES_BOUNDED_OWNED: u8 = 5u8;
+public const SHAPE_BYTES_BOUNDED_VIEW: u8 = 6u8;
+public const SHAPE_BYTES_BORROWED_VIEW: u8 = 7u8;
+public const SHAPE_PRIMITIVE_U8: u8 = 8u8;
+
+public const REGION_WHOLE_COLLECTION: u8 = 0u8;
+public const REGION_WHOLE_REPRESENTATION: u8 = 1u8;
+public const REGION_REPRESENTATION_BYTES: u8 = 2u8;
+
+public data CollectionTypeDecl [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    element_id: u64;
+    extent_value: u64;
+    extent_owner: u64;
+    has_scalar_restriction: bool;
+}
+
+public data CollectionBacking [copy] {
+    found: bool;
+    extent_kind: u8;
+    extent_value: u64;
+    extent_owner: u64;
+    storage: u8;
+}
+
+public data ViewDescriptorResult [copy] {
+    kind: u8;
+    declared_length: u64;
+}
+
+public machine no_backing(
+) -> CollectionBacking {
+    CollectionBacking {
+        found: false,
+        extent_kind: EXTENT_NONE,
+        extent_value: 0u64,
+        extent_owner: 0u64,
+        storage: STORAGE_INLINE
+    }
+}
+
+machine find_unique_decl_loop(
+    types: @[CollectionTypeDecl],
+    target_id: u64,
+    idx: u64,
+    found_idx: u64,
+    matches: u64
+) -> u64
+    requires idx <= types.length
+    requires found_idx <= types.length
+    ensures result <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> {
+            transition (matches == 1u64) {
+                true -> found_idx,
+                false -> types.length
+            }
+        },
+        false -> {
+            transition (types[idx].type_id == target_id) {
+                true -> {
+                    transition (matches >= 1u64) {
+                        true -> types.length,
+                        false -> find_unique_decl_loop(types, target_id, idx + 1u64, idx, 1u64)
+                    }
+                },
+                false -> find_unique_decl_loop(types, target_id, idx + 1u64, found_idx, matches)
+            }
+        }
+    }
+}
+
+machine find_first_decl_loop(
+    types: @[CollectionTypeDecl],
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    ensures result <= types.length
+    terminates?
+{
+    transition (idx == types.length) {
+        true -> types.length,
+        false -> {
+            transition (types[idx].type_id == target_id) {
+                true -> idx,
+                false -> find_first_decl_loop(types, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine collection_view_descriptor(
+    shape_kind: u8,
+    capacity: u64,
+    extent_kind: u8,
+    extent_value: u64,
+    region: u8,
+    last_segment_is_fixed_range: bool,
+    element_is_unrestricted_u8: bool
+) -> ViewDescriptorResult
+    terminates?
+{
+    transition (shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_BYTES_BORROWED_VIEW) {
+        true -> ViewDescriptorResult { kind: VIEW_DESC_STORED_LENGTH, declared_length: 0u64 },
+        false -> {
+            transition (shape_kind == SHAPE_BYTES_BOUNDED_VIEW && extent_kind == EXTENT_FIXED && extent_value == capacity && element_is_unrestricted_u8
+                    && region == REGION_WHOLE_COLLECTION && !last_segment_is_fixed_range) {
+                true -> ViewDescriptorResult { kind: VIEW_DESC_DECLARED_LENGTH, declared_length: capacity },
+                false -> ViewDescriptorResult { kind: VIEW_DESC_NONE, declared_length: 0u64 }
+            }
+        }
+    }
+}
+
+public machine collection_shape_backing(
+    types: @[CollectionTypeDecl],
+    decl: CollectionTypeDecl,
+    element_id: u64
+) -> CollectionBacking
+    terminates?
+{
+    transition (decl.shape_kind == SHAPE_ELEMENT_VIEW && decl.element_id == element_id) {
+        true -> CollectionBacking {
+                found: true,
+                extent_kind: EXTENT_STORED_LENGTH,
+                extent_value: 0u64,
+                extent_owner: 0u64,
+                storage: STORAGE_BORROWED
+            },
+        false -> {
+            transition (decl.shape_kind == SHAPE_FIXED_ARRAY_LITERAL && decl.element_id == element_id) {
+                true ->
+                    CollectionBacking {
+                        found: true,
+                        extent_kind: EXTENT_FIXED,
+                        extent_value: decl.extent_value,
+                        extent_owner: 0u64,
+                        storage: STORAGE_INLINE
+                    },
+                false -> {
+                    transition (decl.shape_kind == SHAPE_FIXED_ARRAY_PARAM && decl.element_id == element_id) {
+                        true ->
+                            CollectionBacking {
+                                found: true,
+                                extent_kind: EXTENT_PARAMETER,
+                                extent_value: decl.extent_value,
+                                extent_owner: decl.extent_owner,
+                                storage: STORAGE_INLINE
+                            },
+                        false -> {
+                            transition (decl.shape_kind == SHAPE_FIXED_ARRAY_APP && decl.element_id == element_id) {
+                                true ->
+                                    CollectionBacking {
+                                        found: true,
+                                        extent_kind: EXTENT_APPLICATION,
+                                        extent_value: decl.extent_value,
+                                        extent_owner: 0u64,
+                                        storage: STORAGE_INLINE
+                                    },
+                                false -> {
+                                    transition (decl.shape_kind == SHAPE_BYTES_BOUNDED_OWNED || decl.shape_kind == SHAPE_BYTES_BOUNDED_VIEW || decl.shape_kind == SHAPE_BYTES_BORROWED_VIEW) {
+                                        false -> no_backing(),
+                                        true -> {
+                                            let elem_idx: u64 = find_first_decl_loop(types, element_id, 0u64);
+                                            transition (elem_idx == types.length || types[elem_idx].shape_kind != SHAPE_PRIMITIVE_U8) {
+                                                true -> no_backing(),
+                                                false -> {
+                                                    transition (decl.shape_kind == SHAPE_BYTES_BOUNDED_OWNED) {
+                                                        true ->
+                                                            CollectionBacking {
+                                                                found: true,
+                                                                extent_kind: EXTENT_LIVE_LENGTH,
+                                                                extent_value: decl.extent_value,
+                                                                extent_owner: 0u64,
+                                                                storage: STORAGE_INLINE
+                                                            },
+                                                        false -> {
+                                                            transition (decl.shape_kind == SHAPE_BYTES_BOUNDED_VIEW) {
+                                                                true ->
+                                                                    CollectionBacking {
+                                                                        found: true,
+                                                                        extent_kind: EXTENT_FIXED,
+                                                                        extent_value: decl.extent_value,
+                                                                        extent_owner: 0u64,
+                                                                        storage: STORAGE_BORROWED
+                                                                    },
+                                                                false ->
+                                                                    CollectionBacking {
+                                                                        found: true,
+                                                                        extent_kind: EXTENT_STORED_LENGTH,
+                                                                        extent_value: 0u64,
+                                                                        extent_owner: 0u64,
+                                                                        storage: STORAGE_BORROWED
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collection_backing(
+    types: @[CollectionTypeDecl],
+    collection_id: u64,
+    element_id: u64
+) -> CollectionBacking
+    terminates?
+{
+    let idx: u64 = find_unique_decl_loop(types, collection_id, 0u64, types.length, 0u64);
+    transition (idx == types.length) {
+        true -> no_backing(),
+        false -> collection_shape_backing(types, types[idx], element_id)
+    }
+}
+
+public machine collection_view_preserves_coordinates(
+    types: @[CollectionTypeDecl],
+    collection_id: u64,
+    element_id: u64,
+    region: u8
+) -> bool
+    terminates?
+{
+    transition (region != REGION_WHOLE_COLLECTION) {
+        true -> false,
+        false -> collection_backing(types, collection_id, element_id).found
+    }
+}

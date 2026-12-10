@@ -1,0 +1,8 @@
+use storage_collections_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_storage_collections" };
+    _ = builder.tests.group::<|tests|::PsiSemanticsStorageCollectionsTests::run>();
+}

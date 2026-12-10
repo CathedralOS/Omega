@@ -1,0 +1,209 @@
+use backing.omg as back;
+use element_representation.omg as elem;
+use owned_sequence_bounds.omg as seq;
+use representation_regions.omg as reg;
+
+public trait PsiSemanticsStorageCollectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine collection_backing_and_descriptors_test()
+    satisfies PsiSemanticsStorageCollectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|back|::CollectionTypeDecl; 4] = [
+        |back|::CollectionTypeDecl {
+            type_id: 1u64,
+            shape_kind: |back|::SHAPE_PRIMITIVE_U8,
+            element_id: 0u64,
+            extent_value: 0u64,
+            extent_owner: 0u64,
+            has_scalar_restriction: false
+        },
+        |back|::CollectionTypeDecl {
+            type_id: 2u64,
+            shape_kind: |back|::SHAPE_ELEMENT_VIEW,
+            element_id: 1u64,
+            extent_value: 0u64,
+            extent_owner: 0u64,
+            has_scalar_restriction: false
+        },
+        |back|::CollectionTypeDecl {
+            type_id: 3u64,
+            shape_kind: |back|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_id: 1u64,
+            extent_value: 16u64,
+            extent_owner: 0u64,
+            has_scalar_restriction: false
+        },
+        |back|::CollectionTypeDecl {
+            type_id: 4u64,
+            shape_kind: |back|::SHAPE_BYTES_BOUNDED_VIEW,
+            element_id: 0u64,
+            extent_value: 32u64,
+            extent_owner: 0u64,
+            has_scalar_restriction: false
+        }
+    ];
+
+    let b_view: |back|::CollectionBacking = |back|::collection_backing(@types[..], 2u64, 1u64);
+    assert_true(b_view.found && b_view.extent_kind == |back|::EXTENT_STORED_LENGTH && b_view.storage == |back|::STORAGE_BORROWED);
+
+    let b_arr: |back|::CollectionBacking = |back|::collection_backing(@types[..], 3u64, 1u64);
+    assert_true(b_arr.found && b_arr.extent_kind == |back|::EXTENT_FIXED && b_arr.extent_value == 16u64 && b_arr.storage == |back|::STORAGE_INLINE);
+
+    let b_bytes: |back|::CollectionBacking = |back|::collection_backing(@types[..], 4u64, 1u64);
+    assert_true(b_bytes.found && b_bytes.extent_kind == |back|::EXTENT_FIXED && b_bytes.extent_value == 32u64 && b_bytes.storage == |back|::STORAGE_BORROWED);
+
+    assert_true(|back|::collection_view_preserves_coordinates(@types[..], 3u64, 1u64, |back|::REGION_WHOLE_COLLECTION));
+    assert_true(!|back|::collection_view_preserves_coordinates(@types[..], 3u64, 1u64, |back|::REGION_WHOLE_REPRESENTATION));
+
+    let vd_ok: |back|::ViewDescriptorResult = |back|::collection_view_descriptor(
+        |back|::SHAPE_BYTES_BOUNDED_VIEW,
+        32u64,
+        |back|::EXTENT_FIXED,
+        32u64,
+        |back|::REGION_WHOLE_COLLECTION,
+        false,
+        true
+    );
+    assert_true(vd_ok.kind == |back|::VIEW_DESC_DECLARED_LENGTH && vd_ok.declared_length == 32u64);
+
+    let vd_range: |back|::ViewDescriptorResult = |back|::collection_view_descriptor(
+        |back|::SHAPE_BYTES_BOUNDED_VIEW,
+        32u64,
+        |back|::EXTENT_FIXED,
+        32u64,
+        |back|::REGION_WHOLE_COLLECTION,
+        true,
+        true
+    );
+    assert_true(vd_range.kind == |back|::VIEW_DESC_NONE);
+}
+
+machine element_representation_and_intervals_test()
+    satisfies PsiSemanticsStorageCollectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Narrow bounded u8 [10..50] can be shared-borrowed as wider u8 [0..255], but NOT mutable-borrowed.
+    let src_narrow: [|elem|::RepLeaf; 1] = [|elem|::RepLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_UNSIGNED_INT, bits: 8u8, is_address: false, has_bounds: true, low_u64: 10u64, high_u64: 50u64, wraps_zero: false, neg_low_u64: 0u64 }];
+    let dst_wide: [|elem|::RepLeaf; 1] = [|elem|::RepLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_UNSIGNED_INT, bits: 8u8, is_address: false, has_bounds: false, low_u64: 0u64, high_u64: 0u64, wraps_zero: false, neg_low_u64: 0u64 }];
+    assert_true(|elem|::check_element_representation_relation(1u64, 1u64, @src_narrow[..], 1u64, 1u64, @dst_wide[..], |elem|::ACCESS_SHARED));
+    assert_true(!|elem|::check_element_representation_relation(1u64, 1u64, @src_narrow[..], 1u64, 1u64, @dst_wide[..], |elem|::ACCESS_MUTABLE));
+
+    // Full signed i8 [-128..127] wraps zero with [0..127] + [128..255] which merges to [0..255], equal to unbounded u8!
+    let full_i8: [|elem|::RepLeaf; 1] = [|elem|::RepLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_SIGNED_INT, bits: 8u8, is_address: false, has_bounds: true, low_u64: 0u64, high_u64: 127u64, wraps_zero: true, neg_low_u64: 128u64 }];
+    assert_true(|elem|::check_element_representation_relation(1u64, 1u64, @full_i8[..], 1u64, 1u64, @dst_wide[..], |elem|::ACCESS_MUTABLE));
+}
+
+machine owned_sequence_bounds_and_regions_test()
+    satisfies PsiSemanticsStorageCollectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|seq|::SeqTypeRow; 3] = [
+        |seq|::SeqTypeRow { type_id: 20u64, is_owned_element_view: true },
+        |seq|::SeqTypeRow { type_id: 10u64, is_owned_element_view: true },
+        |seq|::SeqTypeRow { type_id: 30u64, is_owned_element_view: false }
+    ];
+    let ops: [|seq|::EstablishArrayOp; 4] = [
+        |seq|::EstablishArrayOp {
+            machine_included: true,
+            has_structural_result: true,
+            result_type_id: 20u64,
+            element_count: 3u64
+        },
+        |seq|::EstablishArrayOp {
+            machine_included: true,
+            has_structural_result: true,
+            result_type_id: 20u64,
+            element_count: 9u64
+        },
+        |seq|::EstablishArrayOp {
+            machine_included: false,
+            has_structural_result: true,
+            result_type_id: 20u64,
+            element_count: 99u64
+        },
+        |seq|::EstablishArrayOp {
+            machine_included: true,
+            has_structural_result: true,
+            result_type_id: 10u64,
+            element_count: 5u64
+        }
+    ];
+    mutable has_bound: [bool; 3] = [false, false, false];
+    mutable max_bound: [u64; 3] = [0u64, 0u64, 0u64];
+    let zr: |seq|::SeqBoundRow = |seq|::SeqBoundRow { type_id: 0u64, max_length: 0u64 };
+    mutable out: [|seq|::SeqBoundRow; 4] = [zr, zr, zr, zr];
+
+    let res: |seq|::SeqBoundsResult = |seq|::closed_owned_sequence_bounds(
+        @types[..],
+        @ops[..],
+        @mutable has_bound[..],
+        @mutable max_bound[..],
+        @mutable out[..]
+    );
+    assert_true(res.error == |seq|::SEQ_OK && res.count == 2u64);
+    assert_true(out[0u64].type_id == 10u64 && out[0u64].max_length == 5u64);
+    assert_true(out[1u64].type_id == 20u64 && out[1u64].max_length == 9u64);
+
+    // WholeRepresentation tiling: tightly-tiled 8-byte struct (two u32) -> 2-byte u16 (factor = 4)
+    let src_leaves: [|reg|::RepScalarLeaf; 2] = [
+        |reg|::RepScalarLeaf {
+            offset: 0u64,
+            scalar_kind: |elem|::SCALAR_UNSIGNED_INT,
+            bits: 32u8,
+            is_address: false,
+            has_bounds: false
+        },
+        |reg|::RepScalarLeaf {
+            offset: 4u64,
+            scalar_kind: |elem|::SCALAR_UNSIGNED_INT,
+            bits: 32u8,
+            is_address: false,
+            has_bounds: false
+        }
+    ];
+    let dst_leaves: [|reg|::RepScalarLeaf; 1] = [|reg|::RepScalarLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_UNSIGNED_INT, bits: 16u8, is_address: false, has_bounds: false }];
+    let goal: |reg|::CountGoalResult = |reg|::whole_representation_region_goal(|elem|::ACCESS_SHARED, 8u64, 4u64, @src_leaves[..], 2u64, 2u64, @dst_leaves[..]);
+    assert_true(goal.valid && goal.max_source_length == 18446744073709551615u64 / 4u64);
+
+    // Non-tightly-tiled source (gap at offset 1..4) is rejected
+    let padded_leaves: [|reg|::RepScalarLeaf; 2] = [
+        |reg|::RepScalarLeaf {
+            offset: 0u64,
+            scalar_kind: |elem|::SCALAR_UNSIGNED_INT,
+            bits: 8u8,
+            is_address: false,
+            has_bounds: false
+        },
+        |reg|::RepScalarLeaf {
+            offset: 4u64,
+            scalar_kind: |elem|::SCALAR_UNSIGNED_INT,
+            bits: 32u8,
+            is_address: false,
+            has_bounds: false
+        }
+    ];
+    assert_true(!|reg|::whole_representation_region_goal(|elem|::ACCESS_SHARED, 8u64, 4u64, @padded_leaves[..], 2u64, 2u64, @dst_leaves[..]).valid);
+}

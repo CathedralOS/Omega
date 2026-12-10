@@ -1,0 +1,135 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/collections/representation_regions.rs`.
+// Validates tight scalar tiling, representation byte extents, WholeRepresentation
+// tiling compatibility, and the `source_length <= u64::MAX / factor` count goal.
+
+use element_representation.omg as elem;
+
+public data RepScalarLeaf [copy] {
+    offset: u64;
+    scalar_kind: u8;
+    bits: u8;
+    is_address: bool;
+    has_bounds: bool;
+}
+
+public data CountGoalResult [copy] {
+    valid: bool;
+    max_source_length: u64;
+}
+
+machine leaves_representation_ok_loop(
+    leaves: @[RepScalarLeaf],
+    idx: u64
+) -> bool
+    requires idx <= leaves.length
+    terminates?
+{
+    transition (idx == leaves.length) {
+        true -> true,
+        false -> {
+            let leaf: RepScalarLeaf = leaves[idx];
+            transition (leaf.has_bounds || leaf.scalar_kind == |elem|::SCALAR_BOOL) {
+                true -> false,
+                false -> leaves_representation_ok_loop(leaves, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_valid_representation_layout(
+    size: u64,
+    leaves: @[RepScalarLeaf]
+) -> bool
+    terminates?
+{
+    size > 0u64 && leaves.length > 0u64 && leaves_representation_ok_loop(leaves, 0u64)
+}
+
+machine tightly_tiled_loop(
+    leaves: @[RepScalarLeaf],
+    idx: u64,
+    end_offset: u64,
+    total_size: u64
+) -> bool
+    requires idx <= leaves.length
+    terminates?
+{
+    transition (idx == leaves.length) {
+        true -> {
+            end_offset == total_size
+        },
+        false -> {
+            let leaf: RepScalarLeaf = leaves[idx];
+            transition (leaf.offset != end_offset) {
+                true -> false,
+                false -> {
+                    let width: u64 = |elem|::scalar_size(leaf.scalar_kind, leaf.bits, leaf.is_address);
+                    transition (width == 0u64 || width > 18446744073709551615u64 - end_offset) {
+                        true -> false,
+                        false -> tightly_tiled_loop(leaves, idx + 1u64, end_offset + width, total_size)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_tightly_tiled(
+    total_size: u64,
+    leaves: @[RepScalarLeaf]
+) -> bool
+    terminates?
+{
+    tightly_tiled_loop(leaves, 0u64, 0u64, total_size)
+}
+
+public machine whole_representation_count_goal(
+    factor: u64
+) -> CountGoalResult
+    terminates?
+{
+    transition (factor == 0u64) {
+        true -> CountGoalResult { valid: false, max_source_length: 0u64 },
+        false -> CountGoalResult {
+                valid: true,
+                max_source_length: 18446744073709551615u64 / factor
+            }
+    }
+}
+
+public machine whole_representation_region_goal(
+    access: u8,
+    src_size: u64,
+    src_align: u64,
+    src_leaves: @[RepScalarLeaf],
+    dst_size: u64,
+    dst_align: u64,
+    dst_leaves: @[RepScalarLeaf]
+) -> CountGoalResult
+    terminates?
+{
+    let invalid: CountGoalResult = CountGoalResult { valid: false, max_source_length: 0u64 };
+    transition (access != |elem|::ACCESS_SHARED) {
+        true -> invalid,
+        false -> {
+            // Short-circuit on source validity/tiling before inspecting target.
+            transition (!is_valid_representation_layout(src_size, src_leaves) || !is_tightly_tiled(src_size, src_leaves)) {
+                true -> invalid,
+                false -> {
+                    transition (dst_size == 0u64 || dst_align == 0u64 || !is_valid_representation_layout(dst_size, dst_leaves)) {
+                        true -> invalid,
+                        false -> {
+                            transition (src_size % dst_size != 0u64 || src_align < dst_align || src_align % dst_align != 0u64 || !is_tightly_tiled(
+                                    dst_size,
+                                    dst_leaves
+                                )) {
+                                true -> invalid,
+                                false -> whole_representation_count_goal(src_size / dst_size)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
