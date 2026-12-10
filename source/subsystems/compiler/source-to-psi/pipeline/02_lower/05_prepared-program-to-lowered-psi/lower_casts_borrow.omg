@@ -2727,7 +2727,7 @@ public machine lower_borrow_expr(
             ) == |lex|::TOK_IDENT;
             let lo_r: |lcor|::ExprResult = match lo_is_fld {
                 true -> lower_field_read(src, prog, ts, lo_i, base, |fir|::TY_U64, ir),
-                _ -> |llfp|::lower_leaf(src, ts, lo_i, base, |fir|::TY_U64, ir)
+                _ -> |lidx|::lower_idx_expr(src, prog, ts, lo_i, base, ir)
             };
             transition lo_r.val_id > 0 && lo_r.next_tok < 4092 && |lcor|::tok_kind(ts, lo_r.next_tok) == |lex|::TOK_DOT2 {
                 true -> finish_ps_hi(src, prog, ts, lo_r.next_tok + 1, lo_r.val_id, tmp_p, hdr_p, arr_len, pos, base, ir),
@@ -2759,23 +2759,41 @@ public machine lower_borrow_expr(
                     |lcor|::ExprResult { val_id: cv, type_id: |fir|::TY_U64, next_tok: hi_i }
                 },
                 hi_is_fld -> lower_field_read(src, prog, ts, hi_i, base, |fir|::TY_U64, ir),
-                _ -> |llfp|::lower_leaf(src, ts, hi_i, base, |fir|::TY_U64, ir)
+                _ -> |lidx|::lower_idx_expr(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match lo_v < 65536 && hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
                 _ -> 0
             };
-            let vid: u64 = match lo_v > 0 && hi_r.val_id > 0 && hi_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, hi_r.next_tok) == |lex|::TOK_RBRACKET {
+            let vid: u64 = match lo_v > 0 && lo_v < 65536 && hi_r.val_id > 0 && hi_r.val_id < 65536 && hi_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
+                    ts,
+                    hi_r.next_tok
+                ) == |lex|::TOK_RBRACKET {
                 true -> |lcor|::emit_val_inst_local(|fir|::OP_MAKE_SUBSLICE, |fir|::TY_SLICE, tmp_p, hdr_p, packed, pos, ir),
                 _ -> 0
             };
-            transition vid > 0 {
+            transition hi_r.next_tok < |lex|::TOK_LAST && stamp_projected_slice(vid, hdr_p, ir) {
                 true -> |lcor|::ExprResult {
                         val_id: vid,
                         type_id: |fir|::TY_SLICE,
                         next_tok: hi_r.next_tok + 1
                     },
                 _ -> |lcor|::err_expr_d(ir, 125, pos)
+            }
+        }
+        machine stamp_projected_slice(
+            vid: u64,
+            header: u64,
+            ir: @mutable |fir|::FlatIR
+        ) -> bool
+            terminates?
+        {
+            transition vid > 0 && vid < |fir|::MAX_VALS && header > 0 && header < |fir|::MAX_PLACES {
+                true -> {
+                    ir.val_elem_types[vid] = ir.places[header].elem_type;
+                    true
+                },
+                _ -> false
             }
         }
         machine emit_ps_full(
@@ -2789,7 +2807,7 @@ public machine lower_borrow_expr(
             terminates?
         {
             let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_MAKE_SLICE, |fir|::TY_SLICE, tmp_p, hdr_p, arr_len, pos, ir);
-            transition vid > 0 {
+            transition stamp_projected_slice(vid, hdr_p, ir) {
                 true -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i },
                 _ -> |lcor|::err_expr_d(ir, 125, pos)
             }
@@ -2815,17 +2833,20 @@ public machine lower_borrow_expr(
             ) == |lex|::TOK_IDENT;
             let hi_r: |lcor|::ExprResult = match is_fld {
                 true -> lower_field_read(src, prog, ts, hi_i, base, |fir|::TY_U64, ir),
-                _ -> |llfp|::lower_leaf(src, ts, hi_i, base, |fir|::TY_U64, ir)
+                _ -> |lidx|::lower_idx_expr(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match lo_v < 65536 && hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
                 _ -> 0
             };
-            let vid: u64 = match lo_v > 0 && hi_r.val_id > 0 && hi_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, hi_r.next_tok) == |lex|::TOK_RBRACKET {
+            let vid: u64 = match lo_v > 0 && lo_v < 65536 && hi_r.val_id > 0 && hi_r.val_id < 65536 && hi_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
+                    ts,
+                    hi_r.next_tok
+                ) == |lex|::TOK_RBRACKET {
                 true -> |lcor|::emit_val_inst_local(|fir|::OP_MAKE_SUBSLICE, |fir|::TY_SLICE, tmp_p, hdr_p, packed, pos, ir),
                 _ -> 0
             };
-            transition vid > 0 {
+            transition hi_r.next_tok < |lex|::TOK_LAST && stamp_projected_slice(vid, hdr_p, ir) {
                 true -> |lcor|::ExprResult {
                         val_id: vid,
                         type_id: |fir|::TY_SLICE,
