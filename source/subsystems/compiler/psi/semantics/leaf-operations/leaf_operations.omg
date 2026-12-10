@@ -1,0 +1,476 @@
+// 1:1 Omega port of `scalars/leaf_operations/{schema.rs, semantics.rs}`:
+// - `goal_free_scalar_leaf`: schema constructor with result/operand/denotation/fact/crash policies
+// - `value_types_are_dense` + `lookup_value_type`: O(1) dense lookup with sorted binary-search fallback
+// - `validate_leaf_operation`: single-lookup result/operand/denotation validation with exact error priority
+
+public const RESULT_DECLARED_INTEGER: u8 = 0u8;
+public const RESULT_DECLARED_FLOAT: u8 = 1u8;
+public const RESULT_BOOLEAN: u8 = 2u8;
+
+public const OPERANDS_INTEGER_LITERAL: u8 = 0u8;
+public const OPERANDS_FLOAT_LITERAL: u8 = 1u8;
+public const OPERANDS_BOOLEAN_LITERAL: u8 = 2u8;
+public const OPERANDS_UNARY_BOOLEAN: u8 = 3u8;
+public const OPERANDS_BINARY_BOOLEAN: u8 = 4u8;
+public const OPERANDS_UNARY_INTEGER: u8 = 5u8;
+public const OPERANDS_BINARY_INTEGER: u8 = 6u8;
+public const OPERANDS_WIDENING_INTEGER: u8 = 7u8;
+public const OPERANDS_INTEGER_SHIFT: u8 = 8u8;
+
+public const DENOT_INTEGER_CONSTANT: u8 = 0u8;
+public const DENOT_FLOAT_CONSTANT: u8 = 1u8;
+public const DENOT_BOOLEAN_CONSTANT: u8 = 2u8;
+public const DENOT_BOOLEAN_NOT: u8 = 3u8;
+public const DENOT_BOOLEAN_EQUAL: u8 = 4u8;
+public const DENOT_INTEGER_EQUAL: u8 = 5u8;
+public const DENOT_INTEGER_LESS_THAN: u8 = 6u8;
+public const DENOT_INTEGER_LESS_OR_EQUAL: u8 = 7u8;
+public const DENOT_INTEGER_BITWISE_NOT: u8 = 8u8;
+public const DENOT_INTEGER_WIDEN: u8 = 9u8;
+public const DENOT_INTEGER_BITWISE_AND: u8 = 10u8;
+public const DENOT_INTEGER_BITWISE_OR: u8 = 11u8;
+public const DENOT_INTEGER_BITWISE_XOR: u8 = 12u8;
+public const DENOT_WRAPPING_SHIFT_LEFT: u8 = 13u8;
+public const DENOT_WRAPPING_SHIFT_RIGHT: u8 = 14u8;
+public const DENOT_WRAPPING_ADD: u8 = 15u8;
+public const DENOT_SATURATING_ADD: u8 = 16u8;
+public const DENOT_WRAPPING_SUBTRACT: u8 = 17u8;
+public const DENOT_SATURATING_SUBTRACT: u8 = 18u8;
+public const DENOT_WRAPPING_MULTIPLY: u8 = 19u8;
+public const DENOT_SATURATING_MULTIPLY: u8 = 20u8;
+
+public const FACT_RESULT_EQUATION: u8 = 0u8;
+public const FACT_BOOLEAN_EQUATION_AND_POLARITY: u8 = 1u8;
+
+public const GOAL_NONE: u8 = 0u8;
+public const CRASH_NEVER: u8 = 0u8;
+
+public const INPUT_INTEGER_LITERAL: u8 = 0u8;
+public const INPUT_FLOAT_LITERAL: u8 = 1u8;
+public const INPUT_BOOLEAN_LITERAL: u8 = 2u8;
+public const INPUT_UNARY: u8 = 3u8;
+public const INPUT_BINARY: u8 = 4u8;
+
+public const SCALAR_BOOLEAN: u8 = 0u8;
+public const SCALAR_INTEGER: u8 = 1u8;
+public const SCALAR_FLOAT: u8 = 2u8;
+public const SCALAR_CALLABLE: u8 = 3u8;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_RESULT_SHAPE_MISMATCH: u8 = 1u8;
+public const ERR_UNKNOWN_VALUE: u8 = 2u8;
+public const ERR_OPERAND_SHAPE_MISMATCH: u8 = 3u8;
+public const ERR_DENOTATION_SHAPE_MISMATCH: u8 = 4u8;
+
+public data ScalarTypeDesc [copy] {
+    kind: u8;
+    int_bits: u16;
+    int_signed: bool;
+    int_is_address: bool;
+    float_format: u8;
+}
+
+public data ValueTypeRow [copy] {
+    id: u64;
+    scalar_type: ScalarTypeDesc;
+}
+
+public data ScalarLeafSchema [copy] {
+    result: u8;
+    operands: u8;
+    denotation: u8;
+    goal: u8;
+    fact: u8;
+    crash: u8;
+}
+
+public data LeafInputs [copy] {
+    kind: u8;
+    float_format: u8;
+    left_id: u64;
+    right_id: u64;
+}
+
+public data ValueLookup [copy] {
+    found: bool;
+    scalar_type: ScalarTypeDesc;
+}
+
+/// 1:1 port of `schema::goal_free_scalar_leaf`.
+public machine goal_free_scalar_leaf(
+    result: u8,
+    operands: u8,
+    denotation: u8
+) -> ScalarLeafSchema {
+    let fact: u8 = match denotation == DENOT_BOOLEAN_CONSTANT {
+        true -> FACT_RESULT_EQUATION,
+        _ ->
+            match result == RESULT_BOOLEAN {
+                true -> FACT_BOOLEAN_EQUATION_AND_POLARITY,
+                _ -> FACT_RESULT_EQUATION
+            }
+    };
+    ScalarLeafSchema {
+        result: result,
+        operands: operands,
+        denotation: denotation,
+        goal: GOAL_NONE,
+        fact: fact,
+        crash: CRASH_NEVER
+    }
+}
+
+public machine scalar_types_equal(
+    a: ScalarTypeDesc,
+    b: ScalarTypeDesc
+) -> bool {
+    a.kind == b.kind && a.int_bits == b.int_bits && a.int_signed == b.int_signed && a.int_is_address == b.int_is_address && a.float_format == b.float_format
+}
+
+/// Exact integer widening rule: same address-ness; same signedness with
+/// `target.bits >= source.bits`, or unsigned-to-signed with `target.bits > source.bits`.
+public machine integer_can_widen_to(
+    source: ScalarTypeDesc,
+    target: ScalarTypeDesc
+) -> bool {
+    match source.kind != SCALAR_INTEGER || target.kind != SCALAR_INTEGER {
+        true -> false,
+        _ ->
+            match source.int_is_address || target.int_is_address {
+                true -> scalar_types_equal(source, target),
+                _ ->
+                    match source.int_signed == target.int_signed {
+                        true -> target.int_bits >= source.int_bits,
+                        _ -> !source.int_signed && target.int_signed && target.int_bits > source.int_bits
+                    }
+            }
+    }
+}
+
+/// Returns true iff `rows` are densely 1-based (`rows[i].id == i + 1`).
+public machine value_types_are_dense(
+    rows: @[ValueTypeRow]
+) -> bool {
+    check_dense(rows, 0u64)
+
+    machine check_dense(
+        rows: @[ValueTypeRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            false -> true,
+            true ->
+                match rows[idx].id == idx + 1u64 {
+                    true -> check_dense(rows, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+/// 1:1 port of `SortedValueTypes::value_type`: O(1) direct index when dense,
+/// O(log N) binary search when sorted sparse.
+public machine lookup_value_type(
+    rows: @[ValueTypeRow],
+    dense: bool,
+    value_id: u64
+) -> ValueLookup {
+    let empty_ty: ScalarTypeDesc = ScalarTypeDesc {
+        kind: SCALAR_BOOLEAN,
+        int_bits: 0u16,
+        int_signed: false,
+        int_is_address: false,
+        float_format: 0u8
+    };
+    match dense {
+        true ->
+            match value_id >= 1u64 && value_id - 1u64 < rows.length {
+                true -> ValueLookup { found: true, scalar_type: rows[value_id - 1u64].scalar_type },
+                _ -> ValueLookup { found: false, scalar_type: empty_ty }
+            },
+        _ -> bsearch(rows, value_id, 0u64, rows.length, empty_ty, 64u64)
+    }
+
+    machine bsearch(
+        rows: @[ValueTypeRow],
+        target: u64,
+        lo: u64,
+        hi: u64,
+        empty_ty: ScalarTypeDesc,
+        fuel: u64
+    ) -> ValueLookup
+        requires lo <= hi
+        requires hi <= rows.length
+        terminates by fuel
+    {
+        transition lo < hi && fuel > 0u64 {
+            false -> ValueLookup { found: false, scalar_type: empty_ty },
+            true -> {
+                let half: u64 = (hi - lo) >> 1u64;
+                match half < hi - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match mid >= lo && mid < hi {
+                            true -> {
+                                let row: ValueTypeRow = rows[mid];
+                                match row.id == target {
+                                    true -> ValueLookup { found: true, scalar_type: row.scalar_type },
+                                    _ ->
+                                        match row.id < target {
+                                            true -> bsearch(rows, target, mid + 1u64, hi, empty_ty, fuel - 1u64),
+                                            _ -> bsearch(rows, target, lo, mid, empty_ty, fuel - 1u64)
+                                        }
+                                }
+                            },
+                            _ -> ValueLookup { found: false, scalar_type: empty_ty }
+                        }
+                    },
+                    _ -> ValueLookup { found: false, scalar_type: empty_ty }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `validate_result_shape` + `validate_operand_shape` + denotation
+/// compatibility check in `scalars/leaf_operations/semantics.rs`.
+public machine validate_leaf_operation(
+    schema: ScalarLeafSchema,
+    inputs: LeafInputs,
+    result_type: ScalarTypeDesc,
+    rows: @[ValueTypeRow]
+) -> u8 {
+    let result_ok: bool = match schema.result == RESULT_DECLARED_INTEGER {
+        true -> result_type.kind == SCALAR_INTEGER,
+        _ ->
+            match schema.result == RESULT_DECLARED_FLOAT {
+                true -> result_type.kind == SCALAR_FLOAT,
+                _ -> result_type.kind == SCALAR_BOOLEAN
+            }
+    };
+    match !result_ok {
+        true -> ERR_RESULT_SHAPE_MISMATCH,
+        _ -> {
+            let dense: bool = value_types_are_dense(rows);
+            check_operands(schema, inputs, result_type, rows, dense)
+        }
+    }
+
+    machine check_denotation(
+        schema: ScalarLeafSchema,
+        inputs: LeafInputs,
+        result_type: ScalarTypeDesc,
+        left_type: ScalarTypeDesc,
+        right_type: ScalarTypeDesc
+    ) -> u8 {
+        let d: u8 = schema.denotation;
+        let ok: bool = match d == DENOT_INTEGER_CONSTANT {
+            true -> inputs.kind == INPUT_INTEGER_LITERAL && result_type.kind == SCALAR_INTEGER,
+            _ ->
+                match d == DENOT_BOOLEAN_CONSTANT {
+                    true -> inputs.kind == INPUT_BOOLEAN_LITERAL,
+                    _ ->
+                        match d == DENOT_FLOAT_CONSTANT {
+                            true -> inputs.kind == INPUT_FLOAT_LITERAL,
+                            _ ->
+                                match d == DENOT_BOOLEAN_NOT {
+                                    true -> inputs.kind == INPUT_UNARY && left_type.kind == SCALAR_BOOLEAN,
+                                    _ ->
+                                        match d == DENOT_BOOLEAN_EQUAL {
+                                            true -> inputs.kind == INPUT_BINARY && left_type.kind == SCALAR_BOOLEAN && right_type.kind == SCALAR_BOOLEAN,
+                                            _ ->
+                                                match d == DENOT_INTEGER_EQUAL || d == DENOT_INTEGER_LESS_THAN || d == DENOT_INTEGER_LESS_OR_EQUAL {
+                                                    true -> inputs.kind == INPUT_BINARY && left_type.kind == SCALAR_INTEGER && right_type.kind == SCALAR_INTEGER,
+                                                    _ ->
+                                                        match d == DENOT_INTEGER_BITWISE_NOT {
+                                                            true -> inputs.kind == INPUT_UNARY && result_type.kind == SCALAR_INTEGER,
+                                                            _ ->
+                                                                match d == DENOT_INTEGER_WIDEN {
+                                                                    true ->
+                                                                        inputs.kind == INPUT_UNARY && left_type.kind == SCALAR_INTEGER && result_type.kind == SCALAR_INTEGER,
+                                                                    _ ->
+                                                                        match d == DENOT_WRAPPING_SHIFT_LEFT || d == DENOT_WRAPPING_SHIFT_RIGHT {
+                                                                            true ->
+                                                                                inputs.kind == INPUT_BINARY && result_type.kind == SCALAR_INTEGER
+                                                                                    && right_type.kind == SCALAR_INTEGER,
+                                                                            _ -> inputs.kind == INPUT_BINARY && result_type.kind == SCALAR_INTEGER
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        match ok {
+            true -> ERR_OK,
+            _ -> ERR_DENOTATION_SHAPE_MISMATCH
+        }
+    }
+
+    machine check_operands(
+        schema: ScalarLeafSchema,
+        inputs: LeafInputs,
+        result_type: ScalarTypeDesc,
+        rows: @[ValueTypeRow],
+        dense: bool
+    ) -> u8 {
+        let dummy: ScalarTypeDesc = ScalarTypeDesc {
+            kind: SCALAR_BOOLEAN,
+            int_bits: 0u16,
+            int_signed: false,
+            int_is_address: false,
+            float_format: 0u8
+        };
+        match (schema.operands == OPERANDS_INTEGER_LITERAL && inputs.kind == INPUT_INTEGER_LITERAL) || (schema.operands == OPERANDS_BOOLEAN_LITERAL
+                && inputs.kind == INPUT_BOOLEAN_LITERAL) {
+            true -> check_denotation(schema, inputs, result_type, dummy, dummy),
+            _ ->
+                match schema.operands == OPERANDS_FLOAT_LITERAL && inputs.kind == INPUT_FLOAT_LITERAL {
+                    true ->
+                        match result_type.kind == SCALAR_FLOAT && result_type.float_format == inputs.float_format {
+                            true -> check_denotation(schema, inputs, result_type, dummy, dummy),
+                            _ -> ERR_OPERAND_SHAPE_MISMATCH
+                        },
+                    _ ->
+                        match schema.operands == OPERANDS_UNARY_BOOLEAN && inputs.kind == INPUT_UNARY {
+                            true -> {
+                                let op: ValueLookup = lookup_value_type(rows, dense, inputs.left_id);
+                                match !op.found {
+                                    true -> ERR_UNKNOWN_VALUE,
+                                    _ ->
+                                        match op.scalar_type.kind == SCALAR_BOOLEAN {
+                                            true -> check_denotation(schema, inputs, result_type, op.scalar_type, dummy),
+                                            _ -> ERR_OPERAND_SHAPE_MISMATCH
+                                        }
+                                }
+                            },
+                            _ ->
+                                match schema.operands == OPERANDS_BINARY_BOOLEAN && inputs.kind == INPUT_BINARY {
+                                    true -> {
+                                        let l: ValueLookup = lookup_value_type(rows, dense, inputs.left_id);
+                                        match !l.found {
+                                            true -> ERR_UNKNOWN_VALUE,
+                                            _ ->
+                                                match l.scalar_type.kind != SCALAR_BOOLEAN {
+                                                    true -> ERR_OPERAND_SHAPE_MISMATCH,
+                                                    _ -> {
+                                                        let r: ValueLookup = lookup_value_type(rows, dense, inputs.right_id);
+                                                        match !r.found {
+                                                            true -> ERR_UNKNOWN_VALUE,
+                                                            _ ->
+                                                                match r.scalar_type.kind == SCALAR_BOOLEAN {
+                                                                    true -> check_denotation(schema, inputs, result_type, l.scalar_type, r.scalar_type),
+                                                                    _ -> ERR_OPERAND_SHAPE_MISMATCH
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    _ ->
+                                        match schema.operands == OPERANDS_UNARY_INTEGER && inputs.kind == INPUT_UNARY {
+                                            true ->
+                                                match result_type.kind != SCALAR_INTEGER {
+                                                    true -> ERR_OPERAND_SHAPE_MISMATCH,
+                                                    _ -> {
+                                                        let op: ValueLookup = lookup_value_type(rows, dense, inputs.left_id);
+                                                        match !op.found {
+                                                            true -> ERR_UNKNOWN_VALUE,
+                                                            _ ->
+                                                                match scalar_types_equal(op.scalar_type, result_type) {
+                                                                    true -> check_denotation(schema, inputs, result_type, op.scalar_type, dummy),
+                                                                    _ -> ERR_OPERAND_SHAPE_MISMATCH
+                                                                }
+                                                        }
+                                                    }
+                                                },
+                                            _ ->
+                                                match schema.operands == OPERANDS_BINARY_INTEGER && inputs.kind == INPUT_BINARY {
+                                                    true -> {
+                                                        let l: ValueLookup = lookup_value_type(rows, dense, inputs.left_id);
+                                                        match !l.found {
+                                                            true -> ERR_UNKNOWN_VALUE,
+                                                            _ -> {
+                                                                let r: ValueLookup = lookup_value_type(rows, dense, inputs.right_id);
+                                                                match !r.found {
+                                                                    true -> ERR_UNKNOWN_VALUE,
+                                                                    _ -> {
+                                                                        let ok: bool = match result_type.kind == SCALAR_BOOLEAN {
+                                                                            true ->
+                                                                                l.scalar_type.kind == SCALAR_INTEGER && r.scalar_type.kind == SCALAR_INTEGER
+                                                                                    && (scalar_types_equal(l.scalar_type, r.scalar_type) || (!l.scalar_type.int_is_address
+                                                                                    && !r.scalar_type.int_is_address)),
+                                                                            _ ->
+                                                                                l.scalar_type.kind == SCALAR_INTEGER && scalar_types_equal(
+                                                                                    l.scalar_type,
+                                                                                    r.scalar_type
+                                                                                ) && scalar_types_equal(result_type, l.scalar_type)
+                                                                        };
+                                                                        match ok {
+                                                                            true -> check_denotation(schema, inputs, result_type, l.scalar_type, r.scalar_type),
+                                                                            _ -> ERR_OPERAND_SHAPE_MISMATCH
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        match schema.operands == OPERANDS_WIDENING_INTEGER && inputs.kind == INPUT_UNARY {
+                                                            true -> {
+                                                                let op: ValueLookup = lookup_value_type(rows, dense, inputs.left_id);
+                                                                match !op.found {
+                                                                    true -> ERR_UNKNOWN_VALUE,
+                                                                    _ ->
+                                                                        match integer_can_widen_to(op.scalar_type, result_type) {
+                                                                            true -> check_denotation(schema, inputs, result_type, op.scalar_type, dummy),
+                                                                            _ -> ERR_OPERAND_SHAPE_MISMATCH
+                                                                        }
+                                                                }
+                                                            },
+                                                            _ ->
+                                                                match schema.operands == OPERANDS_INTEGER_SHIFT && inputs.kind == INPUT_BINARY {
+                                                                    true -> {
+                                                                        let v: ValueLookup = lookup_value_type(rows, dense, inputs.left_id);
+                                                                        match !v.found {
+                                                                            true -> ERR_UNKNOWN_VALUE,
+                                                                            _ ->
+                                                                                match !scalar_types_equal(v.scalar_type, result_type) || result_type.kind != SCALAR_INTEGER {
+                                                                                    true -> ERR_OPERAND_SHAPE_MISMATCH,
+                                                                                    _ -> {
+                                                                                        let c: ValueLookup = lookup_value_type(rows, dense, inputs.right_id);
+                                                                                        match !c.found {
+                                                                                            true -> ERR_UNKNOWN_VALUE,
+                                                                                            _ ->
+                                                                                                match c.scalar_type.kind == SCALAR_INTEGER {
+                                                                                                    true ->
+                                                                                                        check_denotation(
+                                                                                                            schema,
+                                                                                                            inputs,
+                                                                                                            result_type,
+                                                                                                            v.scalar_type,
+                                                                                                            c.scalar_type
+                                                                                                        ),
+                                                                                                    _ -> ERR_OPERAND_SHAPE_MISMATCH
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                    },
+                                                                    _ -> ERR_OPERAND_SHAPE_MISMATCH
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
