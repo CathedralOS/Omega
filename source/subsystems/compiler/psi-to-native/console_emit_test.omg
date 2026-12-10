@@ -1,0 +1,62 @@
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/regalloc_plan.omg as ra;
+use representations/output_buffer.omg as obuf;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
+
+public trait ConsoleEmitTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine write_byte_and_slice()
+    satisfies ConsoleEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable out: |obuf|::OutputBuffer;
+    mutable plan: |ra|::RegAllocPlan;
+    plan.val_spill_slot[1] = 1;
+    let write: |fir|::Inst = |fir|::Inst {
+        op: |fir|::OP_IO_CALL,
+        type_id: |fir|::TY_UNIT,
+        dst: 0,
+        arg0: 1,
+        arg1: 0,
+        imm: |fir|::IO_CONSOLE_WRITE,
+        src_tok: 0
+    };
+
+    |obuf|::reset_output(out);
+    let sysv_byte: bool = |xops|::emit_io_call(out, @plan, 0, write, |fir|::TY_I32, |obuf|::ABI_SYSV64, 0) && out.len >= 9
+        // lea rsi, [rbp-8]; mov edx, 1
+        && out.bytes[0] == 72 && out.bytes[1] == 141 && out.bytes[2] == 117 && out.bytes[3] == 248 && out.bytes[4] == 186 && out.bytes[5] == 1
+        && out.bytes[6] == 0 && out.bytes[7] == 0 && out.bytes[8] == 0;
+    |obuf|::reset_output(out);
+    let sysv_slice: bool = |xops|::emit_io_call(out, @plan, 0, write, |fir|::TY_SLICE, |obuf|::ABI_SYSV64, 0) && out.len >= 8
+        // mov rsi, [rbp-8]; mov rdx, [rsi+8]
+        && out.bytes[0] == 72 && out.bytes[1] == 139 && out.bytes[2] == 117 && out.bytes[3] == 248 && out.bytes[4] == 72 && out.bytes[5] == 139
+        && out.bytes[6] == 86 && out.bytes[7] == 8;
+    |obuf|::reset_output(out);
+    let win_byte: bool = |xops|::emit_io_call(out, @plan, 0, write, |fir|::TY_I32, |obuf|::ABI_WIN64, 0) && out.len >= 22
+        // lea rax, [rbp-8]; save the pointer and store length 1 at [rsp+48].
+        && out.bytes[4] == 72 && out.bytes[5] == 141 && out.bytes[6] == 69 && out.bytes[7] == 248 && out.bytes[13] == 72 && out.bytes[14] == 199
+        && out.bytes[15] == 68 && out.bytes[16] == 36 && out.bytes[17] == 48 && out.bytes[18] == 1 && out.bytes[19] == 0 && out.bytes[20] == 0
+        && out.bytes[21] == 0;
+    |obuf|::reset_output(out);
+    let win_slice: bool = |xops|::emit_io_call(out, @plan, 0, write, |fir|::TY_SLICE, |obuf|::ABI_WIN64, 0) && out.len >= 11
+        // mov rcx, [rbp-8]; mov rax, [rcx]
+        && out.bytes[4] == 72 && out.bytes[5] == 139 && out.bytes[6] == 77 && out.bytes[7] == 248 && out.bytes[8] == 72 && out.bytes[9] == 139
+        && out.bytes[10] == 1;
+    transition sysv_byte && sysv_slice && win_byte && win_slice {
+        true -> {
+        },
+        _ -> fail()
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
