@@ -1,0 +1,215 @@
+use {function_identity}/function_identity.omg as fi;
+use {physical_recipes}/bridges_and_entry.omg as pr_be;
+use {physical_recipes}/fixed_activation.omg as pr_fa;
+use {physical_recipes}/frame_and_imports.omg as pr_fi;
+use issuer.omg as iss;
+use entries.omg as ent;
+use bound_framed_machine.omg as bfm;
+
+public trait BoundFramedMachineTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sample_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+public machine test_issuer_and_bound_function_body()
+    satisfies BoundFramedMachineTests::run
+    crashes? Trap
+    terminates?
+{
+    let issuer: |iss|::BindingIssuer = |iss|::binder();
+    require_true(|iss|::issuer_is_valid(issuer));
+    require_true(|iss|::origin_is_valid(|iss|::binding_origin(issuer)));
+
+    let forged: |iss|::BindingIssuer = |iss|::BindingIssuer { stage: 0u8 };
+    require_true(!|iss|::issuer_is_valid(forged));
+    require_true(!|iss|::origin_is_valid(|iss|::binding_origin(forged)));
+
+    let layout: |pr_fa|::FixedControlLayout = |pr_fa|::fixed_control_layout_for_policy(|pr_fa|::POLICY_DARWIN_AAPCS64);
+    let plan0: |ent|::FixedCallPlanSummary = |ent|::FixedCallPlanSummary {
+        calling_policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
+        control_layout: layout,
+        target_function_index: 0u32,
+        origin_valid: true
+    };
+    let fa0: |ent|::BoundFixedActivationCall = |ent|::bound_fixed_activation_from_binding(issuer, plan0);
+    require_true(|ent|::bound_fixed_activation_is_valid(fa0));
+    let fas: [|ent|::BoundFixedActivationCall; 1] = [fa0];
+
+    let prog: |bfm|::PlannedFunctionBodySummary = |bfm|::PlannedFunctionBodySummary {
+        function_count: 4u32,
+        max_frame_bytes: 96u32,
+        frame_origin_valid: true,
+        import_origin_valid: true
+    };
+    let reqs: |bfm|::BoundEncodingRequirementsSummary = |bfm|::BoundEncodingRequirementsSummary {
+        publication_digest: sample_digest(0x55u8),
+        obligation_count: 2u32,
+        requires_stack_check: true
+    };
+    let body: |bfm|::BoundFunctionBody = |bfm|::bound_function_body_from_binding(issuer, prog, 3u32, @fas[..], reqs);
+    require_true(|bfm|::bound_function_body_program(body).max_frame_bytes == 96u32);
+    require_true(|bfm|::bound_function_body_requirements(body).obligation_count == 2u32);
+    require_true(|bfm|::bound_function_body_is_valid(body, @fas[..]));
+
+    // Forged activation fails body validation.
+    let bad_fa: [|ent|::BoundFixedActivationCall; 1] = [|ent|::bound_fixed_activation_from_binding(forged, plan0)];
+    let bad_body: |bfm|::BoundFunctionBody = |bfm|::bound_function_body_from_binding(issuer, prog, 3u32, @bad_fa[..], reqs);
+    require_true(!|bfm|::bound_function_body_is_valid(bad_body, @bad_fa[..]));
+}
+
+public machine test_bound_entries()
+    satisfies BoundFramedMachineTests::run
+    crashes? Trap
+    terminates?
+{
+    let issuer: |iss|::BindingIssuer = |iss|::binder();
+    let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
+        policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
+        entry_control: 0u8,
+        result_kind: 1u8,
+        result_reg: 0u32,
+        callback_materialization_hash: 0u64,
+        stack_alignment: 16u32,
+        shadow_bytes: 0u32,
+        ordinary_clobbers_mask: 0u64
+    };
+    let ctx: |ent|::CallableContextSummary = |ent|::CallableContextSummary {
+        plan: plan,
+        formal_count: 1u32,
+        body_param_count: 1u32,
+        is_identity_transport: true
+    };
+    let effects: |pr_be|::StateEffectsMask = |pr_be|::StateEffectsMask { used_mask: 1u8, clobbered_mask: 1u8 };
+    let ceiling: |pr_be|::StateCeilingMask = |pr_be|::StateCeilingMask { permitted_use_mask: 3u8, saved_state_mask: 2u8 };
+    let bridge: |ent|::NativeEntryBridgePlanSummary = |ent|::NativeEntryBridgePlanSummary {
+        arch: 0u8,
+        frame_bytes: 32u32,
+        has_body_footprint: true,
+        body_footprint: effects,
+        inbound_ceiling: ceiling,
+        origin_valid: true
+    };
+    let callable: |ent|::BoundCallableEntry = |ent|::bound_callable_entry_from_binding(issuer, ctx, true, bridge);
+    let fn_id: |fi|::MachineFunctionIdentity = |fi|::MachineFunctionIdentity {
+        caller: |fi|::TerminalPsiIdentity {
+            vocabulary_marker: |fi|::VOCABULARY_MARKER_CURRENT,
+            program_fingerprint: sample_digest(0x11u8)
+        },
+        placement_index: 2u64
+    };
+    let priv_entry: |ent|::BoundPrivateEntry = |ent|::bound_private_entry_from_binding(issuer, fn_id, callable);
+    require_true(|ent|::bound_private_entry_is_valid(priv_entry));
+
+    let absent_priv: |ent|::BoundPrivateEntry = |ent|::bound_private_entry_from_binding(issuer, |fi|::identity_absent(), callable);
+    require_true(!|ent|::bound_private_entry_is_valid(absent_priv));
+
+    let imports: |ent|::PhysicalImportProgramSummary = |ent|::PhysicalImportProgramSummary {
+        recipe_kind: |pr_fi|::IMPORT_RECIPE_AARCH64_INDIRECT,
+        import_count: 2u32,
+        origin_valid: true
+    };
+    let foreign_bridge: |ent|::NativeForeignBridgePlanSummary = |ent|::NativeForeignBridgePlanSummary {
+        arch: 0u8,
+        frame_bytes: 32u32,
+        transfer_count: 1u32,
+        origin_valid: true
+    };
+    let foreign: |ent|::BoundForeignAdapter = |ent|::bound_foreign_adapter_from_binding(issuer, foreign_bridge, imports);
+    require_true(|iss|::origin_is_valid(foreign.origin));
+
+    let hosted: |ent|::BoundHostedEntry = |ent|::bound_hosted_entry_from_binding(
+        issuer,
+        |ent|::HostedProgramPartsSummary {
+            context_tag: 5u32,
+            stack_backing: |pr_fi|::HOSTED_BACKING_LOADER,
+            imports: imports,
+            origin_valid: true
+        }
+    );
+    require_true(|iss|::origin_is_valid(hosted.origin));
+    require_true(hosted.parts.context_tag == 5u32);
+
+    let sw: |pr_be|::StackSwitchSummary = |pr_be|::StackSwitchSummary {
+        outgoing_frame_bytes: 64u32,
+        incoming: |pr_be|::PhysicalIncomingStackRequirement {
+            bytes_below_entry_rsp: 128u64,
+            readable_bytes_from_entry_rsp: 16u64,
+            caller_alignment: 16u64,
+            caller_rsp_bias: 8u64
+        },
+        effects: effects,
+        body_call: 24u32,
+        complete_effects: effects
+    };
+    let phys: |ent|::BoundPhysicalEntry = |ent|::bound_physical_entry_from_binding(
+        issuer,
+        |ent|::PhysicalEntryPartsSummary {
+            context_tag: 3u32,
+            cpu_requirement: |pr_be|::CPU_REQ_NONE,
+            bridge: bridge,
+            stack_switch: sw,
+            origin_valid: true
+        }
+    );
+    require_true(|ent|::bound_physical_entry_is_valid(phys));
+}

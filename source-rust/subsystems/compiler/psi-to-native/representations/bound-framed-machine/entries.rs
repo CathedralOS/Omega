@@ -1,6 +1,6 @@
 //! Bound entry recipes carry the selected instructions and the context encoding must preserve.
-use function_identity::MachineFunctionIdentity;
 use crate::issuer::BindingIssuer;
+use function_identity::MachineFunctionIdentity;
 use physical_recipes::{
     callable_entry::CallableContext,
     hosted_program::HostedProgramParts,
@@ -10,14 +10,15 @@ use physical_recipes::{
     physical_entry::PhysicalEntryParts,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundEntry<Parts>(Parts);
 
 impl<Parts> BoundEntry<Parts> {
-    pub fn from_binding(_issuer: BindingIssuer, parts: Parts) -> Self {
+    pub const fn from_binding(_issuer: BindingIssuer, parts: Parts) -> Self {
         Self(parts)
     }
 
-    pub fn parts(&self) -> &Parts {
+    pub const fn parts(&self) -> &Parts {
         &self.0
     }
 

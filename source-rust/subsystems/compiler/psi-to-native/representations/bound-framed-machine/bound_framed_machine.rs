@@ -24,7 +24,7 @@ pub struct BoundFunctionBody<FrameOrigin, ImportOrigin, Installations, Publicati
 impl<FrameOrigin, ImportOrigin, Installations, Publication>
     BoundFunctionBody<FrameOrigin, ImportOrigin, Installations, Publication>
 {
-    pub fn from_binding(
+    pub const fn from_binding(
         _issuer: BindingIssuer,
         program: PlannedFunctionBody<FrameOrigin, ImportOrigin>,
         installations: std::sync::Arc<Installations>,
@@ -39,12 +39,20 @@ impl<FrameOrigin, ImportOrigin, Installations, Publication>
         }
     }
 
-    pub fn program(&self) -> &PlannedFunctionBody<FrameOrigin, ImportOrigin> {
+    pub const fn program(&self) -> &PlannedFunctionBody<FrameOrigin, ImportOrigin> {
         &self.program
     }
 
     pub fn installations(&self) -> &Installations {
         &self.installations
+    }
+
+    pub const fn requirements(&self) -> &BoundEncodingRequirements<Publication> {
+        &self.requirements
+    }
+
+    pub fn fixed_activations(&self) -> &[entries::BoundFixedActivationCall<ImportOrigin>] {
+        &self.fixed_activations
     }
 
     pub fn into_encoding_parts(
@@ -55,5 +63,21 @@ impl<FrameOrigin, ImportOrigin, Installations, Publication>
         BoundEncodingRequirements<Publication>,
     ) {
         (self.program, self.fixed_activations, self.requirements)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bound_entry_preserves_parts_through_binding_issuer() {
+        let entry = entries::BoundEntry::from_binding(issuer::BINDER, 42u32);
+        assert_eq!(*entry.parts(), 42u32);
+        assert_eq!(entry.clone().into_parts(), 42u32);
+        assert_eq!(
+            entry,
+            entries::BoundEntry::from_binding(issuer::BINDER, 42u32)
+        );
     }
 }

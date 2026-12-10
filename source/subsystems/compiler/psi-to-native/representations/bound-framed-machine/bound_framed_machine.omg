@@ -1,0 +1,90 @@
+// Stage 09's installation binding binds the selected frame and installation resources
+// before stage 11 encodes them.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine/bound_framed_machine.rs` 1:1.
+
+use issuer.omg as iss;
+use entries.omg as ent;
+
+// Summary of `PlannedFunctionBody<FrameOrigin, ImportOrigin>`.
+public data PlannedFunctionBodySummary [copy] {
+    function_count: u32;
+    max_frame_bytes: u32;
+    frame_origin_valid: bool;
+    import_origin_valid: bool;
+}
+
+// Summary of `BoundEncodingRequirements<Publication>`.
+public data BoundEncodingRequirementsSummary [copy] {
+    publication_digest: [u8; 32];
+    obligation_count: u32;
+    requires_stack_check: bool;
+}
+
+// The checked frame, its selected entry recipes, bound fixed-activation plans,
+// and the obligations encoding must discharge.
+public data BoundFunctionBody [copy] {
+    origin: |iss|::BindingOrigin;
+    program: PlannedFunctionBodySummary;
+    installation_count: u32;
+    fixed_activation_count: u64;
+    requirements: BoundEncodingRequirementsSummary;
+}
+
+public machine bound_function_body_from_binding(
+    issuer: |iss|::BindingIssuer,
+    program: PlannedFunctionBodySummary,
+    installation_count: u32,
+    fixed_activations: @[|ent|::BoundFixedActivationCall],
+    requirements: BoundEncodingRequirementsSummary
+) -> BoundFunctionBody {
+    BoundFunctionBody {
+        origin: |iss|::binding_origin(issuer),
+        program: program,
+        installation_count: installation_count,
+        fixed_activation_count: fixed_activations.length,
+        requirements: requirements
+    }
+}
+
+public machine bound_function_body_program(
+    body: BoundFunctionBody
+) -> PlannedFunctionBodySummary {
+    body.program
+}
+
+public machine bound_function_body_requirements(
+    body: BoundFunctionBody
+) -> BoundEncodingRequirementsSummary {
+    body.requirements
+}
+
+public machine bound_function_body_is_valid(
+    body: BoundFunctionBody,
+    fixed_activations: @[|ent|::BoundFixedActivationCall]
+) -> bool
+    terminates?
+{
+    let base_ok: bool = |iss|::origin_is_valid(body.origin) && body.program.frame_origin_valid && body.program.import_origin_valid && body.fixed_activation_count == fixed_activations.length;
+    transition !base_ok {
+        true -> false,
+        _ -> check_activations(fixed_activations, 0u64)
+    }
+
+    machine check_activations(
+        items: @[|ent|::BoundFixedActivationCall],
+        i: u64
+    ) -> bool
+        requires i <= items.length
+        terminates?
+    {
+        transition i < items.length {
+            true -> {
+                transition !|ent|::bound_fixed_activation_is_valid(items[i]) {
+                    true -> false,
+                    _ -> check_activations(items, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
