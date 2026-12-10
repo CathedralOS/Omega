@@ -1,0 +1,270 @@
+// Foreign-call physical span resolution and placement verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/object-file/published/src/foreign_calls.rs` 1:1.
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+// InstructionSpanObligation kinds.
+public const OBL_NON_EMPTY: u8 = 0u8;
+public const OBL_BEFORE: u8 = 1u8;
+public const OBL_CONTIGUOUS: u8 = 2u8;
+
+// NormalizedForeignCallResolutionState.
+public const FIELD_STATE_NONE: u8 = 0u8;
+public const FIELD_STATE_IMPORT: u8 = 1u8;
+public const FIELD_STATE_FIXED_ACTIVATION: u8 = 2u8;
+
+// Placement status codes.
+public const PLACE_OK: u8 = 0u8;
+public const PLACE_ERR_PROGRAM_MISMATCH: u8 = 1u8;
+public const PLACE_ERR_SPAN_VIOLATION: u8 = 2u8;
+public const PLACE_ERR_FIELD_COUNT_MISMATCH: u8 = 3u8;
+public const PLACE_ERR_FIELD_MISMATCH: u8 = 4u8;
+
+public data PlacedInstructionSpan [copy] {
+    block_id: u32;
+    instruction_id: u32;
+    function_offset: u64;
+    section_offset: u64;
+    byte_count: u64;
+}
+
+public data SpanResult [copy] {
+    ok: bool;
+    section_offset: u64;
+    byte_count: u64;
+}
+
+public data UnresolvedForeignFieldView [copy] {
+    caller_machine: u64;
+    invocation_site_kind: u8;
+    invocation_site_id: u64;
+    instruction_id: u32;
+    boundary_id: u64;
+    ordinal: u32;
+    block_id: u32;
+    call_section_offset: u64;
+    call_function_offset: u64;
+    call_byte_count: u64;
+    field_section_offset: u64;
+    state: u8;
+}
+
+public data ResolvedFieldResult [copy] {
+    status: u8;
+    text_offset: u64;
+    return_text_offset: u64;
+}
+
+// Mirrors `fragment_instruction_span`: finds the unique span for `instruction_id`
+// and proves `section_offset + byte_count` does not overflow `u64`.
+public machine fragment_instruction_span(
+    spans: @[PlacedInstructionSpan],
+    instruction_id: u32
+) -> SpanResult
+    terminates?
+{
+    scan(spans, instruction_id, 0u64, 0u64, 0u64, 0u64)
+
+    machine scan(
+        rows: @[PlacedInstructionSpan],
+        inst: u32,
+        i: u64,
+        matches: u64,
+        found_off: u64,
+        found_cnt: u64
+    ) -> SpanResult
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].instruction_id == inst {
+                    true ->
+                        match matches > 0u64 {
+                            true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
+                            _ ->
+                                match rows[i].byte_count <= U64_MAX - rows[i].section_offset {
+                                    true -> scan(rows, inst, i + 1u64, 1u64, rows[i].section_offset, rows[i].byte_count),
+                                    _ -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 }
+                                }
+                        },
+                    _ -> scan(rows, inst, i + 1u64, matches, found_off, found_cnt)
+                },
+            _ ->
+                match matches == 1u64 {
+                    true -> SpanResult { ok: true, section_offset: found_off, byte_count: found_cnt },
+                    _ -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 }
+                }
+        }
+    }
+}
+
+// Mirrors `resolve_instruction_sequence`: checks each exact instruction, including empty
+// encodings, before joining the first start and final end. Refuses empty sequences, gaps,
+// overlaps, missing/duplicate spans, or overflow.
+public machine resolve_instruction_sequence(
+    spans: @[PlacedInstructionSpan],
+    sequence: @[u32]
+) -> SpanResult
+    terminates?
+{
+    match sequence.length == 0u64 {
+        true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
+        _ -> {
+            let first: SpanResult = fragment_instruction_span(spans, sequence[0u64]);
+            match !first.ok || first.byte_count > U64_MAX - first.section_offset {
+                true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
+                _ -> step(spans, sequence, 1u64, first.section_offset, first.section_offset + first.byte_count)
+            }
+        }
+    }
+
+    machine step(
+        rows: @[PlacedInstructionSpan],
+        seq: @[u32],
+        i: u64,
+        start: u64,
+        end: u64
+    ) -> SpanResult
+        requires i <= seq.length
+        requires start <= end
+        terminates?
+    {
+        transition i < seq.length {
+            true -> {
+                let next: SpanResult = fragment_instruction_span(rows, seq[i]);
+                match !next.ok || next.section_offset != end || next.byte_count > U64_MAX - next.section_offset {
+                    true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
+                    _ -> step(rows, seq, i + 1u64, start, next.section_offset + next.byte_count)
+                }
+            },
+            _ -> SpanResult { ok: true, section_offset: start, byte_count: end - start }
+        }
+    }
+}
+
+// Checks a `NonEmpty` or `Before` instruction-span obligation.
+public machine check_span_non_empty(
+    spans: @[PlacedInstructionSpan],
+    instruction_id: u32
+) -> bool
+    terminates?
+{
+    let r: SpanResult = fragment_instruction_span(spans, instruction_id);
+    r.ok && r.byte_count != 0u64
+}
+
+public machine check_span_before(
+    spans: @[PlacedInstructionSpan],
+    first_id: u32,
+    second_id: u32
+) -> bool
+    terminates?
+{
+    let a: SpanResult = fragment_instruction_span(spans, first_id);
+    let b: SpanResult = fragment_instruction_span(spans, second_id);
+    a.ok && b.ok && a.byte_count <= U64_MAX - a.section_offset && (a.section_offset + a.byte_count) <= b.section_offset
+}
+
+// Mirrors the unresolved field matching portion of `place_foreign_call`.
+public machine resolve_call_field_offsets(
+    fields: @[UnresolvedForeignFieldView],
+    caller_machine: u64,
+    invocation_site_kind: u8,
+    invocation_site_id: u64,
+    expected_state: u8,
+    call_span: PlacedInstructionSpan,
+    boundary_id: u64,
+    ordinal: u32
+) -> ResolvedFieldResult
+    terminates?
+{
+    match call_span.byte_count > U64_MAX - call_span.section_offset {
+        true -> ResolvedFieldResult {
+                status: PLACE_ERR_SPAN_VIOLATION,
+                text_offset: 0u64,
+                return_text_offset: 0u64
+            },
+        _ -> {
+            let ret_off: u64 = call_span.section_offset + call_span.byte_count;
+            scan(fields, caller_machine, invocation_site_kind, invocation_site_id, expected_state, call_span, boundary_id, ordinal, ret_off, 0u64, 0u64, 0u64)
+        }
+    }
+
+    machine scan(
+        rows: @[UnresolvedForeignFieldView],
+        m: u64,
+        sk: u8,
+        sid: u64,
+        exp_state: u8,
+        call_span: PlacedInstructionSpan,
+        boundary: u64,
+        ord: u32,
+        ret_off: u64,
+        i: u64,
+        matches: u64,
+        found_idx: u64
+    ) -> ResolvedFieldResult
+        requires i <= rows.length
+        requires found_idx < rows.length || matches == 0u64
+        terminates?
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].caller_machine == m && rows[i].invocation_site_kind == sk && rows[i].invocation_site_id == sid {
+                    true ->
+                        match matches > 0u64 {
+                            true -> ResolvedFieldResult {
+                                    status: PLACE_ERR_FIELD_COUNT_MISMATCH,
+                                    text_offset: 0u64,
+                                    return_text_offset: 0u64
+                                },
+                            _ -> scan(rows, m, sk, sid, exp_state, call_span, boundary, ord, ret_off, i + 1u64, 1u64, i)
+                        },
+                    _ -> scan(rows, m, sk, sid, exp_state, call_span, boundary, ord, ret_off, i + 1u64, matches, found_idx)
+                },
+            _ ->
+                match exp_state == FIELD_STATE_NONE {
+                    true ->
+                        match matches == 0u64 {
+                            true -> ResolvedFieldResult {
+                                    status: PLACE_OK,
+                                    text_offset: call_span.section_offset,
+                                    return_text_offset: ret_off
+                                },
+                            _ -> ResolvedFieldResult {
+                                    status: PLACE_ERR_FIELD_COUNT_MISMATCH,
+                                    text_offset: 0u64,
+                                    return_text_offset: 0u64
+                                }
+                        },
+                    _ ->
+                        match matches == 1u64 {
+                            false -> ResolvedFieldResult {
+                                    status: PLACE_ERR_FIELD_COUNT_MISMATCH,
+                                    text_offset: 0u64,
+                                    return_text_offset: 0u64
+                                },
+                            true -> {
+                                let f: UnresolvedForeignFieldView = rows[found_idx];
+                                let ok: bool = f.instruction_id == call_span.instruction_id && f.boundary_id == boundary && f.ordinal == ord && f.block_id == call_span.block_id
+                                    && f.call_section_offset == call_span.section_offset && f.call_function_offset == call_span.function_offset
+                                    && f.call_byte_count == call_span.byte_count && f.state == exp_state;
+                                match ok {
+                                    true -> ResolvedFieldResult {
+                                            status: PLACE_OK,
+                                            text_offset: f.field_section_offset,
+                                            return_text_offset: ret_off
+                                        },
+                                    _ -> ResolvedFieldResult {
+                                            status: PLACE_ERR_FIELD_MISMATCH,
+                                            text_offset: 0u64,
+                                            return_text_offset: 0u64
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}

@@ -2,13 +2,13 @@
 //! Only stage 12 (`selected-form-encoding-to-resolved-layout`) holds
 //! `crate::issuer::ObjectPublisher` and may construct these records.
 
-use crate::sections::{BodyObjectError, FunctionObjectSections};
-use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
-use native_object::{RelocationFreeObjectError, RelocationFreeObjectPlan};
+use crate::issuer::ObjectPublisher;
 use crate::placed_body::{
     PlacedBodyEvidence, PlacedFunctionText as IssuedPlacedText, RetainedFrameApplication,
 };
-use crate::issuer::ObjectPublisher;
+use crate::sections::{BodyObjectError, FunctionObjectSections};
+use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
+use native_object::{RelocationFreeObjectError, RelocationFreeObjectPlan};
 use std::sync::Arc;
 
 pub type BodyPublication =
@@ -265,8 +265,11 @@ impl ObjectPublication {
 
     /// Two publications place the same code when their placed text sections
     /// are equal. Clones of one publication share the text and compare by address.
+    #[inline]
     pub fn same_text(&self, other: &Self) -> bool {
-        self.text == other.text && self.fixed_activations == other.fixed_activations
+        (Arc::ptr_eq(&self.text, &other.text) || self.text == other.text)
+            && (Arc::ptr_eq(&self.fixed_activations, &other.fixed_activations)
+                || self.fixed_activations == other.fixed_activations)
     }
 }
 

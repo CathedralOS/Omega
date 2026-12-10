@@ -1,5 +1,6 @@
 //! Entry, private-callable, and foreign-adapter object records issued by stage 14.
 
+use crate::issuer::ObjectPublisher;
 use machine_code::{
     hosted_entry::{EncodedHostedEntry, EntryFixup},
     import_code::EncodedImportProgram,
@@ -9,7 +10,6 @@ use physical_recipes::{
     callable_entry::CallableContext, native_entry_bridge::NativeEntryBridgeCode,
     native_foreign_bridge::NativeForeignBridgeCode, physical_stack_switch::StackSwitch,
 };
-use crate::issuer::ObjectPublisher;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BridgeCallRelocation {
@@ -28,7 +28,8 @@ impl<Code> NativeBridgeObject<Code> {
         Self { code, relocation }
     }
 
-    pub fn call_relocation(&self) -> BridgeCallRelocation {
+    #[inline]
+    pub const fn call_relocation(&self) -> BridgeCallRelocation {
         self.relocation
     }
 }
