@@ -485,6 +485,21 @@ Epsilon exit hands its tape to the same Alpha stamping, runtime controls
 and self-rebuild as the compiled constructor. The later Omega generations
 always receive `product.bin` itself.
 
+The Linux Gamma compiler with SHA-256
+`4791e75194d39340b85bb235e97ac2db4e5864241a2522f9ca2df017ebe9a08b`
+built both 589,185-byte Epsilon evaluators. The deployed executable
+(SHA-256 `6736df665ac633348fe52f4886cac5842231a11c9e1385589c2efad9b56b4c46`)
+agreed with the direct interpreter on the hosted deployment input and
+identity controls. Using the bootstrap sources at `468cab1bc2c8` and
+the construction product at `a675929dc4bc`, the ordinary evaluator received
+a 10,274,623-byte EEREQ (SHA-256
+`d494f8fdf341a79112ff104f16660596e5fc0c6fd3e3e75a48eefb6bd74dd7d1`).
+The direct Delta interpreter received 10,903,533 bytes, including the checked
+evaluator. Both 8 MiB configurations returned status 253 with zero output.
+The Rust-built comparator returned the known 373,975-byte raw Alpha tape on
+the same Product. The compiled-constructor route rejected its missing Epsilon
+exit frame before stamping a first generation.
+
 On macOS ARM64 (`Darwin arm64`, `alpha_arm64_macos` seed) at product revision
 `2e7be68b84d7bbcb42fd0db6b4cbc0078fb7dfb4`, `whole_rebuild.py --deployment-revision`
 verified the complete `D -> omega-1 -> omega-2 == omega-3` self-rebuild
