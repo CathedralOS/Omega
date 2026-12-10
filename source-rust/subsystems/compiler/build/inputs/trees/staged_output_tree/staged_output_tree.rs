@@ -352,7 +352,8 @@ impl BuildStagedOutputTree {
 
     /// Each `(output_name, staged_file)` pair publishes immutable bytes under the reserved name.
     pub fn select_files(&self, files: &[(&[u8], &[u8])]) -> Result<Self, Vec<Diagnostic>> {
-        let mut selected = std::collections::BTreeMap::new();
+        let mut selected: Vec<(&[u8], RetainedStagedOutputEntryKind)> =
+            Vec::with_capacity(files.len());
         for &(name, staged_file) in files {
             let index = self
                 .entries
@@ -375,17 +376,29 @@ impl BuildStagedOutputTree {
                     "selected build output must be a non-executable regular file",
                 ));
             }
-            if selected.insert(name, kind.clone()).is_some() {
-                return Err(diagnostics("completed build output names collide"));
+            match selected.binary_search_by_key(&name, |(existing, _)| *existing) {
+                Ok(_) => return Err(diagnostics("completed build output names collide")),
+                Err(insert_at) => selected.insert(insert_at, (name, kind.clone())),
             }
             for (separator, _) in name.iter().enumerate().filter(|(_, byte)| **byte == b'/') {
-                let parent = selected
-                    .entry(&name[..separator])
-                    .or_insert(RetainedStagedOutputEntryKind::Directory);
-                if !matches!(parent, RetainedStagedOutputEntryKind::Directory) {
-                    return Err(diagnostics(
-                        "completed build output has a non-directory ancestor",
-                    ));
+                let prefix = &name[..separator];
+                match selected.binary_search_by_key(&prefix, |(existing, _)| *existing) {
+                    Ok(existing_index) => {
+                        if !matches!(
+                            selected[existing_index].1,
+                            RetainedStagedOutputEntryKind::Directory
+                        ) {
+                            return Err(diagnostics(
+                                "completed build output has a non-directory ancestor",
+                            ));
+                        }
+                    }
+                    Err(insert_at) => {
+                        selected.insert(
+                            insert_at,
+                            (prefix, RetainedStagedOutputEntryKind::Directory),
+                        );
+                    }
                 }
                 if selected.len() > MAX_STAGED_OUTPUT_ENTRIES {
                     return Err(diagnostics(

@@ -13,7 +13,6 @@ use crate::build_output::staged_output_tree::{
     RetainedStagedOutputEntryKind, commitment_for_retained_entries, diagnostics,
 };
 use diagnostics::Diagnostic;
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +71,120 @@ enum NamespaceEntryKind {
     SymbolicLink,
 }
 
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+struct NamespaceTable<'a> {
+    rows: Vec<(&'a [u8], NamespaceEntryKind)>,
+    slots: Vec<u32>,
+}
+
+impl<'a> NamespaceTable<'a> {
+    fn with_capacity(expected: usize) -> Self {
+        let cap = (expected.saturating_mul(2)).next_power_of_two().max(8);
+        Self {
+            rows: Vec::with_capacity(expected),
+            slots: vec![u32::MAX; cap],
+        }
+    }
+
+    fn get(&self, path: &[u8]) -> Option<NamespaceEntryKind> {
+        let mask = self.slots.len() - 1;
+        let mut index = (fnv1a_64(path) as usize) & mask;
+        loop {
+            let slot = self.slots[index];
+            if slot == u32::MAX {
+                return None;
+            }
+            let (existing, kind) = self.rows[slot as usize];
+            if existing == path {
+                return Some(kind);
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, path: &'a [u8], kind: NamespaceEntryKind) {
+        if (self.rows.len() + 1) * 2 > self.slots.len() {
+            let new_cap = (self.slots.len() * 2).max(8);
+            self.slots.clear();
+            self.slots.resize(new_cap, u32::MAX);
+            let mask = new_cap - 1;
+            for (row_index, &(existing, _)) in self.rows.iter().enumerate() {
+                let mut slot_index = (fnv1a_64(existing) as usize) & mask;
+                while self.slots[slot_index] != u32::MAX {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                self.slots[slot_index] = row_index as u32;
+            }
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = (fnv1a_64(path) as usize) & mask;
+        while self.slots[index] != u32::MAX {
+            index = (index + 1) & mask;
+        }
+        self.slots[index] = self.rows.len() as u32;
+        self.rows.push((path, kind));
+    }
+}
+
+struct DistinctContentTable {
+    rows: Vec<([u8; 32], u64)>,
+    slots: Vec<u32>,
+}
+
+impl DistinctContentTable {
+    fn new() -> Self {
+        Self {
+            rows: Vec::new(),
+            slots: vec![u32::MAX; 8],
+        }
+    }
+
+    fn bucket(digest: &[u8; 32], mask: usize) -> usize {
+        let prefix = u64::from_le_bytes([
+            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+        ]);
+        (prefix as usize) & mask
+    }
+
+    fn insert(&mut self, key: ([u8; 32], u64)) -> bool {
+        if (self.rows.len() + 1) * 2 > self.slots.len() {
+            let new_cap = (self.slots.len() * 2).max(8);
+            self.slots.clear();
+            self.slots.resize(new_cap, u32::MAX);
+            let mask = new_cap - 1;
+            for (row_index, (digest, _)) in self.rows.iter().enumerate() {
+                let mut slot_index = Self::bucket(digest, mask);
+                while self.slots[slot_index] != u32::MAX {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                self.slots[slot_index] = row_index as u32;
+            }
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::bucket(&key.0, mask);
+        loop {
+            let slot = self.slots[index];
+            if slot == u32::MAX {
+                self.slots[index] = self.rows.len() as u32;
+                self.rows.push(key);
+                return true;
+            }
+            if self.rows[slot as usize] == key {
+                return false;
+            }
+            index = (index + 1) & mask;
+        }
+    }
+}
+
 pub(crate) fn from_entries(
     entries: &[OutputTreeEntry<'_>],
 ) -> Result<BuildStagedOutputTree, Vec<Diagnostic>> {
@@ -85,8 +198,8 @@ pub(crate) fn from_entries(
     retained
         .try_reserve_exact(entries.len())
         .map_err(|_| diagnostics("build output entry allocation failed on this compiler host"))?;
-    let mut namespace = BTreeMap::<Vec<u8>, NamespaceEntryKind>::new();
-    let mut distinct_content = BTreeSet::new();
+    let mut namespace = NamespaceTable::with_capacity(entries.len());
+    let mut distinct_content = DistinctContentTable::new();
     let mut unique_file_bytes = 0u64;
     let mut total_path_bytes = 0usize;
 
@@ -95,7 +208,7 @@ pub(crate) fn from_entries(
         let relative_native = retained_native_path(relative_path)
             .map_err(|error| diagnostics(format!("build output path is not canonical: {error}")))?;
         total_path_bytes = reserve_path_bytes(total_path_bytes, relative_path.len())?;
-        if namespace.contains_key(relative_path) {
+        if namespace.get(relative_path).is_some() {
             return Err(diagnostics(format!(
                 "build output namespace contains more than one entry at `{}`",
                 String::from_utf8_lossy(relative_path),
@@ -176,7 +289,7 @@ pub(crate) fn from_entries(
                 )
             }
         };
-        namespace.insert(relative_path.to_vec(), namespace_kind);
+        namespace.insert(relative_path, namespace_kind);
         retained.push(RetainedStagedOutputEntry {
             relative_path: relative_path.to_vec(),
             kind: retained_kind,

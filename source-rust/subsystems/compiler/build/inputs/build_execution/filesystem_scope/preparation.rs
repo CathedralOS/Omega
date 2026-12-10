@@ -14,8 +14,8 @@
 
 use crate::BuildMachineFilesystemScope;
 use crate::PackageCompilationInputs;
-use diagnostics::Diagnostic;
 use build_consent::filesystem_authority::{FilesystemSponsor, FilesystemSponsorLimits};
+use diagnostics::Diagnostic;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -251,14 +251,14 @@ fn required_source_members(
     root: &Path,
     sources: &source_compiler::representations::source_inputs::SourceMap,
     filesystem: Option<&build_consent::source_acquisition::capture::SourceFileSystem>,
-) -> Result<std::collections::BTreeSet<std::path::PathBuf>, Vec<Diagnostic>> {
+) -> Result<Vec<std::path::PathBuf>, Vec<Diagnostic>> {
     let authored = sources.selected_files().filter(|file| {
         file.origin == source_admission::SourceOrigin::User
             && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
             && file.package_root == root
     });
     let paths = std::iter::once(entry).chain(authored.map(|file| file.path.as_path()));
-    let mut required_members = std::collections::BTreeSet::new();
+    let mut required_members = Vec::new();
     for path in paths {
         let resolved = match filesystem {
             Some(filesystem) => filesystem.canonicalize(path),
@@ -282,7 +282,9 @@ fn required_source_members(
                 .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
             ]
         })?;
-        required_members.insert(relative.to_path_buf());
+        required_members.push(relative.to_path_buf());
     }
+    required_members.sort_unstable();
+    required_members.dedup();
     Ok(required_members)
 }
