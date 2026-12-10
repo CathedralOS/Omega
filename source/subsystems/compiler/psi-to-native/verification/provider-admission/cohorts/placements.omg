@@ -1,0 +1,56 @@
+// Pure callback placement records carried from provider correspondence into provider admission.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts/src/placements.rs` 1:1.
+
+public const DEST_APP_DIRECT: u8 = 0u8;
+public const DEST_APP_FIELD: u8 = 1u8;
+
+public data PrivateCallbackDestinationApplication [copy] {
+    kind: u8;
+    application_hash: u64;
+    field_placements_hash: u64;
+}
+
+public data NativeCallbackPlacementView [copy] {
+    application_index: u32;
+    static_machine_ordinal: u32;
+    contract_commitment: [u8; 32];
+    has_private_materialization: bool;
+}
+
+public data BoundCallbackPrivateMaterializationView [copy] {
+    registrar_invokes_callback: bool;
+    binder_id: u64;
+    destination_place: u64;
+    requirement_id: u64;
+    registrar_calling_plan_fingerprint: u64;
+    registrar_application_fingerprint: u64;
+    registrar_application_commitment: [u8; 32];
+    destination_application: PrivateCallbackDestinationApplication;
+}
+
+public machine dest_app_direct(
+    application_hash: u64
+) -> PrivateCallbackDestinationApplication {
+    PrivateCallbackDestinationApplication {
+        kind: DEST_APP_DIRECT,
+        application_hash: application_hash,
+        field_placements_hash: 0u64
+    }
+}
+
+public machine dest_app_field(
+    root_hash: u64,
+    placements_hash: u64
+) -> PrivateCallbackDestinationApplication {
+    PrivateCallbackDestinationApplication {
+        kind: DEST_APP_FIELD,
+        application_hash: root_hash,
+        field_placements_hash: placements_hash
+    }
+}
+
+public machine dest_app_has_field_placements(
+    app: PrivateCallbackDestinationApplication
+) -> bool {
+    app.kind == DEST_APP_FIELD
+}

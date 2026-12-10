@@ -18,7 +18,12 @@ pub struct Rows<T>(Vec<(OperationSite, Vec<T>)>);
 impl<T> Rows<T> {
     pub fn new(rows: impl Iterator<Item = (OperationSite, T)>) -> Self {
         let mut rows: Vec<_> = rows.collect();
-        rows.sort_unstable_by_key(|(operation, _)| *operation);
+        if rows.is_empty() {
+            return Self(Vec::new());
+        }
+        if rows.len() > 1 && !rows.is_sorted_by_key(|(operation, _)| *operation) {
+            rows.sort_unstable_by_key(|(operation, _)| *operation);
+        }
         let mut groups: Vec<(OperationSite, Vec<T>)> = Vec::new();
         for (operation, row) in rows {
             if let Some((_, values)) = groups.last_mut().filter(|(last, _)| *last == operation) {
@@ -46,7 +51,9 @@ pub struct Associations<T>(Vec<((OperationSite, u32), T)>);
 impl<T> Associations<T> {
     pub fn new(rows: impl Iterator<Item = ((OperationSite, u32), T)>) -> Self {
         let mut rows: Vec<_> = rows.collect();
-        rows.sort_unstable_by_key(|(key, _)| *key);
+        if rows.len() > 1 && !rows.is_sorted_by_key(|(key, _)| *key) {
+            rows.sort_unstable_by_key(|(key, _)| *key);
+        }
         Self(rows)
     }
 
@@ -162,20 +169,25 @@ impl<'a> PreparedHelperCohort<'a> {
         if helpers.is_empty() {
             return Err("interrupt helper has no admitted installation association");
         }
-        let mut roots: Vec<_> = helpers
-            .iter()
-            .map(|helper| {
-                (
-                    (helper.installation_machine(), helper.installation()),
-                    helper.callback_application(),
-                )
-            })
-            .collect();
-        roots.sort_unstable();
-        if roots.windows(2).any(|pair| pair[0] == pair[1])
-            || helpers.iter().any(|helper| helper.kind() != kind)
-        {
+        if helpers.iter().any(|helper| helper.kind() != kind) {
             return Err("interrupt helper association has a changed kind or duplicate root");
+        }
+        if helpers.len() > 1 {
+            let mut roots: Vec<_> = helpers
+                .iter()
+                .map(|helper| {
+                    (
+                        (helper.installation_machine(), helper.installation()),
+                        helper.callback_application(),
+                    )
+                })
+                .collect();
+            if !roots.is_sorted() {
+                roots.sort_unstable();
+            }
+            if roots.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("interrupt helper association has a changed kind or duplicate root");
+            }
         }
         for helper in helpers {
             self.scope(helper)?;

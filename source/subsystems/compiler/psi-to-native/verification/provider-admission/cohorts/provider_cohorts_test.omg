@@ -1,0 +1,184 @@
+use cohorts.omg as co;
+use helpers.omg as hl;
+use placements.omg as pl;
+
+public trait ProviderCohortsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sample_scope(
+    psi: [u8; 32],
+    machine_id: u64,
+    op_id: u64,
+    ack_app: u32
+) -> |co|::AdmittedInstalledInterruptScopeView {
+    |co|::AdmittedInstalledInterruptScopeView {
+        machine_id: machine_id,
+        operation_id: op_id,
+        service_hash: 10u64,
+        boundary_hash: 20u64,
+        arguments_hash: 30u64,
+        table_type: 40u64,
+        context_type: 50u64,
+        validator_hash: 60u64,
+        work_hash: 70u64,
+        completion_hash: 80u64,
+        has_ack_application: true,
+        ack_application: ack_app,
+        fatal_entry_count: 0u32,
+        has_delivery_assumption: true,
+        has_bootstrap_assumption: true,
+        bootstrap_psi: psi,
+        bootstrap_installation: op_id,
+        has_context_anchor: false,
+        context_anchor_hash: 0u64,
+        installation_assumptions_count: 1u32,
+        installation_assumptions_hash: 99u64
+    }
+}
+
+machine sample_entry(
+    psi: [u8; 32],
+    machine_id: u64,
+    op_id: u64,
+    placement_idx: u64,
+    app_idx: u32
+) -> |co|::AdmittedInstalledInterruptEntryView {
+    |co|::AdmittedInstalledInterruptEntryView {
+        machine_id: machine_id,
+        operation_id: op_id,
+        placement_index: placement_idx,
+        application_index: app_idx,
+        entry_psi: psi,
+        target_arch: |co|::ARCH_X86_64,
+        callback_function_hash: 777u64
+    }
+}
+
+public machine test_entry_execution_guard_and_placements()
+    satisfies ProviderCohortsTests::run
+    crashes? Trap
+    terminates?
+{
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    let other_psi: [u8; 32] = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+    let scope: |co|::AdmittedInstalledInterruptScopeView = sample_scope(psi, 1u64, 10u64, 3u32);
+    let entry: |co|::AdmittedInstalledInterruptEntryView = sample_entry(psi, 1u64, 10u64, 0u64, 3u32);
+
+    let entries: [|co|::AdmittedInstalledInterruptEntryView; 1] = [entry];
+    let scopes: [|co|::AdmittedInstalledInterruptScopeView; 1] = [scope];
+    require_true(|co|::check_entry_execution_current(psi, scope, entry, @entries[..], @scopes[..]) == |co|::ENTRY_CHECK_OK);
+
+    // Changed PSI identity is refused.
+    require_true(|co|::check_entry_execution_current(other_psi, scope, entry, @entries[..], @scopes[..]) == |co|::ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL);
+
+    // Duplicate placement_index entry is refused.
+    let dup_entries: [|co|::AdmittedInstalledInterruptEntryView; 2] = [entry, entry];
+    require_true(|co|::check_entry_execution_current(psi, scope, entry, @dup_entries[..], @scopes[..]) == |co|::ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY);
+
+    // Substituted parent installation scope is refused.
+    let bad_scope: |co|::AdmittedInstalledInterruptScopeView = sample_scope(psi, 1u64, 10u64, 9u32);
+    let bad_scopes: [|co|::AdmittedInstalledInterruptScopeView; 1] = [bad_scope];
+    require_true(|co|::check_entry_execution_current(psi, scope, entry, @entries[..], @bad_scopes[..]) == |co|::ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION);
+
+    // Missing parent installation scope is refused.
+    require_true(|co|::check_entry_execution_current(psi, scope, entry, @entries[..], @scopes[0u64..0u64]) == |co|::ENTRY_CHECK_ERR_LOST_INSTALLATION);
+
+    // Placements direct vs field destination checks.
+    require_true(!|pl|::dest_app_has_field_placements(|pl|::dest_app_direct(12u64)));
+    require_true(|pl|::dest_app_has_field_placements(|pl|::dest_app_field(12u64, 34u64)));
+}
+
+public machine test_prepared_helper_cohort_validation()
+    satisfies ProviderCohortsTests::run
+    crashes? Trap
+    terminates?
+{
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    mutable scopes: [|co|::AdmittedInstalledInterruptScopeView; 2] = [
+        sample_scope(psi, 2u64, 20u64, 5u32),
+        sample_scope(psi, 1u64, 10u64, 3u32)
+    ];
+    |hl|::sort_scopes_by_site(@mutable scopes[..]);
+
+    mutable entries: [|co|::AdmittedInstalledInterruptEntryView; 2] = [
+        sample_entry(psi, 2u64, 20u64, 1u64, 5u32),
+        sample_entry(psi, 1u64, 10u64, 0u64, 3u32)
+    ];
+    |hl|::sort_entries_by_key(@mutable entries[..]);
+
+    // Group 1 (machine 10, op 1): valid Context helper on (1, 10, app 3).
+    // Group 2 (machine 10, op 2): duplicate root on (2, 20, app 5) -> refused.
+    // Group 3 (machine 10, op 3): wrong ack app (9 != 3) -> refused.
+    mutable helpers: [|co|::AdmittedInstalledInterruptHelper; 4] = [
+        |co|::AdmittedInstalledInterruptHelper {
+            installation_machine: 1u64,
+            installation_operation: 10u64,
+            machine_id: 10u64,
+            callback_application: 9u32,
+            operation_id: 3u64,
+            kind: |co|::INTERRUPT_OP_FINISH_COMPLETION
+        },
+        |co|::AdmittedInstalledInterruptHelper {
+            installation_machine: 2u64,
+            installation_operation: 20u64,
+            machine_id: 10u64,
+            callback_application: 5u32,
+            operation_id: 2u64,
+            kind: |co|::INTERRUPT_OP_BEGIN_COMPLETION
+        },
+        |co|::AdmittedInstalledInterruptHelper {
+            installation_machine: 2u64,
+            installation_operation: 20u64,
+            machine_id: 10u64,
+            callback_application: 5u32,
+            operation_id: 2u64,
+            kind: |co|::INTERRUPT_OP_BEGIN_COMPLETION
+        },
+        |co|::AdmittedInstalledInterruptHelper {
+            installation_machine: 1u64,
+            installation_operation: 10u64,
+            machine_id: 10u64,
+            callback_application: 3u32,
+            operation_id: 1u64,
+            kind: |co|::INTERRUPT_OP_CONTEXT
+        }
+    ];
+    |hl|::sort_helpers_by_site(@mutable helpers[..]);
+
+    mutable answers: [|hl|::HelperAnswer; 4];
+    let count: u64 = |hl|::checked_helpers(@helpers[..], @scopes[..], @entries[..], @mutable answers[..]);
+    require_true(count == 3u64);
+
+    let site1: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 1u64 };
+    let site2: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 2u64 };
+    let site3: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 3u64 };
+    let missing: |co|::OperationSite = |co|::OperationSite { machine_id: 99u64, operation_id: 99u64 };
+
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_OK);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |co|::INTERRUPT_OP_ARRIVAL_FRAME) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |co|::INTERRUPT_OP_INSTALL) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site2, |co|::INTERRUPT_OP_BEGIN_COMPLETION) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site3, |co|::INTERRUPT_OP_FINISH_COMPLETION) == |hl|::HELPER_ERR_WRONG_ACK_APP);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], missing, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+}

@@ -1,0 +1,220 @@
+// Sealed callback and installed-interrupt cohort records and entry-execution guards.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts/src/cohorts.rs` 1:1.
+// StaticInterruptOperation codes matching `language_core::static_interrupts::StaticInterruptOperation::code`.
+public const INTERRUPT_OP_INSTALL: u8 = 0u8;
+public const INTERRUPT_OP_CONTEXT: u8 = 1u8;
+public const INTERRUPT_OP_BEGIN_COMPLETION: u8 = 2u8;
+public const INTERRUPT_OP_FINISH_COMPLETION: u8 = 3u8;
+public const INTERRUPT_OP_ARRIVAL_FRAME: u8 = 4u8;
+
+// Architecture tag matching `target::Architecture::X86_64`.
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+
+// Entry execution check outcomes matching `AdmittedInstalledEntryExecution::check_current`.
+public const ENTRY_CHECK_OK: u8 = 0u8;
+public const ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL: u8 = 1u8;
+public const ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY: u8 = 2u8;
+public const ENTRY_CHECK_ERR_LOST_INSTALLATION: u8 = 3u8;
+public const ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION: u8 = 4u8;
+
+public data OperationSite [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data AdmittedInstalledInterruptHelper [copy] {
+    installation_machine: u64;
+    installation_operation: u64;
+    machine_id: u64;
+    callback_application: u32;
+    operation_id: u64;
+    kind: u8;
+}
+
+public data AdmittedInstalledInterruptEntryView [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    placement_index: u64;
+    application_index: u32;
+    entry_psi: [u8; 32];
+    target_arch: u8;
+    callback_function_hash: u64;
+}
+
+public data AdmittedInstalledInterruptScopeView [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    service_hash: u64;
+    boundary_hash: u64;
+    arguments_hash: u64;
+    table_type: u64;
+    context_type: u64;
+    validator_hash: u64;
+    work_hash: u64;
+    completion_hash: u64;
+    has_ack_application: bool;
+    ack_application: u32;
+    fatal_entry_count: u32;
+    has_delivery_assumption: bool;
+    has_bootstrap_assumption: bool;
+    bootstrap_psi: [u8; 32];
+    bootstrap_installation: u64;
+    has_context_anchor: bool;
+    context_anchor_hash: u64;
+    installation_assumptions_count: u32;
+    installation_assumptions_hash: u64;
+}
+
+public machine site_eq(
+    a: OperationSite,
+    b: OperationSite
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+}
+
+public machine site_lt(
+    a: OperationSite,
+    b: OperationSite
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+}
+
+public machine digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    eq_loop(a, b, 0u64)
+
+    machine eq_loop(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> eq_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine entry_view_eq(
+    a: AdmittedInstalledInterruptEntryView,
+    b: AdmittedInstalledInterruptEntryView
+) -> bool
+    terminates?
+{
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.placement_index == b.placement_index && a.application_index == b.application_index
+        && a.target_arch == b.target_arch && a.callback_function_hash == b.callback_function_hash && digest32_eq(a.entry_psi, b.entry_psi)
+}
+
+public machine scope_is_ack_application(
+    scope: AdmittedInstalledInterruptScopeView,
+    app: u32
+) -> bool {
+    scope.has_ack_application && scope.ack_application == app
+}
+
+machine scope_matches_retained(
+    received: AdmittedInstalledInterruptScopeView,
+    retained: AdmittedInstalledInterruptScopeView
+) -> bool {
+    let anchor_ok: bool = !received.has_context_anchor || (retained.has_context_anchor && received.context_anchor_hash == retained.context_anchor_hash);
+    let assumptions_ok: bool = received.installation_assumptions_count == 0u32 || (received.installation_assumptions_count == retained.installation_assumptions_count
+        && received.installation_assumptions_hash == retained.installation_assumptions_hash);
+    let ack_ok: bool = received.has_ack_application == retained.has_ack_application && (!received.has_ack_application || received.ack_application == retained.ack_application);
+    received.service_hash == retained.service_hash && received.boundary_hash == retained.boundary_hash && received.arguments_hash == retained.arguments_hash
+        && received.table_type == retained.table_type && received.context_type == retained.context_type && received.validator_hash == retained.validator_hash
+        && received.work_hash == retained.work_hash && received.completion_hash == retained.completion_hash && ack_ok && anchor_ok && assumptions_ok
+}
+
+// Mirrors `AdmittedInstalledEntryExecution::check_current`.
+public machine check_entry_execution_current(
+    current_psi: [u8; 32],
+    scope: AdmittedInstalledInterruptScopeView,
+    entry: AdmittedInstalledInterruptEntryView,
+    current_entries: @[AdmittedInstalledInterruptEntryView],
+    current_scopes: @[AdmittedInstalledInterruptScopeView]
+) -> u8
+    terminates?
+{
+    let bootstrap_bad: bool = !scope.has_bootstrap_assumption || !digest32_eq(scope.bootstrap_psi, current_psi) || scope.bootstrap_installation != scope.operation_id;
+    let fatal_bad: bool = scope.fatal_entry_count > 0u32 && !scope.has_delivery_assumption;
+    let header_bad: bool = !digest32_eq(current_psi, entry.entry_psi) || entry.machine_id != scope.machine_id || entry.operation_id != scope.operation_id
+        || entry.target_arch != ARCH_X86_64 || fatal_bad || bootstrap_bad;
+    match header_bad {
+        true -> ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL,
+        _ -> check_entries(scope, entry, current_entries, current_scopes, 0u64, 0u64, false)
+    }
+
+    machine check_entries(
+        scope: AdmittedInstalledInterruptScopeView,
+        entry: AdmittedInstalledInterruptEntryView,
+        entries: @[AdmittedInstalledInterruptEntryView],
+        scopes: @[AdmittedInstalledInterruptScopeView],
+        i: u64,
+        matches: u64,
+        exact_match: bool
+    ) -> u8
+        requires i <= entries.length
+        terminates?
+    {
+        transition i < entries.length {
+            true ->
+                match entries[i].placement_index == entry.placement_index {
+                    true ->
+                        match matches > 0u64 {
+                            true -> ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY,
+                            _ -> check_entries(scope, entry, entries, scopes, i + 1u64, 1u64, entry_view_eq(entries[i], entry))
+                        },
+                    _ -> check_entries(scope, entry, entries, scopes, i + 1u64, matches, exact_match)
+                },
+            _ ->
+                match matches == 1u64 && exact_match {
+                    true -> check_scopes(scope, scopes, 0u64, 0u64, false),
+                    _ -> ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY
+                }
+        }
+    }
+
+    machine check_scopes(
+        scope: AdmittedInstalledInterruptScopeView,
+        scopes: @[AdmittedInstalledInterruptScopeView],
+        i: u64,
+        matches: u64,
+        matched_valid: bool
+    ) -> u8
+        requires i <= scopes.length
+        terminates?
+    {
+        transition i < scopes.length {
+            true ->
+                match scopes[i].machine_id == scope.machine_id && scopes[i].operation_id == scope.operation_id {
+                    true ->
+                        match matches > 0u64 {
+                            true -> ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION,
+                            _ -> check_scopes(scope, scopes, i + 1u64, 1u64, scope_matches_retained(scopes[i], scope))
+                        },
+                    _ -> check_scopes(scope, scopes, i + 1u64, matches, matched_valid)
+                },
+            _ ->
+                match matches == 0u64 {
+                    true -> ENTRY_CHECK_ERR_LOST_INSTALLATION,
+                    _ ->
+                        match matched_valid {
+                            true -> ENTRY_CHECK_OK,
+                            _ -> ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION
+                        }
+                }
+        }
+    }
+}
