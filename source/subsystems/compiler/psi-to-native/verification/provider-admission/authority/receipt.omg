@@ -1,0 +1,1143 @@
+// Check and identify terminal authority leaves reviewed against a physical
+// classification and an optional receiving permission policy.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/authority/receipt.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/authority.omg as auth;
+use {compiler_foundation}/semantic-records/identity.omg as id;
+use {backend_target}/target_profile.omg as tp;
+use mechanisms.omg as mech;
+
+// TerminalAuthorityClosureLeafOrigin ordering discriminants (Rust `PartialOrd` order 0..=4).
+public const ORIGIN_SELECTED_BOUNDARY: u8 = 0u8;
+public const ORIGIN_CHECKED_BOUNDARY: u8 = 1u8;
+public const ORIGIN_CHECKED_PHYSICAL: u8 = 2u8;
+public const ORIGIN_CHECKED_INTRINSIC: u8 = 3u8;
+public const ORIGIN_CHECKED_TERMINATOR: u8 = 4u8;
+
+// TerminalAuthorityClosureCustody discriminants.
+public const CUSTODY_SELECTED_REQUIREMENT: u8 = 0u8;
+public const CUSTODY_NATIVE_BINDING: u8 = 1u8;
+public const CUSTODY_PROGRAM_ROOT: u8 = 2u8;
+
+// CheckedRootSite discriminants.
+public const ROOT_SITE_NONE: u8 = 0u8;
+public const ROOT_SITE_OPERATION: u8 = 1u8;
+public const ROOT_SITE_TERMINATOR: u8 = 2u8;
+
+// TerminalAuthorityClosureReviewBuildError codes.
+public const REVIEW_ERR_OK: u8 = 0u8;
+public const REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH: u8 = 1u8;
+public const REVIEW_ERR_EMPTY_REQUIREMENT: u8 = 2u8;
+public const REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF: u8 = 3u8;
+public const REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT: u8 = 4u8;
+public const REVIEW_ERR_UNCLASSIFIED_AUTHORITY: u8 = 5u8;
+public const REVIEW_ERR_EXERCISED_AUTHORITY_NOT_PERMITTED: u8 = 6u8;
+
+public data IdentitySpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data TerminalAuthorityPolicyIdentity [copy] {
+    version: u32;
+    commitment: [u8; 32];
+}
+
+public data TerminalAuthorityPermissionPolicyIdentity [copy] {
+    version: u32;
+    commitment: [u8; 32];
+}
+
+public data OptPermissionPolicy [copy] {
+    some: bool;
+    policy: TerminalAuthorityPermissionPolicyIdentity;
+}
+
+public data TerminalAuthorityClosureLeafOrigin [copy] {
+    kind: u8;
+    machine_id: u64;
+    site: |id|::InvocationSite;
+    context: [u8; 32];
+    operation_id: u64;
+    edge_id: u64;
+}
+
+public data CheckedRootSite [copy] {
+    kind: u8;
+    machine_id: u64;
+    target_id: u64;
+}
+
+public data TerminalAuthorityClosureCustody [copy] {
+    kind: u8;
+    service_schema: [u8; 32];
+    // 1-based index into the identity table (0 = absent).
+    requirement_identity: u32;
+    declared_requirement_identity: u32;
+    // `provider_plan` for SelectedRequirement, `receipt` for NativeBinding.
+    plan_or_receipt: [u8; 32];
+}
+
+public data TerminalAuthorityClosureLeaf [copy] {
+    custody: TerminalAuthorityClosureCustody;
+    mechanism: |mech|::TerminalMechanismIdentity;
+    origin: TerminalAuthorityClosureLeafOrigin;
+    exercised: |auth|::OptDisposition;
+    permitted: |auth|::OptDisposition;
+}
+
+public data LeafValidationResult [copy] {
+    error: u8;
+    missing_class: u8;
+}
+
+public data ReviewReceiptResult [copy] {
+    error: u8;
+    missing_class: u8;
+    identity: [u8; 32];
+}
+
+public machine zero_invocation_site(
+) -> |id|::InvocationSite {
+    |id|::InvocationSite { kind: 0u8, id: 0u64, action_ordinal: 0u32 }
+}
+
+public machine origin_selected_boundary(
+) -> TerminalAuthorityClosureLeafOrigin {
+    TerminalAuthorityClosureLeafOrigin {
+        kind: ORIGIN_SELECTED_BOUNDARY,
+        machine_id: 0u64,
+        site: zero_invocation_site(),
+        context: |mech|::zero_digest32(),
+        operation_id: 0u64,
+        edge_id: 0u64
+    }
+}
+
+public machine origin_checked_boundary(
+    machine_id: u64,
+    site: |id|::InvocationSite,
+    context: [u8; 32]
+) -> TerminalAuthorityClosureLeafOrigin {
+    TerminalAuthorityClosureLeafOrigin {
+        kind: ORIGIN_CHECKED_BOUNDARY,
+        machine_id: machine_id,
+        site: site,
+        context: context,
+        operation_id: 0u64,
+        edge_id: 0u64
+    }
+}
+
+public machine origin_checked_physical(
+    machine_id: u64,
+    operation_id: u64
+) -> TerminalAuthorityClosureLeafOrigin {
+    TerminalAuthorityClosureLeafOrigin {
+        kind: ORIGIN_CHECKED_PHYSICAL,
+        machine_id: machine_id,
+        site: zero_invocation_site(),
+        context: |mech|::zero_digest32(),
+        operation_id: operation_id,
+        edge_id: 0u64
+    }
+}
+
+public machine origin_checked_intrinsic(
+    machine_id: u64,
+    operation_id: u64
+) -> TerminalAuthorityClosureLeafOrigin {
+    TerminalAuthorityClosureLeafOrigin {
+        kind: ORIGIN_CHECKED_INTRINSIC,
+        machine_id: machine_id,
+        site: zero_invocation_site(),
+        context: |mech|::zero_digest32(),
+        operation_id: operation_id,
+        edge_id: 0u64
+    }
+}
+
+public machine origin_checked_terminator(
+    machine_id: u64,
+    edge_id: u64
+) -> TerminalAuthorityClosureLeafOrigin {
+    TerminalAuthorityClosureLeafOrigin {
+        kind: ORIGIN_CHECKED_TERMINATOR,
+        machine_id: machine_id,
+        site: zero_invocation_site(),
+        context: |mech|::zero_digest32(),
+        operation_id: 0u64,
+        edge_id: edge_id
+    }
+}
+
+public machine origin_is_checked_root(
+    origin: TerminalAuthorityClosureLeafOrigin
+) -> bool {
+    origin.kind == ORIGIN_CHECKED_PHYSICAL || origin.kind == ORIGIN_CHECKED_INTRINSIC || origin.kind == ORIGIN_CHECKED_TERMINATOR
+}
+
+public machine origin_checked_root_site(
+    origin: TerminalAuthorityClosureLeafOrigin
+) -> CheckedRootSite {
+    transition origin.kind {
+        2u8 -> CheckedRootSite {
+                kind: ROOT_SITE_OPERATION,
+                machine_id: origin.machine_id,
+                target_id: origin.operation_id
+            },
+        3u8 -> CheckedRootSite {
+                kind: ROOT_SITE_OPERATION,
+                machine_id: origin.machine_id,
+                target_id: origin.operation_id
+            },
+        4u8 -> CheckedRootSite {
+                kind: ROOT_SITE_TERMINATOR,
+                machine_id: origin.machine_id,
+                target_id: origin.edge_id
+            },
+        _ -> CheckedRootSite { kind: ROOT_SITE_NONE, machine_id: 0u64, target_id: 0u64 }
+    }
+}
+
+public machine custody_selected_requirement(
+    service_schema: [u8; 32],
+    requirement_identity: u32,
+    declared_requirement_identity: u32,
+    provider_plan: [u8; 32]
+) -> TerminalAuthorityClosureCustody {
+    TerminalAuthorityClosureCustody {
+        kind: CUSTODY_SELECTED_REQUIREMENT,
+        service_schema: service_schema,
+        requirement_identity: requirement_identity,
+        declared_requirement_identity: declared_requirement_identity,
+        plan_or_receipt: provider_plan
+    }
+}
+
+public machine custody_native_binding(
+    service_schema: [u8; 32],
+    requirement_identity: u32,
+    declared_requirement_identity: u32,
+    receipt: [u8; 32]
+) -> TerminalAuthorityClosureCustody {
+    TerminalAuthorityClosureCustody {
+        kind: CUSTODY_NATIVE_BINDING,
+        service_schema: service_schema,
+        requirement_identity: requirement_identity,
+        declared_requirement_identity: declared_requirement_identity,
+        plan_or_receipt: receipt
+    }
+}
+
+public machine custody_program_root(
+    service_identity: u32
+) -> TerminalAuthorityClosureCustody {
+    TerminalAuthorityClosureCustody {
+        kind: CUSTODY_PROGRAM_ROOT,
+        service_schema: |mech|::zero_digest32(),
+        requirement_identity: service_identity,
+        declared_requirement_identity: 0u32,
+        plan_or_receipt: |mech|::zero_digest32()
+    }
+}
+
+public machine leaf_subject_identity(
+    leaf: TerminalAuthorityClosureLeaf
+) -> u32 {
+    leaf.custody.requirement_identity
+}
+
+public machine leaf_has_service_schema(
+    leaf: TerminalAuthorityClosureLeaf
+) -> bool {
+    leaf.custody.kind == CUSTODY_SELECTED_REQUIREMENT || leaf.custody.kind == CUSTODY_NATIVE_BINDING
+}
+
+public machine leaf_has_provider_plan(
+    leaf: TerminalAuthorityClosureLeaf
+) -> bool {
+    leaf.custody.kind == CUSTODY_SELECTED_REQUIREMENT
+}
+
+public machine leaf_has_native_binding_receipt(
+    leaf: TerminalAuthorityClosureLeaf
+) -> bool {
+    leaf.custody.kind == CUSTODY_NATIVE_BINDING
+}
+
+public machine validate_leaf(
+    leaf: TerminalAuthorityClosureLeaf
+) -> LeafValidationResult
+    terminates?
+{
+    let bad_checked_boundary: bool = leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY && (|mech|::digest32_is_zero(@leaf.origin.context) || leaf.origin.site.kind == |id|::INVOC_SITE_INVOKE_NO_NORMAL
+        || !(leaf.mechanism.kind == |mech|::MECH_KIND_NORMALIZED_FOREIGN && leaf.mechanism.sub_kind == |mech|::FOREIGN_ARG_CHECKED && !|mech|::digest32_is_zero(@leaf.mechanism.contract_digest)));
+    transition bad_checked_boundary {
+        true -> LeafValidationResult {
+                error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
+                missing_class: |auth|::AUTH_CLASS_NONE
+            },
+        _ -> {
+            let phys_mismatch: bool = (leaf.mechanism.kind == |mech|::MECH_KIND_CHECKED_PHYSICAL) != (leaf.origin.kind == ORIGIN_CHECKED_PHYSICAL);
+            transition phys_mismatch {
+                true -> LeafValidationResult {
+                        error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
+                        missing_class: |auth|::AUTH_CLASS_NONE
+                    },
+                _ -> {
+                    let intr_mismatch: bool = (leaf.origin.kind == ORIGIN_CHECKED_INTRINSIC || leaf.origin.kind == ORIGIN_CHECKED_TERMINATOR)
+                        && leaf.mechanism.kind != |mech|::MECH_KIND_COMPILER_INTRINSIC;
+                    transition intr_mismatch {
+                        true -> LeafValidationResult {
+                                error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
+                                missing_class: |auth|::AUTH_CLASS_NONE
+                            },
+                        _ -> {
+                            let empty_req: bool = (leaf_has_service_schema(leaf) && leaf.custody.declared_requirement_identity == 0u32) || leaf.custody.requirement_identity == 0u32;
+                            transition empty_req {
+                                true -> LeafValidationResult {
+                                        error: REVIEW_ERR_EMPTY_REQUIREMENT,
+                                        missing_class: |auth|::AUTH_CLASS_NONE
+                                    },
+                                _ -> {
+                                    transition leaf.custody.kind == CUSTODY_PROGRAM_ROOT && !origin_is_checked_root(leaf.origin) {
+                                        true -> LeafValidationResult {
+                                                error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
+                                                missing_class: |auth|::AUTH_CLASS_NONE
+                                            },
+                                        _ -> {
+                                            transition leaf.custody.kind == CUSTODY_PROGRAM_ROOT && leaf.permitted.some {
+                                                true ->
+                                                    LeafValidationResult {
+                                                        error: REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT,
+                                                        missing_class: |auth|::AUTH_CLASS_NONE
+                                                    },
+                                                _ -> {
+                                                    transition leaf.custody.kind == CUSTODY_NATIVE_BINDING && |mech|::digest32_is_zero(@leaf.custody.plan_or_receipt) {
+                                                        true ->
+                                                            LeafValidationResult {
+                                                                error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
+                                                                missing_class: |auth|::AUTH_CLASS_NONE
+                                                            },
+                                                        _ -> check_permitted(leaf)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_permitted(
+        leaf: TerminalAuthorityClosureLeaf
+    ) -> LeafValidationResult
+        terminates?
+    {
+        transition leaf.permitted.some {
+            true -> {
+                transition !leaf.exercised.some {
+                    true -> LeafValidationResult {
+                            error: REVIEW_ERR_UNCLASSIFIED_AUTHORITY,
+                            missing_class: |auth|::AUTH_CLASS_NONE
+                        },
+                    _ -> {
+                        let missing: u8 = |auth|::disposition_first_missing(leaf.permitted.disposition, leaf.exercised.disposition);
+                        transition missing != |auth|::AUTH_CLASS_NONE {
+                            true -> LeafValidationResult {
+                                    error: REVIEW_ERR_EXERCISED_AUTHORITY_NOT_PERMITTED,
+                                    missing_class: missing
+                                },
+                            _ -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
+                        }
+                    }
+                }
+            },
+            _ -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
+        }
+    }
+}
+
+machine cmp_u8(
+    a: u8,
+    b: u8
+) -> i8 {
+    transition a < b {
+        true -> -1i8,
+        _ -> {
+            transition a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+machine cmp_u32(
+    a: u32,
+    b: u32
+) -> i8 {
+    transition a < b {
+        true -> -1i8,
+        _ -> {
+            transition a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> i8 {
+    transition a < b {
+        true -> -1i8,
+        _ -> {
+            transition a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+machine cmp_opt_digest32(
+    a_some: bool,
+    a: @[u8; 32],
+    b_some: bool,
+    b: @[u8; 32]
+) -> i8
+    terminates?
+{
+    transition a_some {
+        false -> {
+            transition b_some {
+                true -> -1i8,
+                _ -> 0i8
+            }
+        },
+        _ -> {
+            transition b_some {
+                false -> 1i8,
+                _ -> |mech|::digest32_cmp(a, b)
+            }
+        }
+    }
+}
+
+machine cmp_checked_root_site(
+    a: CheckedRootSite,
+    b: CheckedRootSite
+) -> i8 {
+    let c0: i8 = cmp_u8(a.kind, b.kind);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            transition a.kind == ROOT_SITE_NONE {
+                true -> 0i8,
+                _ -> {
+                    let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
+                    transition c1 != 0i8 {
+                        true -> c1,
+                        _ -> cmp_u64(a.target_id, b.target_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_invocation_site(
+    a: |id|::InvocationSite,
+    b: |id|::InvocationSite
+) -> i8 {
+    let c0: i8 = cmp_u8(a.kind, b.kind);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            let c1: i8 = cmp_u64(a.id, b.id);
+            transition c1 != 0i8 {
+                true -> c1,
+                _ -> {
+                    transition a.kind == |id|::INVOC_SITE_CLEANUP {
+                        true -> cmp_u32(a.action_ordinal, b.action_ordinal),
+                        _ -> 0i8
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cmp_origin(
+    a: TerminalAuthorityClosureLeafOrigin,
+    b: TerminalAuthorityClosureLeafOrigin
+) -> i8
+    terminates?
+{
+    let c0: i8 = cmp_u8(a.kind, b.kind);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            transition a.kind {
+                0u8 -> 0i8,
+                1u8 -> {
+                    let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
+                    transition c1 != 0i8 {
+                        true -> c1,
+                        _ -> {
+                            let c2: i8 = cmp_invocation_site(a.site, b.site);
+                            transition c2 != 0i8 {
+                                true -> c2,
+                                _ -> |mech|::digest32_cmp(@a.context, @b.context)
+                            }
+                        }
+                    }
+                },
+                2u8 -> {
+                    let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
+                    transition c1 != 0i8 {
+                        true -> c1,
+                        _ -> cmp_u64(a.operation_id, b.operation_id)
+                    }
+                },
+                3u8 -> {
+                    let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
+                    transition c1 != 0i8 {
+                        true -> c1,
+                        _ -> cmp_u64(a.operation_id, b.operation_id)
+                    }
+                },
+                4u8 -> {
+                    let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
+                    transition c1 != 0i8 {
+                        true -> c1,
+                        _ -> cmp_u64(a.edge_id, b.edge_id)
+                    }
+                },
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+machine identity_is_nonempty(
+    idx: u32,
+    id_spans: @[IdentitySpan],
+    id_text_pool: @[u8]
+) -> bool {
+    transition idx == 0u32 {
+        true -> false,
+        _ -> {
+            let slot: u64 = (idx - 1u32) as u64;
+            transition slot < id_spans.length {
+                true -> {
+                    let sp: IdentitySpan = id_spans[slot];
+                    sp.start < sp.end && sp.end <= id_text_pool.length
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine cmp_identity_text(
+    left_idx: u32,
+    right_idx: u32,
+    id_spans: @[IdentitySpan],
+    id_text_pool: @[u8]
+) -> i8
+    terminates?
+{
+    let l_some: bool = left_idx > 0u32 && ((left_idx - 1u32) as u64) < id_spans.length;
+    let r_some: bool = right_idx > 0u32 && ((right_idx - 1u32) as u64) < id_spans.length;
+    transition l_some {
+        false -> {
+            transition r_some {
+                true -> -1i8,
+                _ -> 0i8
+            }
+        },
+        _ -> {
+            transition r_some {
+                false -> 1i8,
+                _ -> {
+                    let lsp: IdentitySpan = id_spans[(left_idx - 1u32) as u64];
+                    let rsp: IdentitySpan = id_spans[(right_idx - 1u32) as u64];
+                    transition lsp.start <= lsp.end && lsp.end <= id_text_pool.length {
+                        true -> {
+                            transition rsp.start <= rsp.end && rsp.end <= id_text_pool.length {
+                                true -> |mech|::bytes_cmp(id_text_pool[lsp.start..lsp.end], id_text_pool[rsp.start..rsp.end]),
+                                _ -> 1i8
+                            }
+                        },
+                        _ -> {
+                            transition rsp.start <= rsp.end && rsp.end <= id_text_pool.length {
+                                true -> -1i8,
+                                _ -> 0i8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compare_closure_leaves(
+    left: TerminalAuthorityClosureLeaf,
+    right: TerminalAuthorityClosureLeaf,
+    id_spans: @[IdentitySpan],
+    id_text_pool: @[u8]
+) -> i8
+    terminates?
+{
+    transition left.custody.kind == CUSTODY_PROGRAM_ROOT && right.custody.kind == CUSTODY_PROGRAM_ROOT {
+        true -> {
+            let c0: i8 = cmp_checked_root_site(origin_checked_root_site(left.origin), origin_checked_root_site(right.origin));
+            transition c0 != 0i8 {
+                true -> c0,
+                _ -> {
+                    let c1: i8 = cmp_identity_text(left.custody.requirement_identity, right.custody.requirement_identity, id_spans, id_text_pool);
+                    transition c1 != 0i8 {
+                        true -> c1,
+                        _ -> |mech|::compare_mechanism_identities(left.mechanism, right.mechanism)
+                    }
+                }
+            }
+        },
+        _ -> {
+            let c0: i8 = cmp_opt_digest32(
+                leaf_has_service_schema(left),
+                @left.custody.service_schema,
+                leaf_has_service_schema(right),
+                @right.custody.service_schema
+            );
+            transition c0 != 0i8 {
+                true -> c0,
+                _ -> {
+                    let c1: i8 = cmp_identity_text(left.custody.requirement_identity, right.custody.requirement_identity, id_spans, id_text_pool);
+                    transition c1 != 0i8 {
+                        true -> c1,
+                        _ -> {
+                            let c2: i8 = cmp_opt_digest32(
+                                leaf_has_provider_plan(left),
+                                @left.custody.plan_or_receipt,
+                                leaf_has_provider_plan(right),
+                                @right.custody.plan_or_receipt
+                            );
+                            transition c2 != 0i8 {
+                                true -> c2,
+                                _ -> {
+                                    let c3: i8 = cmp_opt_digest32(
+                                        leaf_has_native_binding_receipt(left),
+                                        @left.custody.plan_or_receipt,
+                                        leaf_has_native_binding_receipt(right),
+                                        @right.custody.plan_or_receipt
+                                    );
+                                    transition c3 != 0i8 {
+                                        true -> c3,
+                                        _ -> {
+                                            let c4: i8 = cmp_origin(left.origin, right.origin);
+                                            transition c4 != 0i8 {
+                                                true -> c4,
+                                                _ -> |mech|::compare_mechanism_identities(left.mechanism, right.mechanism)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine same_closure_leaf_key(
+    left: TerminalAuthorityClosureLeaf,
+    right: TerminalAuthorityClosureLeaf
+) -> bool
+    terminates?
+{
+    transition left.custody.kind == right.custody.kind {
+        true -> {
+            transition left.custody.kind {
+                2u8 -> {
+                    cmp_checked_root_site(origin_checked_root_site(left.origin), origin_checked_root_site(right.origin)) == 0i8
+                },
+                0u8 -> {
+                    |mech|::digest32_eq(@left.custody.service_schema, @right.custody.service_schema) && left.custody.requirement_identity == right.custody.requirement_identity
+                        && |mech|::digest32_eq(@left.custody.plan_or_receipt, @right.custody.plan_or_receipt) && cmp_origin(left.origin, right.origin) == 0i8
+                },
+                1u8 -> {
+                    |mech|::digest32_eq(@left.custody.service_schema, @right.custody.service_schema) && left.custody.requirement_identity == right.custody.requirement_identity
+                        && |mech|::digest32_eq(@left.custody.plan_or_receipt, @right.custody.plan_or_receipt) && cmp_origin(left.origin, right.origin) == 0i8
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine sort_leaves_in_place(
+    leaves: @mutable [TerminalAuthorityClosureLeaf],
+    id_spans: @[IdentitySpan],
+    id_text_pool: @[u8]
+)
+    terminates?
+{
+    transition leaves.length <= 1u64 {
+        true -> done(),
+        _ -> outer(leaves, id_spans, id_text_pool, 1u64)
+    }
+
+    machine done() {
+    }
+
+    machine outer(
+        leaves: @mutable [TerminalAuthorityClosureLeaf],
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8],
+        i: u64
+    )
+        requires i <= leaves.length
+        terminates?
+    {
+        transition i < leaves.length {
+            true -> {
+                let key: TerminalAuthorityClosureLeaf = leaves[i];
+                insert(leaves, id_spans, id_text_pool, key, i);
+                outer(leaves, id_spans, id_text_pool, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine insert(
+        leaves: @mutable [TerminalAuthorityClosureLeaf],
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8],
+        key: TerminalAuthorityClosureLeaf,
+        j: u64
+    )
+        requires j < leaves.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: TerminalAuthorityClosureLeaf = leaves[j - 1u64];
+                transition compare_closure_leaves(prev, key, id_spans, id_text_pool) > 0i8 {
+                    true -> {
+                        leaves[j] = prev;
+                        insert(leaves, id_spans, id_text_pool, key, j - 1u64)
+                    },
+                    _ -> {
+                        leaves[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                leaves[0u64] = key;
+            }
+        }
+    }
+}
+
+machine dde_identity_text(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    idx: u32,
+    id_spans: @[IdentitySpan],
+    id_text_pool: @[u8]
+)
+    terminates?
+{
+    transition idx > 0u32 && ((idx - 1u32) as u64) < id_spans.length {
+        true -> {
+            let sp: IdentitySpan = id_spans[(idx - 1u32) as u64];
+            transition sp.start <= sp.end && sp.end <= id_text_pool.length {
+                true -> {
+                    let s: @[u8] = id_text_pool[sp.start..sp.end];
+                    |mech|::dde_be_u64(enc, s.length);
+                    |dde|::dde_raw(enc, s);
+                },
+                _ -> |mech|::dde_be_u64(enc, 0u64)
+            }
+        },
+        _ -> |mech|::dde_be_u64(enc, 0u64)
+    }
+}
+
+machine encode_authority_classes(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    disp: |auth|::TerminalAuthorityDisposition
+)
+    terminates?
+{
+    mutable tags: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let n: u64 = |auth|::disposition_write_canonical_tags(disp, @mutable tags[..]);
+    transition n <= 16u64 {
+        true -> {
+            |mech|::dde_be_u64(enc, n);
+            |dde|::dde_raw(enc, @tags[0u64..n]);
+        },
+        _ -> |mech|::dde_be_u64(enc, 0u64)
+    }
+}
+
+public machine compute_closure_review_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    terminal_artifact_identity: [u8; 32],
+    target: |tp|::NativeTarget,
+    selected_provider_closure: [u8; 32],
+    physical_policy: TerminalAuthorityPolicyIdentity,
+    permission_policy: OptPermissionPolicy,
+    leaves: @[TerminalAuthorityClosureLeaf],
+    id_spans: @[IdentitySpan],
+    id_text_pool: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 43] = "omega.terminal-authority.closure-review.v6\0";
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_raw(enc, @terminal_artifact_identity[..]);
+    |dde|::dde_byte(enc, target.architecture);
+    |dde|::dde_byte(enc, target.object_format);
+    |mech|::dde_be_u64(enc, target.pointer_size);
+    |mech|::dde_be_u64(enc, target.pointer_alignment);
+    |dde|::dde_raw(enc, @selected_provider_closure[..]);
+    |mech|::dde_be_u32(enc, physical_policy.version);
+    |dde|::dde_raw(enc, @physical_policy.commitment[..]);
+    encode_permission_policy(enc, permission_policy);
+    |mech|::dde_be_u64(enc, leaves.length);
+    encode_leaves(enc, leaves, id_spans, id_text_pool, 0u64);
+    |dde|::dde_finish(enc)
+
+    machine done() {
+    }
+
+    machine encode_permission_policy(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        permission_policy: OptPermissionPolicy
+    )
+        terminates?
+    {
+        transition permission_policy.some {
+            true -> {
+                |dde|::dde_byte(enc, 1u8);
+                |mech|::dde_be_u32(enc, permission_policy.policy.version);
+                |dde|::dde_raw(enc, @permission_policy.policy.commitment[..]);
+            },
+            _ -> |dde|::dde_byte(enc, 0u8)
+        }
+    }
+
+    machine encode_leaves(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        leaves: @[TerminalAuthorityClosureLeaf],
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8],
+        i: u64
+    )
+        requires i <= leaves.length
+        terminates?
+    {
+        transition i < leaves.length {
+            true -> {
+                encode_one_leaf(enc, leaves[i], id_spans, id_text_pool);
+                encode_leaves(enc, leaves, id_spans, id_text_pool, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine encode_custody(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        custody: TerminalAuthorityClosureCustody,
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8]
+    )
+        terminates?
+    {
+        transition custody.kind {
+            0u8 -> {
+                |dde|::dde_byte(enc, 0u8);
+                |dde|::dde_raw(enc, @custody.service_schema[..]);
+                dde_identity_text(enc, custody.declared_requirement_identity, id_spans, id_text_pool);
+            },
+            1u8 -> {
+                |dde|::dde_byte(enc, 2u8);
+                |dde|::dde_raw(enc, @custody.service_schema[..]);
+                dde_identity_text(enc, custody.declared_requirement_identity, id_spans, id_text_pool);
+                |dde|::dde_raw(enc, @custody.plan_or_receipt[..]);
+            },
+            _ -> |dde|::dde_byte(enc, 1u8)
+        }
+    }
+
+    machine encode_selected_plan(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        custody: TerminalAuthorityClosureCustody
+    )
+        terminates?
+    {
+        transition custody.kind == CUSTODY_SELECTED_REQUIREMENT {
+            true -> |dde|::dde_raw(enc, @custody.plan_or_receipt[..]),
+            _ -> done()
+        }
+    }
+
+    machine encode_cleanup_ordinal(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        site: |id|::InvocationSite
+    )
+        terminates?
+    {
+        transition site.kind == |id|::INVOC_SITE_CLEANUP {
+            true -> |mech|::dde_be_u32(enc, site.action_ordinal),
+            _ -> done()
+        }
+    }
+
+    machine encode_origin(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        origin: TerminalAuthorityClosureLeafOrigin
+    )
+        terminates?
+    {
+        transition origin.kind {
+            0u8 -> |dde|::dde_byte(enc, 0u8),
+            2u8 -> {
+                |dde|::dde_byte(enc, 1u8);
+                |mech|::dde_be_u64(enc, origin.machine_id);
+                |mech|::dde_be_u64(enc, origin.operation_id);
+            },
+            3u8 -> {
+                |dde|::dde_byte(enc, 2u8);
+                |mech|::dde_be_u64(enc, origin.machine_id);
+                |mech|::dde_be_u64(enc, origin.operation_id);
+            },
+            1u8 -> {
+                |dde|::dde_byte(enc, 3u8);
+                |mech|::dde_be_u64(enc, origin.machine_id);
+                |dde|::dde_byte(enc, origin.site.kind);
+                |mech|::dde_be_u64(enc, origin.site.id);
+                encode_cleanup_ordinal(enc, origin.site);
+                |dde|::dde_raw(enc, @origin.context[..]);
+            },
+            _ -> {
+                |dde|::dde_byte(enc, 4u8);
+                |mech|::dde_be_u64(enc, origin.machine_id);
+                |mech|::dde_be_u64(enc, origin.edge_id);
+            }
+        }
+    }
+
+    machine encode_opt_disp(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        opt: |auth|::OptDisposition
+    )
+        terminates?
+    {
+        transition opt.some {
+            true -> {
+                |dde|::dde_byte(enc, 1u8);
+                encode_authority_classes(enc, opt.disposition);
+            },
+            _ -> |dde|::dde_byte(enc, 0u8)
+        }
+    }
+
+    machine encode_one_leaf(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        leaf: TerminalAuthorityClosureLeaf,
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8]
+    )
+        terminates?
+    {
+        encode_custody(enc, leaf.custody, id_spans, id_text_pool);
+        dde_identity_text(enc, leaf.custody.requirement_identity, id_spans, id_text_pool);
+        encode_selected_plan(enc, leaf.custody);
+        encode_origin(enc, leaf.origin);
+        |mech|::encode_mechanism_to_digest(enc, leaf.mechanism);
+        encode_opt_disp(enc, leaf.exercised);
+        encode_opt_disp(enc, leaf.permitted);
+    }
+}
+
+// Mirrors `TerminalAuthorityClosureReviewReceipt::from_reviewed_leaves`.
+// Sorts `leaves` canonically in place, validates every leaf and cross-leaf
+// invariant, and returns the domain-separated BLAKE3 receipt identity.
+public machine review_closure_leaves(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    terminal_artifact_identity: [u8; 32],
+    target: |tp|::NativeTarget,
+    selected_provider_closure: [u8; 32],
+    physical_policy: TerminalAuthorityPolicyIdentity,
+    permission_policy: OptPermissionPolicy,
+    leaves: @mutable [TerminalAuthorityClosureLeaf],
+    id_spans: @[IdentitySpan],
+    id_text_pool: @[u8]
+) -> ReviewReceiptResult
+    terminates?
+{
+    sort_leaves_in_place(leaves, id_spans, id_text_pool);
+    transition has_duplicate_key(@leaves[..]) {
+        true -> ReviewReceiptResult {
+                error: REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF,
+                missing_class: |auth|::AUTH_CLASS_NONE,
+                identity: |mech|::zero_digest32()
+            },
+        _ -> {
+            transition has_axis_mismatch(@leaves[..], permission_policy.some, 0u64) {
+                true ->
+                    ReviewReceiptResult {
+                        error: REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT,
+                        missing_class: |auth|::AUTH_CLASS_NONE,
+                        identity: |mech|::zero_digest32()
+                    },
+                _ -> {
+                    let vr: LeafValidationResult = validate_all(@leaves[..], id_spans, id_text_pool, 0u64);
+                    transition vr.error != REVIEW_ERR_OK {
+                        true -> ReviewReceiptResult {
+                                error: vr.error,
+                                missing_class: vr.missing_class,
+                                identity: |mech|::zero_digest32()
+                            },
+                        _ -> {
+                            let dig: [u8; 32] = compute_closure_review_identity(
+                                enc,
+                                terminal_artifact_identity,
+                                target,
+                                selected_provider_closure,
+                                physical_policy,
+                                permission_policy,
+                                @leaves[..],
+                                id_spans,
+                                id_text_pool
+                            );
+                            ReviewReceiptResult {
+                                error: REVIEW_ERR_OK,
+                                missing_class: |auth|::AUTH_CLASS_NONE,
+                                identity: dig
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_duplicate_key(
+        leaves: @[TerminalAuthorityClosureLeaf]
+    ) -> bool
+        terminates?
+    {
+        transition leaves.length < 2u64 {
+            true -> false,
+            _ -> walk(leaves, 0u64)
+        }
+
+        machine walk(
+            leaves: @[TerminalAuthorityClosureLeaf],
+            i: u64
+        ) -> bool
+            requires leaves.length >= 2u64 && i <= leaves.length - 1u64
+            terminates?
+        {
+            transition i < leaves.length - 1u64 {
+                true -> {
+                    transition same_closure_leaf_key(leaves[i], leaves[i + 1u64]) {
+                        true -> true,
+                        _ -> walk(leaves, i + 1u64)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine has_axis_mismatch(
+        leaves: @[TerminalAuthorityClosureLeaf],
+        has_policy: bool,
+        i: u64
+    ) -> bool
+        requires i <= leaves.length
+        terminates?
+    {
+        transition i < leaves.length {
+            true -> {
+                transition leaves[i].permitted.some != has_policy {
+                    true -> true,
+                    _ -> has_axis_mismatch(leaves, has_policy, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine validate_all(
+        leaves: @[TerminalAuthorityClosureLeaf],
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8],
+        i: u64
+    ) -> LeafValidationResult
+        requires i <= leaves.length
+        terminates?
+    {
+        transition i < leaves.length {
+            true -> {
+                let leaf: TerminalAuthorityClosureLeaf = leaves[i];
+                let vr: LeafValidationResult = validate_leaf(leaf);
+                transition vr.error != REVIEW_ERR_OK {
+                    true -> vr,
+                    _ -> {
+                        let subj_ok: bool = identity_is_nonempty(leaf.custody.requirement_identity, id_spans, id_text_pool);
+                        let decl_ok: bool = !leaf_has_service_schema(leaf) || identity_is_nonempty(
+                            leaf.custody.declared_requirement_identity,
+                            id_spans,
+                            id_text_pool
+                        );
+                        transition !(subj_ok && decl_ok) {
+                            true -> LeafValidationResult {
+                                    error: REVIEW_ERR_EMPTY_REQUIREMENT,
+                                    missing_class: |auth|::AUTH_CLASS_NONE
+                                },
+                            _ -> validate_all(leaves, id_spans, id_text_pool, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
+        }
+    }
+}

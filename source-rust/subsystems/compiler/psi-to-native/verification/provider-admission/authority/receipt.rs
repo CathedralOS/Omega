@@ -492,8 +492,10 @@ fn compare_closure_leaves(
                     .cmp(&identities.text(right.subject_identity()))
             })
             .then_with(|| {
-                terminal_mechanism_identity_bytes(left.mechanism)
-                    .cmp(&terminal_mechanism_identity_bytes(right.mechanism))
+                mechanisms::compare_terminal_mechanism_identity_bytes(
+                    left.mechanism,
+                    right.mechanism,
+                )
             });
     }
     left.service_schema()
@@ -515,8 +517,7 @@ fn compare_closure_leaves(
         })
         .then_with(|| left.origin.cmp(&right.origin))
         .then_with(|| {
-            terminal_mechanism_identity_bytes(left.mechanism)
-                .cmp(&terminal_mechanism_identity_bytes(right.mechanism))
+            mechanisms::compare_terminal_mechanism_identity_bytes(left.mechanism, right.mechanism)
         })
 }
 
@@ -698,9 +699,7 @@ fn terminal_authority_closure_review_identity(
                 digest.raw(&edge.get().to_be_bytes());
             }
         }
-        let mechanism = terminal_mechanism_identity_bytes(leaf.mechanism);
-        digest.raw(&(mechanism.len() as u64).to_be_bytes());
-        digest.raw(&mechanism);
+        mechanisms::encode_terminal_mechanism_identity_to_digest(&mut digest, leaf.mechanism);
         match &leaf.exercised {
             None => digest.byte(0),
             Some(exercised) => {
@@ -838,21 +837,21 @@ mod physical_leaf_tests {
         let next_operation = semantic_vocabulary::OperationId::new(3).unwrap();
         let second = leaf(next_operation, 0x2f8);
         let ordered = receipt(vec![first.clone(), second.clone()]).unwrap();
-        // The published v5 digest binds the sorted leaves to this selected closure.
+        // The published v6 BLAKE3 digest binds the sorted leaves to this selected closure.
         assert_eq!(
             ordered.identity(),
             [
-                0xab, 0xc7, 0x10, 0x11, 0x85, 0xa4, 0x39, 0xe8, 0xb7, 0xd5, 0xef, 0x6c, 0xc3, 0xab,
-                0x45, 0xec, 0xf8, 0x7f, 0xe1, 0x61, 0xf1, 0xe1, 0x2d, 0x77, 0x4e, 0x82, 0x3d, 0x25,
-                0x6e, 0x0a, 0xaf, 0x6f
+                0xd1, 0x74, 0x22, 0xeb, 0xe4, 0x6e, 0xe4, 0x6c, 0x07, 0xfa, 0x47, 0xfd, 0xb6, 0x72,
+                0xcf, 0x31, 0xdf, 0x2f, 0x1d, 0xe2, 0x0b, 0xeb, 0x75, 0x7b, 0xaf, 0x8c, 0x8a, 0xac,
+                0x00, 0xcc, 0xdf, 0xf6
             ]
         );
         assert_eq!(
             receipt(vec![]).unwrap().identity(),
             [
-                0x66, 0xfd, 0x0b, 0xeb, 0xf1, 0xaf, 0x9a, 0xc2, 0x43, 0x2f, 0x91, 0x5f, 0xd0, 0x82,
-                0x91, 0x3e, 0x0e, 0xec, 0x57, 0xdc, 0x18, 0x46, 0x15, 0x46, 0xd7, 0x2f, 0xd7, 0xdd,
-                0x21, 0x78, 0x65, 0xe9
+                0xbb, 0x55, 0xca, 0x7d, 0x9e, 0xb0, 0xa0, 0x68, 0x95, 0x20, 0xbf, 0x35, 0x4e, 0xb6,
+                0x71, 0x4b, 0x37, 0xde, 0xd2, 0x70, 0x55, 0x25, 0x32, 0xd8, 0xc0, 0x56, 0xe4, 0xae,
+                0xb1, 0x8c, 0x93, 0xdd
             ]
         );
         assert_eq!(ordered, receipt(vec![second, first.clone()]).unwrap());

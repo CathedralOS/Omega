@@ -1,0 +1,798 @@
+// Role-tagged identities of physical terminal operations and canonical encoding.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/authority/mechanisms.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+
+// TerminalMechanismIdentity variant discriminants (wire tags 0..=4).
+public const MECH_KIND_COMPILER_INTRINSIC: u8 = 0u8;
+public const MECH_KIND_NORMALIZED_FOREIGN: u8 = 1u8;
+public const MECH_KIND_CHECKED_PHYSICAL: u8 = 2u8;
+public const MECH_KIND_SYSCALL: u8 = 3u8;
+public const MECH_KIND_TABLE: u8 = 4u8;
+
+// NormalizedForeignArgumentContract discriminants.
+public const FOREIGN_ARG_ADMITTED_PLAN: u8 = 0u8;
+public const FOREIGN_ARG_CHECKED: u8 = 1u8;
+
+// CheckedPhysicalOperationIdentity discriminants.
+public const PHYS_OP_PORT_WRITE: u8 = 0u8;
+
+// TableBindingAuthority discriminants (wire tags 0..=1).
+public const TABLE_AUTH_PROVIDER: u8 = 0u8;
+public const TABLE_AUTH_BUILD: u8 = 1u8;
+
+public const MAX_INTRINSIC_IDENTITY_BYTES: u64 = 76u64;
+public const MAX_MECHANISM_IDENTITY_BYTES: u64 = 160u64;
+
+public data TerminalMechanismIdentity [copy] {
+    kind: u8;
+    target_profile: u8;
+    // CompilerIntrinsic payload (encoded bytes from `native_intrinsics`).
+    intrinsic_len: u8;
+    intrinsic_bytes: [u8; 76];
+    // NormalizedForeign / Table / Syscall digest payloads.
+    primary_digest: [u8; 32];
+    secondary_digest: [u8; 32];
+    contract_digest: [u8; 32];
+    // Variant subtags and scalar operands.
+    sub_kind: u8;
+    port: u16;
+    number_or_offset: u32;
+    table_operand: u32;
+    dispatch_only: bool;
+}
+
+public data EncodedMechanismBytes [copy] {
+    ok: bool;
+    len: u64;
+    bytes: [u8; 160];
+}
+
+public machine zero_digest32(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine zero_intrinsic_buf(
+) -> [u8; 76] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine zero_mech_buf(
+) -> [u8; 160] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine digest32_is_zero(
+    d: @[u8; 32]
+) -> bool
+    terminates?
+{
+    walk(d, 0u64)
+
+    machine walk(
+        d: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition d[i] != 0u8 {
+                    true -> false,
+                    _ -> walk(d, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine digest32_cmp(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> i8
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition a[i] < b[i] {
+                    true -> -1i8,
+                    _ -> {
+                        transition a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> walk(a, b, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> 0i8
+        }
+    }
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    digest32_cmp(a, b) == 0i8
+}
+
+public machine bytes_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= a.length && i <= b.length
+        terminates?
+    {
+        transition i < a.length && i < b.length {
+            true -> {
+                transition a[i] < b[i] {
+                    true -> -1i8,
+                    _ -> {
+                        transition a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> walk(a, b, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> {
+                transition a.length < b.length {
+                    true -> -1i8,
+                    _ -> {
+                        transition a.length > b.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_bytes_at(
+    dst: @mutable [u8],
+    pos: u64,
+    src: @[u8],
+    i: u64
+) -> u64
+    requires pos <= dst.length && src.length <= dst.length - pos && i <= src.length
+    ensures result == pos + src.length
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[pos + i] = src[i];
+            copy_bytes_at(dst, pos, src, i + 1u64)
+        },
+        _ -> {
+            pos + src.length
+        }
+    }
+}
+
+public machine mechanism_compiler_intrinsic(
+    encoded_intrinsic: @[u8]
+) -> TerminalMechanismIdentity
+    requires encoded_intrinsic.length <= MAX_INTRINSIC_IDENTITY_BYTES
+    terminates?
+{
+    mutable buf: [u8; 76] = zero_intrinsic_buf();
+    _ = copy_bytes_at(@mutable buf[..], 0u64, encoded_intrinsic, 0u64);
+    TerminalMechanismIdentity {
+        kind: MECH_KIND_COMPILER_INTRINSIC,
+        target_profile: 0u8,
+        intrinsic_len: encoded_intrinsic.length as u8,
+        intrinsic_bytes: buf,
+        primary_digest: zero_digest32(),
+        secondary_digest: zero_digest32(),
+        contract_digest: zero_digest32(),
+        sub_kind: 0u8,
+        port: 0u16,
+        number_or_offset: 0u32,
+        table_operand: 0u32,
+        dispatch_only: false
+    }
+}
+
+public machine mechanism_normalized_foreign(
+    target_profile: u8,
+    locator_identity: [u8; 32],
+    implementation_contract: [u8; 32]
+) -> TerminalMechanismIdentity {
+    TerminalMechanismIdentity {
+        kind: MECH_KIND_NORMALIZED_FOREIGN,
+        target_profile: target_profile,
+        intrinsic_len: 0u8,
+        intrinsic_bytes: zero_intrinsic_buf(),
+        primary_digest: locator_identity,
+        secondary_digest: implementation_contract,
+        contract_digest: zero_digest32(),
+        sub_kind: FOREIGN_ARG_ADMITTED_PLAN,
+        port: 0u16,
+        number_or_offset: 0u32,
+        table_operand: 0u32,
+        dispatch_only: false
+    }
+}
+
+public machine mechanism_with_checked_argument_contract(
+    mech: TerminalMechanismIdentity,
+    checked_contract: [u8; 32]
+) -> TerminalMechanismIdentity {
+    TerminalMechanismIdentity {
+        kind: mech.kind,
+        target_profile: mech.target_profile,
+        intrinsic_len: mech.intrinsic_len,
+        intrinsic_bytes: mech.intrinsic_bytes,
+        primary_digest: mech.primary_digest,
+        secondary_digest: mech.secondary_digest,
+        contract_digest: checked_contract,
+        sub_kind: FOREIGN_ARG_CHECKED,
+        port: mech.port,
+        number_or_offset: mech.number_or_offset,
+        table_operand: mech.table_operand,
+        dispatch_only: mech.dispatch_only
+    }
+}
+
+public machine mechanism_checked_physical_port_write(
+    target_profile: u8,
+    port: u16
+) -> TerminalMechanismIdentity {
+    TerminalMechanismIdentity {
+        kind: MECH_KIND_CHECKED_PHYSICAL,
+        target_profile: target_profile,
+        intrinsic_len: 0u8,
+        intrinsic_bytes: zero_intrinsic_buf(),
+        primary_digest: zero_digest32(),
+        secondary_digest: zero_digest32(),
+        contract_digest: zero_digest32(),
+        sub_kind: PHYS_OP_PORT_WRITE,
+        port: port,
+        number_or_offset: 0u32,
+        table_operand: 0u32,
+        dispatch_only: false
+    }
+}
+
+public machine mechanism_syscall(
+    target_profile: u8,
+    number: u32,
+    checked_argument_contract: [u8; 32]
+) -> TerminalMechanismIdentity {
+    TerminalMechanismIdentity {
+        kind: MECH_KIND_SYSCALL,
+        target_profile: target_profile,
+        intrinsic_len: 0u8,
+        intrinsic_bytes: zero_intrinsic_buf(),
+        primary_digest: zero_digest32(),
+        secondary_digest: zero_digest32(),
+        contract_digest: checked_argument_contract,
+        sub_kind: 0u8,
+        port: 0u16,
+        number_or_offset: number,
+        table_operand: 0u32,
+        dispatch_only: false
+    }
+}
+
+public machine mechanism_table(
+    target_profile: u8,
+    authority_kind: u8,
+    authority_commitment: [u8; 32],
+    calling: [u8; 32],
+    byte_offset: u32,
+    table_operand: u32,
+    dispatch_only: bool
+) -> TerminalMechanismIdentity {
+    TerminalMechanismIdentity {
+        kind: MECH_KIND_TABLE,
+        target_profile: target_profile,
+        intrinsic_len: 0u8,
+        intrinsic_bytes: zero_intrinsic_buf(),
+        primary_digest: authority_commitment,
+        secondary_digest: calling,
+        contract_digest: zero_digest32(),
+        sub_kind: authority_kind,
+        port: 0u16,
+        number_or_offset: byte_offset,
+        table_operand: table_operand,
+        dispatch_only: dispatch_only
+    }
+}
+
+machine put_be_u16(
+    dst: @mutable [u8],
+    pos: u64,
+    v: u16
+) -> u64
+    requires dst.length >= 2u64 && pos <= dst.length - 2u64
+    ensures result == pos + 2u64
+{
+    let p1: u64 = pos + 1u64;
+    dst[pos] = ((v >> 8u16) & 255u16) as u8;
+    dst[p1] = (v & 255u16) as u8;
+    p1 + 1u64
+}
+
+machine put_be_u32(
+    dst: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> u64
+    requires dst.length >= 4u64 && pos <= dst.length - 4u64
+    ensures result == pos + 4u64
+{
+    let p1: u64 = pos + 1u64;
+    let p2: u64 = p1 + 1u64;
+    let p3: u64 = p2 + 1u64;
+    dst[pos] = ((v >> 24u32) & 255u32) as u8;
+    dst[p1] = ((v >> 16u32) & 255u32) as u8;
+    dst[p2] = ((v >> 8u32) & 255u32) as u8;
+    dst[p3] = (v & 255u32) as u8;
+    p3 + 1u64
+}
+
+public machine dde_be_u32(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    v: u32
+)
+    terminates?
+{
+    let b: [u8; 4] = [
+        ((v >> 24u32) & 255u32) as u8,
+        ((v >> 16u32) & 255u32) as u8,
+        ((v >> 8u32) & 255u32) as u8,
+        (v & 255u32) as u8
+    ];
+    |dde|::dde_raw(enc, @b[..]);
+}
+
+public machine dde_be_u64(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    v: u64
+)
+    terminates?
+{
+    let b: [u8; 8] = [
+        ((v >> 56u64) & 255u64) as u8,
+        ((v >> 48u64) & 255u64) as u8,
+        ((v >> 40u64) & 255u64) as u8,
+        ((v >> 32u64) & 255u64) as u8,
+        ((v >> 24u64) & 255u64) as u8,
+        ((v >> 16u64) & 255u64) as u8,
+        ((v >> 8u64) & 255u64) as u8,
+        (v & 255u64) as u8
+    ];
+    |dde|::dde_raw(enc, @b[..]);
+}
+
+// Encodes `mech` into a stack-allocated canonical byte buffer matching Rust
+// `terminal_mechanism_identity_bytes` byte-for-byte.
+public machine encode_terminal_mechanism_identity(
+    mech: TerminalMechanismIdentity
+) -> EncodedMechanismBytes
+    terminates?
+{
+    mutable out: [u8; 160] = zero_mech_buf();
+    transition mech.kind {
+        0u8 -> {
+            let ilen: u64 = mech.intrinsic_len as u64;
+            transition ilen <= MAX_INTRINSIC_IDENTITY_BYTES {
+                true -> {
+                    out[0u64] = 0u8;
+                    let end: u64 = copy_bytes_at(@mutable out[..], 1u64, @mech.intrinsic_bytes[0u64..ilen], 0u64);
+                    EncodedMechanismBytes { ok: true, len: end, bytes: out }
+                },
+                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+            }
+        },
+        1u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            let extra: u64 = match mech.sub_kind == FOREIGN_ARG_CHECKED {
+                true -> 33u64,
+                _ -> 0u64
+            };
+            transition target_id.length <= 58u64 {
+                true -> {
+                    out[0u64] = 1u8;
+                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
+                    let p3: u64 = copy_bytes_at(@mutable out[..], p2, @mech.primary_digest[..], 0u64);
+                    let p4: u64 = copy_bytes_at(@mutable out[..], p3, @mech.secondary_digest[..], 0u64);
+                    transition extra == 33u64 {
+                        true -> {
+                            out[p4] = 1u8;
+                            let p5: u64 = copy_bytes_at(@mutable out[..], p4 + 1u64, @mech.contract_digest[..], 0u64);
+                            EncodedMechanismBytes { ok: true, len: p5, bytes: out }
+                        },
+                        _ -> EncodedMechanismBytes { ok: true, len: p4, bytes: out }
+                    }
+                },
+                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+            }
+        },
+        2u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            transition target_id.length <= 150u64 {
+                true -> {
+                    out[0u64] = 2u8;
+                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
+                    out[p2] = 0u8;
+                    let p3: u64 = put_be_u16(@mutable out[..], p2 + 1u64, mech.port);
+                    EncodedMechanismBytes { ok: true, len: p3, bytes: out }
+                },
+                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+            }
+        },
+        3u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            transition target_id.length <= 118u64 {
+                true -> {
+                    out[0u64] = 3u8;
+                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
+                    let p3: u64 = put_be_u32(@mutable out[..], p2, mech.number_or_offset);
+                    let p4: u64 = copy_bytes_at(@mutable out[..], p3, @mech.contract_digest[..], 0u64);
+                    EncodedMechanismBytes { ok: true, len: p4, bytes: out }
+                },
+                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+            }
+        },
+        4u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            transition target_id.length <= 80u64 {
+                true -> {
+                    out[0u64] = 4u8;
+                    let p1: u64 = put_be_u32(@mutable out[..], 1u64, target_id.length as u32);
+                    let p2: u64 = copy_bytes_at(@mutable out[..], p1, target_id, 0u64);
+                    let auth_tag: u8 = match mech.sub_kind == TABLE_AUTH_BUILD {
+                        true -> 1u8,
+                        _ -> 0u8
+                    };
+                    out[p2] = auth_tag;
+                    let p3: u64 = copy_bytes_at(@mutable out[..], p2 + 1u64, @mech.primary_digest[..], 0u64);
+                    let p4: u64 = copy_bytes_at(@mutable out[..], p3, @mech.secondary_digest[..], 0u64);
+                    let p5: u64 = put_be_u32(@mutable out[..], p4, mech.number_or_offset);
+                    let p6: u64 = put_be_u32(@mutable out[..], p5, mech.table_operand);
+                    let disp_byte: u8 = match mech.dispatch_only {
+                        true -> 1u8,
+                        _ -> 0u8
+                    };
+                    out[p6] = disp_byte;
+                    EncodedMechanismBytes { ok: true, len: p6 + 1u64, bytes: out }
+                },
+                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+            }
+        },
+        _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+    }
+}
+
+public machine compare_mechanism_identities(
+    left: TerminalMechanismIdentity,
+    right: TerminalMechanismIdentity
+) -> i8
+    terminates?
+{
+    let le: EncodedMechanismBytes = encode_terminal_mechanism_identity(left);
+    let re: EncodedMechanismBytes = encode_terminal_mechanism_identity(right);
+    transition le.ok && re.ok && le.len <= MAX_MECHANISM_IDENTITY_BYTES && re.len <= MAX_MECHANISM_IDENTITY_BYTES {
+        true -> bytes_cmp(@le.bytes[0u64..le.len], @re.bytes[0u64..re.len]),
+        _ -> 0i8
+    }
+}
+
+public machine encode_mechanism_to_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    mech: TerminalMechanismIdentity
+)
+    terminates?
+{
+    let encoded: EncodedMechanismBytes = encode_terminal_mechanism_identity(mech);
+    transition encoded.ok && encoded.len <= MAX_MECHANISM_IDENTITY_BYTES {
+        true -> {
+            dde_be_u64(enc, encoded.len);
+            |dde|::dde_raw(enc, @encoded.bytes[0u64..encoded.len]);
+        },
+        _ -> dde_be_u64(enc, 0u64)
+    }
+}

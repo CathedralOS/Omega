@@ -1542,6 +1542,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "psi_program_identity",
             "backend_target",
             "backend_register_model",
+            "native_intrinsics",
             "optimization_core",
             "operation_evidence",
         ],
@@ -1620,12 +1621,20 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "backend_target",
     ),
     (
+        "source/subsystems/compiler/psi-to-native/targets/intrinsics",
+        "native_intrinsics",
+    ),
+    (
         "source/subsystems/compiler/psi-to-native/targets/register-model",
         "backend_register_model",
     ),
     (
         "source/subsystems/compiler/psi-to-native/verification/installation-admission/conditions",
         "installation_conditions",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/verification/provider-admission/authority",
+        "terminal_authority_receipts",
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
     ("source/subsystems/package-manager", "omega_package_manager"),

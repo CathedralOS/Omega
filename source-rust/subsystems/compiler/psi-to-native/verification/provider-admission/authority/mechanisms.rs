@@ -192,7 +192,62 @@ impl From<SyscallTerminalMechanismIdentity> for TerminalMechanismIdentity {
     }
 }
 
-pub fn terminal_mechanism_identity_bytes(identity: TerminalMechanismIdentity) -> Vec<u8> {
+enum EncodedMechanismBytes {
+    Inline { buf: [u8; 160], len: usize },
+    Heap(Vec<u8>),
+}
+
+impl EncodedMechanismBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Inline { buf, len } => &buf[..*len],
+            Self::Heap(bytes) => bytes,
+        }
+    }
+
+    fn into_vec(self) -> Vec<u8> {
+        match self {
+            Self::Inline { buf, len } => buf[..len].to_vec(),
+            Self::Heap(bytes) => bytes,
+        }
+    }
+}
+
+struct InlineEncoder {
+    buf: [u8; 160],
+    len: usize,
+}
+
+impl InlineEncoder {
+    const fn new() -> Self {
+        Self {
+            buf: [0; 160],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, byte: u8) {
+        self.buf[self.len] = byte;
+        self.len += 1;
+    }
+
+    fn extend(&mut self, slice: &[u8]) {
+        let end = self.len + slice.len();
+        self.buf[self.len..end].copy_from_slice(slice);
+        self.len = end;
+    }
+
+    const fn finish(self) -> EncodedMechanismBytes {
+        EncodedMechanismBytes::Inline {
+            buf: self.buf,
+            len: self.len,
+        }
+    }
+}
+
+fn encode_terminal_mechanism_identity(
+    identity: TerminalMechanismIdentity,
+) -> EncodedMechanismBytes {
     match identity {
         TerminalMechanismIdentity::Table {
             target,
@@ -203,78 +258,169 @@ pub fn terminal_mechanism_identity_bytes(identity: TerminalMechanismIdentity) ->
             dispatch_only,
         } => {
             let target = target.identity().as_str().as_bytes();
-            let mut bytes = vec![4];
-            bytes.extend_from_slice(&(target.len() as u32).to_be_bytes());
-            bytes.extend_from_slice(target);
-            bytes.push(match authority {
+            let total = 1 + 4 + target.len() + 1 + 32 + 32 + 4 + 4 + 1;
+            let auth_tag = match authority {
                 TableBindingAuthority::Provider(_) => 0,
                 TableBindingAuthority::Build(_) => 1,
-            });
-            bytes.extend_from_slice(authority.commitment());
-            bytes.extend_from_slice(&calling.as_bytes());
-            bytes.extend_from_slice(&byte_offset.to_be_bytes());
-            bytes.extend_from_slice(&table_operand.to_be_bytes());
-            bytes.push(u8::from(dispatch_only));
-            bytes
+            };
+            if total <= 160 {
+                let mut enc = InlineEncoder::new();
+                enc.push(4);
+                enc.extend(&(target.len() as u32).to_be_bytes());
+                enc.extend(target);
+                enc.push(auth_tag);
+                enc.extend(authority.commitment());
+                enc.extend(&calling.as_bytes());
+                enc.extend(&byte_offset.to_be_bytes());
+                enc.extend(&table_operand.to_be_bytes());
+                enc.push(u8::from(dispatch_only));
+                enc.finish()
+            } else {
+                let mut bytes = Vec::with_capacity(total);
+                bytes.push(4);
+                bytes.extend_from_slice(&(target.len() as u32).to_be_bytes());
+                bytes.extend_from_slice(target);
+                bytes.push(auth_tag);
+                bytes.extend_from_slice(authority.commitment());
+                bytes.extend_from_slice(&calling.as_bytes());
+                bytes.extend_from_slice(&byte_offset.to_be_bytes());
+                bytes.extend_from_slice(&table_operand.to_be_bytes());
+                bytes.push(u8::from(dispatch_only));
+                EncodedMechanismBytes::Heap(bytes)
+            }
         }
         TerminalMechanismIdentity::CompilerIntrinsic(intrinsic) => {
-            let mut bytes = Vec::with_capacity(9);
-            bytes.push(0);
-            bytes.extend_from_slice(&compiler_intrinsic_execution_identity_bytes(intrinsic));
-            bytes
+            let inner = compiler_intrinsic_execution_identity_bytes(intrinsic);
+            if inner.len() < 160 {
+                let mut enc = InlineEncoder::new();
+                enc.push(0);
+                enc.extend(&inner);
+                enc.finish()
+            } else {
+                let mut bytes = Vec::with_capacity(1 + inner.len());
+                bytes.push(0);
+                bytes.extend_from_slice(&inner);
+                EncodedMechanismBytes::Heap(bytes)
+            }
         }
         TerminalMechanismIdentity::NormalizedForeign(foreign) => {
             let target = foreign.target().identity().as_str().as_bytes();
-            let mut bytes = Vec::with_capacity(1 + 4 + target.len() + 32 + 32 + 1 + 32);
-            bytes.push(1);
-            bytes.extend_from_slice(
-                &u32::try_from(target.len())
-                    .expect("target-profile identity length fits u32")
-                    .to_be_bytes(),
-            );
-            bytes.extend_from_slice(target);
-            bytes.extend_from_slice(&foreign.locator_identity().as_bytes());
-            bytes.extend_from_slice(&foreign.implementation_contract().as_bytes());
-            match foreign.argument_contract() {
-                NormalizedForeignArgumentContract::AdmittedPlan => {}
-                NormalizedForeignArgumentContract::Checked(contract) => {
+            let extra = match foreign.argument_contract() {
+                NormalizedForeignArgumentContract::AdmittedPlan => 0,
+                NormalizedForeignArgumentContract::Checked(_) => 33,
+            };
+            let total = 1 + 4 + target.len() + 32 + 32 + extra;
+            let target_len = u32::try_from(target.len())
+                .expect("target-profile identity length fits u32")
+                .to_be_bytes();
+            if total <= 160 {
+                let mut enc = InlineEncoder::new();
+                enc.push(1);
+                enc.extend(&target_len);
+                enc.extend(target);
+                enc.extend(&foreign.locator_identity().as_bytes());
+                enc.extend(&foreign.implementation_contract().as_bytes());
+                if let NormalizedForeignArgumentContract::Checked(contract) =
+                    foreign.argument_contract()
+                {
+                    enc.push(1);
+                    enc.extend(&contract.as_bytes());
+                }
+                enc.finish()
+            } else {
+                let mut bytes = Vec::with_capacity(total);
+                bytes.push(1);
+                bytes.extend_from_slice(&target_len);
+                bytes.extend_from_slice(target);
+                bytes.extend_from_slice(&foreign.locator_identity().as_bytes());
+                bytes.extend_from_slice(&foreign.implementation_contract().as_bytes());
+                if let NormalizedForeignArgumentContract::Checked(contract) =
+                    foreign.argument_contract()
+                {
                     bytes.push(1);
                     bytes.extend_from_slice(&contract.as_bytes());
                 }
+                EncodedMechanismBytes::Heap(bytes)
             }
-            bytes
         }
         TerminalMechanismIdentity::CheckedPhysical(physical) => {
             let target = physical.target().identity().as_str().as_bytes();
-            let mut bytes = Vec::with_capacity(1 + 4 + target.len() + 3);
-            bytes.push(2);
-            bytes.extend_from_slice(
-                &u32::try_from(target.len())
-                    .expect("target-profile identity length fits u32")
-                    .to_be_bytes(),
-            );
-            bytes.extend_from_slice(target);
-            match physical.operation() {
-                CheckedPhysicalOperationIdentity::PortWrite { port } => {
-                    bytes.push(0);
-                    bytes.extend_from_slice(&port.to_be_bytes());
+            let total = 1 + 4 + target.len() + 3;
+            let target_len = u32::try_from(target.len())
+                .expect("target-profile identity length fits u32")
+                .to_be_bytes();
+            if total <= 160 {
+                let mut enc = InlineEncoder::new();
+                enc.push(2);
+                enc.extend(&target_len);
+                enc.extend(target);
+                match physical.operation() {
+                    CheckedPhysicalOperationIdentity::PortWrite { port } => {
+                        enc.push(0);
+                        enc.extend(&port.to_be_bytes());
+                    }
                 }
+                enc.finish()
+            } else {
+                let mut bytes = Vec::with_capacity(total);
+                bytes.push(2);
+                bytes.extend_from_slice(&target_len);
+                bytes.extend_from_slice(target);
+                match physical.operation() {
+                    CheckedPhysicalOperationIdentity::PortWrite { port } => {
+                        bytes.push(0);
+                        bytes.extend_from_slice(&port.to_be_bytes());
+                    }
+                }
+                EncodedMechanismBytes::Heap(bytes)
             }
-            bytes
         }
         TerminalMechanismIdentity::Syscall(syscall) => {
             let target = syscall.target().identity().as_str().as_bytes();
-            let mut bytes = Vec::with_capacity(1 + 4 + target.len() + 4 + 32);
-            bytes.push(3);
-            bytes.extend_from_slice(
-                &u32::try_from(target.len())
-                    .expect("target-profile identity length fits u32")
-                    .to_be_bytes(),
-            );
-            bytes.extend_from_slice(target);
-            bytes.extend_from_slice(&syscall.number().to_be_bytes());
-            bytes.extend_from_slice(&syscall.checked_argument_contract().as_bytes());
-            bytes
+            let total = 1 + 4 + target.len() + 4 + 32;
+            let target_len = u32::try_from(target.len())
+                .expect("target-profile identity length fits u32")
+                .to_be_bytes();
+            if total <= 160 {
+                let mut enc = InlineEncoder::new();
+                enc.push(3);
+                enc.extend(&target_len);
+                enc.extend(target);
+                enc.extend(&syscall.number().to_be_bytes());
+                enc.extend(&syscall.checked_argument_contract().as_bytes());
+                enc.finish()
+            } else {
+                let mut bytes = Vec::with_capacity(total);
+                bytes.push(3);
+                bytes.extend_from_slice(&target_len);
+                bytes.extend_from_slice(target);
+                bytes.extend_from_slice(&syscall.number().to_be_bytes());
+                bytes.extend_from_slice(&syscall.checked_argument_contract().as_bytes());
+                EncodedMechanismBytes::Heap(bytes)
+            }
         }
     }
+}
+
+pub fn terminal_mechanism_identity_bytes(identity: TerminalMechanismIdentity) -> Vec<u8> {
+    encode_terminal_mechanism_identity(identity).into_vec()
+}
+
+pub(crate) fn compare_terminal_mechanism_identity_bytes(
+    left: TerminalMechanismIdentity,
+    right: TerminalMechanismIdentity,
+) -> std::cmp::Ordering {
+    encode_terminal_mechanism_identity(left)
+        .as_slice()
+        .cmp(encode_terminal_mechanism_identity(right).as_slice())
+}
+
+pub(crate) fn encode_terminal_mechanism_identity_to_digest(
+    digest: &mut wire::digest_encoder::DomainDigestEncoder,
+    identity: TerminalMechanismIdentity,
+) {
+    let encoded = encode_terminal_mechanism_identity(identity);
+    let bytes = encoded.as_slice();
+    digest.raw(&(bytes.len() as u64).to_be_bytes());
+    digest.raw(bytes);
 }
