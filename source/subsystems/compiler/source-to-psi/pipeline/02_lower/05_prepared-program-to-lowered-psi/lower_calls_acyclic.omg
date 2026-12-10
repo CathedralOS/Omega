@@ -12,6 +12,103 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
 
+public machine resolve_declared_field_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    owner: u64,
+    member_slot: u64
+) -> |lcor|::ParamTypeInfo
+    requires owner < |arena|::MAX_DECLS, member_slot < |arena|::MAX_MEMBERS
+    terminates?
+{
+    let member: |ptab|::Member = prog.members[member_slot];
+    let mono_id: u64 = prog.decls[owner].mono_id;
+    let subst: |mcor|::TypeSubst = match mono_id > 0 {
+        true -> |mono|::load_subst(mono, mono_id),
+        _ -> |mono|::empty_subst()
+    };
+    let caller_file: u64 = prog.mods.active_fid;
+    let depth: u64 = mono.cur_depth;
+    prog.mods.active_fid = |lali|::effective_decl_fid(prog, owner, caller_file);
+    let field_type: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, member.type_start, member.type_len, @subst, depth);
+    prog.mods.active_fid = caller_file;
+    field_type
+}
+
+public machine lower_shared_slice_field_arg(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    param: |lcor|::ParamTypeInfo,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires i < 4093
+    terminates?
+{
+    let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+    let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
+    let rec_ty: u16 = match pid > 0 && pid < |fir|::MAX_PLACES {
+        true -> {
+            let place: |fir|::Place = ir.places[pid];
+            match |fir|::is_borrow_type(|fir|::strip_domains(prog, place.type_id)) {
+                true -> place.elem_type,
+                _ -> place.type_id
+            }
+        },
+        _ -> |fir|::TY_NONE
+    };
+    let field: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, i + 1, |fir|::strip_domains(prog, rec_ty), base);
+    let field_type: |lcor|::ParamTypeInfo = match field.ok && field.owner_did > 0 && field.owner_did < |arena|::MAX_DECLS && field.member_slot > 0
+            && field.member_slot < |arena|::MAX_MEMBERS {
+        true -> resolve_declared_field_type(src, prog, mono, field.owner_did, field.member_slot),
+        _ -> |lcor|::ParamTypeInfo {
+                type_id: |fir|::TY_NONE,
+                elem_type: |fir|::TY_NONE,
+                is_mut: 0
+            }
+    };
+    transition |fir|::strip_domains(prog, param.type_id) == |fir|::TY_SLICE && field_type.type_id == param.type_id && field_type.is_mut == 0 && param.is_mut == 0
+            && param.elem_type != |fir|::TY_NONE && field_type.elem_type == param.elem_type {
+        true -> {
+            let value: |lcor|::ExprResult = lower_field_read_ex_mono(src, prog, mono, ts, i, base, param.type_id, false, ir);
+            match value.val_id > 0 && value.val_id < |fir|::MAX_VALS {
+                true -> {
+                    ir.val_elem_types[value.val_id] = field_type.elem_type;
+                },
+                _ -> {
+                }
+            };
+            value
+        },
+        _ -> |lcor|::err_expr_d(ir, 132, pos)
+    }
+}
+
+machine lower_slice_call_arg(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    param: |lcor|::ParamTypeInfo,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    transition param.is_mut == 0 && i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
+            ts,
+            i + 2
+        )) {
+        true -> lower_shared_slice_field_arg(src, prog, mono, ts, i, param, base, ir),
+        _ -> |lidx|::lower_slice_arg(src, prog, ts, i, param.elem_type, param.is_mut == 1, base, ir)
+    }
+}
+
 machine lower_tiny_leaf_call(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2341,7 +2438,7 @@ machine lower_acyclic_leaf_call(
             || (cur < 4089 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_PIPE
             && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LPAREN);
         let raw_ar: |lcor|::ExprResult = match base_pti == |fir|::TY_SLICE {
-            true -> |lidx|::lower_slice_arg(src, prog, ts, cur, pti.elem_type, pti.is_mut == 1, base, ir),
+            true -> lower_slice_call_arg(src, prog, mono, ts, cur, pti, base, ir),
             _ ->
                 match arg_is_call && cur < 4092 {
                     true -> lower_tiny_leaf_call(src, prog, ts, cur, base, pti.type_id, ir),
@@ -3177,7 +3274,7 @@ machine lower_acyclic_call_body(
         let is_ref_p: bool = |fir|::is_borrow_type(|fir|::strip_domains(prog, pti.type_id));
         let is_sl_p: bool = |fir|::strip_domains(prog, pti.type_id) == |fir|::TY_SLICE;
         let a: |lcor|::ExprResult = match {
-            is_sl_p -> |lidx|::lower_slice_arg(src, prog, ts, cur, pti.elem_type, pti.is_mut == 1, base, ir),
+            is_sl_p -> lower_slice_call_arg(src, prog, mono, ts, cur, pti, base, ir),
             is_ref_p -> |lcst|::lower_borrow_arg(src, prog, ts, cur, pti.type_id, base, ir),
             _ -> lower_acyclic_val_expr(src, prog, ts, cur, base, pti.type_id, ir)
         };
@@ -3425,7 +3522,7 @@ public machine lower_acyclic_call(
                                             },
                                             ir
                                         ),
-                                    _ -> |lidx|::lower_slice_arg(src, prog, ts, cur, pti.elem_type, pti.is_mut == 1, base, ir)
+                                    _ -> lower_slice_call_arg(src, prog, mono, ts, cur, pti, base, ir)
                                 }
                         }
                 },
