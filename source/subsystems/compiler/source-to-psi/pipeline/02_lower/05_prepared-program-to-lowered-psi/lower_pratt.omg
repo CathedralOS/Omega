@@ -1573,7 +1573,8 @@ public machine lower_qualified_atom(
         transition {
             ok_g && nk == |lex|::TOK_COLON2 && ac.next_tok < 4089 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, ac.next_tok + 1)) && |lcor|::tok_kind(ts, ac.next_tok + 2) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, ac.next_tok + 3) == |lex|::TOK_LT && ac.end_byte <= src.length -> {
                 let sat_did: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_SATISFIES);
-                lower_tf_chained_sat_call(src, prog, mono, prov, ts, pos, sat_did, true, ac.next_tok, args_s, ac.end_byte, base, expected_ty, ir)
+                let boundary: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_BOUNDARY);
+                lower_tf_chained_sat_call(src, prog, mono, prov, ts, pos, sat_did, boundary, true, ac.next_tok, args_s, ac.end_byte, base, expected_ty, ir)
             },
             is_slot_op -> do_q_slot_call(src, prog, mono, prov, ts, ac.next_tok, args_s, ac.end_byte, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
             ok_g && nk == |lex|::TOK_LPAREN ->
@@ -3311,6 +3312,7 @@ machine lower_tf_chained_sat_call(
     ts: @|lex|::TokenStream,
     pos: u64,
     sat_did: u64,
+    boundary: u64,
     qualified: bool,
     cc_i: u64,
     sat_args_s: u64,
@@ -3330,8 +3332,8 @@ machine lower_tf_chained_sat_call(
     };
     let op_s: u64 = |lcor|::tok_abs_start(ts, cc_i + 1, base);
     let op_l: u64 = |lcor|::tok_len(ts, cc_i + 1);
-    let ok_hdr: bool = sat_did > 0 && sat_did < |arena|::MAX_DECLS && ac2.next_tok > cc_i + 3 && ac2.next_tok < 4094 && |lcor|::tok_kind(ts, ac2.next_tok) == |lex|::TOK_LPAREN
-        && op_args_s > 0 && op_args_s <= ac2.end_byte && ac2.end_byte <= src.length;
+    let ok_hdr: bool = ac2.next_tok > cc_i + 3 && ac2.next_tok < 4094 && |lcor|::tok_kind(ts, ac2.next_tok) == |lex|::TOK_LPAREN && op_args_s > 0
+        && op_args_s <= ac2.end_byte && ac2.end_byte <= src.length;
     let trait_did: u64 = match sat_did > 0 && sat_did < |arena|::MAX_DECLS {
         true -> prog.decls[sat_did].const_val,
         _ -> 0
@@ -3341,7 +3343,27 @@ machine lower_tf_chained_sat_call(
             _ = |mono|::fail_mono(mono, |arena|::CHK_BOUNDARY_DIRECT_CALL, pos);
             |lcor|::err_expr_d(ir, 156, pos)
         },
-        ok_hdr ->
+        ok_hdr && boundary > 0 && boundary < |arena|::MAX_DECLS ->
+            run_chained_boundary(
+                src,
+                prog,
+                mono,
+                prov,
+                ts,
+                boundary,
+                op_s,
+                op_l,
+                sat_args_s,
+                sat_args_e,
+                op_args_s,
+                ac2.end_byte,
+                ac2.next_tok + 1,
+                pos,
+                base,
+                expected_ty,
+                ir
+            ),
+        ok_hdr && sat_did > 0 && sat_did < |arena|::MAX_DECLS ->
             run_chained(
                 src,
                 prog,
@@ -3364,6 +3386,88 @@ machine lower_tf_chained_sat_call(
             ),
         _ -> |lcor|::err_expr_d(ir, 156, pos)
     }
+    machine run_chained_boundary(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        boundary: u64,
+        op_s: u64,
+        op_l: u64,
+        slot_s: u64,
+        slot_e: u64,
+        op_s_args: u64,
+        op_e_args: u64,
+        arg_i: u64,
+        pos: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires boundary < |arena|::MAX_DECLS
+        terminates?
+    {
+        let caller: |mcor|::TypeSubst = mono.cur_subst;
+        let depth: u64 = mono.cur_depth;
+        mutable slot_sub: |mcor|::TypeSubst = |mono|::empty_subst();
+        let slot_ok: bool = |mono|::parse_explicit_gargs(src, prog, mono, boundary, slot_s, slot_e, @caller, depth, @mutable slot_sub);
+        let hash: u64 = |mono|::canonical_slot_arg_hash(src, prog, boundary, slot_s, slot_e, @caller);
+        transition slot_ok {
+            true -> {
+                let target: |lcor|::PathCallTarget = |llfp|::from_boundary_slot_ex(src, prog, mono, prov, boundary, op_s, op_l, hash, slot_s, slot_e, pos);
+                transition target.kind == 1 && target.allow_bnd && target.callee_id > 0 && target.callee_id < |arena|::MAX_DECLS && target.contract_id > 0
+                        && target.contract_id < |arena|::MAX_DECLS {
+                    true -> specialize_chained_operation(src, prog, mono, prov, ts, target, op_s_args, op_e_args, arg_i, pos, base, expected_ty, ir),
+                    _ -> |lcor|::err_expr_d(ir, 156, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 156, pos)
+        }
+    }
+
+    machine specialize_chained_operation(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        target: |lcor|::PathCallTarget,
+        args_s: u64,
+        args_e: u64,
+        arg_i: u64,
+        pos: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires target.callee_id < |arena|::MAX_DECLS, target.contract_id < |arena|::MAX_DECLS
+        terminates?
+    {
+        let public_op: |ptab|::Decl = prog.decls[target.contract_id];
+        let selected: |ptab|::Decl = prog.decls[target.callee_id];
+        let count: u64 = |mono|::count_non_lt_gparams(prog, target.callee_id);
+        let caller: |mcor|::TypeSubst = mono.cur_subst;
+        let depth: u64 = mono.cur_depth;
+        let next: u64 = match depth < 64 {
+            true -> depth + 1,
+            _ -> 64
+        };
+        mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
+        // The public operation's value clauses need its combined slot and operation substitution.
+        let sealed: bool = target.callee_id != target.contract_id && selected.mono_origin_decl == 0 && (selected.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
+            && count > 0 && count == |mono|::count_non_lt_gparams(prog, target.contract_id) && public_op.req_count == 0 && public_op.contract_count == 0;
+        let parsed: bool = sealed && |mono|::parse_explicit_gargs(src, prog, mono, target.callee_id, args_s, args_e, @caller, depth, @mutable sub);
+        let concrete: u64 = match parsed {
+            true -> |mono|::instantiate_decl(src, prog, mono, target.callee_id, @sub, next),
+            _ -> 0
+        };
+        transition concrete > 0 && concrete < |arena|::MAX_DECLS && prog.decls[concrete].mono_origin_decl == target.callee_id {
+            true -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, concrete, target.contract_id, target.allow_bnd, pos, base, expected_ty, ir),
+            _ -> |lcor|::err_expr_d(ir, 156, pos)
+        }
+    }
+
     machine run_chained(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -3553,7 +3657,8 @@ public machine lower_turbofish_atom(
             lower_tf_slot_or_path(src, prog, mono, prov, ts, pos, len, ac.next_tok, args_s, ac.end_byte, base, expected_ty, ir),
         ac.next_tok > i + 2 && ac.next_tok < 4089 && |lcor|::tok_kind(ts, ac.next_tok) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, ac.next_tok + 1)) && |lcor|::tok_kind(ts, ac.next_tok + 2) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, ac.next_tok + 3) == |lex|::TOK_LT && args_s > 0 && args_s <= ac.end_byte && ac.end_byte <= src.length -> {
             let sat_did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_SATISFIES, false, pos, len);
-            lower_tf_chained_sat_call(src, prog, mono, prov, ts, pos, sat_did, false, ac.next_tok, args_s, ac.end_byte, base, expected_ty, ir)
+            let boundary: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_BOUNDARY, false, pos, len);
+            lower_tf_chained_sat_call(src, prog, mono, prov, ts, pos, sat_did, boundary, false, ac.next_tok, args_s, ac.end_byte, base, expected_ty, ir)
         },
         ac.next_tok > i + 2 && ac.next_tok < 4094 && |lcor|::tok_kind(ts, ac.next_tok) == |lex|::TOK_LBRACE ->
             |lcal|::lower_inline_record_lit(src, prog, mono, prov, ts, i, base, expected_ty, ir),
@@ -5631,11 +5736,8 @@ public machine lower_simple_atom(
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
-        let idx_res: |lcor|::ExprResult = match direct {
-            true -> {
-                let raw: |lcor|::ExprResult = lower_call(src, prog, mono, prov, ts, i + 2, base, |fir|::TY_NONE, ir);
-                |llfp|::widen_index_to_u64(raw, pos, ir)
-            },
+        let raw: |lcor|::ExprResult = match direct {
+            true -> lower_call(src, prog, mono, prov, ts, i + 2, base, |fir|::TY_NONE, ir),
             _ ->
                 |lpth|::lower_path_call(
                     src,
@@ -5655,6 +5757,7 @@ public machine lower_simple_atom(
                     ir
                 )
         };
+        let idx_res: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
         let ok_rb: bool = pid > 0 && pid < |fir|::MAX_PLACES && idx_res.val_id > 0 && idx_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
             ts,
             idx_res.next_tok
@@ -5671,11 +5774,11 @@ public machine lower_simple_atom(
             true -> |fir|::OP_SLICE_READ,
             _ -> |fir|::OP_INDEX_READ
         };
-        let direct_ok: bool = match direct && ok_rb {
+        let shape_ok: bool = match ok_rb {
             true -> |fir|::type_domain_mask(prog, ir.places[pid].type_id) == 0 && ety != |fir|::TY_ARRAY && ety != |fir|::TY_SLICE,
             _ -> true
         };
-        let ok_c: bool = ok_rb && direct_ok && (p_base == |fir|::TY_ARRAY || p_base == |fir|::TY_SLICE) && ety != |fir|::TY_NONE;
+        let ok_c: bool = ok_rb && shape_ok && (p_base == |fir|::TY_ARRAY || p_base == |fir|::TY_SLICE) && ety != |fir|::TY_NONE;
         let out_v: u64 = match ok_c {
             true -> |lcor|::emit_val_inst_local(op, ety, pid, idx_res.val_id, 0, pos, ir),
             _ -> 0
