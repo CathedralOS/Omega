@@ -7,10 +7,9 @@
 //! cutting that graph at every park proves whether each `step_fixed_progress`
 //! invocation reaches a stop (return, covered crash, or park) in finite steps.
 
-use std::collections::BTreeSet;
-
+use arena::{IdSet, IdTable};
 use language_core::sealed_intrinsics::ActivationOperation;
-use semantic_vocabulary::{BlockId, MachineId, OperationId, Termination};
+use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId, Termination};
 use terminal_psi::{
     CheckedBoundaryExecution, OperationKind, TargetMachineCallable, TerminalIdentityIndex,
     TerminalMachine, TerminalModule, Terminator,
@@ -76,35 +75,36 @@ fn park_protocol(
     }
 }
 
-fn callable_targets(
+fn for_each_callable_target(
     module: &TerminalModule,
     contract: semantic_vocabulary::CallableContractId,
-) -> Result<Vec<MachineId>, &'static str> {
-    let targets: Vec<MachineId> = module
-        .execution
-        .callables
-        .descriptors
-        .iter()
-        .filter(|descriptor| descriptor.contract == contract)
-        .map(|descriptor| descriptor.machine)
-        .collect();
-    if targets.is_empty() {
+    mut visit: impl FnMut(MachineId),
+) -> Result<(), &'static str> {
+    let mut found = false;
+    for descriptor in &module.execution.callables.descriptors {
+        if descriptor.contract == contract {
+            found = true;
+            visit(descriptor.machine);
+        }
+    }
+    if !found {
         return Err("prepared worker has no checked descriptor for its callable argument");
     }
-    Ok(targets)
+    Ok(())
 }
 
 fn reachable_machines(
     module: &TerminalModule,
     entry_machine: MachineId,
 ) -> Result<Vec<MachineId>, &'static str> {
+    let mut seen = IdSet::<MachineId>::new();
     let mut visited = Vec::<MachineId>::new();
     let mut queue = vec![entry_machine];
     while let Some(id) = queue.pop() {
-        let Err(at) = visited.binary_search(&id) else {
+        if !seen.insert(id) {
             continue;
-        };
-        visited.insert(at, id);
+        }
+        visited.push(id);
         let body = module
             .machine(id)
             .ok_or("prepared worker references an absent machine")?;
@@ -115,7 +115,7 @@ fn reachable_machines(
                         queue.push(callee);
                     }
                 } else if let OperationKind::CallMachine { contract, .. } = op.kind {
-                    queue.extend(callable_targets(module, contract)?);
+                    for_each_callable_target(module, contract, |callee| queue.push(callee))?;
                 }
             }
             if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
@@ -123,6 +123,7 @@ fn reachable_machines(
             }
         }
     }
+    visited.sort_unstable();
     Ok(visited)
 }
 
@@ -133,18 +134,14 @@ fn machine_may_return(reachable: &[MachineId], may_return: &[bool], id: MachineI
         .is_some_and(|idx| may_return[idx])
 }
 
-/// Infer every pause protocol reachable from `entry_machine`.
-pub fn infer_pause_protocol(
+fn infer_pause_protocol_from_bodies(
     module: &TerminalModule,
-    entry_machine: MachineId,
-) -> Result<PauseProtocolSummary, &'static str> {
-    let reachable = reachable_machines(module, entry_machine)?;
+    bodies: &[&TerminalMachine],
+) -> Result<(PauseProtocolSummary, IdSet<BoundaryMachineId>), &'static str> {
     let mut sites = Vec::new();
-    let mut protocols = BTreeSet::new();
-    for id in reachable {
-        let body = module
-            .machine(id)
-            .ok_or("prepared worker references an absent machine")?;
+    let mut protocols = Vec::new();
+    let mut park_boundaries = IdSet::<BoundaryMachineId>::new();
+    for &body in bodies {
         for block in &body.blocks {
             for op in &block.operations {
                 let Some(call) = op.declared_invocation() else {
@@ -153,20 +150,73 @@ pub fn infer_pause_protocol(
                 if let TargetMachineCallable::Boundary(boundary_id) = call.callee
                     && let Some(protocol) = park_protocol(module, boundary_id)?
                 {
+                    park_boundaries.insert(boundary_id);
                     sites.push(PauseSite {
-                        machine: id,
+                        machine: body.id,
                         operation: op.id,
                         protocol,
                     });
-                    protocols.insert(protocol);
+                    protocols.push(protocol);
                 }
             }
         }
     }
-    Ok(PauseProtocolSummary {
-        sites,
-        protocols: protocols.into_iter().collect(),
-    })
+    protocols.sort_unstable();
+    protocols.dedup();
+    Ok((PauseProtocolSummary { sites, protocols }, park_boundaries))
+}
+
+enum BlockLookup {
+    Dense(IdTable<BlockId, Option<usize>>),
+    Sorted(Vec<(BlockId, usize)>),
+}
+
+impl BlockLookup {
+    fn new(body: &TerminalMachine) -> Self {
+        let mut rows: Vec<(BlockId, usize)> = body
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (block.id, index))
+            .collect();
+        if let Ok(table) = IdTable::from_rows_with_gaps(
+            rows.iter().map(|&(id, index)| (id, Some(index))),
+            rows.len().saturating_mul(4).max(64),
+        ) {
+            return Self::Dense(table);
+        }
+        rows.sort_by_key(|&(id, _)| id);
+        rows.dedup_by_key(|(id, _)| *id);
+        Self::Sorted(rows)
+    }
+
+    fn get(&self, id: BlockId) -> Option<usize> {
+        match self {
+            Self::Dense(table) => table.get(id).copied().flatten(),
+            Self::Sorted(rows) => rows
+                .binary_search_by_key(&id, |&(key, _)| key)
+                .ok()
+                .map(|pos| rows[pos].1),
+        }
+    }
+}
+
+/// Infer every pause protocol reachable from `entry_machine`.
+pub fn infer_pause_protocol(
+    module: &TerminalModule,
+    entry_machine: MachineId,
+) -> Result<PauseProtocolSummary, &'static str> {
+    let reachable = reachable_machines(module, entry_machine)?;
+    let mut bodies = Vec::with_capacity(reachable.len());
+    for &id in &reachable {
+        bodies.push(
+            module
+                .machine(id)
+                .ok_or("prepared worker references an absent machine")?,
+        );
+    }
+    let (summary, _) = infer_pause_protocol_from_bodies(module, &bodies)?;
+    Ok(summary)
 }
 
 /// Verify that every step of `entry_machine` (from entry or from resuming any
@@ -177,13 +227,18 @@ pub fn verify_per_step_progress(
     entry_machine: MachineId,
 ) -> Result<PauseProtocolSummary, &'static str> {
     let reachable = reachable_machines(module, entry_machine)?;
-    let summary = infer_pause_protocol(module, entry_machine)?;
+    let mut bodies = Vec::with_capacity(reachable.len());
+    for &id in &reachable {
+        bodies.push(
+            module
+                .machine(id)
+                .ok_or("prepared worker references an absent machine")?,
+        );
+    }
+    let (summary, park_boundaries) = infer_pause_protocol_from_bodies(module, &bodies)?;
 
     let mut all_terminate = true;
-    for &id in &reachable {
-        let body = module
-            .machine(id)
-            .ok_or("prepared worker references an absent machine")?;
+    for &body in &bodies {
         if body.contract.termination != Termination::Terminates {
             all_terminate = false;
         }
@@ -195,8 +250,7 @@ pub fn verify_per_step_progress(
                     let boundary = module
                         .boundary_machine(boundary_id)
                         .ok_or("worker calls an absent boundary machine")?;
-                    if park_protocol(module, boundary_id)?.is_none()
-                        && !boundary.unconditional_termination
+                    if !park_boundaries.contains(boundary_id) && !boundary.unconditional_termination
                     {
                         return Err(
                             "worker calls a non-terminating boundary operation without parking; per-step progress is not proved",
@@ -220,19 +274,26 @@ pub fn verify_per_step_progress(
         return Ok(summary);
     }
 
+    let block_indices: Vec<BlockLookup> =
+        bodies.iter().map(|body| BlockLookup::new(body)).collect();
+
     // 1. Monotone fixed point: which reachable machines may reach a normal
     //    Return terminator without crossing any owned-activation park?
     let mut may_return = vec![false; reachable.len()];
     loop {
         let mut changed = false;
-        for (idx, &id) in reachable.iter().enumerate() {
+        for (idx, &body) in bodies.iter().enumerate() {
             if may_return[idx] {
                 continue;
             }
-            let body = module
-                .machine(id)
-                .ok_or("prepared worker references an absent machine")?;
-            if machine_may_return_without_parking(module, body, &reachable, &may_return)? {
+            if machine_may_return_without_parking(
+                module,
+                body,
+                &block_indices[idx],
+                &park_boundaries,
+                &reachable,
+                &may_return,
+            )? {
                 may_return[idx] = true;
                 changed = true;
             }
@@ -245,14 +306,18 @@ pub fn verify_per_step_progress(
     // 2. Intra-machine step-cut CFG cycle check: for any machine that did not
     //    already prove whole-machine termination, every CFG cycle must cross a
     //    park or a call that always parks before returning.
-    for &id in &reachable {
-        let body = module
-            .machine(id)
-            .ok_or("prepared worker references an absent machine")?;
+    for (idx, &body) in bodies.iter().enumerate() {
         if body.contract.termination == Termination::Terminates {
             continue;
         }
-        if has_step_cut_cfg_cycle(module, body, &reachable, &may_return)? {
+        if has_step_cut_cfg_cycle(
+            module,
+            body,
+            &block_indices[idx],
+            &park_boundaries,
+            &reachable,
+            &may_return,
+        )? {
             return Err(
                 "worker has an unranked cycle that does not park; per-step progress is not proved",
             );
@@ -263,18 +328,17 @@ pub fn verify_per_step_progress(
     //    reachable from entry without crossing a park must consist exclusively
     //    of machines whose whole-machine termination was already proved.
     let mut call_edges = Vec::with_capacity(reachable.len());
-    for &id in &reachable {
-        let body = module
-            .machine(id)
-            .ok_or("prepared worker references an absent machine")?;
+    for (idx, &body) in bodies.iter().enumerate() {
         call_edges.push(step_cut_entry_callees(
             module,
             body,
+            &block_indices[idx],
+            &park_boundaries,
             &reachable,
             &may_return,
         )?);
     }
-    if has_unranked_call_cycle(module, &reachable, &call_edges)? {
+    if has_unranked_call_cycle(&bodies, &call_edges) {
         return Err(
             "worker has an unranked recursive cycle that does not park; per-step progress is not proved",
         );
@@ -289,6 +353,7 @@ pub fn verify_per_step_progress(
 fn block_stops_before_terminator(
     module: &TerminalModule,
     block: &terminal_psi::Block,
+    park_boundaries: &IdSet<BoundaryMachineId>,
     reachable: &[MachineId],
     may_return: &[bool],
 ) -> Result<bool, &'static str> {
@@ -296,7 +361,7 @@ fn block_stops_before_terminator(
         if let Some(call) = op.declared_invocation() {
             match call.callee {
                 TargetMachineCallable::Boundary(boundary_id) => {
-                    if park_protocol(module, boundary_id)?.is_some() {
+                    if park_boundaries.contains(boundary_id) {
                         return Ok(true);
                     }
                 }
@@ -307,11 +372,13 @@ fn block_stops_before_terminator(
                 }
             }
         } else if let OperationKind::CallMachine { contract, .. } = op.kind {
-            let targets = callable_targets(module, contract)?;
-            if !targets
-                .iter()
-                .any(|&callee| machine_may_return(reachable, may_return, callee))
-            {
+            let mut any_returns = false;
+            for_each_callable_target(module, contract, |callee| {
+                if machine_may_return(reachable, may_return, callee) {
+                    any_returns = true;
+                }
+            })?;
+            if !any_returns {
                 return Ok(true);
             }
         }
@@ -319,17 +386,15 @@ fn block_stops_before_terminator(
     Ok(false)
 }
 
-fn block_index(body: &TerminalMachine, id: BlockId) -> Option<usize> {
-    body.blocks.iter().position(|block| block.id == id)
-}
-
 fn machine_may_return_without_parking(
     module: &TerminalModule,
     body: &TerminalMachine,
+    block_index: &BlockLookup,
+    park_boundaries: &IdSet<BoundaryMachineId>,
     reachable: &[MachineId],
     may_return: &[bool],
 ) -> Result<bool, &'static str> {
-    let Some(entry) = block_index(body, body.entry) else {
+    let Some(entry) = block_index.get(body.entry) else {
         return Ok(false);
     };
     let mut visited = vec![false; body.blocks.len()];
@@ -340,7 +405,7 @@ fn machine_may_return_without_parking(
         }
         visited[idx] = true;
         let block = &body.blocks[idx];
-        if block_stops_before_terminator(module, block, reachable, may_return)? {
+        if block_stops_before_terminator(module, block, park_boundaries, reachable, may_return)? {
             continue;
         }
         match &block.terminator {
@@ -349,7 +414,7 @@ fn machine_may_return_without_parking(
             | Terminator::ReturnStructural { .. } => return Ok(true),
             _ => {
                 for (_, successor) in block.terminator.successor_edges() {
-                    if let Some(next) = block_index(body, successor) {
+                    if let Some(next) = block_index.get(successor) {
                         stack.push(next);
                     }
                 }
@@ -359,27 +424,26 @@ fn machine_may_return_without_parking(
     Ok(false)
 }
 
-/// Split each block `i` into `in = 2*i` and `out = 2*i + 1`.
-/// Add `in -> out` iff the block does not stop at a park before its terminator,
-/// and `out -> succ_in` for every CFG successor. Any cycle in this graph is a
-/// park-free intra-machine loop.
+/// Every park-free intra-machine CFG cycle traverses only blocks that do not
+/// stop before their terminator, so cutting outgoing edges on stopping blocks
+/// is isomorphic to the `in`/`out` split graph with half the nodes.
 fn has_step_cut_cfg_cycle(
     module: &TerminalModule,
     body: &TerminalMachine,
+    block_index: &BlockLookup,
+    park_boundaries: &IdSet<BoundaryMachineId>,
     reachable: &[MachineId],
     may_return: &[bool],
 ) -> Result<bool, &'static str> {
     let n = body.blocks.len();
-    let mut adj = vec![Vec::<usize>::new(); n * 2];
+    let mut adj = vec![Vec::<usize>::new(); n];
     for (i, block) in body.blocks.iter().enumerate() {
-        let b_in = i * 2;
-        let b_out = b_in + 1;
-        if !block_stops_before_terminator(module, block, reachable, may_return)? {
-            adj[b_in].push(b_out);
+        if block_stops_before_terminator(module, block, park_boundaries, reachable, may_return)? {
+            continue;
         }
         for (_, successor) in block.terminator.successor_edges() {
-            if let Some(next) = block_index(body, successor) {
-                adj[b_out].push(next * 2);
+            if let Some(next) = block_index.get(successor) {
+                adj[i].push(next);
             }
         }
     }
@@ -391,20 +455,24 @@ fn has_step_cut_cfg_cycle(
 fn step_cut_entry_callees(
     module: &TerminalModule,
     body: &TerminalMachine,
+    block_index: &BlockLookup,
+    park_boundaries: &IdSet<BoundaryMachineId>,
     reachable: &[MachineId],
     may_return: &[bool],
 ) -> Result<Vec<usize>, &'static str> {
-    let Some(entry) = block_index(body, body.entry) else {
+    let Some(entry) = block_index.get(body.entry) else {
         return Ok(Vec::new());
     };
     let mut visited = vec![false; body.blocks.len()];
     let mut stack = vec![entry];
+    let mut seen_callees = vec![false; reachable.len()];
     let mut callees = Vec::<usize>::new();
-    let push_callee = |callees: &mut Vec<usize>, callee: MachineId| {
+    let mut push_callee = |callee: MachineId| {
         if let Ok(idx) = reachable.binary_search(&callee)
-            && let Err(at) = callees.binary_search(&idx)
+            && !seen_callees[idx]
         {
-            callees.insert(at, idx);
+            seen_callees[idx] = true;
+            callees.push(idx);
         }
     };
     while let Some(idx) = stack.pop() {
@@ -418,13 +486,13 @@ fn step_cut_entry_callees(
             if let Some(call) = op.declared_invocation() {
                 match call.callee {
                     TargetMachineCallable::Boundary(boundary_id) => {
-                        if park_protocol(module, boundary_id)?.is_some() {
+                        if park_boundaries.contains(boundary_id) {
                             stopped = true;
                             break;
                         }
                     }
                     TargetMachineCallable::Machine(callee) => {
-                        push_callee(&mut callees, callee);
+                        push_callee(callee);
                         if !machine_may_return(reachable, may_return, callee) {
                             stopped = true;
                             break;
@@ -432,14 +500,13 @@ fn step_cut_entry_callees(
                     }
                 }
             } else if let OperationKind::CallMachine { contract, .. } = op.kind {
-                let targets = callable_targets(module, contract)?;
                 let mut any_returns = false;
-                for callee in targets {
-                    push_callee(&mut callees, callee);
+                for_each_callable_target(module, contract, |callee| {
+                    push_callee(callee);
                     if machine_may_return(reachable, may_return, callee) {
                         any_returns = true;
                     }
-                }
+                })?;
                 if !any_returns {
                     stopped = true;
                     break;
@@ -450,41 +517,34 @@ fn step_cut_entry_callees(
             continue;
         }
         if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
-            push_callee(&mut callees, *callee);
+            push_callee(*callee);
         }
         for (_, successor) in block.terminator.successor_edges() {
-            if let Some(next) = block_index(body, successor) {
+            if let Some(next) = block_index.get(successor) {
                 stack.push(next);
             }
         }
     }
+    callees.sort_unstable();
     Ok(callees)
 }
 
 /// Detect whether any cycle in `call_edges` contains at least one machine whose
 /// whole-machine termination is not guaranteed.
-fn has_unranked_call_cycle(
-    module: &TerminalModule,
-    reachable: &[MachineId],
-    call_edges: &[Vec<usize>],
-) -> Result<bool, &'static str> {
-    let mut unranked = Vec::with_capacity(reachable.len());
-    for &id in reachable {
-        let body = module
-            .machine(id)
-            .ok_or("prepared worker references an absent machine")?;
-        unranked.push(body.contract.termination != Termination::Terminates);
-    }
-    let n = reachable.len();
-    for start in 0..n {
-        if !unranked[start] {
+fn has_unranked_call_cycle(bodies: &[&TerminalMachine], call_edges: &[Vec<usize>]) -> bool {
+    let n = bodies.len();
+    let mut visited = vec![false; n];
+    let mut stack = Vec::new();
+    for (start, &body) in bodies.iter().enumerate() {
+        if body.contract.termination == Termination::Terminates {
             continue;
         }
-        let mut visited = vec![false; n];
-        let mut stack = call_edges[start].clone();
+        visited.fill(false);
+        stack.clear();
+        stack.extend_from_slice(&call_edges[start]);
         while let Some(node) = stack.pop() {
             if node == start {
-                return Ok(true);
+                return true;
             }
             if visited[node] {
                 continue;
@@ -493,7 +553,7 @@ fn has_unranked_call_cycle(
             stack.extend_from_slice(&call_edges[node]);
         }
     }
-    Ok(false)
+    false
 }
 
 fn graph_has_cycle(adj: &[Vec<usize>]) -> bool {
