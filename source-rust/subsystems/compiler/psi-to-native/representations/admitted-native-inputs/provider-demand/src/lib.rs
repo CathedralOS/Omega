@@ -139,31 +139,30 @@ impl IssuedProviderDemand<()> {
         mut requested_boundaries: Vec<BoundaryMachineId>,
         installation: host_provider_inputs::TargetProviderInstallation,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let refuse = |reason: String| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]
-        };
         let origins = installation
             .attach(Arc::clone(artifact), profile)
-            .map_err(|reason| refuse(reason.into()))?;
+            .map_err(refuse_proposal)?;
         let metadata = artifact.publication_metadata().ok_or_else(|| {
-            refuse("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations".into())
+            refuse_proposal("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations")
         })?;
         let module = artifact.semantic_module();
         let name = profile.target_name();
-        let contract = module.program_entry_contract(name).map_err(refuse)?;
+        let contract = module
+            .program_entry_contract(name)
+            .map_err(refuse_proposal)?;
         let schema = module
             .service_schema(contract.schema_declaration, contract.schema_application)
-            .map_err(refuse)?;
+            .map_err(refuse_proposal)?;
         let bound_slot = profile
             .entry_slot_for_boundary_schema(schema.surface.identity_text(schema.surface.trait_name))
             .unwrap_or_else(|| profile.program_entry_slot());
         if bound_slot.schema != target::ProgramEntrySchema::UefiPhysicalImage
             && let Some(arrival) = bound_slot.physical_arrival_requirement
         {
-            let method = schema.surface.entry_requirement(arrival).map_err(refuse)?;
+            let method = schema
+                .surface
+                .entry_requirement(arrival)
+                .map_err(refuse_proposal)?;
             let requirement = schema.surface.identity_text(method.requirement_identity);
             // The environment calls a selected physical entry before the program's
             // semantic root. Its provider is an independent invocation root.
@@ -175,7 +174,7 @@ impl IssuedProviderDemand<()> {
             {
                 let chosen = &module
                     .service_schema(choice.schema_declaration, choice.schema_application)
-                    .map_err(refuse)?
+                    .map_err(refuse_proposal)?
                     .surface;
                 if chosen
                     .methods
@@ -201,8 +200,7 @@ impl IssuedProviderDemand<()> {
                 }
             }
         }
-        requested_boundaries.sort_unstable();
-        requested_boundaries.dedup();
+        sort_and_dedup_boundaries(&mut requested_boundaries);
         Self::close_saved_roots(
             artifact,
             profile,
@@ -221,26 +219,19 @@ impl IssuedProviderDemand<()> {
         mut requested_boundaries: Vec<BoundaryMachineId>,
         installation: host_provider_inputs::TargetProviderInstallation,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let refuse = |reason: String| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]
-        };
         if entry_roots.is_empty() {
-            return Err(refuse(format!(
+            return Err(refuse_proposal(format!(
                 "saved shared library has no exported roots for target `{}`",
                 profile.target_name()
             )));
         }
         let origins = installation
             .attach(Arc::clone(artifact), profile)
-            .map_err(|reason| refuse(reason.into()))?;
+            .map_err(refuse_proposal)?;
         let metadata = artifact.publication_metadata().ok_or_else(|| {
-            refuse("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations".into())
+            refuse_proposal("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations")
         })?;
-        requested_boundaries.sort_unstable();
-        requested_boundaries.dedup();
+        sort_and_dedup_boundaries(&mut requested_boundaries);
         Self::close_saved_roots(
             artifact,
             profile,
@@ -274,14 +265,15 @@ impl IssuedProviderDemand<()> {
                 Some(&numeric_support),
             )?
             .into_parts();
-        let labels = logical
-            .requirements()
-            .iter()
-            .filter_map(|id| {
-                let boundary = module.boundary_machine(*id)?;
-                Some((*id, module.identities.text(boundary.identity)?.to_owned()))
-            })
-            .collect();
+        let requirements = logical.requirements();
+        let mut labels = Vec::with_capacity(requirements.len());
+        for &id in requirements {
+            if let Some(boundary) = module.boundary_machine(id)
+                && let Some(text) = module.identities.text(boundary.identity)
+            {
+                labels.push((id, text.to_owned()));
+            }
+        }
         let facts = ProviderDemandInputs::Target {
             profile,
             logical,
@@ -292,5 +284,48 @@ impl IssuedProviderDemand<()> {
             review: None,
         };
         Ok(Self::issue((), facts))
+    }
+}
+
+fn refuse_proposal(reason: impl Into<String>) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(reason)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+    ]
+}
+
+fn sort_and_dedup_boundaries(requested_boundaries: &mut Vec<BoundaryMachineId>) {
+    if requested_boundaries.len() <= 1 {
+        return;
+    }
+    if !requested_boundaries.is_sorted() {
+        requested_boundaries.sort_unstable();
+    }
+    requested_boundaries.dedup();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_and_dedup_boundaries_handles_sorted_unsorted_and_duplicates() {
+        let id = |raw: u64| BoundaryMachineId::new(raw).unwrap();
+
+        let mut empty = Vec::new();
+        sort_and_dedup_boundaries(&mut empty);
+        assert!(empty.is_empty());
+
+        let mut single = vec![id(7)];
+        sort_and_dedup_boundaries(&mut single);
+        assert_eq!(single, vec![id(7)]);
+
+        let mut already_sorted = vec![id(2), id(2), id(9)];
+        sort_and_dedup_boundaries(&mut already_sorted);
+        assert_eq!(already_sorted, vec![id(2), id(9)]);
+
+        let mut unsorted = vec![id(12), id(5), id(12), id(3), id(5)];
+        sort_and_dedup_boundaries(&mut unsorted);
+        assert_eq!(unsorted, vec![id(3), id(5), id(12)]);
     }
 }

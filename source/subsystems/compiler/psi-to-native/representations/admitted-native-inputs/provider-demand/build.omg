@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use provider_demand_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_demand" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host-providers" }));
+    _ = builder.tests.group::<|test|::ProviderDemandTests::run>();
+}

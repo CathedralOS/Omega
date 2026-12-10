@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use host_providers_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "host_provider_inputs" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = builder.tests.group::<|test|::HostProvidersTests::run>();
+}

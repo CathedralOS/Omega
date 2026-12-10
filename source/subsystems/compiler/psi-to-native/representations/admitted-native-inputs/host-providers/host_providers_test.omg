@@ -1,0 +1,114 @@
+use {backend_target}/target_profile.omg as tp;
+use host_providers.omg as hp;
+
+public trait HostProvidersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+public machine test_installation_manifest_and_target()
+    satisfies HostProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let linux_x64: u8 = |tp|::PROFILE_LINUX_X64;
+    let linux_arm64: u8 = |tp|::PROFILE_LINUX_ARM64;
+    require_true(|hp|::profile_is_valid(linux_x64));
+    require_true(|hp|::profile_is_valid(linux_arm64));
+
+    let manifest_a: [u8; 32] = make_digest(0xAAu8);
+    let manifest_b: [u8; 32] = make_digest(0xBBu8);
+    let perm_dig: [u8; 32] = make_digest(0x11u8);
+
+    let pkgs: |hp|::InstalledPackageProviders = |hp|::installed_package_providers_new(linux_x64, 3u64, perm_dig, 2u64);
+    let inst: |hp|::TargetProviderInstallation = |hp|::installed_for_program(pkgs, manifest_a);
+
+    // Matching reopened manifest + target succeeds and preserves package permissions.
+    let ok_res: |hp|::AttachOriginsResult = |hp|::target_installation_attach(inst, manifest_a, linux_x64);
+    require_true(ok_res.error == |hp|::ATTACH_OK);
+    require_true(ok_res.origins.installation.inputs.has_package_permissions);
+    require_true(ok_res.origins.installation.inputs.binding_count == 3u64);
+    require_true(ok_res.origins.installation.inputs.semantic_binding_count == 2u64);
+
+    // Extracting inputs for the wrong target fails.
+    let bad_into: |hp|::IntoInputsResult = |hp|::origins_into_inputs(ok_res.origins, linux_arm64);
+    require_true(bad_into.error == |hp|::ATTACH_ERR_DIFFERENT_TARGET);
+
+    // Extracting inputs for the matching target succeeds.
+    let ok_into: |hp|::IntoInputsResult = |hp|::origins_into_inputs(ok_res.origins, linux_x64);
+    require_true(ok_into.error == |hp|::ATTACH_OK);
+
+    // Attaching to wrong target fails.
+    let bad_target: |hp|::AttachOriginsResult = |hp|::target_installation_attach(inst, manifest_a, linux_arm64);
+    require_true(bad_target.error == |hp|::ATTACH_ERR_DIFFERENT_TARGET);
+
+    // Attaching to changed manifest identity fails.
+    let bad_artifact: |hp|::AttachOriginsResult = |hp|::target_installation_attach(inst, manifest_b, linux_x64);
+    require_true(bad_artifact.error == |hp|::ATTACH_ERR_DIFFERENT_ARTIFACT);
+
+    // Direct origins_from_inputs always matches its own manifest & profile.
+    let direct: |hp|::ProviderExecutionOrigins = |hp|::origins_from_inputs(manifest_b, linux_arm64, |hp|::empty_installation_inputs());
+    let direct_into: |hp|::IntoInputsResult = |hp|::origins_into_inputs(direct, linux_arm64);
+    require_true(direct_into.error == |hp|::ATTACH_OK);
+    require_true(!direct_into.inputs.has_package_permissions);
+}

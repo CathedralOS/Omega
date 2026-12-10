@@ -1,0 +1,618 @@
+// Closed logical choices a publisher issues for one portable program.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/admitted-native-inputs/provider-demand/src/lib.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {host_provider_inputs}/host_providers.omg as hp;
+
+// ProviderDemandInputs kind tags.
+public const DEMAND_KIND_UNSCOPED: u8 = 0u8;
+public const DEMAND_KIND_TARGET: u8 = 1u8;
+
+// Refusal / error codes.
+public const DEMAND_OK: u8 = 0u8;
+public const DEMAND_ERR_SCOPE_MISMATCH: u8 = 1u8;
+public const DEMAND_ERR_MISSING_METADATA: u8 = 2u8;
+public const DEMAND_ERR_DIFFERENT_ARTIFACT: u8 = 3u8;
+public const DEMAND_ERR_DIFFERENT_TARGET: u8 = 4u8;
+public const DEMAND_ERR_NO_EXPORTED_ROOTS: u8 = 5u8;
+public const DEMAND_ERR_CAPACITY: u8 = 6u8;
+
+// Summary of one IssuedProviderDemand.
+public data IssuedProviderDemand [copy] {
+    kind: u8;
+    profile: u8;
+    has_bound_applications: bool;
+    root_count: u64;
+    boundary_count: u64;
+    has_review: bool;
+    origins: |hp|::ProviderExecutionOrigins;
+}
+
+public data DemandIssueResult [copy] {
+    error: u8;
+    demand: IssuedProviderDemand;
+}
+
+// One provider selection record projected from `module.interfaces.provider_selections`.
+public data ProviderSelectionRow [copy] {
+    target_profile: u8;
+    provider_identity: u32;
+    provider_declaration: u32;
+    has_arrival_requirement: bool;
+}
+
+// One provider candidate record projected from `module.interfaces.provider_candidates`.
+public data ProviderCandidateRow [copy] {
+    provider_identity: u32;
+    provider_declaration: u32;
+    matches_arrival_requirement: bool;
+    boundary_id: u32;
+}
+
+// Boundary label lookup entry (`BoundaryMachineId -> identity text span`).
+public data BoundaryLabelEntry [copy] {
+    boundary_id: u32;
+    label_start: u64;
+    label_len: u64;
+}
+
+public data ResolvedEntrySlot [copy] {
+    schema: u8;
+    has_physical_arrival: bool;
+}
+
+public data PrepareSavedResult [copy] {
+    error: u8;
+    boundary_count: u64;
+    origins: |hp|::ProviderExecutionOrigins;
+}
+
+// Primary boundary schema name for a target profile's `program_entry_slot()`.
+public machine profile_primary_boundary_schema(
+    profile: u8
+) -> @[u8] {
+    match profile {
+        5u8 -> "targets::uefi_x86_64::UefiApplication",
+        3u8 -> "targets::macos_arm64::MacosApplication",
+        2u8 -> "targets::linux_x86_64::LinuxX86_64Application",
+        1u8 -> "targets::linux_arm64::LinuxArm64Application",
+        9u8 -> "targets::macos_x86_64::MacosX64Application",
+        4u8 -> "targets::windows_x86_64::WindowsX86_64Application",
+        10u8 -> "targets::windows_arm64::WindowsArm64Application",
+        11u8 -> "targets::wasm32_wasi::Wasm32WasiApplication",
+        12u8 -> "targets::wasm32_freestanding::Wasm32FreestandingApplication",
+        13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2Application",
+        14u8 -> "targets::wasm64_wasi::Wasm64WasiApplication",
+        15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingApplication",
+        _ -> ""
+    }
+}
+
+// Alternate boundary schema name for a target profile's `alternate_entry_slot()`.
+public machine profile_alternate_boundary_schema(
+    profile: u8
+) -> @[u8] {
+    match profile {
+        2u8 -> "targets::linux_x86_64::LinuxX86_64CliApplication",
+        1u8 -> "targets::linux_arm64::LinuxArm64CliApplication",
+        5u8 -> "targets::uefi_x86_64::UefiPhysicalImage",
+        _ -> ""
+    }
+}
+
+// Physical arrival requirement text for a `(profile, schema)` pair.
+public machine physical_arrival_requirement(
+    profile: u8,
+    schema: u8
+) -> @[u8] {
+    transition profile == |tp|::PROFILE_UEFI_X64 && schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE {
+        true -> "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter",
+        _ ->
+            match profile {
+                5u8 -> "targets::uefi_x86_64::UefiPhysicalEntry::enter",
+                3u8 -> "targets::macos_arm64::MacosArm64PhysicalEntry::enter",
+                2u8 -> "targets::linux_x86_64::LinuxX86_64PhysicalEntry::enter",
+                1u8 -> "targets::linux_arm64::LinuxArm64PhysicalEntry::enter",
+                9u8 -> "targets::macos_x86_64::MacosX64PhysicalEntry::enter",
+                4u8 -> "targets::windows_x86_64::WindowsProcessEntry::enter",
+                10u8 -> "targets::windows_arm64::WindowsArm64ProcessEntry::enter",
+                11u8 -> "targets::wasm32_wasi::Wasm32WasiPhysicalEntry::enter",
+                12u8 -> "targets::wasm32_freestanding::Wasm32FreestandingPhysicalEntry::enter",
+                13u8 -> "targets::wasm32_wasi_p2::Wasm32WasiP2PhysicalEntry::enter",
+                14u8 -> "targets::wasm64_wasi::Wasm64WasiPhysicalEntry::enter",
+                15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingPhysicalEntry::enter",
+                _ -> ""
+            }
+    }
+}
+
+// Resolve `entry_slot_for_boundary_schema(schema_trait_name).unwrap_or_else(|| program_entry_slot())`.
+public machine resolve_bound_entry_slot(
+    profile: u8,
+    boundary_schema: @[u8]
+) -> ResolvedEntrySlot
+    terminates?
+{
+    let primary: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(profile);
+    let primary_name: @[u8] = profile_primary_boundary_schema(profile);
+    let alt: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(profile);
+    let alt_name: @[u8] = profile_alternate_boundary_schema(profile);
+    let chosen_schema: u8 = match primary_name.length > 0u64 && |tp|::bytes_eq(primary_name, boundary_schema) {
+        true -> primary.schema,
+        _ ->
+            match alt.exists && alt_name.length > 0u64 && |tp|::bytes_eq(alt_name, boundary_schema) {
+                true -> alt.schema,
+                _ -> primary.schema
+            }
+    };
+    let req: @[u8] = physical_arrival_requirement(profile, chosen_schema);
+    ResolvedEntrySlot {
+        schema: chosen_schema,
+        has_physical_arrival: req.length > 0u64
+    }
+}
+
+machine empty_demand(
+    artifact_identity: [u8; 32]
+) -> IssuedProviderDemand {
+    IssuedProviderDemand {
+        kind: DEMAND_KIND_UNSCOPED,
+        profile: |tp|::PROFILE_NONE,
+        has_bound_applications: false,
+        root_count: 0u64,
+        boundary_count: 0u64,
+        has_review: false,
+        origins: |hp|::origins_from_inputs(artifact_identity, |tp|::PROFILE_NONE, |hp|::empty_installation_inputs())
+    }
+}
+
+// Project the publisher's checked choices onto the corresponding portable artifact.
+// Mirrors `IssuedProviderDemand::from_publication`.
+public machine demand_from_publication(
+    artifact_manifest_identity: [u8; 32],
+    has_profile: bool,
+    profile: u8,
+    source_demand_kind: u8,
+    has_publication_metadata: bool,
+    has_bound_applications: bool,
+    root_count: u64,
+    boundary_count: u64,
+    has_review: bool,
+    inputs: |hp|::ProviderInstallationInputs
+) -> DemandIssueResult {
+    transition !has_profile && source_demand_kind == DEMAND_KIND_UNSCOPED {
+        true ->
+            DemandIssueResult {
+                error: DEMAND_OK,
+                demand: IssuedProviderDemand {
+                    kind: DEMAND_KIND_UNSCOPED,
+                    profile: |tp|::PROFILE_NONE,
+                    has_bound_applications: false,
+                    root_count: root_count,
+                    boundary_count: 0u64,
+                    has_review: false,
+                    origins: |hp|::origins_from_inputs(artifact_manifest_identity, |tp|::PROFILE_NONE, |hp|::empty_installation_inputs())
+                }
+            },
+        _ -> {
+            transition has_profile && source_demand_kind == DEMAND_KIND_TARGET {
+                true -> {
+                    transition !has_publication_metadata {
+                        true -> DemandIssueResult {
+                                error: DEMAND_ERR_MISSING_METADATA,
+                                demand: empty_demand(artifact_manifest_identity)
+                            },
+                        _ ->
+                            DemandIssueResult {
+                                error: DEMAND_OK,
+                                demand: IssuedProviderDemand {
+                                    kind: DEMAND_KIND_TARGET,
+                                    profile: profile,
+                                    has_bound_applications: has_bound_applications,
+                                    root_count: root_count,
+                                    boundary_count: boundary_count,
+                                    has_review: has_review,
+                                    origins: |hp|::origins_from_inputs(artifact_manifest_identity, profile, inputs)
+                                }
+                            }
+                    }
+                },
+                _ -> DemandIssueResult {
+                        error: DEMAND_ERR_SCOPE_MISMATCH,
+                        demand: empty_demand(artifact_manifest_identity)
+                    }
+            }
+        }
+    }
+}
+
+machine map_attach_error(
+    err: u8
+) -> u8 {
+    match err {
+        0u8 -> DEMAND_OK,
+        1u8 -> DEMAND_ERR_DIFFERENT_ARTIFACT,
+        _ -> DEMAND_ERR_DIFFERENT_TARGET
+    }
+}
+
+// Check if `buf[0..len]` is already non-decreasing.
+public machine is_sorted_u32(
+    buf: @[u32],
+    len: u64
+) -> bool
+    requires len <= buf.length
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> true,
+        _ -> check(buf, len, 1u64)
+    }
+
+    machine check(
+        buf: @[u32],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= buf.length && i >= 1u64 && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                transition buf[i - 1u64] > buf[i] {
+                    true -> false,
+                    _ -> check(buf, len, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Sort (skipping sort if already sorted) and deduplicate `buf[0..len]` in place.
+// Returns the deduplicated length.
+public machine sort_and_dedup_boundaries(
+    buf: @mutable [u32],
+    len: u64
+) -> u64
+    requires len <= buf.length
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> len,
+        _ -> {
+            maybe_sort(buf, len);
+            dedup_sorted(buf, len, 1u64, 1u64)
+        }
+    }
+
+    machine maybe_sort(
+        buf: @mutable [u32],
+        len: u64
+    )
+        requires len <= buf.length && len >= 2u64
+        terminates?
+    {
+        transition is_sorted_u32(buf, len) {
+            true -> done(),
+            _ -> insertion_sort(buf, len, 1u64)
+        }
+
+        machine done() {
+        }
+    }
+
+    machine insertion_sort(
+        buf: @mutable [u32],
+        len: u64,
+        i: u64
+    )
+        requires len <= buf.length && i >= 1u64 && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let key: u32 = buf[i];
+                shift_right(buf, i, key);
+                insertion_sort(buf, len, i + 1u64)
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine shift_right(
+        buf: @mutable [u32],
+        j: u64,
+        key: u32
+    )
+        requires j < buf.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u32 = buf[j - 1u64];
+                transition prev > key {
+                    true -> {
+                        buf[j] = prev;
+                        shift_right(buf, j - 1u64, key)
+                    },
+                    _ -> {
+                        buf[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = key;
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        buf: @mutable [u32],
+        len: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires len <= buf.length && write >= 1u64 && write <= read && read <= len
+        terminates?
+    {
+        transition read < len {
+            true -> {
+                let val: u32 = buf[read];
+                transition val != buf[write - 1u64] {
+                    true -> {
+                        buf[write] = val;
+                        dedup_sorted(buf, len, read + 1u64, write + 1u64)
+                    },
+                    _ -> dedup_sorted(buf, len, read + 1u64, write)
+                }
+            },
+            _ -> write
+        }
+    }
+}
+
+data BoundaryAppendResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Append physical-entry provider candidate boundaries for a non-UEFI-physical-image slot.
+machine append_physical_arrival_boundaries(
+    profile: u8,
+    selections: @[ProviderSelectionRow],
+    candidates: @[ProviderCandidateRow],
+    out: @mutable [u32],
+    initial_len: u64
+) -> BoundaryAppendResult
+    requires initial_len <= out.length
+    terminates?
+{
+    scan_selections(profile, selections, candidates, out, 0u64, initial_len)
+
+    machine scan_selections(
+        profile: u8,
+        selections: @[ProviderSelectionRow],
+        candidates: @[ProviderCandidateRow],
+        out: @mutable [u32],
+        si: u64,
+        cur_len: u64
+    ) -> BoundaryAppendResult
+        requires si <= selections.length && cur_len <= out.length
+        terminates?
+    {
+        transition si < selections.length {
+            true -> {
+                let sel: ProviderSelectionRow = selections[si];
+                let step: BoundaryAppendResult = match sel.target_profile == profile && sel.has_arrival_requirement {
+                    true -> scan_candidates(sel.provider_identity, sel.provider_declaration, candidates, out, 0u64, cur_len),
+                    _ -> BoundaryAppendResult { ok: true, count: cur_len }
+                };
+                transition !step.ok || step.count > out.length {
+                    true -> BoundaryAppendResult { ok: false, count: 0u64 },
+                    _ -> scan_selections(profile, selections, candidates, out, si + 1u64, step.count)
+                }
+            },
+            _ -> BoundaryAppendResult { ok: true, count: cur_len }
+        }
+    }
+
+    machine scan_candidates(
+        prov_id: u32,
+        prov_decl: u32,
+        candidates: @[ProviderCandidateRow],
+        out: @mutable [u32],
+        ci: u64,
+        cur_len: u64
+    ) -> BoundaryAppendResult
+        requires ci <= candidates.length && cur_len <= out.length
+        terminates?
+    {
+        transition ci < candidates.length {
+            true -> {
+                let cand: ProviderCandidateRow = candidates[ci];
+                let matches: bool = cand.provider_identity == prov_id && cand.provider_declaration == prov_decl && cand.matches_arrival_requirement;
+                transition matches {
+                    true -> {
+                        transition cur_len < out.length {
+                            true -> {
+                                out[cur_len] = cand.boundary_id;
+                                scan_candidates(prov_id, prov_decl, candidates, out, ci + 1u64, cur_len + 1u64)
+                            },
+                            _ -> BoundaryAppendResult { ok: false, count: 0u64 }
+                        }
+                    },
+                    _ -> scan_candidates(prov_id, prov_decl, candidates, out, ci + 1u64, cur_len)
+                }
+            },
+            _ -> BoundaryAppendResult { ok: true, count: cur_len }
+        }
+    }
+}
+
+// Validate installation, publication metadata, physical-entry arrival providers,
+// and deduplicate requested boundaries for `from_saved_program`.
+public machine prepare_saved_program_demand(
+    artifact_manifest_identity: [u8; 32],
+    profile: u8,
+    has_publication_metadata: bool,
+    boundary_schema: @[u8],
+    installation: |hp|::TargetProviderInstallation,
+    selections: @[ProviderSelectionRow],
+    candidates: @[ProviderCandidateRow],
+    requested_boundaries: @mutable [u32],
+    initial_boundary_count: u64
+) -> PrepareSavedResult
+    requires initial_boundary_count <= requested_boundaries.length
+    terminates?
+{
+    let attached: |hp|::AttachOriginsResult = |hp|::target_installation_attach(installation, artifact_manifest_identity, profile);
+    transition attached.error != |hp|::ATTACH_OK {
+        true -> PrepareSavedResult {
+                error: map_attach_error(attached.error),
+                boundary_count: 0u64,
+                origins: attached.origins
+            },
+        _ -> {
+            transition !has_publication_metadata {
+                true -> PrepareSavedResult {
+                        error: DEMAND_ERR_MISSING_METADATA,
+                        boundary_count: 0u64,
+                        origins: attached.origins
+                    },
+                _ -> {
+                    let slot: ResolvedEntrySlot = resolve_bound_entry_slot(profile, boundary_schema);
+                    let appended: BoundaryAppendResult = match slot.schema != |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && slot.has_physical_arrival {
+                        true -> append_physical_arrival_boundaries(profile, selections, candidates, requested_boundaries, initial_boundary_count),
+                        _ -> BoundaryAppendResult { ok: true, count: initial_boundary_count }
+                    };
+                    transition !appended.ok || appended.count > requested_boundaries.length {
+                        true -> PrepareSavedResult {
+                                error: DEMAND_ERR_CAPACITY,
+                                boundary_count: 0u64,
+                                origins: attached.origins
+                            },
+                        _ -> {
+                            let final_len: u64 = sort_and_dedup_boundaries(requested_boundaries, appended.count);
+                            PrepareSavedResult {
+                                error: DEMAND_OK,
+                                boundary_count: final_len,
+                                origins: attached.origins
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate exported roots, installation, publication metadata, and deduplicate
+// requested boundaries for `from_saved_shared_library`.
+public machine prepare_saved_shared_library_demand(
+    artifact_manifest_identity: [u8; 32],
+    profile: u8,
+    entry_root_count: u64,
+    has_publication_metadata: bool,
+    installation: |hp|::TargetProviderInstallation,
+    requested_boundaries: @mutable [u32],
+    initial_boundary_count: u64
+) -> PrepareSavedResult
+    requires initial_boundary_count <= requested_boundaries.length
+    terminates?
+{
+    transition entry_root_count == 0u64 {
+        true ->
+            PrepareSavedResult {
+                error: DEMAND_ERR_NO_EXPORTED_ROOTS,
+                boundary_count: 0u64,
+                origins: |hp|::origins_from_inputs(artifact_manifest_identity, profile, |hp|::empty_installation_inputs())
+            },
+        _ -> {
+            let attached: |hp|::AttachOriginsResult = |hp|::target_installation_attach(installation, artifact_manifest_identity, profile);
+            transition attached.error != |hp|::ATTACH_OK {
+                true -> PrepareSavedResult {
+                        error: map_attach_error(attached.error),
+                        boundary_count: 0u64,
+                        origins: attached.origins
+                    },
+                _ -> {
+                    transition !has_publication_metadata {
+                        true -> PrepareSavedResult {
+                                error: DEMAND_ERR_MISSING_METADATA,
+                                boundary_count: 0u64,
+                                origins: attached.origins
+                            },
+                        _ -> {
+                            let final_len: u64 = sort_and_dedup_boundaries(requested_boundaries, initial_boundary_count);
+                            PrepareSavedResult {
+                                error: DEMAND_OK,
+                                boundary_count: final_len,
+                                origins: attached.origins
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Project `(boundary_id, label_span)` entries in `requirements` order for `close_saved_roots`.
+public machine project_requirement_labels(
+    requirements: @[u32],
+    catalog: @[BoundaryLabelEntry],
+    out: @mutable [BoundaryLabelEntry]
+) -> u64
+    requires out.length >= requirements.length
+    terminates?
+{
+    loop_reqs(requirements, catalog, out, 0u64, 0u64)
+
+    machine find_entry(
+        catalog: @[BoundaryLabelEntry],
+        target_id: u32,
+        ci: u64
+    ) -> u64
+        requires ci <= catalog.length
+        terminates?
+    {
+        transition ci < catalog.length {
+            true -> {
+                transition catalog[ci].boundary_id == target_id {
+                    true -> ci,
+                    _ -> find_entry(catalog, target_id, ci + 1u64)
+                }
+            },
+            _ -> catalog.length
+        }
+    }
+
+    machine loop_reqs(
+        requirements: @[u32],
+        catalog: @[BoundaryLabelEntry],
+        out: @mutable [BoundaryLabelEntry],
+        ri: u64,
+        written: u64
+    ) -> u64
+        requires out.length >= requirements.length && ri <= requirements.length && written <= ri
+        terminates?
+    {
+        transition ri < requirements.length {
+            true -> {
+                let idx: u64 = find_entry(catalog, requirements[ri], 0u64);
+                transition idx < catalog.length {
+                    true -> {
+                        out[written] = catalog[idx];
+                        loop_reqs(requirements, catalog, out, ri + 1u64, written + 1u64)
+                    },
+                    _ -> loop_reqs(requirements, catalog, out, ri + 1u64, written)
+                }
+            },
+            _ -> written
+        }
+    }
+}

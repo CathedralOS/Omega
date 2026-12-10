@@ -1,0 +1,221 @@
+// Receiving-host provider inputs for one authorized portable artifact and target.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/admitted-native-inputs/host-providers/src/lib.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+
+// Attach / validation status codes.
+public const ATTACH_OK: u8 = 0u8;
+public const ATTACH_ERR_DIFFERENT_ARTIFACT: u8 = 1u8;
+public const ATTACH_ERR_DIFFERENT_TARGET: u8 = 2u8;
+
+// NativeBindingMaterializationResult status tags.
+public const BINDING_RESULT_OK: u8 = 0u8;
+public const BINDING_RESULT_ERR: u8 = 1u8;
+
+// Summary of one NativeBindingMaterializationResult entry.
+public data BindingMaterializationEntry [copy] {
+    status: u8;
+    binding_id: u32;
+    callable_hash: [u8; 32];
+}
+
+// Completed Build bindings and independent receiving-host package grants.
+public data ProviderInstallationInputs [copy] {
+    binding_count: u64;
+    has_package_permissions: bool;
+    package_permissions_digest: [u8; 32];
+    semantic_binding_count: u64;
+}
+
+// Package installer state owned before any program arrives.
+public data InstalledPackageProviders [copy] {
+    profile: u8;
+    binding_count: u64;
+    package_permissions_digest: [u8; 32];
+    semantic_binding_count: u64;
+}
+
+// Out-of-process / persisted installation checked against manifest identity and target.
+public data TargetProviderInstallation [copy] {
+    artifact_identity: [u8; 32];
+    profile: u8;
+    inputs: ProviderInstallationInputs;
+}
+
+// Attached artifact identity and validated provider installation.
+public data ProviderExecutionOrigins [copy] {
+    artifact_identity: [u8; 32];
+    installation: TargetProviderInstallation;
+}
+
+public data AttachOriginsResult [copy] {
+    error: u8;
+    origins: ProviderExecutionOrigins;
+}
+
+public data IntoInputsResult [copy] {
+    error: u8;
+    artifact_identity: [u8; 32];
+    inputs: ProviderInstallationInputs;
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    eq_loop(a, b, 0u64)
+
+    machine eq_loop(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition a[i] != b[i] {
+                    true -> false,
+                    _ -> eq_loop(a, b, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine empty_installation_inputs(
+) -> ProviderInstallationInputs {
+    mutable zero: [u8; 32];
+    ProviderInstallationInputs {
+        binding_count: 0u64,
+        has_package_permissions: false,
+        package_permissions_digest: zero,
+        semantic_binding_count: 0u64
+    }
+}
+
+public machine installed_package_providers_new(
+    profile: u8,
+    binding_count: u64,
+    package_permissions_digest: [u8; 32],
+    semantic_binding_count: u64
+) -> InstalledPackageProviders {
+    InstalledPackageProviders {
+        profile: profile,
+        binding_count: binding_count,
+        package_permissions_digest: package_permissions_digest,
+        semantic_binding_count: semantic_binding_count
+    }
+}
+
+// Bind installed package providers to an admitted terminal artifact identity.
+// All installed bindings materialize as `Ok` and `package_permissions` is `Some`.
+public machine installed_for_program(
+    installed: InstalledPackageProviders,
+    authorization_identity: [u8; 32]
+) -> TargetProviderInstallation {
+    TargetProviderInstallation {
+        artifact_identity: authorization_identity,
+        profile: installed.profile,
+        inputs: ProviderInstallationInputs {
+            binding_count: installed.binding_count,
+            has_package_permissions: true,
+            package_permissions_digest: installed.package_permissions_digest,
+            semantic_binding_count: installed.semantic_binding_count
+        }
+    }
+}
+
+public machine target_installation_new(
+    artifact_identity: [u8; 32],
+    profile: u8,
+    inputs: ProviderInstallationInputs
+) -> TargetProviderInstallation {
+    TargetProviderInstallation {
+        artifact_identity: artifact_identity,
+        profile: profile,
+        inputs: inputs
+    }
+}
+
+// Attach a persisted TargetProviderInstallation to a reopened artifact manifest identity
+// and target profile. Checks manifest identity first, then target profile (matching Rust).
+public machine target_installation_attach(
+    installation: TargetProviderInstallation,
+    artifact_manifest_identity: [u8; 32],
+    profile: u8
+) -> AttachOriginsResult
+    terminates?
+{
+    let same_artifact: bool = digest32_eq(@installation.artifact_identity, @artifact_manifest_identity);
+    transition !same_artifact {
+        true ->
+            AttachOriginsResult {
+                error: ATTACH_ERR_DIFFERENT_ARTIFACT,
+                origins: ProviderExecutionOrigins {
+                    artifact_identity: artifact_manifest_identity,
+                    installation: installation
+                }
+            },
+        _ -> {
+            transition installation.profile != profile {
+                true ->
+                    AttachOriginsResult {
+                        error: ATTACH_ERR_DIFFERENT_TARGET,
+                        origins: ProviderExecutionOrigins {
+                            artifact_identity: artifact_manifest_identity,
+                            installation: installation
+                        }
+                    },
+                _ ->
+                    AttachOriginsResult {
+                        error: ATTACH_OK,
+                        origins: ProviderExecutionOrigins {
+                            artifact_identity: artifact_manifest_identity,
+                            installation: installation
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine origins_from_inputs(
+    artifact_manifest_identity: [u8; 32],
+    profile: u8,
+    inputs: ProviderInstallationInputs
+) -> ProviderExecutionOrigins {
+    let inst: TargetProviderInstallation = target_installation_new(artifact_manifest_identity, profile, inputs);
+    ProviderExecutionOrigins {
+        artifact_identity: artifact_manifest_identity,
+        installation: inst
+    }
+}
+
+public machine origins_into_inputs(
+    origins: ProviderExecutionOrigins,
+    profile: u8
+) -> IntoInputsResult {
+    transition origins.installation.profile != profile {
+        true -> IntoInputsResult {
+                error: ATTACH_ERR_DIFFERENT_TARGET,
+                artifact_identity: origins.artifact_identity,
+                inputs: origins.installation.inputs
+            },
+        _ -> IntoInputsResult {
+                error: ATTACH_OK,
+                artifact_identity: origins.artifact_identity,
+                inputs: origins.installation.inputs
+            }
+    }
+}
+
+public machine profile_is_valid(
+    profile: u8
+) -> bool {
+    profile >= 1u8 && profile <= 15u8 && |tp|::profile_target_name(profile).length > 0u64
+}

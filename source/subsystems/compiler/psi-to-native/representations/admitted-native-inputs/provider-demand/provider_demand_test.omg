@@ -1,0 +1,290 @@
+use {backend_target}/target_profile.omg as tp;
+use {host_provider_inputs}/host_providers.omg as hp;
+use provider_demand.omg as pd;
+
+public trait ProviderDemandTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+public machine test_publication_scope_and_metadata()
+    satisfies ProviderDemandTests::run
+    crashes? Trap
+    terminates?
+{
+    let art: [u8; 32] = make_digest(0x42u8);
+    let empty_in: |hp|::ProviderInstallationInputs = |hp|::empty_installation_inputs();
+
+    // Unscoped + no profile succeeds without publication metadata.
+    let u_ok: |pd|::DemandIssueResult = |pd|::demand_from_publication(
+        art,
+        false,
+        |tp|::PROFILE_NONE,
+        |pd|::DEMAND_KIND_UNSCOPED,
+        false,
+        false,
+        2u64,
+        0u64,
+        false,
+        empty_in
+    );
+    require_true(u_ok.error == |pd|::DEMAND_OK);
+    require_true(u_ok.demand.kind == |pd|::DEMAND_KIND_UNSCOPED);
+    require_true(u_ok.demand.root_count == 2u64);
+
+    // Target + profile without publication metadata fails.
+    let t_no_meta: |pd|::DemandIssueResult = |pd|::demand_from_publication(
+        art,
+        true,
+        |tp|::PROFILE_LINUX_X64,
+        |pd|::DEMAND_KIND_TARGET,
+        false,
+        false,
+        1u64,
+        3u64,
+        false,
+        empty_in
+    );
+    require_true(t_no_meta.error == |pd|::DEMAND_ERR_MISSING_METADATA);
+
+    // Target + profile with metadata succeeds.
+    let t_ok: |pd|::DemandIssueResult = |pd|::demand_from_publication(
+        art,
+        true,
+        |tp|::PROFILE_LINUX_X64,
+        |pd|::DEMAND_KIND_TARGET,
+        true,
+        true,
+        1u64,
+        3u64,
+        true,
+        empty_in
+    );
+    require_true(t_ok.error == |pd|::DEMAND_OK);
+    require_true(t_ok.demand.profile == |tp|::PROFILE_LINUX_X64);
+    require_true(t_ok.demand.has_bound_applications);
+    require_true(t_ok.demand.has_review);
+
+    // Scope mismatches fail in both directions.
+    let mis1: |pd|::DemandIssueResult = |pd|::demand_from_publication(
+        art,
+        true,
+        |tp|::PROFILE_LINUX_X64,
+        |pd|::DEMAND_KIND_UNSCOPED,
+        true,
+        false,
+        1u64,
+        0u64,
+        false,
+        empty_in
+    );
+    require_true(mis1.error == |pd|::DEMAND_ERR_SCOPE_MISMATCH);
+    let mis2: |pd|::DemandIssueResult = |pd|::demand_from_publication(
+        art,
+        false,
+        |tp|::PROFILE_NONE,
+        |pd|::DEMAND_KIND_TARGET,
+        true,
+        false,
+        1u64,
+        0u64,
+        false,
+        empty_in
+    );
+    require_true(mis2.error == |pd|::DEMAND_ERR_SCOPE_MISMATCH);
+}
+
+public machine test_saved_program_and_shared_library()
+    satisfies ProviderDemandTests::run
+    crashes? Trap
+    terminates?
+{
+    let art: [u8; 32] = make_digest(0x77u8);
+    let other_art: [u8; 32] = make_digest(0x88u8);
+    let perm_dig: [u8; 32] = make_digest(0x99u8);
+    let pkgs: |hp|::InstalledPackageProviders = |hp|::installed_package_providers_new(|tp|::PROFILE_LINUX_X64, 1u64, perm_dig, 0u64);
+    let inst: |hp|::TargetProviderInstallation = |hp|::installed_for_program(pkgs, art);
+
+    // Entry slot resolution: LinuxX64 CLI alternate vs primary vs UEFI physical image.
+    let cli_slot: |pd|::ResolvedEntrySlot = |pd|::resolve_bound_entry_slot(|tp|::PROFILE_LINUX_X64, "targets::linux_x86_64::LinuxX86_64CliApplication");
+    require_true(cli_slot.schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP);
+    require_true(cli_slot.has_physical_arrival);
+
+    let uefi_phys: |pd|::ResolvedEntrySlot = |pd|::resolve_bound_entry_slot(|tp|::PROFILE_UEFI_X64, "targets::uefi_x86_64::UefiPhysicalImage");
+    require_true(uefi_phys.schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE);
+    require_true(uefi_phys.has_physical_arrival);
+
+    // Prepare saved program: adds matching physical arrival provider boundary, sorts & dedups.
+    let selections: [|pd|::ProviderSelectionRow; 2] = [
+        |pd|::ProviderSelectionRow {
+            target_profile: |tp|::PROFILE_LINUX_ARM64,
+            provider_identity: 10u32,
+            provider_declaration: 1u32,
+            has_arrival_requirement: true
+        },
+        |pd|::ProviderSelectionRow {
+            target_profile: |tp|::PROFILE_LINUX_X64,
+            provider_identity: 20u32,
+            provider_declaration: 2u32,
+            has_arrival_requirement: true
+        }
+    ];
+    let candidates: [|pd|::ProviderCandidateRow; 3] = [
+        |pd|::ProviderCandidateRow {
+            provider_identity: 10u32,
+            provider_declaration: 1u32,
+            matches_arrival_requirement: true,
+            boundary_id: 99u32
+        },
+        |pd|::ProviderCandidateRow {
+            provider_identity: 20u32,
+            provider_declaration: 2u32,
+            matches_arrival_requirement: true,
+            boundary_id: 5u32
+        },
+        |pd|::ProviderCandidateRow {
+            provider_identity: 20u32,
+            provider_declaration: 2u32,
+            matches_arrival_requirement: false,
+            boundary_id: 77u32
+        }
+    ];
+    mutable req_buf: [u32; 8] = [12u32, 5u32, 12u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let saved_ok: |pd|::PrepareSavedResult = |pd|::prepare_saved_program_demand(
+        art,
+        |tp|::PROFILE_LINUX_X64,
+        true,
+        "targets::linux_x86_64::LinuxX86_64Application",
+        inst,
+        @selections[..],
+        @candidates[..],
+        @mutable req_buf[..],
+        3u64
+    );
+    require_true(saved_ok.error == |pd|::DEMAND_OK);
+    require_true(saved_ok.boundary_count == 2u64);
+    require_true(req_buf[0u64] == 5u32);
+    require_true(req_buf[1u64] == 12u32);
+
+    // UEFI physical image skips extra arrival boundary injection.
+    let uefi_pkgs: |hp|::InstalledPackageProviders = |hp|::installed_package_providers_new(|tp|::PROFILE_UEFI_X64, 0u64, perm_dig, 0u64);
+    let uefi_inst: |hp|::TargetProviderInstallation = |hp|::installed_for_program(uefi_pkgs, art);
+    let uefi_sels: [|pd|::ProviderSelectionRow; 1] = [|pd|::ProviderSelectionRow { target_profile: |tp|::PROFILE_UEFI_X64, provider_identity: 20u32, provider_declaration: 2u32, has_arrival_requirement: true }];
+    mutable uefi_buf: [u32; 4] = [30u32, 0u32, 0u32, 0u32];
+    let uefi_res: |pd|::PrepareSavedResult = |pd|::prepare_saved_program_demand(
+        art,
+        |tp|::PROFILE_UEFI_X64,
+        true,
+        "targets::uefi_x86_64::UefiPhysicalImage",
+        uefi_inst,
+        @uefi_sels[..],
+        @candidates[..],
+        @mutable uefi_buf[..],
+        1u64
+    );
+    require_true(uefi_res.error == |pd|::DEMAND_OK);
+    require_true(uefi_res.boundary_count == 1u64);
+    require_true(uefi_buf[0u64] == 30u32);
+
+    // Shared library rejects empty roots, wrong artifact, and missing metadata; accepts valid roots.
+    mutable sh_buf: [u32; 4] = [9u32, 3u32, 9u32, 0u32];
+    let sh_empty: |pd|::PrepareSavedResult = |pd|::prepare_saved_shared_library_demand(
+        art,
+        |tp|::PROFILE_LINUX_X64,
+        0u64,
+        true,
+        inst,
+        @mutable sh_buf[..],
+        3u64
+    );
+    require_true(sh_empty.error == |pd|::DEMAND_ERR_NO_EXPORTED_ROOTS);
+
+    let sh_bad_art: |pd|::PrepareSavedResult = |pd|::prepare_saved_shared_library_demand(
+        other_art,
+        |tp|::PROFILE_LINUX_X64,
+        1u64,
+        true,
+        inst,
+        @mutable sh_buf[..],
+        3u64
+    );
+    require_true(sh_bad_art.error == |pd|::DEMAND_ERR_DIFFERENT_ARTIFACT);
+
+    let sh_ok: |pd|::PrepareSavedResult = |pd|::prepare_saved_shared_library_demand(art, |tp|::PROFILE_LINUX_X64, 2u64, true, inst, @mutable sh_buf[..], 3u64);
+    require_true(sh_ok.error == |pd|::DEMAND_OK);
+    require_true(sh_ok.boundary_count == 2u64);
+    require_true(sh_buf[0u64] == 3u32);
+    require_true(sh_buf[1u64] == 9u32);
+
+    // Requirement label projection preserves requirement order and skips missing entries.
+    let reqs: [u32; 3] = [12u32, 99u32, 5u32];
+    let catalog: [|pd|::BoundaryLabelEntry; 2] = [
+        |pd|::BoundaryLabelEntry { boundary_id: 5u32, label_start: 0u64, label_len: 4u64 },
+        |pd|::BoundaryLabelEntry { boundary_id: 12u32, label_start: 4u64, label_len: 7u64 }
+    ];
+    mutable out_labels: [|pd|::BoundaryLabelEntry; 3];
+    let label_count: u64 = |pd|::project_requirement_labels(@reqs[..], @catalog[..], @mutable out_labels[..]);
+    require_true(label_count == 2u64);
+    require_true(out_labels[0u64].boundary_id == 12u32);
+    require_true(out_labels[1u64].boundary_id == 5u32);
+}
