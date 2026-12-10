@@ -1,0 +1,263 @@
+use cleanup_passes.omg as cp;
+use strength_reduce.omg as sr;
+
+public trait StrengthReduceAndCleanupTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_mul_decomposition_unsigned_magic_and_range_fold()
+    satisfies StrengthReduceAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Constant multiply decompositions across AArch64 (max_add_shift=63) and x86-64 (max_add_shift=3)
+    let d0: |sr|::MulDecomp = |sr|::decompose_mul_constant(0u64, 63u8, 63u8);
+    require_true(d0.kind == 1u8);
+
+    let d1: |sr|::MulDecomp = |sr|::decompose_mul_constant(1u64, 63u8, 63u8);
+    require_true(d1.kind == 2u8);
+
+    let d16: |sr|::MulDecomp = |sr|::decompose_mul_constant(16u64, 3u8, 63u8);
+    require_true(d16.kind == 3u8 && d16.b == 4u8);
+
+    // 24 = (2^1 + 1) * 2^3 -> AddShifted { a: 1, b: 3 }
+    let d24: |sr|::MulDecomp = |sr|::decompose_mul_constant(24u64, 3u8, 63u8);
+    require_true(d24.kind == 4u8 && d24.a == 1u8 && d24.b == 3u8);
+
+    // 17 = (2^4 + 1) * 2^0 -> allowed on AArch64 (a=4 <= 63), rejected on x86-64 (a=4 > 3)
+    let d17_arm: |sr|::MulDecomp = |sr|::decompose_mul_constant(17u64, 63u8, 63u8);
+    require_true(d17_arm.kind == 4u8 && d17_arm.a == 4u8 && d17_arm.b == 0u8);
+    let d17_x86: |sr|::MulDecomp = |sr|::decompose_mul_constant(17u64, 3u8, 63u8);
+    require_true(d17_x86.kind == 0u8);
+
+    // 7 is not (2^a + 1) * 2^b -> None
+    let d7: |sr|::MulDecomp = |sr|::decompose_mul_constant(7u64, 63u8, 63u8);
+    require_true(d7.kind == 0u8);
+
+    // 2. Unsigned 64-bit division magic numbers (verified against textbook Granlund-Montgomery values):
+    // d = 3 -> multiplier = 0xAAAAAAAAAAAAAAAB (12297829382473034411), shift = 1, add = false
+    let m3: |sr|::UnsignedDivMagic = |sr|::magic_unsigned_u64(3u64);
+    require_true(m3.multiplier == 12297829382473034411u64);
+    require_true(m3.shift == 1u8);
+    require_true(!m3.add_indicator);
+
+    // d = 7 -> requires add indicator: multiplier = 0x2492492492492493 (2635249153387078803), shift = 3, add = true
+    let m7: |sr|::UnsignedDivMagic = |sr|::magic_unsigned_u64(7u64);
+    require_true(m7.multiplier == 2635249153387078803u64);
+    require_true(m7.shift == 3u8);
+    require_true(m7.add_indicator);
+
+    // d = 10 -> multiplier = 0xCCCCCCCCCCCCCCCD (14757395258967641293), shift = 3, add = false
+    let m10: |sr|::UnsignedDivMagic = |sr|::magic_unsigned_u64(10u64);
+    require_true(m10.multiplier == 14757395258967641293u64);
+    require_true(m10.shift == 3u8);
+    require_true(!m10.add_indicator);
+
+    // 3. Unsigned half-open range check folding (`'0' <= x && x < ':'` -> `(x - 48) <= 9`)
+    let r_digit: |sr|::RangeFoldResult = |sr|::combine_half_open_unsigned_range(1u8, 48u64, 2u8, 58u64);
+    require_true(r_digit.valid && r_digit.lo == 48u64 && r_digit.width == 10u64);
+
+    let r_rev: |sr|::RangeFoldResult = |sr|::combine_half_open_unsigned_range(2u8, 58u64, 1u8, 48u64);
+    require_true(r_rev.valid && r_rev.lo == 48u64 && r_rev.width == 10u64);
+
+    let r_too_wide: |sr|::RangeFoldResult = |sr|::combine_half_open_unsigned_range(1u8, 10u64, 2u8, 5000u64);
+    require_true(!r_too_wide.valid);
+}
+
+public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
+    satisfies StrengthReduceAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. AArch64 packed register fusion over O(1) stamp-indexed producer table:
+    //   [0] PackedWidenU8x8(v1) -> v10
+    //   [1] PackedWidenU8x8(v2) -> v11
+    //   [2] PackedMulI16x8(v10, v11) -> v12          ==> PackedWidenMulU8x8ToU16x8(v1, v2) -> v12 (umull)
+    //   [3] PackedAddI16x8(v3, v12) -> v13           ==> PackedWidenMulAddU8x8ToU16x8(v1, v2, v3) -> v13 (umlal)
+    //   [4] PackedRoundingShiftRightI32x4(v4, 12) -> v14
+    //   [5] PackedRoundingShiftRightI32x4(v5, 12) -> v15
+    //   [6] PackedPackI32x4PairToI16x8(v14, v15) -> v16 ==> PackedRoundingShiftRightNarrow(v4, v5, 12) (sqrshrn)
+    mutable insts: [|cp|::PackedInstRow; 7] = [
+        |cp|::PackedInstRow {
+            kind: 5u8,
+            op0: 1u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 10u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 5u8,
+            op0: 2u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 11u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 2u8,
+            op0: 10u32,
+            op1: 11u32,
+            op2: 0u32,
+            dst: 12u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 9u8,
+            op0: 3u32,
+            op1: 12u32,
+            op2: 0u32,
+            dst: 13u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 6u8,
+            op0: 4u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 14u32,
+            shift_count: 12u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 6u8,
+            op0: 5u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 15u32,
+            shift_count: 12u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        |cp|::PackedInstRow {
+            kind: 11u8,
+            op0: 14u32,
+            op1: 15u32,
+            op2: 0u32,
+            dst: 16u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        }
+    ];
+    let empty_prod: |cp|::ProducerEntry = |cp|::ProducerEntry {
+        stamp: 0u32,
+        tag: 0u8,
+        prod_idx: 0u32,
+        src0: 0u32,
+        src1: 0u32,
+        shift_count: 0u8
+    };
+    mutable producers: [|cp|::ProducerEntry; 20] = [
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod,
+        empty_prod
+    ];
+
+    let stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(true, @mutable insts[..], @mutable producers[..], 1u32);
+    require_true(stats.fused_count == 3u32);
+    require_true(stats.provenance_transfers == 5u32);
+    require_true(insts[2u64].kind == 3u8 && insts[2u64].op0 == 1u32 && insts[2u64].op1 == 2u32);
+    require_true(insts[3u64].kind == 22u8 && insts[3u64].op0 == 1u32 && insts[3u64].op1 == 2u32 && insts[3u64].op2 == 3u32);
+    require_true(insts[6u64].kind == 25u8 && insts[6u64].op0 == 4u32 && insts[6u64].op1 == 5u32 && insts[6u64].shift_count == 12u8);
+
+    // 2. CompareI64Zero + ConditionalBranch -> cbz / cbnz fusion checks
+    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+        is_compare_zero: true,
+        has_obligations: false,
+        has_edges: false,
+        has_op_continuation: false,
+        has_work: false,
+        is_mem_access: false,
+        blocked_by_settlement: false,
+        reg_matches_class: true,
+        term_kind: 1u8,
+        term_has_operands: false
+    }) == 1u8);
+    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+        is_compare_zero: true,
+        has_obligations: false,
+        has_edges: false,
+        has_op_continuation: false,
+        has_work: false,
+        is_mem_access: false,
+        blocked_by_settlement: false,
+        reg_matches_class: true,
+        term_kind: 2u8,
+        term_has_operands: false
+    }) == 2u8);
+    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+        is_compare_zero: true,
+        has_obligations: false,
+        has_edges: false,
+        has_op_continuation: true,
+        has_work: true,
+        is_mem_access: false,
+        blocked_by_settlement: false,
+        reg_matches_class: true,
+        term_kind: 2u8,
+        term_has_operands: false
+    }) == 0u8);
+    require_true(|cp|::plan_compare_zero_branch_fusion(|cp|::CompareZeroBranchInput {
+        is_compare_zero: true,
+        has_obligations: false,
+        has_edges: false,
+        has_op_continuation: false,
+        has_work: false,
+        is_mem_access: false,
+        blocked_by_settlement: true,
+        reg_matches_class: true,
+        term_kind: 1u8,
+        term_has_operands: false
+    }) == 0u8);
+}

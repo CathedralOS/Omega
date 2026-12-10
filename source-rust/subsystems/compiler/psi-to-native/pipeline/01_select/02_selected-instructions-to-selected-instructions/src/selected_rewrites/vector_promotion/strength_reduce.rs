@@ -483,18 +483,19 @@ pub(crate) fn strength_reduce_constant_multiplies(
         .constraint(keys.multiply_i64)
         .filter(|row| row.operands.len() == 3);
 
+    use selected_instructions::scratch::{StampMap, StampSet};
+
     let global_consts = collect_single_def_constants(function);
     let (is_gpr64, _, vreg_uses, _) = collect_vreg_gpr_and_uses(function, gpr64_class);
-    let mut mem_access_insts: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    mem_access_insts.sort_unstable();
+    let mut mem_access_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
+    let has_mem_accesses = !function.memory_accesses.is_empty();
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
 
     let mut any_changed = false;
-    let mut local_consts: Vec<(VirtualRegisterId, u64)> = Vec::new();
+    let mut local_consts: StampMap<u64> = StampMap::new();
     let block_count = function.blocks.len();
     for block_idx in 0..block_count {
         if !function.blocks[block_idx]
@@ -510,16 +511,14 @@ pub(crate) fn strength_reduce_constant_multiplies(
         let mut block_changed = false;
 
         for mut inst in old_insts {
-            let lookup_const = |v: VirtualRegisterId, local: &[(VirtualRegisterId, u64)]| {
+            let lookup_const = |v: VirtualRegisterId, local: &StampMap<u64>| {
                 local
-                    .iter()
-                    .rev()
-                    .find(|&&(reg, _)| reg == v)
-                    .map(|&(_, val)| val)
+                    .get(v.0)
+                    .copied()
                     .or_else(|| global_consts.get(v.0 as usize).copied().flatten())
             };
 
-            let simple = mem_access_insts.binary_search(&inst.id).is_err()
+            let simple = (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && inst
                     .operands
                     .iter()
@@ -748,7 +747,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         }
                     }
                 }
-            } else if mem_access_insts.binary_search(&inst.id).is_err()
+            } else if (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && matches!(
                     inst.kind,
                     SelectedInstructionKind::ExactDivideU64 { .. }
@@ -1095,7 +1094,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     }
                     handled = true;
                 }
-            } else if mem_access_insts.binary_search(&inst.id).is_err()
+            } else if (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && matches!(
                     inst.kind,
                     SelectedInstructionKind::ExactDivideI64 { .. }
@@ -1389,7 +1388,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             op.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            local_consts.retain(|&(reg, _)| reg != op.virtual_register);
+                            local_consts.remove(op.virtual_register.0);
                         }
                     }
                 }
@@ -1399,19 +1398,19 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         op.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) {
-                        local_consts.retain(|&(reg, _)| reg != op.virtual_register);
+                        local_consts.remove(op.virtual_register.0);
                     }
                 }
                 if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                     && inst.operands.len() == 1
                     && let Some(c) = integer_value_to_u64(value)
                 {
-                    local_consts.push((inst.operands[0].virtual_register, c));
+                    local_consts.insert(inst.operands[0].virtual_register.0, c);
                 } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                     && inst.operands.len() == 2
                     && let Some(c) = lookup_const(inst.operands[0].virtual_register, &local_consts)
                 {
-                    local_consts.push((inst.operands[1].virtual_register, c));
+                    local_consts.insert(inst.operands[1].virtual_register.0, c);
                 }
                 new_insts.push(inst);
             }
@@ -1678,12 +1677,13 @@ fn fold_branch_range_checks(
         return false;
     }
 
-    let mut mem_access_insts: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    mem_access_insts.sort_unstable();
+    use selected_instructions::scratch::StampSet;
+
+    let mut mem_access_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
+    let has_mem_accesses = !function.memory_accesses.is_empty();
 
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
     let mut any_changed = false;
@@ -1737,7 +1737,7 @@ fn fold_branch_range_checks(
             };
             if cmp1.operands.len() != 1
                 || !cmp1.provenance.obligations.is_empty()
-                || mem_access_insts.binary_search(&cmp1.id).is_ok()
+                || (has_mem_accesses && mem_access_insts.contains(cmp1.id.0))
                 || cmp1.operands[0].fixed_view.is_some()
                 || cmp1.operands[0].tied_to.is_some()
             {
@@ -1786,7 +1786,7 @@ fn fold_branch_range_checks(
                 if cmp2.operands.len() != 1
                     || cmp2.operands[0].virtual_register != x
                     || !cmp2.provenance.obligations.is_empty()
-                    || mem_access_insts.binary_search(&cmp2.id).is_ok()
+                    || (has_mem_accesses && mem_access_insts.contains(cmp2.id.0))
                 {
                     continue;
                 }
@@ -2172,16 +2172,17 @@ fn fold_select_range_checks(
         }
     }
 
-    let mut mem_access_insts: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    mem_access_insts.sort_unstable();
+    use selected_instructions::scratch::{StampMap, StampSet};
+
+    let mut mem_access_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
+    let has_mem_accesses = !function.memory_accesses.is_empty();
     let global_consts = collect_single_def_constants(function);
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
     let mut any_changed = false;
-    let mut local_consts: Vec<(VirtualRegisterId, u64)> = Vec::new();
+    let mut local_consts: StampMap<u64> = StampMap::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut insertions: Vec<(usize, SelectedInstruction)> = Vec::new();
 
@@ -2214,7 +2215,7 @@ fn fold_select_range_checks(
 
         for i in 0..len {
             let inst = &function.blocks[block_idx].instructions[i];
-            let simple = mem_access_insts.binary_search(&inst.id).is_err()
+            let simple = (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && inst.provenance.obligations.is_empty()
                 && inst
                     .operands
@@ -2282,10 +2283,8 @@ fn fold_select_range_checks(
                     let dst = inst.operands[2].virtual_register;
                     let lookup_const = |v: VirtualRegisterId| {
                         local_consts
-                            .iter()
-                            .rev()
-                            .find(|&&(reg, _)| reg == v)
-                            .map(|&(_, val)| val)
+                            .get(v.0)
+                            .copied()
                             .or_else(|| global_consts.get(v.0 as usize).copied().flatten())
                     };
                     // AND forms returning 1 iff (cond2_for_b1 && bound1):
@@ -2302,12 +2301,12 @@ fn fold_select_range_checks(
                         && let Some(bound2) = true_bound_for_select_cond(c2, imm2)
                         && let Some((lo, width)) = combine_half_open_range(bound1, bound2)
                     {
-                        let cmp1_prov = function.blocks[block_idx].instructions[cmp1_idx]
-                            .provenance
-                            .clone();
-                        let mat1_prov = function.blocks[block_idx].instructions[mat1_idx]
-                            .provenance
-                            .clone();
+                        let cmp1_prov = std::mem::take(
+                            &mut function.blocks[block_idx].instructions[cmp1_idx].provenance,
+                        );
+                        let mat1_prov = std::mem::take(
+                            &mut function.blocks[block_idx].instructions[mat1_idx].provenance,
+                        );
                         let sub_id = next_instruction_id(&mut next_inst);
                         let tmp_vreg =
                             alloc_scratch_vreg(function, &mut next_vreg, sub_id, 1, gpr64_class);
@@ -2365,7 +2364,7 @@ fn fold_select_range_checks(
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
                     let def = op.virtual_register;
-                    local_consts.retain(|&(reg, _)| reg != def);
+                    local_consts.remove(def.0);
                     if let Some((_, _, _, x, _)) = active_bool
                         && def == x
                     {
@@ -2382,7 +2381,7 @@ fn fold_select_range_checks(
                 && inst.operands.len() == 1
                 && let Some(c) = integer_value_to_u64(value)
             {
-                local_consts.push((inst.operands[0].virtual_register, c));
+                local_consts.insert(inst.operands[0].virtual_register.0, c);
             }
         }
 
