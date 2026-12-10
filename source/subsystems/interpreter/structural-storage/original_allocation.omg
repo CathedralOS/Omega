@@ -1,0 +1,161 @@
+// Shallowest original owned structural allocation resolution across call frames.
+// Mirrors `source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/original_allocation.rs`.
+
+use runtime_structural_storage.omg as ss;
+
+public const ALLOC_FOUND: u8 = 0u8;
+public const ALLOC_MISSING: u8 = 1u8;
+public const ALLOC_COMPETING: u8 = 2u8;
+
+public data FrameAllocationRow [copy] {
+    depth: u64;
+    machine_id: u64;
+    place_id: u64;
+    opaque_identity: u64;
+    path_len: u64;
+    seg0: u64;
+    seg1: u64;
+    is_owned: bool;
+}
+
+public data OriginalAllocationResult [copy] {
+    status: u8;
+    depth: u64;
+    machine_id: u64;
+    place_id: u64;
+    path_len: u64;
+}
+
+machine find_allocation_loop(
+    rows: @[FrameAllocationRow],
+    row_len: u64,
+    idx: u64,
+    target_id: u64,
+    target_len: u64,
+    target_seg0: u64,
+    target_seg1: u64,
+    has_best: bool,
+    best_depth: u64,
+    best_machine: u64,
+    best_place: u64,
+    best_path_len: u64,
+    competing: bool
+) -> OriginalAllocationResult
+    requires row_len <= rows.length
+    terminates?
+{
+    transition (idx >= row_len) {
+        true -> {
+            transition (competing) {
+                true -> OriginalAllocationResult {
+                        status: ALLOC_COMPETING,
+                        depth: 0u64,
+                        machine_id: 0u64,
+                        place_id: 0u64,
+                        path_len: 0u64
+                    },
+                false -> {
+                    transition (has_best) {
+                        true ->
+                            OriginalAllocationResult {
+                                status: ALLOC_FOUND,
+                                depth: best_depth,
+                                machine_id: best_machine,
+                                place_id: best_place,
+                                path_len: best_path_len
+                            },
+                        false -> OriginalAllocationResult {
+                                status: ALLOC_MISSING,
+                                depth: 0u64,
+                                machine_id: 0u64,
+                                place_id: 0u64,
+                                path_len: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let row: FrameAllocationRow = rows[idx];
+            let matches: bool = row.is_owned && row.opaque_identity == target_id && |ss|::path_is_prefix(
+                row.path_len,
+                row.seg0,
+                row.seg1,
+                target_len,
+                target_seg0,
+                target_seg1
+            );
+            transition (!matches) {
+                true ->
+                    find_allocation_loop(
+                        rows,
+                        row_len,
+                        idx + 1u64,
+                        target_id,
+                        target_len,
+                        target_seg0,
+                        target_seg1,
+                        has_best,
+                        best_depth,
+                        best_machine,
+                        best_place,
+                        best_path_len,
+                        competing
+                    ),
+                false -> {
+                    transition (!has_best || row.path_len < best_path_len) {
+                        true ->
+                            find_allocation_loop(
+                                rows,
+                                row_len,
+                                idx + 1u64,
+                                target_id,
+                                target_len,
+                                target_seg0,
+                                target_seg1,
+                                true,
+                                row.depth,
+                                row.machine_id,
+                                row.place_id,
+                                row.path_len,
+                                false
+                            ),
+                        false -> {
+                            let next_comp: bool = competing || row.path_len == best_path_len;
+                            find_allocation_loop(
+                                rows,
+                                row_len,
+                                idx + 1u64,
+                                target_id,
+                                target_len,
+                                target_seg0,
+                                target_seg1,
+                                has_best,
+                                best_depth,
+                                best_machine,
+                                best_place,
+                                best_path_len,
+                                next_comp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalExecution::owned_allocation_at`.
+public machine owned_allocation_at(
+    rows: @[FrameAllocationRow],
+    row_len: u64,
+    target_id: u64,
+    target_len: u64,
+    target_seg0: u64,
+    target_seg1: u64
+) -> OriginalAllocationResult
+    requires row_len <= rows.length
+    terminates?
+{
+    find_allocation_loop(rows, row_len, 0u64, target_id, target_len, target_seg0, target_seg1, false, 0u64, 0u64, 0u64, 0u64, false)
+}

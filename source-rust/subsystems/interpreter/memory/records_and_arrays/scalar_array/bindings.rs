@@ -87,6 +87,9 @@ impl ScalarArrayBindings {
     }
 
     pub(crate) fn collect_retired(&mut self, mut retained: impl FnMut(PlaceId) -> bool) {
+        if !self.has_retired() {
+            return;
+        }
         self.rows
             .retain(|place, binding| binding.live || retained(*place));
     }

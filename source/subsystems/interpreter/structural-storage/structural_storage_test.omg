@@ -1,0 +1,197 @@
+// Unit tests for interpreter structural storage, original allocation
+// resolution, and scalar array binding retirement/GC.
+
+use runtime_structural_storage.omg as ss;
+use original_allocation.omg as oa;
+use scalar_array_bindings.omg as sab;
+
+public trait InterpreterStructuralStorageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_host_atoms_invalidation_and_export()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted by opaque_identity.
+    mutable atoms: [|ss|::HostAtomRow; 3] = [
+        |ss|::HostAtomRow {
+            opaque_identity: 10u64,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64,
+            payload_kind: |ss|::HOST_OPAQUE,
+            host_identity: 100u64
+        },
+        |ss|::HostAtomRow {
+            opaque_identity: 20u64,
+            path_len: 1u64,
+            seg0: 3u64,
+            seg1: 0u64,
+            payload_kind: |ss|::HOST_MATERIALIZED,
+            host_identity: 200u64
+        },
+        |ss|::HostAtomRow {
+            opaque_identity: 30u64,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64,
+            payload_kind: |ss|::HOST_OPAQUE,
+            host_identity: 300u64
+        }
+    ];
+
+    // Guest mutation check against component-lent host atoms.
+    assert_true(|ss|::require_guest_storage_mutation(@atoms[..], 3u64, 20u64, 2u64, 3u64, 7u64) == |ss|::SS_ERR_OPAQUE_COMPONENT_LOAN);
+    assert_true(|ss|::require_guest_storage_mutation(@atoms[..], 3u64, 20u64, 1u64, 4u64, 0u64) == |ss|::SS_OK);
+    assert_true(|ss|::require_guest_storage_mutation(@atoms[..], 0u64, 20u64, 1u64, 3u64, 0u64) == |ss|::SS_OK);
+
+    // Export and forward before mutation.
+    let exp_ok: |ss|::ExportAtomResult = |ss|::export_host_atom(@atoms[..], 3u64, 10u64, 0u64, 0u64, 0u64);
+    assert_true(exp_ok.status == |ss|::SS_OK && exp_ok.rewritten && exp_ok.new_identity == 100u64);
+    let fwd_mat: |ss|::ExportAtomResult = |ss|::forward_host_atom(@atoms[..], 3u64, 20u64, 1u64, 3u64, 0u64);
+    assert_true(fwd_mat.status == |ss|::SS_OK && !fwd_mat.rewritten);
+    let fwd_opq: |ss|::ExportAtomResult = |ss|::forward_host_atom(@atoms[..], 3u64, 30u64, 0u64, 0u64, 0u64);
+    assert_true(fwd_opq.status == |ss|::SS_OK && fwd_opq.rewritten && fwd_opq.new_identity == 300u64);
+
+    // Invalidating child [3, 7] marks ancestor [3] on identity 20 as Modified,
+    // leaving identities 10 and 30 untouched.
+    let changed_count: u64 = |ss|::invalidate_host_atoms(@mutable atoms[..], 3u64, 20u64, 2u64, 3u64, 7u64);
+    assert_true(changed_count == 1u64);
+    assert_true(atoms[0u64].payload_kind == |ss|::HOST_OPAQUE);
+    assert_true(atoms[1u64].payload_kind == |ss|::HOST_MODIFIED);
+    assert_true(atoms[2u64].payload_kind == |ss|::HOST_OPAQUE);
+
+    // Exporting under a Modified ancestor is rejected.
+    let exp_mod: |ss|::ExportAtomResult = |ss|::export_host_atom(@atoms[..], 3u64, 20u64, 2u64, 3u64, 7u64);
+    assert_true(exp_mod.status == |ss|::SS_ERR_MODIFIED_HOST_EXPORT);
+}
+
+machine test_original_owned_allocation_resolution()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|oa|::FrameAllocationRow; 3] = [
+        |oa|::FrameAllocationRow {
+            depth: 0u64,
+            machine_id: 1u64,
+            place_id: 1u64,
+            opaque_identity: 55u64,
+            path_len: 1u64,
+            seg0: 2u64,
+            seg1: 0u64,
+            is_owned: true
+        },
+        |oa|::FrameAllocationRow {
+            depth: 1u64,
+            machine_id: 2u64,
+            place_id: 2u64,
+            opaque_identity: 55u64,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64,
+            is_owned: false
+        },
+        |oa|::FrameAllocationRow {
+            depth: 2u64,
+            machine_id: 3u64,
+            place_id: 3u64,
+            opaque_identity: 55u64,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64,
+            is_owned: true
+        }
+    ];
+    // Shallowest owned ancestor is depth=2, path_len=0 (borrow at depth=1 ignored).
+    let res: |oa|::OriginalAllocationResult = |oa|::owned_allocation_at(@rows[..], 3u64, 55u64, 2u64, 2u64, 9u64);
+    assert_true(res.status == |oa|::ALLOC_FOUND && res.depth == 2u64 && res.place_id == 3u64 && res.path_len == 0u64);
+
+    // Equal-depth competing owned allocations rejected.
+    let tie_rows: [|oa|::FrameAllocationRow; 2] = [
+        |oa|::FrameAllocationRow {
+            depth: 0u64,
+            machine_id: 1u64,
+            place_id: 1u64,
+            opaque_identity: 55u64,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64,
+            is_owned: true
+        },
+        |oa|::FrameAllocationRow {
+            depth: 1u64,
+            machine_id: 2u64,
+            place_id: 2u64,
+            opaque_identity: 55u64,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64,
+            is_owned: true
+        }
+    ];
+    assert_true(|oa|::owned_allocation_at(@tie_rows[..], 2u64, 55u64, 1u64, 2u64, 0u64).status == |oa|::ALLOC_COMPETING);
+    assert_true(|oa|::owned_allocation_at(@tie_rows[..], 2u64, 99u64, 0u64, 0u64, 0u64).status == |oa|::ALLOC_MISSING);
+}
+
+machine test_scalar_array_bindings_retirement_and_gc()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_row: |sab|::BindingRow = |sab|::BindingRow {
+        place_id: 0u64,
+        live: false,
+        backing_id: 0u64,
+        payload_cells: 0u64
+    };
+    mutable rows: [|sab|::BindingRow; 4] = [empty_row, empty_row, empty_row, empty_row];
+    let init_state: |sab|::BindingsState = |sab|::BindingsState {
+        row_len: 0u64,
+        live_count: 0u64,
+        budget: |sab|::CellBudget { live_cells: 0u64, peak_cells: 0u64, limit_cells: 2u64 }
+    };
+
+    // Publish place 1 with 1 payload cell -> 2 live cells (1 row + 1 payload).
+    let p1: |sab|::BindingsOpResult = |sab|::bindings_publish(@mutable rows[..], init_state, 1u64, 777u64, 1u64);
+    assert_true(p1.status == |sab|::SAB_OK && p1.state.budget.live_cells == 2u64 && !|sab|::bindings_has_retired(p1.state));
+
+    // Retire place 1: live lookup misses, backing preserved, cells stay 2, rebinding refused.
+    let s2: |sab|::BindingsState = |sab|::bindings_remove(@mutable rows[..], p1.state, 1u64);
+    assert_true(|sab|::bindings_has_retired(s2) && s2.budget.live_cells == 2u64);
+    assert_true(!|sab|::bindings_get_live(@rows[..], s2, 1u64).found);
+    let bk: |sab|::BindingLookup = |sab|::bindings_get_backing(@rows[..], s2, 1u64);
+    assert_true(bk.found && bk.backing_id == 777u64);
+    assert_true(|sab|::bindings_publish(@mutable rows[..], s2, 1u64, 888u64, 1u64).status == |sab|::SAB_ERR_OCCUPIED);
+
+    // GC while place 1 is retained keeps backing and 2 cells.
+    let s3: |sab|::BindingsState = |sab|::bindings_collect_retired(@mutable rows[..], s2, true, 1u64);
+    assert_true(s3.row_len == 1u64 && s3.budget.live_cells == 2u64);
+
+    // GC with no retained loans frees both row and payload cells (live_cells = 0).
+    let s4: |sab|::BindingsState = |sab|::bindings_collect_retired(@mutable rows[..], s3, false, 0u64);
+    assert_true(s4.row_len == 0u64 && s4.budget.live_cells == 0u64 && s4.budget.peak_cells == 2u64);
+
+    // Rebinding place 1 now succeeds cleanly.
+    let p2: |sab|::BindingsOpResult = |sab|::bindings_publish(@mutable rows[..], s4, 1u64, 999u64, 1u64);
+    assert_true(p2.status == |sab|::SAB_OK && p2.state.budget.live_cells == 2u64);
+}

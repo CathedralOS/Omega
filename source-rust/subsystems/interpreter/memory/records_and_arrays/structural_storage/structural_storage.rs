@@ -97,16 +97,35 @@ pub(crate) enum HostStructuralPayload {
     Modified,
 }
 
+fn identity_bounds(
+    identity: u64,
+) -> (
+    std::ops::Bound<StructuralRuntimePlace>,
+    std::ops::Bound<StructuralRuntimePlace>,
+) {
+    let lower = Included(StructuralRuntimePlace::identity_start(identity));
+    let upper = identity.checked_add(1).map_or(Unbounded, |next| {
+        Excluded(StructuralRuntimePlace::identity_start(next))
+    });
+    (lower, upper)
+}
+
 impl crate::engine::execution::TerminalExecution<'_> {
     pub(crate) fn require_guest_storage_mutation(
         &self,
         changed: &StructuralRuntimePlace,
     ) -> Result<(), crate::boundary::errors::TerminalInterpretError> {
-        if self.component_lent_host_atoms.keys().any(|lender| {
-            lender.opaque_identity == changed.opaque_identity
-                && (changed.path.starts_with(&lender.path)
-                    || lender.path.starts_with(&changed.path))
-        }) {
+        if self.component_lent_host_atoms.is_empty() {
+            return Ok(());
+        }
+        if self
+            .component_lent_host_atoms
+            .as_map()
+            .range(identity_bounds(changed.opaque_identity))
+            .any(|(lender, _)| {
+                changed.path.starts_with(&lender.path) || lender.path.starts_with(&changed.path)
+            })
+        {
             return Err(
                 crate::boundary::errors::TerminalInterpretError::UnsupportedSemanticVariant(
                     "opaque component loan lacks original guest storage for mutation",
@@ -117,15 +136,38 @@ impl crate::engine::execution::TerminalExecution<'_> {
     }
 
     pub(crate) fn invalidate_stored_provenance(&mut self, changed: &StructuralRuntimePlace) {
-        self.provider_storage.completed_profiles.retain(|home, _| {
-            home.opaque_identity != changed.opaque_identity
-                || (!changed.path.starts_with(&home.path) && !home.path.starts_with(&changed.path))
-        });
-        for (home, payload) in self.structural_host_atoms.iter_mut() {
-            if home.opaque_identity == changed.opaque_identity
-                && changed.path.starts_with(&home.path)
-            {
-                *payload = HostStructuralPayload::Modified;
+        if !self.provider_storage.completed_profiles.is_empty()
+            && self
+                .provider_storage
+                .completed_profiles
+                .as_map()
+                .range(identity_bounds(changed.opaque_identity))
+                .any(|(home, _)| {
+                    changed.path.starts_with(&home.path) || home.path.starts_with(&changed.path)
+                })
+        {
+            self.provider_storage.completed_profiles.retain(|home, _| {
+                home.opaque_identity != changed.opaque_identity
+                    || (!changed.path.starts_with(&home.path)
+                        && !home.path.starts_with(&changed.path))
+            });
+        }
+        if !self.structural_host_atoms.is_empty()
+            && self
+                .structural_host_atoms
+                .as_map()
+                .range(identity_bounds(changed.opaque_identity))
+                .any(|(home, payload)| {
+                    changed.path.starts_with(&home.path)
+                        && !matches!(payload, HostStructuralPayload::Modified)
+                })
+        {
+            for (home, payload) in self.structural_host_atoms.iter_mut() {
+                if home.opaque_identity == changed.opaque_identity
+                    && changed.path.starts_with(&home.path)
+                {
+                    *payload = HostStructuralPayload::Modified;
+                }
             }
         }
     }
@@ -134,6 +176,9 @@ impl crate::engine::execution::TerminalExecution<'_> {
         &self,
         value: &mut crate::boundary::values::TerminalStructuralValue,
     ) -> Result<(), crate::boundary::errors::TerminalInterpretError> {
+        if self.structural_host_atoms.is_empty() {
+            return Ok(());
+        }
         let home = StructuralRuntimePlace::from(&*value);
         if let Some(
             HostStructuralPayload::Opaque(identity) | HostStructuralPayload::Materialized(identity),
@@ -143,11 +188,16 @@ impl crate::engine::execution::TerminalExecution<'_> {
             value.path.clear();
             return Ok(());
         }
-        if self.structural_host_atoms.iter().any(|(parent, payload)| {
-            parent.opaque_identity == home.opaque_identity
-                && home.path.starts_with(&parent.path)
-                && matches!(payload, HostStructuralPayload::Modified)
-        }) {
+        let lower = StructuralRuntimePlace::identity_start(home.opaque_identity);
+        if self
+            .structural_host_atoms
+            .as_map()
+            .range((Included(&lower), Included(&home)))
+            .any(|(parent, payload)| {
+                home.path.starts_with(&parent.path)
+                    && matches!(payload, HostStructuralPayload::Modified)
+            })
+        {
             return Err(
                 crate::boundary::errors::TerminalInterpretError::UnsupportedSemanticVariant(
                     "modified host structural payload requires materialized host export",
@@ -161,6 +211,9 @@ impl crate::engine::execution::TerminalExecution<'_> {
         &self,
         value: &mut crate::boundary::values::TerminalStructuralValue,
     ) -> Option<StructuralRuntimePlace> {
+        if self.structural_host_atoms.is_empty() {
+            return None;
+        }
         let home = StructuralRuntimePlace::from(&*value);
         if let Some(HostStructuralPayload::Opaque(identity)) = self.structural_host_atoms.get(&home)
         {

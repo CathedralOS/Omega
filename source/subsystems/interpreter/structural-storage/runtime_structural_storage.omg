@@ -1,0 +1,395 @@
+// Structural host atom storage, identity-scoped guest mutation checks,
+// stored provenance invalidation, and host atom export/forwarding.
+// Mirrors `source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/structural_storage.rs`.
+
+public const HOST_ACTIVATION: u8 = 0u8;
+public const HOST_OPAQUE: u8 = 1u8;
+public const HOST_MATERIALIZED: u8 = 2u8;
+public const HOST_MODIFIED: u8 = 3u8;
+
+public const SS_OK: u8 = 0u8;
+public const SS_ERR_OPAQUE_COMPONENT_LOAN: u8 = 1u8;
+public const SS_ERR_MODIFIED_HOST_EXPORT: u8 = 2u8;
+
+// Compact sorted row modeling `(StructuralRuntimePlace, HostStructuralPayload)`.
+// Paths are modeled by `(path_len, seg0, seg1)` up to depth 2 for exact prefix
+// tests on sorted tables.
+public data HostAtomRow [copy] {
+    opaque_identity: u64;
+    path_len: u64;
+    seg0: u64;
+    seg1: u64;
+    payload_kind: u8;
+    host_identity: u64;
+}
+
+public data ExportAtomResult [copy] {
+    status: u8;
+    rewritten: bool;
+    new_identity: u64;
+    new_path_len: u64;
+}
+
+public machine path_is_prefix(
+    prefix_len: u64,
+    p_seg0: u64,
+    p_seg1: u64,
+    full_len: u64,
+    f_seg0: u64,
+    f_seg1: u64
+) -> bool {
+    transition (prefix_len > full_len) {
+        true -> false,
+        false -> {
+            transition (prefix_len == 0u64) {
+                true -> true,
+                false -> {
+                    transition (prefix_len == 1u64) {
+                        true -> {
+                            p_seg0 == f_seg0
+                        },
+                        false -> {
+                            p_seg0 == f_seg0 && p_seg1 == f_seg1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine paths_equal(
+    a_len: u64,
+    a_seg0: u64,
+    a_seg1: u64,
+    b_len: u64,
+    b_seg0: u64,
+    b_seg1: u64
+) -> bool {
+    a_len == b_len && path_is_prefix(a_len, a_seg0, a_seg1, b_len, b_seg0, b_seg1)
+}
+
+// Binary search for first index where `rows[i].opaque_identity >= target_id`.
+machine lower_bound_identity_loop(
+    rows: @[HostAtomRow],
+    lo: u64,
+    hi: u64,
+    target_id: u64
+) -> u64
+    requires lo <= hi && hi <= rows.length
+    terminates?
+{
+    transition (lo >= hi) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (rows[mid].opaque_identity < target_id) {
+                true -> lower_bound_identity_loop(rows, mid + 1u64, hi, target_id),
+                false -> lower_bound_identity_loop(rows, lo, mid, target_id)
+            }
+        }
+    }
+}
+
+// Mirrors `require_guest_storage_mutation` using identity-scoped range scan.
+machine check_lent_overlap_loop(
+    lent: @[HostAtomRow],
+    lent_len: u64,
+    idx: u64,
+    changed_id: u64,
+    changed_len: u64,
+    changed_seg0: u64,
+    changed_seg1: u64
+) -> u8
+    requires lent_len <= lent.length
+    terminates?
+{
+    transition (idx >= lent_len) {
+        true -> SS_OK,
+        false -> {
+            let row: HostAtomRow = lent[idx];
+            transition (row.opaque_identity != changed_id) {
+                true -> SS_OK,
+                false -> {
+                    let overlaps: bool = path_is_prefix(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1) || path_is_prefix(
+                        changed_len,
+                        changed_seg0,
+                        changed_seg1,
+                        row.path_len,
+                        row.seg0,
+                        row.seg1
+                    );
+                    transition (overlaps) {
+                        true -> SS_ERR_OPAQUE_COMPONENT_LOAN,
+                        false -> check_lent_overlap_loop(lent, lent_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine require_guest_storage_mutation(
+    lent: @[HostAtomRow],
+    lent_len: u64,
+    changed_id: u64,
+    changed_len: u64,
+    changed_seg0: u64,
+    changed_seg1: u64
+) -> u8
+    requires lent_len <= lent.length
+    terminates?
+{
+    transition (lent_len == 0u64) {
+        true -> SS_OK,
+        false -> {
+            let start: u64 = lower_bound_identity_loop(lent, 0u64, lent_len, changed_id);
+            check_lent_overlap_loop(lent, lent_len, start, changed_id, changed_len, changed_seg0, changed_seg1)
+        }
+    }
+}
+
+machine sat_inc_u64(
+    x: u64
+) -> u64 {
+    transition (x < 18446744073709551615u64) {
+        true -> {
+            x + 1u64
+        },
+        false -> 18446744073709551615u64
+    }
+}
+
+// Mirrors `invalidate_stored_provenance` host-atom invalidation (identity-scoped).
+machine invalidate_atoms_loop(
+    atoms: @mutable [HostAtomRow],
+    atom_len: u64,
+    idx: u64,
+    changed_id: u64,
+    changed_len: u64,
+    changed_seg0: u64,
+    changed_seg1: u64,
+    acc: u64
+) -> u64
+    requires atom_len <= atoms.length
+    terminates?
+{
+    transition (idx >= atom_len) {
+        true -> acc,
+        false -> {
+            let row: HostAtomRow = atoms[idx];
+            transition (row.opaque_identity != changed_id) {
+                true -> acc,
+                false -> {
+                    let is_ancestor: bool = path_is_prefix(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1);
+                    transition (is_ancestor) {
+                        true -> {
+                            atoms[idx] = HostAtomRow {
+                                opaque_identity: row.opaque_identity,
+                                path_len: row.path_len,
+                                seg0: row.seg0,
+                                seg1: row.seg1,
+                                payload_kind: HOST_MODIFIED,
+                                host_identity: row.host_identity
+                            };
+                            invalidate_atoms_loop(atoms, atom_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, sat_inc_u64(acc))
+                        },
+                        false -> invalidate_atoms_loop(atoms, atom_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine invalidate_host_atoms(
+    atoms: @mutable [HostAtomRow],
+    atom_len: u64,
+    changed_id: u64,
+    changed_len: u64,
+    changed_seg0: u64,
+    changed_seg1: u64
+) -> u64
+    requires atom_len <= atoms.length
+    terminates?
+{
+    transition (atom_len == 0u64) {
+        true -> 0u64,
+        false -> {
+            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, changed_id);
+            invalidate_atoms_loop(atoms, atom_len, start, changed_id, changed_len, changed_seg0, changed_seg1, 0u64)
+        }
+    }
+}
+
+// Mirrors `export_host_atom` with empty fast path and identity-scoped scan.
+machine export_atom_scan_loop(
+    atoms: @[HostAtomRow],
+    atom_len: u64,
+    idx: u64,
+    val_id: u64,
+    val_len: u64,
+    val_seg0: u64,
+    val_seg1: u64,
+    saw_modified_ancestor: bool
+) -> ExportAtomResult
+    requires atom_len <= atoms.length
+    terminates?
+{
+    transition (idx >= atom_len) {
+        true -> {
+            transition (saw_modified_ancestor) {
+                true -> ExportAtomResult {
+                        status: SS_ERR_MODIFIED_HOST_EXPORT,
+                        rewritten: false,
+                        new_identity: val_id,
+                        new_path_len: val_len
+                    },
+                false -> ExportAtomResult {
+                        status: SS_OK,
+                        rewritten: false,
+                        new_identity: val_id,
+                        new_path_len: val_len
+                    }
+            }
+        },
+        false -> {
+            let row: HostAtomRow = atoms[idx];
+            transition (row.opaque_identity != val_id) {
+                true -> {
+                    transition (saw_modified_ancestor) {
+                        true -> ExportAtomResult {
+                                status: SS_ERR_MODIFIED_HOST_EXPORT,
+                                rewritten: false,
+                                new_identity: val_id,
+                                new_path_len: val_len
+                            },
+                        false -> ExportAtomResult {
+                                status: SS_OK,
+                                rewritten: false,
+                                new_identity: val_id,
+                                new_path_len: val_len
+                            }
+                    }
+                },
+                false -> {
+                    let exact: bool = paths_equal(row.path_len, row.seg0, row.seg1, val_len, val_seg0, val_seg1);
+                    transition (exact && (row.payload_kind == HOST_OPAQUE || row.payload_kind == HOST_MATERIALIZED)) {
+                        true -> ExportAtomResult {
+                                status: SS_OK,
+                                rewritten: true,
+                                new_identity: row.host_identity,
+                                new_path_len: 0u64
+                            },
+                        false -> {
+                            let mod_anc: bool = saw_modified_ancestor || (row.payload_kind == HOST_MODIFIED && path_is_prefix(
+                                row.path_len,
+                                row.seg0,
+                                row.seg1,
+                                val_len,
+                                val_seg0,
+                                val_seg1
+                            ));
+                            export_atom_scan_loop(atoms, atom_len, idx + 1u64, val_id, val_len, val_seg0, val_seg1, mod_anc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine export_host_atom(
+    atoms: @[HostAtomRow],
+    atom_len: u64,
+    val_id: u64,
+    val_len: u64,
+    val_seg0: u64,
+    val_seg1: u64
+) -> ExportAtomResult
+    requires atom_len <= atoms.length
+    terminates?
+{
+    transition (atom_len == 0u64) {
+        true -> ExportAtomResult {
+                status: SS_OK,
+                rewritten: false,
+                new_identity: val_id,
+                new_path_len: val_len
+            },
+        false -> {
+            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, val_id);
+            export_atom_scan_loop(atoms, atom_len, start, val_id, val_len, val_seg0, val_seg1, false)
+        }
+    }
+}
+
+// Mirrors `forward_host_atom`: rewrites exact Opaque host atoms only.
+machine forward_atom_scan_loop(
+    atoms: @[HostAtomRow],
+    atom_len: u64,
+    idx: u64,
+    val_id: u64,
+    val_len: u64,
+    val_seg0: u64,
+    val_seg1: u64
+) -> ExportAtomResult
+    requires atom_len <= atoms.length
+    terminates?
+{
+    transition (idx >= atom_len) {
+        true -> ExportAtomResult {
+                status: SS_OK,
+                rewritten: false,
+                new_identity: val_id,
+                new_path_len: val_len
+            },
+        false -> {
+            let row: HostAtomRow = atoms[idx];
+            transition (row.opaque_identity != val_id) {
+                true -> ExportAtomResult {
+                        status: SS_OK,
+                        rewritten: false,
+                        new_identity: val_id,
+                        new_path_len: val_len
+                    },
+                false -> {
+                    transition (row.payload_kind == HOST_OPAQUE && paths_equal(row.path_len, row.seg0, row.seg1, val_len, val_seg0, val_seg1)) {
+                        true -> ExportAtomResult {
+                                status: SS_OK,
+                                rewritten: true,
+                                new_identity: row.host_identity,
+                                new_path_len: 0u64
+                            },
+                        false -> forward_atom_scan_loop(atoms, atom_len, idx + 1u64, val_id, val_len, val_seg0, val_seg1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine forward_host_atom(
+    atoms: @[HostAtomRow],
+    atom_len: u64,
+    val_id: u64,
+    val_len: u64,
+    val_seg0: u64,
+    val_seg1: u64
+) -> ExportAtomResult
+    requires atom_len <= atoms.length
+    terminates?
+{
+    transition (atom_len == 0u64) {
+        true -> ExportAtomResult {
+                status: SS_OK,
+                rewritten: false,
+                new_identity: val_id,
+                new_path_len: val_len
+            },
+        false -> {
+            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, val_id);
+            forward_atom_scan_loop(atoms, atom_len, start, val_id, val_len, val_seg0, val_seg1)
+        }
+    }
+}
