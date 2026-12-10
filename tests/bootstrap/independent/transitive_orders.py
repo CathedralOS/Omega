@@ -2810,6 +2810,92 @@ machine main() -> u8 terminates? {
     )
 
 
+def stable_shared_slice_read_guard_cases():
+    pos_src = rb"""
+data Out { tag: u8; }
+
+machine scan_punct(src: @[u8], idx: u64, out: @mutable Out) -> u8
+requires idx < src.length terminates? {
+    let b: u8 = src[idx];
+    transition b {
+        43 -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) {
+            true -> suffix(src, idx, out),
+            _ -> single(out)
+        },
+        _ -> 0
+    }
+    machine suffix(src: @[u8], idx: u64, out: @mutable Out) -> u8
+    requires idx < src.length, idx + 1 < src.length terminates? {
+        out.tag = src[idx + 1];
+        42
+    }
+    machine single(out: @mutable Out) -> u8 terminates? {
+        out.tag = 1;
+        7
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable out: Out;
+    let r: u8 = scan_punct("+%", 0, @mutable out);
+    transition r == 42 && out.tag == 37 { true -> 42, _ -> 1 }
+}
+"""
+    neg_mut_slice = rb"""
+machine clear_buf(buf: @mutable [u8]) -> u8 requires buf.length >= 1 terminates? {
+    buf[0] = 0;
+    0
+}
+
+machine bad(buf: @mutable [u8]) -> u8 requires buf.length >= 1 terminates? {
+    transition buf[0] > 0 {
+        true -> {
+            let _z: u8 = clear_buf(buf);
+            buf[0] - 1
+        },
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable b: [u8; 2] = [5, 6];
+    bad(@mutable b[..])
+}
+"""
+    neg_mut_index = rb"""
+data Box { i: u64; }
+machine bump(bx: @mutable Box) -> u8 terminates? { bx.i = 1; 0 }
+
+machine bad(src: @[u8], bx: @mutable Box) -> u8 requires src.length >= 2 terminates? {
+    transition bx.i < src.length && src[bx.i] > 0 {
+        true -> {
+            let _z: u8 = bump(bx);
+            src[bx.i]
+        },
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable bx: Box;
+    bx.i = 0;
+    bad("ab", @mutable bx)
+}
+"""
+    return (
+        [
+            ("stable-shared-slice-read-guard",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("mutable-slice-read-guard-not-stable-refused",
+             encode([("app", 0)], [], [(0, neg_mut_slice)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-index-slice-read-guard-not-stable-refused",
+             encode([("app", 0)], [], [(0, neg_mut_index)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2897,4 +2983,7 @@ if __name__ == "__main__":
     ig_pos, ig_neg = impure_guard_call_bounds_cases()
     programs.extend(ig_pos)
     refusals.extend(ig_neg)
+    ss_pos, ss_neg = stable_shared_slice_read_guard_cases()
+    programs.extend(ss_pos)
+    refusals.extend(ss_neg)
     run_cases(__doc__, programs, refusals)
