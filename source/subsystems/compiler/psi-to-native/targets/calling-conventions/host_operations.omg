@@ -1,0 +1,537 @@
+// Host capability and host operation catalogs, external binding descriptors,
+// and x86-64 interrupt gate address fragment validation and assembly.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/host_operations.rs` 1:1.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {backend_target}/target_profile.omg as tp;
+
+// HostCapability built-in tags (0 = Unknown, 1..=11 = built-in, 255 = Custom).
+public const CAP_UNKNOWN: u8 = 0u8;
+public const CAP_PROCESS: u8 = 1u8;
+public const CAP_STDIN: u8 = 2u8;
+public const CAP_STDOUT: u8 = 3u8;
+public const CAP_STDERR: u8 = 4u8;
+public const CAP_CLOCK: u8 = 5u8;
+public const CAP_INPUT: u8 = 6u8;
+public const CAP_GUI: u8 = 7u8;
+public const CAP_FILESYSTEM: u8 = 8u8;
+public const CAP_MATH: u8 = 9u8;
+public const CAP_OBJECTIVE_C: u8 = 10u8;
+public const CAP_CORE_GRAPHICS: u8 = 11u8;
+public const CAP_CUSTOM: u8 = 255u8;
+
+// HostOperation built-in tags (0 = Unknown, 1..=95 = built-in, 255 = Custom).
+public const OP_UNKNOWN: u8 = 0u8;
+public const OP_EXIT: u8 = 1u8;
+public const OP_EXIT_GROUP: u8 = 2u8;
+public const OP_EXIT_PROCESS: u8 = 3u8;
+public const OP_GET_STD_HANDLE: u8 = 4u8;
+public const OP_READ: u8 = 5u8;
+public const OP_READ_FILE: u8 = 6u8;
+public const OP_WRITE: u8 = 7u8;
+public const OP_WRITE_FILE: u8 = 8u8;
+public const OP_PREAD: u8 = 9u8;
+public const OP_PWRITE: u8 = 10u8;
+public const OP_OPEN: u8 = 11u8;
+public const OP_CREATE_FILE: u8 = 12u8;
+public const OP_CREAT: u8 = 13u8;
+public const OP_CLOSE: u8 = 14u8;
+public const OP_CLOSE_HANDLE: u8 = 15u8;
+public const OP_UNLINK: u8 = 16u8;
+public const OP_SEEK: u8 = 17u8;
+public const OP_MAKE_DIR: u8 = 18u8;
+public const OP_REMOVE_DIR: u8 = 19u8;
+public const OP_OPEN_AT: u8 = 20u8;
+public const OP_UNLINK_AT: u8 = 21u8;
+public const OP_CHMOD: u8 = 22u8;
+public const OP_FCHMOD: u8 = 23u8;
+public const OP_RENAME: u8 = 24u8;
+public const OP_LINK: u8 = 25u8;
+public const OP_SYMLINK: u8 = 26u8;
+public const OP_READ_LINK: u8 = 27u8;
+public const OP_READ_DIR: u8 = 28u8;
+public const OP_FIND_FIRST: u8 = 29u8;
+public const OP_FIND_NEXT: u8 = 30u8;
+public const OP_FIND_CLOSE: u8 = 31u8;
+public const OP_CREATE_HARD_LINK: u8 = 32u8;
+public const OP_GET_OSF_HANDLE: u8 = 33u8;
+public const OP_FINAL_PATH_NAME_BY_HANDLE: u8 = 34u8;
+public const OP_SET_FILE_TIME: u8 = 35u8;
+public const OP_LOCK_FILE_EX: u8 = 36u8;
+public const OP_UNLOCK_FILE: u8 = 37u8;
+public const OP_GET_LAST_ERROR: u8 = 38u8;
+public const OP_STAT: u8 = 39u8;
+public const OP_FSTAT: u8 = 40u8;
+public const OP_LSTAT: u8 = 41u8;
+public const OP_REALPATH: u8 = 42u8;
+public const OP_SET_LEN: u8 = 43u8;
+public const OP_SET_FILE_TIMES: u8 = 44u8;
+public const OP_SYNC: u8 = 45u8;
+public const OP_DUP: u8 = 46u8;
+public const OP_FLOCK: u8 = 47u8;
+public const OP_CHOWN: u8 = 48u8;
+public const OP_LCHOWN: u8 = 49u8;
+public const OP_FCHOWN: u8 = 50u8;
+public const OP_OPEN_CREATE: u8 = 51u8;
+public const OP_READ_ERRNO: u8 = 52u8;
+public const OP_ROUND_NEAREST: u8 = 53u8;
+public const OP_SQUARE_ROOT: u8 = 54u8;
+public const OP_HYPOTENUSE: u8 = 55u8;
+public const OP_FUSED_MULTIPLY_ADD: u8 = 56u8;
+public const OP_GET_CLASS: u8 = 57u8;
+public const OP_REGISTER_SELECTOR: u8 = 58u8;
+public const OP_MSG_SEND: u8 = 59u8;
+public const OP_MSG_SEND_SCALAR: u8 = 60u8;
+public const OP_MSG_SEND_STRING: u8 = 61u8;
+public const OP_MSG_SEND_RECT: u8 = 62u8;
+public const OP_MSG_SEND_SCALAR4: u8 = 63u8;
+public const OP_MSG_SEND_IMAGE_SIZE: u8 = 64u8;
+public const OP_MSG_SEND_BYTE_STRING: u8 = 65u8;
+public const OP_POOL_PUSH: u8 = 66u8;
+public const OP_POOL_POP: u8 = 67u8;
+public const OP_RECT_MAX_X: u8 = 68u8;
+public const OP_RECT_MAX_Y: u8 = 69u8;
+public const OP_COLOR_SPACE_RGB: u8 = 70u8;
+public const OP_BITMAP_CONTEXT: u8 = 71u8;
+public const OP_BITMAP_CONTEXT_IMAGE: u8 = 72u8;
+public const OP_IMAGE_WIDTH: u8 = 73u8;
+public const OP_CONTEXT_RELEASE: u8 = 74u8;
+public const OP_IMAGE_RELEASE: u8 = 75u8;
+public const OP_EVENT_SOURCE_KEY_STATE: u8 = 76u8;
+public const OP_SLEEP: u8 = 77u8;
+public const OP_SLEEP_POLL: u8 = 78u8;
+public const OP_TICK_COUNT: u8 = 79u8;
+public const OP_MONOTONIC_TICKS: u8 = 80u8;
+public const OP_MONOTONIC_TICKS_PER_SECOND: u8 = 81u8;
+public const OP_WALL_CLOCK_RAW: u8 = 82u8;
+public const OP_WALL_CLOCK_UNITS_PER_SECOND: u8 = 83u8;
+public const OP_WALL_CLOCK_EPOCH_OFFSET_SECONDS: u8 = 84u8;
+public const OP_KEY_STATE: u8 = 85u8;
+public const OP_DC_CREATE: u8 = 86u8;
+public const OP_GET_DC: u8 = 87u8;
+public const OP_WINDOW_CREATE: u8 = 88u8;
+public const OP_BLIT: u8 = 89u8;
+public const OP_MSG_PEEK: u8 = 90u8;
+public const OP_MSG_TRANSLATE: u8 = 91u8;
+public const OP_MSG_DISPATCH: u8 = 92u8;
+public const OP_IS_WINDOW: u8 = 93u8;
+public const OP_WINDOW_DESTROY: u8 = 94u8;
+public const OP_FOREGROUND_WINDOW: u8 = 95u8;
+public const OP_BUILTIN_COUNT: u8 = 95u8;
+public const OP_CUSTOM: u8 = 255u8;
+
+// InterruptGateAddress error codes.
+public const GATE_OK: u8 = 0u8;
+public const GATE_ERR_NOT_BITS_PLACEMENT: u8 = 1u8;
+public const GATE_ERR_EXCEEDS_CONTAINER: u8 = 2u8;
+public const GATE_ERR_DUPLICATE_BIT: u8 = 3u8;
+public const GATE_ERR_COORDINATE_OVERFLOW: u8 = 4u8;
+public const GATE_ERR_PRECEDES_GATE: u8 = 5u8;
+public const GATE_ERR_UNALIGNED_OR_DISJOINT_GATE: u8 = 6u8;
+public const GATE_ERR_INCOMPLETE_64_BITS: u8 = 7u8;
+public const GATE_ERR_OFFSET_OVERFLOW: u8 = 8u8;
+public const GATE_ERR_EXCEEDS_TABLE: u8 = 9u8;
+
+public data FunctionFieldLocation [copy] {
+    selector: [u8; 32];
+    formal: u32;
+    byte_offset: u32;
+}
+
+public data BitPlacementInput [copy] {
+    is_bits: bool;
+    container: u64;
+    container_width: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    width: u64;
+}
+
+public data InterruptGateAddressResult [copy] {
+    error: u8;
+    envelope_offset: u32;
+    gate_byte_offset: u32;
+}
+
+public machine host_capability_name(
+    cap: u8
+) -> @[u8] {
+    match cap {
+        0u8 -> "<unknown>",
+        1u8 -> "Process",
+        2u8 -> "Stdin",
+        3u8 -> "Stdout",
+        4u8 -> "Stderr",
+        5u8 -> "Clock",
+        6u8 -> "Input",
+        7u8 -> "Gui",
+        8u8 -> "Filesystem",
+        9u8 -> "Math",
+        10u8 -> "ObjectiveC",
+        11u8 -> "CoreGraphics",
+        _ -> "<custom>"
+    }
+}
+
+public machine host_capability_from_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    walk(name, 1u8)
+
+    machine walk(
+        name: @[u8],
+        cap: u8
+    ) -> u8
+        requires cap <= 12u8
+        terminates?
+    {
+        transition cap <= 11u8 {
+            true -> {
+                transition |tp|::bytes_eq(name, host_capability_name(cap)) {
+                    true -> cap,
+                    _ -> walk(name, cap + 1u8)
+                }
+            },
+            _ -> CAP_CUSTOM
+        }
+    }
+}
+
+public machine host_operation_name(
+    op: u8
+) -> @[u8] {
+    match op {
+        0u8 -> "<unknown>",
+        1u8 -> "exit",
+        2u8 -> "exit_group",
+        3u8 -> "exit_process",
+        4u8 -> "get_std_handle",
+        5u8 -> "read",
+        6u8 -> "read_file",
+        7u8 -> "write",
+        8u8 -> "write_file",
+        9u8 -> "pread",
+        10u8 -> "pwrite",
+        11u8 -> "open",
+        12u8 -> "open_path_handle",
+        13u8 -> "creat",
+        14u8 -> "close",
+        15u8 -> "close_handle",
+        16u8 -> "unlink",
+        17u8 -> "lseek",
+        18u8 -> "mkdir",
+        19u8 -> "rmdir",
+        20u8 -> "openat",
+        21u8 -> "unlinkat",
+        22u8 -> "chmod",
+        23u8 -> "fchmod",
+        24u8 -> "rename",
+        25u8 -> "link",
+        26u8 -> "symlink",
+        27u8 -> "readlink",
+        28u8 -> "getdirentries64",
+        29u8 -> "find_first",
+        30u8 -> "find_next",
+        31u8 -> "find_close",
+        32u8 -> "create_hard_link",
+        33u8 -> "get_osfhandle",
+        34u8 -> "final_path_name_by_handle",
+        35u8 -> "set_file_time",
+        36u8 -> "lock_file_ex",
+        37u8 -> "unlock_file",
+        38u8 -> "get_last_error",
+        39u8 -> "stat",
+        40u8 -> "fstat",
+        41u8 -> "lstat",
+        42u8 -> "realpath",
+        43u8 -> "ftruncate",
+        44u8 -> "futimens",
+        45u8 -> "fsync",
+        46u8 -> "dup",
+        47u8 -> "flock",
+        48u8 -> "chown",
+        49u8 -> "lchown",
+        50u8 -> "fchown",
+        51u8 -> "open_create",
+        52u8 -> "read_errno",
+        53u8 -> "round_nearest",
+        54u8 -> "square_root",
+        55u8 -> "hypotenuse",
+        56u8 -> "fused_multiply_add",
+        57u8 -> "get_class",
+        58u8 -> "register_selector",
+        59u8 -> "send",
+        60u8 -> "send_scalar",
+        61u8 -> "send_string",
+        62u8 -> "send_rect",
+        63u8 -> "send_scalar4",
+        64u8 -> "send_image_size",
+        65u8 -> "send_byte_string",
+        66u8 -> "pool_push",
+        67u8 -> "pool_pop",
+        68u8 -> "rect_max_x",
+        69u8 -> "rect_max_y",
+        70u8 -> "color_space_rgb",
+        71u8 -> "bitmap_context",
+        72u8 -> "bitmap_context_image",
+        73u8 -> "image_width",
+        74u8 -> "context_release",
+        75u8 -> "image_release",
+        76u8 -> "event_source_key_state",
+        77u8 -> "sleep",
+        78u8 -> "sleep_poll",
+        79u8 -> "tick_count",
+        80u8 -> "monotonic_ticks",
+        81u8 -> "monotonic_ticks_per_second",
+        82u8 -> "wall_clock_raw",
+        83u8 -> "wall_clock_units_per_second",
+        84u8 -> "wall_clock_epoch_offset_seconds",
+        85u8 -> "key_state",
+        86u8 -> "dc_create",
+        87u8 -> "get_dc",
+        88u8 -> "window_create",
+        89u8 -> "blit",
+        90u8 -> "msg_peek",
+        91u8 -> "msg_translate",
+        92u8 -> "msg_dispatch",
+        93u8 -> "is_window",
+        94u8 -> "window_destroy",
+        95u8 -> "foreground_window",
+        _ -> "<custom>"
+    }
+}
+
+public machine host_operation_from_name(
+    name: @[u8]
+) -> u8
+    terminates?
+{
+    walk(name, 1u8)
+
+    machine walk(
+        name: @[u8],
+        op: u8
+    ) -> u8
+        requires op <= 96u8
+        terminates?
+    {
+        transition op <= 95u8 {
+            true -> {
+                transition |tp|::bytes_eq(name, host_operation_name(op)) {
+                    true -> op,
+                    _ -> walk(name, op + 1u8)
+                }
+            },
+            _ -> OP_CUSTOM
+        }
+    }
+}
+
+data BitLoopState [copy] {
+    error: u8;
+    covered: u64;
+    has_gate: bool;
+    gate: u64;
+}
+
+// Mirrors `interrupt_gate_address`: validates scattered 64-bit x86-64 IDT gate
+// address fragments (`0..=15` at gate+0..15, `16..=63` at gate+48..95) against
+// `table_bytes` and computes `(envelope_offset, gate_byte_offset)`.
+public machine interrupt_gate_address(
+    placements: @[BitPlacementInput],
+    table_bytes: u32
+) -> InterruptGateAddressResult
+    terminates?
+{
+    walk_placements(placements, table_bytes as u64, 0u64, 0u64, false, 0u64, false, 0u64)
+
+    machine fail_gate(
+        err: u8
+    ) -> InterruptGateAddressResult {
+        InterruptGateAddressResult { error: err, envelope_offset: 0u32, gate_byte_offset: 0u32 }
+    }
+
+    machine walk_bits(
+        container: u64,
+        destination_lsb: u64,
+        source_lsb: u64,
+        width: u64,
+        bit: u64,
+        covered: u64,
+        has_gate: bool,
+        gate: u64
+    ) -> BitLoopState
+        requires width <= 64u64
+            && source_lsb <= 64u64
+            && destination_lsb <= 64u64
+            && source_lsb + width <= 64u64
+            && destination_lsb + width <= 64u64
+            && bit <= width
+        terminates?
+    {
+        transition bit < width {
+            true -> {
+                let source: u64 = source_lsb + bit;
+                let one_w: u64 in |numeric_policy|::Wrapping = 1u64 as + |numeric_policy|::Wrapping;
+                let shift_w: u64 in |numeric_policy|::Wrapping = source as + |numeric_policy|::Wrapping;
+                let flag_w: u64 in |numeric_policy|::Wrapping = one_w << shift_w;
+                let flag: u64 = flag_w as - |numeric_policy|::Wrapping;
+                transition (covered & flag) != 0u64 {
+                    true -> BitLoopState {
+                            error: GATE_ERR_DUPLICATE_BIT,
+                            covered: covered,
+                            has_gate: has_gate,
+                            gate: gate
+                        },
+                    _ -> {
+                        let next_cov: u64 = covered | flag;
+                        let hw_bit: u64 = match source <= 15u64 {
+                            true -> source,
+                            _ -> source + 32u64
+                        };
+                        transition container > 2305843009213693951u64 {
+                            true -> BitLoopState {
+                                    error: GATE_ERR_COORDINATE_OVERFLOW,
+                                    covered: next_cov,
+                                    has_gate: has_gate,
+                                    gate: gate
+                                },
+                            _ -> {
+                                let base_bits: u64 = container * 8u64;
+                                let dest_bit: u64 = destination_lsb + bit;
+                                transition dest_bit > 18446744073709551615u64 - base_bits {
+                                    true -> BitLoopState {
+                                            error: GATE_ERR_COORDINATE_OVERFLOW,
+                                            covered: next_cov,
+                                            has_gate: has_gate,
+                                            gate: gate
+                                        },
+                                    _ -> {
+                                        let physical: u64 = base_bits + dest_bit;
+                                        transition physical < hw_bit {
+                                            true -> BitLoopState {
+                                                    error: GATE_ERR_PRECEDES_GATE,
+                                                    covered: next_cov,
+                                                    has_gate: has_gate,
+                                                    gate: gate
+                                                },
+                                            _ -> {
+                                                let base: u64 = physical - hw_bit;
+                                                transition (base % 128u64) != 0u64 || (has_gate && gate != base) {
+                                                    true ->
+                                                        BitLoopState {
+                                                            error: GATE_ERR_UNALIGNED_OR_DISJOINT_GATE,
+                                                            covered: next_cov,
+                                                            has_gate: has_gate,
+                                                            gate: gate
+                                                        },
+                                                    _ -> walk_bits(container, destination_lsb, source_lsb, width, bit + 1u64, next_cov, true, base)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> BitLoopState {
+                    error: GATE_OK,
+                    covered: covered,
+                    has_gate: has_gate,
+                    gate: gate
+                }
+        }
+    }
+
+    machine walk_placements(
+        placements: @[BitPlacementInput],
+        table_bytes: u64,
+        i: u64,
+        covered: u64,
+        has_gate: bool,
+        gate: u64,
+        has_env: bool,
+        env_min: u64
+    ) -> InterruptGateAddressResult
+        requires i <= placements.length
+        terminates?
+    {
+        transition i < placements.length {
+            true -> {
+                let p: BitPlacementInput = placements[i];
+                transition !p.is_bits {
+                    true -> fail_gate(GATE_ERR_NOT_BITS_PLACEMENT),
+                    _ -> {
+                        transition p.width == 0u64 || p.width > 64u64 || p.container_width == 0u64 || p.container_width > 64u64 || (p.container_width % 8u64) != 0u64 {
+                            true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
+                            _ -> {
+                                transition p.width > p.container_width || p.source_lsb > 64u64 || p.destination_lsb > 64u64 || p.destination_lsb > p.container_width - p.width
+                                        || p.destination_lsb > 64u64 - p.width || p.source_lsb > 64u64 - p.width {
+                                    true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
+                                    _ -> {
+                                        let cbytes: u64 = p.container_width / 8u64;
+                                        transition p.container > table_bytes || cbytes > table_bytes - p.container {
+                                            true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
+                                            _ -> {
+                                                let bs: BitLoopState = walk_bits(
+                                                    p.container,
+                                                    p.destination_lsb,
+                                                    p.source_lsb,
+                                                    p.width,
+                                                    0u64,
+                                                    covered,
+                                                    has_gate,
+                                                    gate
+                                                );
+                                                transition bs.error != GATE_OK {
+                                                    true -> fail_gate(bs.error),
+                                                    _ -> {
+                                                        let next_min: u64 = match !has_env || p.container < env_min {
+                                                            true -> p.container,
+                                                            _ -> env_min
+                                                        };
+                                                        walk_placements(placements, table_bytes, i + 1u64, bs.covered, bs.has_gate, bs.gate, true, next_min)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                transition covered != 18446744073709551615u64 {
+                    true -> fail_gate(GATE_ERR_INCOMPLETE_64_BITS),
+                    _ -> {
+                        transition !has_gate || !has_env {
+                            true -> fail_gate(GATE_ERR_INCOMPLETE_64_BITS),
+                            _ -> {
+                                let g_off: u64 = gate / 8u64;
+                                transition g_off > 4294967295u64 || env_min > 4294967295u64 {
+                                    true -> fail_gate(GATE_ERR_OFFSET_OVERFLOW),
+                                    _ -> {
+                                        transition g_off > table_bytes || 16u64 > table_bytes - g_off {
+                                            true -> fail_gate(GATE_ERR_EXCEEDS_TABLE),
+                                            _ -> InterruptGateAddressResult {
+                                                    error: GATE_OK,
+                                                    envelope_offset: env_min as u32,
+                                                    gate_byte_offset: g_off as u32
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

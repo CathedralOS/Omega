@@ -97,15 +97,12 @@ pub(super) fn native_sum_layout(
         return Err(AggregateLayoutError::InconsistentGeometry);
     }
     let common_fields = native_fields(common_field_shapes, &geometry.common_field_offsets)?;
-    let cases = case_field_shapes
-        .iter()
-        .zip(&geometry.case_field_offsets)
-        .map(|(shapes, offsets)| {
-            Ok(ConventionalSumCaseLayout {
-                fields: native_fields(shapes, offsets)?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut cases = Vec::with_capacity(case_field_shapes.len());
+    for (shapes, offsets) in case_field_shapes.iter().zip(&geometry.case_field_offsets) {
+        cases.push(ConventionalSumCaseLayout {
+            fields: native_fields(shapes, offsets)?,
+        });
+    }
     Ok(ConventionalSumLayout {
         shape: native_geometry(geometry.storage)?,
         tag_byte_offset: u32::try_from(geometry.tag_byte_offset)
@@ -179,17 +176,14 @@ fn native_fields(
     if shapes.len() != offsets.len() {
         return Err(AggregateLayoutError::InconsistentGeometry);
     }
-    shapes
-        .iter()
-        .zip(offsets.iter().copied())
-        .map(|(shape, offset)| {
-            Ok(PackedFieldLayout {
-                shape: *shape,
-                byte_offset: u32::try_from(offset)
-                    .map_err(|_| AggregateLayoutError::SizeOverflow)?,
-            })
-        })
-        .collect()
+    let mut fields = Vec::with_capacity(shapes.len());
+    for (shape, &offset) in shapes.iter().zip(offsets) {
+        fields.push(PackedFieldLayout {
+            shape: *shape,
+            byte_offset: u32::try_from(offset).map_err(|_| AggregateLayoutError::SizeOverflow)?,
+        });
+    }
+    Ok(fields)
 }
 
 #[cfg(test)]

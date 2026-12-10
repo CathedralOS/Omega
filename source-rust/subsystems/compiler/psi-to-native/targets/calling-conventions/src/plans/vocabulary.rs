@@ -563,51 +563,112 @@ impl CallingPolicy {
     }
 
     pub fn ordinary_clobbers(self) -> RegisterSet {
+        const MICROSOFT_X64: &[MachineRegister] = &[
+            MachineRegister::X86Rax,
+            MachineRegister::X86Rcx,
+            MachineRegister::X86Rdx,
+            MachineRegister::X86R8,
+            MachineRegister::X86R9,
+            MachineRegister::X86R10,
+            MachineRegister::X86R11,
+            MachineRegister::X86Xmm(0),
+            MachineRegister::X86Xmm(1),
+            MachineRegister::X86Xmm(2),
+            MachineRegister::X86Xmm(3),
+            MachineRegister::X86Xmm(4),
+            MachineRegister::X86Xmm(5),
+        ];
+        const SYSTEM_V_AMD64: &[MachineRegister] = &[
+            MachineRegister::X86Rax,
+            MachineRegister::X86Rcx,
+            MachineRegister::X86Rdx,
+            MachineRegister::X86Rsi,
+            MachineRegister::X86Rdi,
+            MachineRegister::X86R8,
+            MachineRegister::X86R9,
+            MachineRegister::X86R10,
+            MachineRegister::X86R11,
+            MachineRegister::X86Xmm(0),
+            MachineRegister::X86Xmm(1),
+            MachineRegister::X86Xmm(2),
+            MachineRegister::X86Xmm(3),
+            MachineRegister::X86Xmm(4),
+            MachineRegister::X86Xmm(5),
+            MachineRegister::X86Xmm(6),
+            MachineRegister::X86Xmm(7),
+            MachineRegister::X86Xmm(8),
+            MachineRegister::X86Xmm(9),
+            MachineRegister::X86Xmm(10),
+            MachineRegister::X86Xmm(11),
+            MachineRegister::X86Xmm(12),
+            MachineRegister::X86Xmm(13),
+            MachineRegister::X86Xmm(14),
+            MachineRegister::X86Xmm(15),
+        ];
+        const AAPCS64: &[MachineRegister] = &[
+            MachineRegister::Aarch64X(0),
+            MachineRegister::Aarch64X(1),
+            MachineRegister::Aarch64X(2),
+            MachineRegister::Aarch64X(3),
+            MachineRegister::Aarch64X(4),
+            MachineRegister::Aarch64X(5),
+            MachineRegister::Aarch64X(6),
+            MachineRegister::Aarch64X(7),
+            MachineRegister::Aarch64X(8),
+            MachineRegister::Aarch64X(9),
+            MachineRegister::Aarch64X(10),
+            MachineRegister::Aarch64X(11),
+            MachineRegister::Aarch64X(12),
+            MachineRegister::Aarch64X(13),
+            MachineRegister::Aarch64X(14),
+            MachineRegister::Aarch64X(15),
+            MachineRegister::Aarch64X(16),
+            MachineRegister::Aarch64X(17),
+            MachineRegister::Aarch64V(0),
+            MachineRegister::Aarch64V(1),
+            MachineRegister::Aarch64V(2),
+            MachineRegister::Aarch64V(3),
+            MachineRegister::Aarch64V(4),
+            MachineRegister::Aarch64V(5),
+            MachineRegister::Aarch64V(6),
+            MachineRegister::Aarch64V(7),
+            MachineRegister::Aarch64V(16),
+            MachineRegister::Aarch64V(17),
+            MachineRegister::Aarch64V(18),
+            MachineRegister::Aarch64V(19),
+            MachineRegister::Aarch64V(20),
+            MachineRegister::Aarch64V(21),
+            MachineRegister::Aarch64V(22),
+            MachineRegister::Aarch64V(23),
+            MachineRegister::Aarch64V(24),
+            MachineRegister::Aarch64V(25),
+            MachineRegister::Aarch64V(26),
+            MachineRegister::Aarch64V(27),
+            MachineRegister::Aarch64V(28),
+            MachineRegister::Aarch64V(29),
+            MachineRegister::Aarch64V(30),
+            MachineRegister::Aarch64V(31),
+        ];
+        const LINUX_SYSCALL_X86_64: &[MachineRegister] = &[
+            MachineRegister::X86Rax,
+            MachineRegister::X86Rcx,
+            MachineRegister::X86R11,
+        ];
+        const LINUX_SYSCALL_AARCH64: &[MachineRegister] = &[
+            MachineRegister::Aarch64X(0),
+            MachineRegister::Aarch64X(1),
+            MachineRegister::Aarch64X(2),
+            MachineRegister::Aarch64X(3),
+            MachineRegister::Aarch64X(4),
+            MachineRegister::Aarch64X(5),
+            MachineRegister::Aarch64X(8),
+        ];
         match self {
-            Self::MicrosoftX64 => RegisterSet::new(
-                [
-                    MachineRegister::X86Rax,
-                    MachineRegister::X86Rcx,
-                    MachineRegister::X86Rdx,
-                    MachineRegister::X86R8,
-                    MachineRegister::X86R9,
-                    MachineRegister::X86R10,
-                    MachineRegister::X86R11,
-                ]
-                .into_iter()
-                .chain((0..=5).map(MachineRegister::X86Xmm)),
-            ),
-            Self::SystemVAMD64 => RegisterSet::new(
-                [
-                    MachineRegister::X86Rax,
-                    MachineRegister::X86Rcx,
-                    MachineRegister::X86Rdx,
-                    MachineRegister::X86Rsi,
-                    MachineRegister::X86Rdi,
-                    MachineRegister::X86R8,
-                    MachineRegister::X86R9,
-                    MachineRegister::X86R10,
-                    MachineRegister::X86R11,
-                ]
-                .into_iter()
-                .chain((0..=15).map(MachineRegister::X86Xmm)),
-            ),
-            Self::Aapcs64 | Self::DarwinAapcs64 => RegisterSet::new(
-                (0..=17)
-                    .map(MachineRegister::Aarch64X)
-                    .chain((0..=7).map(MachineRegister::Aarch64V))
-                    .chain((16..=31).map(MachineRegister::Aarch64V)),
-            ),
-            Self::LinuxSyscallX86_64 => RegisterSet::new([
-                MachineRegister::X86Rax,
-                MachineRegister::X86Rcx,
-                MachineRegister::X86R11,
-            ]),
-            Self::LinuxSyscallAarch64 => RegisterSet::new(
-                (0..=5)
-                    .map(MachineRegister::Aarch64X)
-                    .chain([MachineRegister::Aarch64X(8)]),
-            ),
+            Self::MicrosoftX64 => RegisterSet(MICROSOFT_X64.to_vec()),
+            Self::SystemVAMD64 => RegisterSet(SYSTEM_V_AMD64.to_vec()),
+            Self::Aapcs64 | Self::DarwinAapcs64 => RegisterSet(AAPCS64.to_vec()),
+            Self::LinuxSyscallX86_64 => RegisterSet(LINUX_SYSCALL_X86_64.to_vec()),
+            Self::LinuxSyscallAarch64 => RegisterSet(LINUX_SYSCALL_AARCH64.to_vec()),
             Self::Wasm32Core | Self::Wasm64Core | Self::WasmCanonicalAbi => RegisterSet::default(),
         }
     }
@@ -736,8 +797,8 @@ impl StatePlan {
     /// aggregate copies or packed vector promotion) may run in a body governed
     /// by this entry state contract without violating its permitted-use or
     /// interrupted-state preservation bounds.
-    pub fn permits_opportunistic_vector_registers(&self) -> bool {
-        let vector = MachineStateSet::new([MachineState::VectorRegisters]);
+    pub const fn permits_opportunistic_vector_registers(&self) -> bool {
+        let vector = MachineStateSet(1 << MachineState::VectorRegisters as u8);
         self.permitted_transitive_use.contains_all(vector)
             && (!self.interrupted_state.contains_all(vector)
                 || self.restored_state.contains_all(vector))
@@ -793,9 +854,10 @@ pub(crate) const fn register_code(register: MachineRegister) -> u16 {
     ((class as u16 - 1) << 8) | index as u16
 }
 
-pub fn gpr_code(register: MachineRegister) -> Option<u8> {
-    match register_code(register) {
-        0..=15 => Some(register_code(register) as u8),
+pub const fn gpr_code(register: MachineRegister) -> Option<u8> {
+    let code = register_code(register);
+    match code {
+        0..=15 => Some(code as u8),
         _ => None,
     }
 }
