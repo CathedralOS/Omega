@@ -373,12 +373,14 @@ fn parameter_inputs(
         .map(|machine| machine.id)
         .unwrap_or_else(|| MachineId::new(1).expect("one is an identity"));
     let mut catalog = module.types.structural_types.iter().collect::<Vec<_>>();
-    catalog.sort_unstable_by_key(|declaration| declaration.id);
-    if catalog.windows(2).any(|pair| pair[0].id == pair[1].id) {
-        return Err((
-            diagnostic,
-            "dependent const input inventory has duplicate structural types",
-        ));
+    if !catalog.windows(2).all(|pair| pair[0].id < pair[1].id) {
+        catalog.sort_unstable_by_key(|declaration| declaration.id);
+        if catalog.windows(2).any(|pair| pair[0].id == pair[1].id) {
+            return Err((
+                diagnostic,
+                "dependent const input inventory has duplicate structural types",
+            ));
+        }
     }
     let mut referents = module
         .types
@@ -386,12 +388,14 @@ fn parameter_inputs(
         .iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
-    referents.sort_unstable();
-    if referents.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err((
-            diagnostic,
-            "dependent const input inventory has duplicate referent identities",
-        ));
+    if !referents.windows(2).all(|pair| pair[0] < pair[1]) {
+        referents.sort_unstable();
+        if referents.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err((
+                diagnostic,
+                "dependent const input inventory has duplicate referent identities",
+            ));
+        }
     }
 
     // Resolve the graph once, including dormant references. Closed branches
@@ -415,14 +419,13 @@ fn parameter_inputs(
         }
         child_ranges.push(child_start..children.len());
     }
-    let mut symbolic = seed_ranges
-        .iter()
-        .map(|range| !range.is_empty())
-        .collect::<Vec<_>>();
+    let mut symbolic = Vec::new();
     let mut pending = Vec::new();
+    let mut visited = Vec::new();
     if !seeds.is_empty() {
-        // Ordinary closed modules need neither reverse adjacency nor a
-        // per-machine graph walk after the one reference-validation pass.
+        // Ordinary closed modules need neither reverse adjacency, epoch
+        // tracking, nor a per-machine graph walk after reference validation.
+        symbolic = seed_ranges.iter().map(|range| !range.is_empty()).collect();
         let mut reverse = Vec::with_capacity(children.len());
         for (parent, range) in child_ranges.iter().enumerate() {
             reverse.extend(children[range.clone()].iter().map(|child| (*child, parent)));
@@ -451,11 +454,11 @@ fn parameter_inputs(
                 }
             }
         }
+        visited.resize(catalog.len(), 0);
     }
     // Only symbolic branches are visited per machine. Shared closed graphs
     // cost one catalog traversal for the entire module; epochs deduplicate
     // the remaining selected branches without clearing a catalog per owner.
-    let mut visited = vec![0; catalog.len()];
     let mut output = Vec::with_capacity(module.machines.len());
     let applications = &module.scalars.scalar_applications;
     let has_dependent_layouts = !seeds.is_empty()
@@ -533,28 +536,34 @@ fn parameter_inputs(
                 }
             }
         }
-        pending.clear();
-        for root in &roots {
-            if let Some(index) = width_type_index(*root, &catalog, &referents, machine.id)?
-                && symbolic[index]
-            {
-                pending.push(index);
+        if symbolic.is_empty() {
+            for root in &roots {
+                width_type_index(*root, &catalog, &referents, machine.id)?;
             }
-        }
-        while let Some(index) = pending.pop() {
-            if visited[index] == epoch {
-                continue;
+        } else {
+            pending.clear();
+            for root in &roots {
+                if let Some(index) = width_type_index(*root, &catalog, &referents, machine.id)?
+                    && symbolic[index]
+                {
+                    pending.push(index);
+                }
             }
-            visited[index] = epoch;
-            for parameter in &seeds[seed_ranges[index].clone()] {
-                width_parameter(machine.id, *parameter, &mut widths)?;
+            while let Some(index) = pending.pop() {
+                if visited[index] == epoch {
+                    continue;
+                }
+                visited[index] = epoch;
+                for parameter in &seeds[seed_ranges[index].clone()] {
+                    width_parameter(machine.id, *parameter, &mut widths)?;
+                }
+                pending.extend(
+                    children[child_ranges[index].clone()]
+                        .iter()
+                        .copied()
+                        .filter(|child| symbolic[*child]),
+                );
             }
-            pending.extend(
-                children[child_ranges[index].clone()]
-                    .iter()
-                    .copied()
-                    .filter(|child| symbolic[*child]),
-            );
         }
         if !widths.is_empty() {
             widths.sort_unstable();
@@ -699,29 +708,46 @@ fn width_type_parts(
     extents: bool,
 ) {
     use terminal_psi::StructuralTypeShape;
+    let collect_scalar_widths = !extents;
     children.extend(declaration.quotient_carrier);
-    let start = widths.len();
     if let Some(restriction) = &declaration.scalar_restriction {
-        widths.extend(restriction.scalar_type().and_then(scalar_width));
+        if collect_scalar_widths {
+            widths.extend(restriction.scalar_type().and_then(scalar_width));
+        }
         children.extend(restriction.as_structural());
     }
     match &declaration.shape {
-        StructuralTypeShape::PrimitiveScalar(scalar) => widths.extend(scalar_width(*scalar)),
-        StructuralTypeShape::AtomicCell(cell) => widths.extend(scalar_width(cell.scalar_type())),
+        StructuralTypeShape::PrimitiveScalar(scalar) => {
+            if collect_scalar_widths {
+                widths.extend(scalar_width(*scalar));
+            }
+        }
+        StructuralTypeShape::AtomicCell(cell) => {
+            if collect_scalar_widths {
+                widths.extend(scalar_width(cell.scalar_type()));
+            }
+        }
         StructuralTypeShape::Reference { referent, .. } => children.push(*referent),
-        StructuralTypeShape::FixedArray { element, .. }
-        | StructuralTypeShape::ElementView { element, .. } => children.push(*element),
-        StructuralTypeShape::Record { fields, .. } => width_fields(fields, children, widths),
+        StructuralTypeShape::FixedArray { element, length } => {
+            children.push(*element);
+            if extents && let terminal_psi::ArrayExtent::Parameter { owner, value } = *length {
+                widths.push(semantic_vocabulary::WidthParameter { owner, value });
+            }
+        }
+        StructuralTypeShape::ElementView { element, .. } => children.push(*element),
+        StructuralTypeShape::Record { fields, .. } => {
+            width_fields(fields, children, widths, collect_scalar_widths);
+        }
         StructuralTypeShape::Sum { cases } => {
             for case in cases {
-                width_fields(&case.fields, children, widths);
+                width_fields(&case.fields, children, widths, collect_scalar_widths);
             }
         }
         StructuralTypeShape::Mixed { fields, cases }
         | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-            width_fields(fields, children, widths);
+            width_fields(fields, children, widths, collect_scalar_widths);
             for case in cases {
-                width_fields(&case.fields, children, widths);
+                width_fields(&case.fields, children, widths, collect_scalar_widths);
             }
         }
         StructuralTypeShape::Opaque
@@ -729,25 +755,18 @@ fn width_type_parts(
         | StructuralTypeShape::TypeParameter
         | StructuralTypeShape::ByteSequence(_) => {}
     }
-    if extents {
-        widths.truncate(start);
-        if let StructuralTypeShape::FixedArray {
-            length: terminal_psi::ArrayExtent::Parameter { owner, value },
-            ..
-        } = declaration.shape
-        {
-            widths.push(semantic_vocabulary::WidthParameter { owner, value });
-        }
-    }
 }
 
 fn width_fields(
     fields: &[terminal_psi::StructuralFieldDeclaration],
     children: &mut Vec<semantic_vocabulary::StructuralTypeId>,
     widths: &mut Vec<semantic_vocabulary::WidthParameter>,
+    collect_scalar_widths: bool,
 ) {
     for field in fields {
-        widths.extend(field.field_type.scalar_type().and_then(scalar_width));
+        if collect_scalar_widths {
+            widths.extend(field.field_type.scalar_type().and_then(scalar_width));
+        }
         children.extend(field.field_type.as_structural());
         children.extend(field.inline_carrier);
     }

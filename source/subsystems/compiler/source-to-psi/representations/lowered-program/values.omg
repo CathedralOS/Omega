@@ -1,0 +1,304 @@
+// Value rows, justifications, and single-pass formal value column assignment for lowered-program,
+// ported 1:1 from `tables/values.rs` and `tables/contracts.rs::formal_value_columns`.
+
+use obligations.omg as obl;
+
+public const KNOWLEDGE_MAX_PREMISES: u64 = 8u64;
+public const FORMAL_MAX_COLUMNS: u64 = 32u64;
+
+// Scalar type tag stand-in for `RigidType::DECLARED_AS` (`ScalarType::Boolean`).
+public const RIGID_DECLARED_AS_BOOL: u8 = 0u8;
+
+// ValueOrigin kinds (matching `tables/values.rs::ValueOrigin`).
+public const ORIGIN_MACHINE_PARAMETER: u8 = 0u8;
+public const ORIGIN_MACHINE_RESULT: u8 = 1u8;
+public const ORIGIN_BLOCK_PARAMETER: u8 = 2u8;
+public const ORIGIN_OPERATION: u8 = 3u8;
+public const ORIGIN_STORAGE_CONTENT: u8 = 4u8;
+public const ORIGIN_STORAGE_CASE: u8 = 5u8;
+public const ORIGIN_KIND_COUNT: u8 = 6u8;
+
+// Justification kinds (matching `tables/values.rs::Justification`).
+public const JUST_OPERATION_SEMANTICS: u8 = 0u8;
+public const JUST_ENTRY_REQUIREMENT: u8 = 1u8;
+public const JUST_FORMAL_TYPE: u8 = 2u8;
+public const JUST_THEOREM_GUARANTEE: u8 = 3u8;
+public const JUST_CALLEE_GUARANTEE: u8 = 4u8;
+public const JUST_CALL_CONGRUENCE: u8 = 5u8;
+public const JUST_REALIZATION_GUARANTEE: u8 = 6u8;
+public const JUST_BRANCH_CONDITION: u8 = 7u8;
+public const JUST_DISPATCH_BINDING: u8 = 8u8;
+public const JUST_EXCLUDED_DISPATCH_CASE: u8 = 9u8;
+public const JUST_BLOCK_INVARIANT: u8 = 10u8;
+public const JUST_DERIVED: u8 = 11u8;
+
+// FormalScalars kinds (matching `tables/contracts.rs::FormalScalars`).
+public const FS_NONE: u8 = 0u8;
+public const FS_RUNTIME: u8 = 1u8;
+public const FS_ERASED: u8 = 2u8;
+
+public data ValueOrigin [copy] {
+    kind: u8;
+    // BlockId, OperationId, or ExactPlaceId depending on `kind`.
+    primary_id: u64;
+    // Position, StructuralCaseId, or `after` OperationId (0 = None).
+    secondary_id: u64;
+    // For StorageCase: `after` OperationId (0 = None).
+    after_op: u64;
+}
+
+public data ValueRow [copy] {
+    scalar_type: u8;
+    origin: ValueOrigin;
+    is_rigid: bool;
+    rigid_param: u32;
+}
+
+public data Justification [copy] {
+    kind: u8;
+    primary_id: u64;
+    clause_or_selected: u64;
+    holds: bool;
+}
+
+public data KnowledgeRow [copy] {
+    proposition: u64;
+    available_from: |obl|::ProgramPoint;
+    justification: Justification;
+    premise_len: u64;
+    premises: [u64; 8];
+}
+
+public data FormalScalars [copy] {
+    kind: u8;
+    erased_width: u64;
+}
+
+public data FormalColumnTable {
+    len: u64;
+    // 0 indicates None; positive value is the 1-based ValueId.
+    value_ids: [u64; 32];
+}
+
+// Logical name for what storage holds at a boundary, which no operation evaluates.
+public machine value_origin_is_storage_observation(
+    origin: ValueOrigin
+) -> bool {
+    origin.kind == ORIGIN_STORAGE_CONTENT || origin.kind == ORIGIN_STORAGE_CASE
+}
+
+public machine value_row_make_rigid(
+    rigid_param: u32,
+    origin: ValueOrigin
+) -> ValueRow {
+    ValueRow {
+        scalar_type: RIGID_DECLARED_AS_BOOL,
+        origin: origin,
+        is_rigid: true,
+        rigid_param: rigid_param
+    }
+}
+
+public machine knowledge_row_init(
+    row: @mutable KnowledgeRow,
+    proposition: u64,
+    available_from: |obl|::ProgramPoint,
+    justification: Justification
+) {
+    row.proposition = proposition;
+    row.available_from = available_from;
+    row.justification = justification;
+    row.premise_len = 0u64;
+}
+
+public machine knowledge_row_push_premise(
+    row: @mutable KnowledgeRow,
+    premise_id: u64
+) -> bool {
+    let idx: u64 = row.premise_len;
+    match idx < KNOWLEDGE_MAX_PREMISES {
+        true -> {
+            row.premises[idx] = premise_id;
+            row.premise_len = idx + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine knowledge_row_is_assumption(
+    row: @KnowledgeRow
+) -> bool {
+    row.justification.kind != JUST_DERIVED
+}
+
+// Matches `tables/contracts.rs::FormalScalars::new`.
+public machine formal_scalars_new(
+    is_scalar: bool,
+    is_erased: bool,
+    has_borrowed: bool,
+    borrowed_width: u64
+) -> FormalScalars {
+    match is_erased {
+        true -> {
+            let width: u64 = match has_borrowed {
+                true -> borrowed_width,
+                false ->
+                    match is_scalar {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            match width > 0u64 {
+                true -> FormalScalars { kind: FS_ERASED, erased_width: width },
+                false -> FormalScalars { kind: FS_NONE, erased_width: 0u64 }
+            }
+        },
+        false ->
+            match is_scalar && !has_borrowed {
+                true -> FormalScalars { kind: FS_RUNTIME, erased_width: 0u64 },
+                false -> FormalScalars { kind: FS_NONE, erased_width: 0u64 }
+            }
+    }
+}
+
+machine assign_formal_scan(
+    sh: @[FormalScalars; 32],
+    i: u64,
+    lim: u64,
+    rt: @mutable u64,
+    ec: @mutable u64,
+    erel: @mutable u64,
+    eslots: @mutable [u64; 32],
+    eoffs: @mutable [u64; 32],
+    dst: @mutable FormalColumnTable
+) -> bool
+    requires i <= lim && lim <= FORMAL_MAX_COLUMNS
+    terminates?
+{
+    match i < lim {
+        true -> {
+            let fs: FormalScalars = sh[i];
+            match fs.kind == FS_RUNTIME {
+                true -> {
+                    let cur_rt: u64 = $rt;
+                    match cur_rt < 1000000u64 {
+                        true -> {
+                            let id: u64 = cur_rt + 1u64;
+                            $rt = id;
+                            dst.value_ids[i] = id;
+                            assign_formal_scan(sh, i + 1u64, lim, rt, ec, erel, eslots, eoffs, dst)
+                        },
+                        false -> false
+                    }
+                },
+                false ->
+                    match fs.kind == FS_ERASED {
+                        true -> {
+                            let cur_ec: u64 = $ec;
+                            let cur_rel: u64 = $erel;
+                            match cur_ec < FORMAL_MAX_COLUMNS && fs.erased_width <= 1000000u64 && cur_rel <= 1000000u64 {
+                                true -> {
+                                    eslots[cur_ec] = i;
+                                    eoffs[cur_ec] = cur_rel;
+                                    $ec = cur_ec + 1u64;
+                                    $erel = cur_rel + fs.erased_width;
+                                    dst.value_ids[i] = 0u64;
+                                    assign_formal_scan(sh, i + 1u64, lim, rt, ec, erel, eslots, eoffs, dst)
+                                },
+                                false -> false
+                            }
+                        },
+                        false -> {
+                            dst.value_ids[i] = 0u64;
+                            assign_formal_scan(sh, i + 1u64, lim, rt, ec, erel, eslots, eoffs, dst)
+                        }
+                    }
+            }
+        },
+        false -> true
+    }
+}
+
+machine assign_formal_patch(
+    k: u64,
+    lim: u64,
+    erased_base: u64,
+    eslots: @[u64; 32],
+    eoffs: @[u64; 32],
+    dst: @mutable FormalColumnTable
+) -> bool
+    requires k <= lim && lim <= FORMAL_MAX_COLUMNS
+    terminates?
+{
+    match k < lim {
+        true -> {
+            let slot: u64 = eslots[k];
+            let rel: u64 = eoffs[k];
+            match slot < FORMAL_MAX_COLUMNS && erased_base <= 1000001u64 && rel <= 2000000u64 {
+                true -> {
+                    dst.value_ids[slot] = erased_base + rel + 1u64;
+                    assign_formal_patch(k + 1u64, lim, erased_base, eslots, eoffs, dst)
+                },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+// Single-pass formal column ValueId assignment matching `tables/contracts.rs::formal_value_columns`.
+// Runtime formals receive consecutive 1-based IDs first, followed by the optional scalar result,
+// followed by erased scalar/borrowed observations in source-formal order.
+public machine assign_formal_value_columns(
+    shapes: @[FormalScalars; 32],
+    count: u64,
+    value_result: bool,
+    out: @mutable FormalColumnTable
+) -> bool
+    terminates?
+{
+    match count > FORMAL_MAX_COLUMNS {
+        true -> {
+            out.len = 0u64;
+            false
+        },
+        false -> {
+            out.len = count;
+            mutable erased_slots: [u64; 32];
+            mutable erased_offsets: [u64; 32];
+            mutable next_runtime: u64 = 0u64;
+            mutable erased_count: u64 = 0u64;
+            mutable next_erased_rel: u64 = 0u64;
+            let ok: bool = assign_formal_scan(
+                shapes,
+                0u64,
+                count,
+                @mutable next_runtime,
+                @mutable erased_count,
+                @mutable next_erased_rel,
+                @mutable erased_slots,
+                @mutable erased_offsets,
+                out
+            );
+            match ok {
+                false -> false,
+                true -> {
+                    let result_gap: u64 = match value_result {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let base: u64 = match next_runtime <= 1000000u64 {
+                        true -> next_runtime + result_gap,
+                        false -> 1000001u64
+                    };
+                    let ec_lim: u64 = match erased_count <= FORMAL_MAX_COLUMNS {
+                        true -> erased_count,
+                        false -> FORMAL_MAX_COLUMNS
+                    };
+                    assign_formal_patch(0u64, ec_lim, base, @erased_slots, @erased_offsets, out)
+                }
+            }
+        }
+    }
+}

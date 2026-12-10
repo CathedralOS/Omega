@@ -91,7 +91,7 @@ pub enum ValueOrigin {
 impl ValueOrigin {
     /// A logical name for what storage holds at a boundary, which no
     /// operation evaluates.
-    pub fn is_storage_observation(self) -> bool {
+    pub const fn is_storage_observation(self) -> bool {
         matches!(self, Self::StorageContent { .. } | Self::StorageCase { .. })
     }
 }
