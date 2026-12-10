@@ -3,8 +3,6 @@ use machine_code::layout_requirements::*;
 We construct function-relative block and instruction layouts for ordinary functions in stage 12. We select the program-wide layout policy (`select`), order blocks along mandatory conditional fallthrough chains while keeping storage positions independent of sparse block identifiers (`derive_order`), iteratively widen AArch64 conditional branches whose taken displacement exceeds the signed 19-bit word range (`derive_plan`), and resolve each row's byte vector, branch evidence, and call or image-address fixup bounds (`layout`).
 */
 
-use std::collections::BTreeMap;
-
 use machine_code::{
     CallbackAddressDestination, DeferredControlEncodingReason, ImageAddressFields,
     SelectedFormCallbackMaterialization, SelectedFormCallbackMaterializationEncoding,
@@ -16,7 +14,6 @@ use machine_code::{
 };
 
 use register_model::ValidatedPhysicalRegisterModel;
-use selected_instructions::SelectedBlockId;
 use target::Architecture;
 
 use crate::{
@@ -27,9 +24,9 @@ use crate::{
 };
 
 pub(crate) use encoding_admission::layout::geometry::{
-    BaselineBranchTargets, ConditionalBranchDescriptor, InstructionRows, byte_displacement,
-    conditional_branch_descriptor, conditional_branch_family, derive_plan, function_pre_rows,
-    instructions, select, unexpected,
+    BaselineBranchTargets, BlockTable, ConditionalBranchDescriptor, InstructionRows,
+    byte_displacement, conditional_branch_descriptor, conditional_branch_family, derive_plan,
+    function_pre_rows, instructions, select, unexpected,
 };
 
 pub(crate) fn derive_order(
@@ -263,7 +260,10 @@ pub(crate) fn layout(
     let layout = derive_plan(architecture, &ordered, pre_rows)?;
     let mut blocks = Vec::with_capacity(ordered.len());
     for block in ordered {
-        let block_offset = layout.block_offsets[&block.id];
+        let block_offset = *layout
+            .block_offsets
+            .get(block.id)
+            .ok_or(Error::OffsetOverflow)?;
         let mut instruction_offset = block_offset;
         let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
         for instruction in self::instructions(block) {
@@ -292,7 +292,7 @@ pub(crate) fn layout(
                 machine,
                 pre,
                 physical,
-                layout.widened_branches.contains(&instruction.id),
+                layout.widened_branches.contains(instruction.id),
                 encoded,
             )?;
             let byte_count = u64::try_from(bytes.len()).map_err(|_| Error::OffsetOverflow)?;
@@ -310,7 +310,10 @@ pub(crate) fn layout(
                 .checked_add(byte_count)
                 .ok_or(Error::OffsetOverflow)?;
         }
-        let byte_count = layout.block_sizes[&block.id];
+        let byte_count = *layout
+            .block_sizes
+            .get(block.id)
+            .ok_or(Error::OffsetOverflow)?;
         if instruction_offset
             != block_offset
                 .checked_add(byte_count)
@@ -338,7 +341,7 @@ fn resolve_row(
     block: &EncodedLayoutBlock,
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
-    block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    block_offsets: &BlockTable<u64>,
     branches: &BaselineBranchTargets,
     machine: &EncodedAlternativeRequirement,
     pre: &SelectedFormEncodingRow,
@@ -665,7 +668,7 @@ fn resolve_branch(
     block: &EncodedLayoutBlock,
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
-    block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    block_offsets: &BlockTable<u64>,
     branches: &BaselineBranchTargets,
     machine: &EncodedAlternativeRequirement,
     alternatives: &machine_code::EncodedControlAlternatives,
@@ -683,7 +686,7 @@ fn resolve_branch(
             .elided_jump_target(instruction.id)
             .unwrap_or_else(|| branches.resolve(successor.block));
         let target_offset = *block_offsets
-            .get(&target_block)
+            .get(target_block)
             .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
         let encoded = &alternatives.baseline;
         if encoded.alternative != machine.alternative.key {
@@ -760,10 +763,10 @@ fn resolve_branch(
     }
     let taken_block = branches.resolve(when_taken.block);
     let taken_offset = *block_offsets
-        .get(&taken_block)
+        .get(taken_block)
         .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
     let fallthrough_offset = *block_offsets
-        .get(&when_fallthrough.block)
+        .get(when_fallthrough.block)
         .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
     let encoded = if widened {
         alternatives

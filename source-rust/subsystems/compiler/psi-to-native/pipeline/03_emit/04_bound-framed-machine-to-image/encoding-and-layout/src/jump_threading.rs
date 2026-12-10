@@ -7,7 +7,6 @@ use machine_code::layout::relaxation_policy::{
 use machine_code::{EncodedControlIndex, ResolvedBranchEvidence, ResolvedSelectedFunctionLayout};
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use selected_instructions::SelectedBlockId;
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 enum Destination {
@@ -17,11 +16,38 @@ enum Destination {
     End(SelectedBlockId, u64),
 }
 
+fn fill_block_indices(
+    function: &ResolvedSelectedFunctionLayout,
+    indices: &mut Vec<(SelectedBlockId, usize)>,
+) {
+    indices.clear();
+    indices.reserve(function.blocks.len());
+    for (i, b) in function.blocks.iter().enumerate() {
+        indices.push((b.block, i));
+    }
+    if !indices.is_sorted_by_key(|(id, _)| *id) {
+        indices.sort_unstable_by_key(|(id, _)| *id);
+    }
+}
+
+fn lookup_block_index(
+    indices: &[(SelectedBlockId, usize)],
+    block: SelectedBlockId,
+) -> Option<usize> {
+    indices
+        .binary_search_by_key(&block, |(id, _)| *id)
+        .ok()
+        .map(|pos| indices[pos].1)
+}
+
 fn destinations(
     function: &ResolvedSelectedFunctionLayout,
-    indices: &BTreeMap<SelectedBlockId, usize>,
-) -> Result<Vec<Destination>, Error> {
-    let mut result = Vec::with_capacity(function.blocks.len());
+    indices: &[(SelectedBlockId, usize)],
+    result: &mut Vec<Destination>,
+    path: &mut Vec<usize>,
+) -> Result<(), Error> {
+    result.clear();
+    result.reserve(function.blocks.len());
     for block in &function.blocks {
         let dest = match block.instructions.as_slice() {
             [row]
@@ -29,8 +55,7 @@ fn destinations(
                     && matches!(row.bytes.as_slice(), [0xe9, _, _, _, _]) =>
             {
                 Destination::Forward(
-                    *indices
-                        .get(&jump.target_block)
+                    lookup_block_index(indices, jump.target_block)
                         .ok_or(Error::MissingTargetBlock(jump.target_block))?,
                 )
             }
@@ -40,7 +65,7 @@ fn destinations(
     }
     // Memoize the exit of every chain. A chain entering a loop keeps its
     // original branches, including the branch entering the loop.
-    let mut path = Vec::new();
+    path.clear();
     for start in 0..result.len() {
         let mut cursor = start;
         let exit = loop {
@@ -58,7 +83,7 @@ fn destinations(
             result[position] = exit;
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 pub(super) fn thread(
@@ -73,14 +98,12 @@ pub(super) fn thread(
         iterations: 1,
         ..Default::default()
     };
+    let mut indices = Vec::new();
+    let mut exits = Vec::new();
+    let mut path = Vec::new();
     for (function, forms) in functions.iter_mut().zip(controls) {
-        let indices = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.block, i))
-            .collect();
-        let exits = destinations(function, &indices)?;
+        fill_block_indices(function, &mut indices);
+        destinations(function, &indices, &mut exits, &mut path)?;
         for row in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
             let Some(branch) = row.branch.as_deref_mut() else {
                 continue;
@@ -102,9 +125,8 @@ pub(super) fn thread(
                     &mut c.byte_displacement,
                 ),
             };
-            let index = *indices
-                .get(target)
-                .ok_or(Error::MissingTargetBlock(*target))?;
+            let index =
+                lookup_block_index(&indices, *target).ok_or(Error::MissingTargetBlock(*target))?;
             let Destination::End(end, end_offset) = exits[index] else {
                 continue;
             };

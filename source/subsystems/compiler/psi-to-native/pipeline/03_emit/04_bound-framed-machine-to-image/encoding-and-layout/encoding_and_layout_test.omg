@@ -1,6 +1,9 @@
 use {backend_target}/target_profile.omg as tp;
 use x86_branch_relaxation.omg as br;
 use relative_branches.omg as rb;
+use jump_threading.omg as jt;
+use branch_patching.omg as bp;
+use ordinary_order.omg as oo;
 
 public trait EncodingAndLayoutTests {
     machine run()
@@ -213,4 +216,274 @@ public machine test_fallthrough_elision_and_relative_branches()
     require_true(!|rb|::validate_jump_displacement(|tp|::ARCH_AARCH64, 16u64, 4u64, 8u64, 8u64, -12i64, false));
     require_true(|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 2u64, 126u64, 124i64));
     require_true(!|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 6u64, 126u64, 124i64));
+}
+
+public machine test_jump_threading_chains_and_cycles()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // 5 blocks (unsorted IDs to test sorted index lookup):
+    //   B50 (offset 0): conditional jump -> B20 (trampoline -> B10 -> B40)
+    //   B20 (offset 10): single direct x86 jmp -> B10
+    //   B10 (offset 15): single direct x86 jmp -> B40
+    //   B40 (offset 20): real body (ret) -> exit!
+    //   B30 (offset 30): direct x86 jmp -> B30 (cycle!) -> must not redirect
+    mutable blocks: [|jt|::ThreadBlock; 5] = [
+        |jt|::ThreadBlock {
+            block_id: 50u64,
+            offset: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 20u64,
+            offset: 10u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 10u64,
+            offset: 15u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 40u64,
+            offset: 20u64,
+            inst_start: 3u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 30u64,
+            offset: 30u64,
+            inst_start: 4u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|jt|::ThreadInst; 5] = [
+        |jt|::ThreadInst {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 20u64,
+            target_offset: 10u64,
+            displacement: 8i64,
+            reference_offset: 2u64,
+            is_short_form: true
+        },
+        |jt|::ThreadInst {
+            inst_id: 2u64,
+            offset: 10u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 10u64,
+            target_offset: 15u64,
+            displacement: 0i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 3u64,
+            offset: 15u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 40u64,
+            target_offset: 20u64,
+            displacement: 0i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 4u64,
+            offset: 20u64,
+            byte_len: 1u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            target_offset: 0u64,
+            displacement: 0i64,
+            reference_offset: 0u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 5u64,
+            offset: 30u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 30u64,
+            target_offset: 30u64,
+            displacement: -5i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        }
+    ];
+    mutable indices: [|jt|::BlockIndexEntry; 5] = [
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 1u64,
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@blocks[..], 5u64, @mutable insts[..], 5u64, @mutable indices[..], budget);
+    require_true(res.status == |jt|::THREAD_OK);
+    // B50's conditional branch threaded from B20 -> B40 (offset 20, disp = 20 - 2 = 18).
+    require_true(insts[0u64].target_block == 40u64 && insts[0u64].target_offset == 20u64 && insts[0u64].displacement == 18i64);
+    // B20's jump threaded from B10 -> B40 (offset 20, disp = 20 - 15 = 5).
+    require_true(insts[1u64].target_block == 40u64 && insts[1u64].target_offset == 20u64 && insts[1u64].displacement == 5i64);
+    // B10 already targeted B40; B30 is a cycle -> stays B30. Total commits = 2.
+    require_true(insts[4u64].target_block == 30u64 && res.usage.commits == 2u64 && res.usage.rule_evaluations == 4u64);
+}
+
+public machine test_branch_patching_widening_and_order()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // Frame-application widening: B0 has a 2B short x86 conditional branch to B2
+    // across a 130B body in B1 (target offset 132, ref = 2, disp = 130 > 127!).
+    // Widening grows B0's branch 2B -> 6B (+4B insertion at position 2), shifting
+    // B1 to offset 6, B2 to offset 136, and epilogue from 136 to 140, with final disp = 136 - 6 = 130.
+    mutable blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 100u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 200u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 300u64,
+            offset: 132u64,
+            byte_count: 4u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 300u64,
+            fallthrough_block: 200u64,
+            target_offset: 132u64,
+            fallthrough_offset: 2u64,
+            displacement: 130i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 132u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable epilogues: [u64; 1] = [136u64];
+    mutable offsets: [|br|::BlockOffsetEntry; 3] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let patched: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable blocks[..],
+        3u64,
+        @mutable insts[..],
+        3u64,
+        @mutable epilogues[..],
+        1u64,
+        @mutable offsets[..]
+    );
+    require_true(patched.status == |bp|::PATCH_OK && patched.widened_count == 1u64 && patched.total_growth == 4u64);
+    require_true(insts[0u64].byte_len == 6u64 && insts[0u64].fallthrough_offset == 6u64 && insts[0u64].target_offset == 136u64 && insts[0u64].displacement == 130i64);
+    require_true(blocks[0u64].byte_count == 6u64 && blocks[1u64].offset == 6u64 && blocks[2u64].offset == 136u64);
+    require_true(epilogues[0u64] == 140u64);
+
+    // Ordinary block ordering with sparse unsorted IDs, conditional fallthrough chain,
+    // and single-predecessor jump chaining:
+    //   Entry B50: cond(taken=B10, fallthrough=B40)
+    //   B10: jmp -> B30 (in_degree[B30] == 2: from B10 and B40)
+    //   B40: jmp -> B20 (in_degree[B20] == 1: chains directly after B40!)
+    //   B20: jmp -> B30
+    //   B30: return
+    // Expected order: B50 -> B40 -> B20 -> B30, then remaining root B10!
+    // Wait: B10 has preceding == NONE (pass 1 links B10 -> B30 before B20 -> B30? Let's verify!).
+    // Actually:
+    //   Pass 0 (in_degree == 1): B40 -> B20 links! (chain: B50 -> B40 -> B20)
+    //   Pass 1 (preceding[src] == NONE): B10 has preceding == NONE -> B10 -> B30 links!
+    //   Pass 2 (any remaining): B20 -> B30 blocked because preceding[B30] == B10!
+    //   Roots: entry B50 emits [50, 40, 20]; then root B10 emits [10, 30]!
+    let order_blocks: [|oo|::OrderBlock; 5] = [
+        |oo|::OrderBlock {
+            block_id: 10u64,
+            term_kind: |oo|::TERM_JUMP,
+            taken_or_jump_target: 30u64,
+            fallthrough_target: 0u64
+        },
+        |oo|::OrderBlock {
+            block_id: 50u64,
+            term_kind: |oo|::TERM_COND,
+            taken_or_jump_target: 10u64,
+            fallthrough_target: 40u64
+        },
+        |oo|::OrderBlock {
+            block_id: 30u64,
+            term_kind: |oo|::TERM_RETURN,
+            taken_or_jump_target: 0u64,
+            fallthrough_target: 0u64
+        },
+        |oo|::OrderBlock {
+            block_id: 40u64,
+            term_kind: |oo|::TERM_JUMP,
+            taken_or_jump_target: 20u64,
+            fallthrough_target: 0u64
+        },
+        |oo|::OrderBlock {
+            block_id: 20u64,
+            term_kind: |oo|::TERM_JUMP,
+            taken_or_jump_target: 30u64,
+            fallthrough_target: 0u64
+        }
+    ];
+    mutable order_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, false, @mutable order_out[..]));
+    require_true(order_out[0u64] == 50u64 && order_out[1u64] == 40u64 && order_out[2u64] == 20u64 && order_out[3u64] == 10u64 && order_out[4u64] == 30u64);
+    // Single-entry policy rejects multi-block function.
+    require_true(!|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, true, @mutable order_out[..]));
 }
