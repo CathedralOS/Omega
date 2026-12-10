@@ -1,4 +1,4 @@
-use super::super::payload_predicates::observation_type;
+use super::super::payload_predicates::observation_type_indexed;
 use super::super::{PayloadEntryScalarIdentity, PayloadScalarObservation};
 use crate::descriptors::descriptor_lifetimes::{DescriptorPathSegment, StructuralTypeIndex};
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
@@ -24,25 +24,18 @@ pub(crate) fn collect(
             if parameter.access != StructuralAccess::Owned {
                 return None;
             }
-            let snapshots = for_parameter(
-                types,
-                &type_index,
-                parameter.place,
-                parameter.structural_type,
-            )?;
+            let snapshots = for_parameter(&type_index, parameter.place, parameter.structural_type)?;
             Some((parameter.place, snapshots))
         })
         .collect()
 }
 
 fn for_parameter(
-    types: &[StructuralTypeDeclaration],
     type_index: &StructuralTypeIndex<'_>,
     root: PlaceId,
     structural_type: StructuralTypeId,
 ) -> Option<Vec<PayloadScalarObservation>> {
     struct Walk<'a> {
-        types: &'a [StructuralTypeDeclaration],
         type_index: &'a StructuralTypeIndex<'a>,
         root: PlaceId,
         structural_type: StructuralTypeId,
@@ -72,20 +65,22 @@ fn for_parameter(
                 return None;
             }
             let declaration = self.type_index.find(carrier)?;
-            self.ancestors.push(carrier);
-            if let StructuralTypeShape::PrimitiveScalar(scalar_type) = declaration.shape
-                && observation_type(self.types, self.structural_type, &self.path)
+            if let StructuralTypeShape::PrimitiveScalar(scalar_type) = declaration.shape {
+                if observation_type_indexed(self.type_index, self.structural_type, &self.path)
                     == Some(scalar_type)
-            {
-                self.append(scalar_type);
+                {
+                    self.append(scalar_type);
+                }
+                return Some(());
             }
+            self.ancestors.push(carrier);
             if let Some(fields) = declaration.shape.direct_fields() {
                 for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
                     self.path.push(DescriptorPathSegment::Field(field.id));
                     if let Some(child) = field.field_type.as_structural() {
                         self.visit(child)?;
                     } else if let Some(scalar_type) =
-                        observation_type(self.types, self.structural_type, &self.path)
+                        observation_type_indexed(self.type_index, self.structural_type, &self.path)
                     {
                         self.append(scalar_type);
                     }
@@ -109,7 +104,6 @@ fn for_parameter(
     }
 
     let mut walk = Walk {
-        types,
         type_index,
         root,
         structural_type,
