@@ -10,7 +10,7 @@
 // helper body does not merge installations, and every incoming invocation to a
 // helper-bearing body must carry a registered token association.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use arena::{IdTable, NumericId};
 use language_core::static_interrupts::StaticInterruptOperation;
@@ -52,7 +52,7 @@ struct Root<'a> {
 #[derive(Default)]
 struct Associations {
     helpers: Vec<AdmittedInstalledInterruptHelper>,
-    calls: BTreeSet<(MachineId, Option<InvocationSite>, MachineId)>,
+    calls: Vec<(MachineId, Option<InvocationSite>, MachineId)>,
 }
 
 pub(super) fn validate(
@@ -82,11 +82,28 @@ pub(super) fn validate(
             .map(|body| body.machine)
             .collect::<Vec<_>>(),
     )?;
-    let occurrences: BTreeMap<_, _> = request
+    let mut occurrences: Vec<_> = request
         .callback_occurrences
         .iter()
         .map(|occurrence| (occurrence.application_index(), occurrence))
         .collect();
+    occurrences.sort_by_key(|(idx, _)| *idx);
+    let mut write = 0;
+    for read in 0..occurrences.len() {
+        if write > 0 && occurrences[write - 1].0 == occurrences[read].0 {
+            occurrences[write - 1] = occurrences[read];
+        } else {
+            occurrences[write] = occurrences[read];
+            write += 1;
+        }
+    }
+    occurrences.truncate(write);
+    let lookup_occurrence = |application_index: u32| {
+        occurrences
+            .binary_search_by_key(&application_index, |(idx, _)| *idx)
+            .ok()
+            .map(|pos| occurrences[pos].1)
+    };
     let registrations: Vec<_> = module
         .interfaces
         .installed_interrupt_registrations
@@ -96,13 +113,11 @@ pub(super) fn validate(
                 .binary_search(&(registration.machine, registration.operation))
                 .is_ok()
                 || registration.callbacks.iter().any(|callback| {
-                    occurrences
-                        .get(&callback.application_index)
-                        .is_some_and(|occurrence| {
-                            reached_machines
-                                .get(occurrence.callback_thunk_artifact().entry())
-                                .is_some_and(Option::is_some)
-                        })
+                    lookup_occurrence(callback.application_index).is_some_and(|occurrence| {
+                        reached_machines
+                            .get(occurrence.callback_thunk_artifact().entry())
+                            .is_some_and(Option::is_some)
+                    })
                 })
         })
         .collect();
@@ -121,7 +136,7 @@ pub(super) fn validate(
                 .map(move |callback| (registration_reached, callback))
         })
         .filter_map(|(registration_reached, callback)| {
-            match occurrences.get(&callback.application_index) {
+            match lookup_occurrence(callback.application_index) {
                 Some(occurrence) => {
                     let entry = occurrence.callback_thunk_artifact().entry();
                     (registration_reached || entry == input.plan().entry).then_some(Ok(entry))
@@ -198,8 +213,7 @@ pub(super) fn validate(
             );
         }
         for callback in &registration.callbacks {
-            let occurrence = occurrences
-                .get(&callback.application_index)
+            let occurrence = lookup_occurrence(callback.application_index)
                 .ok_or("installed handler has no retained executable occurrence")?;
             if !registration_reached
                 && occurrence.callback_thunk_artifact().entry() != input.plan().entry
@@ -252,6 +266,8 @@ pub(super) fn validate(
             )?;
         }
     }
+    associations.calls.sort_unstable();
+    associations.calls.dedup();
     invocations.require_associated_calls(&reached_machines, &associations.calls)?;
     associations.helpers.sort_by_key(|row| {
         (
@@ -280,10 +296,11 @@ fn check_closure<'a>(
     associations: &mut Associations,
 ) -> Result<(), String> {
     let mut pending = VecDeque::from([initial]);
-    let mut visited = BTreeSet::new();
+    let mut visited: Vec<Invocation> = Vec::new();
     while let Some(invocation) = pending.pop_front() {
-        if !visited.insert(invocation.clone()) {
-            continue;
+        match visited.binary_search(&invocation) {
+            Ok(_) => continue,
+            Err(pos) => visited.insert(pos, invocation.clone()),
         }
         let body = bodies
             .get(invocation.machine)
@@ -505,7 +522,7 @@ fn check_closure<'a>(
                 ));
             }
             for &callee in &call.callees {
-                associations.calls.insert((body.id, call.site, callee));
+                associations.calls.push((body.id, call.site, callee));
                 pending.push_back(Invocation {
                     machine: callee,
                     parameters: parameters.clone(),
@@ -566,21 +583,21 @@ fn is_shared_arrival_frame_reference(module: &TerminalModule, ty: StructuralType
 }
 
 struct ExecutionOrder<'a> {
-    positions: BTreeMap<InvocationSite, (semantic_vocabulary::BlockId, usize)>,
+    positions: Vec<(InvocationSite, (semantic_vocabulary::BlockId, usize))>,
     dominance: terminal_semantics::control_graph::DominatorTree,
     calls: IdTable<MachineId, Option<Vec<(InvocationSite, &'a [StructuralArgument])>>>,
 }
 
 impl<'a> ExecutionOrder<'a> {
     fn new(body: &'a TerminalMachine, invocations: &[Call<'a>]) -> Result<Self, String> {
-        let mut positions = BTreeMap::new();
+        let mut positions: Vec<(InvocationSite, (semantic_vocabulary::BlockId, usize))> =
+            Vec::new();
         for block in &body.blocks {
             for (ordinal, operation) in block.operations.iter().enumerate() {
-                if positions
-                    .insert(InvocationSite::Operation(operation.id), (block.id, ordinal))
-                    .is_some()
-                {
-                    return Err("arrival execution order repeats an operation".into());
+                let site = InvocationSite::Operation(operation.id);
+                match positions.binary_search_by_key(&site, |(existing, _)| *existing) {
+                    Ok(_) => return Err("arrival execution order repeats an operation".into()),
+                    Err(pos) => positions.insert(pos, (site, (block.id, ordinal))),
                 }
             }
             let site = match block.terminator {
@@ -592,12 +609,13 @@ impl<'a> ExecutionOrder<'a> {
                 }
                 _ => None,
             };
-            if let Some(site) = site
-                && positions
-                    .insert(site, (block.id, block.operations.len()))
-                    .is_some()
-            {
-                return Err("arrival execution order repeats a terminal invocation".into());
+            if let Some(site) = site {
+                match positions.binary_search_by_key(&site, |(existing, _)| *existing) {
+                    Ok(_) => {
+                        return Err("arrival execution order repeats a terminal invocation".into());
+                    }
+                    Err(pos) => positions.insert(pos, (site, (block.id, block.operations.len()))),
+                }
             }
         }
         let mut calls = Vec::new();
@@ -628,9 +646,16 @@ impl<'a> ExecutionOrder<'a> {
         })
     }
 
+    fn position(&self, site: InvocationSite) -> Option<(semantic_vocabulary::BlockId, usize)> {
+        self.positions
+            .binary_search_by_key(&site, |(existing, _)| *existing)
+            .ok()
+            .map(|idx| self.positions[idx].1)
+    }
+
     fn precedes(&self, first: InvocationSite, second: InvocationSite) -> bool {
-        let (Some(&(first_block, first_ordinal)), Some(&(second_block, second_ordinal))) =
-            (self.positions.get(&first), self.positions.get(&second))
+        let (Some((first_block, first_ordinal)), Some((second_block, second_ordinal))) =
+            (self.position(first), self.position(second))
         else {
             return false;
         };
@@ -1022,7 +1047,7 @@ impl<'a> Calls<'a> {
     fn require_associated_calls(
         &self,
         reached: &IdTable<MachineId, Option<()>>,
-        associated: &BTreeSet<(MachineId, Option<InvocationSite>, MachineId)>,
+        associated: &[(MachineId, Option<InvocationSite>, MachineId)],
     ) -> Result<(), String> {
         let mut reverse = self.bodies.map(|_, _| Vec::new());
         let mut helpers = self.bodies.map(|_, _| false);
@@ -1064,7 +1089,9 @@ impl<'a> Calls<'a> {
             for call in &body.calls {
                 for &callee in &call.callees {
                     if helpers.get(callee) == Some(&true)
-                        && !associated.contains(&(caller, call.site, callee))
+                        && associated
+                            .binary_search(&(caller, call.site, callee))
+                            .is_err()
                     {
                         return Err(format!(
                             "arrival invocation {:?} from {caller:?} to {callee:?} has no registered token association",

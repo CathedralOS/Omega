@@ -34,7 +34,7 @@ pub(crate) fn settle<'a>(
     let mut geometry = None;
     let mut settled = Vec::new();
     let mut mechanisms = Vec::new();
-    let mut reached = std::collections::BTreeSet::new();
+    let mut reached = arena::IdSet::default();
     for op in input.plan().operations() {
         let abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } = op else {
             continue;

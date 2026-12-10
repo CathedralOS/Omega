@@ -375,14 +375,19 @@ pub(super) fn prepare(
             .iter()
             .filter(|row| row.installation() == operation.id)
         {
-            let Some(Some(owner)) =
-                assumed_installations.get(&(assumption.entry(), assumption.installation()))
+            let Some(Some(owner)) = assumed_installations
+                .binary_search_by_key(
+                    &(assumption.entry(), assumption.installation()),
+                    |(key, _)| *key,
+                )
+                .ok()
+                .map(|index| assumed_installations[index].1)
             else {
                 return Err(
                     "installation assumption entry has no unique matching installation".into(),
                 );
             };
-            if *owner == installation {
+            if owner == installation {
                 installation_assumptions.push(assumption.clone());
             }
         }
@@ -445,8 +450,8 @@ fn assumed_installation_sites(
         MachineId,
         terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
     )],
-) -> std::collections::BTreeMap<(MachineId, OperationId), Option<super::OperationSite>> {
-    let registration_sites: std::collections::BTreeMap<_, _> = module
+) -> Vec<((MachineId, OperationId), Option<super::OperationSite>)> {
+    let mut registration_sites: Vec<_> = module
         .interfaces
         .installed_interrupt_registrations
         .iter()
@@ -457,30 +462,43 @@ fn assumed_installation_sites(
             )
         })
         .collect();
-    let mut assumed_installations: std::collections::BTreeMap<
-        (MachineId, OperationId),
-        Option<super::OperationSite>,
-    > = std::collections::BTreeMap::new();
+    registration_sites.sort_by_key(|(site, _)| *site);
+    let mut write = 0;
+    for read in 0..registration_sites.len() {
+        if write > 0 && registration_sites[write - 1].0 == registration_sites[read].0 {
+            registration_sites[write - 1] = registration_sites[read];
+        } else {
+            registration_sites[write] = registration_sites[read];
+            write += 1;
+        }
+    }
+    registration_sites.truncate(write);
+
+    let mut assumed_installations: Vec<((MachineId, OperationId), Option<super::OperationSite>)> =
+        Vec::new();
     for (entry, closure) in assumed_entries {
         for machine in &closure.machines {
             for operation in machine.operations() {
                 let site = (machine.id, operation.id);
-                let Some(installer) = registration_sites.get(&site) else {
+                let Ok(reg_idx) = registration_sites.binary_search_by_key(&site, |(key, _)| *key)
+                else {
                     continue;
                 };
+                let installer = registration_sites[reg_idx].1;
                 if !matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
-                    if boundary == installer)
+                    if *boundary == installer)
                 {
                     continue;
                 }
-                assumed_installations
-                    .entry((*entry, operation.id))
-                    .and_modify(|current| {
-                        if *current != Some(site) {
-                            *current = None;
+                let key = (*entry, operation.id);
+                match assumed_installations.binary_search_by_key(&key, |(existing, _)| *existing) {
+                    Ok(index) => {
+                        if assumed_installations[index].1 != Some(site) {
+                            assumed_installations[index].1 = None;
                         }
-                    })
-                    .or_insert(Some(site));
+                    }
+                    Err(position) => assumed_installations.insert(position, (key, Some(site))),
+                }
             }
         }
     }

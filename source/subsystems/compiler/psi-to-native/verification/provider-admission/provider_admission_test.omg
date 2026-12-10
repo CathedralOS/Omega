@@ -1,8 +1,14 @@
 use admission_and_handles.omg as ah;
+use task_stack_and_entries.omg as tse;
 
 public data PaTestBufs {
     handles_out: [|ah|::HandleEntry; 8];
     bits_out: [|ah|::BitClearEntry; 8];
+    visit_state: [u8; 8];
+    memo_bytes: [u64; 8];
+    memo_align: [u64; 8];
+    ret_bytes: [u64; 8];
+    ret_align: [u64; 8];
 }
 
 public data PaTestFn = machine(bufs: @mutable PaTestBufs) crashes? Trap terminates?;
@@ -159,4 +165,185 @@ public machine test_static_interrupt_admission_validation(
     require_ok(|ah|::validate_static_interrupt_admission(true, @regs[..], @props_ok[..]) == |ah|::INT_WASM_UNSUPPORTED);
     require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_empty[..]) == |ah|::INT_MISSING_REACHED_HANDLER);
     require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_dup_placement[..]) == |ah|::INT_DUP_PROPOSAL);
+}
+
+public machine test_task_wcsu_stack_composition(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Root (id=1, susp, local=24, align=8) -> SuspChild (id=2, susp, local=32, align=16) & Leaf (id=3, non-susp, local=48, align=16).
+    // Fixed total: align_up(24, 16) + max(32, 48) = 32 + 48 = 80, align = 16.
+    // Split: retained = align_up(24, 16) + 32 = 64 (align 16), exec = 48 (align 16).
+    let frames: [|tse|::FrameSummary; 3] = [
+        |tse|::FrameSummary {
+            frame_id: 1u64,
+            local_bytes: 24u64,
+            alignment: 8u64,
+            may_suspend: true,
+            call_start: 0u64,
+            call_count: 2u64
+        },
+        |tse|::FrameSummary {
+            frame_id: 2u64,
+            local_bytes: 32u64,
+            alignment: 16u64,
+            may_suspend: true,
+            call_start: 0u64,
+            call_count: 0u64
+        },
+        |tse|::FrameSummary {
+            frame_id: 3u64,
+            local_bytes: 48u64,
+            alignment: 16u64,
+            may_suspend: false,
+            call_start: 0u64,
+            call_count: 0u64
+        }
+    ];
+    let targets: [u64; 2] = [2u64, 3u64];
+
+    let fixed: |tse|::StackResult = |tse|::validate_and_compose_task_stack(
+        1u64,
+        false,
+        16u64,
+        8u64,
+        @frames[..],
+        @targets[..],
+        @mutable bufs.visit_state[..],
+        @mutable bufs.memo_bytes[..],
+        @mutable bufs.memo_align[..],
+        @mutable bufs.ret_bytes[..],
+        @mutable bufs.ret_align[..]
+    );
+    require_ok(fixed.code == |tse|::STACK_OK);
+    require_ok(fixed.total_bytes == 80u64 && fixed.total_align == 16u64);
+    require_ok(fixed.retained_bytes == 80u64 && fixed.exec_bytes == 0u64);
+
+    let split: |tse|::StackResult = |tse|::validate_and_compose_task_stack(
+        1u64,
+        true,
+        16u64,
+        8u64,
+        @frames[..],
+        @targets[..],
+        @mutable bufs.visit_state[..],
+        @mutable bufs.memo_bytes[..],
+        @mutable bufs.memo_align[..],
+        @mutable bufs.ret_bytes[..],
+        @mutable bufs.ret_align[..]
+    );
+    require_ok(split.code == |tse|::STACK_OK);
+    require_ok(split.retained_bytes == 64u64 && split.retained_align == 16u64);
+    require_ok(split.exec_bytes == 48u64 && split.exec_align == 16u64);
+
+    // Reject cycle (1 -> 2 -> 1).
+    let cyc_frames: [|tse|::FrameSummary; 2] = [
+        |tse|::FrameSummary {
+            frame_id: 1u64,
+            local_bytes: 16u64,
+            alignment: 8u64,
+            may_suspend: true,
+            call_start: 0u64,
+            call_count: 1u64
+        },
+        |tse|::FrameSummary {
+            frame_id: 2u64,
+            local_bytes: 16u64,
+            alignment: 8u64,
+            may_suspend: true,
+            call_start: 1u64,
+            call_count: 1u64
+        }
+    ];
+    let cyc_targets: [u64; 2] = [2u64, 1u64];
+    let cyc: |tse|::StackResult = |tse|::validate_and_compose_task_stack(
+        1u64,
+        false,
+        16u64,
+        8u64,
+        @cyc_frames[..],
+        @cyc_targets[..],
+        @mutable bufs.visit_state[..],
+        @mutable bufs.memo_bytes[..],
+        @mutable bufs.memo_align[..],
+        @mutable bufs.ret_bytes[..],
+        @mutable bufs.ret_align[..]
+    );
+    require_ok(cyc.code == |tse|::STACK_CYCLE);
+
+    // Reject non-suspending calling suspending.
+    let bad_susp: [|tse|::FrameSummary; 2] = [
+        |tse|::FrameSummary {
+            frame_id: 1u64,
+            local_bytes: 16u64,
+            alignment: 8u64,
+            may_suspend: false,
+            call_start: 0u64,
+            call_count: 1u64
+        },
+        |tse|::FrameSummary {
+            frame_id: 2u64,
+            local_bytes: 16u64,
+            alignment: 8u64,
+            may_suspend: true,
+            call_start: 0u64,
+            call_count: 0u64
+        }
+    ];
+    let bad_targets: [u64; 1] = [2u64];
+    let bad_res: |tse|::StackResult = |tse|::validate_and_compose_task_stack(
+        1u64,
+        false,
+        16u64,
+        8u64,
+        @bad_susp[..],
+        @bad_targets[..],
+        @mutable bufs.visit_state[..],
+        @mutable bufs.memo_bytes[..],
+        @mutable bufs.memo_align[..],
+        @mutable bufs.ret_bytes[..],
+        @mutable bufs.ret_align[..]
+    );
+    require_ok(bad_res.code == |tse|::STACK_NON_SUSP_CALLS_SUSP);
+}
+
+public machine test_assumed_installation_and_callback_placements(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let regs: [|tse|::RegSite; 2] = [
+        |tse|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 10u64 },
+        |tse|::RegSite { machine_id: 2u64, op_id: 1u64, installer_boundary: 20u64 }
+    ];
+    // Unique owner with unrelated/wrong-boundary calls ignored.
+    let uniq_calls: [|tse|::ClosureCall; 3] = [
+        |tse|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 },
+        |tse|::ClosureCall { machine_id: 3u64, op_id: 1u64, boundary: 10u64 },
+        |tse|::ClosureCall { machine_id: 2u64, op_id: 1u64, boundary: 99u64 }
+    ];
+    let ru: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@regs[..], @uniq_calls[..], 1u64);
+    require_ok(ru.status == |tse|::ASSUME_UNIQUE && ru.owner_machine == 1u64);
+
+    // Ambiguous: machine 1, then machine 2, then machine 1 again must STAY ambiguous.
+    let ambig_calls: [|tse|::ClosureCall; 3] = [
+        |tse|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 },
+        |tse|::ClosureCall { machine_id: 2u64, op_id: 1u64, boundary: 20u64 },
+        |tse|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 }
+    ];
+    let ra: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@regs[..], @ambig_calls[..], 1u64);
+    require_ok(ra.status == |tse|::ASSUME_AMBIGUOUS);
+
+    // Callback placements: unique in-bounds, duplicate, and out-of-bounds.
+    let cb_ok: [u64; 3] = [2u64, 0u64, 1u64];
+    let cb_dup: [u64; 2] = [1u64, 1u64];
+    let cb_oob: [u64; 2] = [0u64, 4u64];
+    require_ok(|tse|::validate_callback_placements(4u64, @cb_ok[..], @mutable bufs.visit_state[..]) == |tse|::CB_OK);
+    require_ok(|tse|::validate_callback_placements(4u64, @cb_dup[..], @mutable bufs.visit_state[..]) == |tse|::CB_DUP_PLACEMENT);
+    require_ok(|tse|::validate_callback_placements(4u64, @cb_oob[..], @mutable bufs.visit_state[..]) == |tse|::CB_ABSENT_PLACEMENT);
 }

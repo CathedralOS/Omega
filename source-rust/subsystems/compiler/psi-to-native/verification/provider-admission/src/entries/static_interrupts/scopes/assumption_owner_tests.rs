@@ -105,11 +105,11 @@ fn assumption_entries_distinguish_installation_owners_and_refuse_ambiguity() {
     let sites = assumed_installation_sites(&module, &entries);
     assert_eq!(
         sites,
-        std::collections::BTreeMap::from([
+        vec![
             ((first_entry, operation), Some((first.id, operation))),
             ((second_entry, operation), Some((second.id, operation))),
             ((ambiguous_entry, operation), None),
-        ]),
+        ],
         "an assumption's entry selects an exact owner rather than sharing its local operation number",
     );
 }
@@ -140,10 +140,10 @@ fn unregistered_or_wrong_boundary_sites_cannot_supply_assumption_authority() {
     ];
     assert_eq!(
         assumed_installation_sites(&module, &entries),
-        std::collections::BTreeMap::from([(
+        vec![(
             (one_installation, OperationId::new(1).unwrap()),
             Some((checked.id, OperationId::new(1).unwrap())),
-        )]),
+        )],
         "an unrelated same-numbered call neither supplies an installation nor makes a checked site ambiguous",
     );
 }
