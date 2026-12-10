@@ -1,8 +1,8 @@
-use frame_admission_test.omg as fatest;
+use frame_admission_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "frame_admission" };
-    _ = builder.tests.group::<|fatest|::FrameAdmissionTests::run>();
+    _ = builder.tests.group::<|test|::FrameAdmissionTests::run>();
 }
