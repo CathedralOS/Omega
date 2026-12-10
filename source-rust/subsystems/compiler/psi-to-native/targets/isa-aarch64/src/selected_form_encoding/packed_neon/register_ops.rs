@@ -807,7 +807,7 @@ pub(super) fn encode(
                 }
                 _ => unreachable!(),
             };
-            Ok(make_encoded(
+            let mut encoded = make_encoded(
                 &[word],
                 operands,
                 vec![0, 1],
@@ -815,7 +815,19 @@ pub(super) fn encode(
                 &[],
                 MemEff::NoneV1,
                 Trap::NeverV1,
-            ))
+            );
+            if matches!(
+                kind,
+                Kind::PackedAddF32x4Reg | Kind::PackedSubF32x4Reg | Kind::PackedMulF32x4Reg
+            ) {
+                encoded.footprint.encoded.implicit_unit_uses = physical
+                    .model()
+                    .view_named("fpcr")
+                    .ok_or(Error::EncodedFormMismatch)?
+                    .units
+                    .clone();
+            }
+            Ok(encoded)
         }
         Kind::PackedTableLookup2U8x16Reg => {
             check_alt(physical, alternative, Fam::PackedTableLookup2U8x16Reg)?;

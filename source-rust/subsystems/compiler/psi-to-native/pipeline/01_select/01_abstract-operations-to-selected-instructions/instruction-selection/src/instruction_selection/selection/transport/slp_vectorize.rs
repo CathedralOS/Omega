@@ -1,0 +1,945 @@
+//! Store-rooted superword packs. Match a lane against the first lane all the
+//! way to its loads before accepting a commutative operand orientation.
+use selected_instructions::{SelectedInstructionKind as Kind, VirtualRegisterId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Xor,
+    FloatAdd,
+    FloatSub,
+    FloatMul,
+}
+
+impl Op {
+    fn commutative(self) -> bool {
+        // Preserve IEEE operand order, including NaN selection.
+        matches!(self, Self::Add | Self::Mul | Self::Xor)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Tree {
+    Load {
+        base: VirtualRegisterId,
+        offset: u32,
+        place: semantic_vocabulary::PlaceId,
+        origin: selected_instructions::SelectedMemoryAccessOrigin,
+    },
+    Binary {
+        op: Op,
+        left: Box<Tree>,
+        right: Box<Tree>,
+    },
+}
+
+impl Tree {
+    fn matches_lane(&self, other: &Self, displacement: u32) -> bool {
+        match (self, other) {
+            (
+                Self::Load {
+                    base,
+                    offset,
+                    place,
+                    origin,
+                },
+                Self::Load {
+                    base: b,
+                    offset: o,
+                    place: p,
+                    origin: event,
+                },
+            ) => {
+                base == b
+                    && place == p
+                    && origin == event
+                    && offset.checked_add(displacement) == Some(*o)
+            }
+            (
+                Self::Binary { op, left, right },
+                Self::Binary {
+                    op: other_op,
+                    left: a,
+                    right: b,
+                },
+            ) => {
+                op == other_op
+                    && ((left.matches_lane(a, displacement) && right.matches_lane(b, displacement))
+                        || (op.commutative()
+                            && left.matches_lane(b, displacement)
+                            && right.matches_lane(a, displacement)))
+            }
+            _ => false,
+        }
+    }
+}
+
+use crate::instruction_selection::{SelectedInstructionError, selection::constraints::instruction};
+use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
+use selected_instructions::{
+    IeeeFloatArithmeticOperation, SelectedFunction, SelectedInstruction, SelectedMemoryAccess,
+    SelectedMemoryAccessRole, SelectedSelectionConstraints, SelectedValueTransport,
+    VirtualRegister, VirtualRegisterOrigin, terminator_successors,
+};
+use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
+
+impl Op {
+    fn scalar(kind: &Kind, width: u32) -> Option<Self> {
+        Some(match kind {
+            Kind::WrappingAddI64 => Self::Add,
+            Kind::WrappingSubtractI64 => Self::Sub,
+            Kind::WrappingMultiplyI64 => Self::Mul,
+            Kind::BitwiseXorI64 => Self::Xor,
+            Kind::NearestIeeeFloatArithmetic { form } | Kind::ScalarFloatBinaryReg { form }
+                if width == 4 && form.format == IeeeFloatFormat::Binary32 =>
+            {
+                match form.operation {
+                    IeeeFloatArithmeticOperation::Add => Self::FloatAdd,
+                    IeeeFloatArithmeticOperation::Subtract => Self::FloatSub,
+                    IeeeFloatArithmeticOperation::Multiply => Self::FloatMul,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    fn packed(
+        self,
+        width: u32,
+        c: &SelectedSelectionConstraints,
+    ) -> Option<(Kind, RegisterConstraintKey)> {
+        let k = &c.keys;
+        Some(match (self, width) {
+            (Self::Add, 2) => (Kind::PackedAddI16x8Reg, k.packed_add_i16x8_reg?),
+            (Self::Add, 4) => (Kind::PackedAddU32x4Reg, k.packed_add_u32x4_reg?),
+            (Self::Add, 8) => (Kind::PackedAddU64x2Reg, k.packed_add_u64x2_reg?),
+            (Self::Sub, 2) => (Kind::PackedSubI16x8Reg, k.packed_sub_i16x8_reg?),
+            (Self::Sub, 4) => (Kind::PackedSubI32x4Reg, k.packed_sub_i32x4_reg?),
+            (Self::Sub, 8) => (Kind::PackedSubU64x2Reg, k.packed_sub_u64x2_reg?),
+            (Self::Mul, 2) => (Kind::PackedMulI16x8Reg, k.packed_mul_i16x8_reg?),
+            (Self::Mul, 4) => (Kind::PackedMulI32x4Reg, k.packed_mul_i32x4_reg?),
+            (Self::Xor, _) => (Kind::PackedBitXorU64x2Reg, k.packed_bit_xor_u64x2_reg?),
+            (Self::FloatAdd, 4) => (Kind::PackedAddF32x4Reg, k.packed_add_f32x4_reg?),
+            (Self::FloatSub, 4) => (Kind::PackedSubF32x4Reg, k.packed_sub_f32x4_reg?),
+            (Self::FloatMul, 4) => (Kind::PackedMulF32x4Reg, k.packed_mul_f32x4_reg?),
+            _ => return None,
+        })
+    }
+}
+
+struct Pack {
+    kind: Kind,
+    key: RegisterConstraintKey,
+    inputs: Vec<VirtualRegisterId>,
+    scalar: usize,
+    output: Option<VirtualRegisterId>,
+    access: Option<SelectedMemoryAccess>,
+}
+
+// Instruction identities may have holes after earlier selection rewrites.
+struct Facts<'a> {
+    occurrences: Vec<usize>,
+    memory: Vec<&'a SelectedMemoryAccess>,
+    anchors: Vec<(u32, VirtualRegisterId)>,
+    implicit_reads: Vec<register_model::RegisterUnitId>,
+}
+
+impl Facts<'_> {
+    fn accesses(
+        &self,
+        id: selected_instructions::SelectedInstructionId,
+    ) -> &[&SelectedMemoryAccess] {
+        let start = self.memory.partition_point(|a| a.instruction.0 < id.0);
+        let count = self.memory[start..].partition_point(|a| a.instruction == id);
+        &self.memory[start..start + count]
+    }
+    fn memory(&self, row: &SelectedInstruction) -> Option<&SelectedMemoryAccess> {
+        let [access] = self.accesses(row.id) else {
+            return None;
+        };
+        Some(access)
+    }
+}
+
+// Inspect only a closed instruction window. Every instruction between the first
+// leaf and the final store must belong to exactly one lane, and every internal
+// register must occur exactly twice in the entire function (definition and use).
+struct Window<'a> {
+    function: &'a SelectedFunction,
+    rows: &'a [SelectedInstruction],
+    facts: &'a Facts<'a>,
+    constraints: &'a SelectedSelectionConstraints,
+    catalog: &'a PreparedRegisterConstraintCatalog,
+    store: &'a SelectedMemoryAccess,
+    dst: VirtualRegisterId,
+    width: u32,
+    used: Vec<bool>,
+}
+
+impl Window<'_> {
+    fn trace(
+        &mut self,
+        value: VirtualRegisterId,
+        before: usize,
+        depth: usize,
+        emit: bool,
+        packs: &mut Vec<Pack>,
+    ) -> Option<Tree> {
+        if depth > 8 || *self.facts.occurrences.get(value.0 as usize)? != 2 {
+            return None;
+        }
+        let index = self.rows[..before].iter().rposition(|r| {
+            r.operands
+                .last()
+                .is_some_and(|o| o.virtual_register == value)
+        })?;
+        let r = &self.rows[index];
+        if self.used[index] {
+            return None;
+        }
+        self.used[index] = true;
+        let base = r.operands.first()?.virtual_register;
+        if let Some((false, offset, size)) = r.kind.pointer_access() {
+            if !matches!(
+                r.kind,
+                Kind::Load16 { .. } | Kind::Load32 { .. } | Kind::Load64 { .. }
+            ) || size != self.width as usize
+                || r.operands.len() != 2
+            {
+                return None;
+            }
+            let a = self.facts.memory(r)?;
+            if a.byte_offset != offset
+                || a.byte_count != self.width
+                || a.role != SelectedMemoryAccessRole::ReadPlace
+            {
+                return None;
+            }
+            // For a shared base, prove physical byte ranges disjoint. Distinct
+            // pointers require exclusive structural parameter ownership.
+            if base == self.dst {
+                if a.place != self.store.place
+                    || !(offset.checked_add(self.width)? <= self.store.byte_offset
+                        || self.store.byte_offset.checked_add(16)? <= offset)
+                {
+                    return None;
+                }
+            } else if !super::auto_vectorize::proves_stage03_disjointness(
+                self.function.structural.as_ref(),
+                self.store.place,
+                &[a.place],
+            ) {
+                return None;
+            }
+            if emit {
+                if !encodable_offset(offset) {
+                    return None;
+                }
+                packs.push(Pack {
+                    kind: Kind::PackedLoad128 {
+                        byte_offset: offset,
+                    },
+                    key: self.constraints.keys.packed_load_128?,
+                    inputs: vec![base],
+                    scalar: index,
+                    output: Some(value),
+                    access: Some(a.clone()),
+                });
+            }
+            return Some(Tree::Load {
+                base,
+                offset,
+                place: a.place,
+                origin: a.origin,
+            });
+        }
+        // These bridges move exactly the low 32 bits between register classes.
+        if self.width == 4
+            && matches!(r.kind, Kind::BitsToFloat32 | Kind::Float32ToBits)
+            && r.operands.len() == 2
+        {
+            let tree = self.trace(base, index, depth + 1, emit, packs)?;
+            if emit {
+                packs.last_mut()?.output = Some(value);
+            }
+            return Some(tree);
+        }
+        let op = Op::scalar(&r.kind, self.width)?;
+        let (kind, key) = op.packed(self.width, self.constraints)?;
+        let packed =
+            crate::instruction_selection::selection::constraints::row(self.catalog, key).ok()?;
+        if r.implicit_uses != packed.implicit_uses
+            || !packed.clobbers.is_empty()
+            || !packed.implicit_defs.is_empty()
+        {
+            return None;
+        }
+        if r.operands.len() != 3 {
+            return None;
+        }
+        let rhs = r.operands[1].virtual_register;
+        let left = self.trace(base, index, depth + 1, emit, packs)?;
+        let right = self.trace(rhs, index, depth + 1, emit, packs)?;
+        if emit {
+            packs.push(Pack {
+                kind,
+                key,
+                inputs: vec![base, rhs],
+                scalar: index,
+                output: Some(value),
+                access: None,
+            });
+        }
+        Some(Tree::Binary {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    }
+}
+
+struct Candidate {
+    start: usize,
+    end: usize,
+    packs: Vec<Pack>,
+}
+
+// The AArch64 packed form accepts a signed unscaled displacement or an
+// unsigned, 12-bit scaled displacement. These offsets also fit x86 disp32.
+fn encodable_offset(offset: u32) -> bool {
+    offset <= 255 || (offset.is_multiple_of(16) && offset / 16 <= 4095)
+}
+
+fn candidate(
+    function: &SelectedFunction,
+    block: usize,
+    store: usize,
+    facts: &Facts,
+    catalog: &PreparedRegisterConstraintCatalog,
+    constraints: &SelectedSelectionConstraints,
+) -> Option<Candidate> {
+    let rows = &function.blocks[block].instructions;
+    let first = &rows[store];
+    let (true, offset, size) = first.kind.pointer_access()? else {
+        return None;
+    };
+    if !matches!(first.kind, Kind::Store { .. })
+        || !matches!(size, 2 | 4 | 8)
+        || !encodable_offset(offset)
+    {
+        return None;
+    }
+    let lanes = 16 / size;
+    let stores = rows.get(store..store.checked_add(lanes)?)?;
+    let base = first.operands.first()?.virtual_register;
+    let a = facts.memory(first)?;
+    let width = size as u32;
+    let lower = store.saturating_sub(128);
+    let mut window = Window {
+        function,
+        rows: &rows[lower..store],
+        facts,
+        catalog,
+        constraints,
+        store: a,
+        dst: base,
+        width,
+        used: vec![false; store - lower],
+    };
+    let mut packs = Vec::new();
+    let mut pattern = None;
+    for (lane, r) in stores.iter().enumerate() {
+        let displacement = lane as u32 * width;
+        let off = offset.checked_add(displacement)?;
+        let access = facts.memory(r)?;
+        if !matches!(r.kind, Kind::Store { .. })
+            || r.kind.pointer_access() != Some((true, off, size))
+            || r.operands.len() != 2
+            || r.operands[0].virtual_register != base
+            || access.role != SelectedMemoryAccessRole::WritePlace
+            || access.place != a.place
+            || access.origin != a.origin
+            || access.byte_offset != off
+            || access.byte_count != width
+        {
+            return None;
+        }
+        let tree = window.trace(
+            r.operands[1].virtual_register,
+            store - lower,
+            0,
+            lane == 0,
+            &mut packs,
+        )?;
+        if let Some(pattern) = &pattern {
+            if !Tree::matches_lane(pattern, &tree, displacement) {
+                return None;
+            }
+        } else {
+            if !matches!(tree, Tree::Binary { .. }) {
+                return None;
+            }
+            pattern = Some(tree);
+        }
+    }
+    let start = window.used.iter().position(|v| *v)?;
+    if window.used[start..].contains(&false) {
+        return None;
+    }
+    let end = store + lanes;
+    let start = start + lower;
+    // Preserve recorded proof events and work ordering by restricting the
+    // window to instructions without settlements, edge or obligation events.
+    // Refuse any implicit machine state consumed elsewhere, including flags
+    // carried into another block. Explicit operands alone do not describe it.
+    if rows[start..end].iter().any(|r| {
+        (Op::scalar(&r.kind, width).is_none() && !r.implicit_uses.is_empty())
+            || r.clobbers
+                .iter()
+                .chain(&r.implicit_defs)
+                .any(|unit| facts.implicit_reads.contains(unit))
+    }) {
+        return None;
+    }
+    if rows[start..end].iter().any(|r| {
+        !r.provenance.work.is_empty()
+            || !r.provenance.edges.is_empty()
+            || !r.provenance.obligations.is_empty()
+    }) {
+        return None;
+    }
+    for r in &rows[start..end] {
+        let expected = usize::from(r.kind.pointer_access().is_some());
+        if facts.accesses(r.id).len() != expected {
+            return None;
+        }
+        let first = facts.anchors.partition_point(|(id, _)| *id < r.id.0);
+        for (_, reg) in facts.anchors[first..]
+            .iter()
+            .take_while(|(id, _)| *id == r.id.0)
+        {
+            if !r
+                .operands
+                .iter()
+                .any(|o| o.access.writes() && o.virtual_register == *reg)
+            {
+                return None;
+            }
+        }
+    }
+    // An address used by this window must be live on entry to it.
+    for p in &packs {
+        if let Some(load) = &p.access {
+            let addr = p.inputs[0];
+            if rows[start..store].iter().any(|r| {
+                r.operands
+                    .last()
+                    .is_some_and(|o| o.virtual_register == addr || o.virtual_register == base)
+            }) {
+                return None;
+            }
+            load.byte_offset.checked_add(15)?;
+        }
+    }
+    for p in &mut packs {
+        p.scalar += lower;
+    }
+    packs.push(Pack {
+        kind: Kind::PackedStore128 {
+            byte_offset: offset,
+        },
+        key: constraints.keys.packed_store_128?,
+        inputs: vec![base, first.operands[1].virtual_register],
+        scalar: store,
+        output: None,
+        access: Some(a.clone()),
+    });
+    // Closed packs require no insert/extract instructions.
+    (packs.len() < end - start).then_some(Candidate { start, end, packs })
+}
+
+pub(crate) fn vectorize(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    if !function.blocks.iter().any(|b| {
+        b.instructions.windows(2).any(|r| {
+            matches!(r[0].kind, Kind::Store { .. }) && matches!(r[1].kind, Kind::Store { .. })
+        })
+    }) {
+        return Ok(());
+    }
+    let mut occurrences = vec![0usize; function.virtual_registers.len()];
+    let mut implicit_reads = Vec::new();
+    for r in function.instructions_and_terminators() {
+        for unit in &r.implicit_uses {
+            if !implicit_reads.contains(unit) {
+                implicit_reads.push(*unit);
+            }
+        }
+        for op in &r.operands {
+            occurrences[op.virtual_register.0 as usize] += 1;
+        }
+    }
+    for b in function.blocks.iter() {
+        for s in terminator_successors(&b.terminator) {
+            if !s.structural_bindings.is_empty() || s.structural_case.is_some() {
+                return Ok(());
+            }
+            for binding in &s.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    occurrences[argument.0 as usize] += 1;
+                    occurrences[parameter.0 as usize] += 1;
+                }
+            }
+        }
+    }
+    let mut memory: Vec<_> = function.memory_accesses.iter().collect();
+    memory.sort_unstable_by_key(|a| a.instruction.0);
+    let mut anchors: Vec<_> = function
+        .virtual_registers
+        .iter()
+        .filter(|r| occurrences[r.id.0 as usize] != 0)
+        .filter_map(|r| Some((r.origin.origin_instruction()?.0, r.id)))
+        .collect();
+    anchors.sort_unstable_by_key(|(id, _)| *id);
+    let facts = Facts {
+        occurrences,
+        memory,
+        anchors,
+        implicit_reads,
+    };
+    let mut plans = Vec::new();
+    for block in 0..function.blocks.len() {
+        if function
+            .boundary_settlements
+            .iter()
+            .any(|s| s.block == function.blocks[block].id)
+        {
+            continue;
+        }
+        let mut store = 0;
+        let mut previous_end = 0;
+        while store < function.blocks[block].instructions.len() {
+            if let Some(plan) = candidate(function, block, store, &facts, catalog, constraints)
+                && plan.start >= previous_end
+            {
+                previous_end = plan.end;
+                store = plan.end;
+                plans.push((block, plan));
+            } else {
+                store += 1;
+            }
+        }
+    }
+    for (block, plan) in plans.into_iter().rev() {
+        apply(function, block, plan, catalog)?;
+    }
+    Ok(())
+}
+
+fn apply(
+    function: &mut SelectedFunction,
+    block: usize,
+    plan: Candidate,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    let ty = ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 128)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let mut regs = Vec::new();
+    let mut output = Vec::new();
+    let mut memory = Vec::new();
+    let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
+    for r in &function.blocks[block].instructions[plan.start..plan.end] {
+        for op in &r.provenance.operations {
+            if !provenance.operations.contains(op) {
+                provenance.operations.push(*op);
+            }
+        }
+        for v in &r.provenance.values {
+            if !provenance.values.contains(v) {
+                provenance.values.push(*v);
+            }
+        }
+    }
+    for p in plan.packs {
+        let r = &function.blocks[block].instructions[p.scalar];
+        let id = r.id;
+        let mut inputs = p.inputs;
+        for v in &mut inputs {
+            if let Some((_, packed)) = regs.iter().find(|(old, _)| old == v) {
+                *v = *packed;
+            }
+        }
+        let store = matches!(p.kind, Kind::PackedStore128 { .. });
+        if let Some(old) = p.output {
+            let operand = inputs.len();
+            let reg = VirtualRegisterId(
+                u32::try_from(function.virtual_registers.len())
+                    .map_err(|_| SelectedInstructionError::custody())?,
+            );
+            let class = crate::instruction_selection::selection::constraints::row(catalog, p.key)?
+                .operands[operand]
+                .class;
+            function.virtual_registers.push(VirtualRegister {
+                id: reg,
+                scalar_type: ty,
+                class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: id,
+                    operand: operand as u16,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+            inputs.push(reg);
+            regs.push((old, reg));
+        }
+        output.push(instruction(
+            id,
+            p.kind,
+            p.key,
+            &inputs,
+            if store {
+                provenance.clone()
+            } else {
+                Default::default()
+            },
+            catalog,
+        )?);
+        if let Some(mut a) = p.access {
+            a.byte_count = 16;
+            memory.push(a);
+        }
+    }
+    let rows = &function.blocks[block].instructions[plan.start..plan.end];
+    let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
+    function
+        .memory_accesses
+        .retain(|a| !ids.contains(&a.instruction));
+    function.memory_accesses.extend(memory);
+    function.blocks[block]
+        .instructions
+        .splice(plan.start..plan.end, output);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+        SelectedInstructionId, SelectedInvariantScratch, SelectedMemoryAccessOrigin,
+        SelectedTerminator, verify_selected_function_invariants_with_scratch,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, PlaceId, ValueId};
+
+    fn fixture(
+        width: u8,
+        swap: bool,
+        chain: bool,
+    ) -> (
+        SelectedFunction,
+        SelectedSelectionConstraints,
+        PreparedRegisterConstraintCatalog,
+    ) {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .unwrap();
+        let k = env.selected_keys();
+        let catalog = env.constraints().clone();
+        let constraints = SelectedSelectionConstraints {
+            keys: k.clone(),
+            fixed_inputs: vec![],
+        };
+        let base = VirtualRegisterId(0);
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let class = crate::instruction_selection::selection::constraints::row(&catalog, k.add_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let mut regs = vec![VirtualRegister {
+            id: base,
+            scalar_type: ty,
+            class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        }];
+        let mut rows = Vec::new();
+        let mut stores = Vec::new();
+        let mut accesses = Vec::new();
+        let place = PlaceId::new(1).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let mut add = |kind: Kind, key, mut inputs: Vec<_>, store: bool| {
+            let id = SelectedInstructionId(rows.len() as u32);
+            let reg = VirtualRegisterId(regs.len() as u32);
+            if !store {
+                regs.push(VirtualRegister {
+                    id: reg,
+                    scalar_type: ty,
+                    class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: id,
+                        operand: inputs.len() as u16,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                inputs.push(reg);
+            }
+            if let Some((write, off, sz)) = kind.pointer_access() {
+                accesses.push(SelectedMemoryAccess {
+                    instruction: id,
+                    origin: SelectedMemoryAccessOrigin::Block(block),
+                    place,
+                    byte_offset: off,
+                    byte_count: sz as u32,
+                    role: if write {
+                        SelectedMemoryAccessRole::WritePlace
+                    } else {
+                        SelectedMemoryAccessRole::ReadPlace
+                    },
+                });
+            }
+            rows.push(instruction(id, kind, key, &inputs, Default::default(), &catalog).unwrap());
+            reg
+        };
+        for lane in 0..16 / width {
+            let offset = u32::from(lane * width);
+            let mut load = |byte_offset| {
+                let (kind, key) = match width {
+                    2 => (Kind::Load16 { byte_offset }, k.load16.unwrap()),
+                    4 => (Kind::Load32 { byte_offset }, k.load32.unwrap()),
+                    8 => (Kind::Load64 { byte_offset }, k.load64.unwrap()),
+                    _ => unreachable!(),
+                };
+                add(kind, key, vec![base], false)
+            };
+            let a = load(offset);
+            let b = load(16 + offset);
+            let extra = chain.then(|| (load(48 + offset), load(64 + offset)));
+            let operands = if swap && lane % 2 == 1 {
+                vec![b, a]
+            } else {
+                vec![a, b]
+            };
+            let sum = add(Kind::WrappingAddI64, k.add_i64, operands, false);
+            stores.push(if let Some((c, d)) = extra {
+                let product = add(Kind::WrappingMultiplyI64, k.multiply_i64, vec![c, d], false);
+                let args = if swap && lane % 2 == 1 {
+                    vec![product, sum]
+                } else {
+                    vec![sum, product]
+                };
+                add(Kind::BitwiseXorI64, k.add_i64, args, false)
+            } else {
+                sum
+            });
+        }
+        for (i, val) in stores.into_iter().enumerate() {
+            add(
+                Kind::Store {
+                    byte_offset: 32 + i as u32 * u32::from(width),
+                    byte_size: width,
+                },
+                k.store.unwrap(),
+                vec![base, val],
+                true,
+            );
+        }
+        let ret = instruction(
+            SelectedInstructionId(rows.len() as u32),
+            Kind::ReturnUnit,
+            k.return_unit,
+            &[],
+            Default::default(),
+            &catalog,
+        )
+        .unwrap();
+        let function = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: vec![],
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: accesses,
+                boundary_settlements: vec![],
+                virtual_registers: regs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block),
+                instructions: rows,
+                terminator: SelectedTerminator::Return {
+                    instruction: ret,
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        (function, constraints, catalog)
+    }
+
+    #[test]
+    fn contiguous_stores_pack_and_preserve_selected_invariants() {
+        for (width, kind) in [
+            (2, Kind::PackedAddI16x8Reg),
+            (4, Kind::PackedAddU32x4Reg),
+            (8, Kind::PackedAddU64x2Reg),
+        ] {
+            for swap in [false, true] {
+                let (mut f, c, catalog) = fixture(width, swap, false);
+                let before: Vec<_> = f.instructions().map(|r| r.kind).collect();
+                vectorize(&mut f, &c, &catalog).unwrap();
+                let after: Vec<_> = f.instructions().map(|r| r.kind).collect();
+                assert_eq!(
+                    after,
+                    [
+                        Kind::PackedLoad128 { byte_offset: 0 },
+                        Kind::PackedLoad128 { byte_offset: 16 },
+                        kind,
+                        Kind::PackedStore128 { byte_offset: 32 }
+                    ]
+                );
+                verify_selected_function_invariants_with_scratch(
+                    &f,
+                    &mut SelectedInvariantScratch::new(),
+                )
+                .unwrap();
+                if width == 4 && swap {
+                    println!("before {before:?}\nafter {after:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn looks_through_alternating_add_and_multiply_subtrees() {
+        let (mut f, c, catalog) = fixture(4, true, true);
+        let before: Vec<_> = f.instructions().map(|r| r.kind).collect();
+        vectorize(&mut f, &c, &catalog).unwrap();
+        let after: Vec<_> = f.instructions().map(|r| r.kind).collect();
+        assert_eq!(
+            after,
+            [
+                Kind::PackedLoad128 { byte_offset: 0 },
+                Kind::PackedLoad128 { byte_offset: 16 },
+                Kind::PackedAddU32x4Reg,
+                Kind::PackedLoad128 { byte_offset: 48 },
+                Kind::PackedLoad128 { byte_offset: 64 },
+                Kind::PackedMulI32x4Reg,
+                Kind::PackedBitXorU64x2Reg,
+                Kind::PackedStore128 { byte_offset: 32 }
+            ]
+        );
+        verify_selected_function_invariants_with_scratch(&f, &mut SelectedInvariantScratch::new())
+            .unwrap();
+        println!("before {before:?}\nafter {after:?}");
+    }
+
+    #[test]
+    fn binary32_packs_preserve_operand_order() {
+        for swap in [false, true] {
+            let (mut f, c, catalog) = fixture(4, swap, false);
+            for lane in 0..4 {
+                let old = &f.blocks[0].instructions[lane * 3 + 2];
+                let operands: Vec<_> = old.operands.iter().map(|o| o.virtual_register).collect();
+                f.blocks[0].instructions[lane * 3 + 2] = instruction(
+                    old.id,
+                    Kind::NearestIeeeFloatArithmetic {
+                        form: selected_instructions::IeeeFloatArithmeticForm {
+                            operation: IeeeFloatArithmeticOperation::Add,
+                            format: IeeeFloatFormat::Binary32,
+                        },
+                    },
+                    c.keys.ieee_float_arithmetic.unwrap(),
+                    &operands,
+                    Default::default(),
+                    &catalog,
+                )
+                .unwrap();
+            }
+            let before = f.clone();
+            vectorize(&mut f, &c, &catalog).unwrap();
+            if swap {
+                assert_eq!(f, before);
+            } else {
+                assert_eq!(f.blocks[0].instructions[2].kind, Kind::PackedAddF32x4Reg);
+            }
+        }
+    }
+
+    #[test]
+    fn isolated_scalar_arithmetic_stays_scalar() {
+        let (mut f, c, catalog) = fixture(4, false, false);
+        f.blocks[0].instructions.truncate(3);
+        f.memory_accesses.retain(|a| a.instruction.0 < 3);
+        let before = f.clone();
+        vectorize(&mut f, &c, &catalog).unwrap();
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn rejects_noncontiguous_aliasing_mixed_incomplete_and_unsupported_trees() {
+        for case in 0..5 {
+            let (mut f, c, catalog) = fixture(4, false, false);
+            match case {
+                0 => {
+                    f.blocks[0].instructions[15].kind = Kind::Store {
+                        byte_offset: 48,
+                        byte_size: 4,
+                    }
+                }
+                1 => {
+                    for lane in 0..4 {
+                        let offset = lane as u32 * 4;
+                        f.blocks[0].instructions[12 + lane].kind = Kind::Store {
+                            byte_offset: offset,
+                            byte_size: 4,
+                        };
+                        let id = f.blocks[0].instructions[12 + lane].id;
+                        f.memory_accesses
+                            .iter_mut()
+                            .find(|a| a.instruction == id)
+                            .unwrap()
+                            .byte_offset = offset;
+                    }
+                }
+                2 => f.blocks[0].instructions[5].kind = Kind::WrappingSubtractI64,
+                3 => f.blocks[0].instructions.truncate(13),
+                4 => {
+                    f.blocks[0].instructions[2].kind = Kind::ExactAddI64 {
+                        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                        accepted_fact:
+                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let before = f.clone();
+            vectorize(&mut f, &c, &catalog).unwrap();
+            assert_eq!(f, before, "case {case}");
+        }
+    }
+}
