@@ -1,0 +1,107 @@
+use suspension_frontier.omg as sf;
+
+public trait SuspensionFrontierTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_contracts_and_loans_predicates()
+    satisfies SuspensionFrontierTests::run
+    crashes? Trap
+{
+    require_true(|sf|::call_may_suspend_from_contract(|sf|::CALL_NONE, true, true) == |sf|::SUSP_UNKNOWN);
+    require_true(|sf|::call_may_suspend_from_contract(|sf|::CALL_DECLARED_MACHINE, false, false) == |sf|::SUSP_UNKNOWN);
+    require_true(|sf|::call_may_suspend_from_contract(|sf|::CALL_DECLARED_MACHINE, true, false) == |sf|::SUSP_NO);
+    require_true(|sf|::call_may_suspend_from_contract(|sf|::CALL_CALLABLE, true, true) == |sf|::SUSP_YES);
+
+    // Dynamic narrowing overrides suspending contract when resolved targets do not suspend.
+    require_true(|sf|::narrow_callable_may_suspend(true, true, false, false, false, |sf|::SUSP_YES) == |sf|::SUSP_NO);
+    require_true(|sf|::narrow_callable_may_suspend(true, true, false, true, false, |sf|::SUSP_NO) == |sf|::SUSP_YES);
+    require_true(|sf|::narrow_callable_may_suspend(true, false, false, false, false, |sf|::SUSP_NO) == |sf|::SUSP_UNKNOWN);
+    require_true(|sf|::narrow_callable_may_suspend(false, true, false, false, false, |sf|::SUSP_YES) == |sf|::SUSP_YES);
+
+    // loans_of & call_needs_loans.
+    require_true(|sf|::loans_of(|sf|::ACCESS_OWNED, false) == |sf|::LOANS_VIEW_FREE);
+    require_true(|sf|::loans_of(|sf|::ACCESS_OWNED, true) == |sf|::LOANS_UNRESOLVED);
+    require_true(|sf|::loans_of(|sf|::ACCESS_SHARED_BORROW, false) == |sf|::LOANS_UNRESOLVED);
+    require_true(!|sf|::call_needs_loans(|sf|::bit_u64(0u64) | |sf|::bit_u64(1u64), |sf|::bit_u64(2u64), false));
+    require_true(|sf|::call_needs_loans(|sf|::bit_u64(0u64) | |sf|::bit_u64(2u64), |sf|::bit_u64(2u64), false));
+    require_true(|sf|::call_needs_loans(0u64, 0u64, true));
+}
+
+public machine test_block_transfer_liveness_and_parked_call()
+    satisfies SuspensionFrontierTests::run
+    crashes? Trap
+{
+    let n0: u64 = |sf|::bit_u64(0u64); // entry param (used in block 3)
+    let n1: u64 = |sf|::bit_u64(1u64); // defined in block 0, used after call in block 1
+    let n2: u64 = |sf|::bit_u64(2u64); // result of parked call in block 1, used later in block 1
+    let n3: u64 = |sf|::bit_u64(3u64); // loop param in block 1, used in block 2
+
+    // Block 1 has 3 ops:
+    //   op 0: uses n1, defines nothing
+    //   op 1 (parked call!): uses n3, defines n2
+    //   op 2: uses n1 | n2, defines nothing
+    //   terminator: uses n3, branches to block 2 and block 3
+    let b1_op_defs: [u64; 3] = [0u64, n2, 0u64];
+    let b1_op_uses: [u64; 3] = [n1, n3, n1 | n2];
+    let b1_tx: |sf|::BlockTransfer = |sf|::compute_block_transfer(@b1_op_defs[..], @b1_op_uses[..], 3u64, n3, n3);
+    // Upward-exposed uses of block 1: n1 (n2 killed by op 1, n3 killed by entry param).
+    require_true(b1_tx.uses == n1);
+    require_true(b1_tx.defs == (n2 | n3));
+
+    // 4-block CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (backedge), 3 -> exit.
+    // Block 0: defines n1, uses nothing.
+    // Block 1: tx computed above (uses={n1}, defs={n2, n3}).
+    // Block 2: uses n3 (loop-carried), defines nothing.
+    // Block 3: uses n0, defines nothing.
+    let uses_arr: [u64; 4] = [0u64, b1_tx.uses, n3, n0];
+    let defs_arr: [u64; 4] = [n1, b1_tx.defs, 0u64, 0u64];
+    let succs_arr: [u64; 4] = [
+        |sf|::bit_u64(1u64),
+        |sf|::bit_u64(2u64) | |sf|::bit_u64(3u64),
+        |sf|::bit_u64(1u64),
+        0u64
+    ];
+    mutable live_in: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    |sf|::compute_live_in(4u64, @uses_arr[..], @defs_arr[..], @succs_arr[..], @mutable live_in[..]);
+
+    // Expected live_in:
+    //   block 3: {n0}
+    //   block 2: {n0, n1, n3} (flows back into block 1 which needs n0, n1)
+    //   block 1: {n0, n1} (n3 is block 1's entry param)
+    //   block 0: {n0} (n1 defined in block 0)
+    require_true(live_in[3u64] == n0);
+    require_true(live_in[2u64] == (n0 | n1 | n3));
+    require_true(live_in[1u64] == (n0 | n1));
+    require_true(live_in[0u64] == n0);
+
+    // Now compute frontier across the parked call at op 1 in block 1!
+    // live_out(block 1) = live_in[2] | live_in[3] = {n0, n1, n3}.
+    // After op 2 (uses n1 | n2) & terminator (uses n3): {n0, n1, n2, n3}.
+    // Excluding the parked call's incomplete result n2: {n0, n1, n3}!
+    let b1_live_out: u64 = live_in[2u64] | live_in[3u64];
+    let frontier: u64 = |sf|::compute_live_after_call(@b1_op_defs[..], @b1_op_uses[..], 3u64, 1u64, n3, b1_live_out);
+    require_true(frontier == (n0 | n1 | n3));
+}

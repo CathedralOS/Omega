@@ -1,0 +1,278 @@
+// 1:1 Omega port of core suspension-frontier algorithms from
+// `psi/semantics/src/execution/suspension_frontier/suspension_frontier.rs`:
+// - `call_may_suspend_from_contract` & `narrow_callable_may_suspend`
+// - `loans_of` & `call_needs_loans`
+// - `compute_block_transfer` (single-pass upward-exposed uses & killed defs)
+// - `compute_live_in` (word-packed backward dataflow fixpoint)
+// - `compute_live_after_call` (live frontier across a parked suspending call)
+
+public const MAX_BLOCKS: u64 = 64u64;
+
+public const CALL_NONE: u32 = 0u32;
+public const CALL_CALLABLE: u32 = 1u32;
+public const CALL_DECLARED_MACHINE: u32 = 2u32;
+public const CALL_DECLARED_BOUNDARY: u32 = 3u32;
+
+public const SUSP_UNKNOWN: u32 = 0u32;
+public const SUSP_NO: u32 = 1u32;
+public const SUSP_YES: u32 = 2u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const LOANS_VIEW_FREE: u32 = 0u32;
+public const LOANS_UNRESOLVED: u32 = 1u32;
+
+public data BlockTransfer [copy] {
+    uses: u64;
+    defs: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `suspension_call` / `call_may_suspend`.
+public machine call_may_suspend_from_contract(
+    call_kind: u32,
+    has_contract: bool,
+    contract_suspends: bool
+) -> u32 {
+    match call_kind == CALL_NONE || !has_contract {
+        true -> SUSP_UNKNOWN,
+        _ ->
+            match contract_suspends {
+                true -> SUSP_YES,
+                _ -> SUSP_NO
+            }
+    }
+}
+
+/// 1:1 port of `call_may_suspend_in` narrowed dynamic selection union.
+/// When any possibility (descriptor, input, or ceiling) is known, takes the
+/// logical OR across their suspension bits; returns `SUSP_UNKNOWN` if any
+/// possibility is missing its contract, or falls back to `fallback_susp`.
+public machine narrow_callable_may_suspend(
+    has_possibilities: bool,
+    all_contracts_present: bool,
+    any_descriptor_suspends: bool,
+    any_input_suspends: bool,
+    any_ceiling_suspends: bool,
+    fallback_susp: u32
+) -> u32 {
+    match !has_possibilities {
+        true -> fallback_susp,
+        _ ->
+            match !all_contracts_present {
+                true -> SUSP_UNKNOWN,
+                _ ->
+                    match any_descriptor_suspends || any_input_suspends || any_ceiling_suspends {
+                        true -> SUSP_YES,
+                        _ -> SUSP_NO
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `loans_of`.
+public machine loans_of(
+    access: u32,
+    has_borrows: bool
+) -> u32 {
+    match access == ACCESS_OWNED && !has_borrows {
+        true -> LOANS_VIEW_FREE,
+        _ -> LOANS_UNRESOLVED
+    }
+}
+
+/// 1:1 port of `call_needs_loans`: true iff any live name is a borrow-bearing
+/// structural root OR any call structural argument is non-owned or carries borrows.
+public machine call_needs_loans(
+    live_mask: u64,
+    borrow_bearing_roots_mask: u64,
+    any_arg_non_owned_or_borrows: bool
+) -> bool {
+    ((live_mask & borrow_bearing_roots_mask) != 0u64) || any_arg_non_owned_or_borrows
+}
+
+/// Computes a block's exact `(uses, defs)` transfer summary in a single reverse
+/// pass over its operations:
+/// `F_b(live_out) = uses | (live_out & ~defs)`.
+public machine compute_block_transfer(
+    op_defs: @[u64],
+    op_uses: @[u64],
+    num_ops: u64,
+    term_uses: u64,
+    entry_defs: u64
+) -> BlockTransfer
+    requires num_ops <= op_defs.length && num_ops <= op_uses.length
+{
+    let after_ops: BlockTransfer = rev_ops(op_defs, op_uses, num_ops, term_uses, 0u64);
+    BlockTransfer {
+        uses: after_ops.uses & ~entry_defs,
+        defs: after_ops.defs | entry_defs
+    }
+
+    machine rev_ops(
+        op_defs: @[u64],
+        op_uses: @[u64],
+        rem: u64,
+        uses: u64,
+        defs: u64
+    ) -> BlockTransfer
+        requires rem <= op_defs.length && rem <= op_uses.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                let d: u64 = op_defs[idx];
+                let u: u64 = op_uses[idx];
+                let next_uses: u64 = (uses & ~d) | u;
+                let next_defs: u64 = defs | d;
+                rev_ops(op_defs, op_uses, idx, next_uses, next_defs)
+            },
+            _ -> BlockTransfer { uses: uses, defs: defs }
+        }
+    }
+}
+
+/// 1:1 port of `BlockLiveness::compute` backward dataflow fixpoint over
+/// precomputed block `(uses, defs)` bitsets and successor masks.
+public machine compute_live_in(
+    num_blocks: u64,
+    block_uses: @[u64],
+    block_defs: @[u64],
+    succ_masks: @[u64],
+    live_in: @mutable [u64]
+)
+    requires num_blocks <= MAX_BLOCKS
+        && num_blocks <= block_uses.length
+        && num_blocks <= block_defs.length
+        && num_blocks <= succ_masks.length
+        && num_blocks <= live_in.length
+{
+    let _iters: u64 = iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, 65u64);
+
+    machine union_succs(
+        num_blocks: u64,
+        succ_mask: u64,
+        live_in: @[u64],
+        s: u64,
+        acc: u64
+    ) -> u64
+        requires num_blocks <= MAX_BLOCKS && num_blocks <= live_in.length && s <= num_blocks
+        terminates by num_blocks - s
+    {
+        transition s < num_blocks {
+            true -> {
+                let add: u64 = match (succ_mask & bit_u64(s)) != 0u64 {
+                    true -> live_in[s],
+                    _ -> 0u64
+                };
+                union_succs(num_blocks, succ_mask, live_in, s + 1u64, acc | add)
+            },
+            _ -> acc
+        }
+    }
+
+    machine sweep_rev(
+        num_blocks: u64,
+        block_uses: @[u64],
+        block_defs: @[u64],
+        succ_masks: @[u64],
+        live_in: @mutable [u64],
+        rem: u64,
+        changed: bool
+    ) -> bool
+        requires num_blocks <= MAX_BLOCKS
+            && num_blocks <= block_uses.length
+            && num_blocks <= block_defs.length
+            && num_blocks <= succ_masks.length
+            && num_blocks <= live_in.length
+            && rem <= num_blocks
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let b: u64 = rem - 1u64;
+                let live_out: u64 = union_succs(num_blocks, succ_masks[b], @live_in[..], 0u64, 0u64);
+                let next_in: u64 = block_uses[b] | (live_out & ~block_defs[b]);
+                let prev: u64 = live_in[b];
+                let step_changed: bool = next_in != prev;
+                live_in[b] = next_in;
+                sweep_rev(num_blocks, block_uses, block_defs, succ_masks, live_in, b, changed || step_changed)
+            },
+            _ -> changed
+        }
+    }
+
+    machine iterate(
+        num_blocks: u64,
+        block_uses: @[u64],
+        block_defs: @[u64],
+        succ_masks: @[u64],
+        live_in: @mutable [u64],
+        fuel: u64
+    ) -> u64
+        requires num_blocks <= MAX_BLOCKS
+            && num_blocks <= block_uses.length
+            && num_blocks <= block_defs.length
+            && num_blocks <= succ_masks.length
+            && num_blocks <= live_in.length
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            true ->
+                match sweep_rev(num_blocks, block_uses, block_defs, succ_masks, live_in, num_blocks, false) {
+                    true -> iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, fuel - 1u64),
+                    _ -> fuel
+                },
+            _ -> 0u64
+        }
+    }
+}
+
+/// 1:1 port of `live_after` + parked-call result exclusion in `call_plan`.
+/// Computes the exact live mask immediately across the parked suspending call
+/// at `call_pos` in a block whose successor union is `live_out`.
+public machine compute_live_after_call(
+    op_defs: @[u64],
+    op_uses: @[u64],
+    num_ops: u64,
+    call_pos: u64,
+    term_uses: u64,
+    live_out: u64
+) -> u64
+    requires num_ops <= op_defs.length && num_ops <= op_uses.length && call_pos < num_ops
+{
+    let after_call: u64 = rev_tail(op_defs, op_uses, num_ops, call_pos + 1u64, live_out | term_uses);
+    // The parked call has not completed, so its own result is not established.
+    after_call & ~op_defs[call_pos]
+
+    machine rev_tail(
+        op_defs: @[u64],
+        op_uses: @[u64],
+        rem: u64,
+        stop: u64,
+        live: u64
+    ) -> u64
+        requires rem <= op_defs.length && rem <= op_uses.length && stop <= rem
+        terminates by rem - stop
+    {
+        transition rem > stop {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                let next_live: u64 = (live & ~op_defs[idx]) | op_uses[idx];
+                rev_tail(op_defs, op_uses, idx, stop, next_live)
+            },
+            _ -> live
+        }
+    }
+}

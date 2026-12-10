@@ -32,12 +32,10 @@ the frontier even when the caller has no later source use after resumption.
 
 mod loans;
 
-use std::collections::BTreeSet;
-
 use crate::descriptors::row_source::DescriptorRowSource;
 use semantic_vocabulary::{
-    BlockId, OperationId, PlaceId, StructuralTypeId, SuspensionCrossingId, TargetMachineCallable,
-    ValueId,
+    BlockId, OperationId, PlaceId, ScalarType, StructuralTypeId, SuspensionCrossingId,
+    TargetMachineCallable, ValueId,
 };
 use terminal_psi::{
     Block, Operation, OperationResult, StructuralAccess, StructuralArgument, StructuralPathSegment,
@@ -153,19 +151,18 @@ pub(super) enum Name {
     Root(PlaceId),
 }
 
-fn path_values(path: &[StructuralPathSegment], uses: &mut BTreeSet<Name>) {
+fn push_path_values(path: &[StructuralPathSegment], uses: &mut Vec<Name>) {
     for segment in path {
         if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
-            uses.insert(Name::Value(*index));
+            uses.push(Name::Value(*index));
         }
     }
 }
 
-fn operation_uses(operation: &Operation) -> BTreeSet<Name> {
-    let mut uses = BTreeSet::new();
+fn push_operation_uses(operation: &Operation, uses: &mut Vec<Name>) {
     let mut kind = operation.kind.clone();
     kind.map_scalar_uses(&mut |value| {
-        uses.insert(Name::Value(value));
+        uses.push(Name::Value(value));
         value
     });
     for (storage, _) in operation.kind.storage_uses() {
@@ -175,23 +172,22 @@ fn operation_uses(operation: &Operation) -> BTreeSet<Name> {
             | StructuralStorageUse::Canonical { root, .. }
             | StructuralStorageUse::ObservedField { root, .. } => root,
             StructuralStorageUse::Projection(projection) => {
-                path_values(projection.path, &mut uses);
+                push_path_values(projection.path, uses);
                 projection.root
             }
             StructuralStorageUse::Element { descriptor, path } => {
-                path_values(descriptor.path, &mut uses);
-                path_values(path, &mut uses);
+                push_path_values(descriptor.path, uses);
+                push_path_values(path, uses);
                 descriptor.root
             }
             StructuralStorageUse::Type(_) => continue,
         };
-        uses.insert(Name::Root(root));
+        uses.push(Name::Root(root));
     }
     for argument in operation.kind.structural_arguments() {
-        uses.insert(Name::Root(argument.place));
-        path_values(&argument.path, &mut uses);
+        uses.push(Name::Root(argument.place));
+        push_path_values(&argument.path, uses);
     }
-    uses
 }
 
 fn operation_definition(operation: &Operation) -> Option<Name> {
@@ -208,24 +204,22 @@ fn operation_definition(operation: &Operation) -> Option<Name> {
     }
 }
 
-fn terminator_uses(block: &Block) -> BTreeSet<Name> {
-    let mut uses = BTreeSet::new();
+fn push_terminator_uses(block: &Block, uses: &mut Vec<Name>) {
     let mut terminator = block.terminator.clone();
     terminator.map_scalar_uses(&mut |value| {
-        uses.insert(Name::Value(value));
+        uses.push(Name::Value(value));
         value
     });
     for projection in block.terminator.storage_uses() {
-        uses.insert(Name::Root(projection.root));
-        path_values(projection.path, &mut uses);
+        uses.push(Name::Root(projection.root));
+        push_path_values(projection.path, uses);
     }
     for arguments in block.terminator.successor_block_arguments() {
         for argument in arguments {
-            uses.insert(Name::Root(argument.place));
-            path_values(&argument.path, &mut uses);
+            uses.push(Name::Root(argument.place));
+            push_path_values(&argument.path, uses);
         }
     }
-    uses
 }
 
 /// What `block` defines on entry: its own parameters.
@@ -242,52 +236,193 @@ fn entry_definitions(block: &Block) -> impl Iterator<Item = Name> + '_ {
         )
 }
 
-/// The names live after the operation at `position` of `block`, given what
-/// is live when the block ends.
-fn live_after(block: &Block, position: usize, live_out: &BTreeSet<Name>) -> BTreeSet<Name> {
-    let mut live = live_out.clone();
-    live.extend(terminator_uses(block));
+fn block_slot(machine: &TerminalMachine, id: BlockId) -> Option<usize> {
+    if let Some(slot) = usize::try_from(id.get())
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        && machine.blocks.get(slot).is_some_and(|block| block.id == id)
+    {
+        return Some(slot);
+    }
+    machine.blocks.iter().position(|block| block.id == id)
+}
+
+/// The sorted unique names live after the operation at `position` of `block`,
+/// given what is live when the block ends.
+fn live_after(block: &Block, position: usize, mut live: Vec<Name>) -> Vec<Name> {
+    push_terminator_uses(block, &mut live);
+    live.sort_unstable();
+    live.dedup();
+    let mut op_uses = Vec::new();
     for operation in block.operations.iter().skip(position + 1).rev() {
-        if let Some(defined) = operation_definition(operation) {
-            live.remove(&defined);
+        if let Some(defined) = operation_definition(operation)
+            && let Ok(idx) = live.binary_search(&defined)
+        {
+            live.remove(idx);
         }
-        live.extend(operation_uses(operation));
+        op_uses.clear();
+        push_operation_uses(operation, &mut op_uses);
+        for used in op_uses.drain(..) {
+            if let Err(idx) = live.binary_search(&used) {
+                live.insert(idx, used);
+            }
+        }
     }
     live
 }
 
-/// What is live on entry to each block, in the order of `machine.blocks`.
-fn live_in(machine: &TerminalMachine) -> Vec<BTreeSet<Name>> {
-    let index = |id: BlockId| machine.blocks.iter().position(|block| block.id == id);
-    let mut entering = vec![BTreeSet::new(); machine.blocks.len()];
-    loop {
-        let mut changed = false;
-        for (position, block) in machine.blocks.iter().enumerate().rev() {
-            let mut live_out = BTreeSet::new();
-            for successor in block.terminator.successor_targets() {
-                if let Some(successor) = index(successor) {
-                    live_out.extend(entering[successor].iter().copied());
-                }
-            }
-            let mut live = live_out;
-            live.extend(terminator_uses(block));
+/// Word-packed backward liveness over all blocks of a machine.
+struct BlockLiveness {
+    names: Vec<Name>,
+    words: usize,
+    entering: Vec<u64>,
+}
+
+impl BlockLiveness {
+    fn compute(machine: &TerminalMachine) -> Self {
+        let block_count = machine.blocks.len();
+        if block_count == 0 {
+            return Self {
+                names: Vec::new(),
+                words: 0,
+                entering: Vec::new(),
+            };
+        }
+        // Pass 1: extract each block's upward-exposed uses and killed defs ONCE.
+        let mut block_uses: Vec<Vec<Name>> = Vec::with_capacity(block_count);
+        let mut block_defs: Vec<Vec<Name>> = Vec::with_capacity(block_count);
+        let mut all_names: Vec<Name> = Vec::new();
+        let mut op_uses = Vec::new();
+        for block in &machine.blocks {
+            let mut uses = Vec::new();
+            let mut defs = Vec::new();
+            push_terminator_uses(block, &mut uses);
+            uses.sort_unstable();
+            uses.dedup();
             for operation in block.operations.iter().rev() {
                 if let Some(defined) = operation_definition(operation) {
-                    live.remove(&defined);
+                    if let Ok(idx) = uses.binary_search(&defined) {
+                        uses.remove(idx);
+                    }
+                    defs.push(defined);
                 }
-                live.extend(operation_uses(operation));
+                op_uses.clear();
+                push_operation_uses(operation, &mut op_uses);
+                for used in op_uses.drain(..) {
+                    if let Err(idx) = uses.binary_search(&used) {
+                        uses.insert(idx, used);
+                    }
+                }
             }
             for defined in entry_definitions(block) {
-                live.remove(&defined);
+                if let Ok(idx) = uses.binary_search(&defined) {
+                    uses.remove(idx);
+                }
+                defs.push(defined);
             }
-            if live != entering[position] {
-                entering[position] = live;
-                changed = true;
+            defs.sort_unstable();
+            defs.dedup();
+            all_names.extend_from_slice(&uses);
+            all_names.extend_from_slice(&defs);
+            block_uses.push(uses);
+            block_defs.push(defs);
+        }
+        all_names.sort_unstable();
+        all_names.dedup();
+        let words = all_names.len().div_ceil(64);
+        if words == 0 {
+            return Self {
+                names: all_names,
+                words: 0,
+                entering: Vec::new(),
+            };
+        }
+        let mut use_bits = vec![0u64; block_count * words];
+        let mut def_bits = vec![0u64; block_count * words];
+        for (b, (uses, defs)) in block_uses.iter().zip(&block_defs).enumerate() {
+            let base = b * words;
+            for name in uses {
+                let idx = all_names
+                    .binary_search(name)
+                    .expect("name collected in pass 1");
+                use_bits[base + (idx / 64)] |= 1u64 << (idx % 64);
+            }
+            for name in defs {
+                let idx = all_names
+                    .binary_search(name)
+                    .expect("name collected in pass 1");
+                def_bits[base + (idx / 64)] |= 1u64 << (idx % 64);
             }
         }
-        if !changed {
-            return entering;
+        // Pre-resolve successor block indices into a flat CSR-style list.
+        let mut succ_offsets = Vec::with_capacity(block_count + 1);
+        let mut succ_targets = Vec::new();
+        for block in &machine.blocks {
+            succ_offsets.push(succ_targets.len());
+            for successor in block.terminator.successor_targets() {
+                if let Some(slot) = block_slot(machine, successor) {
+                    succ_targets.push(slot);
+                }
+            }
         }
+        succ_offsets.push(succ_targets.len());
+
+        // Pass 2: word-packed backward fixpoint with zero heap allocations.
+        let mut entering = vec![0u64; block_count * words];
+        let mut live_out = vec![0u64; words];
+        loop {
+            let mut changed = false;
+            for b in (0..block_count).rev() {
+                live_out.fill(0);
+                for &succ in &succ_targets[succ_offsets[b]..succ_offsets[b + 1]] {
+                    let succ_base = succ * words;
+                    for w in 0..words {
+                        live_out[w] |= entering[succ_base + w];
+                    }
+                }
+                let base = b * words;
+                for w in 0..words {
+                    let next = use_bits[base + w] | (live_out[w] & !def_bits[base + w]);
+                    if next != entering[base + w] {
+                        entering[base + w] = next;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return Self {
+                    names: all_names,
+                    words,
+                    entering,
+                };
+            }
+        }
+    }
+
+    fn collect_live_out(
+        &self,
+        machine: &TerminalMachine,
+        block: &Block,
+    ) -> Result<Vec<Name>, &'static str> {
+        let mut live_out_bits = vec![0u64; self.words];
+        for successor in block.terminator.successor_targets() {
+            let slot = block_slot(machine, successor)
+                .ok_or("a suspension crossing's block leaves for an absent block")?;
+            let base = slot * self.words;
+            for w in 0..self.words {
+                live_out_bits[w] |= self.entering[base + w];
+            }
+        }
+        let mut out = Vec::new();
+        for (w, &word) in live_out_bits.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let tz = bits.trailing_zeros() as usize;
+                out.push(self.names[w * 64 + tz]);
+                bits &= bits - 1;
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -316,7 +451,8 @@ pub struct MachineFrontiers<'a, 'r> {
     module: &'a TerminalModule,
     machine: &'a TerminalMachine,
     rows: DescriptorRowSource<'r, 'a>,
-    entering: Vec<BTreeSet<Name>>,
+    liveness: BlockLiveness,
+    scalar_declarations: std::cell::OnceCell<Vec<(ValueId, ScalarType, TerminalSuspensionStorage)>>,
     loan_graph: std::cell::OnceCell<LoanGraph>,
 }
 
@@ -336,9 +472,45 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             module: rows.module(),
             machine,
             rows,
-            entering: live_in(machine),
+            liveness: BlockLiveness::compute(machine),
+            scalar_declarations: Default::default(),
             loan_graph: Default::default(),
         }
+    }
+
+    fn scalar_declarations(&self) -> &[(ValueId, ScalarType, TerminalSuspensionStorage)] {
+        self.scalar_declarations.get_or_init(|| {
+            let machine = self.machine;
+            let mut decls = Vec::new();
+            for declared in &machine.parameters {
+                decls.push((
+                    declared.id,
+                    declared.scalar_type,
+                    TerminalSuspensionStorage::Parameter,
+                ));
+            }
+            for block in &machine.blocks {
+                for declared in &block.parameters {
+                    decls.push((
+                        declared.id,
+                        declared.scalar_type,
+                        TerminalSuspensionStorage::Parameter,
+                    ));
+                }
+            }
+            for candidate in machine.operations() {
+                if let Some(result) = candidate.result.scalar_ref() {
+                    decls.push((
+                        result.id,
+                        result.scalar_type,
+                        TerminalSuspensionStorage::Local,
+                    ));
+                }
+            }
+            decls.sort_by_key(|(id, _, _)| *id);
+            decls.dedup_by_key(|(id, _, _)| *id);
+            decls
+        })
     }
 
     fn loan_graph(&self) -> &LoanGraph {
@@ -346,7 +518,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             .get_or_init(|| LoanGraph::build(self.module, self.machine, &self.rows))
     }
 
-    fn call_needs_loans(&self, call: &Operation, live: &BTreeSet<Name>) -> bool {
+    fn call_needs_loans(&self, call: &Operation, live: &[Name]) -> bool {
         let types = self.rows.type_index();
         let root_has_borrows = |root: PlaceId| {
             self.machine
@@ -400,20 +572,13 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
         else {
             return Err("a suspension crossing is on a call that cannot suspend");
         };
-        let entering = &self.entering;
-        let mut live_out = BTreeSet::new();
-        for successor in block.terminator.successor_targets() {
-            let successor = machine
-                .blocks
-                .iter()
-                .position(|candidate| candidate.id == successor)
-                .ok_or("a suspension crossing's block leaves for an absent block")?;
-            live_out.extend(entering[successor].iter().copied());
-        }
-        let mut live = live_after(block, position, &live_out);
+        let live_out = self.liveness.collect_live_out(machine, block)?;
+        let mut live = live_after(block, position, live_out);
         // The parked call has not completed, so its result is not established.
-        if let Some(defined) = operation_definition(call) {
-            live.remove(&defined);
+        if let Some(defined) = operation_definition(call)
+            && let Ok(idx) = live.binary_search(&defined)
+        {
+            live.remove(idx);
         }
 
         let at = (block.id, position as u32);
@@ -424,22 +589,12 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                 .retain_backing_roots(types, machine, at, call, &mut live);
         }
 
+        let scalar_decls = self.scalar_declarations();
         let scalar_type = |value: ValueId| {
-            machine
-                .parameters
-                .iter()
-                .chain(machine.blocks.iter().flat_map(|block| &block.parameters))
-                .find(|declared| declared.id == value)
-                .map(|declared| (declared.scalar_type, TerminalSuspensionStorage::Parameter))
-                .or_else(|| {
-                    machine.operations().find_map(|candidate| {
-                        candidate
-                            .result
-                            .scalar_ref()
-                            .filter(|result| result.id == value)
-                            .map(|result| (result.scalar_type, TerminalSuspensionStorage::Local))
-                    })
-                })
+            scalar_decls
+                .binary_search_by_key(&value, |(id, _, _)| *id)
+                .ok()
+                .map(|idx| (scalar_decls[idx].1, scalar_decls[idx].2))
         };
         let mut rows = Vec::new();
         for name in &live {
