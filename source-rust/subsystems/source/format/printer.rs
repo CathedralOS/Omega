@@ -405,168 +405,192 @@ impl<'a> Printer<'a> {
 
     fn format_machine_decl(
         &mut self,
-        start: usize,
-        machine_kw: usize,
-        end: usize,
+        declaration_start_index: usize,
+        machine_keyword_index: usize,
+        end_token_index: usize,
         indent: usize,
     ) -> usize {
         self.start_line(indent);
 
         // Emit modifiers (`public`, `boundary`, `asm`) + `machine`.
         let mut previous_token_index: Option<usize> = None;
-        for token_index in start..=machine_kw {
+        for token_index in declaration_start_index..=machine_keyword_index {
             self.emit_token_in_expr(
                 token_index,
                 previous_token_index,
                 indent,
-                token_index == start,
+                token_index == declaration_start_index,
             );
             previous_token_index = Some(token_index);
         }
 
         // Find parameter list `(` or header end (`{` / `;`).
-        let mut cur = machine_kw + 1;
+        let mut header_cursor = machine_keyword_index + 1;
         // Scan name, optional operator, path, and optional `<generics>` until `(` or clause or `{`/`;`.
-        let name_end = self.scan_machine_name_and_generics(cur, end);
-        for token_index in cur..name_end {
+        let name_end_index = self.scan_machine_name_and_generics(header_cursor, end_token_index);
+        for token_index in header_cursor..name_end_index {
             self.emit_token_in_expr(token_index, previous_token_index, indent, false);
             previous_token_index = Some(token_index);
         }
-        cur = name_end;
+        header_cursor = name_end_index;
 
         // Locate matching `(` ... `)` for parameters if present.
-        let params_range = if cur < end
-            && self.tokens[cur].kind == TokenKind::Punctuation(PunctuationKind::LeftParen)
+        let parameter_range = if header_cursor < end_token_index
+            && self.tokens[header_cursor].kind == TokenKind::Punctuation(PunctuationKind::LeftParen)
         {
-            self.find_matching_delim(cur, end).map(|close| (cur, close))
+            self.find_matching_delim(header_cursor, end_token_index)
+                .map(|close| (header_cursor, close))
         } else {
             None
         };
 
         // Peek past params to check if a `-> ReturnType` immediately follows `)`.
-        let after_params = params_range.map_or(cur, |(_, close)| close + 1);
-        let has_immediate_return = after_params < end
-            && self.tokens[after_params].kind == TokenKind::Punctuation(PunctuationKind::Arrow);
+        let after_parameters_index = parameter_range.map_or(header_cursor, |(_, close)| close + 1);
+        let has_immediate_return = after_parameters_index < end_token_index
+            && self.tokens[after_parameters_index].kind
+                == TokenKind::Punctuation(PunctuationKind::Arrow);
 
-        let mut last_header_tok = previous_token_index;
-        if let Some((lparen, rparen)) = params_range {
-            if let Some(p) = previous_token_index
-                && (self.tokens[p].has_trailing_comment()
-                    || self.tokens[lparen].has_leading_comments())
+        let mut last_header_token_index = previous_token_index;
+        if let Some((open_paren_index, close_paren_index)) = parameter_range {
+            if let Some(previous_index) = previous_token_index
+                && (self.tokens[previous_index].has_trailing_comment()
+                    || self.tokens[open_paren_index].has_leading_comments())
             {
-                self.emit_gap(Some(p), lparen, indent, false);
+                self.emit_gap(Some(previous_index), open_paren_index, indent, false);
             }
-            self.format_machine_params(lparen, rparen, indent, has_immediate_return);
-            last_header_tok = Some(rparen);
-            cur = rparen + 1;
+            self.format_machine_params(
+                open_paren_index,
+                close_paren_index,
+                indent,
+                has_immediate_return,
+            );
+            last_header_token_index = Some(close_paren_index);
+            header_cursor = close_paren_index + 1;
         }
 
         // Locate the body `{` or terminating `;`.
-        let body_or_semi = self.find_decl_body_or_semi(cur, end);
-        let header_end = body_or_semi.unwrap_or(end);
+        let body_or_semicolon_index = self.find_decl_body_or_semi(header_cursor, end_token_index);
+        let header_end_index = body_or_semicolon_index.unwrap_or(end_token_index);
 
-        // Split `cur..header_end` into optional immediate `-> RetType` + clauses.
-        let mut clauses_start = cur;
-        if cur < header_end
-            && self.tokens[cur].kind == TokenKind::Punctuation(PunctuationKind::Arrow)
+        // Split `header_cursor..header_end_index` into optional immediate `-> RetType` + clauses.
+        let mut clauses_start = header_cursor;
+        if header_cursor < header_end_index
+            && self.tokens[header_cursor].kind == TokenKind::Punctuation(PunctuationKind::Arrow)
         {
-            let ret_end = self.scan_until_clause_start(cur + 1, header_end);
-            self.emit_gap(last_header_tok, cur, indent, false);
-            self.emit_token_text(cur);
-            if cur + 1 < ret_end {
-                self.emit_gap(Some(cur), cur + 1, indent + self.rules.indent_width, false);
-                self.format_inline_tokens(cur + 1, ret_end, indent + self.rules.indent_width);
-                last_header_tok = Some(ret_end - 1);
+            let return_type_end_index =
+                self.scan_until_clause_start(header_cursor + 1, header_end_index);
+            self.emit_gap(last_header_token_index, header_cursor, indent, false);
+            self.emit_token_text(header_cursor);
+            if header_cursor + 1 < return_type_end_index {
+                self.emit_gap(
+                    Some(header_cursor),
+                    header_cursor + 1,
+                    indent + self.rules.indent_width,
+                    false,
+                );
+                self.format_inline_tokens(
+                    header_cursor + 1,
+                    return_type_end_index,
+                    indent + self.rules.indent_width,
+                );
+                last_header_token_index = Some(return_type_end_index - 1);
             } else {
-                last_header_tok = Some(cur);
+                last_header_token_index = Some(header_cursor);
             }
-            clauses_start = ret_end;
+            clauses_start = return_type_end_index;
         }
 
         // Split remaining header tokens into individual clauses.
         let clauses_base = self.scratch_clauses.len();
-        self.split_header_clauses_into(clauses_start, header_end);
+        self.split_header_clauses_into(clauses_start, header_end_index);
         let clauses_end = self.scratch_clauses.len();
         let has_clauses = clauses_end > clauses_base;
         if has_clauses {
-            if let Some(t) = last_header_tok {
-                self.emit_trailing_comment(t);
+            if let Some(header_token_index) = last_header_token_index {
+                self.emit_trailing_comment(header_token_index);
             }
-            last_header_tok = None;
-            for ci in clauses_base..clauses_end {
-                let (c_start, c_end) = self.scratch_clauses[ci];
+            last_header_token_index = None;
+            for clause_index in clauses_base..clauses_end {
+                let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
                 self.emit_leading_comments_and_blank(
-                    c_start,
+                    clause_start_index,
                     indent + self.rules.clause_indent,
                     false,
                 );
                 self.start_line(indent + self.rules.clause_indent);
-                self.format_clause(c_start, c_end, indent + self.rules.clause_indent);
-                if c_end > c_start {
-                    self.emit_trailing_comment(c_end - 1);
+                self.format_clause(
+                    clause_start_index,
+                    clause_end_index,
+                    indent + self.rules.clause_indent,
+                );
+                if clause_end_index > clause_start_index {
+                    self.emit_trailing_comment(clause_end_index - 1);
                 }
             }
         }
         self.scratch_clauses.truncate(clauses_base);
 
-        let is_asm_machine = (start..machine_kw).any(|i| self.is_ident(i, "asm"));
+        let is_asm_machine = (declaration_start_index..machine_keyword_index)
+            .any(|token_index| self.is_ident(token_index, "asm"));
 
-        match body_or_semi {
-            Some(tok_idx)
-                if self.tokens[tok_idx].kind
+        match body_or_semicolon_index {
+            Some(semicolon_index)
+                if self.tokens[semicolon_index].kind
                     == TokenKind::Punctuation(PunctuationKind::Semicolon) =>
             {
-                let mut broke = false;
-                if let Some(t) = last_header_tok
-                    && self.tokens[t].has_trailing_comment()
+                let mut needs_line_break = false;
+                if let Some(header_token_index) = last_header_token_index
+                    && self.tokens[header_token_index].has_trailing_comment()
                 {
-                    self.emit_trailing_comment(t);
-                    broke = true;
+                    self.emit_trailing_comment(header_token_index);
+                    needs_line_break = true;
                 }
-                if self.tokens[tok_idx].has_leading_comments() {
-                    self.emit_leading_comments_and_blank(tok_idx, indent, false);
-                    broke = true;
+                if self.tokens[semicolon_index].has_leading_comments() {
+                    self.emit_leading_comments_and_blank(semicolon_index, indent, false);
+                    needs_line_break = true;
                 }
-                if broke {
+                if needs_line_break {
                     self.start_line(indent);
                 }
-                self.emit_token_text(tok_idx);
-                self.emit_trailing_comment(tok_idx);
+                self.emit_token_text(semicolon_index);
+                self.emit_trailing_comment(semicolon_index);
                 self.push_newline();
-                tok_idx + 1
+                semicolon_index + 1
             }
-            Some(lbrace)
-                if self.tokens[lbrace].kind
+            Some(open_brace_index)
+                if self.tokens[open_brace_index].kind
                     == TokenKind::Punctuation(PunctuationKind::LeftBrace) =>
             {
-                let rbrace = self.find_matching_delim(lbrace, end).unwrap_or(end - 1);
-                let mut broke = false;
-                if let Some(t) = last_header_tok
-                    && self.tokens[t].has_trailing_comment()
+                let close_brace_index = self
+                    .find_matching_delim(open_brace_index, end_token_index)
+                    .unwrap_or(end_token_index - 1);
+                let mut needs_line_break = false;
+                if let Some(header_token_index) = last_header_token_index
+                    && self.tokens[header_token_index].has_trailing_comment()
                 {
-                    self.emit_trailing_comment(t);
-                    broke = true;
+                    self.emit_trailing_comment(header_token_index);
+                    needs_line_break = true;
                 }
-                if self.tokens[lbrace].has_leading_comments() {
-                    self.emit_leading_comments_and_blank(lbrace, indent, false);
-                    broke = true;
+                if self.tokens[open_brace_index].has_leading_comments() {
+                    self.emit_leading_comments_and_blank(open_brace_index, indent, false);
+                    needs_line_break = true;
                 }
-                if broke {
+                if needs_line_break {
                     self.start_line(indent);
-                    self.emit_token_text(lbrace);
+                    self.emit_token_text(open_brace_index);
                 } else {
                     match self.rules.machine_braces {
                         BraceStyle::HybridByClauses if has_clauses => {
                             self.start_line(indent);
-                            self.emit_token_text(lbrace);
+                            self.emit_token_text(open_brace_index);
                         }
                         BraceStyle::HybridByClauses | BraceStyle::SameLine => {
                             self.out.push(' ');
-                            self.emit_token_text(lbrace);
+                            self.emit_token_text(open_brace_index);
                         }
                     }
                 }
-                self.emit_trailing_comment(lbrace);
+                self.emit_trailing_comment(open_brace_index);
                 self.push_newline();
 
                 let body_kind = if is_asm_machine {
@@ -574,31 +598,31 @@ impl<'a> Printer<'a> {
                 } else {
                     BlockKind::MachineBody
                 };
-                if lbrace + 1 < rbrace {
+                if open_brace_index + 1 < close_brace_index {
                     self.format_block_items(
-                        lbrace + 1,
-                        rbrace,
+                        open_brace_index + 1,
+                        close_brace_index,
                         indent + self.rules.indent_width,
                         body_kind,
                     );
                 }
                 self.emit_leading_comments_and_blank(
-                    rbrace,
+                    close_brace_index,
                     indent + self.rules.indent_width,
                     false,
                 );
                 self.start_line(indent);
-                self.emit_token_text(rbrace);
-                self.emit_trailing_comment(rbrace);
+                self.emit_token_text(close_brace_index);
+                self.emit_trailing_comment(close_brace_index);
                 self.push_newline();
-                rbrace + 1
+                close_brace_index + 1
             }
             _ => {
-                if let Some(t) = last_header_tok {
-                    self.emit_trailing_comment(t);
+                if let Some(header_token_index) = last_header_token_index {
+                    self.emit_trailing_comment(header_token_index);
                 }
                 self.push_newline();
-                header_end
+                header_end_index
             }
         }
     }
@@ -644,59 +668,68 @@ impl<'a> Printer<'a> {
 
     fn format_machine_params(
         &mut self,
-        lparen: usize,
-        rparen: usize,
+        open_paren_index: usize,
+        close_paren_index: usize,
         indent: usize,
         has_return: bool,
     ) {
-        let base = self.scratch_items.len();
-        self.split_comma_list_into(lparen + 1, rparen);
-        let end_idx = self.scratch_items.len();
-        let has_internal_comments = self.tokens[lparen].has_trailing_comment()
-            || self.tokens[rparen].has_leading_comments()
-            || self.tokens[rparen].has_inline_comments();
+        let first_parameter_index = self.scratch_items.len();
+        self.split_comma_list_into(open_paren_index + 1, close_paren_index);
+        let end_parameter_index = self.scratch_items.len();
+        let has_internal_comments = self.tokens[open_paren_index].has_trailing_comment()
+            || self.tokens[close_paren_index].has_leading_comments()
+            || self.tokens[close_paren_index].has_inline_comments();
 
-        if end_idx == base && !has_internal_comments {
-            self.scratch_items.truncate(base);
+        if end_parameter_index == first_parameter_index && !has_internal_comments {
+            self.scratch_items.truncate(first_parameter_index);
             if has_return && self.rules.break_empty_params_before_return {
-                self.emit_token_text(lparen);
+                self.emit_token_text(open_paren_index);
                 self.push_newline();
                 self.start_line(indent);
-                self.emit_token_text(rparen);
+                self.emit_token_text(close_paren_index);
             } else {
-                self.emit_token_text(lparen);
-                self.emit_token_text(rparen);
+                self.emit_token_text(open_paren_index);
+                self.emit_token_text(close_paren_index);
             }
             return;
         }
 
         match self.rules.param_layout {
             ParamLayout::Vertical => {
-                self.emit_token_text(lparen);
-                self.emit_trailing_comment(lparen);
+                self.emit_token_text(open_paren_index);
+                self.emit_trailing_comment(open_paren_index);
                 self.push_newline();
                 let item_indent = indent + self.rules.indent_width;
-                for si in base..end_idx {
-                    let (p_start, p_end, comma) = self.scratch_items[si];
-                    let is_last = si + 1 == end_idx;
-                    self.emit_leading_comments_and_blank(p_start, item_indent, si > base);
+                for parameter_index in first_parameter_index..end_parameter_index {
+                    let (parameter_start_index, parameter_end_index, comma) =
+                        self.scratch_items[parameter_index];
+                    let is_last = parameter_index + 1 == end_parameter_index;
+                    self.emit_leading_comments_and_blank(
+                        parameter_start_index,
+                        item_indent,
+                        parameter_index > first_parameter_index,
+                    );
                     self.start_line(item_indent);
-                    self.format_inline_tokens(p_start, p_end, item_indent);
+                    self.format_inline_tokens(
+                        parameter_start_index,
+                        parameter_end_index,
+                        item_indent,
+                    );
                     self.emit_list_item_comma_and_trailing(
-                        p_start,
-                        p_end,
+                        parameter_start_index,
+                        parameter_end_index,
                         comma,
                         is_last,
                         item_indent,
                     );
                     self.push_newline();
                 }
-                self.emit_leading_comments_and_blank(rparen, item_indent, false);
+                self.emit_leading_comments_and_blank(close_paren_index, item_indent, false);
                 self.start_line(indent);
-                self.emit_token_text(rparen);
+                self.emit_token_text(close_paren_index);
             }
         }
-        self.scratch_items.truncate(base);
+        self.scratch_items.truncate(first_parameter_index);
     }
 
     fn format_clause(&mut self, start: usize, end: usize, indent: usize) {
