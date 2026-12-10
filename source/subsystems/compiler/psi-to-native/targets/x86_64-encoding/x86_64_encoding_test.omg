@@ -1,0 +1,237 @@
+// Tests for `backend_x86_64_encoding` immediate port write and SSE/VEX packed instruction codec.
+
+use {backend_target_x86_64}/inspection.omg as insp;
+use port_write.omg as pw;
+use packed_types.omg as pt;
+use packed_integer.omg as pi;
+
+public trait X86EncodingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+public data X86EncodingTestFn = machine() crashes? Trap terminates?;
+
+public machine run_x86_enc_test<const Test: X86EncodingTestFn>()
+    crashes? Trap
+    terminates?
+{
+    Test();
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine round_trip(
+    insn: |pt|::PackedInstruction
+)
+    crashes? Trap
+{
+    let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
+    let len_u64: u64 = enc.len as u64;
+    transition enc.ok && len_u64 > 0u64 && len_u64 <= 15u64 {
+        true -> {
+            let dec: |pt|::DecodedInsn = |pi|::decode_instruction(@enc.bytes[0u64..len_u64]);
+            assert_true(dec.ok && dec.consumed == len_u64 && |pt|::packed_insn_eq(dec.insn, insn));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_immediate_port_write()
+    satisfies X86EncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    let eoi: [u8; 27] = |pw|::encode_immediate_port_write(32u16, 32u8);
+    assert_true(eoi[0u64] == 73u8 && eoi[1u64] == 186u8 && eoi[2u64] == 32u8 && eoi[3u64] == 0u8);
+    assert_true(eoi[10u64] == 68u8 && eoi[11u64] == 137u8 && eoi[12u64] == 210u8);
+    assert_true(eoi[13u64] == 73u8 && eoi[14u64] == 187u8 && eoi[15u64] == 32u8 && eoi[26u64] == 238u8);
+
+    // Cross-check against target-x86_64 inspection decoder and verify single-bit mutation rejects.
+    let w1: [u8; 27] = |pw|::encode_immediate_port_write(4660u16, 86u8);
+    let d1: |insp|::PortWriteDecode = |insp|::decode_immediate_port_write(@w1[..]);
+    assert_true(d1.some && d1.port == 4660u16 && d1.value == 86u8);
+
+    mutable flipped: [u8; 27] = w1;
+    flipped[26u64] = flipped[26u64] ^ 1u8;
+    assert_true(!|insp|::decode_immediate_port_write(@flipped[..]).some);
+
+    let w_max: [u8; 27] = |pw|::encode_immediate_port_write(65535u16, 255u8);
+    let d_max: |insp|::PortWriteDecode = |insp|::decode_immediate_port_write(@w_max[..]);
+    assert_true(d_max.some && d_max.port == 65535u16 && d_max.value == 255u8);
+}
+
+machine test_sse_and_special_round_trips()
+    satisfies X86EncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Vzeroupper exact bytes: c5 f8 77.
+    let vz: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_none(|pt|::OP_VZEROUPPER));
+    assert_true(vz.ok && vz.len == 3u8 && vz.bytes[0u64] == 197u8 && vz.bytes[1u64] == 248u8 && vz.bytes[2u64] == 119u8);
+    round_trip(|pt|::insn_none(|pt|::OP_VZEROUPPER));
+
+    // MovabsGprImm64 low & extended + reject GPR >= 16.
+    round_trip(|pt|::insn_movabs(0u8, 1311768467463790320u64));
+    round_trip(|pt|::insn_movabs(15u8, 18446744073709551615u64));
+    assert_true(!|pi|::encode_instruction(|pt|::insn_movabs(16u8, 0u64)).ok);
+
+    // StoreDwordFromGpr regular, RSP/R12 SIB, RBP/R13 disp0, extended regs.
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, 0u8, 3u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, 4u8, 11u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, 5u8, 9u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, 12u8, 14u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, 13u8, 15u8));
+
+    // SSE memory loads/stores across normal, RSP/R12, RBP/R13 bases.
+    round_trip(|pt|::insn_rr(|pt|::OP_LOAD_UNALIGNED, 0u8, 4u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_UNALIGNED, 5u8, 9u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_LOAD_QUAD, 12u8, 13u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_QUAD, 12u8, 15u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_LOAD_DWORD, 7u8, 1u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_STORE_DWORD, 6u8, 8u8));
+
+    // SSE 0F38 reg-reg forms (all 12).
+    round_trip(|pt|::insn_rr(|pt|::OP_ABS_WORDS_SIGNED, 2u8, 10u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MUL_HIGH_ROUND_SCALE_WORDS, 11u8, 3u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_COMPARE_EQUAL_QUADWORDS, 14u8, 15u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_COMPARE_GREATER_QUADWORDS_SIGNED, 0u8, 1u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MIN_BYTES_SIGNED, 4u8, 12u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MAX_BYTES_SIGNED, 5u8, 13u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MIN_WORDS_UNSIGNED, 6u8, 7u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MAX_WORDS_UNSIGNED, 8u8, 9u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MIN_DOUBLEWORDS_SIGNED, 1u8, 2u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MAX_DOUBLEWORDS_SIGNED, 3u8, 4u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MIN_DOUBLEWORDS_UNSIGNED, 10u8, 11u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MAX_DOUBLEWORDS_UNSIGNED, 12u8, 13u8));
+
+    // SSE 0F reg-reg + shifts + extract/insert + out-of-range rejections.
+    round_trip(|pt|::insn_rr(|pt|::OP_ADD_WORDS, 0u8, 1u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_SUB_WORDS, 9u8, 14u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MUL_ADD_WORDS_SIGNED, 3u8, 11u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_MOVE_MASK_BYTES, 10u8, 15u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_XOR_PACKED, 8u8, 8u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_PACK_UNSIGNED_SATURATING_WORDS_TO_BYTES, 2u8, 6u8));
+    round_trip(|pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_ARITHMETIC_WORDS, 11u8, 15u8));
+    round_trip(|pt|::insn_shift(|pt|::OP_SHIFT_LEFT_WORDS, 3u8, 0u8));
+    round_trip(|pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_WORDS, 15u8, 7u8));
+    round_trip(|pt|::insn_shift(|pt|::OP_SHIFT_LEFT_QUADWORDS, 10u8, 63u8));
+    round_trip(|pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_QUADWORDS, 0u8, 32u8));
+    round_trip(|pt|::insn_shift(|pt|::OP_SHIFT_LEFT_DOUBLEWORDS, 9u8, 31u8));
+    round_trip(|pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_DOUBLEWORDS, 4u8, 1u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_EXTRACT_WORD, 13u8, 9u8, 7u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_INSERT_WORD, 14u8, 11u8, 0u8));
+
+    assert_true(!|pi|::encode_instruction(|pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_ARITHMETIC_WORDS, 0u8, 16u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_shift(|pt|::OP_SHIFT_LEFT_DOUBLEWORDS, 0u8, 32u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_shift(|pt|::OP_SHIFT_LEFT_QUADWORDS, 0u8, 64u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rri(|pt|::OP_EXTRACT_WORD, 0u8, 0u8, 8u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rr(|pt|::OP_ADD_WORDS, 16u8, 0u8)).ok);
+}
+
+machine test_vex128_and_vex256_round_trips()
+    satisfies X86EncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    // VEX-128 memory loads/stores across disp=0, disp8 (+/-), disp32 (+/-), RSP/R12, RBP/R13.
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVDQU_LOAD, 0u8, 4u8, 0i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVDQU_LOAD, 15u8, 5u8, 0i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVDQU_STORE, 12u8, 11u8, -128i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVQ_LOAD, 9u8, 13u8, 127i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVQ_STORE, 7u8, 6u8, 4096i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVD_LOAD, 3u8, 8u8, -5000i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVD_STORE, 14u8, 2u8, -2147483648i32));
+
+    // VEX-128 GPR moves, extract/insert, packed int & float, FMA, clmul, alignr, shifts.
+    round_trip(|pt|::insn_rr(|pt|::OP_VMOVQ_FROM_GPR, 10u8, 11u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VMOVQ_TO_GPR, 12u8, 13u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPEXTRQ, 9u8, 14u8, 1u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPINSRQ, 8u8, 7u8, 15u8, 1u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPXOR, 1u8, 2u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPADDW, 12u8, 5u8, 9u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMULHRSW, 4u8, 6u8, 10u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPSHUFB, 7u8, 8u8, 11u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPABSB, 2u8, 13u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVSXWD, 14u8, 15u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVZXBW, 1u8, 9u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMULLD, 3u8, 4u8, 5u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPHADDD, 6u8, 7u8, 8u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSRAW_IMM, 9u8, 10u8, 15u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSLLDQ_IMM, 11u8, 12u8, 8u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSRLDQ_IMM, 13u8, 14u8, 4u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPEXTRW, 5u8, 15u8, 6u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPINSRW, 15u8, 14u8, 13u8, 7u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VADDPS, 0u8, 1u8, 2u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VDIVPD, 10u8, 11u8, 12u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VCMPPS, 3u8, 4u8, 5u8, 31u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VCMPPD, 6u8, 7u8, 8u8, 0u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VSQRTPS, 9u8, 10u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VCVTTPS2DQ, 11u8, 12u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPCLMULQDQ, 1u8, 2u8, 3u8, 0u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPCLMULQDQ, 4u8, 5u8, 6u8, 1u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPALIGNR, 7u8, 8u8, 9u8, 12u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVMSKB, 10u8, 11u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VMOVMSKPS, 12u8, 13u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VMOVMSKPD, 14u8, 15u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSHUFD, 2u8, 9u8, 228u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VFMADD231PS, 1u8, 2u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VFMADD132PD, 13u8, 14u8, 15u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VHADDPS, 4u8, 5u8, 12u8));
+
+    // VEX-256 / AVX2 int256 & float256 round-trips.
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVUPS_YMM_LOAD, 0u8, 4u8, 32i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVUPS_YMM_STORE, 13u8, 15u8, 0i32));
+    round_trip(|pt|::insn_rr(|pt|::OP_VMOVAPS_YMM_REG, 9u8, 10u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VBROADCASTSS_YMM, 11u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VADDPS_YMM, 1u8, 2u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VSUBPS_YMM, 4u8, 5u8, 6u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VMULPS_YMM, 7u8, 8u8, 9u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VFMADD231PS_YMM, 10u8, 11u8, 12u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VFMADD132PS_YMM, 13u8, 14u8, 15u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VEXTRACTF128_HI, 2u8, 11u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPADDW_YMM, 0u8, 1u8, 2u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMADDWD_YMM, 3u8, 4u8, 12u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMULLD_YMM, 5u8, 6u8, 13u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPERMQ_YMM, 7u8, 14u8, 216u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSRAW_IMM_YMM, 8u8, 9u8, 6u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSRAD_IMM_YMM, 10u8, 11u8, 19u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSRLW_IMM_YMM, 12u8, 13u8, 3u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVZXBW_YMM, 14u8, 1u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVSXWD_YMM, 15u8, 2u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPADDB_YMM, 1u8, 2u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPXOR_YMM, 4u8, 5u8, 6u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPUNPCKLBW_YMM, 7u8, 8u8, 9u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPBLENDD_YMM, 10u8, 11u8, 12u8, 170u8));
+    round_trip(|pt|::insn_mem(|pt|::OP_VPBROADCASTQ_YMM_LOAD, 13u8, 14u8, 64i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VBROADCASTI128_LOAD, 15u8, 4u8, -256i32));
+
+    // Negative cases: predicate >= 32, shift >= 16, non-canonical 3-byte VEX for map=1 w=0 rm<8.
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrri(|pt|::OP_VCMPPS, 0u8, 1u8, 2u8, 32u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rri(|pt|::OP_VPSRLW_IMM_YMM, 0u8, 1u8, 16u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrri(|pt|::OP_VPINSRQ, 0u8, 1u8, 2u8, 2u8)).ok);
+    // 3-byte VEX for vpxor xmm0, xmm1, xmm2 (map=1, W=0, B=1 -> rm<8) MUST reject as non-canonical.
+    let non_canon: [u8; 5] = [196u8, 225u8, 113u8, 239u8, 194u8];
+    assert_true(!|pi|::decode_instruction(@non_canon[..]).ok);
+}

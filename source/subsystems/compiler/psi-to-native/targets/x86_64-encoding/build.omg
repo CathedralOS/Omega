@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use x86_64_encoding_test.omg as xetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_x86_64_encoding" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-x86_64" }));
+    _ = builder.tests.group::<|xetest|::X86EncodingTests::run, |xetest|::run_x86_enc_test>();
+}

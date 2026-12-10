@@ -1,0 +1,927 @@
+// SSE2 / SSSE3 / SSE4.1 / special packed-integer instruction encoder and decoder.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/packed_integer/sse.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use packed_types.omg as pt;
+
+data SseSpec [copy] {
+    ok: bool;
+    prefix: u8;
+    opcode: u8;
+    reg: u8;
+    rm: u8;
+    register_operand: bool;
+    has_imm8: bool;
+    imm8: u8;
+}
+
+machine sse_fail(
+) -> SseSpec {
+    SseSpec {
+        ok: false,
+        prefix: 0u8,
+        opcode: 0u8,
+        reg: 0u8,
+        rm: 0u8,
+        register_operand: false,
+        has_imm8: false,
+        imm8: 0u8
+    }
+}
+
+machine sse_rr(
+    opcode: u8,
+    reg: u8,
+    rm: u8
+) -> SseSpec {
+    SseSpec {
+        ok: true,
+        prefix: 102u8,
+        opcode: opcode,
+        reg: reg,
+        rm: rm,
+        register_operand: true,
+        has_imm8: false,
+        imm8: 0u8
+    }
+}
+
+machine sse_mem(
+    prefix: u8,
+    opcode: u8,
+    reg: u8,
+    base: u8
+) -> SseSpec {
+    SseSpec {
+        ok: true,
+        prefix: prefix,
+        opcode: opcode,
+        reg: reg,
+        rm: base,
+        register_operand: false,
+        has_imm8: false,
+        imm8: 0u8
+    }
+}
+
+machine sse_rri(
+    opcode: u8,
+    reg: u8,
+    rm: u8,
+    imm8: u8
+) -> SseSpec {
+    SseSpec {
+        ok: true,
+        prefix: 102u8,
+        opcode: opcode,
+        reg: reg,
+        rm: rm,
+        register_operand: true,
+        has_imm8: true,
+        imm8: imm8
+    }
+}
+
+machine sse_0f38_op3(
+    op: u16
+) -> u8 {
+    match op {
+        |pt|::OP_ABS_WORDS_SIGNED -> 29u8,
+        |pt|::OP_MUL_HIGH_ROUND_SCALE_WORDS -> 11u8,
+        |pt|::OP_COMPARE_EQUAL_QUADWORDS -> 41u8,
+        |pt|::OP_COMPARE_GREATER_QUADWORDS_SIGNED -> 55u8,
+        |pt|::OP_MIN_BYTES_SIGNED -> 56u8,
+        |pt|::OP_MIN_DOUBLEWORDS_SIGNED -> 57u8,
+        |pt|::OP_MIN_WORDS_UNSIGNED -> 58u8,
+        |pt|::OP_MIN_DOUBLEWORDS_UNSIGNED -> 59u8,
+        |pt|::OP_MAX_BYTES_SIGNED -> 60u8,
+        |pt|::OP_MAX_DOUBLEWORDS_SIGNED -> 61u8,
+        |pt|::OP_MAX_WORDS_UNSIGNED -> 62u8,
+        |pt|::OP_MAX_DOUBLEWORDS_UNSIGNED -> 63u8,
+        _ -> 0u8
+    }
+}
+
+machine sse_0f_spec(
+    insn: |pt|::PackedInstruction
+) -> SseSpec {
+    transition insn.op {
+        |pt|::OP_LOAD_UNALIGNED -> sse_mem(243u8, 111u8, insn.r0, insn.r1),
+        |pt|::OP_STORE_UNALIGNED -> sse_mem(243u8, 127u8, insn.r1, insn.r0),
+        |pt|::OP_LOAD_QUAD -> sse_mem(243u8, 126u8, insn.r0, insn.r1),
+        |pt|::OP_STORE_QUAD -> sse_mem(102u8, 214u8, insn.r1, insn.r0),
+        |pt|::OP_LOAD_DWORD -> sse_mem(102u8, 110u8, insn.r0, insn.r1),
+        |pt|::OP_STORE_DWORD -> sse_mem(102u8, 126u8, insn.r1, insn.r0),
+        |pt|::OP_ADD_WORDS -> sse_rr(253u8, insn.r0, insn.r1),
+        |pt|::OP_SUB_WORDS -> sse_rr(249u8, insn.r0, insn.r1),
+        |pt|::OP_MUL_LOW_WORDS -> sse_rr(213u8, insn.r0, insn.r1),
+        |pt|::OP_MUL_HIGH_WORDS -> sse_rr(229u8, insn.r0, insn.r1),
+        |pt|::OP_COMPARE_EQUAL_WORDS -> sse_rr(117u8, insn.r0, insn.r1),
+        |pt|::OP_ADD_BYTES -> sse_rr(252u8, insn.r0, insn.r1),
+        |pt|::OP_ADD_DOUBLEWORDS -> sse_rr(254u8, insn.r0, insn.r1),
+        |pt|::OP_ADD_QUADWORDS -> sse_rr(212u8, insn.r0, insn.r1),
+        |pt|::OP_SUB_QUADWORDS -> sse_rr(251u8, insn.r0, insn.r1),
+        |pt|::OP_MIN_WORDS_SIGNED -> sse_rr(234u8, insn.r0, insn.r1),
+        |pt|::OP_MAX_WORDS_SIGNED -> sse_rr(238u8, insn.r0, insn.r1),
+        |pt|::OP_ADD_BYTES_UNSIGNED_SATURATING -> sse_rr(220u8, insn.r0, insn.r1),
+        |pt|::OP_SUB_BYTES_UNSIGNED_SATURATING -> sse_rr(216u8, insn.r0, insn.r1),
+        |pt|::OP_ADD_BYTES_SIGNED_SATURATING -> sse_rr(236u8, insn.r0, insn.r1),
+        |pt|::OP_SUB_BYTES_SIGNED_SATURATING -> sse_rr(232u8, insn.r0, insn.r1),
+        |pt|::OP_ADD_WORDS_SIGNED_SATURATING -> sse_rr(237u8, insn.r0, insn.r1),
+        |pt|::OP_SUB_WORDS_SIGNED_SATURATING -> sse_rr(233u8, insn.r0, insn.r1),
+        |pt|::OP_ADD_WORDS_UNSIGNED_SATURATING -> sse_rr(221u8, insn.r0, insn.r1),
+        |pt|::OP_SUB_WORDS_UNSIGNED_SATURATING -> sse_rr(217u8, insn.r0, insn.r1),
+        |pt|::OP_AVG_BYTES_UNSIGNED -> sse_rr(224u8, insn.r0, insn.r1),
+        |pt|::OP_AVG_WORDS_UNSIGNED -> sse_rr(227u8, insn.r0, insn.r1),
+        |pt|::OP_MUL_HIGH_WORDS_UNSIGNED -> sse_rr(228u8, insn.r0, insn.r1),
+        |pt|::OP_MUL_ADD_WORDS_SIGNED -> sse_rr(245u8, insn.r0, insn.r1),
+        |pt|::OP_COMPARE_GREATER_WORDS_SIGNED -> sse_rr(101u8, insn.r0, insn.r1),
+        |pt|::OP_COMPARE_EQUAL_BYTES -> sse_rr(116u8, insn.r0, insn.r1),
+        |pt|::OP_COMPARE_GREATER_BYTES_SIGNED -> sse_rr(100u8, insn.r0, insn.r1),
+        |pt|::OP_SUB_BYTES -> sse_rr(248u8, insn.r0, insn.r1),
+        |pt|::OP_MIN_BYTES_UNSIGNED -> sse_rr(218u8, insn.r0, insn.r1),
+        |pt|::OP_MAX_BYTES_UNSIGNED -> sse_rr(222u8, insn.r0, insn.r1),
+        |pt|::OP_COMPARE_EQUAL_DOUBLEWORDS -> sse_rr(118u8, insn.r0, insn.r1),
+        |pt|::OP_COMPARE_GREATER_DOUBLEWORDS_SIGNED -> sse_rr(102u8, insn.r0, insn.r1),
+        |pt|::OP_MOVE_MASK_BYTES -> sse_rr(215u8, insn.r0, insn.r1),
+        |pt|::OP_BITWISE_AND_PACKED -> sse_rr(219u8, insn.r0, insn.r1),
+        |pt|::OP_BITWISE_AND_NOT_PACKED -> sse_rr(223u8, insn.r0, insn.r1),
+        |pt|::OP_BITWISE_OR_PACKED -> sse_rr(235u8, insn.r0, insn.r1),
+        |pt|::OP_UNPACK_LOW_BYTES -> sse_rr(96u8, insn.r0, insn.r1),
+        |pt|::OP_UNPACK_LOW_WORDS -> sse_rr(97u8, insn.r0, insn.r1),
+        |pt|::OP_UNPACK_HIGH_WORDS -> sse_rr(105u8, insn.r0, insn.r1),
+        |pt|::OP_UNPACK_LOW_DOUBLEWORDS -> sse_rr(98u8, insn.r0, insn.r1),
+        |pt|::OP_UNPACK_HIGH_DOUBLEWORDS -> sse_rr(106u8, insn.r0, insn.r1),
+        |pt|::OP_UNPACK_LOW_QUADWORDS -> sse_rr(108u8, insn.r0, insn.r1),
+        |pt|::OP_UNPACK_HIGH_QUADWORDS -> sse_rr(109u8, insn.r0, insn.r1),
+        |pt|::OP_XOR_PACKED -> sse_rr(239u8, insn.r0, insn.r1),
+        |pt|::OP_PACK_UNSIGNED_SATURATING_WORDS_TO_BYTES -> sse_rr(103u8, insn.r0, insn.r1),
+        |pt|::OP_SHIFT_RIGHT_ARITHMETIC_WORDS -> {
+            transition insn.imm8 < 16u8 {
+                true -> sse_rri(113u8, 4u8, insn.r0, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_SHIFT_LEFT_WORDS -> {
+            transition insn.imm8 < 16u8 {
+                true -> sse_rri(113u8, 6u8, insn.r0, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_SHIFT_RIGHT_LOGICAL_WORDS -> {
+            transition insn.imm8 < 16u8 {
+                true -> sse_rri(113u8, 2u8, insn.r0, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_SHIFT_LEFT_QUADWORDS -> {
+            transition insn.imm8 < 64u8 {
+                true -> sse_rri(115u8, 6u8, insn.r0, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_SHIFT_RIGHT_LOGICAL_QUADWORDS -> {
+            transition insn.imm8 < 64u8 {
+                true -> sse_rri(115u8, 2u8, insn.r0, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_SHIFT_LEFT_DOUBLEWORDS -> {
+            transition insn.imm8 < 32u8 {
+                true -> sse_rri(114u8, 6u8, insn.r0, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_SHIFT_RIGHT_LOGICAL_DOUBLEWORDS -> {
+            transition insn.imm8 < 32u8 {
+                true -> sse_rri(114u8, 2u8, insn.r0, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_EXTRACT_WORD -> {
+            transition insn.imm8 < 8u8 {
+                true -> sse_rri(197u8, insn.r0, insn.r1, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        |pt|::OP_INSERT_WORD -> {
+            transition insn.imm8 < 8u8 {
+                true -> sse_rri(196u8, insn.r0, insn.r1, insn.imm8),
+                _ -> sse_fail()
+            }
+        },
+        _ -> sse_fail()
+    }
+}
+
+public machine encode_sse_or_special(
+    insn: |pt|::PackedInstruction
+) -> |pt|::EncodedInsn {
+    transition insn.op == |pt|::OP_VZEROUPPER {
+        true -> {
+            mutable buf: [u8; 15];
+            buf[0u64] = 197u8;
+            buf[1u64] = 248u8;
+            buf[2u64] = 119u8;
+            |pt|::EncodedInsn { ok: true, len: 3u8, bytes: buf }
+        },
+        _ -> {
+            transition insn.op == |pt|::OP_MOVABS_GPR_IMM64 {
+                true -> {
+                    transition insn.r0 < 16u8 {
+                        true -> {
+                            let imm: u64 = insn.imm64;
+                            mutable buf: [u8; 15];
+                            buf[0u64] = 72u8 | (insn.r0 >> 3u8);
+                            buf[1u64] = 184u8 | (insn.r0 & 7u8);
+                            buf[2u64] = (imm & 255u64) as u8;
+                            buf[3u64] = ((imm >> 8u64) & 255u64) as u8;
+                            buf[4u64] = ((imm >> 16u64) & 255u64) as u8;
+                            buf[5u64] = ((imm >> 24u64) & 255u64) as u8;
+                            buf[6u64] = ((imm >> 32u64) & 255u64) as u8;
+                            buf[7u64] = ((imm >> 40u64) & 255u64) as u8;
+                            buf[8u64] = ((imm >> 48u64) & 255u64) as u8;
+                            buf[9u64] = ((imm >> 56u64) & 255u64) as u8;
+                            |pt|::EncodedInsn { ok: true, len: 10u8, bytes: buf }
+                        },
+                        _ -> |pt|::encoded_fail()
+                    }
+                },
+                _ -> {
+                    transition insn.op == |pt|::OP_STORE_DWORD_FROM_GPR {
+                        true -> {
+                            let base: u8 = insn.r0;
+                            let src: u8 = insn.r1;
+                            transition base < 16u8 && src < 16u8 {
+                                true -> {
+                                    mutable buf: [u8; 15];
+                                    let rex: u8 = 64u8 | ((src >> 3u8) << 2u8) | (base >> 3u8);
+                                    let n: u8 = match rex != 64u8 {
+                                        true -> {
+                                            buf[0u64] = rex;
+                                            finish_store_dword(@mutable buf, 1u64, base, src)
+                                        },
+                                        _ -> finish_store_dword(@mutable buf, 0u64, base, src)
+                                    };
+                                    |pt|::EncodedInsn { ok: true, len: n, bytes: buf }
+                                },
+                                _ -> |pt|::encoded_fail()
+                            }
+                        },
+                        _ -> encode_sse_body(insn)
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_store_dword(
+        buf: @mutable [u8; 15],
+        p: u64,
+        base: u8,
+        src: u8
+    ) -> u8
+        requires p <= 1u64 && base < 16u8 && src < 16u8
+    {
+        let low_rm: u8 = base & 7u8;
+        let mode: u8 = match low_rm == 5u8 {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        buf[p] = 137u8;
+        buf[p + 1u64] = (mode << 6u8) | ((src & 7u8) << 3u8) | low_rm;
+        transition low_rm == 4u8 {
+            true -> {
+                buf[p + 2u64] = 36u8;
+                (p + 3u64) as u8
+            },
+            _ -> {
+                transition low_rm == 5u8 {
+                    true -> {
+                        buf[p + 2u64] = 0u8;
+                        (p + 3u64) as u8
+                    },
+                    _ -> {
+                        (p + 2u64) as u8
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_sse_body(
+        insn: |pt|::PackedInstruction
+    ) -> |pt|::EncodedInsn {
+        let op3: u8 = sse_0f38_op3(insn.op);
+        transition op3 != 0u8 {
+            true -> {
+                let dst: u8 = insn.r0;
+                let src: u8 = insn.r1;
+                transition dst < 16u8 && src < 16u8 {
+                    true -> {
+                        mutable buf: [u8; 15];
+                        buf[0u64] = 102u8;
+                        let rex: u8 = 64u8 | ((dst >> 3u8) << 2u8) | (src >> 3u8);
+                        transition rex != 64u8 {
+                            true -> {
+                                buf[1u64] = rex;
+                                buf[2u64] = 15u8;
+                                buf[3u64] = 56u8;
+                                buf[4u64] = op3;
+                                buf[5u64] = 192u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
+                                |pt|::EncodedInsn { ok: true, len: 6u8, bytes: buf }
+                            },
+                            _ -> {
+                                buf[1u64] = 15u8;
+                                buf[2u64] = 56u8;
+                                buf[3u64] = op3;
+                                buf[4u64] = 192u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
+                                |pt|::EncodedInsn { ok: true, len: 5u8, bytes: buf }
+                            }
+                        }
+                    },
+                    _ -> |pt|::encoded_fail()
+                }
+            },
+            _ -> {
+                let spec: SseSpec = sse_0f_spec(insn);
+                transition spec.ok && spec.reg < 16u8 && spec.rm < 16u8 {
+                    true -> emit_sse_0f(spec),
+                    _ -> |pt|::encoded_fail()
+                }
+            }
+        }
+    }
+
+    machine emit_sse_0f(
+        spec: SseSpec
+    ) -> |pt|::EncodedInsn
+        requires spec.reg < 16u8 && spec.rm < 16u8
+    {
+        mutable buf: [u8; 15];
+        buf[0u64] = spec.prefix;
+        let rex: u8 = 64u8 | ((spec.reg >> 3u8) << 2u8) | (spec.rm >> 3u8);
+        let n: u8 = match rex != 64u8 {
+            true -> {
+                buf[1u64] = rex;
+                emit_sse_0f_tail(@mutable buf, 2u64, spec)
+            },
+            _ -> emit_sse_0f_tail(@mutable buf, 1u64, spec)
+        };
+        |pt|::EncodedInsn { ok: true, len: n, bytes: buf }
+    }
+
+    machine emit_sse_0f_tail(
+        buf: @mutable [u8; 15],
+        p: u64,
+        spec: SseSpec
+    ) -> u8
+        requires p <= 2u64 && spec.reg < 16u8 && spec.rm < 16u8
+    {
+        let low_rm: u8 = spec.rm & 7u8;
+        let mode: u8 = match spec.register_operand {
+            true -> 3u8,
+            _ -> {
+                match low_rm == 5u8 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            }
+        };
+        buf[p] = 15u8;
+        buf[p + 1u64] = spec.opcode;
+        buf[p + 2u64] = (mode << 6u8) | ((spec.reg & 7u8) << 3u8) | low_rm;
+        let q: u64 = p + 3u64;
+        transition !spec.register_operand && low_rm == 4u8 {
+            true -> {
+                buf[q] = 36u8;
+                finish_imm(buf, q + 1u64, spec.has_imm8, spec.imm8)
+            },
+            _ -> {
+                transition !spec.register_operand && low_rm == 5u8 {
+                    true -> {
+                        buf[q] = 0u8;
+                        finish_imm(buf, q + 1u64, spec.has_imm8, spec.imm8)
+                    },
+                    _ -> finish_imm(buf, q, spec.has_imm8, spec.imm8)
+                }
+            }
+        }
+    }
+
+    machine finish_imm(
+        buf: @mutable [u8; 15],
+        pos: u64,
+        has_imm8: bool,
+        imm8: u8
+    ) -> u8
+        requires pos <= 6u64
+    {
+        transition has_imm8 {
+            true -> {
+                buf[pos] = imm8;
+                (pos + 1u64) as u8
+            },
+            _ -> {
+                pos as u8
+            }
+        }
+    }
+}
+
+machine decode_0f38_op(
+    op3: u8
+) -> u16 {
+    match op3 {
+        29u8 -> |pt|::OP_ABS_WORDS_SIGNED,
+        11u8 -> |pt|::OP_MUL_HIGH_ROUND_SCALE_WORDS,
+        41u8 -> |pt|::OP_COMPARE_EQUAL_QUADWORDS,
+        55u8 -> |pt|::OP_COMPARE_GREATER_QUADWORDS_SIGNED,
+        56u8 -> |pt|::OP_MIN_BYTES_SIGNED,
+        57u8 -> |pt|::OP_MIN_DOUBLEWORDS_SIGNED,
+        58u8 -> |pt|::OP_MIN_WORDS_UNSIGNED,
+        59u8 -> |pt|::OP_MIN_DOUBLEWORDS_UNSIGNED,
+        60u8 -> |pt|::OP_MAX_BYTES_SIGNED,
+        61u8 -> |pt|::OP_MAX_DOUBLEWORDS_SIGNED,
+        62u8 -> |pt|::OP_MAX_WORDS_UNSIGNED,
+        63u8 -> |pt|::OP_MAX_DOUBLEWORDS_UNSIGNED,
+        _ -> 0u16
+    }
+}
+
+machine decode_0f_66_rr_op(
+    opcode: u8
+) -> u16 {
+    match opcode {
+        253u8 -> |pt|::OP_ADD_WORDS,
+        249u8 -> |pt|::OP_SUB_WORDS,
+        213u8 -> |pt|::OP_MUL_LOW_WORDS,
+        229u8 -> |pt|::OP_MUL_HIGH_WORDS,
+        117u8 -> |pt|::OP_COMPARE_EQUAL_WORDS,
+        252u8 -> |pt|::OP_ADD_BYTES,
+        254u8 -> |pt|::OP_ADD_DOUBLEWORDS,
+        212u8 -> |pt|::OP_ADD_QUADWORDS,
+        251u8 -> |pt|::OP_SUB_QUADWORDS,
+        234u8 -> |pt|::OP_MIN_WORDS_SIGNED,
+        238u8 -> |pt|::OP_MAX_WORDS_SIGNED,
+        220u8 -> |pt|::OP_ADD_BYTES_UNSIGNED_SATURATING,
+        216u8 -> |pt|::OP_SUB_BYTES_UNSIGNED_SATURATING,
+        236u8 -> |pt|::OP_ADD_BYTES_SIGNED_SATURATING,
+        232u8 -> |pt|::OP_SUB_BYTES_SIGNED_SATURATING,
+        237u8 -> |pt|::OP_ADD_WORDS_SIGNED_SATURATING,
+        233u8 -> |pt|::OP_SUB_WORDS_SIGNED_SATURATING,
+        221u8 -> |pt|::OP_ADD_WORDS_UNSIGNED_SATURATING,
+        217u8 -> |pt|::OP_SUB_WORDS_UNSIGNED_SATURATING,
+        224u8 -> |pt|::OP_AVG_BYTES_UNSIGNED,
+        227u8 -> |pt|::OP_AVG_WORDS_UNSIGNED,
+        228u8 -> |pt|::OP_MUL_HIGH_WORDS_UNSIGNED,
+        245u8 -> |pt|::OP_MUL_ADD_WORDS_SIGNED,
+        116u8 -> |pt|::OP_COMPARE_EQUAL_BYTES,
+        100u8 -> |pt|::OP_COMPARE_GREATER_BYTES_SIGNED,
+        248u8 -> |pt|::OP_SUB_BYTES,
+        218u8 -> |pt|::OP_MIN_BYTES_UNSIGNED,
+        222u8 -> |pt|::OP_MAX_BYTES_UNSIGNED,
+        118u8 -> |pt|::OP_COMPARE_EQUAL_DOUBLEWORDS,
+        102u8 -> |pt|::OP_COMPARE_GREATER_DOUBLEWORDS_SIGNED,
+        215u8 -> |pt|::OP_MOVE_MASK_BYTES,
+        101u8 -> |pt|::OP_COMPARE_GREATER_WORDS_SIGNED,
+        219u8 -> |pt|::OP_BITWISE_AND_PACKED,
+        223u8 -> |pt|::OP_BITWISE_AND_NOT_PACKED,
+        235u8 -> |pt|::OP_BITWISE_OR_PACKED,
+        96u8 -> |pt|::OP_UNPACK_LOW_BYTES,
+        97u8 -> |pt|::OP_UNPACK_LOW_WORDS,
+        105u8 -> |pt|::OP_UNPACK_HIGH_WORDS,
+        98u8 -> |pt|::OP_UNPACK_LOW_DOUBLEWORDS,
+        106u8 -> |pt|::OP_UNPACK_HIGH_DOUBLEWORDS,
+        108u8 -> |pt|::OP_UNPACK_LOW_QUADWORDS,
+        109u8 -> |pt|::OP_UNPACK_HIGH_QUADWORDS,
+        239u8 -> |pt|::OP_XOR_PACKED,
+        103u8 -> |pt|::OP_PACK_UNSIGNED_SATURATING_WORDS_TO_BYTES,
+        _ -> 0u16
+    }
+}
+
+public machine decode_sse_or_special(
+    bytes: @[u8]
+) -> |pt|::DecodedInsn {
+    transition bytes.length == 0u64 {
+        true -> |pt|::decoded_fail(),
+        _ -> {
+            let prefix: u8 = bytes[0u64];
+            transition prefix == 72u8 || prefix == 73u8 {
+                true -> decode_movabs(bytes),
+                _ -> {
+                    transition prefix == 65u8 || prefix == 68u8 || prefix == 69u8 || prefix == 137u8 {
+                        true -> decode_store_dword_gpr(bytes),
+                        _ -> decode_prefixed_sse(bytes, prefix)
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_movabs(
+        bytes: @[u8]
+    ) -> |pt|::DecodedInsn
+        requires bytes.length >= 1u64
+    {
+        transition bytes.length >= 10u64 {
+            true -> {
+                let rex: u8 = bytes[0u64];
+                let op: u8 = bytes[1u64];
+                transition op >= 184u8 && op <= 191u8 {
+                    true -> {
+                        let lo: u32 = |cb|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
+                        let hi: u32 = |cb|::u32_from_le_bytes(bytes[6u64], bytes[7u64], bytes[8u64], bytes[9u64]);
+                        let imm: u64 = (lo as u64) | ((hi as u64) << 32u64);
+                        let dst: u8 = ((rex & 1u8) << 3u8) | (op & 7u8);
+                        |pt|::DecodedInsn { ok: true, insn: |pt|::insn_movabs(dst, imm), consumed: 10u64 }
+                    },
+                    _ -> |pt|::decoded_fail()
+                }
+            },
+            _ -> |pt|::decoded_fail()
+        }
+    }
+
+    machine decode_store_dword_gpr(
+        bytes: @[u8]
+    ) -> |pt|::DecodedInsn
+        requires bytes.length >= 1u64
+    {
+        let b0: u8 = bytes[0u64];
+        let has_rex: bool = b0 == 65u8 || b0 == 68u8 || b0 == 69u8;
+        let reg_hi: u8 = match has_rex {
+            true -> {
+                (b0 & 4u8) << 1u8
+            },
+            _ -> 0u8
+        };
+        let rm_hi: u8 = match has_rex {
+            true -> {
+                (b0 & 1u8) << 3u8
+            },
+            _ -> 0u8
+        };
+        let off: u64 = match has_rex {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        transition bytes.length >= off + 2u64 {
+            true -> {
+                transition bytes[off] == 137u8 {
+                    true -> {
+                        let modrm: u8 = bytes[off + 1u64];
+                        let mode: u8 = modrm >> 6u8;
+                        let src: u8 = reg_hi | ((modrm >> 3u8) & 7u8);
+                        let base: u8 = rm_hi | (modrm & 7u8);
+                        let low_rm: u8 = base & 7u8;
+                        let exp_mode: u8 = match low_rm == 5u8 {
+                            true -> 1u8,
+                            _ -> 0u8
+                        };
+                        transition mode == exp_mode {
+                            true -> {
+                                transition low_rm == 4u8 {
+                                    true -> {
+                                        transition bytes.length >= off + 3u64 && bytes[off + 2u64] == 36u8 {
+                                            true ->
+                                                |pt|::DecodedInsn {
+                                                    ok: true,
+                                                    insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, base, src),
+                                                    consumed: off + 3u64
+                                                },
+                                            _ -> |pt|::decoded_fail()
+                                        }
+                                    },
+                                    _ -> {
+                                        transition low_rm == 5u8 {
+                                            true -> {
+                                                transition bytes.length >= off + 3u64 && bytes[off + 2u64] == 0u8 {
+                                                    true ->
+                                                        |pt|::DecodedInsn {
+                                                            ok: true,
+                                                            insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, base, src),
+                                                            consumed: off + 3u64
+                                                        },
+                                                    _ -> |pt|::decoded_fail()
+                                                }
+                                            },
+                                            _ ->
+                                                |pt|::DecodedInsn {
+                                                    ok: true,
+                                                    insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, base, src),
+                                                    consumed: off + 2u64
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> |pt|::decoded_fail()
+                        }
+                    },
+                    _ -> |pt|::decoded_fail()
+                }
+            },
+            _ -> |pt|::decoded_fail()
+        }
+    }
+
+    machine decode_prefixed_sse(
+        bytes: @[u8],
+        prefix: u8
+    ) -> |pt|::DecodedInsn
+        requires bytes.length >= 1u64
+    {
+        transition bytes.length < 4u64 {
+            true -> |pt|::decoded_fail(),
+            _ -> {
+                let maybe_rex: u8 = bytes[1u64];
+                let has_rex: bool = maybe_rex == 65u8 || maybe_rex == 68u8 || maybe_rex == 69u8;
+                let reg_hi: u8 = match has_rex {
+                    true -> {
+                        (maybe_rex & 4u8) << 1u8
+                    },
+                    _ -> 0u8
+                };
+                let rm_hi: u8 = match has_rex {
+                    true -> {
+                        (maybe_rex & 1u8) << 3u8
+                    },
+                    _ -> 0u8
+                };
+                let off: u64 = match has_rex {
+                    true -> 2u64,
+                    _ -> 1u64
+                };
+                transition bytes.length >= off + 3u64 && bytes[off] == 15u8 {
+                    true -> {
+                        let b1: u8 = bytes[off + 1u64];
+                        transition b1 == 56u8 {
+                            true -> {
+                                transition bytes.length >= off + 4u64 && prefix == 102u8 {
+                                    true -> {
+                                        let op3: u8 = bytes[off + 2u64];
+                                        let modrm: u8 = bytes[off + 3u64];
+                                        let op_id: u16 = decode_0f38_op(op3);
+                                        transition op_id != 0u16 && (modrm >> 6u8) == 3u8 {
+                                            true -> {
+                                                let dst: u8 = reg_hi | ((modrm >> 3u8) & 7u8);
+                                                let src: u8 = rm_hi | (modrm & 7u8);
+                                                |pt|::DecodedInsn {
+                                                    ok: true,
+                                                    insn: |pt|::insn_rr(op_id, dst, src),
+                                                    consumed: off + 4u64
+                                                }
+                                            },
+                                            _ -> |pt|::decoded_fail()
+                                        }
+                                    },
+                                    _ -> |pt|::decoded_fail()
+                                }
+                            },
+                            _ -> decode_0f_after_op(bytes, prefix, b1, bytes[off + 2u64], reg_hi, rm_hi, off + 3u64)
+                        }
+                    },
+                    _ -> |pt|::decoded_fail()
+                }
+            }
+        }
+    }
+
+    machine decode_0f_after_op(
+        bytes: @[u8],
+        prefix: u8,
+        opcode: u8,
+        modrm: u8,
+        reg_hi: u8,
+        rm_hi: u8,
+        tail_off: u64
+    ) -> |pt|::DecodedInsn
+        requires tail_off <= bytes.length
+    {
+        let reg: u8 = reg_hi | ((modrm >> 3u8) & 7u8);
+        let rm: u8 = rm_hi | (modrm & 7u8);
+        let mode: u8 = modrm >> 6u8;
+        transition prefix == 102u8 && mode == 3u8 {
+            true -> {
+                let rr_op: u16 = decode_0f_66_rr_op(opcode);
+                transition rr_op != 0u16 {
+                    true -> |pt|::DecodedInsn {
+                            ok: true,
+                            insn: |pt|::insn_rr(rr_op, reg, rm),
+                            consumed: tail_off
+                        },
+                    _ -> decode_0f_66_imm8(bytes, opcode, reg, rm, tail_off)
+                }
+            },
+            _ -> decode_0f_mem(bytes, prefix, opcode, mode, reg, rm, tail_off)
+        }
+    }
+
+    machine decode_0f_66_imm8(
+        bytes: @[u8],
+        opcode: u8,
+        reg: u8,
+        rm: u8,
+        tail_off: u64
+    ) -> |pt|::DecodedInsn
+        requires tail_off <= bytes.length
+    {
+        transition tail_off < bytes.length {
+            true -> {
+                let imm: u8 = bytes[tail_off];
+                let end_off: u64 = tail_off + 1u64;
+                transition opcode == 113u8 && reg == 4u8 && imm < 16u8 {
+                    true -> |pt|::DecodedInsn {
+                            ok: true,
+                            insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_ARITHMETIC_WORDS, rm, imm),
+                            consumed: end_off
+                        },
+                    _ -> {
+                        transition opcode == 113u8 && reg == 6u8 && imm < 16u8 {
+                            true -> |pt|::DecodedInsn {
+                                    ok: true,
+                                    insn: |pt|::insn_shift(|pt|::OP_SHIFT_LEFT_WORDS, rm, imm),
+                                    consumed: end_off
+                                },
+                            _ -> {
+                                transition opcode == 113u8 && reg == 2u8 && imm < 16u8 {
+                                    true ->
+                                        |pt|::DecodedInsn {
+                                            ok: true,
+                                            insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_WORDS, rm, imm),
+                                            consumed: end_off
+                                        },
+                                    _ -> {
+                                        transition opcode == 115u8 && reg == 6u8 && imm < 64u8 {
+                                            true ->
+                                                |pt|::DecodedInsn {
+                                                    ok: true,
+                                                    insn: |pt|::insn_shift(|pt|::OP_SHIFT_LEFT_QUADWORDS, rm, imm),
+                                                    consumed: end_off
+                                                },
+                                            _ -> {
+                                                transition opcode == 115u8 && reg == 2u8 && imm < 64u8 {
+                                                    true ->
+                                                        |pt|::DecodedInsn {
+                                                            ok: true,
+                                                            insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_QUADWORDS, rm, imm),
+                                                            consumed: end_off
+                                                        },
+                                                    _ -> {
+                                                        transition opcode == 114u8 && reg == 6u8 && imm < 32u8 {
+                                                            true ->
+                                                                |pt|::DecodedInsn {
+                                                                    ok: true,
+                                                                    insn: |pt|::insn_shift(|pt|::OP_SHIFT_LEFT_DOUBLEWORDS, rm, imm),
+                                                                    consumed: end_off
+                                                                },
+                                                            _ -> {
+                                                                transition opcode == 114u8 && reg == 2u8 && imm < 32u8 {
+                                                                    true ->
+                                                                        |pt|::DecodedInsn {
+                                                                            ok: true,
+                                                                            insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_DOUBLEWORDS, rm, imm),
+                                                                            consumed: end_off
+                                                                        },
+                                                                    _ -> {
+                                                                        transition opcode == 197u8 && imm < 8u8 {
+                                                                            true ->
+                                                                                |pt|::DecodedInsn {
+                                                                                    ok: true,
+                                                                                    insn: |pt|::insn_rri(|pt|::OP_EXTRACT_WORD, reg, rm, imm),
+                                                                                    consumed: end_off
+                                                                                },
+                                                                            _ -> {
+                                                                                transition opcode == 196u8 && imm < 8u8 {
+                                                                                    true ->
+                                                                                        |pt|::DecodedInsn {
+                                                                                            ok: true,
+                                                                                            insn: |pt|::insn_rri(|pt|::OP_INSERT_WORD, reg, rm, imm),
+                                                                                            consumed: end_off
+                                                                                        },
+                                                                                    _ -> |pt|::decoded_fail()
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |pt|::decoded_fail()
+        }
+    }
+
+    machine decode_0f_mem(
+        bytes: @[u8],
+        prefix: u8,
+        opcode: u8,
+        mode: u8,
+        reg: u8,
+        rm: u8,
+        tail_off: u64
+    ) -> |pt|::DecodedInsn
+        requires tail_off <= bytes.length
+    {
+        let low_rm: u8 = rm & 7u8;
+        transition mode == 0u8 && low_rm == 4u8 {
+            true -> {
+                transition tail_off < bytes.length && bytes[tail_off] == 36u8 {
+                    true -> finish_mem_op(prefix, opcode, reg, rm, tail_off + 1u64),
+                    _ -> |pt|::decoded_fail()
+                }
+            },
+            _ -> {
+                transition mode == 1u8 && low_rm == 5u8 {
+                    true -> {
+                        transition tail_off < bytes.length && bytes[tail_off] == 0u8 {
+                            true -> finish_mem_op(prefix, opcode, reg, rm, tail_off + 1u64),
+                            _ -> |pt|::decoded_fail()
+                        }
+                    },
+                    _ -> {
+                        transition mode == 0u8 && low_rm != 4u8 && low_rm != 5u8 {
+                            true -> finish_mem_op(prefix, opcode, reg, rm, tail_off),
+                            _ -> |pt|::decoded_fail()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_mem_op(
+        prefix: u8,
+        opcode: u8,
+        reg: u8,
+        rm: u8,
+        consumed: u64
+    ) -> |pt|::DecodedInsn {
+        transition prefix == 243u8 && opcode == 111u8 {
+            true -> |pt|::DecodedInsn {
+                    ok: true,
+                    insn: |pt|::insn_rr(|pt|::OP_LOAD_UNALIGNED, reg, rm),
+                    consumed: consumed
+                },
+            _ -> {
+                transition prefix == 243u8 && opcode == 127u8 {
+                    true -> |pt|::DecodedInsn {
+                            ok: true,
+                            insn: |pt|::insn_rr(|pt|::OP_STORE_UNALIGNED, rm, reg),
+                            consumed: consumed
+                        },
+                    _ -> {
+                        transition prefix == 243u8 && opcode == 126u8 {
+                            true -> |pt|::DecodedInsn {
+                                    ok: true,
+                                    insn: |pt|::insn_rr(|pt|::OP_LOAD_QUAD, reg, rm),
+                                    consumed: consumed
+                                },
+                            _ -> {
+                                transition prefix == 102u8 && opcode == 214u8 {
+                                    true -> |pt|::DecodedInsn {
+                                            ok: true,
+                                            insn: |pt|::insn_rr(|pt|::OP_STORE_QUAD, rm, reg),
+                                            consumed: consumed
+                                        },
+                                    _ -> {
+                                        transition prefix == 102u8 && opcode == 110u8 {
+                                            true -> |pt|::DecodedInsn {
+                                                    ok: true,
+                                                    insn: |pt|::insn_rr(|pt|::OP_LOAD_DWORD, reg, rm),
+                                                    consumed: consumed
+                                                },
+                                            _ -> {
+                                                transition prefix == 102u8 && opcode == 126u8 {
+                                                    true ->
+                                                        |pt|::DecodedInsn {
+                                                            ok: true,
+                                                            insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD, rm, reg),
+                                                            consumed: consumed
+                                                        },
+                                                    _ -> |pt|::decoded_fail()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -3,9 +3,19 @@ use super::Instruction;
 impl Instruction {
     /// Append one instruction. Invalid register numbers or immediates leave the output intact.
     pub fn encode(self, output: &mut Vec<u8>) -> Option<()> {
+        let (buf, len) = self.encode_fixed()?;
+        output.extend_from_slice(&buf[..usize::from(len)]);
+        Some(())
+    }
+
+    /// Encode one instruction into a fixed 15-byte stack buffer and byte length.
+    pub const fn encode_fixed(self) -> Option<([u8; 15], u8)> {
         if matches!(self, Self::Vzeroupper) {
-            output.extend([0xc5, 0xf8, 0x77]);
-            return Some(());
+            let mut buf = [0_u8; 15];
+            buf[0] = 0xc5;
+            buf[1] = 0xf8;
+            buf[2] = 0x77;
+            return Some((buf, 3));
         }
         if let Self::MovabsGprImm64 {
             destination_gpr,
@@ -15,31 +25,57 @@ impl Instruction {
             if destination_gpr >= 16 {
                 return None;
             }
-            output.push(0x48 | (destination_gpr >> 3));
-            output.push(0xb8 | (destination_gpr & 7));
-            output.extend(immediate.to_le_bytes());
-            return Some(());
+            let [b0, b1, b2, b3, b4, b5, b6, b7] = immediate.to_le_bytes();
+            let buf = [
+                0x48 | (destination_gpr >> 3),
+                0xb8 | (destination_gpr & 7),
+                b0,
+                b1,
+                b2,
+                b3,
+                b4,
+                b5,
+                b6,
+                b7,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ];
+            return Some((buf, 10));
         }
         if let Some(vex) = self.vex_spec() {
-            return Self::encode_vex(vex, self.is_vex256(), output);
+            return Self::encode_vex_fixed(vex);
         }
         if let Self::StoreDwordFromGpr { base, source_gpr } = self {
             if base >= 16 || source_gpr >= 16 {
                 return None;
             }
+            let mut buf = [0_u8; 15];
+            let mut len: usize = 0;
             let rex = 0x40 | ((source_gpr >> 3) << 2) | (base >> 3);
             if rex != 0x40 {
-                output.push(rex);
+                buf[len] = rex;
+                len += 1;
             }
             let low_rm = base & 7;
-            let mode = u8::from(low_rm == 5);
-            output.extend([0x89, (mode << 6) | ((source_gpr & 7) << 3) | low_rm]);
+            let mode = if low_rm == 5 { 1_u8 } else { 0_u8 };
+            buf[len] = 0x89;
+            buf[len + 1] = (mode << 6) | ((source_gpr & 7) << 3) | low_rm;
+            len += 2;
             match low_rm {
-                4 => output.push(0x24),
-                5 => output.push(0),
+                4 => {
+                    buf[len] = 0x24;
+                    len += 1;
+                }
+                5 => {
+                    buf[len] = 0;
+                    len += 1;
+                }
                 _ => {}
             }
-            return Some(());
+            return Some((buf, len as u8));
         }
         if let Self::AbsWordsSigned {
             destination_xmm,
@@ -108,18 +144,21 @@ impl Instruction {
                 Self::MaxDoublewordsUnsigned { .. } => 0x3f,
                 _ => unreachable!(),
             };
-            output.push(0x66);
+            let mut buf = [0_u8; 15];
+            let mut len: usize = 0;
+            buf[len] = 0x66;
+            len += 1;
             let rex = 0x40 | ((destination_xmm >> 3) << 2) | (source_xmm >> 3);
             if rex != 0x40 {
-                output.push(rex);
+                buf[len] = rex;
+                len += 1;
             }
-            output.extend([
-                0x0f,
-                0x38,
-                op3,
-                0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7),
-            ]);
-            return Some(());
+            buf[len] = 0x0f;
+            buf[len + 1] = 0x38;
+            buf[len + 2] = op3;
+            buf[len + 3] = 0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7);
+            len += 4;
+            return Some((buf, len as u8));
         }
         let (prefix, opcode, reg, rm, register_operand, immediate) = match self {
             Self::LoadUnaligned {
@@ -382,30 +421,46 @@ impl Instruction {
         if reg >= 16 || rm >= 16 {
             return None;
         }
-        output.push(prefix);
+        let mut buf = [0_u8; 15];
+        let mut len: usize = 0;
+        buf[len] = prefix;
+        len += 1;
         let rex = 0x40 | ((reg >> 3) << 2) | (rm >> 3);
         if rex != 0x40 {
-            output.push(rex);
+            buf[len] = rex;
+            len += 1;
         }
         let low_rm = rm & 7;
         // In memory operands RSP/R12 need a SIB and RBP/R13 need a displacement.
         let mode = if register_operand {
             3
+        } else if low_rm == 5 {
+            1
         } else {
-            u8::from(low_rm == 5)
+            0
         };
-        output.extend([0x0f, opcode, mode << 6 | ((reg & 7) << 3) | low_rm]);
+        buf[len] = 0x0f;
+        buf[len + 1] = opcode;
+        buf[len + 2] = (mode << 6) | ((reg & 7) << 3) | low_rm;
+        len += 3;
         if !register_operand {
             match low_rm {
-                4 => output.push(0x24),
-                5 => output.push(0),
+                4 => {
+                    buf[len] = 0x24;
+                    len += 1;
+                }
+                5 => {
+                    buf[len] = 0;
+                    len += 1;
+                }
                 _ => {}
             }
         }
         if let Some(imm) = immediate {
-            output.push(imm);
+            buf[len] = imm;
+            len += 1;
         }
-        Some(())
+        Some((buf, len as u8))
     }
 
     /// Decode the canonical selected form and return the bytes left after it.
