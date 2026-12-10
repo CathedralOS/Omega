@@ -194,17 +194,20 @@ machine i(value: u32) -> u32 { value } // Accepted: a callable value.
 
 ### Module and operation-record names
 
-With `use audio/play.omg as audio;`, `|audio|::play()` calls the imported
-machine, while `audio::play()` calls the operation on a supplied record named
-`audio`.
+File imports use pipes (`|alias|::name`), so an import alias never collides with
+a local type, domain, or operation-record parameter of the same name. With
+`use audio/play.omg as Audio;`, `|Audio|::play(...)` calls the imported machine,
+while `Audio::play(...)` calls the operation on a supplied record named `Audio`.
 
-For `::`, the compiler filters visible meanings of the prefix by the syntactic
-role before looking up the member. In a named machine call, only owners that can
-supply a machine are eligible (a data type cannot own a machine). In a domain
-test or qualification, the carrier and domain are eligible in their respective
-positions.
+For `::` without pipes, the compiler filters visible meanings of the prefix by
+the syntactic role before looking up the member. In a named machine call, only
+owners that can supply a machine are eligible (a data type cannot own a
+machine). In a domain test or qualification, the carrier and domain are eligible
+in their respective positions.
 
 ```omega
+use audio/play.omg as Audio;
+
 data Audio { volume: u8; }
 domain Audio::Audible requires self.volume > 0;
 trait Player { machine play(volume: u8); }
@@ -212,12 +215,14 @@ trait Player { machine play(volume: u8); }
 machine preview<const Audio: Player>(track: Audio)
 requires track in Audio::Audible
 {
-    Audio::play(track.volume);
+    Audio::play(track.volume);   // selects the operation record `const Audio: Player`
+    |Audio|::play(track.volume); // selects `play` from the imported file `audio/play.omg`
 }
 ```
 
-The parameter annotation selects the data type, the precondition selects its
-domain, and the call selects the operation record. Declared
+Here, `track: Audio` selects the data type, `Audio::Audible` selects its domain,
+`Audio::play(...)` selects the operation record, and `|Audio|::play(...)`
+selects the imported file. Declared
 [domain operators](domains.md#domain-composition-and-operators) stay callable by
 name, such as `Small::greater`.
 
