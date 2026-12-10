@@ -63,6 +63,14 @@ impl<T: OwnedRow> OwnerSortedRows<T> {
 
     pub fn push(&mut self, row: T) {
         let key = owner_key(row.row_owner());
+        if self
+            .rows
+            .last()
+            .is_none_or(|last| owner_key(last.row_owner()) <= key)
+        {
+            self.rows.push(row);
+            return;
+        }
         let position = self
             .rows
             .partition_point(|existing| owner_key(existing.row_owner()) <= key);
@@ -72,13 +80,26 @@ impl<T: OwnedRow> OwnerSortedRows<T> {
     /// The positions of `owner`'s rows, in insertion order.
     pub fn positions_owned_by(&self, owner: SymbolHandle) -> std::ops::Range<usize> {
         let key = owner_key(owner);
+        let len = self.rows.len();
         let start = self
             .rows
             .partition_point(|row| owner_key(row.row_owner()) < key);
-        let end = self
-            .rows
-            .partition_point(|row| owner_key(row.row_owner()) <= key);
-        start..end
+        if start == len || owner_key(self.rows[start].row_owner()) != key {
+            return start..start;
+        }
+        if start + 1 == len || owner_key(self.rows[start + 1].row_owner()) != key {
+            return start..start + 1;
+        }
+        let (mut lo, mut hi) = (start + 2, len);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if owner_key(self.rows[mid].row_owner()) <= key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        start..lo
     }
 
     pub fn owned_by(&self, owner: SymbolHandle) -> impl Iterator<Item = &T> {
@@ -124,8 +145,13 @@ impl<T: OwnedRow> Extend<T> for OwnerSortedRows<T> {
 impl<T: OwnedRow> FromIterator<T> for OwnerSortedRows<T> {
     fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
         let mut rows: Vec<T> = rows.into_iter().collect();
-        // Stable, so rows of one owner keep the order they arrived in.
-        rows.sort_by_key(|row| owner_key(row.row_owner()));
+        if !rows
+            .windows(2)
+            .all(|pair| owner_key(pair[0].row_owner()) <= owner_key(pair[1].row_owner()))
+        {
+            // Stable, so rows of one owner keep the order they arrived in.
+            rows.sort_by_key(|row| owner_key(row.row_owner()));
+        }
         Self { rows: rows.into() }
     }
 }

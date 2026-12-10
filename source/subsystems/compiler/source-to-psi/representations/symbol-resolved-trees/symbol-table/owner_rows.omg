@@ -1,0 +1,225 @@
+// Owner-sorted side rows with O(1) monotonic tail push and single-bsearch range lookup,
+// ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs`.
+
+public const OSR_MAX_ROWS: u64 = 64u64;
+
+public data OwnerKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data OwnedEntry [copy] {
+    owner: OwnerKey;
+    label: u32;
+}
+
+public data OwnerRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data OwnerSortedRows {
+    len: u64;
+    rows: [OwnedEntry; 64];
+}
+
+public machine owner_key_eq(
+    a: OwnerKey,
+    b: OwnerKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine owner_key_lt(
+    a: OwnerKey,
+    b: OwnerKey
+) -> bool {
+    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+public machine owner_key_le(
+    a: OwnerKey,
+    b: OwnerKey
+) -> bool {
+    owner_key_lt(a, b) || owner_key_eq(a, b)
+}
+
+public machine osr_init(
+    tbl: @mutable OwnerSortedRows
+) {
+    tbl.len = 0u64;
+}
+
+machine osr_upper_bound(
+    tbl: @OwnerSortedRows,
+    lo: u64,
+    hi: u64,
+    key: OwnerKey
+) -> u64
+    requires lo <= hi && hi <= OSR_MAX_ROWS
+    ensures result <= OSR_MAX_ROWS
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition owner_key_le(tbl.rows[mid].owner, key) {
+                true -> osr_upper_bound(tbl, mid + 1u64, hi, key),
+                _ -> osr_upper_bound(tbl, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine osr_lower_bound(
+    tbl: @OwnerSortedRows,
+    lo: u64,
+    hi: u64,
+    key: OwnerKey
+) -> u64
+    requires lo <= hi && hi <= OSR_MAX_ROWS
+    ensures result <= OSR_MAX_ROWS
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition owner_key_lt(tbl.rows[mid].owner, key) {
+                true -> osr_lower_bound(tbl, mid + 1u64, hi, key),
+                _ -> osr_lower_bound(tbl, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine osr_shift_right(
+    tbl: @mutable OwnerSortedRows,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < OSR_MAX_ROWS
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.rows[cur] = tbl.rows[cur - 1u64];
+            osr_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Appends `entry` after existing rows of the same owner (preserving insertion order),
+// with an O(1) fast path when the table is empty or `last.owner <= entry.owner`.
+public machine osr_push(
+    tbl: @mutable OwnerSortedRows,
+    entry: OwnedEntry
+) -> bool
+    terminates?
+{
+    let len: u64 = tbl.len;
+    transition len < OSR_MAX_ROWS {
+        false -> false,
+        true -> {
+            let at_tail: bool = match len == 0u64 {
+                true -> true,
+                _ -> owner_key_le(tbl.rows[len - 1u64].owner, entry.owner)
+            };
+            transition at_tail {
+                true -> {
+                    tbl.rows[len] = entry;
+                    tbl.len = len + 1u64;
+                    true
+                },
+                _ -> {
+                    let pos: u64 = osr_upper_bound(tbl, 0u64, len, entry.owner);
+                    transition pos <= len {
+                        true -> {
+                            osr_shift_right(tbl, pos, len);
+                            tbl.rows[pos] = entry;
+                            tbl.len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returns the half-open range `[start, end)` of rows owned by `owner` in insertion order.
+// Skips the second binary search for misses and single-row owners.
+public machine osr_positions_owned_by(
+    tbl: @OwnerSortedRows,
+    owner: OwnerKey
+) -> OwnerRange
+    terminates?
+{
+    let len: u64 = match tbl.len <= OSR_MAX_ROWS {
+        true -> tbl.len,
+        _ -> OSR_MAX_ROWS
+    };
+    let start: u64 = osr_lower_bound(tbl, 0u64, len, owner);
+    transition start < len {
+        false -> OwnerRange { start: start, end: start },
+        true -> {
+            transition owner_key_eq(tbl.rows[start].owner, owner) {
+                false -> OwnerRange { start: start, end: start },
+                true -> {
+                    let next: u64 = start + 1u64;
+                    transition next < len {
+                        false -> OwnerRange { start: start, end: next },
+                        true -> {
+                            transition owner_key_eq(tbl.rows[next].owner, owner) {
+                                false -> OwnerRange { start: start, end: next },
+                                true -> {
+                                    let end: u64 = osr_upper_bound(tbl, next + 1u64, len, owner);
+                                    OwnerRange { start: start, end: end }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verifies that rows are non-decreasing by owner key (matching `Record::read` validation).
+public machine osr_is_sorted_valid(
+    tbl: @OwnerSortedRows
+) -> bool
+    terminates?
+{
+    let len: u64 = match tbl.len <= OSR_MAX_ROWS {
+        true -> tbl.len,
+        _ -> OSR_MAX_ROWS
+    };
+    transition len <= 1u64 {
+        true -> true,
+        _ -> check(tbl, 1u64, len)
+    }
+
+    machine check(
+        t: @OwnerSortedRows,
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires i >= 1u64 && i <= lim && lim <= OSR_MAX_ROWS
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                transition owner_key_le(t.rows[i - 1u64].owner, t.rows[i].owner) {
+                    true -> check(t, i + 1u64, lim),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}

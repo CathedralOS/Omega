@@ -8,12 +8,23 @@ use semantic_vocabulary::ExternalBindingIdentity;
 use semantic_vocabulary::SemanticDomainId;
 use semantic_vocabulary::ServiceReachId;
 use semantic_vocabulary::ServiceReachRowId;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-#[derive(Debug, Clone, Default, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct ExternalBindingTable {
     identities: arena::RetainedRows<ExternalBindingIdentity>,
     by_identity: Arc<HandleKeyMap<ExternalBindingIdentity, ExternalBindingId>>,
+}
+
+impl Default for ExternalBindingTable {
+    fn default() -> Self {
+        static EMPTY: OnceLock<Arc<HandleKeyMap<ExternalBindingIdentity, ExternalBindingId>>> =
+            OnceLock::new();
+        Self {
+            identities: arena::RetainedRows::default(),
+            by_identity: Arc::clone(EMPTY.get_or_init(|| Arc::new(HandleKeyMap::default()))),
+        }
+    }
 }
 
 impl PartialEq for ExternalBindingTable {
@@ -124,19 +135,24 @@ impl record_storage::Record for SemanticDomainTable {
 
 impl Default for SemanticDomainTable {
     fn default() -> Self {
-        let mut by_name = HandleKeyMap::with_capacity_and_hasher(4, Default::default());
-        by_name.insert(Arc::<str>::from("Wrapping"), Self::WRAPPING);
-        by_name.insert(Arc::<str>::from("Saturating"), Self::SATURATING);
-        by_name.insert(Arc::<str>::from("Trapping"), Self::TRAPPING);
-        Self {
-            names: vec![
-                "Wrapping".to_owned(),
-                "Saturating".to_owned(),
-                "Trapping".to_owned(),
-            ]
-            .into(),
-            by_name: Arc::new(by_name),
-        }
+        static SEEDED: OnceLock<SemanticDomainTable> = OnceLock::new();
+        SEEDED
+            .get_or_init(|| {
+                let mut by_name = HandleKeyMap::with_capacity_and_hasher(4, Default::default());
+                by_name.insert(Arc::<str>::from("Wrapping"), Self::WRAPPING);
+                by_name.insert(Arc::<str>::from("Saturating"), Self::SATURATING);
+                by_name.insert(Arc::<str>::from("Trapping"), Self::TRAPPING);
+                Self {
+                    names: vec![
+                        "Wrapping".to_owned(),
+                        "Saturating".to_owned(),
+                        "Trapping".to_owned(),
+                    ]
+                    .into(),
+                    by_name: Arc::new(by_name),
+                }
+            })
+            .clone()
     }
 }
 
@@ -190,10 +206,20 @@ struct ServiceReachRowIndex {
     abstract_bounded: HandleKeyMap<ServiceReachRowId, ServiceReachRowId>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ServiceReachRowTable {
     pub(crate) rows: arena::RetainedRows<ServiceReachRow>,
     index: Arc<ServiceReachRowIndex>,
+}
+
+impl Default for ServiceReachRowTable {
+    fn default() -> Self {
+        static EMPTY: OnceLock<Arc<ServiceReachRowIndex>> = OnceLock::new();
+        Self {
+            rows: arena::RetainedRows::default(),
+            index: Arc::clone(EMPTY.get_or_init(|| Arc::new(ServiceReachRowIndex::default()))),
+        }
+    }
 }
 
 impl PartialEq for ServiceReachRowTable {
@@ -263,9 +289,14 @@ impl ServiceReachRowTable {
     }
 
     pub fn intern(&mut self, mut services: Vec<ServiceReachId>) -> ServiceReachRowId {
-        services.sort_by_key(|service| service.0);
-        services.dedup();
         self.ensure_empty_row();
+        if services.is_empty() {
+            return Self::EMPTY_ROW;
+        }
+        if services.len() > 1 {
+            services.sort_unstable_by_key(|service| service.0);
+            services.dedup();
+        }
         if let Some(&existing) = self.index.concrete.get(&services) {
             return existing;
         }
@@ -416,10 +447,11 @@ impl<A: record_storage::Record> record_storage::Record for ServiceReachTable<A> 
 
 impl<A> Default for ServiceReachTable<A> {
     fn default() -> Self {
+        static EMPTY: OnceLock<Arc<ServiceReachIndex>> = OnceLock::new();
         Self {
             definitions: Default::default(),
             derived: Default::default(),
-            index: Arc::default(),
+            index: Arc::clone(EMPTY.get_or_init(|| Arc::new(ServiceReachIndex::default()))),
         }
     }
 }
