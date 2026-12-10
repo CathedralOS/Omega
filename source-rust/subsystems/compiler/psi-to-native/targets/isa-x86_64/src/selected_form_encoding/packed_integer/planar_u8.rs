@@ -184,149 +184,49 @@ fn deinterleave3_channels(
     ]);
 }
 
-fn interleave3_chunk0(insns: &mut Vec<Insn>, [r, g, b]: [u8; 3], unshuf: u8, acc: u8, tmp: u8) {
-    insns.extend([
-        Insn::VpslldqImm {
+fn interleave3_chunk(
+    insns: &mut Vec<Insn>,
+    [first, middle, last]: [u8; 3],
+    [first_start, middle_start, last_start]: [u8; 3],
+    unshuf: u8,
+    acc: u8,
+    tmp: u8,
+) {
+    // The shuffle expects six bytes from the first channel, then five
+    // from each of the other two. Start with the last slice at byte zero
+    // and prepend each preceding slice from the high end of its register.
+    let mut tail = last;
+    if last_start != 0 {
+        insns.push(Insn::VpsrldqImm {
             destination_xmm: acc,
-            source_xmm: r,
-            count: 10,
-        },
-        Insn::VpsrldqImm {
+            source_xmm: last,
+            count: last_start,
+        });
+        tail = acc;
+    }
+    for (source, start, suffix) in [(middle, middle_start, 11), (first, first_start, 10)] {
+        let mut head = source;
+        if start != suffix {
+            insns.push(Insn::VpslldqImm {
+                destination_xmm: tmp,
+                source_xmm: source,
+                count: suffix - start,
+            });
+            head = tmp;
+        }
+        insns.push(Insn::Vpalignr {
             destination_xmm: acc,
-            source_xmm: acc,
-            count: 10,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: g,
-            count: 11,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
-            count: 5,
-        },
-        Insn::Vpor {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: tmp,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: b,
-            count: 11,
-        },
-        Insn::Vpor {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: tmp,
-        },
-        Insn::Vpshufb {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: unshuf,
-        },
-    ]);
-}
-
-fn interleave3_chunk1(insns: &mut Vec<Insn>, [r, g, b]: [u8; 3], unshuf: u8, acc: u8, tmp: u8) {
-    insns.extend([
-        Insn::VpslldqImm {
-            destination_xmm: acc,
-            source_xmm: g,
-            count: 5,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: acc,
-            source_xmm: acc,
-            count: 10,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: b,
-            count: 5,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
-            count: 11,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
-            count: 5,
-        },
-        Insn::Vpor {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: tmp,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: r,
-            count: 6,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
-            count: 11,
-        },
-        Insn::Vpor {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: tmp,
-        },
-        Insn::Vpshufb {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: unshuf,
-        },
-    ]);
-}
-
-fn interleave3_chunk2(insns: &mut Vec<Insn>, [r, g, b]: [u8; 3], unshuf: u8, acc: u8, tmp: u8) {
-    insns.extend([
-        Insn::VpsrldqImm {
-            destination_xmm: acc,
-            source_xmm: b,
-            count: 10,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: r,
-            count: 11,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
-            count: 6,
-        },
-        Insn::Vpor {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: tmp,
-        },
-        Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: g,
-            count: 11,
-        },
-        Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
-            count: 11,
-        },
-        Insn::Vpor {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: tmp,
-        },
-        Insn::Vpshufb {
-            destination_xmm: acc,
-            left_xmm: acc,
-            right_xmm: unshuf,
-        },
-    ]);
+            left_xmm: tail,
+            right_xmm: head,
+            count: suffix,
+        });
+        tail = acc;
+    }
+    insns.push(Insn::Vpshufb {
+        destination_xmm: acc,
+        left_xmm: acc,
+        right_xmm: unshuf,
+    });
 }
 
 pub(super) fn spec(
@@ -585,17 +485,17 @@ pub(super) fn spec(
                 return Err(Error::OperandCountMismatch);
             };
             let base = resolve_gpr(physical, base_id)?;
-            let ins = [
+            let [r, g, b] = [
                 resolve_xmm(physical, r_id)?,
                 resolve_xmm(physical, g_id)?,
                 resolve_xmm(physical, b_id)?,
             ];
-            let mut scratches = (0_u8..6).filter(|r| !ins.contains(r));
+            let mut scratches = (0_u8..6).filter(|reg| ![r, g, b].contains(reg));
             let unshuf = scratches.next().expect("six minus three leaves three");
             let acc = scratches.next().expect("three scratches");
             let tmp = scratches.next().expect("three scratches");
             let scratch_gpr = if base == 0 { 10 } else { 0 };
-            let mut insns = Vec::with_capacity(36);
+            let mut insns = Vec::with_capacity(22);
             load_xmm_const_via_gpr(
                 &mut insns,
                 scratch_gpr,
@@ -603,19 +503,19 @@ pub(super) fn spec(
                 INTERLEAVE3_UNSHUF_LO,
                 INTERLEAVE3_UNSHUF_HI,
             );
-            interleave3_chunk0(&mut insns, ins, unshuf, acc, tmp);
+            interleave3_chunk(&mut insns, [r, g, b], [0, 0, 0], unshuf, acc, tmp);
             insns.push(Insn::VmovdquStore {
                 base,
                 disp: 0,
                 source_xmm: acc,
             });
-            interleave3_chunk1(&mut insns, ins, unshuf, acc, tmp);
+            interleave3_chunk(&mut insns, [g, b, r], [5, 5, 6], unshuf, acc, tmp);
             insns.push(Insn::VmovdquStore {
                 base,
                 disp: 16,
                 source_xmm: acc,
             });
-            interleave3_chunk2(&mut insns, ins, unshuf, acc, tmp);
+            interleave3_chunk(&mut insns, [b, r, g], [10, 11, 11], unshuf, acc, tmp);
             insns.push(Insn::VmovdquStore {
                 base,
                 disp: 32,
@@ -644,7 +544,7 @@ pub(super) fn spec(
                 2,
             )?;
             let scratch_gpr = if dst == 0 { 10 } else { 0 };
-            let mut insns = Vec::with_capacity(40);
+            let mut insns = Vec::with_capacity(25);
             for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
                 insns.push(Insn::VmovdquLoad {
                     destination_xmm: reg,
@@ -659,9 +559,9 @@ pub(super) fn spec(
                 INTERLEAVE3_UNSHUF_LO,
                 INTERLEAVE3_UNSHUF_HI,
             );
-            interleave3_chunk0(&mut insns, [0, 1, 2], 3, 6, 5);
-            interleave3_chunk1(&mut insns, [0, 1, 2], 3, 7, 5);
-            interleave3_chunk2(&mut insns, [0, 1, 2], 3, 4, 5);
+            interleave3_chunk(&mut insns, [0, 1, 2], [0, 0, 0], 3, 6, 5);
+            interleave3_chunk(&mut insns, [1, 2, 0], [5, 5, 6], 3, 7, 5);
+            interleave3_chunk(&mut insns, [2, 0, 1], [10, 11, 11], 3, 4, 5);
             for (chunk, reg) in [6_u8, 7, 4].into_iter().enumerate() {
                 insns.push(Insn::VmovdquStore {
                     base: dst,

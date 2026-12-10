@@ -1627,6 +1627,12 @@ fn planar_u8_bit_select_clmul_xor_concat_and_shuffle_reg_encode_validate_and_rej
             vec!["rdi", "rax"],
         ),
         (
+            Kind::PackedInterleave3U8x16,
+            Family::PackedInterleave3U8x16,
+            X86_64_PACKED_INTERLEAVE3_U8X16,
+            vec!["r12", "r12"],
+        ),
+        (
             Kind::PackedDeinterleave4U8x16,
             Family::PackedDeinterleave4U8x16,
             X86_64_PACKED_DEINTERLEAVE4_U8X16,
@@ -1678,7 +1684,13 @@ fn planar_u8_bit_select_clmul_xor_concat_and_shuffle_reg_encode_validate_and_rej
             Kind::PackedInterleave3U8x16RegsToMem,
             Family::PackedInterleave3U8x16RegsToMem,
             X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
-            vec!["r13", "xmm13", "xmm14", "xmm15"],
+            vec!["r12", "xmm13", "xmm14", "xmm15"],
+        ),
+        (
+            Kind::PackedInterleave3U8x16RegsToMem,
+            Family::PackedInterleave3U8x16RegsToMem,
+            X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
+            vec!["rdi", "xmm0", "xmm2", "xmm4"],
         ),
         (
             Kind::PackedDeinterleave4U8x16MemToRegs,
