@@ -175,3 +175,178 @@ public machine lookup_data_or_alias_qual(
         _ -> resolve_alias_to_data(src, prog, |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_ALIAS))
     }
 }
+
+// Find the file_id owning byte offset `pos` in `prog.files[]`, or 0 if none matches.
+public machine find_file_id_for_pos(
+    prog: @|pops|::ProgramArena,
+    pos: u64
+) -> u64
+    terminates?
+{
+    walk_fid(prog, pos, 1)
+    machine walk_fid(prog: @|pops|::ProgramArena, pos: u64, fid: u64) -> u64 terminates? {
+        transition fid <= prog.file_count && fid < |arena|::MAX_FILES {
+            true -> step_fid(prog, pos, fid),
+            _ -> 0
+        }
+    }
+    machine step_fid(prog: @|pops|::ProgramArena, pos: u64, fid: u64) -> u64
+    requires fid < |arena|::MAX_FILES terminates? {
+        let f: |ptab|::SourceFile = prog.files[fid];
+        transition pos >= f.src_start && pos - f.src_start < f.src_len {
+            true -> fid,
+            _ -> walk_fid(prog, pos, fid + 1)
+        }
+    }
+}
+
+// Effective file_id for a decl: uses `d.file_id`, else owning file of `d.name_start`, else `fallback_fid`.
+public machine effective_decl_fid(
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    fallback_fid: u64
+) -> u64
+    terminates?
+{
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let d: |ptab|::Decl = prog.decls[did];
+            match d.file_id > 0 {
+                true -> d.file_id,
+                _ -> {
+                    let pf: u64 = find_file_id_for_pos(prog, d.name_start);
+                    match pf > 0 { true -> pf, _ -> fallback_fid }
+                }
+            }
+        },
+        _ -> fallback_fid
+    }
+}
+
+// True when `pos` lies in `did`'s defining file while `cur_fid` belongs to a distinct multi-file module (e.g. generic arg authored in `main.omg` evaluated under `layout.omg`).
+public machine is_pos_in_decl_file(
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    cur_fid: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    transition prog.file_count >= 2 && did > 0 && did < |arena|::MAX_DECLS && cur_fid > 0 && cur_fid <= prog.file_count && cur_fid < |arena|::MAX_FILES {
+        true -> {
+            let fid: u64 = prog.decls[did].file_id;
+            let cf: |ptab|::SourceFile = prog.files[cur_fid];
+            let in_cur: bool = cf.src_len > 0 && pos >= cf.src_start && pos - cf.src_start < cf.src_len;
+            match !in_cur && cf.src_len > 0 && fid > 0 && fid <= prog.file_count && fid < |arena|::MAX_FILES {
+                true -> {
+                    let f: |ptab|::SourceFile = prog.files[fid];
+                    f.src_len > 0 && pos >= f.src_start && pos - f.src_start < f.src_len
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// True if a slice type span (e.g. `@'buf mutable [u8]`) declares mutable or write access before `[`.
+public machine is_mut_slice_type_span(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> bool
+    terminates?
+{
+    transition l > 0 && s <= src.length && l <= src.length - s {
+        true -> scan_ms(src, s, s + l),
+        _ -> false
+    }
+    machine scan_ms(src: @[u8], i: u64, e: u64) -> bool terminates? {
+        transition i < e && i < src.length {
+            true -> match src[i] == 91 {
+                true -> false,
+                _ -> match is_kw_mut(src, i, e) || is_kw_wr(src, i, e) {
+                    true -> true,
+                    _ -> scan_ms(src, i + 1, e)
+                }
+            },
+            _ -> false
+        }
+    }
+    machine is_id_ch(ch: u8) -> bool terminates? {
+        (ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90) || (ch >= 48 && ch <= 57) || ch == 95
+    }
+    machine is_kw_mut(src: @[u8], i: u64, e: u64) -> bool terminates? {
+        transition i < 1000000000 && i + 7 <= e && i + 7 <= src.length {
+            true -> {
+                let prev_ok: bool = i == 0 || !is_id_ch(src[i - 1]);
+                let next_ok: bool = i + 7 >= e || i + 7 >= src.length || !is_id_ch(src[i + 7]);
+                prev_ok && next_ok
+                    && src[i] == 109 && src[i + 1] == 117 && src[i + 2] == 116 && src[i + 3] == 97
+                    && src[i + 4] == 98 && src[i + 5] == 108 && src[i + 6] == 101
+            },
+            _ -> false
+        }
+    }
+    machine is_kw_wr(src: @[u8], i: u64, e: u64) -> bool terminates? {
+        transition i < 1000000000 && i + 5 <= e && i + 5 <= src.length {
+            true -> {
+                let prev_ok: bool = i == 0 || !is_id_ch(src[i - 1]);
+                let next_ok: bool = i + 5 >= e || i + 5 >= src.length || !is_id_ch(src[i + 5]);
+                prev_ok && next_ok
+                    && src[i] == 119 && src[i + 1] == 114 && src[i + 2] == 105 && src[i + 3] == 116 && src[i + 4] == 101
+            },
+            _ -> false
+        }
+    }
+}
+
+// Classify a `@...` borrow/slice type span: 0=not `@`, 1=TY_SLICE, 2=TY_BORROW, 3=TY_BORROW_MUT, 4=TY_BORROW_WRITE.
+public machine classify_at_type_span(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> u8
+    terminates?
+{
+    transition l > 1 && s < src.length && l <= src.length - s && src[s] == 64 {
+        true -> step_at(src, s + 1, s + l),
+        _ -> 0
+    }
+    machine skip_w(src: @[u8], i: u64, e: u64) -> u64 terminates? {
+        transition i < e && i < src.length && alias_is_ws(src[i]) {
+            true -> skip_w(src, i + 1, e),
+            _ -> i
+        }
+    }
+    machine skip_id(src: @[u8], i: u64, e: u64) -> u64 terminates? {
+        transition i < e && i < src.length && ((src[i] >= 97 && src[i] <= 122) || (src[i] >= 65 && src[i] <= 90) || (src[i] >= 48 && src[i] <= 57) || src[i] == 95) {
+            true -> skip_id(src, i + 1, e),
+            _ -> i
+        }
+    }
+    machine step_at(src: @[u8], i0: u64, e: u64) -> u8 terminates? {
+        let p1: u64 = skip_w(src, i0, e);
+        let p2: u64 = match p1 < e && p1 < src.length && src[p1] == 39 {
+            true -> skip_w(src, skip_id(src, p1 + 1, e), e),
+            _ -> p1
+        };
+        let is_mut: bool = p2 < 1000000000 && p2 + 8 <= e && p2 + 8 <= src.length
+            && src[p2] == 109 && src[p2 + 1] == 117 && src[p2 + 2] == 116 && src[p2 + 3] == 97
+            && src[p2 + 4] == 98 && src[p2 + 5] == 108 && src[p2 + 6] == 101 && alias_is_ws(src[p2 + 7]);
+        let is_wr: bool = !is_mut && p2 < 1000000000 && p2 + 6 <= e && p2 + 6 <= src.length
+            && src[p2] == 119 && src[p2 + 1] == 114 && src[p2 + 2] == 105 && src[p2 + 3] == 116
+            && src[p2 + 4] == 101 && alias_is_ws(src[p2 + 5]);
+        let p3: u64 = match is_mut {
+            true -> match p2 < 1000000000 && p2 + 8 <= e { true -> skip_w(src, p2 + 8, e), _ -> p2 },
+            _ -> match is_wr && p2 < 1000000000 && p2 + 6 <= e { true -> skip_w(src, p2 + 6, e), _ -> p2 }
+        };
+        transition {
+            p3 < e && p3 < src.length && src[p3] == 91 -> 1,
+            is_wr -> 4,
+            is_mut -> 3,
+            p3 < e -> 2,
+            _ -> 0
+        }
+    }
+}

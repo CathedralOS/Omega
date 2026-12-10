@@ -180,8 +180,13 @@ machine resolve_omega_special_ty(src: @[u8], prog: @|pops|::ProgramArena, did: u
 
 public machine resolve_base_type_in_file(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, start: u64, len: u64) -> u16 terminates? {
     let b: u16 = resolve_builtin_type(src, start, len);
-    transition b != |fir|::TY_NONE {
-        true -> b,
+    let at_k: u8 = match b == |fir|::TY_NONE { true -> |lali|::classify_at_type_span(src, start, len), _ -> 0 };
+    transition {
+        b != |fir|::TY_NONE -> b,
+        at_k == 1 -> |fir|::TY_SLICE,
+        at_k == 2 -> |fir|::TY_BORROW,
+        at_k == 3 -> |fir|::TY_BORROW_MUT,
+        at_k == 4 -> |fir|::TY_BORROW_WRITE,
         _ -> check_named(src, prog, fid, start, len)
     }
     machine check_named(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, start: u64, len: u64) -> u16 terminates? {

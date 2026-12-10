@@ -20,74 +20,34 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_match_block.omg as lmat;
 
 // Lower `asm { <packed_mnemonic> dst, src0[, src1[, src2/imm]][; ...] }` to OP_SIMD_PACKED / OP_SIMD_PACKED_MEM.
-public machine lower_asm_packed_stmt(
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream,
-    i: u64,
-    pos: u64,
-    base: u64,
-    ir: @mutable |fir|::FlatIR
-) -> u64
+public machine lower_asm_packed_stmt(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
 requires i < 4090 terminates? {
-    transition |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACE {
-        true -> walk_asm(src, prog, mono, prov, ts, i + 2, pos, base, ir),
-        _ -> 0
-    }
-
-    machine walk_asm(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream, cur: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
-    ) -> u64 terminates? {
+    transition |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACE { true -> walk_asm(src, prog, mono, prov, ts, i + 2, pos, base, ir), _ -> 0 }
+    machine walk_asm(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         transition {
             cur < 4094 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE -> finish_after_rbrace(ts, cur),
             cur < 4090 -> step_one_asm(src, prog, mono, prov, ts, cur, pos, base, ir),
             _ -> 0
         }
     }
-
-    machine step_one_asm(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream, cur: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
-    ) -> u64
+    machine step_one_asm(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires cur < 4090 terminates? {
-        let hdr_ok: bool = |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT
-            && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
-            && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_COMMA;
-        let pk: u64 = match hdr_ok {
-            true -> |lcor|::lookup_simd_packed_op(src, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur)),
-            _ -> 0
-        };
-        let dst_pid: u64 = match pk > 0 {
-            true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1)),
-            _ -> 0
-        };
+        let hdr_ok: bool = |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_COMMA;
+        let pk: u64 = match hdr_ok { true -> |lcor|::lookup_simd_packed_op(src, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur)), _ -> 0 };
+        let dst_pid: u64 = match pk > 0 { true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1)), _ -> 0 };
         let shape: u64 = |fir|::simd_pk_shape(pk);
-        transition dst_pid > 0 && dst_pid < |fir|::MAX_PLACES && shape > 0 {
-            true -> lower_operands(src, prog, mono, prov, ts, cur + 3, pk, shape, dst_pid, pos, base, ir),
-            _ -> 0
-        }
+        transition dst_pid > 0 && dst_pid < |fir|::MAX_PLACES && shape > 0 { true -> lower_operands(src, prog, mono, prov, ts, cur + 3, pk, shape, dst_pid, pos, base, ir), _ -> 0 }
     }
-
-    machine after_one_asm(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream, end_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
-    ) -> u64 terminates? {
+    machine after_one_asm(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, end_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         transition {
             end_i < 4094 && |lcor|::tok_kind(ts, end_i) == |lex|::TOK_SEMI -> walk_asm(src, prog, mono, prov, ts, end_i + 1, pos, base, ir),
             end_i < 4094 && |lcor|::tok_kind(ts, end_i) == |lex|::TOK_RBRACE -> finish_after_rbrace(ts, end_i),
             _ -> 0
         }
     }
-
     machine finish_after_rbrace(ts: @|lex|::TokenStream, rb: u64) -> u64 terminates? {
         transition rb < 4094 && |lcor|::tok_kind(ts, rb) == |lex|::TOK_RBRACE {
-            true -> match |lcor|::tok_kind(ts, rb + 1) == |lex|::TOK_SEMI {
-                true -> rb + 2,
-                _ -> rb + 1
-            },
+            true -> match |lcor|::tok_kind(ts, rb + 1) == |lex|::TOK_SEMI { true -> rb + 2, _ -> rb + 1 },
             _ -> 0
         }
     }
@@ -2426,12 +2386,12 @@ requires name_i < 4091 terminates? {
         let ety: u16 = ir.places[pid].elem_type;
         let is_deref: bool = pty == |fir|::TY_BORROW_MUT || pty == |fir|::TY_BORROW_WRITE;
         let rec_ty: u16 = |fir|::strip_domains(prog, match is_deref { true -> ety, _ -> pty });
-        transition is_mut == 1 && (|fir|::is_data_type(rec_ty) || |fir|::is_layout_storage_type(rec_ty)) {
-            true -> lookup_chain(src, prog, mono, prov, ts, dot_i, pid, rec_ty, is_deref, n_pos, base, ir),
+        transition |fir|::is_data_type(rec_ty) || |fir|::is_layout_storage_type(rec_ty) {
+            true -> lookup_chain(src, prog, mono, prov, ts, dot_i, pid, rec_ty, is_deref, is_mut, 0, n_pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
         }
     }
-    machine lookup_chain(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, dot_i: u64, pid: u64, rec_ty: u16, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    machine lookup_chain(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, dot_i: u64, pid: u64, rec_ty: u16, is_deref: bool, is_mut: u8, dep: u64, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let fp: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, dot_i, rec_ty, base);
         let fm_o: u64 = match fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS { true -> prog.decls[fp.owner_did].first_member, _ -> 0 };
         let fidx: u64 = match fp.ok && fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot >= fm_o {
@@ -2442,16 +2402,40 @@ requires name_i < 4091 terminates? {
         let is_bits: bool = ls_pe > 0 && ls_pe < 256 && prog.layout_plans.entry_kind[ls_pe] == |arena|::FPLAN_BITS;
         let ltid: u64 = |fir|::layout_storage_tid(rec_ty);
         let plan_id: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES { true -> prog.types[ltid].decl_id, _ -> 0 };
-        let is_dyn_arr: bool = fp.ok && fp.type_id == |fir|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS
+        let is_dyn_arr: bool = is_mut == 1 && fp.ok && fp.type_id == |fir|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS
             && fp.next_tok < 4092 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
+        let is_sl_idx: bool = fp.ok && fp.type_id == |fir|::TY_SLICE && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS
+            && |ldin|::is_mut_slice_member(src, prog, fp.member_slot) && fp.next_tok < 4092 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
+        let is_br_ch: bool = fp.ok && (fp.type_id == |fir|::TY_BORROW_MUT || fp.type_id == |fir|::TY_BORROW_WRITE) && dep < 8
+            && fp.next_tok < 4093 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, fp.next_tok + 1));
         transition {
-            is_dyn_arr -> do_dyn_arr_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.byte_off, fp.member_slot, n_pos, base, ir),
-            is_bits && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ
+            is_br_ch && dep < 8 -> {
+                let tp: |ldin|::TempFieldPlace = |ldin|::emit_field_to_temp_place(src, prog, pid, is_deref, fp, n_pos, ir);
+                let nrec: u16 = |fir|::strip_domains(prog, tp.elem_ty);
+                match tp.pid > 0 && (|fir|::is_data_type(nrec) || |fir|::is_layout_storage_type(nrec)) {
+                    true -> lookup_chain(src, prog, mono, prov, ts, fp.next_tok, tp.pid, nrec, true, 1, dep + 1, n_pos, base, ir),
+                    _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
+                }
+            },
+            is_sl_idx && fp.next_tok < 4092 -> do_sl_fld_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, is_deref, fp, n_pos, base, ir),
+            is_dyn_arr && fp.next_tok < 4092 -> do_dyn_arr_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.byte_off, fp.member_slot, n_pos, base, ir),
+            is_mut == 1 && is_bits && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ
                 -> do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, fp.type_id, is_deref, n_pos, base, ir),
-            fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ
+            is_mut == 1 && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ
                 -> do_rhs(src, prog, mono, prov, ts, dot_i, fp.next_tok + 1, pid, rec_ty, fp.leaf_slot, fp.byte_off, fp.type_id, fp.owner_did, fp.member_slot, fidx, is_deref, n_pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
         }
+    }
+    machine do_sl_fld_assign(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, idx_i: u64, pid: u64, is_deref: bool, fp: |lcor|::FieldPathResult, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+        let tp: |ldin|::TempFieldPlace = |ldin|::emit_field_to_temp_place(src, prog, pid, is_deref, fp, n_pos, ir);
+        let idx_r: |lcor|::ExprResult = match tp.pid > 0 { true -> |llfp|::widen_index_to_u64(lower_expr(src, prog, mono, prov, ts, idx_i, base, |fir|::TY_NONE, ir), n_pos, ir), _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 } };
+        let eq_ok: bool = idx_r.val_id > 0 && idx_r.next_tok < 4093 && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, idx_r.next_tok + 1) == |lex|::TOK_EQ;
+        let rhs: |lcor|::ExprResult = match eq_ok { true -> lower_expr(src, prog, mono, prov, ts, idx_r.next_tok + 2, base, tp.elem_ty, ir), _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 } };
+        let iid: u64 = match rhs.val_id > 0 && |fir|::type_domain_mask(prog, rhs.type_id) == |fir|::type_domain_mask(prog, tp.elem_ty) && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_WRITE, type_id: tp.elem_ty, dst: tp.pid, arg0: idx_r.val_id, arg1: rhs.val_id, imm: 0, src_tok: n_pos }, n_pos),
+            _ -> 0
+        };
+        transition iid > 0 && rhs.next_tok < |lex|::TOK_LAST { true -> (rhs.next_tok + 1), _ -> |lcor|::fail_zero_d(ir, 194, n_pos) }
     }
     machine do_bits_field_rhs(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, pid: u64, rec_ty: u16, plan_id: u64, fidx: u64, f_ty: u16, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires plan_id < 64 terminates? {
@@ -2792,11 +2776,11 @@ requires name_i < 4090 terminates? {
             && |lcor|::tok_kind(ts, idx_res.next_tok + 1) == |lex|::TOK_LBRACKET;
         transition {
             !dom_ok -> { _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos); 0 },
-            p.mutable_flag == 1 && base_ok && p.elem_type != |fir|::TY_NONE && is_eq
+            p.mutable_flag == 1 && base_ok && p.elem_type != |fir|::TY_NONE && is_eq && idx_res.next_tok < 4093
                 -> eval_rhs(src, prog, mono, prov, ts, idx_res.next_tok + 2, op, pid, idx_res.val_id, 0, p.elem_type, pos, base, ir),
             p.mutable_flag == 1 && is_2d && idx_res.next_tok < 4091
                 -> eval_2d_idx(src, prog, mono, prov, ts, idx_res.next_tok + 2, pid, idx_res.val_id, in_len, p.field_count, in_ety, pos, base, ir),
-            p.mutable_flag == 1 && is_dot
+            p.mutable_flag == 1 && is_dot && idx_res.next_tok < 4092
                 -> resolve_ia_dot(src, prog, mono, prov, ts, idx_res.next_tok + 1, pid, idx_res.val_id, p.elem_type, p.field_count, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 195, pos)
         }
