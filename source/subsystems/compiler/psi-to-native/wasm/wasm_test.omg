@@ -1,7 +1,9 @@
 use memory_arena_and_validator.omg as mav;
+use wit_and_wasi_p2.omg as wwp;
 
 public data WasmTestBufs {
     blobs: [|mav|::StaticBlobEntry; 8];
+    topo_order: [u64; 8];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap terminates?;
@@ -123,4 +125,90 @@ public machine test_wasm_export_and_component_import_validation(
     let seen_missing: [u64; 1] = [100u64];
     require_ok(|mav|::validate_component_imports(@seen_missing[..], @allowed[..], true) == |mav|::COMP_IMP_MISSING);
     require_ok(|mav|::validate_component_imports(@seen_missing[..], @allowed[..], false) == |mav|::COMP_IMP_OK);
+}
+
+public machine test_wasi_p2_transitive_interface_closure(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.topo_order[0u64] >= 0u64);
+    // Zero direct imports -> zero ambient interfaces!
+    require_ok(|wwp|::expand_wasi_p2_closure(0u64) == 0u64);
+
+    // CliStdout -> adds IoStreams, IoError, IoPoll.
+    let stdout_closure: u64 = |wwp|::expand_wasi_p2_closure(|wwp|::IFACE_CLI_STDOUT);
+    let expected_stdout: u64 = |wwp|::IFACE_CLI_STDOUT | |wwp|::IFACE_IO_STREAMS | |wwp|::IFACE_IO_ERROR | |wwp|::IFACE_IO_POLL;
+    require_ok(stdout_closure == expected_stdout);
+
+    // FilesystemPreopens -> adds FilesystemTypes, IoStreams, IoError, IoPoll, ClocksWallClock.
+    let fs_closure: u64 = |wwp|::expand_wasi_p2_closure(|wwp|::IFACE_FS_PREOPENS);
+    let expected_fs: u64 = |wwp|::IFACE_FS_PREOPENS | |wwp|::IFACE_FS_TYPES | |wwp|::IFACE_IO_STREAMS | |wwp|::IFACE_IO_ERROR | |wwp|::IFACE_IO_POLL | |wwp|::IFACE_CLOCKS_WALL;
+    require_ok(fs_closure == expected_fs);
+
+    // ClocksMonotonicClock -> adds IoPoll only.
+    let mono_closure: u64 = |wwp|::expand_wasi_p2_closure(|wwp|::IFACE_CLOCKS_MONOTONIC);
+    require_ok(mono_closure == (|wwp|::IFACE_CLOCKS_MONOTONIC | |wwp|::IFACE_IO_POLL));
+}
+
+public machine test_wit_cabi_layout_and_topo_record_ordering(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+    terminates?
+{
+    // Record { u8, u32, string, u64 }:
+    //   off=0: u8 (size 1, align 1) -> 1
+    //   off=4: u32 (size 4, align 4) -> 8
+    //   off=8: string (size 8, align 4, flat 2) -> 16
+    //   off=16: u64 (size 8, align 8, flat 1) -> 24
+    //   final_size = 24, alignment = 8, flat_len = 5, indirect = false.
+    let fields: [u8; 4] = [
+        |wwp|::WIT_U8,
+        |wwp|::WIT_U32,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_U64
+    ];
+    let lay: |wwp|::CabiLayout = |wwp|::compute_record_cabi_layout(@fields[..]);
+    require_ok(lay.byte_size == 24u32);
+    require_ok(lay.alignment == 8u32);
+    require_ok(lay.flat_len == 5u32);
+    require_ok(!lay.indirect_params);
+
+    // 9 string fields = 18 flat params > 16 -> indirect_params = true.
+    let many: [u8; 9] = [
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING,
+        |wwp|::WIT_STRING
+    ];
+    let lay_many: |wwp|::CabiLayout = |wwp|::compute_record_cabi_layout(@many[..]);
+    require_ok(lay_many.flat_len == 18u32);
+    require_ok(lay_many.indirect_params);
+
+    // Topological WIT record ordering:
+    //   0 depends on 1 and 2 (mask = 6)
+    //   1 depends on 2 (mask = 4)
+    //   2 has no deps (mask = 0)
+    // -> must emit [2, 1, 0].
+    let deps_dag: [u64; 3] = [6u64, 4u64, 0u64];
+    let topo_ok: |wwp|::TopoRecordResult = |wwp|::order_wit_records_topo(3u64, @deps_dag[..], @mutable bufs.topo_order[..]);
+    require_ok(topo_ok.ok);
+    require_ok(topo_ok.emitted_count == 3u64);
+    require_ok(bufs.topo_order[0u64] == 2u64);
+    require_ok(bufs.topo_order[1u64] == 1u64);
+    require_ok(bufs.topo_order[2u64] == 0u64);
+
+    // Cyclic records (0 depends on 1, 1 depends on 0) fail closed.
+    let deps_cyc: [u64; 2] = [2u64, 1u64];
+    let topo_cyc: |wwp|::TopoRecordResult = |wwp|::order_wit_records_topo(2u64, @deps_cyc[..], @mutable bufs.topo_order[..]);
+    require_ok(!topo_cyc.ok);
 }

@@ -1,0 +1,241 @@
+// WASI Preview 2 transitive interface closure, WIT Canonical ABI layout
+// computation, and topological WIT record emission ordering mirroring
+// `wasm/src/component/{wasi_p2.rs, wit.rs, mod.rs}`.
+
+public const IFACE_IO_ERROR: u64 = 1u64;
+public const IFACE_IO_POLL: u64 = 2u64;
+public const IFACE_IO_STREAMS: u64 = 4u64;
+public const IFACE_CLOCKS_WALL: u64 = 8u64;
+public const IFACE_CLOCKS_MONOTONIC: u64 = 16u64;
+public const IFACE_CLI_EXIT: u64 = 32u64;
+public const IFACE_CLI_ENV: u64 = 64u64;
+public const IFACE_CLI_STDIN: u64 = 128u64;
+public const IFACE_CLI_STDOUT: u64 = 256u64;
+public const IFACE_CLI_STDERR: u64 = 512u64;
+public const IFACE_FS_TYPES: u64 = 1024u64;
+public const IFACE_FS_PREOPENS: u64 = 2048u64;
+
+public const WIT_BOOL: u8 = 0u8;
+public const WIT_U8: u8 = 1u8;
+public const WIT_U16: u8 = 2u8;
+public const WIT_U32: u8 = 3u8;
+public const WIT_U64: u8 = 4u8;
+public const WIT_F32: u8 = 5u8;
+public const WIT_F64: u8 = 6u8;
+public const WIT_STRING: u8 = 7u8;
+public const WIT_LIST_U8: u8 = 8u8;
+
+public const MAX_DIRECT_FLAT_PARAMS: u32 = 16u32;
+
+public data CabiLayout [copy] {
+    byte_size: u32;
+    alignment: u32;
+    flat_len: u32;
+    indirect_params: bool;
+}
+
+public data TopoRecordResult [copy] {
+    ok: bool;
+    emitted_count: u64;
+}
+
+public machine expand_wasi_p2_closure(
+    direct_mask: u64
+) -> u64 {
+    let m1: u64 = match (direct_mask & (IFACE_CLI_STDIN | IFACE_CLI_STDOUT | IFACE_CLI_STDERR)) != 0u64 {
+        true -> direct_mask | IFACE_IO_STREAMS,
+        _ -> direct_mask
+    };
+    let m2: u64 = match (m1 & IFACE_FS_PREOPENS) != 0u64 {
+        true -> m1 | IFACE_FS_TYPES,
+        _ -> m1
+    };
+    let m3: u64 = match (m2 & IFACE_FS_TYPES) != 0u64 {
+        true -> m2 | IFACE_IO_STREAMS | IFACE_IO_ERROR | IFACE_IO_POLL | IFACE_CLOCKS_WALL,
+        _ -> m2
+    };
+    let m4: u64 = match (m3 & IFACE_IO_STREAMS) != 0u64 {
+        true -> m3 | IFACE_IO_ERROR | IFACE_IO_POLL,
+        _ -> m3
+    };
+    match (m4 & IFACE_CLOCKS_MONOTONIC) != 0u64 {
+        true -> m4 | IFACE_IO_POLL,
+        _ -> m4
+    }
+}
+
+public machine wit_prim_size(
+    kind: u8
+) -> u32
+    ensures result >= 1u32 && result <= 8u32
+{
+    match kind {
+        0u8 -> 1u32,
+        1u8 -> 1u32,
+        2u8 -> 2u32,
+        3u8 -> 4u32,
+        4u8 -> 8u32,
+        5u8 -> 4u32,
+        6u8 -> 8u32,
+        7u8 -> 8u32,
+        _ -> 8u32
+    }
+}
+
+public machine wit_prim_align(
+    kind: u8
+) -> u32
+    ensures result >= 1u32 && result <= 8u32
+{
+    match kind {
+        0u8 -> 1u32,
+        1u8 -> 1u32,
+        2u8 -> 2u32,
+        3u8 -> 4u32,
+        4u8 -> 8u32,
+        5u8 -> 4u32,
+        6u8 -> 8u32,
+        7u8 -> 4u32,
+        _ -> 4u32
+    }
+}
+
+public machine wit_prim_flat_len(
+    kind: u8
+) -> u32
+    ensures result >= 1u32 && result <= 2u32
+{
+    match kind == WIT_STRING || kind == WIT_LIST_U8 {
+        true -> 2u32,
+        _ -> 1u32
+    }
+}
+
+machine align_up_u32(
+    val: u32,
+    align: u32
+) -> u32
+    requires align >= 1u32 && align <= 8u32 && val <= 1048576u32
+    ensures result >= val && result <= val + align
+{
+    let rem: u32 = val % align;
+    match rem == 0u32 {
+        true -> val,
+        _ -> val + (align - rem)
+    }
+}
+
+machine record_cabi_loop(
+    field_kinds: @[u8],
+    i: u64,
+    off: u32,
+    max_align: u32,
+    flat_total: u32
+) -> CabiLayout
+    requires field_kinds.length <= 256u64 && i <= field_kinds.length
+    requires max_align >= 1u32 && max_align <= 8u32
+    requires off <= 65536u32 && flat_total <= 1024u32
+    terminates by field_kinds.length - i
+{
+    transition i < field_kinds.length {
+        false -> {
+            let final_size: u32 = align_up_u32(off, max_align);
+            CabiLayout {
+                byte_size: final_size,
+                alignment: max_align,
+                flat_len: flat_total,
+                indirect_params: flat_total > MAX_DIRECT_FLAT_PARAMS
+            }
+        },
+        _ -> {
+            let k: u8 = field_kinds[i];
+            let sz: u32 = wit_prim_size(k);
+            let al: u32 = wit_prim_align(k);
+            let fl: u32 = wit_prim_flat_len(k);
+            let aligned_off: u32 = align_up_u32(off, al);
+            let next_off: u32 = aligned_off + sz;
+            let next_align: u32 = match al > max_align {
+                true -> al,
+                _ -> max_align
+            };
+            match next_off <= 65536u32 && flat_total + fl <= 1024u32 {
+                true -> record_cabi_loop(field_kinds, i + 1u64, next_off, next_align, flat_total + fl),
+                _ -> CabiLayout {
+                        byte_size: 0u32,
+                        alignment: 1u32,
+                        flat_len: 0u32,
+                        indirect_params: true
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_record_cabi_layout(
+    field_kinds: @[u8]
+) -> CabiLayout
+    requires field_kinds.length <= 256u64
+{
+    record_cabi_loop(field_kinds, 0u64, 0u32, 1u32, 0u32)
+}
+
+machine find_ready_record(
+    record_count: u64,
+    dep_masks: @[u64],
+    emitted_mask: u64,
+    i: u64
+) -> u64
+    requires record_count <= 64u64 && record_count <= dep_masks.length && i <= record_count
+    ensures result <= record_count
+    terminates by record_count - i
+{
+    transition i < record_count {
+        false -> record_count,
+        _ -> {
+            let bit: u64 = 1u64 << i;
+            let already: bool = (emitted_mask & bit) != 0u64;
+            let deps_ready: bool = (dep_masks[i] & emitted_mask) == dep_masks[i];
+            match !already && deps_ready {
+                true -> i,
+                _ -> find_ready_record(record_count, dep_masks, emitted_mask, i + 1u64)
+            }
+        }
+    }
+}
+
+machine order_records_loop(
+    record_count: u64,
+    dep_masks: @[u64],
+    out_order: @mutable [u64],
+    emitted_mask: u64,
+    emitted_count: u64
+) -> TopoRecordResult
+    requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length
+    requires emitted_count <= record_count
+    terminates by record_count - emitted_count
+{
+    transition emitted_count < record_count {
+        false -> TopoRecordResult { ok: true, emitted_count: emitted_count },
+        _ -> {
+            let pick: u64 = find_ready_record(record_count, dep_masks, emitted_mask, 0u64);
+            match pick < record_count {
+                false -> TopoRecordResult { ok: false, emitted_count: emitted_count },
+                _ -> {
+                    out_order[emitted_count] = pick;
+                    let next_mask: u64 = emitted_mask | (1u64 << pick);
+                    order_records_loop(record_count, dep_masks, out_order, next_mask, emitted_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine order_wit_records_topo(
+    record_count: u64,
+    dep_masks: @[u64],
+    out_order: @mutable [u64]
+) -> TopoRecordResult
+    requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length
+{
+    order_records_loop(record_count, dep_masks, out_order, 0u64, 0u64)
+}

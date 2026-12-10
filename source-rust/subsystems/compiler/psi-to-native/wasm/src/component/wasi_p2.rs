@@ -1,10 +1,10 @@
-﻿//! WASI Preview 2 (`0.2.0`) interface catalog & Component Model type builder.
+//! WASI Preview 2 (`0.2.0`) interface catalog & Component Model type builder.
 //!
 //! Zero ambient imports: ONLY WASI 0.2.0 interfaces (and their transitive WIT
 //! type dependencies) actually referenced by the core module's admitted imports
 //! are emitted into the component import section.
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::wasm::id_table::{FlatMap, FlatSet};
 
 use crate::wasm::codec::{FuncType, Import, ValType};
 use crate::wasm::component::model::{
@@ -92,8 +92,8 @@ pub struct PlannedLoweredImport {
 
 /// Computes the exact topological closure of WASI 0.2.0 interfaces needed
 /// by `core_imports` (zero ambient interfaces!).
-pub fn collect_required_interfaces(core_imports: &[Import]) -> BTreeSet<WasiP2Interface> {
-    let mut set = BTreeSet::new();
+pub fn collect_required_interfaces(core_imports: &[Import]) -> FlatSet<WasiP2Interface> {
+    let mut set = FlatSet::new();
     for imp in core_imports {
         if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
             set.insert(iface);
@@ -127,11 +127,11 @@ pub fn collect_required_interfaces(core_imports: &[Import]) -> BTreeSet<WasiP2In
 
 #[derive(Default)]
 pub struct WasiP2Registry {
-    pub instance_by_iface: BTreeMap<WasiP2Interface, u32>,
-    pub types_by_name: BTreeMap<(WasiP2Interface, &'static str), u32>,
-    pub funcs_by_name: BTreeMap<(WasiP2Interface, String), u32>,
+    pub instance_by_iface: FlatMap<WasiP2Interface, u32>,
+    pub types_by_name: FlatMap<(WasiP2Interface, &'static str), u32>,
+    pub funcs_by_name: FlatMap<(WasiP2Interface, String), u32>,
     /// Custom non-WASI component imports (from explicit `Build::bind_native`).
-    pub custom_funcs: BTreeMap<(String, String), u32>,
+    pub custom_funcs: FlatMap<(String, String), u32>,
 }
 
 /// Emits ONLY the required WASI 0.2.0 interface imports (and any explicit
@@ -143,8 +143,8 @@ pub fn emit_component_imports(
     core_types: &[FuncType],
 ) -> Result<Vec<PlannedLoweredImport>, String> {
     let required = collect_required_interfaces(core_imports);
-    let mut used_funcs_by_iface: BTreeMap<WasiP2Interface, BTreeSet<String>> = BTreeMap::new();
-    let mut custom_by_module: BTreeMap<String, Vec<(String, FuncType)>> = BTreeMap::new();
+    let mut used_funcs_by_iface: FlatMap<WasiP2Interface, FlatSet<String>> = FlatMap::new();
+    let mut custom_by_module: FlatMap<String, Vec<(String, FuncType)>> = FlatMap::new();
 
     for imp in core_imports {
         let crate::wasm::codec::ImportDesc::Func(tidx) = imp.desc else {
@@ -161,13 +161,11 @@ pub fn emit_component_imports(
             .clone();
         if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
             used_funcs_by_iface
-                .entry(iface)
-                .or_default()
+                .or_insert_with(iface, FlatSet::new)
                 .insert(imp.name.clone());
         } else {
             custom_by_module
-                .entry(imp.module.clone())
-                .or_default()
+                .or_insert_with(imp.module.clone(), Vec::new)
                 .push((imp.name.clone(), sig));
         }
     }
@@ -399,8 +397,8 @@ fn wasi_lowering_kind(iface: WasiP2Interface, name: &str) -> LoweringKind {
 struct InstBuilder {
     decls: Vec<InstanceDecl>,
     next_type: u32,
-    exported_types: BTreeMap<&'static str, u32>,
-    exported_funcs: BTreeMap<String, u32>,
+    exported_types: FlatMap<&'static str, u32>,
+    exported_funcs: FlatMap<String, u32>,
 }
 
 impl InstBuilder {
@@ -408,8 +406,8 @@ impl InstBuilder {
         Self {
             decls: Vec::new(),
             next_type: 0,
-            exported_types: BTreeMap::new(),
-            exported_funcs: BTreeMap::new(),
+            exported_types: FlatMap::new(),
+            exported_funcs: FlatMap::new(),
         }
     }
 
@@ -476,7 +474,7 @@ impl InstBuilder {
         self,
         builder: &mut ComponentBuilder,
         iface: WasiP2Interface,
-        used_funcs: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+        used_funcs: &FlatMap<WasiP2Interface, FlatSet<String>>,
         reg: &mut WasiP2Registry,
     ) {
         let inst_ty = builder.push_type(ComponentTypeDef::Instance(self.decls));
@@ -516,7 +514,7 @@ impl InstBuilder {
 
 fn emit_io_error(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -526,7 +524,7 @@ fn emit_io_error(
 
 fn emit_io_poll(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -561,7 +559,7 @@ fn emit_io_poll(
 
 fn emit_io_streams(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_err = reg.types_by_name[&(WasiP2Interface::IoError, "error")];
@@ -630,7 +628,7 @@ fn emit_io_streams(
 
 fn emit_clocks_wall_clock(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -664,7 +662,7 @@ fn emit_clocks_wall_clock(
 
 fn emit_clocks_monotonic_clock(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_pollable = reg.types_by_name[&(WasiP2Interface::IoPoll, "pollable")];
@@ -712,7 +710,7 @@ fn emit_clocks_monotonic_clock(
 
 fn emit_cli_exit(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -732,7 +730,7 @@ fn emit_cli_exit(
 
 fn emit_cli_environment(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -756,7 +754,7 @@ fn emit_cli_environment(
 
 fn emit_cli_stdin(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_in = reg.types_by_name[&(WasiP2Interface::IoStreams, "input-stream")];
@@ -775,7 +773,7 @@ fn emit_cli_stdin(
 
 fn emit_cli_stdout(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_out = reg.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
@@ -794,7 +792,7 @@ fn emit_cli_stdout(
 
 fn emit_cli_stderr(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_out = reg.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
@@ -813,7 +811,7 @@ fn emit_cli_stderr(
 
 fn emit_filesystem_types(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_dt = reg.types_by_name[&(WasiP2Interface::ClocksWallClock, "datetime")];
@@ -1299,7 +1297,7 @@ fn emit_filesystem_types(
 
 fn emit_filesystem_preopens(
     builder: &mut ComponentBuilder,
-    used: &BTreeMap<WasiP2Interface, BTreeSet<String>>,
+    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_desc = reg.types_by_name[&(WasiP2Interface::FilesystemTypes, "descriptor")];
