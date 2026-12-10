@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use queries_test.omg as qtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "structural_storage_queries" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: ".." }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../operation-operands" }));
+    _ = builder.tests.group::<|qtest|::QueriesTests::run>();
+}

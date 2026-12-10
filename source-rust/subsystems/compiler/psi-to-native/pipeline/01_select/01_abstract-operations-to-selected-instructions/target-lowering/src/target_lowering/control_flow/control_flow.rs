@@ -357,10 +357,6 @@ pub(crate) fn lower(
                     && !structural_storage_queries::owner_loans::is_shared_view_carrier_loan(
                         parameter,
                         |identity| structural_types.get(identity).copied(),
-                        &structural_types
-                            .values()
-                            .map(|row| (*row).clone())
-                            .collect::<Vec<_>>(),
                     )
                     && !owned_arguments::is_owned_parameter(parameter, structural_types))
                 || !places.insert(parameter.place)

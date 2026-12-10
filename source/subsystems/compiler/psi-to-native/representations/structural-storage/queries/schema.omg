@@ -1,0 +1,307 @@
+// Shared compact structural-declaration, field, case, parameter, and path records
+// for structural storage queries. Composes with `{structural_storage}` and `{operation_operands}`.
+
+use {structural_storage}/structural_type_catalog.omg as stc;
+
+// Multiplicity tags.
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+// StructuralTypeShape kind tags.
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_MIXED: u8 = 1u8;
+public const SHAPE_SUM: u8 = 2u8;
+public const SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 4u8;
+public const SHAPE_BYTE_BOUNDED_OWNED: u8 = 5u8;
+public const SHAPE_BYTE_BORROWED_VIEW: u8 = 6u8;
+public const SHAPE_REFERENCE: u8 = 7u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 8u8;
+
+// StructuralFieldType kind tags.
+public const FIELD_STRUCTURAL: u8 = 0u8;
+public const FIELD_BYTE_BOUNDED_OWNED: u8 = 1u8;
+public const FIELD_BYTE_BORROWED_VIEW: u8 = 2u8;
+public const FIELD_SCALAR: u8 = 3u8;
+public const FIELD_ERASED: u8 = 4u8;
+
+// Compact scalar codes (0 = none/invalid, 1 = u8, 2 = u16, 3 = u32, 4 = u64, 5 = i64, 6 = bool).
+public const SCALAR_NONE: u8 = 0u8;
+public const SCALAR_U8: u8 = 1u8;
+public const SCALAR_U16: u8 = 2u8;
+public const SCALAR_U32: u8 = 3u8;
+public const SCALAR_U64: u8 = 4u8;
+public const SCALAR_I64: u8 = 5u8;
+public const SCALAR_BOOL: u8 = 6u8;
+
+// Optional access encoding on views (255 = None).
+public const VIEW_ACCESS_NONE: u8 = 255u8;
+
+// StructuralPathSegment kind tags.
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_RUNTIME_INDEX: u8 = 3u8;
+public const SEG_REFERENT: u8 = 4u8;
+public const SEG_FIXED_RANGE: u8 = 5u8;
+public const SEG_REPRESENTATION_VIEW: u8 = 6u8;
+
+public data PoolRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data StructuralFieldDesc [copy] {
+    id: u64;
+    identity: u32;
+    erased: bool;
+    kind: u8;
+    // For FIELD_STRUCTURAL: target StructuralTypeId.
+    // For FIELD_BYTE_BOUNDED_OWNED: capacity.
+    target_or_capacity: u64;
+    // For FIELD_BYTE_BORROWED_VIEW: access or VIEW_ACCESS_NONE.
+    // For FIELD_SCALAR: SCALAR_*.
+    access_or_scalar: u8;
+    predicates: u32;
+}
+
+public data StructuralCaseDesc [copy] {
+    id: u64;
+    identity: u32;
+    fields_range: PoolRange;
+}
+
+public data StructuralTypeDesc [copy] {
+    id: u64;
+    identity: u32;
+    shape_kind: u8;
+    // Record/Mixed: fields_range; Sum: cases_range.
+    members_range: PoolRange;
+    // FixedArray / ElementView: element type; Reference: referent type.
+    target_type: u64;
+    // FixedArray: literal length; ByteBoundedOwned: capacity.
+    extent: u64;
+    // Reference: ref access; ElementView/ByteBorrowedView: view access or VIEW_ACCESS_NONE; PrimitiveScalar: SCALAR_*.
+    access_or_scalar: u8;
+}
+
+public data StructuralParamDesc [copy] {
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+    projected_qual_count: u32;
+    all_projected_are_element_membership: bool;
+}
+
+public data PathSegment [copy] {
+    kind: u8;
+    // SEG_FIELD: identity; SEG_REPRESENTATION_VIEW: stored_scalar.
+    tag_or_identity: u32;
+    // SEG_CASE: case_id; SEG_FIXED_INDEX: index; SEG_FIXED_RANGE: start; SEG_REPRESENTATION_VIEW: view_type.
+    arg0: u64;
+    // SEG_FIXED_RANGE: end.
+    arg1: u64;
+}
+
+public data OptIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data OptTypeId [copy] {
+    found: bool;
+    type_id: u64;
+}
+
+public machine is_view_descriptor_shape(
+    shape_kind: u8
+) -> bool {
+    shape_kind == SHAPE_BYTE_BORROWED_VIEW || shape_kind == SHAPE_ELEMENT_VIEW
+}
+
+public machine is_reading_borrow(
+    access: u8
+) -> bool {
+    access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_MUTABLE_BORROW
+}
+
+// Unique lookup by StructuralTypeId: returns found=true iff exactly one declaration matches.
+public machine unique_decl_index(
+    decls: @[StructuralTypeDesc],
+    target_id: u64
+) -> OptIndex {
+    unique_decl_loop(decls, target_id, 0u64, false, 0u64)
+}
+
+machine unique_decl_loop(
+    decls: @[StructuralTypeDesc],
+    target_id: u64,
+    i: u64,
+    seen: bool,
+    found_idx: u64
+) -> OptIndex
+    requires i <= decls.length
+    terminates by decls.length - i
+{
+    match i < decls.length {
+        false -> OptIndex { found: seen, index: found_idx },
+        _ ->
+            match decls[i].id == target_id {
+                true ->
+                    match seen {
+                        true -> OptIndex { found: false, index: 0u64 },
+                        _ -> unique_decl_loop(decls, target_id, i + 1u64, true, i)
+                    },
+                _ -> unique_decl_loop(decls, target_id, i + 1u64, seen, found_idx)
+            }
+    }
+}
+
+// First-match lookup by StructuralTypeId (mirrors `find_structural_type`).
+public machine find_decl_index(
+    decls: @[StructuralTypeDesc],
+    target_id: u64
+) -> OptIndex {
+    find_decl_loop(decls, target_id, 0u64)
+}
+
+machine find_decl_loop(
+    decls: @[StructuralTypeDesc],
+    target_id: u64,
+    i: u64
+) -> OptIndex
+    requires i <= decls.length
+    terminates by decls.length - i
+{
+    match i < decls.length {
+        false -> OptIndex { found: false, index: 0u64 },
+        _ ->
+            match decls[i].id == target_id {
+                true -> OptIndex { found: true, index: i },
+                _ -> find_decl_loop(decls, target_id, i + 1u64)
+            }
+    }
+}
+
+// Unique lookup of a `SHAPE_BYTE_BOUNDED_OWNED` declaration with matching capacity.
+public machine unique_owned_byte_decl(
+    decls: @[StructuralTypeDesc],
+    capacity: u64
+) -> OptTypeId {
+    unique_owned_byte_loop(decls, capacity, 0u64, false, 0u64)
+}
+
+machine unique_owned_byte_loop(
+    decls: @[StructuralTypeDesc],
+    capacity: u64,
+    i: u64,
+    seen: bool,
+    found_id: u64
+) -> OptTypeId
+    requires i <= decls.length
+    terminates by decls.length - i
+{
+    match i < decls.length {
+        false -> OptTypeId { found: seen, type_id: found_id },
+        _ -> {
+            let d: StructuralTypeDesc = decls[i];
+            match d.shape_kind == SHAPE_BYTE_BOUNDED_OWNED && d.extent == capacity {
+                true ->
+                    match seen {
+                        true -> OptTypeId { found: false, type_id: 0u64 },
+                        _ -> unique_owned_byte_loop(decls, capacity, i + 1u64, true, d.id)
+                    },
+                _ -> unique_owned_byte_loop(decls, capacity, i + 1u64, seen, found_id)
+            }
+        }
+    }
+}
+
+// Unique lookup of a `SHAPE_PRIMITIVE_SCALAR` declaration with matching scalar_code.
+public machine unique_scalar_decl(
+    decls: @[StructuralTypeDesc],
+    scalar_code: u8
+) -> OptTypeId {
+    unique_scalar_loop(decls, scalar_code, 0u64, false, 0u64)
+}
+
+machine unique_scalar_loop(
+    decls: @[StructuralTypeDesc],
+    scalar_code: u8,
+    i: u64,
+    seen: bool,
+    found_id: u64
+) -> OptTypeId
+    requires i <= decls.length
+    terminates by decls.length - i
+{
+    match i < decls.length {
+        false -> OptTypeId { found: seen, type_id: found_id },
+        _ -> {
+            let d: StructuralTypeDesc = decls[i];
+            match d.shape_kind == SHAPE_PRIMITIVE_SCALAR && d.access_or_scalar == scalar_code {
+                true ->
+                    match seen {
+                        true -> OptTypeId { found: false, type_id: 0u64 },
+                        _ -> unique_scalar_loop(decls, scalar_code, i + 1u64, true, d.id)
+                    },
+                _ -> unique_scalar_loop(decls, scalar_code, i + 1u64, seen, found_id)
+            }
+        }
+    }
+}
+
+// Find a live (non-erased) field by identity within a field slice.
+public machine live_field_by_identity(
+    fields: @[StructuralFieldDesc],
+    identity: u32
+) -> OptIndex {
+    live_field_loop(fields, identity, 0u64)
+}
+
+machine live_field_loop(
+    fields: @[StructuralFieldDesc],
+    identity: u32,
+    i: u64
+) -> OptIndex
+    requires i <= fields.length
+    terminates by fields.length - i
+{
+    match i < fields.length {
+        false -> OptIndex { found: false, index: 0u64 },
+        _ -> {
+            let f: StructuralFieldDesc = fields[i];
+            match !f.erased && f.identity == identity {
+                true -> OptIndex { found: true, index: i },
+                _ -> live_field_loop(fields, identity, i + 1u64)
+            }
+        }
+    }
+}
+
+// Find a sum case by case_id within a case slice.
+public machine find_case_by_id(
+    cases: @[StructuralCaseDesc],
+    case_id: u64
+) -> OptIndex {
+    find_case_loop(cases, case_id, 0u64)
+}
+
+machine find_case_loop(
+    cases: @[StructuralCaseDesc],
+    case_id: u64,
+    i: u64
+) -> OptIndex
+    requires i <= cases.length
+    terminates by cases.length - i
+{
+    match i < cases.length {
+        false -> OptIndex { found: false, index: 0u64 },
+        _ ->
+            match cases[i].id == case_id {
+                true -> OptIndex { found: true, index: i },
+                _ -> find_case_loop(cases, case_id, i + 1u64)
+            }
+    }
+}

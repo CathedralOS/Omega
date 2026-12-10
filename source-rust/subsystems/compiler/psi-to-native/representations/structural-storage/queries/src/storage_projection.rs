@@ -410,15 +410,14 @@ pub fn resolve_path<'types>(
     path: &[StructuralPathSegment],
     field_type: impl Fn(&terminal_psi::StructuralFieldType) -> Option<terminal_psi::StructuralFieldType>,
 ) -> Option<StructuralTypeId> {
-    declaration(structural_type)?;
+    let mut current = declaration(structural_type)?;
     let mut payload_fields = None;
     for (ordinal, segment) in path.iter().enumerate() {
-        let declaration = declaration(structural_type)?;
         if let StructuralPathSegment::FixedRange { start, end } = segment {
             let terminal_psi::StructuralTypeShape::FixedArray {
                 length: terminal_psi::ArrayExtent::Literal(length),
                 ..
-            } = declaration.shape
+            } = current.shape
             else {
                 return None;
             };
@@ -438,15 +437,14 @@ pub fn resolve_path<'types>(
             if payload_fields.is_some() {
                 return None;
             }
-            let selected =
-                terminal_psi::find_structural_case(declaration.shape.sum_cases()?, *case)?;
+            let selected = terminal_psi::find_structural_case(current.shape.sum_cases()?, *case)?;
             payload_fields = Some(selected.fields.as_slice());
             continue;
         }
         if payload_fields.is_some() && !matches!(segment, StructuralPathSegment::Field(_)) {
             return None;
         }
-        structural_type = match (segment, &declaration.shape) {
+        let next_type = match (segment, &current.shape) {
             (
                 StructuralPathSegment::RepresentationView {
                     structural_type: view,
@@ -499,6 +497,10 @@ pub fn resolve_path<'types>(
             ) => *element,
             _ => return None,
         };
+        structural_type = next_type;
+        if ordinal + 1 < path.len() {
+            current = declaration(structural_type)?;
+        }
     }
     payload_fields.is_none().then_some(structural_type)
 }
