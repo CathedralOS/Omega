@@ -1,0 +1,298 @@
+// 1:1 port of `structural/content_transformations/partition/partition.rs`.
+
+public data DomainDecompInfo [copy] {
+    domain_id: u64;
+    carrier: u64;
+    has_content_projection: bool;
+    projection_id: u64;
+    algebra: u64;
+    has_byte_predicate: bool;
+    has_operation_rules: bool;
+}
+
+// Mirrors the `conserved` closure in `require_decomposition_laws`:
+// issuance-only access policies (has_operation_rules == false) allow conserved
+// decomposition; byte predicates or operation rules refuse it.
+public machine domain_supports_conserved_decomposition(
+    d: DomainDecompInfo,
+    expected_carrier: u64
+) -> bool {
+    d.has_content_projection && d.carrier == expected_carrier && (!d.has_byte_predicate) && (!d.has_operation_rules)
+}
+
+// Version: 0 = Entry, 1 = Current
+public data TermPart [copy] {
+    is_projection: bool;
+    projection: u64;
+    root_place: u64;
+    version: u64;
+    segments_empty: bool;
+}
+
+public data ExchangeReadResult [copy] {
+    ok: bool;
+    left_is_entry: bool;
+    input_count: u64;
+    output_count: u64;
+}
+
+machine side_valid_len(
+    is_separate: bool,
+    len: u64
+) -> bool {
+    transition (is_separate) {
+        true -> {
+            len >= 2u64
+        },
+        false -> {
+            len == 1u64
+        }
+    }
+}
+
+machine check_side_terms_loop(
+    parts: @[TermPart],
+    expected_version: u64,
+    require_empty_segments: bool,
+    idx: u64
+) -> bool
+    requires idx <= parts.length
+    terminates by parts.length - idx
+{
+    transition (idx >= parts.length) {
+        true -> true,
+        false -> {
+            let p: TermPart = parts[idx];
+            let seg_ok: bool = (!require_empty_segments) || p.segments_empty;
+            transition (p.is_projection && p.version == expected_version && seg_ok) {
+                true -> check_side_terms_loop(parts, expected_version, require_empty_segments, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `Exchange::read(law)`: canonical direction determined by left[0].version,
+// every input must be Entry with empty segments, every output must be Current.
+public machine exchange_read(
+    left_is_separate: bool,
+    left: @[TermPart],
+    right_is_separate: bool,
+    right: @[TermPart]
+) -> ExchangeReadResult {
+    transition (left.length > 0u64 && side_valid_len(left_is_separate, left.length) && side_valid_len(right_is_separate, right.length)) {
+        false -> ExchangeReadResult {
+                ok: false,
+                left_is_entry: false,
+                input_count: 0u64,
+                output_count: 0u64
+            },
+        true -> {
+            let first: TermPart = left[0u64];
+            transition (first.is_projection) {
+                false -> ExchangeReadResult {
+                        ok: false,
+                        left_is_entry: false,
+                        input_count: 0u64,
+                        output_count: 0u64
+                    },
+                true -> {
+                    transition (first.version == 0u64) {
+                        true -> {
+                            let ok: bool = check_side_terms_loop(left, 0u64, true, 0u64) && check_side_terms_loop(right, 1u64, false, 0u64);
+                            ExchangeReadResult {
+                                ok: ok,
+                                left_is_entry: true,
+                                input_count: left.length,
+                                output_count: right.length
+                            }
+                        },
+                        false -> {
+                            transition (first.version == 1u64) {
+                                false -> ExchangeReadResult {
+                                        ok: false,
+                                        left_is_entry: false,
+                                        input_count: 0u64,
+                                        output_count: 0u64
+                                    },
+                                true -> {
+                                    let ok: bool = check_side_terms_loop(right, 0u64, true, 0u64) && check_side_terms_loop(left, 1u64, false, 0u64);
+                                    ExchangeReadResult {
+                                        ok: ok,
+                                        left_is_entry: false,
+                                        input_count: right.length,
+                                        output_count: left.length
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data LawSummaryRow [copy] {
+    algebra: u64;
+    projection: u64;
+    is_partition: bool;
+    names_input_place: u64;
+    all_outputs_on_result_place: bool;
+    all_outputs_declared_or_promised: bool;
+}
+
+// Outcome codes:
+//   0 = Ok
+//   1 = BadFormalShape
+//   2 = AbsentResult
+//   3 = DomainNotConserved
+//   4 = UnconservedOpening (no law for this projection at all)
+//   5 = NeedsPartitionOrDeclaredOutputs (law exists, none covers input+outputs)
+public data DecompCheckOutcome [copy] {
+    ok: bool;
+    code: u64;
+}
+
+machine any_law_for_projection_loop(
+    laws: @[LawSummaryRow],
+    algebra: u64,
+    projection: u64,
+    idx: u64
+) -> bool
+    requires idx <= laws.length
+    terminates by laws.length - idx
+{
+    transition (idx >= laws.length) {
+        true -> false,
+        false -> {
+            let l: LawSummaryRow = laws[idx];
+            transition (l.algebra == algebra && l.projection == projection) {
+                true -> true,
+                false -> any_law_for_projection_loop(laws, algebra, projection, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine any_covering_law_loop(
+    laws: @[LawSummaryRow],
+    algebra: u64,
+    projection: u64,
+    formal_place: u64,
+    idx: u64
+) -> bool
+    requires idx <= laws.length
+    terminates by laws.length - idx
+{
+    transition (idx >= laws.length) {
+        true -> false,
+        false -> {
+            let l: LawSummaryRow = laws[idx];
+            let matches_owner: bool = l.algebra == algebra && l.projection == projection && l.names_input_place == formal_place && l.all_outputs_on_result_place;
+            let licensed: bool = l.is_partition || l.all_outputs_declared_or_promised;
+            transition (matches_owner && licensed) {
+                true -> true,
+                false -> any_covering_law_loop(laws, algebra, projection, formal_place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_quals_loop(
+    domains: @[DomainDecompInfo],
+    carrier: u64,
+    formal_place: u64,
+    laws: @[LawSummaryRow],
+    idx: u64
+) -> DecompCheckOutcome
+    requires idx <= domains.length
+    terminates by domains.length - idx
+{
+    transition (idx >= domains.length) {
+        true -> DecompCheckOutcome { ok: true, code: 0u64 },
+        false -> {
+            let d: DomainDecompInfo = domains[idx];
+            transition (domain_supports_conserved_decomposition(d, carrier)) {
+                false -> DecompCheckOutcome { ok: false, code: 3u64 },
+                true -> {
+                    transition (any_covering_law_loop(laws, d.algebra, d.projection_id, formal_place, 0u64)) {
+                        true -> check_quals_loop(domains, carrier, formal_place, laws, idx + 1u64),
+                        false -> {
+                            transition (any_law_for_projection_loop(laws, d.algebra, d.projection_id, 0u64)) {
+                                false -> DecompCheckOutcome { ok: false, code: 4u64 },
+                                true -> DecompCheckOutcome { ok: false, code: 5u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine require_decomposition_laws_for_owned_formal(
+    formal_place: u64,
+    formal_carrier: u64,
+    formal_owned: bool,
+    subject_path_empty: bool,
+    no_extra_quals: bool,
+    has_owned_result: bool,
+    formal_domains: @[DomainDecompInfo],
+    laws: @[LawSummaryRow]
+) -> DecompCheckOutcome {
+    transition (formal_owned && subject_path_empty && formal_domains.length > 0u64 && no_extra_quals) {
+        false -> DecompCheckOutcome { ok: false, code: 1u64 },
+        true -> {
+            transition (has_owned_result) {
+                false -> DecompCheckOutcome { ok: false, code: 2u64 },
+                true -> check_quals_loop(formal_domains, formal_carrier, formal_place, laws, 0u64)
+            }
+        }
+    }
+}
+
+machine has_dup_u64_inner(
+    items: @[u64],
+    idx: u64,
+    prior: u64
+) -> bool
+    requires idx < items.length
+    requires prior <= idx
+    terminates by idx - prior
+{
+    transition (prior >= idx) {
+        true -> false,
+        false -> {
+            transition (items[prior] == items[idx]) {
+                true -> true,
+                false -> has_dup_u64_inner(items, idx, prior + 1u64)
+            }
+        }
+    }
+}
+
+machine has_dup_u64_loop(
+    items: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition (idx >= items.length) {
+        true -> false,
+        false -> {
+            transition (has_dup_u64_inner(items, idx, 0u64)) {
+                true -> true,
+                false -> has_dup_u64_loop(items, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine partition_inputs_distinct(
+    input_places: @[u64],
+    claims: @[u64]
+) -> bool {
+    (!has_dup_u64_loop(input_places, 0u64)) && (!has_dup_u64_loop(claims, 0u64))
+}

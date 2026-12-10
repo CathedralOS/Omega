@@ -1,0 +1,292 @@
+use partition_exchange_and_laws.omg as part;
+use partition_measurements_and_returns.omg as ret;
+
+public trait ContentPartitionReturnsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_exchange_read_and_decomposition_laws()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Issuance-only access policy (no operation rules) permits conserved decomposition;
+    // operation-governing policy (has_operation_rules == true) refuses it.
+    let issuance_only: |part|::DomainDecompInfo = |part|::DomainDecompInfo {
+        domain_id: 1u64,
+        carrier: 10u64,
+        has_content_projection: true,
+        projection_id: 50u64,
+        algebra: 1u64,
+        has_byte_predicate: false,
+        has_operation_rules: false
+    };
+    let with_readers: |part|::DomainDecompInfo = |part|::DomainDecompInfo {
+        domain_id: 1u64,
+        carrier: 10u64,
+        has_content_projection: true,
+        projection_id: 50u64,
+        algebra: 1u64,
+        has_byte_predicate: false,
+        has_operation_rules: true
+    };
+    assert_true(|part|::domain_supports_conserved_decomposition(issuance_only, 10u64));
+    assert_true(!|part|::domain_supports_conserved_decomposition(with_readers, 10u64));
+
+    // Exchange::read normal (1 Entry -> 2 Current) and reversed (2 Current -> 1 Entry).
+    mutable entry_side: [|part|::TermPart; 1];
+    entry_side[0u64] = |part|::TermPart {
+        is_projection: true,
+        projection: 50u64,
+        root_place: 1u64,
+        version: 0u64,
+        segments_empty: true
+    };
+    mutable out_side: [|part|::TermPart; 2];
+    out_side[0u64] = |part|::TermPart {
+        is_projection: true,
+        projection: 50u64,
+        root_place: 2u64,
+        version: 1u64,
+        segments_empty: false
+    };
+    out_side[1u64] = |part|::TermPart {
+        is_projection: true,
+        projection: 50u64,
+        root_place: 2u64,
+        version: 1u64,
+        segments_empty: false
+    };
+
+    let ex_fwd: |part|::ExchangeReadResult = |part|::exchange_read(false, @entry_side[..], true, @out_side[..]);
+    assert_true(ex_fwd.ok && ex_fwd.left_is_entry && ex_fwd.input_count == 1u64 && ex_fwd.output_count == 2u64);
+
+    let ex_rev: |part|::ExchangeReadResult = |part|::exchange_read(true, @out_side[..], false, @entry_side[..]);
+    assert_true(ex_rev.ok && (!ex_rev.left_is_entry) && ex_rev.input_count == 1u64 && ex_rev.output_count == 2u64);
+
+    // Non-empty segments on an Entry input are rejected.
+    mutable bad_entry: [|part|::TermPart; 1];
+    bad_entry[0u64] = |part|::TermPart {
+        is_projection: true,
+        projection: 50u64,
+        root_place: 1u64,
+        version: 0u64,
+        segments_empty: false
+    };
+    let ex_bad: |part|::ExchangeReadResult = |part|::exchange_read(false, @bad_entry[..], true, @out_side[..]);
+    assert_true(!ex_bad.ok);
+
+    // Decomposition laws check: partition covers; missing law => code 4; non-partition without declared outputs => code 5.
+    mutable doms: [|part|::DomainDecompInfo; 1];
+    doms[0u64] = issuance_only;
+    mutable good_laws: [|part|::LawSummaryRow; 1];
+    good_laws[0u64] = |part|::LawSummaryRow {
+        algebra: 1u64,
+        projection: 50u64,
+        is_partition: true,
+        names_input_place: 1u64,
+        all_outputs_on_result_place: true,
+        all_outputs_declared_or_promised: false
+    };
+    let ok_dec: |part|::DecompCheckOutcome = |part|::require_decomposition_laws_for_owned_formal(1u64, 10u64, true, true, true, true, @doms[..], @good_laws[..]);
+    assert_true(ok_dec.ok);
+
+    mutable other_laws: [|part|::LawSummaryRow; 1];
+    other_laws[0u64] = |part|::LawSummaryRow {
+        algebra: 2u64,
+        projection: 99u64,
+        is_partition: true,
+        names_input_place: 1u64,
+        all_outputs_on_result_place: true,
+        all_outputs_declared_or_promised: true
+    };
+    let unconserved: |part|::DecompCheckOutcome = |part|::require_decomposition_laws_for_owned_formal(
+        1u64,
+        10u64,
+        true,
+        true,
+        true,
+        true,
+        @doms[..],
+        @other_laws[..]
+    );
+    assert_true((!unconserved.ok) && unconserved.code == 4u64);
+
+    mutable weak_laws: [|part|::LawSummaryRow; 1];
+    weak_laws[0u64] = |part|::LawSummaryRow {
+        algebra: 1u64,
+        projection: 50u64,
+        is_partition: false,
+        names_input_place: 1u64,
+        all_outputs_on_result_place: true,
+        all_outputs_declared_or_promised: false
+    };
+    let needs_part: |part|::DecompCheckOutcome = |part|::require_decomposition_laws_for_owned_formal(
+        1u64,
+        10u64,
+        true,
+        true,
+        true,
+        true,
+        @doms[..],
+        @weak_laws[..]
+    );
+    assert_true((!needs_part.ok) && needs_part.code == 5u64);
+
+    // Distinctness of partition inputs & claims.
+    mutable p_ok: [u64; 2];
+    p_ok[0u64] = 1u64;
+    p_ok[1u64] = 2u64;
+    mutable c_dup: [u64; 2];
+    c_dup[0u64] = 7u64;
+    c_dup[1u64] = 7u64;
+    assert_true(|part|::partition_inputs_distinct(@p_ok[..], @p_ok[..]));
+    assert_true(!|part|::partition_inputs_distinct(@p_ok[..], @c_dup[..]));
+}
+
+public machine test_measurements_budget_and_conservation()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    let b0: |ret|::BudgetResult = |ret|::observe_interval_set_budget(5u64, 0u64);
+    assert_true(b0.ok && b0.remaining == 5u64);
+    let b1: |ret|::BudgetResult = |ret|::observe_interval_set_budget(b0.remaining, 2u64);
+    assert_true(b1.ok && b1.remaining == 3u64);
+    let b2: |ret|::BudgetResult = |ret|::observe_interval_set_budget(b1.remaining, 3u64);
+    assert_true(b2.ok && b2.remaining == 0u64);
+    let b3: |ret|::BudgetResult = |ret|::observe_interval_set_budget(b2.remaining, 1u64);
+    assert_true(!b3.ok);
+
+    mutable ins: [|ret|::SignedQuantity; 1];
+    ins[0u64] = |ret|::SignedQuantity { nonnegative: true, magnitude: 100u64 };
+    mutable outs_ok: [|ret|::SignedQuantity; 2];
+    outs_ok[0u64] = |ret|::SignedQuantity { nonnegative: true, magnitude: 35u64 };
+    outs_ok[1u64] = |ret|::SignedQuantity { nonnegative: true, magnitude: 65u64 };
+    let c_ok: |ret|::ConserveOutcome = |ret|::conserve_counted_quantities(@ins[..], @outs_ok[..]);
+    assert_true(c_ok.ok);
+
+    mutable outs_bad_sum: [|ret|::SignedQuantity; 2];
+    outs_bad_sum[0u64] = |ret|::SignedQuantity { nonnegative: true, magnitude: 35u64 };
+    outs_bad_sum[1u64] = |ret|::SignedQuantity { nonnegative: true, magnitude: 64u64 };
+    let c_mismatch: |ret|::ConserveOutcome = |ret|::conserve_counted_quantities(@ins[..], @outs_bad_sum[..]);
+    assert_true((!c_mismatch.ok) && c_mismatch.code == 2u64);
+
+    mutable outs_neg: [|ret|::SignedQuantity; 1];
+    outs_neg[0u64] = |ret|::SignedQuantity { nonnegative: false, magnitude: 100u64 };
+    let c_neg: |ret|::ConserveOutcome = |ret|::conserve_counted_quantities(@ins[..], @outs_neg[..]);
+    assert_true((!c_neg.ok) && c_neg.code == 1u64);
+}
+
+public machine test_opens_parameter_and_return_custody()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machine 1 delegates via InvokeOwned cleanup to machine 2, which decomposes formal 20.
+    // Machine 3 cycles to itself and exceeds disposal depth.
+    mutable machines: [|ret|::DisposalMachineRow; 3];
+    machines[0u64] = |ret|::DisposalMachineRow {
+        machine_id: 1u64,
+        formal_count: 1u64,
+        sole_formal_place: 10u64,
+        entry_decomposes_place: 0u64,
+        entry_ops_empty: true,
+        entry_returns_cleanly: true,
+        has_invoke_owned_cleanup: true,
+        cleanup_subject_place: 10u64,
+        cleanup_target_machine: 2u64
+    };
+    machines[1u64] = |ret|::DisposalMachineRow {
+        machine_id: 2u64,
+        formal_count: 1u64,
+        sole_formal_place: 20u64,
+        entry_decomposes_place: 20u64,
+        entry_ops_empty: false,
+        entry_returns_cleanly: true,
+        has_invoke_owned_cleanup: false,
+        cleanup_subject_place: 0u64,
+        cleanup_target_machine: 0u64
+    };
+    machines[2u64] = |ret|::DisposalMachineRow {
+        machine_id: 3u64,
+        formal_count: 1u64,
+        sole_formal_place: 30u64,
+        entry_decomposes_place: 0u64,
+        entry_ops_empty: true,
+        entry_returns_cleanly: true,
+        has_invoke_owned_cleanup: true,
+        cleanup_subject_place: 30u64,
+        cleanup_target_machine: 3u64
+    };
+    let op_ok: |ret|::OpensResult = |ret|::opens_parameter(@machines[..], 1u64, 10u64);
+    assert_true(op_ok.ok && op_ok.opens);
+    let op_cyc: |ret|::OpensResult = |ret|::opens_parameter(@machines[..], 3u64, 30u64);
+    assert_true(!op_cyc.ok);
+
+    // Return custody: forwarding both held pieces restates a conserving call cleanly.
+    mutable held: [|ret|::HeldEntry; 2];
+    held[0u64] = |ret|::HeldEntry { key: 101u64, projection: 50u64 };
+    held[1u64] = |ret|::HeldEntry { key: 102u64, projection: 50u64 };
+    mutable fwd_outs: [|ret|::ReturnOutputRow; 2];
+    fwd_outs[0u64] = |ret|::ReturnOutputRow {
+        is_built: false,
+        origin_or_key: 101u64,
+        expected_projection: 50u64,
+        has_unique_returned_claim: true
+    };
+    fwd_outs[1u64] = |ret|::ReturnOutputRow {
+        is_built: false,
+        origin_or_key: 102u64,
+        expected_projection: 50u64,
+        has_unique_returned_claim: true
+    };
+    let restate: |ret|::ReturnCustodyResult = |ret|::check_partition_return_custody(@held[..], @fwd_outs[..], true, true);
+    assert_true(restate.ok && restate.is_restated && restate.forwarded_count == 2u64);
+
+    // Duplicate built origin is refused (code 2).
+    mutable empty_held: [|ret|::HeldEntry; 1];
+    empty_held[0u64] = |ret|::HeldEntry { key: 999u64, projection: 50u64 };
+    mutable dup_built: [|ret|::ReturnOutputRow; 2];
+    dup_built[0u64] = |ret|::ReturnOutputRow {
+        is_built: true,
+        origin_or_key: 7u64,
+        expected_projection: 50u64,
+        has_unique_returned_claim: true
+    };
+    dup_built[1u64] = |ret|::ReturnOutputRow {
+        is_built: true,
+        origin_or_key: 7u64,
+        expected_projection: 50u64,
+        has_unique_returned_claim: true
+    };
+    let dup_res: |ret|::ReturnCustodyResult = |ret|::check_partition_return_custody(@empty_held[..], @dup_built[..], false, false);
+    assert_true((!dup_res.ok) && dup_res.code == 2u64);
+
+    // Unconsumed held input is refused (code 5).
+    mutable partial_outs: [|ret|::ReturnOutputRow; 1];
+    partial_outs[0u64] = |ret|::ReturnOutputRow {
+        is_built: false,
+        origin_or_key: 101u64,
+        expected_projection: 50u64,
+        has_unique_returned_claim: true
+    };
+    let uncons: |ret|::ReturnCustodyResult = |ret|::check_partition_return_custody(@held[..], @partial_outs[..], true, false);
+    assert_true((!uncons.ok) && uncons.code == 5u64);
+}

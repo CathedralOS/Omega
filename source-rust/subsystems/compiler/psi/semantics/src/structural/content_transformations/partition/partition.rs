@@ -205,14 +205,17 @@ fn output_domain_declared_or_promised(
                 ) == Some(&[])
         });
     declared
-        || machine
-            .membership_ensures
-            .contains(&terminal_psi::RuntimeDomainMembership::Structural {
-                root: result.place,
-                version: ContentPlaceVersion::Current,
-                domain: domain.id,
-                path: canonical.clone(),
-            })
+        || machine.membership_ensures.iter().any(|fact| {
+            matches!(
+                fact,
+                terminal_psi::RuntimeDomainMembership::Structural {
+                    root,
+                    version: ContentPlaceVersion::Current,
+                    domain: id,
+                    path,
+                } if *root == result.place && *id == domain.id && *path == canonical
+            )
+        })
         || super::declarations::boundary_promises_result(
             module, machine.id, &path, &canonical, domain.id,
         )
@@ -413,12 +416,14 @@ pub(super) fn checked_return(
         });
         claims.push(claim.claim);
     }
-    input_places.sort_unstable();
-    claims.sort_unstable();
-    if input_places.windows(2).any(|pair| pair[0] == pair[1])
-        || claims.windows(2).any(|pair| pair[0] == pair[1])
-    {
-        return Err("partition consumes the same entry claim more than once".into());
+    if input_places.len() > 1 {
+        input_places.sort_unstable();
+        claims.sort_unstable();
+        if input_places.windows(2).any(|pair| pair[0] == pair[1])
+            || claims.windows(2).any(|pair| pair[0] == pair[1])
+        {
+            return Err("partition consumes the same entry claim more than once".into());
+        }
     }
     let result = machine
         .result
