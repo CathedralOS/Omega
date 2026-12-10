@@ -47,3 +47,21 @@ fn scalar_float_call_result_retains_exact_direct_width() {
         }
     }
 }
+
+#[test]
+fn source_claims_unique_handles_large_sets_with_and_without_duplicates() {
+    use operation_evidence::completion_claims::CompletionClaimSource;
+    use semantic_vocabulary::ClaimId;
+
+    let make = |raw| CompletionClaimSource {
+        claim: ClaimId::new(raw).unwrap(),
+        entry: None,
+        content: None,
+    };
+    let unique: Vec<_> = (1..=12).map(make).collect();
+    assert!(super::source_claims_unique(&unique));
+
+    let mut duplicate = unique.clone();
+    duplicate[9] = make(3);
+    assert!(!super::source_claims_unique(&duplicate));
+}
