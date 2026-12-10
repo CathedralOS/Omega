@@ -119,13 +119,12 @@ fn encode_kinds(writer: &mut Writer, kinds: &[u8]) -> Result<(), CodecError> {
 }
 
 fn decode_kinds(reader: &mut Reader<'_>) -> Result<Vec<u8>, CodecError> {
-    decode_counted(reader, |reader| {
-        let kind = reader.u8()?;
-        if kind > 5 {
-            return Err(CodecError::InvalidTag("ReachParameterKind", kind));
-        }
-        Ok(kind)
-    })
+    let count = bounded_count(reader, 1)?;
+    let bytes = reader.take(count)?;
+    if let Some(kind) = bytes.iter().copied().find(|&kind| kind > 5) {
+        return Err(CodecError::InvalidTag("ReachParameterKind", kind));
+    }
+    Ok(bytes.to_vec())
 }
 
 fn encode_telescope(

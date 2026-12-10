@@ -405,24 +405,57 @@ fn read_optional_index(reader: &mut Reader<'_>) -> Result<Option<usize>, CodecEr
 }
 fn read_indices(reader: &mut Reader<'_>) -> Result<Vec<usize>, CodecError> {
     let count = crate::wire::bounded_count(reader, 8)?;
-    (0..count).map(|_| read_index(reader)).collect()
+    let mut indices = Vec::with_capacity(count);
+    for _ in 0..count {
+        indices.push(read_index(reader)?);
+    }
+    Ok(indices)
 }
 fn read_branch(reader: &mut Reader<'_>) -> Result<CorrelatedAffineBranchWitness, CodecError> {
     let root = decode_scalar_term(reader)?;
     let target = decode_scalar_term(reader)?;
     let count = crate::wire::bounded_count(reader, 9)?;
-    let steps = (0..count)
-        .map(|_| {
-            Ok(terminal_psi::CorrelatedAffineStepWitness {
-                definition_axiom: read_index(reader)?,
-                literal_axiom: read_optional_index(reader)?,
-            })
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
+    let mut steps = Vec::with_capacity(count);
+    for _ in 0..count {
+        steps.push(terminal_psi::CorrelatedAffineStepWitness {
+            definition_axiom: read_index(reader)?,
+            literal_axiom: read_optional_index(reader)?,
+        });
+    }
     Ok(CorrelatedAffineBranchWitness {
         root,
         target,
         steps,
+    })
+}
+fn read_leaf(reader: &mut Reader<'_>, rule: ProofRule) -> Result<ProofNode, CodecError> {
+    Ok(ProofNode {
+        conclusion: decode_proposition(reader)?,
+        rule,
+    })
+}
+fn read_unary(
+    reader: &mut Reader<'_>,
+    children: &mut TableChildren<'_, ProofNode>,
+    rule: impl FnOnce(std::sync::Arc<ProofNode>) -> ProofRule,
+) -> Result<ProofNode, CodecError> {
+    let conclusion = decode_proposition(reader)?;
+    let child = std::sync::Arc::new(children.take_one(reader)?);
+    Ok(ProofNode {
+        conclusion,
+        rule: rule(child),
+    })
+}
+fn read_binary(
+    reader: &mut Reader<'_>,
+    children: &mut TableChildren<'_, ProofNode>,
+    rule: impl FnOnce(std::sync::Arc<ProofNode>, std::sync::Arc<ProofNode>) -> ProofRule,
+) -> Result<ProofNode, CodecError> {
+    let conclusion = decode_proposition(reader)?;
+    let (left, right) = children.take_two(reader)?;
+    Ok(ProofNode {
+        conclusion,
+        rule: rule(std::sync::Arc::new(left), std::sync::Arc::new(right)),
     })
 }
 fn read_node(
@@ -437,27 +470,6 @@ fn read_node(
         conclusion,
         rule: rule(children),
     })
-}
-fn one<P: From<ProofNode>>(mut children: Vec<ProofNode>) -> P {
-    children
-        .pop()
-        .expect("the table reader checked one child")
-        .into()
-}
-fn two(children: Vec<ProofNode>) -> (std::sync::Arc<ProofNode>, std::sync::Arc<ProofNode>) {
-    let mut children = children.into_iter();
-    (
-        std::sync::Arc::new(
-            children
-                .next()
-                .expect("the table reader checked two children"),
-        ),
-        std::sync::Arc::new(
-            children
-                .next()
-                .expect("the table reader checked two children"),
-        ),
-    )
 }
 fn read_proof_row(
     reader: &mut Reader<'_>,
@@ -478,8 +490,8 @@ fn read_proof_row(
                 }
             })
         }
-        1 => read_node(reader, children, 1, |children| R::PredicateDenotation {
-            premise: one(children),
+        1 => read_unary(reader, children, |premise| R::PredicateDenotation {
+            premise,
         }),
         2 => {
             let judgment = match reader.u8()? {
@@ -491,15 +503,15 @@ fn read_proof_row(
                 5 => PrimitiveJudgment::ClosedFloatIntegerRelation,
                 _ => return Err(CodecError::NonCanonicalEncoding),
             };
-            read_node(reader, children, 0, |_| R::Primitive(judgment))
+            read_leaf(reader, R::Primitive(judgment))
         }
         3 => {
             let index = read_index(reader)?;
-            read_node(reader, children, 0, |_| R::SemanticAxiom { index })
+            read_leaf(reader, R::SemanticAxiom { index })
         }
         4 => {
             let index = read_index(reader)?;
-            read_node(reader, children, 0, |_| R::Assumption { index })
+            read_leaf(reader, R::Assumption { index })
         }
         5 => {
             let count = crate::wire::bounded_count(reader, 4)?;
@@ -509,15 +521,15 @@ fn read_proof_row(
         }
         6 => {
             let conjunct = read_index(reader)?;
-            read_node(reader, children, 1, |children| R::ConjunctionElimination {
-                conjunction: one(children),
+            read_unary(reader, children, |conjunction| R::ConjunctionElimination {
+                conjunction,
                 conjunct,
             })
         }
         7 => {
             let index = read_index(reader)?;
-            read_node(reader, children, 1, |children| R::DisjunctionIntroduction {
-                disjunct: one(children),
+            read_unary(reader, children, |disjunct| R::DisjunctionIntroduction {
+                disjunct,
                 index,
             })
         }
@@ -534,58 +546,49 @@ fn read_proof_row(
                 }
             })
         }
-        9 => read_node(reader, children, 1, |children| R::ImplicationIntroduction {
-            body: one(children),
-        }),
-        10 => read_node(reader, children, 2, |children| {
-            let (implication, premise) = two(children);
+        9 => read_unary(reader, children, |body| R::ImplicationIntroduction { body }),
+        10 => read_binary(reader, children, |implication, premise| {
             R::ImplicationElimination {
                 implication,
                 premise,
             }
         }),
-        11 => read_node(reader, children, 2, |children| {
-            let (left_equals_middle, middle_equals_right) = two(children);
-            R::EqualityTransitivity {
+        11 => read_binary(
+            reader,
+            children,
+            |left_equals_middle, middle_equals_right| R::EqualityTransitivity {
                 left_equals_middle,
                 middle_equals_right,
-            }
+            },
+        ),
+        12 => read_unary(reader, children, |equality| R::EqualitySymmetry {
+            equality,
         }),
-        12 => read_node(reader, children, 1, |children| R::EqualitySymmetry {
-            equality: one(children),
+        13 => read_unary(reader, children, |relation| R::IntegerOrderWeakening {
+            relation,
         }),
-        13 => read_node(reader, children, 1, |children| R::IntegerOrderWeakening {
-            relation: one(children),
-        }),
-        14 => read_node(reader, children, 1, |children| {
-            R::IntegerOrderDiscreteness {
-                relation: one(children),
-            }
+        14 => read_unary(reader, children, |relation| R::IntegerOrderDiscreteness {
+            relation,
         }),
         15 => {
             let addend =
                 psi_declaration_encoding::terms::integer::decode_integer_math_term(reader)?;
-            read_node(reader, children, 1, |children| {
-                R::IntegerMathOrderTranslation {
-                    relation: one(children),
-                    addend,
-                }
+            read_unary(reader, children, |relation| {
+                R::IntegerMathOrderTranslation { relation, addend }
             })
         }
-        16 => read_node(reader, children, 2, |children| {
-            let (forward, backward) = two(children);
+        16 => read_binary(reader, children, |forward, backward| {
             R::IntegerOrderAntisymmetry { forward, backward }
         }),
-        17 => read_node(reader, children, 2, |children| {
-            let (difference, positive) = two(children);
+        17 => read_binary(reader, children, |difference, positive| {
             R::IntegerSubtractOrder {
                 difference,
                 positive,
             }
         }),
-        18 => read_node(reader, children, 2, |children| {
-            let (sum, positive) = two(children);
-            R::IntegerAddOrder { sum, positive }
+        18 => read_binary(reader, children, |sum, positive| R::IntegerAddOrder {
+            sum,
+            positive,
         }),
         19 => read_node(reader, children, 3, |children| {
             let mut children = children.into_iter();
@@ -595,15 +598,17 @@ fn read_proof_row(
                 order: std::sync::Arc::new(children.next().expect("checked child count")),
             }
         }),
-        20 => read_node(reader, children, 2, |children| {
-            let (left_less_or_equal_middle, middle_less_or_equal_right) = two(children);
-            R::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle,
-                middle_less_or_equal_right,
-            }
-        }),
-        21 => read_node(reader, children, 2, |children| {
-            let (left_to_middle, middle_to_right) = two(children);
+        20 => read_binary(
+            reader,
+            children,
+            |left_less_or_equal_middle, middle_less_or_equal_right| {
+                R::IntegerLessOrEqualTransitivity {
+                    left_less_or_equal_middle,
+                    middle_less_or_equal_right,
+                }
+            },
+        ),
+        21 => read_binary(reader, children, |left_to_middle, middle_to_right| {
             R::IntegerStrictOrderTransitivity {
                 left_to_middle,
                 middle_to_right,
@@ -611,8 +616,7 @@ fn read_proof_row(
         }),
         22 => {
             let endpoint = read_index(reader)?;
-            read_node(reader, children, 2, |children| {
-                let (relation, equality) = two(children);
+            read_binary(reader, children, |relation, equality| {
                 R::IntegerOrderSubstitution {
                     relation,
                     equality,
@@ -625,24 +629,24 @@ fn read_proof_row(
             let target = decode_scalar_term(reader)?;
             let definition_axioms = read_indices(reader)?;
             let count = crate::wire::bounded_count(reader, 1)?;
-            let literal_axioms = (0..count)
-                .map(|_| read_optional_index(reader))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut literal_axioms = Vec::with_capacity(count);
+            for _ in 0..count {
+                literal_axioms.push(read_optional_index(reader)?);
+            }
             let witness = terminal_psi::IntegerAffineWitness {
                 root,
                 target,
                 definition_axioms,
                 literal_axioms,
             };
-            read_node(reader, children, 1, |children| R::IntegerAffineBound {
-                root_bound: one(children),
+            read_unary(reader, children, |root_bound| R::IntegerAffineBound {
+                root_bound,
                 witness,
             })
         }
         24 => {
             let definition_axiom = read_index(reader)?;
-            read_node(reader, children, 2, |children| {
-                let (left_bound, right_bound) = two(children);
+            read_binary(reader, children, |left_bound, right_bound| {
                 R::IntegerExactAddDefinitionBound {
                     left_bound,
                     right_bound,
@@ -652,8 +656,7 @@ fn read_proof_row(
         }
         25 => {
             let definition_axiom = read_index(reader)?;
-            read_node(reader, children, 2, |children| {
-                let (left_bound, right_bound) = two(children);
+            read_binary(reader, children, |left_bound, right_bound| {
                 R::IntegerExactSubtractDefinitionBound {
                     left_bound,
                     right_bound,
@@ -667,8 +670,8 @@ fn read_proof_row(
                 target: decode_scalar_term(reader)?,
                 definition_axioms: read_indices(reader)?,
             };
-            read_node(reader, children, 1, |children| R::IntegerCastBound {
-                root_bound: one(children),
+            read_unary(reader, children, |root_bound| R::IntegerCastBound {
+                root_bound,
                 witness,
             })
         }
@@ -681,12 +684,10 @@ fn read_proof_row(
                 upper_bound_axiom: read_index(reader)?,
                 conclusion: decode_proposition(reader)?,
             };
-            read_node(reader, children, 0, |_| {
-                R::IntegerCorrelatedForbiddenRoots { witness }
-            })
+            read_leaf(reader, R::IntegerCorrelatedForbiddenRoots { witness })
         }
-        28 => read_node(reader, children, 1, |children| R::IntegerPowerOfTwoOrder {
-            order: one(children),
+        28 => read_unary(reader, children, |order| R::IntegerPowerOfTwoOrder {
+            order,
         }),
         29 => {
             let count = crate::wire::bounded_count(reader, 4)?;
@@ -704,24 +705,22 @@ fn read_proof_row(
         }
         // The flag selects the one-premise form or the form that also
         // transports a separately checked computed goal.
-        31 => {
-            let total = match reader.u8()? {
-                0 => 1,
-                1 => 2,
-                _ => return Err(CodecError::NonCanonicalEncoding),
-            };
-            read_node(reader, children, total, |children| {
-                let mut children = children.into_iter();
+        31 => match reader.u8()? {
+            0 => read_unary(reader, children, |premise| R::FloatIntegerConversion {
+                premise,
+                computed: None,
+            }),
+            1 => read_binary(reader, children, |premise, computed| {
                 R::FloatIntegerConversion {
-                    premise: std::sync::Arc::new(children.next().expect("checked child count")),
-                    computed: children.next().map(std::sync::Arc::new),
+                    premise,
+                    computed: Some(computed),
                 }
-            })
-        }
-        32 => read_node(reader, children, 0, |_| R::IntegerFloatExact),
-        33 => read_node(reader, children, 0, |_| R::StructuralCaseExhaustion),
-        34 => read_node(reader, children, 2, |children| {
-            let (nonnegative, relation) = two(children);
+            }),
+            _ => Err(CodecError::NonCanonicalEncoding),
+        },
+        32 => read_leaf(reader, R::IntegerFloatExact),
+        33 => read_leaf(reader, R::StructuralCaseExhaustion),
+        34 => read_binary(reader, children, |nonnegative, relation| {
             R::IntegerMultiplyOrder {
                 nonnegative,
                 relation,

@@ -1,0 +1,636 @@
+// Port of callable evidence lanes (`evidence.rs`), proof declarations & binder arguments
+// (`proof_declarations.rs`), lifetime dependencies (`signatures.rs`), reference-origin
+// result sources (`results.rs`), and proof-certificate rule arity & primitive judgments
+// (`certificates.rs`) from `source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/`.
+
+use {wire}/codec_bytes.omg as cb;
+use machine_declarations.omg as md;
+
+public const CALLABLE_ERR_NON_CANONICAL: u8 = 8u8;
+
+// --- Evidence lane tags (`evidence.rs`) ---
+
+public const EVIDENCE_OWNER_MACHINE: u8 = 1u8;
+public const EVIDENCE_OWNER_RUNTIME: u8 = 2u8;
+
+public const EVIDENCE_LANE_REQUIRES: u8 = 1u8;
+public const EVIDENCE_LANE_ENSURES: u8 = 2u8;
+
+public const EVIDENCE_SUBJ_PARAMETER: u8 = 1u8;
+public const EVIDENCE_SUBJ_RESULT: u8 = 2u8;
+public const EVIDENCE_SUBJ_CLOSED: u8 = 3u8;
+public const EVIDENCE_SUBJ_UNKNOWN: u8 = 4u8;
+
+// --- Proof declaration tags (`proof_declarations.rs`) ---
+
+public const BINDER_KIND_TYPE: u8 = 1u8;
+public const BINDER_KIND_CONST: u8 = 2u8;
+public const BINDER_KIND_MACHINE: u8 = 3u8;
+
+public const PROP_EVIDENCE_FACT_ONLY: u8 = 1u8;
+public const PROP_EVIDENCE_WITNESS: u8 = 2u8;
+
+public const BINDER_ARG_IDENTITY: u8 = 0u8;
+public const BINDER_ARG_PROJECTION: u8 = 1u8;
+
+// --- Signature / lifetime dependency tags (`signatures.rs`) ---
+
+public const PARAM_KIND_SCALAR: u8 = 0u8;
+public const PARAM_KIND_STRUCTURAL: u8 = 1u8;
+
+public const MACHINE_RESULT_UNIT: u8 = 0u8;
+public const MACHINE_RESULT_SCALAR: u8 = 1u8;
+public const MACHINE_RESULT_STRUCTURAL: u8 = 2u8;
+
+public const LIFETIME_DEP_REFERENT: u8 = 0u8;
+public const LIFETIME_DEP_STORED: u8 = 1u8;
+
+// --- Reference-origin tags (`results.rs`) ---
+
+public const REF_ORIGIN_PARAMETER: u8 = 1u8;
+public const REF_ORIGIN_INVOCATION: u8 = 2u8;
+public const REF_ORIGIN_UPGRADED_PARAMETER: u8 = 3u8;
+
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED_BORROW: u8 = 2u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 3u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
+
+public const REF_EXTENT_PROJECTED: u8 = 1u8;
+public const REF_EXTENT_WITHIN_REGION: u8 = 2u8;
+
+// --- Proof-certificate primitive judgments & rule arities (`certificates.rs`) ---
+
+public const PRIM_JUDGMENT_TRUTH: u8 = 0u8;
+public const PRIM_JUDGMENT_REFLEXIVE_EQ: u8 = 1u8;
+public const PRIM_JUDGMENT_CLOSED_INT_REL: u8 = 2u8;
+public const PRIM_JUDGMENT_INT_CARRIER_BOUND: u8 = 3u8;
+public const PRIM_JUDGMENT_CLOSED_IEEE_REL: u8 = 4u8;
+public const PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL: u8 = 5u8;
+
+public const PROOF_ARITY_LEAF: u8 = 0u8;
+public const PROOF_ARITY_UNARY: u8 = 1u8;
+public const PROOF_ARITY_BINARY: u8 = 2u8;
+public const PROOF_ARITY_TERNARY: u8 = 3u8;
+public const PROOF_ARITY_VARIABLE: u8 = 4u8;
+public const PROOF_ARITY_FLAGGED_ONE_OR_TWO: u8 = 5u8;
+public const PROOF_ARITY_INVALID: u8 = 255u8;
+
+// --- Fixed-window little-endian helpers ---
+
+machine read_u32_win(
+    w: @[u8]
+) -> u32
+    requires w.length >= 4u64
+    reaches none
+{
+    |cb|::u32_from_le_bytes(w[0u64], w[1u64], w[2u64], w[3u64])
+}
+
+machine read_u64_win(
+    w: @[u8]
+) -> u64
+    requires w.length >= 8u64
+    reaches none
+{
+    |cb|::u64_from_le_bytes(w[0u64], w[1u64], w[2u64], w[3u64], w[4u64], w[5u64], w[6u64], w[7u64])
+}
+
+machine write_u32_win(
+    w: @mutable [u8],
+    v: u32
+)
+    requires w.length >= 4u64
+    reaches none
+{
+    w[0u64] = (v & 255u32) as u8;
+    w[1u64] = ((v >> 8u32) & 255u32) as u8;
+    w[2u64] = ((v >> 16u32) & 255u32) as u8;
+    w[3u64] = ((v >> 24u32) & 255u32) as u8;
+}
+
+machine write_u64_win(
+    w: @mutable [u8],
+    v: u64
+)
+    requires w.length >= 8u64
+    reaches none
+{
+    w[0u64] = (v & 255u64) as u8;
+    w[1u64] = ((v >> 8u64) & 255u64) as u8;
+    w[2u64] = ((v >> 16u64) & 255u64) as u8;
+    w[3u64] = ((v >> 24u64) & 255u64) as u8;
+    w[4u64] = ((v >> 32u64) & 255u64) as u8;
+    w[5u64] = ((v >> 40u64) & 255u64) as u8;
+    w[6u64] = ((v >> 48u64) & 255u64) as u8;
+    w[7u64] = ((v >> 56u64) & 255u64) as u8;
+}
+
+// --- Evidence owner & subject codecs ---
+
+public data EvidenceCallableOwner [copy] {
+    tag: u8;
+    id: u64;
+}
+
+public data DecodeEvidenceOwnerResult [copy] {
+    status: u8;
+    next_offset: u64;
+    owner: EvidenceCallableOwner;
+}
+
+machine write_evidence_owner_win(
+    win: @mutable [u8],
+    owner: EvidenceCallableOwner
+)
+    requires win.length >= 9u64
+    reaches none
+{
+    win[0u64] = owner.tag;
+    write_u64_win(@mutable win[1u64..9u64], owner.id);
+}
+
+machine read_evidence_owner_win(
+    win: @[u8],
+    offset: u64,
+    next_off: u64
+) -> DecodeEvidenceOwnerResult
+    requires win.length >= 9u64
+    reaches none
+{
+    let empty: EvidenceCallableOwner = EvidenceCallableOwner { tag: 0u8, id: 0u64 };
+    let t: u8 = win[0u64];
+    match t != EVIDENCE_OWNER_MACHINE && t != EVIDENCE_OWNER_RUNTIME {
+        true -> DecodeEvidenceOwnerResult {
+                status: |md|::CALLABLE_ERR_INVALID_TAG,
+                next_offset: offset,
+                owner: empty
+            },
+        false -> {
+            let id: u64 = read_u64_win(@win[1u64..9u64]);
+            match id == 0u64 {
+                true -> DecodeEvidenceOwnerResult {
+                        status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
+                        next_offset: offset,
+                        owner: empty
+                    },
+                false -> DecodeEvidenceOwnerResult {
+                        status: |md|::CALLABLE_OK,
+                        next_offset: next_off,
+                        owner: EvidenceCallableOwner { tag: t, id: id }
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_evidence_owner(
+    buf: @mutable [u8],
+    offset: u64,
+    owner: EvidenceCallableOwner
+) -> |md|::EncodeResult
+    reaches none
+{
+    match owner.tag != EVIDENCE_OWNER_MACHINE && owner.tag != EVIDENCE_OWNER_RUNTIME {
+        true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
+        false ->
+            match owner.id == 0u64 {
+                true -> |md|::EncodeResult {
+                        status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
+                        next_offset: offset
+                    },
+                false ->
+                    match offset <= buf.length && 9u64 <= buf.length - offset {
+                        false -> |md|::EncodeResult {
+                                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                next_offset: offset
+                            },
+                        true -> {
+                            write_evidence_owner_win(@mutable buf[offset..offset + 9u64], owner);
+                            |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: offset + 9u64 }
+                        }
+                    }
+            }
+    }
+}
+
+public machine decode_evidence_owner(
+    buf: @[u8],
+    offset: u64
+) -> DecodeEvidenceOwnerResult
+    reaches none
+{
+    let empty: EvidenceCallableOwner = EvidenceCallableOwner { tag: 0u8, id: 0u64 };
+    match offset <= buf.length && 9u64 <= buf.length - offset {
+        false -> DecodeEvidenceOwnerResult {
+                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                next_offset: offset,
+                owner: empty
+            },
+        true -> read_evidence_owner_win(@buf[offset..offset + 9u64], offset, offset + 9u64)
+    }
+}
+
+// --- Reference-origin header codec (`results.rs`) ---
+
+public data ReferenceOriginHeader [copy] {
+    kind: u8;
+    id: u64;
+    access: u8;
+    extent: u8;
+}
+
+public data DecodeRefOriginResult [copy] {
+    status: u8;
+    next_offset: u64;
+    header: ReferenceOriginHeader;
+}
+
+machine write_ref_origin_win(
+    win: @mutable [u8],
+    hdr: ReferenceOriginHeader
+)
+    requires win.length >= 11u64
+    reaches none
+{
+    win[0u64] = hdr.kind;
+    write_u64_win(@mutable win[1u64..9u64], hdr.id);
+    win[9u64] = hdr.access;
+    win[10u64] = hdr.extent;
+}
+
+machine read_ref_origin_win(
+    win: @[u8],
+    offset: u64,
+    next_off: u64
+) -> DecodeRefOriginResult
+    requires win.length >= 11u64
+    reaches none
+{
+    let empty: ReferenceOriginHeader = ReferenceOriginHeader { kind: 0u8, id: 0u64, access: 0u8, extent: 0u8 };
+    let k: u8 = win[0u64];
+    let id: u64 = read_u64_win(@win[1u64..9u64]);
+    let acc: u8 = win[9u64];
+    let ext: u8 = win[10u64];
+    let kind_ok: bool = k >= REF_ORIGIN_PARAMETER && k <= REF_ORIGIN_UPGRADED_PARAMETER;
+    let access_ok: bool = acc >= ACCESS_OWNED && acc <= ACCESS_WRITE_ONLY_BORROW;
+    let extent_ok: bool = ext == REF_EXTENT_PROJECTED || ext == REF_EXTENT_WITHIN_REGION;
+    match !kind_ok || !access_ok || !extent_ok {
+        true -> DecodeRefOriginResult {
+                status: |md|::CALLABLE_ERR_INVALID_TAG,
+                next_offset: offset,
+                header: empty
+            },
+        false ->
+            match id == 0u64 {
+                true -> DecodeRefOriginResult {
+                        status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
+                        next_offset: offset,
+                        header: empty
+                    },
+                false ->
+                    match k == REF_ORIGIN_UPGRADED_PARAMETER && acc != ACCESS_SHARED_BORROW {
+                        true -> DecodeRefOriginResult {
+                                status: CALLABLE_ERR_NON_CANONICAL,
+                                next_offset: offset,
+                                header: empty
+                            },
+                        false ->
+                            DecodeRefOriginResult {
+                                status: |md|::CALLABLE_OK,
+                                next_offset: next_off,
+                                header: ReferenceOriginHeader { kind: k, id: id, access: acc, extent: ext }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `encode_function_result` / `decode_function_result`:
+// UpgradedParameter (kind 3) MUST carry `SharedBorrow` access or fail closed as non-canonical.
+public machine encode_reference_origin_header(
+    buf: @mutable [u8],
+    offset: u64,
+    hdr: ReferenceOriginHeader
+) -> |md|::EncodeResult
+    reaches none
+{
+    let kind_ok: bool = hdr.kind >= REF_ORIGIN_PARAMETER && hdr.kind <= REF_ORIGIN_UPGRADED_PARAMETER;
+    let access_ok: bool = hdr.access >= ACCESS_OWNED && hdr.access <= ACCESS_WRITE_ONLY_BORROW;
+    let extent_ok: bool = hdr.extent == REF_EXTENT_PROJECTED || hdr.extent == REF_EXTENT_WITHIN_REGION;
+    match !kind_ok || !access_ok || !extent_ok {
+        true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
+        false ->
+            match hdr.id == 0u64 {
+                true -> |md|::EncodeResult {
+                        status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
+                        next_offset: offset
+                    },
+                false ->
+                    match hdr.kind == REF_ORIGIN_UPGRADED_PARAMETER && hdr.access != ACCESS_SHARED_BORROW {
+                        true -> |md|::EncodeResult { status: CALLABLE_ERR_NON_CANONICAL, next_offset: offset },
+                        false ->
+                            match offset <= buf.length && 11u64 <= buf.length - offset {
+                                false -> |md|::EncodeResult {
+                                        status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                        next_offset: offset
+                                    },
+                                true -> {
+                                    write_ref_origin_win(@mutable buf[offset..offset + 11u64], hdr);
+                                    |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: offset + 11u64 }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine decode_reference_origin_header(
+    buf: @[u8],
+    offset: u64
+) -> DecodeRefOriginResult
+    reaches none
+{
+    let empty: ReferenceOriginHeader = ReferenceOriginHeader { kind: 0u8, id: 0u64, access: 0u8, extent: 0u8 };
+    match offset <= buf.length && 11u64 <= buf.length - offset {
+        false -> DecodeRefOriginResult {
+                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                next_offset: offset,
+                header: empty
+            },
+        true -> read_ref_origin_win(@buf[offset..offset + 11u64], offset, offset + 11u64)
+    }
+}
+
+// --- Boundary lifetime dependency header (`signatures.rs`) ---
+
+public data LifetimeDependencyHeader [copy] {
+    kind: u8;
+    argument_index: u32;
+    access: u8;
+}
+
+public data DecodeLifetimeDepResult [copy] {
+    status: u8;
+    next_offset: u64;
+    dependency: LifetimeDependencyHeader;
+}
+
+machine write_lifetime_dep_win(
+    win: @mutable [u8],
+    dep: LifetimeDependencyHeader
+)
+    requires win.length >= 6u64
+    reaches none
+{
+    win[0u64] = dep.kind;
+    write_u32_win(@mutable win[1u64..5u64], dep.argument_index);
+    win[5u64] = dep.access;
+}
+
+machine read_lifetime_dep_win(
+    win: @[u8],
+    offset: u64,
+    next_off: u64
+) -> DecodeLifetimeDepResult
+    requires win.length >= 6u64
+    reaches none
+{
+    let empty: LifetimeDependencyHeader = LifetimeDependencyHeader { kind: 0u8, argument_index: 0u32, access: 0u8 };
+    let k: u8 = win[0u64];
+    let arg_idx: u32 = read_u32_win(@win[1u64..5u64]);
+    let acc: u8 = win[5u64];
+    let kind_ok: bool = k == LIFETIME_DEP_REFERENT || k == LIFETIME_DEP_STORED;
+    let access_ok: bool = acc >= ACCESS_OWNED && acc <= ACCESS_WRITE_ONLY_BORROW;
+    match !kind_ok || !access_ok {
+        true -> DecodeLifetimeDepResult {
+                status: |md|::CALLABLE_ERR_INVALID_TAG,
+                next_offset: offset,
+                dependency: empty
+            },
+        false ->
+            DecodeLifetimeDepResult {
+                status: |md|::CALLABLE_OK,
+                next_offset: next_off,
+                dependency: LifetimeDependencyHeader { kind: k, argument_index: arg_idx, access: acc }
+            }
+    }
+}
+
+public machine encode_lifetime_dependency_header(
+    buf: @mutable [u8],
+    offset: u64,
+    dep: LifetimeDependencyHeader
+) -> |md|::EncodeResult
+    reaches none
+{
+    let kind_ok: bool = dep.kind == LIFETIME_DEP_REFERENT || dep.kind == LIFETIME_DEP_STORED;
+    let access_ok: bool = dep.access >= ACCESS_OWNED && dep.access <= ACCESS_WRITE_ONLY_BORROW;
+    match !kind_ok || !access_ok {
+        true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
+        false ->
+            match offset <= buf.length && 6u64 <= buf.length - offset {
+                false -> |md|::EncodeResult {
+                        status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                        next_offset: offset
+                    },
+                true -> {
+                    write_lifetime_dep_win(@mutable buf[offset..offset + 6u64], dep);
+                    |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: offset + 6u64 }
+                }
+            }
+    }
+}
+
+public machine decode_lifetime_dependency_header(
+    buf: @[u8],
+    offset: u64
+) -> DecodeLifetimeDepResult
+    reaches none
+{
+    let empty: LifetimeDependencyHeader = LifetimeDependencyHeader { kind: 0u8, argument_index: 0u32, access: 0u8 };
+    match offset <= buf.length && 6u64 <= buf.length - offset {
+        false -> DecodeLifetimeDepResult {
+                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                next_offset: offset,
+                dependency: empty
+            },
+        true -> read_lifetime_dep_win(@buf[offset..offset + 6u64], offset, offset + 6u64)
+    }
+}
+
+// --- Scalar predicate telescope prefix (`proof_declarations.rs`) ---
+
+public data ScalarPredicatePrefix [copy] {
+    has_erased_telescope: bool;
+    type_param_count: u32;
+    declaration: u32;
+}
+
+public data DecodeScalarPredicatePrefixResult [copy] {
+    status: u8;
+    next_offset: u64;
+    prefix: ScalarPredicatePrefix;
+}
+
+// Mirrors `ScalarPredicate::read`: an absent declaration index (`IDENTITY_INDEX_ABSENT == 0`)
+// introduces a non-empty list of erased `u32` type parameters followed by the real declaration index.
+public machine decode_scalar_predicate_prefix(
+    buf: @[u8],
+    offset: u64
+) -> DecodeScalarPredicatePrefixResult
+    reaches none
+{
+    let empty: ScalarPredicatePrefix = ScalarPredicatePrefix {
+        has_erased_telescope: false,
+        type_param_count: 0u32,
+        declaration: 0u32
+    };
+    match offset <= buf.length && 4u64 <= buf.length - offset {
+        false -> DecodeScalarPredicatePrefixResult {
+                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                next_offset: offset,
+                prefix: empty
+            },
+        true -> {
+            let rem: u64 = buf.length - offset;
+            let rest: @[u8] = @buf[offset..buf.length];
+            let first: u32 = read_u32_win(@rest[0u64..4u64]);
+            match first != |md|::IDENTITY_INDEX_ABSENT {
+                true ->
+                    DecodeScalarPredicatePrefixResult {
+                        status: |md|::CALLABLE_OK,
+                        next_offset: offset + 4u64,
+                        prefix: ScalarPredicatePrefix {
+                            has_erased_telescope: false,
+                            type_param_count: 0u32,
+                            declaration: first
+                        }
+                    },
+                false ->
+                    match rem < 8u64 {
+                        true -> DecodeScalarPredicatePrefixResult {
+                                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                next_offset: offset,
+                                prefix: empty
+                            },
+                        false -> {
+                            let cnt: u32 = read_u32_win(@rest[4u64..8u64]);
+                            match cnt == 0u32 {
+                                true -> DecodeScalarPredicatePrefixResult {
+                                        status: CALLABLE_ERR_NON_CANONICAL,
+                                        next_offset: offset,
+                                        prefix: empty
+                                    },
+                                false ->
+                                    match rem < 12u64 {
+                                        true ->
+                                            DecodeScalarPredicatePrefixResult {
+                                                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                                next_offset: offset,
+                                                prefix: empty
+                                            },
+                                        false -> {
+                                            let cnt_u64: u64 = cnt as u64;
+                                            let params_bytes: u64 = cnt_u64 * 4u64;
+                                            let total_consumed: u64 = 12u64 + params_bytes;
+                                            match total_consumed > buf.length - offset {
+                                                true ->
+                                                    DecodeScalarPredicatePrefixResult {
+                                                        status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                                        next_offset: offset,
+                                                        prefix: empty
+                                                    },
+                                                false -> {
+                                                    let decl_rel: u64 = 8u64 + params_bytes;
+                                                    let decl: u32 = read_u32_win(@rest[decl_rel..decl_rel + 4u64]);
+                                                    DecodeScalarPredicatePrefixResult {
+                                                        status: |md|::CALLABLE_OK,
+                                                        next_offset: offset + total_consumed,
+                                                        prefix: ScalarPredicatePrefix {
+                                                            has_erased_telescope: true,
+                                                            type_param_count: cnt,
+                                                            declaration: decl
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// --- Proof-certificate rule arities & primitive judgments (`certificates.rs`) ---
+
+public machine is_valid_primitive_judgment_tag(
+    tag: u8
+) -> bool
+    reaches none
+{
+    tag <= PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL
+}
+
+// Classifies all 35 `ProofRule` wire tags (`0..=34`) by child arity for zero-alloc decoding.
+public machine proof_rule_child_arity(
+    tag: u8
+) -> u8
+    reaches none
+{
+    match tag == 2u8 || tag == 3u8 || tag == 4u8 || tag == 27u8 || tag == 32u8 || tag == 33u8 {
+        true -> PROOF_ARITY_LEAF,
+        false ->
+            match tag == 1u8 || tag == 6u8 || tag == 7u8 || tag == 9u8 || tag == 12u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 23u8
+                    || tag == 26u8 || tag == 28u8 {
+                true -> PROOF_ARITY_UNARY,
+                false ->
+                    match tag == 10u8 || tag == 11u8 || tag == 16u8 || tag == 17u8 || tag == 18u8 || tag == 20u8 || tag == 21u8 || tag == 22u8
+                            || tag == 24u8 || tag == 25u8 || tag == 34u8 {
+                        true -> PROOF_ARITY_BINARY,
+                        false ->
+                            match tag == 19u8 {
+                                true -> PROOF_ARITY_TERNARY,
+                                false ->
+                                    match tag == 0u8 || tag == 5u8 || tag == 8u8 || tag == 29u8 || tag == 30u8 {
+                                        true -> PROOF_ARITY_VARIABLE,
+                                        false ->
+                                            match tag == 31u8 {
+                                                true -> PROOF_ARITY_FLAGGED_ONE_OR_TWO,
+                                                false -> PROOF_ARITY_INVALID
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Validates reach parameter kind tags (`0..=5`) matching `reach.rs::decode_kinds`.
+public machine validate_reach_parameter_kinds(
+    kinds: @[u8]
+) -> u8
+    reaches none
+{
+    scan(kinds, 0u64)
+
+    machine scan(
+        s: @[u8],
+        i: u64
+    ) -> u8
+        requires i <= s.length
+        terminates by s.length - i
+    {
+        match i == s.length {
+            true -> |md|::CALLABLE_OK,
+            false ->
+                match s[i] > 5u8 {
+                    true -> |md|::CALLABLE_ERR_INVALID_TAG,
+                    false -> scan(s, i + 1u64)
+                }
+        }
+    }
+}
