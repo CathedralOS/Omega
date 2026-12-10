@@ -4,6 +4,8 @@
 use replay_archive.omg as ra;
 use allocation.omg as al;
 use source_sites.omg as ss;
+use backing_geometry.omg as bg;
+use verify_published_objects.omg as vpo;
 
 public trait PublishedObjectsTests {
     machine run()
@@ -169,4 +171,185 @@ public machine test_allocation_and_source_sites()
     require_true(sl2.status == |ss|::SITE_ABSENT);
     let sl3: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_dup[..], s1);
     require_true(sl3.status == |ss|::SITE_AMBIGUOUS);
+}
+
+public machine test_backing_geometry_and_cleanup_sites()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Source operation positions reject missing and duplicate identities.
+    let ops_ok: [|bg|::SourceOpRow; 3] = [
+        |bg|::SourceOpRow {
+            block_id: 10u32,
+            ordinal: 0u32,
+            has_psi_operation: true,
+            psi_operation: 1u64
+        },
+        |bg|::SourceOpRow {
+            block_id: 20u32,
+            ordinal: 0u32,
+            has_psi_operation: true,
+            psi_operation: 2u64
+        },
+        |bg|::SourceOpRow {
+            block_id: 20u32,
+            ordinal: 1u32,
+            has_psi_operation: true,
+            psi_operation: 3u64
+        }
+    ];
+    let p3: |bg|::SourceOpPositionResult = |bg|::source_operation_position(@ops_ok[..], 3u64);
+    require_true(p3.status == |bg|::POS_OK && p3.block_id == 20u32 && p3.ordinal == 1u32);
+    require_true(|bg|::source_operation_position(@ops_ok[..], 9u64).status == |bg|::POS_MISSING);
+    let ops_dup: [|bg|::SourceOpRow; 2] = [ops_ok[0u64], ops_ok[0u64]];
+    require_true(|bg|::source_operation_position(@ops_dup[..], 1u64).status == |bg|::POS_DUPLICATE);
+
+    // 2. Cleanup source matching rejects changed place, callee, claims, or obligations.
+    let site: |bg|::CleanupSiteExpectation = |bg|::CleanupSiteExpectation {
+        has_cleanup: true,
+        source_target_machine: 2u32,
+        cleanup_machine: 2u32,
+        subject_place: 5u32,
+        subject_access: |bg|::ACCESS_OWNED,
+        subject_path_hash: 0u64,
+        structural_type: 1u32,
+        claim_count: 1u64,
+        claims_hash: 50u64,
+        obligation_count: 1u64,
+        obligations_hash: 70u64
+    };
+    let good_call: |bg|::TargetCleanupCall = |bg|::TargetCleanupCall {
+        callee: 2u32,
+        arg_count: 1u64,
+        arg_place: 5u32,
+        arg_access: |bg|::ACCESS_OWNED,
+        arg_path_hash: 0u64,
+        arg_structural_type: 1u32,
+        claim_count: 1u64,
+        claims_hash: 50u64,
+        obligation_count: 1u64,
+        obligations_hash: 70u64
+    };
+    require_true(|bg|::cleanup_source_matches(site, good_call));
+    mutable bad_call: |bg|::TargetCleanupCall = good_call;
+    bad_call.obligations_hash = 99u64;
+    require_true(!|bg|::cleanup_source_matches(site, bad_call));
+
+    // 3. Resident backing uniqueness and commitment check.
+    let res_plans: [|bg|::ResidentPlanRow; 1] = [|bg|::ResidentPlanRow { carrier: 4u32, schema_id: 10u32, placement_commitment: 888u64 }];
+    require_true(|bg|::verify_resident_backing(@res_plans[..], 4u32, 10u32, 888u64) == |bg|::BG_OK);
+    require_true(|bg|::verify_resident_backing(@res_plans[..], 4u32, 10u32, 889u64) == |bg|::BG_ERR_RESIDENT_MISMATCH);
+    require_true(|bg|::verify_resident_backing(@res_plans[..], 5u32, 10u32, 888u64) == |bg|::BG_ERR_RESIDENT_NOT_UNIQUE);
+
+    // 4. Ordinary RAM backing geometry: alignment modulus, offset residue, and byte bounds.
+    let slots: [|bg|::LocalAllocationSlot; 1] = [|bg|::LocalAllocationSlot { has_structural_place: true, structural_place: 5u32, alignment: 16u32, byte_size: 64u32 }];
+    let geom_ok: |bg|::RamGeometryCheck = |bg|::RamGeometryCheck {
+        projection_exact: true,
+        projection_indirect: false,
+        has_window: false,
+        has_captured_at: false,
+        tip_schema_id: 12u32,
+        required_schema_id: 12u32,
+        region_byte_offset: 12u64,
+        region_byte_length: 16u64,
+        required_source_byte_length: 16u64,
+        required_base_modulus: 8u64,
+        required_base_residue: 4u64,
+        source_place: 5u32
+    };
+    require_true(|bg|::verify_ram_backing_geometry(geom_ok, @slots[..]) == |bg|::BG_OK);
+    mutable geom_bad: |bg|::RamGeometryCheck = geom_ok;
+    geom_bad.region_byte_offset = 56u64;
+    require_true(|bg|::verify_ram_backing_geometry(geom_bad, @slots[..]) == |bg|::BG_ERR_GEOMETRY_MISMATCH);
+
+    // 5. Incoming-call closure: valid chain resolves to local backing, cycle is rejected.
+    let edges_ok: [|bg|::IncomingOriginEdge; 2] = [
+        |bg|::IncomingOriginEdge {
+            callee: 3u32,
+            callee_origin_id: 1u32,
+            caller: 2u32,
+            caller_origin_id: 1u32,
+            caller_is_backing_local: false
+        },
+        |bg|::IncomingOriginEdge {
+            callee: 2u32,
+            callee_origin_id: 1u32,
+            caller: 1u32,
+            caller_origin_id: 1u32,
+            caller_is_backing_local: true
+        }
+    ];
+    require_true(|bg|::verify_incoming_origin_closure(1u32, 3u32, 1u32, @edges_ok[..]) == |bg|::BG_OK);
+    let edges_cyc: [|bg|::IncomingOriginEdge; 2] = [
+        |bg|::IncomingOriginEdge {
+            callee: 3u32,
+            callee_origin_id: 1u32,
+            caller: 2u32,
+            caller_origin_id: 1u32,
+            caller_is_backing_local: false
+        },
+        |bg|::IncomingOriginEdge {
+            callee: 2u32,
+            callee_origin_id: 1u32,
+            caller: 3u32,
+            caller_origin_id: 1u32,
+            caller_is_backing_local: false
+        }
+    ];
+    require_true(|bg|::verify_incoming_origin_closure(1u32, 3u32, 1u32, @edges_cyc[..]) == |bg|::BG_ERR_CYCLIC_ORIGIN);
+}
+
+public machine test_verify_published_objects_abis_and_gates()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Retained target join & object check.
+    require_true(|vpo|::check_object_originals(false, 1u64, 1u64, true) == |vpo|::AUDIT_ERR_REPLAY_UNAVAILABLE);
+    require_true(|vpo|::check_object_originals(true, 1u64, 2u64, true) == |vpo|::AUDIT_ERR_OBJECT_MISMATCH);
+    require_true(|vpo|::check_object_originals(true, 1u64, 1u64, true) == |vpo|::AUDIT_OK);
+
+    let join_ok: |vpo|::RetainedTargetJoin = |vpo|::RetainedTargetJoin {
+        belongs_to_semantic: true,
+        alloc_unit_id: 10u64,
+        opt_unit_id: 10u64,
+        alloc_selection_id: 20u64,
+        opt_selection_id: 20u64,
+        alloc_budget_per_pass: 500u64,
+        opt_budget_per_pass: 500u64
+    };
+    require_true(|vpo|::check_retained_target_join(join_ok) == |vpo|::AUDIT_OK);
+    mutable join_bad: |vpo|::RetainedTargetJoin = join_ok;
+    join_bad.alloc_budget_per_pass = 400u64;
+    require_true(|vpo|::check_retained_target_join(join_bad) == |vpo|::AUDIT_ERR_TARGET_JOIN_MISMATCH);
+
+    // 2. Function ABI correspondence.
+    let emitted: [|vpo|::EmittedFunctionAbi; 1] = [|vpo|::EmittedFunctionAbi { machine: 7u32, has_scalar_abi: true, scalar_abi_hash: 123u64, has_mixed_abi: false, mixed_abi_hash: 0u64, has_parameter_abi: true, call_plan_hash: 456u64, scalar_params_hash: 789u64 }];
+    let lowered_ok: [|vpo|::LoweredFunctionAbi; 1] = [|vpo|::LoweredFunctionAbi { machine: 7u32, has_scalar_abi: true, scalar_abi_hash: 123u64, has_mixed_abi: false, mixed_abi_hash: 0u64, publishes_parameter_abi: true, call_plan_hash: 456u64, scalar_params_hash: 789u64 }];
+    require_true(|vpo|::verify_function_abis(@emitted[..], @lowered_ok[..]) == |vpo|::AUDIT_OK);
+    let lowered_dup: [|vpo|::LoweredFunctionAbi; 2] = [lowered_ok[0u64], lowered_ok[0u64]];
+    require_true(|vpo|::verify_function_abis(@emitted[..], @lowered_dup[..]) == |vpo|::AUDIT_ERR_FUNCTION_NOT_UNIQUE);
+
+    // 3. Physical replay gates: threading bypasses raw resolved_layout_bytes_ok check.
+    let gates: |vpo|::PhysicalReplayGates = |vpo|::PhysicalReplayGates {
+        allocation_publication_ok: true,
+        allocation_roots_ok: true,
+        current_program_ok: true,
+        belongs_to_layout: true,
+        encoding_ok: true,
+        resolved_layout_ok: true,
+        layout_opt_ok: true,
+        has_threading: true,
+        has_elision: false,
+        resolved_layout_bytes_ok: false,
+        callee_saved_ok: true,
+        fragment_origins_match: true,
+        exits_match: true,
+        frame_demands_match: true
+    };
+    require_true(|vpo|::verify_physical_originals_gates(gates) == |vpo|::AUDIT_OK);
+    mutable gates_no_thread: |vpo|::PhysicalReplayGates = gates;
+    gates_no_thread.has_threading = false;
+    require_true(|vpo|::verify_physical_originals_gates(gates_no_thread) == |vpo|::AUDIT_ERR_STAGE_FAILED);
 }

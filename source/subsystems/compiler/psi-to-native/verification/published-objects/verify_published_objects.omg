@@ -1,0 +1,248 @@
+// Top-level published object audit orchestration: retained input correspondence,
+// function ABI audit, target-operation join checks, and physical replay gates.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs` 1:1.
+
+public const AUDIT_OK: u8 = 0u8;
+public const AUDIT_ERR_REPLAY_UNAVAILABLE: u8 = 1u8;
+public const AUDIT_ERR_OBJECT_MISMATCH: u8 = 2u8;
+public const AUDIT_ERR_ROOT_MISMATCH: u8 = 3u8;
+public const AUDIT_ERR_CPU_ORIGINS_MISMATCH: u8 = 4u8;
+public const AUDIT_ERR_FAULT_ORIGINS_MISMATCH: u8 = 5u8;
+public const AUDIT_ERR_ALLOC_RECOVERY_MISMATCH: u8 = 6u8;
+public const AUDIT_ERR_TARGET_JOIN_MISMATCH: u8 = 7u8;
+public const AUDIT_ERR_FUNCTION_NOT_UNIQUE: u8 = 8u8;
+public const AUDIT_ERR_FUNCTION_ABI_MISMATCH: u8 = 9u8;
+public const AUDIT_ERR_BORROWED_STORAGE_MISMATCH: u8 = 10u8;
+public const AUDIT_ERR_STAGE_FAILED: u8 = 11u8;
+
+public data RetainedInputsMatch [copy] {
+    identity_matches: bool;
+    publication_matches: bool;
+    shared_plan_named: bool;
+    encoding_bindings_match: bool;
+    baseline_bindings_match: bool;
+    protocol_matches: bool;
+    frame_matches: bool;
+    context_matches: bool;
+    layout_requirements_match: bool;
+    exit_requirements_match: bool;
+    fragment_origins_match: bool;
+    frame_demands_match: bool;
+    encoding_matches: bool;
+    control_alternatives_match: bool;
+    baseline_roots_match: bool;
+}
+
+public data EmittedFunctionAbi [copy] {
+    machine: u32;
+    has_scalar_abi: bool;
+    scalar_abi_hash: u64;
+    has_mixed_abi: bool;
+    mixed_abi_hash: u64;
+    has_parameter_abi: bool;
+    call_plan_hash: u64;
+    scalar_params_hash: u64;
+}
+
+public data LoweredFunctionAbi [copy] {
+    machine: u32;
+    has_scalar_abi: bool;
+    scalar_abi_hash: u64;
+    has_mixed_abi: bool;
+    mixed_abi_hash: u64;
+    publishes_parameter_abi: bool;
+    call_plan_hash: u64;
+    scalar_params_hash: u64;
+}
+
+public data RetainedTargetJoin [copy] {
+    belongs_to_semantic: bool;
+    alloc_unit_id: u64;
+    opt_unit_id: u64;
+    alloc_selection_id: u64;
+    opt_selection_id: u64;
+    alloc_budget_per_pass: u64;
+    opt_budget_per_pass: u64;
+}
+
+public data PhysicalReplayGates [copy] {
+    allocation_publication_ok: bool;
+    allocation_roots_ok: bool;
+    current_program_ok: bool;
+    belongs_to_layout: bool;
+    encoding_ok: bool;
+    resolved_layout_ok: bool;
+    layout_opt_ok: bool;
+    has_threading: bool;
+    has_elision: bool;
+    resolved_layout_bytes_ok: bool;
+    callee_saved_ok: bool;
+    fragment_origins_match: bool;
+    exits_match: bool;
+    frame_demands_match: bool;
+}
+
+// Mirrors `RetainedPhysicalInputs::belongs_to`.
+public machine retained_inputs_belong_to_layout(
+    m: RetainedInputsMatch
+) -> bool {
+    m.identity_matches && m.publication_matches && m.shared_plan_named && m.encoding_bindings_match && m.baseline_bindings_match && m.protocol_matches
+        && m.frame_matches && m.context_matches && m.layout_requirements_match && m.exit_requirements_match && m.fragment_origins_match && m.frame_demands_match
+        && m.encoding_matches && m.control_alternatives_match && m.baseline_roots_match
+}
+
+// Mirrors `RetainedPhysicalInputs::check_object`.
+public machine check_object_originals(
+    has_original_encoding: bool,
+    original_identity: u64,
+    machine_identity: u64,
+    encoding_ptr_eq: bool
+) -> u8 {
+    match !has_original_encoding {
+        true -> AUDIT_ERR_REPLAY_UNAVAILABLE,
+        _ ->
+            match original_identity != machine_identity || !encoding_ptr_eq {
+                true -> AUDIT_ERR_OBJECT_MISMATCH,
+                _ -> AUDIT_OK
+            }
+    }
+}
+
+// Mirrors `verify_published_objects.rs::verify_physical_origins`.
+public machine verify_physical_origins_gates(
+    has_original_encoding: bool,
+    emission_facts_ok: bool,
+    cpu_origins_match: bool,
+    fault_origins_match: bool
+) -> u8 {
+    match !has_original_encoding {
+        true -> AUDIT_ERR_REPLAY_UNAVAILABLE,
+        _ ->
+            match !emission_facts_ok {
+                true -> AUDIT_ERR_STAGE_FAILED,
+                _ ->
+                    match !cpu_origins_match {
+                        true -> AUDIT_ERR_CPU_ORIGINS_MISMATCH,
+                        _ ->
+                            match !fault_origins_match {
+                                true -> AUDIT_ERR_FAULT_ORIGINS_MISMATCH,
+                                _ -> AUDIT_OK
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `verify_published_objects.rs::retained_target`.
+public machine check_retained_target_join(
+    j: RetainedTargetJoin
+) -> u8 {
+    match j.belongs_to_semantic && j.alloc_unit_id == j.opt_unit_id && j.alloc_selection_id == j.opt_selection_id && j.alloc_budget_per_pass == j.opt_budget_per_pass {
+        true -> AUDIT_OK,
+        _ -> AUDIT_ERR_TARGET_JOIN_MISMATCH
+    }
+}
+
+data UniqueLowered [copy] {
+    unique: bool;
+    index: u64;
+}
+
+// Mirrors `verify_published_objects.rs::verify_function_abis`: every emitted function
+// must have a unique lowered source in `targeted` with matching scalar, mixed, and parameter ABIs.
+public machine verify_function_abis(
+    emitted: @[EmittedFunctionAbi],
+    targeted: @[LoweredFunctionAbi]
+) -> u8
+    terminates?
+{
+    loop_emitted(emitted, targeted, 0u64)
+
+    machine find_unique_lowered(
+        targeted: @[LoweredFunctionAbi],
+        machine_id: u32,
+        i: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> UniqueLowered
+        requires i <= targeted.length && (!seen || found_idx < targeted.length)
+        ensures !result.unique || result.index < targeted.length
+        terminates?
+    {
+        transition i < targeted.length {
+            true ->
+                match targeted[i].machine == machine_id {
+                    true ->
+                        match seen {
+                            true -> UniqueLowered { unique: false, index: 0u64 },
+                            _ -> find_unique_lowered(targeted, machine_id, i + 1u64, true, i)
+                        },
+                    _ -> find_unique_lowered(targeted, machine_id, i + 1u64, seen, found_idx)
+                },
+            _ ->
+                match seen {
+                    true -> UniqueLowered { unique: true, index: found_idx },
+                    _ -> UniqueLowered { unique: false, index: 0u64 }
+                }
+        }
+    }
+
+    machine loop_emitted(
+        emitted: @[EmittedFunctionAbi],
+        targeted: @[LoweredFunctionAbi],
+        i: u64
+    ) -> u8
+        requires i <= emitted.length
+        terminates?
+    {
+        transition i < emitted.length {
+            true -> {
+                let ef: EmittedFunctionAbi = emitted[i];
+                let lk: UniqueLowered = find_unique_lowered(targeted, ef.machine, 0u64, false, 0u64);
+                match lk.unique {
+                    false -> AUDIT_ERR_FUNCTION_NOT_UNIQUE,
+                    _ -> {
+                        let lf: LoweredFunctionAbi = targeted[lk.index];
+                        let scalar_ok: bool = ef.has_scalar_abi == lf.has_scalar_abi && (!ef.has_scalar_abi || ef.scalar_abi_hash == lf.scalar_abi_hash);
+                        let mixed_ok: bool = ef.has_mixed_abi == lf.has_mixed_abi && (!ef.has_mixed_abi || ef.mixed_abi_hash == lf.mixed_abi_hash);
+                        let param_ok: bool = ef.has_parameter_abi == lf.publishes_parameter_abi && (!ef.has_parameter_abi || (ef.call_plan_hash == lf.call_plan_hash
+                            && ef.scalar_params_hash == lf.scalar_params_hash));
+                        match scalar_ok && mixed_ok && param_ok {
+                            false -> AUDIT_ERR_FUNCTION_ABI_MISMATCH,
+                            _ -> loop_emitted(emitted, targeted, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> AUDIT_OK
+        }
+    }
+}
+
+// Mirrors `verify_published_objects.rs::physical::verify_originals` verification gate order.
+public machine verify_physical_originals_gates(
+    g: PhysicalReplayGates
+) -> u8 {
+    match !g.allocation_publication_ok || !g.allocation_roots_ok || !g.current_program_ok {
+        true -> AUDIT_ERR_STAGE_FAILED,
+        _ ->
+            match !g.belongs_to_layout {
+                true -> AUDIT_ERR_ROOT_MISMATCH,
+                _ ->
+                    match !g.encoding_ok || !g.resolved_layout_ok || !g.layout_opt_ok {
+                        true -> AUDIT_ERR_STAGE_FAILED,
+                        _ -> {
+                            let bytes_needed: bool = !g.has_threading && !g.has_elision;
+                            match (bytes_needed && !g.resolved_layout_bytes_ok) || !g.callee_saved_ok {
+                                true -> AUDIT_ERR_STAGE_FAILED,
+                                _ ->
+                                    match !g.fragment_origins_match || !g.exits_match || !g.frame_demands_match {
+                                        true -> AUDIT_ERR_ROOT_MISMATCH,
+                                        _ -> AUDIT_OK
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
