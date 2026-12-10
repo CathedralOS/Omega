@@ -11,7 +11,6 @@ Both checks rerun whenever a provider is replaced.
 
 use build_providers::plans::{ProviderBinding, ProviderPlan};
 use service_surface::ServiceSynchronousInvocation;
-use std::collections::BTreeSet;
 
 /// One synchronous entry identity (`invokes` target) carried through composition.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -389,6 +388,16 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
 
     // Check 2: every synchronous entry reachable through the selected providers'
     // possible edges must fit the calling requirement's `invokes` ceiling.
+    let mut plan_offsets = Vec::with_capacity(rows_by_plan.len());
+    let mut total_rows = 0usize;
+    for rows in &rows_by_plan {
+        plan_offsets.push(total_rows);
+        total_rows += rows.len();
+    }
+    let mut visited_gen = vec![0u32; total_rows];
+    let mut current_gen = 0u32;
+    let mut stack = Vec::new();
+    let mut reachable = Vec::new();
     for (plan_index, rows) in rows_by_plan.iter().enumerate() {
         for (row_index, row) in rows.iter().enumerate() {
             if row.edges.is_empty() {
@@ -408,8 +417,22 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                     continue;
                 }
             }
-            let reachable = reachable_entries(&rows_by_plan, plan_index, row_index);
-            for entry in reachable {
+            current_gen = current_gen.wrapping_add(1);
+            if current_gen == 0 {
+                visited_gen.fill(0);
+                current_gen = 1;
+            }
+            collect_reachable_entries(
+                &rows_by_plan,
+                &plan_offsets,
+                &mut visited_gen,
+                current_gen,
+                &mut stack,
+                plan_index,
+                row_index,
+                &mut reachable,
+            );
+            for entry in &reachable {
                 if !entry.covered_by(row.allowed_entries) {
                     diagnostics.push(diagnostics::Diagnostic::error(format!(
                         "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
@@ -427,24 +450,32 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     Ok(())
 }
 
-fn reachable_entries(
+#[allow(clippy::too_many_arguments)]
+fn collect_reachable_entries(
     rows_by_plan: &[Vec<RowComposition<'_>>],
+    plan_offsets: &[usize],
+    visited_gen: &mut [u32],
+    current_gen: u32,
+    stack: &mut Vec<(usize, usize)>,
     start_plan: usize,
     start_row: usize,
-) -> BTreeSet<SynchronousEntryIdentity> {
-    let mut visited = BTreeSet::new();
-    let mut stack = vec![(start_plan, start_row)];
-    let mut entries = BTreeSet::new();
+    entries: &mut Vec<SynchronousEntryIdentity>,
+) {
+    entries.clear();
+    stack.clear();
+    stack.push((start_plan, start_row));
     while let Some((plan_index, row_index)) = stack.pop() {
-        if !visited.insert((plan_index, row_index)) {
-            continue;
-        }
-        let Some(row) = rows_by_plan
-            .get(plan_index)
-            .and_then(|rows| rows.get(row_index))
-        else {
+        let Some(rows) = rows_by_plan.get(plan_index) else {
             continue;
         };
+        let Some(row) = rows.get(row_index) else {
+            continue;
+        };
+        let flat_index = plan_offsets[plan_index] + row_index;
+        if visited_gen[flat_index] == current_gen {
+            continue;
+        }
+        visited_gen[flat_index] = current_gen;
         entries.extend(row.direct_entries.iter().cloned());
         for &(target_plan, target_row) in &row.edges {
             match target_row {
@@ -459,7 +490,10 @@ fn reachable_entries(
             }
         }
     }
-    entries
+    if entries.len() > 1 {
+        entries.sort_unstable();
+        entries.dedup();
+    }
 }
 
 fn exact_selected_synchronous_plans<'plan>(
