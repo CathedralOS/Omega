@@ -406,25 +406,25 @@ impl LinuxTrampolineChild {
             return Err(err);
         }
 
-        let mut reply = [0u8; 8];
-        if let Err(err) = ctrl_parent.read_exact(&mut reply) {
+        let mut spawn_reply = [0u8; 8];
+        if let Err(err) = ctrl_parent.read_exact(&mut spawn_reply) {
             drop(ctrl_parent);
             reap_pid(helper_pid);
             return Err(err);
         }
-        let kind = i32::from_le_bytes(reply[0..4].try_into().unwrap());
-        let val = i32::from_le_bytes(reply[4..8].try_into().unwrap());
-        if kind != 0 {
+        let reply_kind = i32::from_le_bytes(spawn_reply[0..4].try_into().unwrap());
+        let pid_or_errno = i32::from_le_bytes(spawn_reply[4..8].try_into().unwrap());
+        if reply_kind != 0 {
             drop(ctrl_parent);
             reap_pid(helper_pid);
-            return Err(io::Error::from_raw_os_error(val));
+            return Err(io::Error::from_raw_os_error(pid_or_errno));
         }
 
         ctrl_parent.set_nonblocking(true)?;
 
         Ok(Self {
             helper_pid,
-            target_pid: val,
+            target_pid: pid_or_errno,
             ctrl: Some(ctrl_parent),
             stdin: parent_stdin,
             stdout: parent_stdout,
