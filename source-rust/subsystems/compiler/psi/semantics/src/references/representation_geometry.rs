@@ -210,15 +210,10 @@ fn check_view_layouts(
             "reference view crossing requires its captured physical storage correspondence",
         );
     }
-    let Some(StructuralTypeShape::Reference { referent, .. }) =
+    let Some(StructuralTypeShape::Reference { referent, access }) =
         module.structural_type(reference).map(|row| &row.shape)
     else {
         return Ok(false);
-    };
-    let Some(StructuralTypeShape::Reference { access, .. }) =
-        module.structural_type(reference).map(|row| &row.shape)
-    else {
-        return Err("reference view lost its borrowed access");
     };
     if *access == terminal_psi::StructuralAccess::Owned {
         return Err("a reference view cannot own its backing");

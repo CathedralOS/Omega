@@ -1,0 +1,329 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/references/reference_views.rs`
+// and `source-rust/subsystems/compiler/psi/semantics/src/references/resident_references.rs`.
+
+public const RV_ACCESS_NONE: u8 = 0u8;
+public const RV_ACCESS_OWNED: u8 = 1u8;
+public const RV_ACCESS_SHARED: u8 = 2u8;
+public const RV_ACCESS_MUTABLE: u8 = 3u8;
+public const RV_ACCESS_WRITE_ONLY: u8 = 4u8;
+
+public const RV_SHAPE_OTHER: u8 = 0u8;
+public const RV_SHAPE_REFERENCE: u8 = 1u8;
+public const RV_SHAPE_ELEMENT_VIEW: u8 = 2u8;
+public const RV_SHAPE_BORROWED_BYTES: u8 = 3u8;
+public const RV_SHAPE_BOUNDED_BYTES: u8 = 4u8;
+
+public const RES_OK: u8 = 0u8;
+public const RES_ERR_OWNER_GEOMETRY: u8 = 1u8;
+public const RES_ERR_NOT_REF: u8 = 2u8;
+public const RES_ERR_ACCESS: u8 = 3u8;
+public const RES_ERR_DOMAINS: u8 = 4u8;
+public const RES_ERR_PLAN: u8 = 5u8;
+
+public data ViewShapeSpec [copy] {
+    kind: u8;
+    payload_type_id: u32;
+    byte_capacity: u64;
+    access: u8;
+}
+
+public data ResidentFieldRow [copy] {
+    field_id: u32;
+    is_erased: bool;
+    is_address: bool;
+    is_u64_unsigned: bool;
+}
+
+public data ResidentOwnerSpec [copy] {
+    is_record: bool;
+    owns_linear_claim: bool;
+    base_field_id: u32;
+    length_field_id: u32;
+}
+
+public data ResidentDomainRow [copy] {
+    domain_id: u32;
+    carrier_type_id: u32;
+}
+
+public machine access_admits(
+    requested: u8,
+    available: u8
+) -> bool
+    terminates?
+{
+    transition requested == available {
+        true -> true,
+        false -> {
+            transition requested == RV_ACCESS_SHARED && available == RV_ACCESS_MUTABLE {
+                true -> true,
+                false -> {
+                    requested == RV_ACCESS_WRITE_ONLY && available == RV_ACCESS_MUTABLE
+                }
+            }
+        }
+    }
+}
+
+public machine access_admits_referent(
+    requested: u8,
+    available: u8
+) -> bool
+    terminates?
+{
+    access_admits(requested, available)
+}
+
+// Mirrors `descriptor_declared_access(shape).flatten()` (RV_ACCESS_NONE when None).
+public machine descriptor_declared_access(
+    shape: ViewShapeSpec
+) -> u8
+    terminates?
+{
+    transition shape.kind == RV_SHAPE_ELEMENT_VIEW || shape.kind == RV_SHAPE_BORROWED_BYTES || shape.kind == RV_SHAPE_BOUNDED_BYTES {
+        true -> shape.access,
+        false -> RV_ACCESS_NONE
+    }
+}
+
+// Mirrors `stored_reference_access(shape)`.
+public machine stored_reference_access(
+    shape: ViewShapeSpec
+) -> u8
+    terminates?
+{
+    transition shape.kind == RV_SHAPE_REFERENCE {
+        true -> shape.access,
+        false -> descriptor_declared_access(shape)
+    }
+}
+
+// Mirrors `descriptor_geometry_matches(source, destination)`.
+public machine descriptor_geometry_matches(
+    source: ViewShapeSpec,
+    dest: ViewShapeSpec
+) -> bool
+    terminates?
+{
+    transition source.kind != dest.kind {
+        true -> false,
+        false -> {
+            transition source.kind == RV_SHAPE_ELEMENT_VIEW {
+                true -> {
+                    source.payload_type_id == dest.payload_type_id
+                },
+                false -> {
+                    transition source.kind == RV_SHAPE_BORROWED_BYTES {
+                        true -> true,
+                        false -> {
+                            source.kind == RV_SHAPE_BOUNDED_BYTES && source.byte_capacity == dest.byte_capacity
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fallback_access(
+    primary: u8,
+    secondary: u8
+) -> u8
+    terminates?
+{
+    match primary != RV_ACCESS_NONE {
+        true -> primary,
+        false -> secondary
+    }
+}
+
+// Mirrors `descriptor_reborrow_shapes_match`.
+public machine descriptor_reborrow_shapes_match(
+    source: ViewShapeSpec,
+    source_access: u8,
+    source_occurrence_access: u8,
+    dest: ViewShapeSpec,
+    requested_access: u8
+) -> bool
+    terminates?
+{
+    let src_ceiling: u8 = descriptor_declared_access(source);
+    let dst_ceiling: u8 = descriptor_declared_access(dest);
+    let eff_occ: u8 = fallback_access(source_occurrence_access, src_ceiling);
+    let geom_ok: bool = descriptor_geometry_matches(source, dest);
+    let req_ok: bool = access_admits(requested_access, source_access);
+    let occ_ok: bool = eff_occ != RV_ACCESS_NONE && access_admits_referent(requested_access, eff_occ);
+    let src_ok: bool = src_ceiling == RV_ACCESS_NONE || access_admits_referent(requested_access, src_ceiling);
+    let dst_ok: bool = dst_ceiling == RV_ACCESS_NONE || access_admits_referent(requested_access, dst_ceiling);
+    geom_ok && req_ok && occ_ok && src_ok && dst_ok
+}
+
+// Mirrors `mutability_upgrade_shapes_match`.
+public machine mutability_upgrade_shapes_match(
+    source: ViewShapeSpec,
+    source_occurrence_access: u8,
+    dest: ViewShapeSpec
+) -> bool
+    terminates?
+{
+    transition source.kind == RV_SHAPE_REFERENCE && dest.kind == RV_SHAPE_REFERENCE {
+        true -> {
+            source.access == RV_ACCESS_SHARED && dest.access == RV_ACCESS_MUTABLE && source.payload_type_id == dest.payload_type_id
+        },
+        false -> {
+            let eff_src: u8 = fallback_access(stored_reference_access(source), source_occurrence_access);
+            descriptor_geometry_matches(source, dest) && eff_src == RV_ACCESS_SHARED && stored_reference_access(dest) == RV_ACCESS_MUTABLE
+        }
+    }
+}
+
+machine find_resident_field_step(
+    fields: @[ResidentFieldRow],
+    idx: u64,
+    len: u64,
+    target_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= fields.length
+    terminates?
+{
+    transition idx == len {
+        true -> fields.length,
+        false -> {
+            let f: ResidentFieldRow = fields[idx];
+            transition f.field_id == target_id && !f.is_erased {
+                true -> idx,
+                false -> find_resident_field_step(fields, idx + 1u64, len, target_id)
+            }
+        }
+    }
+}
+
+// Mirrors `validate_resident_owner_fields`.
+public machine validate_resident_owner_fields(
+    owner: ResidentOwnerSpec,
+    fields: @[ResidentFieldRow],
+    fields_len: u64
+) -> bool
+    requires fields_len <= fields.length
+    terminates?
+{
+    transition !owner.is_record || !owner.owns_linear_claim || owner.base_field_id == owner.length_field_id {
+        true -> false,
+        false -> {
+            let bpos: u64 = find_resident_field_step(fields, 0u64, fields_len, owner.base_field_id);
+            let lpos: u64 = find_resident_field_step(fields, 0u64, fields_len, owner.length_field_id);
+            transition bpos < fields.length && lpos < fields.length {
+                false -> false,
+                true -> {
+                    let bf: ResidentFieldRow = fields[bpos];
+                    let lf: ResidentFieldRow = fields[lpos];
+                    bf.is_address && !lf.is_address && lf.is_u64_unsigned
+                }
+            }
+        }
+    }
+}
+
+machine domain_matches_carrier_step(
+    domains: @[ResidentDomainRow],
+    idx: u64,
+    len: u64,
+    domain_id: u32,
+    carrier_type_id: u32
+) -> bool
+    requires idx <= len
+    requires len <= domains.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            let d: ResidentDomainRow = domains[idx];
+            transition d.domain_id == domain_id {
+                true -> {
+                    d.carrier_type_id == carrier_type_id
+                },
+                false -> domain_matches_carrier_step(domains, idx + 1u64, len, domain_id, carrier_type_id)
+            }
+        }
+    }
+}
+
+machine count_plan_carriers_step(
+    plan_carriers: @[u32],
+    idx: u64,
+    len: u64,
+    target_carrier: u32,
+    acc: u64
+) -> u64
+    requires idx <= len
+    requires len <= plan_carriers.length
+    terminates?
+{
+    transition idx == len {
+        true -> acc,
+        false -> {
+            transition plan_carriers[idx] == target_carrier && acc < len {
+                true -> count_plan_carriers_step(plan_carriers, idx + 1u64, len, target_carrier, acc + 1u64),
+                false -> count_plan_carriers_step(plan_carriers, idx + 1u64, len, target_carrier, acc)
+            }
+        }
+    }
+}
+
+// Mirrors `resident_reference_plan`.
+public machine validate_resident_reference_plan(
+    source_type_id: u32,
+    owner: ResidentOwnerSpec,
+    owner_fields: @[ResidentFieldRow],
+    owner_fields_len: u64,
+    result_shape: ViewShapeSpec,
+    source_access: u8,
+    granted_domain_id: u32,
+    resident_domain_id: u32,
+    domains: @[ResidentDomainRow],
+    domains_len: u64,
+    plan_carriers: @[u32],
+    plan_carriers_len: u64
+) -> u8
+    requires owner_fields_len <= owner_fields.length
+    requires domains_len <= domains.length
+    requires plan_carriers_len <= plan_carriers.length
+    terminates?
+{
+    transition !validate_resident_owner_fields(owner, owner_fields, owner_fields_len) {
+        true -> RES_ERR_OWNER_GEOMETRY,
+        false -> {
+            transition result_shape.kind != RV_SHAPE_REFERENCE {
+                true -> RES_ERR_NOT_REF,
+                false -> {
+                    let src_ok: bool = source_access == RV_ACCESS_SHARED || source_access == RV_ACCESS_MUTABLE;
+                    let req_ok: bool = result_shape.access == RV_ACCESS_SHARED || result_shape.access == RV_ACCESS_MUTABLE;
+                    transition !src_ok || !req_ok || !access_admits(result_shape.access, source_access) {
+                        true -> RES_ERR_ACCESS,
+                        false -> {
+                            let doms_ok: bool = granted_domain_id != resident_domain_id && domain_matches_carrier_step(
+                                domains,
+                                0u64,
+                                domains_len,
+                                granted_domain_id,
+                                source_type_id
+                            ) && domain_matches_carrier_step(domains, 0u64, domains_len, resident_domain_id, source_type_id);
+                            transition !doms_ok {
+                                true -> RES_ERR_DOMAINS,
+                                false -> {
+                                    let count: u64 = count_plan_carriers_step(plan_carriers, 0u64, plan_carriers_len, result_shape.payload_type_id, 0u64);
+                                    transition count == 1u64 {
+                                        true -> RES_OK,
+                                        false -> RES_ERR_PLAN
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

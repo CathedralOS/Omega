@@ -1,0 +1,8 @@
+use reference_views_test.omg as rvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_reference_views" };
+    _ = builder.tests.group::<|rvtest|::PsiSemanticsReferenceViewsTests::run>();
+}

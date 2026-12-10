@@ -24,9 +24,7 @@ pub fn access_region_projection(
         .access()
         .field_region(entry.key())
         .ok_or_else(|| "placed projection requires a repeated parent region".to_owned())?;
-    let schema = declarations
-        .iter()
-        .find(|row| row.id == plan.schema)
+    let schema = terminal_psi::find_structural_type(declarations, plan.schema)
         .ok_or_else(|| "placed projection lost its schema".to_owned())?;
     let StructuralTypeShape::Record { fields, .. } = &schema.shape else {
         return Err("placed projection schema is not a record".to_owned());
@@ -79,9 +77,7 @@ pub fn accessor_scalar_boundary_demand(
     let (Some((plan, field, operation)), None) = (matches.next(), matches.next()) else {
         return Err("placed scalar boundary has no unique sealed operation".to_owned());
     };
-    let schema = declarations
-        .iter()
-        .find(|row| row.id == plan.schema)
+    let schema = terminal_psi::find_structural_type(declarations, plan.schema)
         .ok_or_else(|| "placed scalar schema is missing".to_owned())?;
     let StructuralTypeShape::Record { fields, .. } = &schema.shape else {
         return Err("placed scalar source schema is not a record".to_owned());
@@ -102,9 +98,7 @@ pub fn accessor_scalar_boundary_demand(
         let id = value_leaf
             .as_structural()
             .ok_or_else(|| "placed field has no exact value carrier".to_owned())?;
-        let ty = declarations
-            .iter()
-            .find(|row| row.id == id)
+        let ty = terminal_psi::find_structural_type(declarations, id)
             .ok_or_else(|| "placed field lost its structural value".to_owned())?;
         if operation == TerminalAccessorKind::Read && !ty.is_copyable() {
             return Err("placed read cannot copy a non-copyable resident".to_owned());

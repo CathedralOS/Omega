@@ -1,0 +1,257 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/invocations/entry_values.rs`
+// and `source-rust/subsystems/compiler/psi/semantics/src/access/accessor_scalar_boundaries.rs`.
+
+public const ACC_OP_READ: u8 = 0u8;
+public const ACC_OP_WRITE: u8 = 1u8;
+
+public const ACC_OK: u8 = 0u8;
+public const ACC_ERR_NON_COPYABLE_READ: u8 = 1u8;
+public const ACC_ERR_CODEC_OR_WIDTH: u8 = 2u8;
+public const ACC_ERR_BOUNDS_OR_OVERFLOW: u8 = 3u8;
+
+public data CallableDescriptorRow [copy] {
+    descriptor_id: u32;
+    contract_id: u32;
+    machine_id: u32;
+}
+
+public data SelectedMachineResult [copy] {
+    found: bool;
+    machine_id: u32;
+}
+
+public data AccessRegionProjectionResult [copy] {
+    status: u8;
+    byte_offset: u64;
+}
+
+machine slice_contains_u32_step(
+    arr: @[u32],
+    idx: u64,
+    len: u64,
+    target: u32
+) -> bool
+    requires idx <= len
+    requires len <= arr.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition arr[idx] == target {
+                true -> true,
+                false -> slice_contains_u32_step(arr, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+machine find_descriptor_step(
+    descs: @[CallableDescriptorRow],
+    idx: u64,
+    len: u64,
+    descriptor_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= descs.length
+    terminates?
+{
+    transition idx == len {
+        true -> descs.length,
+        false -> {
+            transition descs[idx].descriptor_id == descriptor_id {
+                true -> idx,
+                false -> find_descriptor_step(descs, idx + 1u64, len, descriptor_id)
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalScalarValue::selected_machine` with contract fast-fail before catalog lookup.
+public machine selected_callable_machine(
+    is_callable: bool,
+    held_contract_id: u32,
+    descriptor_id: u32,
+    expected_contract_id: u32,
+    known_contracts: @[u32],
+    known_contracts_len: u64,
+    descriptors: @[CallableDescriptorRow],
+    descriptors_len: u64
+) -> SelectedMachineResult
+    requires known_contracts_len <= known_contracts.length
+    requires descriptors_len <= descriptors.length
+    terminates?
+{
+    transition !is_callable || held_contract_id != expected_contract_id {
+        true -> SelectedMachineResult { found: false, machine_id: 0u32 },
+        false -> {
+            transition !slice_contains_u32_step(known_contracts, 0u64, known_contracts_len, expected_contract_id) {
+                true -> SelectedMachineResult { found: false, machine_id: 0u32 },
+                false -> {
+                    let pos: u64 = find_descriptor_step(descriptors, 0u64, descriptors_len, descriptor_id);
+                    transition pos < descriptors.length {
+                        false -> SelectedMachineResult { found: false, machine_id: 0u32 },
+                        true -> {
+                            let d: CallableDescriptorRow = descriptors[pos];
+                            transition d.contract_id == expected_contract_id {
+                                true -> SelectedMachineResult { found: true, machine_id: d.machine_id },
+                                false -> SelectedMachineResult { found: false, machine_id: 0u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_qual_sorted_step(
+    quals: @mutable [u32],
+    pos: u64,
+    key: u32
+)
+    requires pos < quals.length
+    terminates?
+{
+    transition pos == 0u64 {
+        true -> {
+            quals[0u64] = key;
+        },
+        false -> {
+            let prev: u32 = quals[pos - 1u64];
+            transition prev <= key {
+                true -> {
+                    quals[pos] = key;
+                },
+                false -> {
+                    quals[pos] = prev;
+                    insert_qual_sorted_step(quals, pos - 1u64, key)
+                }
+            }
+        }
+    }
+}
+
+machine sort_quals_step(
+    quals: @mutable [u32],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len
+    requires len <= quals.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+        },
+        false -> {
+            let key: u32 = quals[idx];
+            insert_qual_sorted_step(quals, idx, key);
+            sort_quals_step(quals, idx + 1u64, len)
+        }
+    }
+}
+
+machine absorb_loop_step(
+    target: @mutable [u32],
+    target_len: u64,
+    source: @[u32],
+    idx: u64,
+    source_len: u64
+) -> u64
+    requires target_len <= target.length
+    requires idx <= source_len
+    requires source_len <= source.length
+    terminates?
+{
+    transition idx == source_len {
+        true -> target_len,
+        false -> {
+            let dom: u32 = source[idx];
+            transition slice_contains_u32_step(target, 0u64, target_len, dom) {
+                true -> absorb_loop_step(target, target_len, source, idx + 1u64, source_len),
+                false -> {
+                    transition target_len < target.length {
+                        false -> target_len,
+                        true -> {
+                            target [target_len] = dom;
+                            absorb_loop_step(target, target_len + 1u64, source, idx + 1u64, source_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalStructuralValue::absorb_qualifications`.
+public machine absorb_qualifications(
+    target: @mutable [u32],
+    target_len: u64,
+    source: @[u32],
+    source_len: u64
+) -> u64
+    requires target_len <= target.length
+    requires source_len <= source.length
+    terminates?
+{
+    let new_len: u64 = absorb_loop_step(target, target_len, source, 0u64, source_len);
+    transition new_len > 1u64 && new_len <= target.length {
+        true -> {
+            sort_quals_step(target, 1u64, new_len);
+            new_len
+        },
+        false -> new_len
+    }
+}
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+// Mirrors the width, codec, and bounds displacement checks of `access_region_projection`
+// and copyability check of `accessor_scalar_boundary_demand`.
+public machine validate_access_region_leaf(
+    logical_scalar_tag: u32,
+    stored_scalar_tag: u32,
+    width_bytes: u64,
+    region_transfer_width_bits: u64,
+    region_byte_offset: u64,
+    region_byte_length: u64,
+    leaf_byte_offset: u64
+) -> AccessRegionProjectionResult
+    terminates?
+{
+    transition width_bytes > 1024u64 || logical_scalar_tag != stored_scalar_tag || width_bytes * 8u64 != region_transfer_width_bits {
+        true -> AccessRegionProjectionResult { status: ACC_ERR_CODEC_OR_WIDTH, byte_offset: 0u64 },
+        false -> {
+            transition leaf_byte_offset <= region_byte_length {
+                false -> AccessRegionProjectionResult { status: ACC_ERR_BOUNDS_OR_OVERFLOW, byte_offset: 0u64 },
+                true -> {
+                    transition width_bytes <= region_byte_length - leaf_byte_offset {
+                        false -> AccessRegionProjectionResult { status: ACC_ERR_BOUNDS_OR_OVERFLOW, byte_offset: 0u64 },
+                        true -> {
+                            transition leaf_byte_offset <= MAX_U64 - region_byte_offset {
+                                false -> AccessRegionProjectionResult { status: ACC_ERR_BOUNDS_OR_OVERFLOW, byte_offset: 0u64 },
+                                true -> AccessRegionProjectionResult {
+                                        status: ACC_OK,
+                                        byte_offset: region_byte_offset + leaf_byte_offset
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_accessor_structural_read(
+    op_kind: u8,
+    is_copyable: bool
+) -> u8
+    terminates?
+{
+    transition op_kind == ACC_OP_READ && !is_copyable {
+        true -> ACC_ERR_NON_COPYABLE_READ,
+        false -> ACC_OK
+    }
+}
