@@ -1,0 +1,826 @@
+// Restricted Build consent requests, fixed UDP network peer scope validation
+// and `record_storage` binary codec, grant/bound records, and target scoping.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/consent/requests.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {compiler_build_model}/contracts.omg as bmc;
+use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/writer.omg as rw;
+
+public const MAX_UDP_DATAGRAM_BYTES: u16 = 65507u16;
+
+// SocketAddr family tags (matching `BuildNetworkPeer` Record wire format).
+public const ADDR_V4: u8 = 0u8;
+public const ADDR_V6: u8 = 1u8;
+
+// BuildNetworkPeer validation error codes.
+public const PEER_OK: u8 = 0u8;
+public const PEER_ERR_ZERO_PORT_OR_UNSPECIFIED: u8 = 1u8;
+public const PEER_ERR_NONZERO_FLOWINFO: u8 = 2u8;
+public const PEER_ERR_DATAGRAM_LIMIT_EXCEEDED: u8 = 3u8;
+public const PEER_ERR_UNKNOWN_FAMILY: u8 = 4u8;
+
+// Peer record codec error codes.
+public const PEER_CODEC_OK: u8 = 0u8;
+public const PEER_CODEC_ERR_RECORD: u8 = 1u8;
+public const PEER_CODEC_ERR_UNKNOWN_VARIANT: u8 = 2u8;
+public const PEER_CODEC_ERR_BAD_OCTET_LEN: u8 = 3u8;
+public const PEER_CODEC_ERR_INVALID_PEER: u8 = 4u8;
+
+// RestrictedBuildSubject tags.
+public const SUBJECT_NONE: u8 = 0u8;
+public const SUBJECT_ROOT: u8 = 1u8;
+public const SUBJECT_DEPENDENCY: u8 = 2u8;
+
+// DatagramAccess tags.
+public const DATAGRAM_SEND: u8 = 0u8;
+public const DATAGRAM_RECEIVE_REPLY: u8 = 1u8;
+
+// RestrictedBuildOperation tags (0..=4).
+public const OP_PROGRAM_LAUNCH: u8 = 0u8;
+public const OP_SEND_DATAGRAM: u8 = 1u8;
+public const OP_RECEIVE_DATAGRAM: u8 = 2u8;
+public const OP_SCOPED_FILESYSTEM_EXECUTION: u8 = 3u8;
+public const OP_UNSCOPED_FILESYSTEM_EXECUTION: u8 = 4u8;
+
+// RestrictedBuildGrantRoot tags (0..=2).
+public const GRANT_ROOT_SOURCE_INVENTORY: u8 = 0u8;
+public const GRANT_ROOT_STAGED_OUTPUT: u8 = 1u8;
+public const GRANT_ROOT_OTHER: u8 = 2u8;
+
+// TerminalAuthorityClass bits for BuildNetworkPeer::physical_authority.
+public const AUTH_HOST_NETWORK_STACK: u8 = 1u8;
+public const AUTH_OFF_MACHINE_NETWORK_TRANSMIT: u8 = 2u8;
+
+public data TextRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data BuildNetworkPeer [copy] {
+    family: u8;
+    v4_octets: [u8; 4];
+    v6_octets: [u8; 16];
+    port: u16;
+    flowinfo: u32;
+    scope_id: u32;
+    max_datagram_bytes: u16;
+}
+
+public data NetworkPeerResult [copy] {
+    err: u8;
+    peer: BuildNetworkPeer;
+}
+
+public data OptNetworkPeer [copy] {
+    some: bool;
+    peer: BuildNetworkPeer;
+}
+
+public data PeerCodecStatus [copy] {
+    code: u8;
+    detail: u8;
+    bytes_written: u64;
+}
+
+public data BuildCapturedSourceInventory [copy] {
+    entry_count: u64;
+    file_bytes: u64;
+    source_metadata_identity: [u8; 32];
+}
+
+public data RestrictedBuildGrantRoot [copy] {
+    kind: u8;
+    other_id: u32;
+}
+
+public data RestrictedBuildGrant [copy] {
+    root: RestrictedBuildGrantRoot;
+    narrowed: bool;
+    has_captured: bool;
+    captured: BuildCapturedSourceInventory;
+}
+
+public data FilesystemSponsorLimits [copy] {
+    maximum_entries: u64;
+    maximum_total_logical_bytes: u64;
+    maximum_object_extent: u64;
+}
+
+public data RestrictedBuildBounds [copy] {
+    has_filesystem_sponsor_limits: bool;
+    filesystem_sponsor_limits: FilesystemSponsorLimits;
+    has_evaluation_sponsor_limits: bool;
+    evaluation_sponsor_limits: |bmc|::BuildEvaluationSponsorLimits;
+    required_outputs: TextRange;
+    artifact_only: bool;
+}
+
+public data RestrictedProgramLaunch [copy] {
+    logical_path: TextRange;
+    image_sha256: [u8; 32];
+    readable: TextRange;
+    writable: TextRange;
+    timeout_ms: u64;
+}
+
+public data RestrictedBuildOperation [copy] {
+    kind: u8;
+    program: RestrictedProgramLaunch;
+    peer: BuildNetworkPeer;
+}
+
+public data RestrictedBuildRequest [copy] {
+    has_call_path: bool;
+    call_path: TextRange;
+    operation: RestrictedBuildOperation;
+    read_grants: TextRange;
+    write_grants: TextRange;
+    bounds: RestrictedBuildBounds;
+    has_build_execution_profile: bool;
+    build_execution_profile: u8;
+    has_selected_target_profile: bool;
+    selected_target_profile: u8;
+}
+
+machine zero_peer(
+) -> BuildNetworkPeer {
+    BuildNetworkPeer {
+        family: ADDR_V4,
+        v4_octets: [0u8, 0u8, 0u8, 0u8],
+        v6_octets: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        port: 0u16,
+        flowinfo: 0u32,
+        scope_id: 0u32,
+        max_datagram_bytes: 0u16
+    }
+}
+
+machine v4_is_unspecified(
+    o: @[u8; 4]
+) -> bool {
+    o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8
+}
+
+machine v4_is_loopback(
+    o: @[u8; 4]
+) -> bool {
+    o[0] == 127u8
+}
+
+machine v6_is_ipv4_mapped(
+    o: @[u8; 16]
+) -> bool {
+    o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8 && o[8] == 0u8 && o[9] == 0u8
+        && o[10] == 0xffu8 && o[11] == 0xffu8
+}
+
+machine v6_is_unspecified_canonical(
+    o: @[u8; 16]
+) -> bool {
+    let all_zero: bool = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8
+        && o[8] == 0u8 && o[9] == 0u8 && o[10] == 0u8 && o[11] == 0u8 && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 0u8;
+    let mapped_zero: bool = v6_is_ipv4_mapped(o) && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 0u8;
+    all_zero || mapped_zero
+}
+
+machine v6_is_loopback_canonical(
+    o: @[u8; 16]
+) -> bool {
+    let v6_lo: bool = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8 && o[8] == 0u8
+        && o[9] == 0u8 && o[10] == 0u8 && o[11] == 0u8 && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 1u8;
+    let mapped_lo: bool = v6_is_ipv4_mapped(o) && o[12] == 127u8;
+    v6_lo || mapped_lo
+}
+
+public machine peer_new_v4(
+    octets: [u8; 4],
+    port: u16,
+    max_datagram_bytes: u16
+) -> NetworkPeerResult {
+    match port == 0u16 || v4_is_unspecified(@octets) {
+        true -> NetworkPeerResult { err: PEER_ERR_ZERO_PORT_OR_UNSPECIFIED, peer: zero_peer() },
+        _ ->
+            match max_datagram_bytes > MAX_UDP_DATAGRAM_BYTES {
+                true -> NetworkPeerResult { err: PEER_ERR_DATAGRAM_LIMIT_EXCEEDED, peer: zero_peer() },
+                _ ->
+                    NetworkPeerResult {
+                        err: PEER_OK,
+                        peer: BuildNetworkPeer {
+                            family: ADDR_V4,
+                            v4_octets: octets,
+                            v6_octets: [
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8
+                            ],
+                            port: port,
+                            flowinfo: 0u32,
+                            scope_id: 0u32,
+                            max_datagram_bytes: max_datagram_bytes
+                        }
+                    }
+            }
+    }
+}
+
+public machine peer_new_v6(
+    octets: [u8; 16],
+    port: u16,
+    flowinfo: u32,
+    scope_id: u32,
+    max_datagram_bytes: u16
+) -> NetworkPeerResult {
+    match port == 0u16 || v6_is_unspecified_canonical(@octets) {
+        true -> NetworkPeerResult { err: PEER_ERR_ZERO_PORT_OR_UNSPECIFIED, peer: zero_peer() },
+        _ ->
+            match flowinfo != 0u32 {
+                true -> NetworkPeerResult { err: PEER_ERR_NONZERO_FLOWINFO, peer: zero_peer() },
+                _ ->
+                    match max_datagram_bytes > MAX_UDP_DATAGRAM_BYTES {
+                        true -> NetworkPeerResult { err: PEER_ERR_DATAGRAM_LIMIT_EXCEEDED, peer: zero_peer() },
+                        _ ->
+                            NetworkPeerResult {
+                                err: PEER_OK,
+                                peer: BuildNetworkPeer {
+                                    family: ADDR_V6,
+                                    v4_octets: [0u8, 0u8, 0u8, 0u8],
+                                    v6_octets: octets,
+                                    port: port,
+                                    flowinfo: flowinfo,
+                                    scope_id: scope_id,
+                                    max_datagram_bytes: max_datagram_bytes
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine peer_is_loopback(
+    peer: @BuildNetworkPeer
+) -> bool {
+    match peer.family {
+        0u8 -> v4_is_loopback(@peer.v4_octets),
+        1u8 -> v6_is_loopback_canonical(@peer.v6_octets),
+        _ -> false
+    }
+}
+
+// Mirrors `BuildNetworkPeer::physical_authority`: returns bitmask of
+// `AUTH_HOST_NETWORK_STACK` (always) plus `AUTH_OFF_MACHINE_NETWORK_TRANSMIT`
+// for any non-loopback destination.
+public machine peer_physical_authority_mask(
+    peer: @BuildNetworkPeer
+) -> u8 {
+    match peer_is_loopback(peer) {
+        true -> AUTH_HOST_NETWORK_STACK,
+        _ -> AUTH_HOST_NETWORK_STACK | AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+    }
+}
+
+public machine peer_eq(
+    a: @BuildNetworkPeer,
+    b: @BuildNetworkPeer
+) -> bool
+    terminates?
+{
+    match a.family == b.family && a.port == b.port && a.flowinfo == b.flowinfo && a.scope_id == b.scope_id && a.max_datagram_bytes == b.max_datagram_bytes {
+        true ->
+            match a.family {
+                0u8 ->
+                    a.v4_octets[0] == b.v4_octets[0] && a.v4_octets[1] == b.v4_octets[1] && a.v4_octets[2] == b.v4_octets[2] && a.v4_octets[3] == b.v4_octets[3],
+                1u8 -> |tp|::bytes_eq(@a.v6_octets[..], @b.v6_octets[..]),
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+// Encodes `BuildNetworkPeer` in exact `record_storage::Record` wire format:
+// V4: tag(0) || seq_u64(4) || octets[4] || port(u16) || max_datagram_bytes(u16)
+// V6: tag(1) || seq_u64(16) || octets[16] || port(u16) || flowinfo(u32) || scope_id(u32) || max_datagram_bytes(u16)
+public machine write_network_peer(
+    peer: @BuildNetworkPeer,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> PeerCodecStatus
+    terminates?
+{
+    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+    match enter.code == |lim|::REC_OK {
+        true -> {
+            let res: PeerCodecStatus = write_body(peer, w, out);
+            |rw|::rw_leave_record(w);
+            res
+        },
+        _ -> PeerCodecStatus {
+                code: PEER_CODEC_ERR_RECORD,
+                detail: enter.code,
+                bytes_written: 0u64
+            }
+    }
+
+    machine write_body(
+        peer: @BuildNetworkPeer,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> PeerCodecStatus
+        terminates?
+    {
+        match peer.family {
+            0u8 -> write_v4(peer, w, out),
+            1u8 -> write_v6(peer, w, out),
+            _ -> PeerCodecStatus {
+                    code: PEER_CODEC_ERR_UNKNOWN_VARIANT,
+                    detail: peer.family,
+                    bytes_written: 0u64
+                }
+        }
+    }
+
+    machine write_v4(
+        peer: @BuildNetworkPeer,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> PeerCodecStatus
+        terminates?
+    {
+        let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
+        match s0.code == |lim|::REC_OK {
+            true -> {
+                let s1: |lim|::RecordStatus = |rw|::rw_sequence(w, out, 4u64);
+                match s1.code == |lim|::REC_OK {
+                    true -> {
+                        let s2: |lim|::RecordStatus = |rw|::rw_extend(w, out, @peer.v4_octets[..]);
+                        match s2.code == |lim|::REC_OK {
+                            true -> {
+                                let s3: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.port);
+                                match s3.code == |lim|::REC_OK {
+                                    true -> write_max_dgram(peer, w, out),
+                                    _ -> PeerCodecStatus {
+                                            code: PEER_CODEC_ERR_RECORD,
+                                            detail: s3.code,
+                                            bytes_written: 0u64
+                                        }
+                                }
+                            },
+                            _ -> PeerCodecStatus {
+                                    code: PEER_CODEC_ERR_RECORD,
+                                    detail: s2.code,
+                                    bytes_written: 0u64
+                                }
+                        }
+                    },
+                    _ -> PeerCodecStatus {
+                            code: PEER_CODEC_ERR_RECORD,
+                            detail: s1.code,
+                            bytes_written: 0u64
+                        }
+                }
+            },
+            _ -> PeerCodecStatus {
+                    code: PEER_CODEC_ERR_RECORD,
+                    detail: s0.code,
+                    bytes_written: 0u64
+                }
+        }
+    }
+
+    machine write_v6(
+        peer: @BuildNetworkPeer,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> PeerCodecStatus
+        terminates?
+    {
+        let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 1u8);
+        match s0.code == |lim|::REC_OK {
+            true -> {
+                let s1: |lim|::RecordStatus = |rw|::rw_sequence(w, out, 16u64);
+                match s1.code == |lim|::REC_OK {
+                    true -> {
+                        let s2: |lim|::RecordStatus = |rw|::rw_extend(w, out, @peer.v6_octets[..]);
+                        match s2.code == |lim|::REC_OK {
+                            true -> {
+                                let s3: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.port);
+                                match s3.code == |lim|::REC_OK {
+                                    true -> {
+                                        let s4: |lim|::RecordStatus = |rw|::rw_write_u32(w, out, peer.flowinfo);
+                                        match s4.code == |lim|::REC_OK {
+                                            true -> {
+                                                let s5: |lim|::RecordStatus = |rw|::rw_write_u32(w, out, peer.scope_id);
+                                                match s5.code == |lim|::REC_OK {
+                                                    true -> write_max_dgram(peer, w, out),
+                                                    _ -> PeerCodecStatus {
+                                                            code: PEER_CODEC_ERR_RECORD,
+                                                            detail: s5.code,
+                                                            bytes_written: 0u64
+                                                        }
+                                                }
+                                            },
+                                            _ -> PeerCodecStatus {
+                                                    code: PEER_CODEC_ERR_RECORD,
+                                                    detail: s4.code,
+                                                    bytes_written: 0u64
+                                                }
+                                        }
+                                    },
+                                    _ -> PeerCodecStatus {
+                                            code: PEER_CODEC_ERR_RECORD,
+                                            detail: s3.code,
+                                            bytes_written: 0u64
+                                        }
+                                }
+                            },
+                            _ -> PeerCodecStatus {
+                                    code: PEER_CODEC_ERR_RECORD,
+                                    detail: s2.code,
+                                    bytes_written: 0u64
+                                }
+                        }
+                    },
+                    _ -> PeerCodecStatus {
+                            code: PEER_CODEC_ERR_RECORD,
+                            detail: s1.code,
+                            bytes_written: 0u64
+                        }
+                }
+            },
+            _ -> PeerCodecStatus {
+                    code: PEER_CODEC_ERR_RECORD,
+                    detail: s0.code,
+                    bytes_written: 0u64
+                }
+        }
+    }
+
+    machine write_max_dgram(
+        peer: @BuildNetworkPeer,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> PeerCodecStatus
+        terminates?
+    {
+        let s: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.max_datagram_bytes);
+        match s.code == |lim|::REC_OK {
+            true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: w.pos },
+            _ -> PeerCodecStatus {
+                    code: PEER_CODEC_ERR_RECORD,
+                    detail: s.code,
+                    bytes_written: 0u64
+                }
+        }
+    }
+}
+
+machine copy_v6_octets(
+    src: @[u8],
+    out: @mutable [u8; 16]
+)
+    requires src.length == 16u64
+    terminates?
+{
+    walk(src, out, 0u64)
+
+    machine walk(
+        src: @[u8],
+        out: @mutable [u8; 16],
+        i: u64
+    )
+        requires src.length == 16u64 && i <= 16u64
+        terminates?
+    {
+        transition i < 16u64 {
+            true -> {
+                out[i] = src[i];
+                walk(src, out, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
+}
+
+// Decodes and validates a `BuildNetworkPeer` record from `RecordReader`.
+public machine read_network_peer(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    out_peer: @mutable BuildNetworkPeer
+) -> PeerCodecStatus
+    terminates?
+{
+    let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
+    match enter.code == |lim|::REC_OK {
+        true -> {
+            let res: PeerCodecStatus = read_body(r, bytes, out_peer);
+            |rr|::rr_leave_record(r);
+            res
+        },
+        _ -> PeerCodecStatus {
+                code: PEER_CODEC_ERR_RECORD,
+                detail: enter.code,
+                bytes_written: 0u64
+            }
+    }
+
+    machine read_body(
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out_peer: @mutable BuildNetworkPeer
+    ) -> PeerCodecStatus
+        terminates?
+    {
+        let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+        match tag.status.code == |lim|::REC_OK {
+            true ->
+                match tag.value {
+                    0u8 -> read_v4(r, bytes, out_peer),
+                    1u8 -> read_v6(r, bytes, out_peer),
+                    _ -> PeerCodecStatus {
+                            code: PEER_CODEC_ERR_UNKNOWN_VARIANT,
+                            detail: tag.value,
+                            bytes_written: 0u64
+                        }
+                },
+            _ -> PeerCodecStatus {
+                    code: PEER_CODEC_ERR_RECORD,
+                    detail: tag.status.code,
+                    bytes_written: 0u64
+                }
+        }
+    }
+
+    machine copy_peer(
+        dst: @mutable BuildNetworkPeer,
+        src: BuildNetworkPeer
+    ) {
+        dst.family = src.family;
+        dst.v4_octets = src.v4_octets;
+        dst.v6_octets = src.v6_octets;
+        dst.port = src.port;
+        dst.flowinfo = src.flowinfo;
+        dst.scope_id = src.scope_id;
+        dst.max_datagram_bytes = src.max_datagram_bytes;
+    }
+
+    machine read_v4(
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out_peer: @mutable BuildNetworkPeer
+    ) -> PeerCodecStatus
+        terminates?
+    {
+        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
+        match seq.status.code == |lim|::REC_OK {
+            true ->
+                match seq.value == 4u64 {
+                    true -> {
+                        let tr: |rr|::TakeResult = |rr|::rr_take(r, bytes, 4u64);
+                        match tr.status.code == |lim|::REC_OK {
+                            true ->
+                                match tr.start <= tr.end && tr.end <= bytes.length && tr.end - tr.start == 4u64 {
+                                    true -> {
+                                        let octs: @[u8] = @bytes[tr.start..tr.end];
+                                        let o: [u8; 4] = [octs[0], octs[1], octs[2], octs[3]];
+                                        let pr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                        match pr.status.code == |lim|::REC_OK {
+                                            true -> {
+                                                let mr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                                match mr.status.code == |lim|::REC_OK {
+                                                    true -> {
+                                                        let checked: NetworkPeerResult = peer_new_v4(o, pr.value, mr.value);
+                                                        match checked.err == PEER_OK {
+                                                            true -> {
+                                                                copy_peer(out_peer, checked.peer);
+                                                                PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: r.position }
+                                                            },
+                                                            _ -> PeerCodecStatus {
+                                                                    code: PEER_CODEC_ERR_INVALID_PEER,
+                                                                    detail: checked.err,
+                                                                    bytes_written: 0u64
+                                                                }
+                                                        }
+                                                    },
+                                                    _ -> PeerCodecStatus {
+                                                            code: PEER_CODEC_ERR_RECORD,
+                                                            detail: mr.status.code,
+                                                            bytes_written: 0u64
+                                                        }
+                                                }
+                                            },
+                                            _ -> PeerCodecStatus {
+                                                    code: PEER_CODEC_ERR_RECORD,
+                                                    detail: pr.status.code,
+                                                    bytes_written: 0u64
+                                                }
+                                        }
+                                    },
+                                    _ -> PeerCodecStatus {
+                                            code: PEER_CODEC_ERR_RECORD,
+                                            detail: |lim|::REC_ERR_TRUNCATED,
+                                            bytes_written: 0u64
+                                        }
+                                },
+                            _ -> PeerCodecStatus {
+                                    code: PEER_CODEC_ERR_RECORD,
+                                    detail: tr.status.code,
+                                    bytes_written: 0u64
+                                }
+                        }
+                    },
+                    _ -> PeerCodecStatus {
+                            code: PEER_CODEC_ERR_BAD_OCTET_LEN,
+                            detail: 4u8,
+                            bytes_written: 0u64
+                        }
+                },
+            _ -> PeerCodecStatus {
+                    code: PEER_CODEC_ERR_RECORD,
+                    detail: seq.status.code,
+                    bytes_written: 0u64
+                }
+        }
+    }
+
+    machine read_v6(
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out_peer: @mutable BuildNetworkPeer
+    ) -> PeerCodecStatus
+        terminates?
+    {
+        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
+        match seq.status.code == |lim|::REC_OK {
+            true ->
+                match seq.value == 16u64 {
+                    true -> {
+                        let tr: |rr|::TakeResult = |rr|::rr_take(r, bytes, 16u64);
+                        match tr.status.code == |lim|::REC_OK {
+                            true ->
+                                match tr.start <= tr.end && tr.end <= bytes.length && tr.end - tr.start == 16u64 {
+                                    true -> {
+                                        mutable o: [u8; 16];
+                                        copy_v6_octets(@bytes[tr.start..tr.end], @mutable o);
+                                        let pr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                        match pr.status.code == |lim|::REC_OK {
+                                            true -> {
+                                                let fl: |rr|::ReadU32Res = |rr|::rr_read_u32(r, bytes);
+                                                match fl.status.code == |lim|::REC_OK {
+                                                    true -> {
+                                                        let sc: |rr|::ReadU32Res = |rr|::rr_read_u32(r, bytes);
+                                                        match sc.status.code == |lim|::REC_OK {
+                                                            true -> {
+                                                                let mr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                                                match mr.status.code == |lim|::REC_OK {
+                                                                    true -> {
+                                                                        let checked: NetworkPeerResult = peer_new_v6(o, pr.value, fl.value, sc.value, mr.value);
+                                                                        match checked.err == PEER_OK {
+                                                                            true -> {
+                                                                                copy_peer(out_peer, checked.peer);
+                                                                                PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: r.position }
+                                                                            },
+                                                                            _ ->
+                                                                                PeerCodecStatus {
+                                                                                    code: PEER_CODEC_ERR_INVALID_PEER,
+                                                                                    detail: checked.err,
+                                                                                    bytes_written: 0u64
+                                                                                }
+                                                                        }
+                                                                    },
+                                                                    _ ->
+                                                                        PeerCodecStatus {
+                                                                            code: PEER_CODEC_ERR_RECORD,
+                                                                            detail: mr.status.code,
+                                                                            bytes_written: 0u64
+                                                                        }
+                                                                }
+                                                            },
+                                                            _ -> PeerCodecStatus {
+                                                                    code: PEER_CODEC_ERR_RECORD,
+                                                                    detail: sc.status.code,
+                                                                    bytes_written: 0u64
+                                                                }
+                                                        }
+                                                    },
+                                                    _ -> PeerCodecStatus {
+                                                            code: PEER_CODEC_ERR_RECORD,
+                                                            detail: fl.status.code,
+                                                            bytes_written: 0u64
+                                                        }
+                                                }
+                                            },
+                                            _ -> PeerCodecStatus {
+                                                    code: PEER_CODEC_ERR_RECORD,
+                                                    detail: pr.status.code,
+                                                    bytes_written: 0u64
+                                                }
+                                        }
+                                    },
+                                    _ -> PeerCodecStatus {
+                                            code: PEER_CODEC_ERR_RECORD,
+                                            detail: |lim|::REC_ERR_TRUNCATED,
+                                            bytes_written: 0u64
+                                        }
+                                },
+                            _ -> PeerCodecStatus {
+                                    code: PEER_CODEC_ERR_RECORD,
+                                    detail: tr.status.code,
+                                    bytes_written: 0u64
+                                }
+                        }
+                    },
+                    _ -> PeerCodecStatus {
+                            code: PEER_CODEC_ERR_BAD_OCTET_LEN,
+                            detail: 16u8,
+                            bytes_written: 0u64
+                        }
+                },
+            _ -> PeerCodecStatus {
+                    code: PEER_CODEC_ERR_RECORD,
+                    detail: seq.status.code,
+                    bytes_written: 0u64
+                }
+        }
+    }
+}
+
+public machine operation_datagram_peer(
+    op: @RestrictedBuildOperation
+) -> OptNetworkPeer {
+    match op.kind == OP_SEND_DATAGRAM || op.kind == OP_RECEIVE_DATAGRAM {
+        true -> OptNetworkPeer { some: true, peer: op.peer },
+        _ -> OptNetworkPeer { some: false, peer: zero_peer() }
+    }
+}
+
+public machine request_for_udp(
+    access: u8,
+    peer: BuildNetworkPeer,
+    call_path: TextRange,
+    bounds: RestrictedBuildBounds,
+    has_exec_profile: bool,
+    exec_profile: u8
+) -> RestrictedBuildRequest {
+    let op_kind: u8 = match access == DATAGRAM_SEND {
+        true -> OP_SEND_DATAGRAM,
+        _ -> OP_RECEIVE_DATAGRAM
+    };
+    mutable zero_prog: RestrictedProgramLaunch;
+    RestrictedBuildRequest {
+        has_call_path: true,
+        call_path: call_path,
+        operation: RestrictedBuildOperation { kind: op_kind, program: zero_prog, peer: peer },
+        read_grants: TextRange { start: 0u64, end: 0u64 },
+        write_grants: TextRange { start: 0u64, end: 0u64 },
+        bounds: bounds,
+        has_build_execution_profile: has_exec_profile,
+        build_execution_profile: exec_profile,
+        has_selected_target_profile: false,
+        selected_target_profile: |tp|::PROFILE_NONE
+    }
+}
+
+public machine request_for_target(
+    req: RestrictedBuildRequest,
+    has_target: bool,
+    target_profile: u8
+) -> RestrictedBuildRequest {
+    mutable next: RestrictedBuildRequest = req;
+    next.has_selected_target_profile = has_target;
+    next.selected_target_profile = target_profile;
+    next
+}

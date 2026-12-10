@@ -106,6 +106,19 @@ impl BuildNetworkPeer {
     }
 }
 
+fn read_octets<const N: usize, Context>(
+    input: &mut record_storage::RecordReader<'_, Context>,
+) -> Result<[u8; N], record_storage::RecordError> {
+    let length = input.sequence::<u8>()?;
+    if length != N {
+        return Err(input.error("fixed array has another length"));
+    }
+    input
+        .take(N)?
+        .try_into()
+        .map_err(|_| input.error("fixed array construction failed"))
+}
+
 impl record_storage::Record for BuildNetworkPeer {
     fn write(
         &self,
@@ -115,12 +128,14 @@ impl record_storage::Record for BuildNetworkPeer {
             match self.address {
                 std::net::SocketAddr::V4(v4) => {
                     0u8.write(output)?;
-                    v4.ip().octets().write(output)?;
+                    output.sequence(4)?;
+                    output.extend(&v4.ip().octets())?;
                     v4.port().write(output)?;
                 }
                 std::net::SocketAddr::V6(v6) => {
                     1u8.write(output)?;
-                    v6.ip().octets().write(output)?;
+                    output.sequence(16)?;
+                    output.extend(&v6.ip().octets())?;
                     v6.port().write(output)?;
                     v6.flowinfo().write(output)?;
                     v6.scope_id().write(output)?;
@@ -136,7 +151,7 @@ impl record_storage::Record for BuildNetworkPeer {
         input.record(|input| {
             let address = match u8::read(input)? {
                 0 => {
-                    let octets = <[u8; 4]>::read(input)?;
+                    let octets = read_octets::<4, _>(input)?;
                     let port = u16::read(input)?;
                     std::net::SocketAddr::V4(std::net::SocketAddrV4::new(
                         std::net::Ipv4Addr::from(octets),
@@ -144,7 +159,7 @@ impl record_storage::Record for BuildNetworkPeer {
                     ))
                 }
                 1 => {
-                    let octets = <[u8; 16]>::read(input)?;
+                    let octets = read_octets::<16, _>(input)?;
                     let port = u16::read(input)?;
                     let flowinfo = u32::read(input)?;
                     let scope_id = u32::read(input)?;
@@ -418,5 +433,59 @@ mod tests {
         assert_eq!(scoped.read_grants(), request.read_grants());
         assert_eq!(scoped.write_grants(), request.write_grants());
         assert_eq!(scoped.bounds(), request.bounds());
+    }
+
+    #[test]
+    fn network_peer_record_round_trips_exact_wire_bytes_and_rejects_forged_records() {
+        use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+        use semantic_vocabulary::TerminalAuthorityClass::{
+            HostNetworkStack, OffMachineNetworkTransmit,
+        };
+
+        let v4 = BuildNetworkPeer::new("127.0.0.1:8080".parse().unwrap(), 512).unwrap();
+        assert_eq!(v4.physical_authority(), &[HostNetworkStack]);
+        let mapped_lo =
+            BuildNetworkPeer::new("[::ffff:127.0.0.1]:8080".parse().unwrap(), 128).unwrap();
+        assert_eq!(mapped_lo.physical_authority(), &[HostNetworkStack]);
+        let remote = BuildNetworkPeer::new("192.0.2.1:443".parse().unwrap(), 1200).unwrap();
+        assert_eq!(
+            remote.physical_authority(),
+            &[HostNetworkStack, OffMachineNetworkTransmit]
+        );
+
+        let mut writer = RecordWriter::new(RecordLimits::default());
+        v4.write(&mut writer).unwrap();
+        let mut bytes = writer.finish();
+        assert_eq!(
+            bytes,
+            [
+                0, 4, 0, 0, 0, 0, 0, 0, 0, 127, 0, 0, 1, 0x90, 0x1f, 0x00, 0x02
+            ]
+        );
+        let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+        assert_eq!(BuildNetworkPeer::read(&mut reader).unwrap(), v4);
+        reader.finish().unwrap();
+
+        // Reject forged unspecified IPv4 over the wire.
+        bytes[9] = 0;
+        bytes[12] = 0;
+        let mut forged = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+        assert!(BuildNetworkPeer::read(&mut forged).is_err());
+
+        // IPv6 wire round-trip (37 bytes) and truncation rejection.
+        let v6_addr = std::net::SocketAddrV6::new(std::net::Ipv6Addr::LOCALHOST, 9000, 0, 7);
+        let v6 =
+            BuildNetworkPeer::new(v6_addr.into(), BuildNetworkPeer::MAX_DATAGRAM_BYTES).unwrap();
+        let mut writer = RecordWriter::new(RecordLimits::default());
+        v6.write(&mut writer).unwrap();
+        let v6_bytes = writer.finish();
+        assert_eq!(v6_bytes.len(), 37);
+        let mut reader = RecordReader::<()>::new(&v6_bytes, RecordLimits::default()).unwrap();
+        assert_eq!(BuildNetworkPeer::read(&mut reader).unwrap(), v6);
+        reader.finish().unwrap();
+        let mut trunc =
+            RecordReader::<()>::new(&v6_bytes[..v6_bytes.len() - 1], RecordLimits::default())
+                .unwrap();
+        assert!(BuildNetworkPeer::read(&mut trunc).is_err());
     }
 }

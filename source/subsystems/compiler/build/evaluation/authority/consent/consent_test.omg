@@ -1,0 +1,307 @@
+// Unit tests for `source/subsystems/compiler/build/evaluation/authority/consent/`.
+// Ports all tests from `requests.rs` plus wire-exact `BuildNetworkPeer` codec
+// round-trips, IPv4-mapped IPv6 canonicalization, and physical authority checks.
+
+use {backend_target}/target_profile.omg as tp;
+use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/writer.omg as rw;
+use requests.omg as req;
+
+public data ConsentTestBufs {
+    writer: |rw|::RecordWriter;
+    reader: |rr|::RecordReader;
+    wire_buf: [u8; 128];
+    decoded: |req|::BuildNetworkPeer;
+}
+
+public trait BuildConsentTests {
+    machine run(
+        bufs: @mutable ConsentTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ConsentTestFn = machine(bufs: @mutable ConsentTestBufs) crashes? Trap terminates?;
+
+public machine with_consent_bufs<const Test: ConsentTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ConsentTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_network_scope_validation_and_canonical_loopback(
+    bufs: @mutable ConsentTestBufs
+)
+    satisfies BuildConsentTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid IPv4 loopback with 0-byte payload limit.
+    let p_v4_lo: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 0u16);
+    require_true(p_v4_lo.err == |req|::PEER_OK);
+    require_true(|req|::peer_is_loopback(@p_v4_lo.peer));
+    require_true(|req|::peer_physical_authority_mask(@p_v4_lo.peer) == |req|::AUTH_HOST_NETWORK_STACK);
+
+    // Valid IPv6 loopback with max UDP datagram limit 65507.
+    let v6_lo: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8
+    ];
+    let p_v6_lo: |req|::NetworkPeerResult = |req|::peer_new_v6(v6_lo, 8080u16, 0u32, 0u32, 65507u16);
+    require_true(p_v6_lo.err == |req|::PEER_OK);
+    require_true(|req|::peer_is_loopback(@p_v6_lo.peer));
+    require_true(|req|::peer_physical_authority_mask(@p_v6_lo.peer) == |req|::AUTH_HOST_NETWORK_STACK);
+
+    // Valid IPv4-mapped IPv6 loopback [::ffff:127.0.0.1]:8080 stays confined to loopback.
+    let v6_mapped_lo: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0xffu8,
+        0xffu8,
+        127u8,
+        0u8,
+        0u8,
+        1u8
+    ];
+    let p_mapped_lo: |req|::NetworkPeerResult = |req|::peer_new_v6(v6_mapped_lo, 8080u16, 0u32, 0u32, 128u16);
+    require_true(p_mapped_lo.err == |req|::PEER_OK);
+    require_true(|req|::peer_is_loopback(@p_mapped_lo.peer));
+    require_true(|req|::peer_physical_authority_mask(@p_mapped_lo.peer) == |req|::AUTH_HOST_NETWORK_STACK);
+
+    // Non-loopback peer requires OffMachineNetworkTransmit in addition to HostNetworkStack.
+    let p_remote: |req|::NetworkPeerResult = |req|::peer_new_v4([192u8, 0u8, 2u8, 1u8], 443u16, 1200u16);
+    require_true(p_remote.err == |req|::PEER_OK);
+    require_true(!|req|::peer_is_loopback(@p_remote.peer));
+    require_true(|req|::peer_physical_authority_mask(@p_remote.peer) == (|req|::AUTH_HOST_NETWORK_STACK | |req|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT));
+
+    // Rejections matching `requests.rs::tests`.
+    require_true(|req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 65508u16).err == |req|::PEER_ERR_DATAGRAM_LIMIT_EXCEEDED);
+    require_true(|req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 0u16, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
+    require_true(|req|::peer_new_v4([0u8, 0u8, 0u8, 0u8], 8080u16, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
+    let v6_zero: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|req|::peer_new_v6(v6_zero, 8080u16, 0u32, 0u32, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
+    let v6_mapped_zero: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0xffu8,
+        0xffu8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|req|::peer_new_v6(v6_mapped_zero, 8080u16, 0u32, 0u32, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
+    require_true(|req|::peer_new_v6(v6_lo, 8080u16, 1u32, 0u32, 8u16).err == |req|::PEER_ERR_NONZERO_FLOWINFO);
+    bufs.wire_buf[0] = 0u8;
+}
+
+public machine test_network_peer_record_storage_wire_roundtrip(
+    bufs: @mutable ConsentTestBufs
+)
+    satisfies BuildConsentTests::run
+    crashes? Trap
+    terminates?
+{
+    // IPv4 wire layout check: tag(0) + seq(4) + 127.0.0.1 + port(8080 = 0x1f90) + max(512 = 0x0200).
+    let p4: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 512u16);
+    require_true(p4.err == |req|::PEER_OK);
+    |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
+    let w4: |req|::PeerCodecStatus = |req|::write_network_peer(@p4.peer, @mutable bufs.writer, @mutable bufs.wire_buf[..]);
+    require_true(w4.code == |req|::PEER_CODEC_OK);
+    require_true(w4.bytes_written == 17u64);
+    let expected_v4: [u8; 17] = [
+        0u8,
+        4u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        127u8,
+        0u8,
+        0u8,
+        1u8,
+        0x90u8,
+        0x1fu8,
+        0x00u8,
+        0x02u8
+    ];
+    require_true(|tp|::bytes_eq(@bufs.wire_buf[0u64..17u64], @expected_v4[..]));
+
+    let init4: |lim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, 17u64, |lim|::record_limits_default());
+    require_true(init4.code == |lim|::REC_OK);
+    let r4: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..17u64], @mutable bufs.decoded);
+    require_true(r4.code == |req|::PEER_CODEC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_buf[0u64..17u64]).code == |lim|::REC_OK);
+    require_true(|req|::peer_eq(@p4.peer, @bufs.decoded));
+
+    // Reject unknown variant tag 2.
+    bufs.wire_buf[0] = 2u8;
+    _ = |rr|::rr_init(@mutable bufs.reader, 17u64, |lim|::record_limits_default());
+    let bad_var: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..17u64], @mutable bufs.decoded);
+    require_true(bad_var.code == |req|::PEER_CODEC_ERR_UNKNOWN_VARIANT);
+
+    // Reject forged unspecified IPv4 over the wire.
+    bufs.wire_buf[0] = 0u8;
+    bufs.wire_buf[9] = 0u8;
+    bufs.wire_buf[12] = 0u8;
+    _ = |rr|::rr_init(@mutable bufs.reader, 17u64, |lim|::record_limits_default());
+    let bad_ip: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..17u64], @mutable bufs.decoded);
+    require_true(bad_ip.code == |req|::PEER_CODEC_ERR_INVALID_PEER);
+
+    // IPv6 wire roundtrip: 1 + 8 + 16 + 2 + 4 + 4 + 2 = 37 bytes.
+    let v6_lo: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8
+    ];
+    let p6: |req|::NetworkPeerResult = |req|::peer_new_v6(v6_lo, 9000u16, 0u32, 7u32, 65507u16);
+    require_true(p6.err == |req|::PEER_OK);
+    |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
+    let w6: |req|::PeerCodecStatus = |req|::write_network_peer(@p6.peer, @mutable bufs.writer, @mutable bufs.wire_buf[..]);
+    require_true(w6.code == |req|::PEER_CODEC_OK);
+    require_true(w6.bytes_written == 37u64);
+    _ = |rr|::rr_init(@mutable bufs.reader, 37u64, |lim|::record_limits_default());
+    let r6: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..37u64], @mutable bufs.decoded);
+    require_true(r6.code == |req|::PEER_CODEC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_buf[0u64..37u64]).code == |lim|::REC_OK);
+    require_true(|req|::peer_eq(@p6.peer, @bufs.decoded));
+
+    // Truncated IPv6 record rejected.
+    _ = |rr|::rr_init(@mutable bufs.reader, 36u64, |lim|::record_limits_default());
+    let trunc6: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..36u64], @mutable bufs.decoded);
+    require_true(trunc6.code == |req|::PEER_CODEC_ERR_RECORD);
+}
+
+public machine test_assigning_product_target_preserves_grants_and_profile(
+    bufs: @mutable ConsentTestBufs
+)
+    satisfies BuildConsentTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable base_bounds: |req|::RestrictedBuildBounds;
+    base_bounds.required_outputs = |req|::TextRange { start: 0u64, end: 11u64 };
+    base_bounds.artifact_only = true;
+
+    mutable zero_op: |req|::RestrictedBuildOperation;
+    zero_op.kind = |req|::OP_SCOPED_FILESYSTEM_EXECUTION;
+    let base_req: |req|::RestrictedBuildRequest = |req|::RestrictedBuildRequest {
+        has_call_path: false,
+        call_path: |req|::TextRange { start: 0u64, end: 0u64 },
+        operation: zero_op,
+        read_grants: |req|::TextRange { start: 0u64, end: 1u64 },
+        write_grants: |req|::TextRange { start: 1u64, end: 2u64 },
+        bounds: base_bounds,
+        has_build_execution_profile: true,
+        build_execution_profile: |tp|::PROFILE_LINUX_X64,
+        has_selected_target_profile: false,
+        selected_target_profile: |tp|::PROFILE_NONE
+    };
+    let scoped: |req|::RestrictedBuildRequest = |req|::request_for_target(base_req, true, |tp|::PROFILE_LINUX_ARM64);
+    require_true(scoped.has_selected_target_profile && scoped.selected_target_profile == |tp|::PROFILE_LINUX_ARM64);
+    require_true(scoped.has_build_execution_profile && scoped.build_execution_profile == |tp|::PROFILE_LINUX_X64);
+    require_true(scoped.read_grants.start == 0u64 && scoped.read_grants.end == 1u64);
+    require_true(scoped.write_grants.start == 1u64 && scoped.write_grants.end == 2u64);
+    require_true(scoped.bounds.artifact_only);
+    require_true(!|req|::operation_datagram_peer(@scoped.operation).some);
+
+    let p: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 256u16);
+    require_true(p.err == |req|::PEER_OK);
+    let udp_req: |req|::RestrictedBuildRequest = |req|::request_for_udp(
+        |req|::DATAGRAM_RECEIVE_REPLY,
+        p.peer,
+        |req|::TextRange { start: 0u64, end: 4u64 },
+        base_bounds,
+        true,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(udp_req.operation.kind == |req|::OP_RECEIVE_DATAGRAM);
+    let dp: |req|::OptNetworkPeer = |req|::operation_datagram_peer(@udp_req.operation);
+    require_true(dp.some && |req|::peer_eq(@dp.peer, @p.peer));
+    bufs.wire_buf[0] = 0u8;
+}
