@@ -1,0 +1,41 @@
+// Boundary-completion claim sources and installed provider call evidence.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence/src/{completion_claims,provider_calls}.rs` 1:1.
+
+public data CompletionClaimSource [copy] {
+    claim: u64;
+    has_entry: bool;
+    entry_input: u64;
+    has_content: bool;
+    content_root: u64;
+}
+
+public data InstalledProviderCallEvidence [copy] {
+    caller: u64;
+    invocation_site_kind: u8;
+    invocation_site_id: u64;
+    boundary: u64;
+    provider_machine: u64;
+    result_kind: u8;
+    result_id: u64;
+    scalar_arg_start: u32;
+    scalar_arg_len: u32;
+    struct_arg_start: u32;
+    struct_arg_len: u32;
+    claim_source_start: u32;
+    claim_source_len: u32;
+    receipt_start: u32;
+    receipt_len: u32;
+}
+
+public machine completion_claim_input(
+    src: CompletionClaimSource
+) -> u64 {
+    match src.has_entry {
+        true -> src.entry_input,
+        _ ->
+            match src.has_content {
+                true -> src.content_root,
+                _ -> 0u64
+            }
+    }
+}

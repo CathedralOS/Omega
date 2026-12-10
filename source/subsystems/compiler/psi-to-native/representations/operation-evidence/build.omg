@@ -1,0 +1,8 @@
+use operation_evidence_test.omg as oetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "operation_evidence" };
+    _ = builder.tests.group::<|oetest|::OperationEvidenceTests::run, |oetest|::with_evidence_bufs>();
+}

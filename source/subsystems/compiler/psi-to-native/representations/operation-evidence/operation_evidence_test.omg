@@ -1,0 +1,219 @@
+// Unit & parity tests for `source/subsystems/compiler/psi-to-native/representations/operation-evidence/`.
+// Mirrors all 3 Rust tests in `value_ranges.rs` plus `encode_value_definition_site_identity`,
+// `CompletionClaimSource`, negated comparison tightening, and `ProvedValueRanges` lookup.
+
+use completion_claims.omg as cc;
+use provenance.omg as prov;
+use value_ranges.omg as vr;
+
+public data EvidenceTestBufs {
+    m_ranges_a: |vr|::MachineValueRanges;
+    m_ranges_b: |vr|::MachineValueRanges;
+    m_ranges_empty: |vr|::MachineValueRanges;
+    proved: |vr|::ProvedValueRanges;
+}
+
+public trait OperationEvidenceTests {
+    machine run(
+        bufs: @mutable EvidenceTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data EvidenceTestFn = machine(bufs: @mutable EvidenceTestBufs) crashes? Trap terminates?;
+
+public machine with_evidence_bufs<const Test: EvidenceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: EvidenceTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_provenance_and_completion_claims(
+    bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // FunctionParameter -> 5 bytes [0, pos_le4]; BlockParameter -> 13 bytes [1, blk_le8, pos_le4]; Node -> 13 bytes [2, blk_le8, node_le4].
+    let e0: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_function_parameter(0x0102u32));
+    require_true(e0.len == 5u64 && e0.bytes[0] == 0u8 && e0.bytes[1] == 2u8 && e0.bytes[2] == 1u8);
+
+    let e1: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_block_parameter(7u64, 3u32));
+    require_true(e1.len == 13u64 && e1.bytes[0] == 1u8 && e1.bytes[1] == 7u8 && e1.bytes[9] == 3u8);
+
+    let e2: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_node(9u64, 11u32));
+    require_true(e2.len == 13u64 && e2.bytes[0] == 2u8 && e2.bytes[1] == 9u8 && e2.bytes[9] == 11u8);
+
+    // CompletionClaimSource prefers `entry_input` over `content_root`, falls back to `content_root`.
+    let c_both: |cc|::CompletionClaimSource = |cc|::CompletionClaimSource {
+        claim: 1u64,
+        has_entry: true,
+        entry_input: 10u64,
+        has_content: true,
+        content_root: 20u64
+    };
+    let c_content: |cc|::CompletionClaimSource = |cc|::CompletionClaimSource {
+        claim: 2u64,
+        has_entry: false,
+        entry_input: 0u64,
+        has_content: true,
+        content_root: 20u64
+    };
+    require_true(|cc|::completion_claim_input(c_both) == 10u64);
+    require_true(|cc|::completion_claim_input(c_content) == 20u64);
+    |vr|::machine_ranges_init(@mutable bufs.m_ranges_empty);
+    require_true(|vr|::machine_ranges_is_empty(@bufs.m_ranges_empty));
+}
+
+public machine test_value_range_bit_widths_and_scalar_types(
+    bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(0i64));
+    require_true(r0.some);
+    let u0: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r0.value);
+    let s0: |vr|::OptWidth = |vr|::value_range_signed_bit_width(r0.value);
+    require_true(u0.some && u0.bits == 0u8 && s0.some && s0.bits == 1u8);
+
+    let r15: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(15i64));
+    require_true(r15.some);
+    let u15: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r15.value);
+    let s15: |vr|::OptWidth = |vr|::value_range_signed_bit_width(r15.value);
+    require_true(u15.some && u15.bits == 4u8 && s15.some && s15.bits == 5u8);
+
+    let r255: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(255i64));
+    require_true(r255.some);
+    let u255: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r255.value);
+    let s255: |vr|::OptWidth = |vr|::value_range_signed_bit_width(r255.value);
+    require_true(u255.some && u255.bits == 8u8 && s255.some && s255.bits == 9u8);
+
+    let s8: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(-128i64), |vr|::i128_from_i64(127i64));
+    require_true(s8.some);
+    require_true(!|vr|::value_range_unsigned_bit_width(s8.value).some);
+    let sw8: |vr|::OptWidth = |vr|::value_range_signed_bit_width(s8.value);
+    require_true(sw8.some && sw8.bits == 8u8);
+
+    let neg1: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(-1i64), |vr|::i128_from_i64(0i64));
+    require_true(neg1.some);
+    require_true(!|vr|::value_range_unsigned_bit_width(neg1.value).some);
+    let swn1: |vr|::OptWidth = |vr|::value_range_signed_bit_width(neg1.value);
+    require_true(swn1.some && swn1.bits == 1u8);
+
+    // Inverted range must be rejected; u64 full range has unsigned width 64 and no signed width.
+    require_true(!|vr|::value_range_new(|vr|::i128_from_i64(10i64), |vr|::i128_from_i64(5i64)).some);
+    let full_u64: |vr|::OptValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8);
+    require_true(full_u64.some && |vr|::value_range_unsigned_bit_width(full_u64.value).bits == 64u8);
+    require_true(!|vr|::value_range_signed_bit_width(full_u64.value).some);
+
+    |vr|::machine_ranges_init(@mutable bufs.m_ranges_empty);
+    require_true(|vr|::machine_ranges_is_empty(@bufs.m_ranges_empty));
+}
+
+public machine test_proposition_tightening_and_contradiction(
+    bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let full_u64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8).value;
+    let full_i64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8).value;
+
+    // v1 < 16 && 0 <= v2 && v2 <= 255
+    |vr|::machine_ranges_init(@mutable bufs.m_ranges_a);
+    require_true(|vr|::machine_ranges_push_param(@mutable bufs.m_ranges_a, 2u64, full_i64));
+    require_true(|vr|::machine_ranges_push_param(@mutable bufs.m_ranges_a, 1u64, full_u64));
+    |vr|::machine_ranges_sort_params(@mutable bufs.m_ranges_a);
+
+    let cs: [|vr|::RangeConstraint; 3] = [
+        |vr|::RangeConstraint {
+            op: |vr|::CMP_LT,
+            negated: false,
+            lhs_is_val: true,
+            value_id: 1u64,
+            constant: |vr|::i128_from_u64(16u64)
+        },
+        |vr|::RangeConstraint {
+            op: |vr|::CMP_LE,
+            negated: false,
+            lhs_is_val: false,
+            value_id: 2u64,
+            constant: |vr|::i128_from_i64(0i64)
+        },
+        |vr|::RangeConstraint {
+            op: |vr|::CMP_LE,
+            negated: false,
+            lhs_is_val: true,
+            value_id: 2u64,
+            constant: |vr|::i128_from_i64(255i64)
+        }
+    ];
+    |vr|::apply_constraints(@mutable bufs.m_ranges_a, @cs[..]);
+
+    let r1: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@bufs.m_ranges_a, 1u64);
+    let r2: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@bufs.m_ranges_a, 2u64);
+    require_true(r1.some && |vr|::i128_eq(r1.value.min, |vr|::i128_from_u64(0u64)) && |vr|::i128_eq(r1.value.max, |vr|::i128_from_u64(15u64)));
+    require_true(|vr|::value_range_unsigned_bit_width(r1.value).bits == 4u8);
+    require_true(r2.some && |vr|::i128_eq(r2.value.min, |vr|::i128_from_i64(0i64)) && |vr|::i128_eq(r2.value.max, |vr|::i128_from_i64(255i64)));
+    require_true(|vr|::value_range_unsigned_bit_width(r2.value).bits == 8u8);
+
+    // Contradictory requires (v1 < 5 && 10 <= v1) drops interval safely.
+    |vr|::machine_ranges_init(@mutable bufs.m_ranges_b);
+    require_true(|vr|::machine_ranges_push_param(@mutable bufs.m_ranges_b, 1u64, full_u64));
+    let contra: [|vr|::RangeConstraint; 2] = [
+        |vr|::RangeConstraint {
+            op: |vr|::CMP_LT,
+            negated: false,
+            lhs_is_val: true,
+            value_id: 1u64,
+            constant: |vr|::i128_from_u64(5u64)
+        },
+        |vr|::RangeConstraint {
+            op: |vr|::CMP_LE,
+            negated: false,
+            lhs_is_val: false,
+            value_id: 1u64,
+            constant: |vr|::i128_from_u64(10u64)
+        }
+    ];
+    |vr|::apply_constraints(@mutable bufs.m_ranges_b, @contra[..]);
+    require_true(!|vr|::machine_ranges_parameter(@bufs.m_ranges_b, 1u64).some);
+
+    // ProvedValueRanges retains non-empty entries, sorts by machine_id, and looks up via binary search.
+    |vr|::machine_ranges_init(@mutable bufs.m_ranges_empty);
+    let rows: [|vr|::MachineRangesRow; 3] = [
+        |vr|::MachineRangesRow { machine_id: 20u64, ranges: bufs.m_ranges_a },
+        |vr|::MachineRangesRow { machine_id: 10u64, ranges: bufs.m_ranges_empty },
+        |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_b }
+    ];
+    |vr|::proved_ranges_from_entries(@rows[..], @mutable bufs.proved);
+    require_true(bufs.proved.count == 2u64);
+    require_true(|vr|::proved_ranges_find_machine_idx(@bufs.proved, 10u64) == |vr|::VR_MAX_MACHINES);
+    let idx20: u64 = |vr|::proved_ranges_find_machine_idx(@bufs.proved, 20u64);
+    require_true(idx20 == 1u64);
+}

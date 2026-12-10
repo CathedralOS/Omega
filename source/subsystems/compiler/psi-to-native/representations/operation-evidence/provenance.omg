@@ -1,0 +1,150 @@
+// Psi operation/edge provenance, work settlements, effect links, value
+// definition sites, and canonical site-identity encoding.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence/src/provenance.rs` 1:1.
+
+public const PROV_OPERATION: u8 = 0u8;
+public const PROV_EDGE: u8 = 1u8;
+
+public const DEF_FUNC_PARAM: u8 = 0u8;
+public const DEF_BLOCK_PARAM: u8 = 1u8;
+public const DEF_NODE: u8 = 2u8;
+
+public const OWN_CLAIM_TRANSFER: u8 = 0u8;
+public const OWN_CLAIM_COMPLETION: u8 = 1u8;
+public const OWN_CLEANUP: u8 = 2u8;
+public const OWN_STRUCTURAL_RETURN: u8 = 3u8;
+public const OWN_CRASH_FRONTIER: u8 = 4u8;
+public const OWN_EXTERNAL_COMPLETION_FRONTIER: u8 = 5u8;
+
+public data PsiProvenance [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data WorkSettlement [copy] {
+    site: PsiProvenance;
+    units: u64;
+}
+
+public data EffectLink [copy] {
+    input: u64;
+    output: u64;
+}
+
+public data ValueDefinitionSite [copy] {
+    kind: u8;
+    block: u64;
+    position_or_node: u32;
+}
+
+public data EncodedSiteIdentity [copy] {
+    len: u64;
+    bytes: [u8; 13];
+}
+
+public data ValueDefinition [copy] {
+    value: u64;
+    scalar_kind: u8;
+    scalar_bits: u16;
+    scalar_signed: bool;
+    site: ValueDefinitionSite;
+}
+
+public machine prov_operation(
+    op_id: u64
+) -> PsiProvenance {
+    PsiProvenance { kind: PROV_OPERATION, id: op_id }
+}
+
+public machine prov_edge(
+    edge_id: u64
+) -> PsiProvenance {
+    PsiProvenance { kind: PROV_EDGE, id: edge_id }
+}
+
+public machine site_function_parameter(
+    position: u32
+) -> ValueDefinitionSite {
+    ValueDefinitionSite {
+        kind: DEF_FUNC_PARAM,
+        block: 0u64,
+        position_or_node: position
+    }
+}
+
+public machine site_block_parameter(
+    block: u64,
+    position: u32
+) -> ValueDefinitionSite {
+    ValueDefinitionSite {
+        kind: DEF_BLOCK_PARAM,
+        block: block,
+        position_or_node: position
+    }
+}
+
+public machine site_node(
+    block: u64,
+    node: u32
+) -> ValueDefinitionSite {
+    ValueDefinitionSite { kind: DEF_NODE, block: block, position_or_node: node }
+}
+
+machine put_u32_le(
+    buf: @mutable [u8; 13],
+    off: u64,
+    v: u32
+)
+    requires off <= 9u64
+{
+    buf[off] = (v & 255u32) as u8;
+    buf[off + 1u64] = ((v >> 8u32) & 255u32) as u8;
+    buf[off + 2u64] = ((v >> 16u32) & 255u32) as u8;
+    buf[off + 3u64] = ((v >> 24u32) & 255u32) as u8;
+}
+
+machine put_u64_le(
+    buf: @mutable [u8; 13],
+    off: u64,
+    v: u64
+)
+    requires off <= 5u64
+{
+    buf[off] = (v & 255u64) as u8;
+    buf[off + 1u64] = ((v >> 8u64) & 255u64) as u8;
+    buf[off + 2u64] = ((v >> 16u64) & 255u64) as u8;
+    buf[off + 3u64] = ((v >> 24u64) & 255u64) as u8;
+    buf[off + 4u64] = ((v >> 32u64) & 255u64) as u8;
+    buf[off + 5u64] = ((v >> 40u64) & 255u64) as u8;
+    buf[off + 6u64] = ((v >> 48u64) & 255u64) as u8;
+    buf[off + 7u64] = ((v >> 56u64) & 255u64) as u8;
+}
+
+// Canonical little-endian site identity encoding matching Rust `encode_value_definition_site_identity`.
+public machine encode_value_definition_site_identity(
+    site: ValueDefinitionSite
+) -> EncodedSiteIdentity {
+    mutable out: EncodedSiteIdentity;
+    match site.kind {
+        0u8 -> {
+            out.len = 5u64;
+            out.bytes[0] = 0u8;
+            put_u32_le(@mutable out.bytes, 1u64, site.position_or_node);
+            out
+        },
+        1u8 -> {
+            out.len = 13u64;
+            out.bytes[0] = 1u8;
+            put_u64_le(@mutable out.bytes, 1u64, site.block);
+            put_u32_le(@mutable out.bytes, 9u64, site.position_or_node);
+            out
+        },
+        _ -> {
+            out.len = 13u64;
+            out.bytes[0] = 2u8;
+            put_u64_le(@mutable out.bytes, 1u64, site.block);
+            put_u32_le(@mutable out.bytes, 9u64, site.position_or_node);
+            out
+        }
+    }
+}
