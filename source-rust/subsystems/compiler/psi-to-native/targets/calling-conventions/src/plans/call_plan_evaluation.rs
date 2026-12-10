@@ -88,7 +88,7 @@ fn evaluate_policy_call_plan(
         CallingPolicy::MicrosoftX64 => evaluate_microsoft_x64(signature),
         CallingPolicy::SystemVAMD64 => evaluate_system_v_amd64(signature),
         CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => {
-            evaluate_aapcs64(policy, signature)
+            evaluate_aapcs64(policy, signature, &AARCH64_INTEGER_INPUTS[..8])
         }
         CallingPolicy::LinuxSyscallX86_64 => evaluate_linux_syscall_x86_64(signature),
         CallingPolicy::LinuxSyscallAarch64 => evaluate_linux_syscall_aarch64(signature),
@@ -627,7 +627,7 @@ fn evaluate_system_v_amd64(signature: &CallSignature) -> Result<CallPlan, PlanDi
     Ok(plan)
 }
 
-const AAPCS64_INTEGER_REGISTERS: [MachineRegister; 8] = [
+const AARCH64_INTEGER_INPUTS: [MachineRegister; 15] = [
     MachineRegister::Aarch64X(0),
     MachineRegister::Aarch64X(1),
     MachineRegister::Aarch64X(2),
@@ -636,17 +636,50 @@ const AAPCS64_INTEGER_REGISTERS: [MachineRegister; 8] = [
     MachineRegister::Aarch64X(5),
     MachineRegister::Aarch64X(6),
     MachineRegister::Aarch64X(7),
+    MachineRegister::Aarch64X(9),
+    MachineRegister::Aarch64X(10),
+    MachineRegister::Aarch64X(11),
+    MachineRegister::Aarch64X(12),
+    MachineRegister::Aarch64X(13),
+    MachineRegister::Aarch64X(14),
+    MachineRegister::Aarch64X(15),
 ];
+
+/// Select the private integer bank only for signatures with canonical scalar
+/// call rows. Other signatures use their ordinary target convention.
+pub fn evaluate_direct_only_call_plan(
+    policy: CallingPolicy,
+    signature: &CallSignature,
+) -> Result<CallPlan, PlanDiagnostic> {
+    let single_integer = |shape: &ValueShape| {
+        shape.class == ValueClass::Integer && matches!(shape.byte_size, 1 | 2 | 4 | 8)
+    };
+    if !policy.is_aapcs64()
+        || signature.parameters.len() <= 8
+        || !signature
+            .parameters
+            .iter()
+            .chain(&signature.result)
+            .all(single_integer)
+    {
+        return evaluate_call_plan(policy, signature);
+    }
+    validate_signature_shapes(policy, signature)?;
+    let plan = evaluate_aapcs64(policy, signature, &AARCH64_INTEGER_INPUTS)?;
+    validate_call_plan(&plan, signature)?;
+    Ok(plan)
+}
 
 fn evaluate_aapcs64(
     policy: CallingPolicy,
     signature: &CallSignature,
+    integer_registers: &[MachineRegister],
 ) -> Result<CallPlan, PlanDiagnostic> {
     debug_assert!(policy.is_aapcs64());
     let mut plan = evaluate_split_bank_call(
         policy,
         signature,
-        &AAPCS64_INTEGER_REGISTERS,
+        integer_registers,
         8,
         MachineRegister::Aarch64V,
         NativeCallingConvention::Aapcs64.integer_result_registers(),
@@ -1028,7 +1061,7 @@ fn evaluate_linux_syscall_aarch64(signature: &CallSignature) -> Result<CallPlan,
     evaluate_syscall(
         CallingPolicy::LinuxSyscallAarch64,
         signature,
-        &AAPCS64_INTEGER_REGISTERS[..6],
+        &AARCH64_INTEGER_INPUTS[..6],
         MachineRegister::Aarch64X(8),
         MachineRegister::Aarch64X(0),
         CallingPolicy::LinuxSyscallAarch64.ordinary_clobbers(),

@@ -223,6 +223,8 @@ impl TargetReach {
         }
         callback_entries.sort_by_key(|(key, _)| *key);
         let mut visited = vec![false; module.machines.len()];
+        // Classify every incoming edge, including edges to already visited
+        // bodies. An export, callback or address use overrides any direct call.
         let mut direct_only = vec![true; module.machines.len()];
         let mut pending = Vec::with_capacity(1 + extra_roots.len());
         pending.push((entry, false));
@@ -450,7 +452,6 @@ impl TargetReach {
                 let body = &module.machines[pos];
                 (visited[pos]
                     && direct_only[pos]
-                    && body.parameters.len() > 8
                     && body
                         .blocks
                         .iter()

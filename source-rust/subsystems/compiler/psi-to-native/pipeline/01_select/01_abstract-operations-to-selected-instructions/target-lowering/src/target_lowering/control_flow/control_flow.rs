@@ -711,6 +711,7 @@ pub(crate) fn lower(
                     function,
                     target,
                     functions,
+                    scalar_abis,
                     structural_types,
                     &prepared,
                     &parameters_by_place,

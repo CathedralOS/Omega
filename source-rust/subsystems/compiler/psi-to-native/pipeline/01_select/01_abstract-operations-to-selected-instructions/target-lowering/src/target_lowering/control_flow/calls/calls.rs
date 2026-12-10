@@ -42,6 +42,7 @@ pub(crate) fn lower_no_normal(
     function: &AbstractFunction,
     target: NativeTarget,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
@@ -82,6 +83,7 @@ pub(crate) fn lower_no_normal(
     let signature = super::call_signature::prepare(
         function.machine,
         AbstractCallSignature::Machine(declaration),
+        scalar_abis.get(callee),
         target,
         types,
     )?;
@@ -284,7 +286,14 @@ pub(crate) fn lower_call(
             .into(),
             None,
         ),
-        CallContract::Ordinary => ordinary_contract(&call, declaration, function, target, types)?,
+        CallContract::Ordinary => ordinary_contract(
+            &call,
+            declaration,
+            callee_function.and_then(|f| scalar_abis.get(&f.machine)),
+            function,
+            target,
+            types,
+        )?,
     };
     let moved = super::references::moved_argument_leaves(live, call.structural_arguments);
     let stored = super::references::stage_stored_effects(
@@ -514,7 +523,14 @@ fn published_scalar_contract(
         &calling_conventions::terminal_layout::StructuralLayouts::default(),
         calling_conventions::CallingPolicy::native_for_target(target),
     )?
-    .plan(target)?;
+    .bind_scalar_plan(
+        &scalar_abis
+            .get(&callee)
+            .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?
+            .call_plan,
+        target,
+    )
+    .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?;
     if call.scalar_arguments.len() != callee_function.parameters.len()
         || call.scalar_arguments.len() != call_plan.parameters.len()
     {
@@ -593,6 +609,7 @@ fn require_exact_target_abi(
 fn ordinary_contract(
     call: &Invocation<'_>,
     declaration: AbstractCallSignature<'_>,
+    abi: Option<&ScalarFunctionAbi>,
     function: &AbstractFunction,
     target: NativeTarget,
     types: &StructuralTypeLookup<'_>,
@@ -639,7 +656,8 @@ fn ordinary_contract(
             Some(structural_result_home(call, declaration, function, types)?)
         }
     };
-    let signature = super::call_signature::prepare(function.machine, declaration, target, types)?;
+    let signature =
+        super::call_signature::prepare(function.machine, declaration, abi, target, types)?;
     Ok((signature, home))
 }
 

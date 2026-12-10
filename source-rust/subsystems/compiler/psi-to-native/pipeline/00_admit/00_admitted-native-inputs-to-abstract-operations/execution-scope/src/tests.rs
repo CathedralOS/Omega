@@ -104,6 +104,14 @@ fn graph() -> TerminalModule {
 }
 
 fn scope(module: TerminalModule, target: &str) -> Result<TargetReach, NativeExecutionScopeError> {
+    scope_with_roots(module, target, &[])
+}
+
+fn scope_with_roots(
+    module: TerminalModule,
+    target: &str,
+    extra_roots: &[MachineId],
+) -> Result<TargetReach, NativeExecutionScopeError> {
     let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
     let artifact =
         terminal_codec::CanonicalTerminalArtifact::from_parts(module, record, None).unwrap();
@@ -124,7 +132,7 @@ fn scope(module: TerminalModule, target: &str) -> Result<TargetReach, NativeExec
         entry_call: None,
         adapters: &[],
         callbacks: &[],
-        extra_roots: &[],
+        extra_roots,
     })
 }
 
@@ -842,4 +850,20 @@ fn wasm_target_admits_portable_operations_and_rejects_asm_and_hardware_privilege
             .to_string();
         assert!(err.contains("WebAssembly"), "{err}");
     }
+}
+
+#[test]
+fn an_additional_entry_cannot_acquire_a_private_calling_convention() {
+    let mut module = graph();
+    module.machines[0].blocks[0].operations[0].kind = call(2);
+    assert_eq!(
+        scope(module.clone(), "linux_arm64").unwrap().direct_only,
+        [machine_id(2), machine_id(3)]
+    );
+    assert_eq!(
+        scope_with_roots(module, "linux_arm64", &[machine_id(2)])
+            .unwrap()
+            .direct_only,
+        [machine_id(3)]
+    );
 }

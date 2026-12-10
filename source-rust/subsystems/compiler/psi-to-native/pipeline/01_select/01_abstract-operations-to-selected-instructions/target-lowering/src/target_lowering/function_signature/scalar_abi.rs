@@ -78,54 +78,24 @@ pub(crate) fn derive_fixed_scalar_function_abi(
     let call_plan = match selected {
         // The register return was admitted against this exact plan before inlining.
         Some(plan) => plan.clone(),
-        None if direct_only
-            && target.architecture == target::Architecture::Aarch64
-            && function.parameters.len() > 8
-            && parameter_types_and_shapes
-                .iter()
-                .all(|(_, shape)| single_integer(*shape))
-            && result_shape.is_none_or(single_integer) =>
-        {
-            let count = function.parameters.len().min(15);
-            let mut plan = evaluate_call_plan(
+        None => {
+            let evaluate = if direct_only {
+                calling_conventions::evaluate_direct_only_call_plan
+            } else {
+                evaluate_call_plan
+            };
+            evaluate(
                 CallingPolicy::native_for_target(target),
                 &CallSignature {
-                    parameters: parameter_types_and_shapes[..8]
+                    parameters: parameter_types_and_shapes
                         .iter()
-                        .chain(&parameter_types_and_shapes[count..])
                         .map(|(_, shape)| *shape)
                         .collect(),
                     result: result_shape,
                 },
             )
-            .map_err(LoweringError::AbiPlan)?;
-            plan.parameters.splice(
-                8..8,
-                parameter_types_and_shapes[8..count]
-                    .iter()
-                    .zip(9..=15)
-                    .map(|((_, shape), reg)| calling_conventions::ValuePlacement {
-                        shape: *shape,
-                        locations: vec![calling_conventions::ValueLocation::register(
-                            target_vocabulary::MachineRegister::Aarch64X(reg),
-                            0,
-                            shape.byte_size,
-                        )],
-                    }),
-            );
-            plan
+            .map_err(LoweringError::AbiPlan)?
         }
-        None => evaluate_call_plan(
-            CallingPolicy::native_for_target(target),
-            &CallSignature {
-                parameters: parameter_types_and_shapes
-                    .iter()
-                    .map(|(_, shape)| *shape)
-                    .collect(),
-                result: result_shape,
-            },
-        )
-        .map_err(LoweringError::AbiPlan)?,
     };
     let result = match (function.result.scalar(), call_plan.result.as_ref()) {
         (None, None) => None,
@@ -178,9 +148,4 @@ pub(crate) fn fixed_native_scalar_shape(scalar_type: ScalarType) -> Option<Value
 }
 pub(crate) fn fixed_native_integer_shape(scalar_type: IntegerType) -> Option<ValueShape> {
     ValueShape::for_integer(scalar_type)
-}
-
-fn single_integer(shape: ValueShape) -> bool {
-    shape.class == calling_conventions::ValueClass::Integer
-        && matches!(shape.byte_size, 1 | 2 | 4 | 8)
 }

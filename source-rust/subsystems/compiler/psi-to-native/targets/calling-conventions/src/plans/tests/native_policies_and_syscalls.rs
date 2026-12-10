@@ -293,3 +293,28 @@ fn wasm_policies_evaluate_stack_placed_calls_without_hardware_registers() {
         assert_eq!(plan.entry_control, EntryControl::CallReturn);
     }
 }
+
+#[test]
+fn direct_only_integer_bank_skips_x8_and_stacks_the_sixteenth_argument() {
+    for policy in [CallingPolicy::Aapcs64, CallingPolicy::DarwinAapcs64] {
+        for arity in [8, 9, 13, 15, 16, 19] {
+            let signature = integer_signature(arity);
+            let ordinary = evaluate_call_plan(policy, &signature).unwrap();
+            let private = crate::evaluate_direct_only_call_plan(policy, &signature).unwrap();
+            assert_eq!(private.result, ordinary.result);
+            assert_eq!(private.parameters[..8], ordinary.parameters[..8]);
+            for (index, placement) in private.parameters.iter().enumerate().skip(8) {
+                let expected = if index < 15 {
+                    ValueLocation::register(MachineRegister::Aarch64X(index as u8 + 1), 0, 8)
+                } else {
+                    ValueLocation::stack((index as u32 - 15) * 8, 0, 8, 8)
+                };
+                assert_eq!(placement.locations, [expected]);
+                assert_eq!(
+                    ordinary.parameters[index].locations,
+                    [ValueLocation::stack((index as u32 - 8) * 8, 0, 8, 8)]
+                );
+            }
+        }
+    }
+}

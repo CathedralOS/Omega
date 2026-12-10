@@ -26,6 +26,7 @@ pub(crate) struct PreparedCallSignature {
 pub(crate) fn prepare(
     machine: semantic_vocabulary::MachineId,
     declaration: AbstractCallSignature<'_>,
+    abi: Option<&target_operations::ScalarFunctionAbi>,
     target: NativeTarget,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<PreparedCallSignature, LoweringError> {
@@ -75,7 +76,14 @@ pub(crate) fn prepare(
     };
     let signature =
         StructuralCallSignature::derive(&scalar_shapes, formals, result, types, policy)?;
-    let call_plan = signature.plan(target)?;
+    let call_plan = match (declaration, abi) {
+        (AbstractCallSignature::Machine(callee), Some(abi)) => {
+            signature.bind_scalar_plan(&abi.call_plan, target).ok_or(
+                LoweringError::UnitScalarCallTargetAbiMismatch(callee.machine),
+            )?
+        }
+        _ => signature.plan(target)?,
+    };
     let shapes = [scalar_shapes.as_slice(), signature.structural_shapes()].concat();
     if call_plan.parameters.len() != shapes.len() {
         return Err(LoweringError::AbiParameterCountMismatch {
