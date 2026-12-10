@@ -1,0 +1,130 @@
+// Tests for invocation-owned virtual allocation ledger, sorted host-address
+// disjointness, Wasm page growth, and in-place borrowed storage geometry.
+
+use allocation_ledger.omg as al;
+use borrowed_geometry.omg as bg;
+
+public trait StorageAllocationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_allocation_ledger_and_host_disjointness()
+    satisfies StorageAllocationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable allocs: [|al|::AllocationEntry; 16];
+    mutable hosts: [u64; 16];
+    let s0: |al|::LedgerState = |al|::ledger_new();
+
+    // 1. Allocate two contiguous 16-byte aligned spans: 16..32 (len 16) and 32..64 (len 32).
+    let r1: |al|::AllocateResult = |al|::allocate(s0, @mutable allocs[..], @hosts[..], 1u64, 16u64, 7u64);
+    require_true(r1.err == |al|::LEDGER_OK && r1.address == 16u64 && r1.state.next_address == 32u64);
+    let r2: |al|::AllocateResult = |al|::allocate(r1.state, @mutable allocs[..], @hosts[..], 2u64, 16u64, 7u64);
+    require_true(r2.err == |al|::LEDGER_OK && r2.address == 32u64 && r2.state.next_address == 64u64);
+
+    // 2. Empty range at shared endpoint 32 belongs to exact-base allocation 1 (32..64), not end of allocation 0.
+    let q_empty: |al|::RangeLookupResult = |al|::backing_for_range(@allocs[..], r2.state.alloc_count, 32u64, 0u64);
+    require_true(q_empty.found && q_empty.index == 1u64);
+    let q_interior: |al|::RangeLookupResult = |al|::backing_for_range(@allocs[..], r2.state.alloc_count, 20u64, 12u64);
+    require_true(q_interior.found && q_interior.index == 0u64);
+    let q_cross: |al|::RangeLookupResult = |al|::backing_for_range(@allocs[..], r2.state.alloc_count, 20u64, 16u64);
+    require_true(!q_cross.found);
+
+    // 3. Release retires without recycling; double-free and unknown-free refused.
+    require_true(|al|::release(@mutable allocs[..], r2.state.alloc_count, 0u64) == |al|::LEDGER_OK);
+    require_true(|al|::release(@mutable allocs[..], r2.state.alloc_count, 16u64) == |al|::LEDGER_OK);
+    require_true(|al|::release(@mutable allocs[..], r2.state.alloc_count, 16u64) == |al|::LEDGER_ERR_DOUBLE_FREE);
+    require_true(|al|::release(@mutable allocs[..], r2.state.alloc_count, 24u64) == |al|::LEDGER_ERR_UNKNOWN_FREE);
+
+    // 4. Sorted host address admission: inside emulated span [16, 64) refused; outside admitted in sorted order.
+    let h_bad: |al|::HostAdmitResult = |al|::admit_host_address(r2.state, @mutable hosts[..], 40u64);
+    require_true(h_bad.err == |al|::LEDGER_ERR_IN_EMULATED_SPAN);
+    let h1: |al|::HostAdmitResult = |al|::admit_host_address(r2.state, @mutable hosts[..], 4096u64);
+    let h2: |al|::HostAdmitResult = |al|::admit_host_address(h1.state, @mutable hosts[..], 72u64);
+    require_true(h1.err == |al|::LEDGER_OK && h2.err == |al|::LEDGER_OK && h2.state.host_count == 2u64);
+    require_true(|al|::is_host_address(@hosts[..], h2.state.host_count, 72u64));
+    require_true(|al|::is_host_address(@hosts[..], h2.state.host_count, 4096u64));
+    require_true(!|al|::is_host_address(@hosts[..], h2.state.host_count, 100u64));
+
+    // Emulated allocation at 64..80 would cover recorded host address 72 -> refused!
+    let r_overlap: |al|::AllocateResult = |al|::allocate(h2.state, @mutable allocs[..], @hosts[..], 1u64, 16u64, 7u64);
+    require_true(r_overlap.err == |al|::LEDGER_ERR_HOST_OVERLAP);
+
+    // 5. Wasm page growth: page 0 reserved -> first grow starts at page 1 (65536), 32-bit cap enforced.
+    let wg0: |al|::WasmGrowResult = |al|::wasm_grow_pages(h2.state, @mutable allocs[..], @hosts[..], 0u64, true, 9u64);
+    require_true(wg0.err == |al|::LEDGER_OK && wg0.old_pages == 1i64);
+    let wg1: |al|::WasmGrowResult = |al|::wasm_grow_pages(wg0.state, @mutable allocs[..], @hosts[..], 2u64, true, 9u64);
+    require_true(wg1.err == |al|::LEDGER_OK && wg1.old_pages == 1i64 && wg1.state.wasm_next_page == 3u64);
+    let wg_cap: |al|::WasmGrowResult = |al|::wasm_grow_pages(wg1.state, @mutable allocs[..], @hosts[..], 4094u64, true, 9u64);
+    require_true(wg_cap.err == |al|::LEDGER_ERR_PAGE_LIMIT && wg_cap.old_pages == -1i64);
+}
+
+public machine test_borrowed_storage_geometry_expansion_and_cases()
+    satisfies StorageAllocationTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Expand 2x3 fixed array at base offset 16 (outer stride 24, inner stride 8).
+    mutable path: [|bg|::PathSegment; 3] = [
+        |bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 1u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_FIXED_INDEX, value: 0u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_FIXED_INDEX, value: 0u64 }
+    ];
+    let dims: [|bg|::StorageRepetition; 2] = [
+        |bg|::StorageRepetition { path_position: 1u64, length: 2u64, byte_stride: 24u32 },
+        |bg|::StorageRepetition { path_position: 2u64, length: 3u64, byte_stride: 8u32 }
+    ];
+    mutable out_cells: [|bg|::ExpandedCell; 8];
+    mutable out_paths: [|bg|::PathSegment; 32];
+    let exp: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable path[..], 16u64, @dims[..], @mutable out_cells[..], @mutable out_paths[..]);
+    require_true(exp.err == |bg|::GEOM_OK && exp.cell_count == 6u64 && exp.path_pool_len == 18u64);
+    // Cell 0 -> offset 16, Cell 5 -> offset 16 + 1*24 + 2*8 = 56, path restored to [F(1), I(0), I(0)].
+    require_true(out_cells[0u64].byte_offset == 16u64 && out_cells[5u64].byte_offset == 56u64);
+    require_true(path[1u64].value == 0u64 && path[2u64].value == 0u64);
+
+    // 2. Zero-length dimension yields 0 cells cleanly.
+    let zero_dims: [|bg|::StorageRepetition; 1] = [|bg|::StorageRepetition { path_position: 1u64, length: 0u64, byte_stride: 8u32 }];
+    let exp0: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable path[..], 0u64, @zero_dims[..], @mutable out_cells[..], @mutable out_paths[..]);
+    require_true(exp0.err == |bg|::GEOM_OK && exp0.cell_count == 0u64);
+
+    // 3. Active case check via O(log V) binary search over discriminator records.
+    let rec_pool: [|bg|::PathSegment; 1] = [|bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 0u64 }];
+    let records: [|bg|::DiscriminatorRecord; 1] = [|bg|::DiscriminatorRecord { path_start: 0u64, path_len: 1u64, is_case: true, active_case: 2u64 }];
+    let active_path: [|bg|::PathSegment; 3] = [
+        |bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 0u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_CASE, value: 2u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 5u64 }
+    ];
+    let inactive_path: [|bg|::PathSegment; 3] = [
+        |bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 0u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_CASE, value: 1u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 5u64 }
+    ];
+    let r_act: |bg|::ActiveCheckResult = |bg|::is_active(@active_path[..], @records[..], @rec_pool[..]);
+    let r_inact: |bg|::ActiveCheckResult = |bg|::is_active(@inactive_path[..], @records[..], @rec_pool[..]);
+    require_true(r_act.err == |bg|::GEOM_OK && r_act.active);
+    require_true(r_inact.err == |bg|::GEOM_OK && !r_inact.active);
+}

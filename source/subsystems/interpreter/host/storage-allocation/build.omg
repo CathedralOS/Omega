@@ -1,0 +1,8 @@
+use storage_allocation_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "storage_allocation" };
+    _ = builder.tests.group::<|test|::StorageAllocationTests::run>();
+}

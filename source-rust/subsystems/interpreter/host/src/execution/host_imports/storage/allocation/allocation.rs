@@ -73,6 +73,11 @@ impl AllocationValues {
         self.account.is_some()
     }
 
+    fn host_range_overlaps(&self, start: u64, end: u64) -> bool {
+        let pos = self.host_addresses.partition_point(|&host| host < start);
+        self.host_addresses.get(pos).is_some_and(|&host| host < end)
+    }
+
     // `allocate` is the only writer of `allocations`, and it places each new
     // allocation at or above the previous one's aligned end. The table is
     // therefore sorted by address with disjoint spans, so a range can belong
@@ -109,11 +114,7 @@ impl AllocationValues {
         else {
             return Ok(0);
         };
-        if self
-            .host_addresses
-            .iter()
-            .any(|host| (address..next).contains(host))
-        {
+        if self.host_range_overlaps(address, next) {
             return Err(TerminalEffectRejection::new(
                 "emulated allocation would cover an opaque host address",
             ));
@@ -174,11 +175,7 @@ impl AllocationValues {
         let Some(end) = address.checked_add(length) else {
             return Ok(-1);
         };
-        if self
-            .host_addresses
-            .iter()
-            .any(|host| (address..end).contains(host))
-        {
+        if self.host_range_overlaps(address, end) {
             return Err(TerminalEffectRejection::new(
                 "wasm memory growth would cover an opaque host address",
             ));
@@ -249,9 +246,12 @@ impl AllocationValues {
         &mut self,
         address: u64,
     ) -> Result<(), TerminalEffectRejection> {
-        if address == 0 || self.host_addresses.contains(&address) {
+        if address == 0 {
             return Ok(());
         }
+        let Err(insert_at) = self.host_addresses.binary_search(&address) else {
+            return Ok(());
+        };
         if (16..self.next_address).contains(&address) {
             return Err(TerminalEffectRejection::new(
                 "native import returned an address inside the emulated allocation span",
@@ -260,12 +260,12 @@ impl AllocationValues {
         self.host_addresses
             .try_reserve(1)
             .map_err(|_| TerminalEffectRejection::new("host address ledger is exhausted"))?;
-        self.host_addresses.push(address);
+        self.host_addresses.insert(insert_at, address);
         Ok(())
     }
 
     pub(in crate::execution::host_imports) fn is_host_address(&self, address: u64) -> bool {
-        address == 0 || self.host_addresses.contains(&address)
+        address == 0 || self.host_addresses.binary_search(&address).is_ok()
     }
 
     pub(in crate::execution::host_imports) fn release(

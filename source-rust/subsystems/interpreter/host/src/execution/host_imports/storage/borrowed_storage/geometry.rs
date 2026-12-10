@@ -109,12 +109,13 @@ pub(super) fn input_coverage(
     byte_count: usize,
 ) -> Result<Vec<(usize, usize)>, TerminalEffectRejection> {
     for region in layout.opaque_regions() {
-        expand_coordinates(
-            layout.opaque_region_path(region).collect(),
+        let mut path: Vec<Path> = layout.opaque_region_path(region).collect();
+        expand_coordinates_in_place(
+            &mut path,
             region.byte_offset as usize,
             layout.opaque_region_repetitions(region),
             &mut |path, offset| {
-                if offset < byte_count && region.byte_size != 0 && is_active(&path, values)? {
+                if offset < byte_count && region.byte_size != 0 && is_active(path, values)? {
                     return Err(TerminalEffectRejection::new(
                         "input accesses unmodeled permission or byte-descriptor storage",
                     ));
@@ -137,31 +138,45 @@ pub(super) fn input_coverage(
 }
 
 pub(in crate::execution::host_imports) fn expand_coordinates(
-    path: Vec<Path>,
+    mut path: Vec<Path>,
     byte_offset: usize,
     dimensions: &[NativeStorageRepetition],
     visit: &mut impl FnMut(Vec<Path>, usize) -> Result<(), TerminalEffectRejection>,
 ) -> Result<(), TerminalEffectRejection> {
+    if dimensions.is_empty() {
+        return visit(path, byte_offset);
+    }
+    expand_coordinates_in_place(&mut path, byte_offset, dimensions, &mut |slice, offset| {
+        visit(slice.to_vec(), offset)
+    })
+}
+
+fn expand_coordinates_in_place(
+    path: &mut [Path],
+    byte_offset: usize,
+    dimensions: &[NativeStorageRepetition],
+    visit: &mut impl FnMut(&[Path], usize) -> Result<(), TerminalEffectRejection>,
+) -> Result<(), TerminalEffectRejection> {
     let Some((dimension, remaining)) = dimensions.split_first() else {
         return visit(path, byte_offset);
     };
+    if dimension.length == 0 {
+        return Ok(());
+    }
+    let Some(Path::FixedIndex(0)) = path.get(dimension.path_position) else {
+        return Err(invalid_operands());
+    };
     for element_index in 0..dimension.length {
-        let mut occurrence = path.clone();
-        let coordinate = occurrence
-            .get_mut(dimension.path_position)
-            .ok_or_else(invalid_operands)?;
-        if !matches!(coordinate, Path::FixedIndex(0)) {
-            return Err(invalid_operands());
-        }
-        *coordinate = Path::FixedIndex(element_index);
+        path[dimension.path_position] = Path::FixedIndex(element_index);
         let displacement = element_index
             .checked_mul(u64::from(dimension.byte_stride))
             .ok_or_else(invalid_operands)?;
         let offset = byte_offset
             .checked_add(usize::try_from(displacement).map_err(|_| invalid_operands())?)
             .ok_or_else(invalid_operands)?;
-        expand_coordinates(occurrence, offset, remaining, visit)?;
+        expand_coordinates_in_place(path, offset, remaining, visit)?;
     }
+    path[dimension.path_position] = Path::FixedIndex(0);
     Ok(())
 }
 
@@ -175,7 +190,7 @@ pub(super) fn is_active(
                 .binary_search_by(|value| value.path.as_slice().cmp(&path[..position]))
                 .map_err(|_| invalid_operands())?;
             let discriminator = &values[selector_position];
-            let TerminalStorageContents::Case(active) = discriminator.contents.clone() else {
+            let TerminalStorageContents::Case(active) = discriminator.contents else {
                 return Err(invalid_operands());
             };
             if active != *case {
