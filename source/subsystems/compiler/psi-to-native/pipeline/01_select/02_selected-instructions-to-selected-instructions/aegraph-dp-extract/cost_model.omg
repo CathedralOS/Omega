@@ -1,0 +1,401 @@
+// 1:1 port of aegraph/dp_extract.rs cost tables, constant materialization cost, tie-ranks, and Sethi-Ullman recurrence.
+
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM: u8 = 2u8;
+
+public const REG_CLASS_GPR: u8 = 0u8;
+public const REG_CLASS_VEC128: u8 = 1u8;
+
+// ENode op tags
+public const OP_EXTERNAL: u8 = 0u8;
+public const OP_EXTERNAL_VEC: u8 = 1u8;
+public const OP_CONST: u8 = 2u8;
+public const OP_ALU: u8 = 3u8;
+public const OP_ADD_IMM: u8 = 4u8;
+public const OP_ADD_SHIFTED_LEFT: u8 = 5u8;
+public const OP_SHIFTED_ALU: u8 = 6u8;
+public const OP_SHIFT_BITWISE: u8 = 7u8;
+public const OP_MUL: u8 = 8u8;
+public const OP_MADD: u8 = 9u8;
+public const OP_SELECT: u8 = 10u8;
+public const OP_VEC_ZERO: u8 = 11u8;
+public const OP_VEC_INT_ALU: u8 = 12u8;
+public const OP_VEC_INT_MUL: u8 = 13u8;
+public const OP_VEC_INT_FMA: u8 = 14u8;
+public const OP_VEC_NARROW: u8 = 15u8;
+public const OP_VEC_PACK_I32X4_PAIR: u8 = 16u8;
+public const OP_VEC_FP_ALU: u8 = 17u8;
+public const OP_VEC_FP_MUL: u8 = 18u8;
+public const OP_VEC_FP_FMA: u8 = 19u8;
+
+public data OpCost [copy] {
+    latency: u32;
+    recip_throughput_q4: u16;
+}
+
+public data IsaCostTable [copy] {
+    gpr_reg_budget: u16;
+    vec_reg_budget: u16;
+    gpr_spill_penalty_per_reg: u32;
+    vec_spill_penalty_per_reg: u32;
+    alu: OpCost;
+    shift_bitwise: OpCost;
+    shifted_alu: OpCost;
+    lea_3op: OpCost;
+    mul: OpCost;
+    madd: OpCost;
+    msub: OpCost;
+    select: OpCost;
+    vec_zero: OpCost;
+    vec_int_alu: OpCost;
+    vec_int_mul: OpCost;
+    vec_int_fma: OpCost;
+    vec_fp_alu: OpCost;
+    vec_fp_mul: OpCost;
+    vec_fp_fma: OpCost;
+    vec_narrow: OpCost;
+}
+
+public data TargetCostModel [copy] {
+    arch: u8;
+    target_reg_budget: u16;
+    spill_penalty_per_reg: u32;
+    target_vec_reg_budget: u16;
+    vec_spill_penalty_per_reg: u32;
+    table: IsaCostTable;
+}
+
+public machine isa_cost_table_aarch64_m4(
+) -> IsaCostTable {
+    IsaCostTable {
+        gpr_reg_budget: 24u16,
+        vec_reg_budget: 24u16,
+        gpr_spill_penalty_per_reg: 6u32,
+        vec_spill_penalty_per_reg: 7u32,
+        alu: OpCost { latency: 1u32, recip_throughput_q4: 1u16 },
+        shift_bitwise: OpCost { latency: 1u32, recip_throughput_q4: 1u16 },
+        shifted_alu: OpCost { latency: 1u32, recip_throughput_q4: 2u16 },
+        lea_3op: OpCost { latency: 1u32, recip_throughput_q4: 2u16 },
+        mul: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        madd: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        msub: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        select: OpCost { latency: 1u32, recip_throughput_q4: 2u16 },
+        vec_zero: OpCost { latency: 1u32, recip_throughput_q4: 1u16 },
+        vec_int_alu: OpCost { latency: 2u32, recip_throughput_q4: 1u16 },
+        vec_int_mul: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        vec_int_fma: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        vec_fp_alu: OpCost { latency: 2u32, recip_throughput_q4: 2u16 },
+        vec_fp_mul: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        vec_fp_fma: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        vec_narrow: OpCost { latency: 2u32, recip_throughput_q4: 2u16 }
+    }
+}
+
+public machine isa_cost_table_x86_64_zen4(
+) -> IsaCostTable {
+    IsaCostTable {
+        gpr_reg_budget: 12u16,
+        vec_reg_budget: 14u16,
+        gpr_spill_penalty_per_reg: 6u32,
+        vec_spill_penalty_per_reg: 7u32,
+        alu: OpCost { latency: 1u32, recip_throughput_q4: 1u16 },
+        shift_bitwise: OpCost { latency: 1u32, recip_throughput_q4: 2u16 },
+        shifted_alu: OpCost { latency: 2u32, recip_throughput_q4: 4u16 },
+        lea_3op: OpCost { latency: 1u32, recip_throughput_q4: 2u16 },
+        mul: OpCost { latency: 3u32, recip_throughput_q4: 4u16 },
+        madd: OpCost { latency: 4u32, recip_throughput_q4: 4u16 },
+        msub: OpCost { latency: 4u32, recip_throughput_q4: 4u16 },
+        select: OpCost { latency: 2u32, recip_throughput_q4: 2u16 },
+        vec_zero: OpCost { latency: 1u32, recip_throughput_q4: 1u16 },
+        vec_int_alu: OpCost { latency: 2u32, recip_throughput_q4: 2u16 },
+        vec_int_mul: OpCost { latency: 3u32, recip_throughput_q4: 4u16 },
+        vec_int_fma: OpCost { latency: 4u32, recip_throughput_q4: 4u16 },
+        vec_fp_alu: OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        vec_fp_mul: OpCost { latency: 4u32, recip_throughput_q4: 2u16 },
+        vec_fp_fma: OpCost { latency: 4u32, recip_throughput_q4: 2u16 },
+        vec_narrow: OpCost { latency: 3u32, recip_throughput_q4: 4u16 }
+    }
+}
+
+public machine isa_cost_table_generic(
+) -> IsaCostTable {
+    let base: IsaCostTable = isa_cost_table_aarch64_m4();
+    IsaCostTable {
+        gpr_reg_budget: 16u16,
+        vec_reg_budget: 16u16,
+        gpr_spill_penalty_per_reg: 5u32,
+        vec_spill_penalty_per_reg: 6u32,
+        alu: base.alu,
+        shift_bitwise: base.shift_bitwise,
+        shifted_alu: base.shifted_alu,
+        lea_3op: base.lea_3op,
+        mul: base.mul,
+        madd: base.madd,
+        msub: base.msub,
+        select: base.select,
+        vec_zero: base.vec_zero,
+        vec_int_alu: base.vec_int_alu,
+        vec_int_mul: base.vec_int_mul,
+        vec_int_fma: base.vec_int_fma,
+        vec_fp_alu: base.vec_fp_alu,
+        vec_fp_mul: base.vec_fp_mul,
+        vec_fp_fma: base.vec_fp_fma,
+        vec_narrow: base.vec_narrow
+    }
+}
+
+public machine target_cost_model_for_arch(
+    arch: u8
+) -> TargetCostModel {
+    let t: IsaCostTable = isa_table_for_arch(arch);
+    TargetCostModel {
+        arch: arch,
+        target_reg_budget: t.gpr_reg_budget,
+        spill_penalty_per_reg: t.gpr_spill_penalty_per_reg,
+        target_vec_reg_budget: t.vec_reg_budget,
+        vec_spill_penalty_per_reg: t.vec_spill_penalty_per_reg,
+        table: t
+    }
+}
+
+machine isa_table_for_arch(
+    arch: u8
+) -> IsaCostTable {
+    transition arch {
+        0u8 -> isa_cost_table_aarch64_m4(),
+        1u8 -> isa_cost_table_x86_64_zen4(),
+        _ -> isa_cost_table_generic()
+    }
+}
+
+machine nz_u32(
+    v: u64
+) -> u32 {
+    transition v != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    }
+}
+
+machine min_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a <= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine const_materialize_cost(
+    arch: u8,
+    c: u64
+) -> u32 {
+    transition arch {
+        0u8 -> {
+            transition c == 0u64 {
+                true -> 1u32,
+                _ -> {
+                    let inv: u64 = c ^ 18446744073709551615u64;
+                    let c0: u32 = nz_u32(c & 65535u64);
+                    let c1: u32 = nz_u32((c >> 16u64) & 65535u64);
+                    let c2: u32 = nz_u32((c >> 32u64) & 65535u64);
+                    let c3: u32 = nz_u32((c >> 48u64) & 65535u64);
+                    let i0: u32 = nz_u32(inv & 65535u64);
+                    let i1: u32 = nz_u32((inv >> 16u64) & 65535u64);
+                    let i2: u32 = nz_u32((inv >> 32u64) & 65535u64);
+                    let i3: u32 = nz_u32((inv >> 48u64) & 65535u64);
+                    let chunks: u32 = sat_add_u32(sat_add_u32(c0, c1), sat_add_u32(c2, c3));
+                    let inv_chunks: u32 = sat_add_u32(sat_add_u32(i0, i1), sat_add_u32(i2, i3));
+                    max_u32(min_u32(chunks, inv_chunks), 1u32)
+                }
+            }
+        },
+        1u8 -> {
+            // Fits in u32 OR sign-extended i32 (top 33 bits all 1 => c >= 0xFFFF_FFFF_8000_0000)
+            let fits_32: bool = c <= 4294967295u64 || c >= 18446744071562067968u64;
+            transition fits_32 {
+                true -> 1u32,
+                _ -> 2u32
+            }
+        },
+        _ -> 1u32
+    }
+}
+
+public machine node_cost(
+    model: TargetCostModel,
+    op_tag: u8,
+    const_val: u64
+) -> OpCost {
+    let t: IsaCostTable = model.table;
+    transition op_tag {
+        0u8 -> OpCost { latency: 0u32, recip_throughput_q4: 0u16 },
+        1u8 -> OpCost { latency: 0u32, recip_throughput_q4: 0u16 },
+        2u8 -> {
+            let lat: u32 = const_materialize_cost(model.arch, const_val);
+            let tput: u16 = mul2_u16_capped(lat);
+            OpCost { latency: lat, recip_throughput_q4: tput }
+        },
+        3u8 -> t.alu,
+        4u8 -> t.lea_3op,
+        5u8 -> t.lea_3op,
+        6u8 -> t.shifted_alu,
+        7u8 -> t.shift_bitwise,
+        8u8 -> t.mul,
+        9u8 -> t.madd,
+        10u8 -> t.select,
+        11u8 -> t.vec_zero,
+        12u8 -> t.vec_int_alu,
+        13u8 -> t.vec_int_mul,
+        14u8 -> t.vec_int_fma,
+        15u8 -> t.vec_narrow,
+        16u8 -> {
+            transition model.arch == ARCH_AARCH64 {
+                true ->
+                    OpCost {
+                        latency: sat_add_u32(t.vec_narrow.latency, t.vec_narrow.latency),
+                        recip_throughput_q4: sat_add_u16(t.vec_narrow.recip_throughput_q4, t.vec_narrow.recip_throughput_q4)
+                    },
+                _ -> t.vec_narrow
+            }
+        },
+        17u8 -> t.vec_fp_alu,
+        18u8 -> t.vec_fp_mul,
+        19u8 -> t.vec_fp_fma,
+        _ -> t.alu
+    }
+}
+
+machine mul2_u16_capped(
+    v: u32
+) -> u16 {
+    transition v >= 32767u32 {
+        true -> 65535u16,
+        _ -> {
+            let x: u16 = v as u16;
+            x + x
+        }
+    }
+}
+
+public machine sat_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a > 4294967295u32 - b {
+        true -> 4294967295u32,
+        _ -> {
+            a + b
+        }
+    }
+}
+
+public machine sat_add_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a > 65535u16 - b {
+        true -> 65535u16,
+        _ -> {
+            a + b
+        }
+    }
+}
+
+public machine node_reg_class(
+    op_tag: u8
+) -> u8 {
+    transition op_tag == OP_EXTERNAL_VEC || op_tag >= OP_VEC_ZERO {
+        true -> REG_CLASS_VEC128,
+        _ -> REG_CLASS_GPR
+    }
+}
+
+public machine node_tie_rank(
+    op_tag: u8
+) -> u8 {
+    transition op_tag {
+        0u8 -> 0u8,
+        1u8 -> 0u8,
+        2u8 -> 1u8,
+        11u8 -> 1u8,
+        5u8 -> 2u8,
+        6u8 -> 2u8,
+        9u8 -> 2u8,
+        14u8 -> 2u8,
+        19u8 -> 2u8,
+        4u8 -> 3u8,
+        7u8 -> 3u8,
+        10u8 -> 3u8,
+        15u8 -> 3u8,
+        16u8 -> 3u8,
+        _ -> 4u8
+    }
+}
+
+public machine max_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine min_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a <= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+// Branch-free generalized Sethi-Ullman register count for arity 0..=3 (mirrors backported Rust `sethi_ullman_regs`).
+public machine sethi_ullman_regs3(
+    arity: u8,
+    r0_in: u16,
+    r1_in: u16,
+    r2_in: u16
+) -> u16 {
+    let r0: u16 = max_u16(r0_in, 1u16);
+    let r1: u16 = max_u16(r1_in, 1u16);
+    let r2: u16 = max_u16(r2_in, 1u16);
+    transition arity {
+        0u8 -> 1u16,
+        1u8 -> r0,
+        2u8 -> {
+            transition r0 == r1 {
+                true -> sat_add_u16(r0, 1u16),
+                _ -> max_u16(r0, r1)
+            }
+        },
+        _ -> {
+            // 3-element sorting network (descending: d0 >= d1 >= d2)
+            let a0: u16 = max_u16(r0, r1);
+            let a1: u16 = min_u16(r0, r1);
+            let d0: u16 = max_u16(a0, r2);
+            let b1: u16 = min_u16(a0, r2);
+            let d1: u16 = max_u16(a1, b1);
+            let d2: u16 = min_u16(a1, b1);
+            let p0: u16 = d0;
+            let p1: u16 = sat_add_u16(d1, 1u16);
+            let p2: u16 = sat_add_u16(d2, 2u16);
+            max_u16(max_u16(p0, p1), p2)
+        }
+    }
+}

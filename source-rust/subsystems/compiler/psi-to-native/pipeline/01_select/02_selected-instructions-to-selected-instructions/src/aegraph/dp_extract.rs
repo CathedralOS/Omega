@@ -220,7 +220,7 @@ impl TargetCostModel {
     /// Calibrated `(latency, recip_throughput_q4)` of executing a single `ENode`
     /// on the target ISA.
     #[inline]
-    pub(crate) fn node_cost(&self, node: ENode) -> OpCost {
+    pub(crate) const fn node_cost(&self, node: ENode) -> OpCost {
         let t = &self.table;
         match node {
             ENode::External(_) | ENode::ExternalVec(_) => OpCost::new(0, 0),
@@ -288,32 +288,37 @@ impl TargetCostModel {
 
     /// Cycle latency of executing a single `ENode` on the target ISA.
     #[inline]
-    pub(crate) fn node_latency(&self, node: ENode) -> u32 {
+    pub(crate) const fn node_latency(&self, node: ENode) -> u32 {
         self.node_cost(node).latency
     }
 
     #[inline]
-    fn const_materialize_cost(&self, c: u64) -> u32 {
+    const fn const_materialize_cost(&self, c: u64) -> u32 {
         match self.arch {
             Architecture::Aarch64 => {
                 if c == 0 {
                     return 1;
                 }
-                let mut chunks = 0u32;
-                let mut inv_chunks = 0u32;
                 let inv = !c;
-                for shift in [0u32, 16, 32, 48] {
-                    if ((c >> shift) & 0xffff) != 0 {
-                        chunks += 1;
-                    }
-                    if ((inv >> shift) & 0xffff) != 0 {
-                        inv_chunks += 1;
-                    }
-                }
-                chunks.min(inv_chunks).max(1)
+                let chunks = (((c & 0xffff) != 0) as u32)
+                    + ((((c >> 16) & 0xffff) != 0) as u32)
+                    + ((((c >> 32) & 0xffff) != 0) as u32)
+                    + ((((c >> 48) & 0xffff) != 0) as u32);
+                let inv_chunks = (((inv & 0xffff) != 0) as u32)
+                    + ((((inv >> 16) & 0xffff) != 0) as u32)
+                    + ((((inv >> 32) & 0xffff) != 0) as u32)
+                    + ((((inv >> 48) & 0xffff) != 0) as u32);
+                let min_chunks = if chunks < inv_chunks {
+                    chunks
+                } else {
+                    inv_chunks
+                };
+                if min_chunks > 1 { min_chunks } else { 1 }
             }
             Architecture::X86_64 => {
-                if c <= u64::from(u32::MAX) || (c as i64 >= i64::from(i32::MIN) && (c as i64) <= i64::from(i32::MAX)) {
+                if c <= u32::MAX as u64
+                    || ((c as i64) >= i32::MIN as i64 && (c as i64) <= i32::MAX as i64)
+                {
                     1
                 } else {
                     2
@@ -431,6 +436,14 @@ impl DpExtraction {
                         tie_rank,
                         candidate,
                     ));
+                    if total_cost == 0
+                        && cycle_cost == 0
+                        && throughput_q4 == 0
+                        && regs_needed == 1
+                        && tie_rank == 0
+                    {
+                        break;
+                    }
                 }
             }
             if let Some((_, _, _, _, _, chosen)) = best {
@@ -451,6 +464,9 @@ impl DpExtraction {
     /// ordering children of each node by descending `regs_needed` (classic
     /// Sethi-Ullman ordering) and sharing DAG nodes across roots.
     pub(crate) fn schedule_roots(&self, eg: &AeGraph, roots: &[EClassId]) -> Vec<EClassId> {
+        if roots.is_empty() {
+            return Vec::new();
+        }
         let mut emitted = vec![false; eg.class_count()];
         let mut schedule = Vec::with_capacity(eg.class_count());
         for &root in roots {
@@ -524,6 +540,17 @@ pub(crate) fn sethi_ullman_regs(child_regs: &mut [u16]) -> u16 {
             } else {
                 a.max(b)
             }
+        }
+        3 => {
+            let (r0, r1, r2) = (
+                child_regs[0].max(1),
+                child_regs[1].max(1),
+                child_regs[2].max(1),
+            );
+            let (a0, a1) = if r0 >= r1 { (r0, r1) } else { (r1, r0) };
+            let (d0, b1) = if a0 >= r2 { (a0, r2) } else { (r2, a0) };
+            let (d1, d2) = if a1 >= b1 { (a1, b1) } else { (b1, a1) };
+            d0.max(d1.saturating_add(1)).max(d2.saturating_add(2))
         }
         _ => {
             // Sort descending and compute `max_i (r_i + i)`.

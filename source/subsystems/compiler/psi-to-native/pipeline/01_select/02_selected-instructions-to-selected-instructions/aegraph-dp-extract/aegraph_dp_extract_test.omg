@@ -1,0 +1,290 @@
+use cost_model.omg as cm;
+use dp_extract.omg as dp;
+
+public data TestBufs {
+    topo: [u32; 8];
+    classes: [|dp|::EClassSpan; 8];
+    nodes: [|dp|::ENodeRecord; 12];
+    costs: [|dp|::ClassCost; 8];
+    emitted: [bool; 8];
+    stack: [|dp|::StackFrame; 16];
+    sched: [u32; 8];
+}
+
+public trait AegraphDpExtractTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_isa_cost_tables_const_materialize_and_sethi_ullman(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+    terminates?
+{
+    let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let zen4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_X86_64);
+    require_true(m4.target_reg_budget == 24u16 && m4.table.madd.latency == 3u32);
+    require_true(zen4.target_reg_budget == 12u16 && zen4.table.madd.latency == 4u32);
+
+    // AArch64 const_materialize_cost: 0 -> 1, 0x1234 -> 1, -2 (inverted has 1 chunk) -> 1, 4 distinct chunks -> 4
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_AARCH64, 0u64) == 1u32);
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_AARCH64, 4660u64) == 1u32);
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_AARCH64, 18446744073709551614u64) == 1u32);
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_AARCH64, 1229782938247303441u64) == 4u32);
+
+    // x86-64 const_materialize_cost: u32 fits -> 1, -1 fits i32 -> 1, large 64-bit -> 2
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_X86_64, 4294967295u64) == 1u32);
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_X86_64, 18446744073709551615u64) == 1u32);
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_X86_64, 1229782938247303441u64) == 2u32);
+
+    // Sethi-Ullman generalized Ershov recurrence
+    require_true(|cm|::sethi_ullman_regs3(0u8, 0u16, 0u16, 0u16) == 1u16);
+    require_true(|cm|::sethi_ullman_regs3(1u8, 3u16, 0u16, 0u16) == 3u16);
+    require_true(|cm|::sethi_ullman_regs3(2u8, 2u16, 2u16, 0u16) == 3u16);
+    require_true(|cm|::sethi_ullman_regs3(2u8, 3u16, 1u16, 0u16) == 3u16);
+    // 3-ary (2, 2, 2) -> max(2+0, 2+1, 2+2) = 4; (1, 4, 2) -> sorted (4, 2, 1) -> max(4+0, 2+1, 1+2) = 4
+    require_true(|cm|::sethi_ullman_regs3(3u8, 2u16, 2u16, 2u16) == 4u16);
+    require_true(|cm|::sethi_ullman_regs3(3u8, 1u16, 4u16, 2u16) == 4u16);
+
+    bufs.topo[0u64] = 0u32;
+    require_true(bufs.topo[0u64] == 0u32);
+}
+
+public machine test_dp_solve_madd_fusion_and_external_opt(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+    terminates?
+{
+    // E-classes:
+    // c0: External (node 0)
+    // c1: External (node 1)
+    // c2: External (node 2)
+    // c3: Mul(c0, c1) (node 3)
+    // c4: [Add(c3, c2) (node 4, 4 cyc), Madd(c0, c1, c2) (node 5, 3 cyc on AArch64)]
+    // c5: [Alu(c0, c1) (node 6, 1 cyc), External (node 7, 0 cyc -> global opt early exit!)]
+    bufs.nodes[0u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_EXTERNAL,
+        const_val: 0u64,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    };
+    bufs.nodes[1u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_EXTERNAL,
+        const_val: 0u64,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    };
+    bufs.nodes[2u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_EXTERNAL,
+        const_val: 0u64,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    };
+    bufs.nodes[3u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_MUL,
+        const_val: 0u64,
+        arity: 2u8,
+        c0: 0u32,
+        c1: 1u32,
+        c2: 0u32
+    };
+    bufs.nodes[4u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_ALU,
+        const_val: 0u64,
+        arity: 2u8,
+        c0: 3u32,
+        c1: 2u32,
+        c2: 0u32
+    };
+    bufs.nodes[5u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_MADD,
+        const_val: 0u64,
+        arity: 3u8,
+        c0: 0u32,
+        c1: 1u32,
+        c2: 2u32
+    };
+    bufs.nodes[6u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_ALU,
+        const_val: 0u64,
+        arity: 2u8,
+        c0: 0u32,
+        c1: 1u32,
+        c2: 0u32
+    };
+    bufs.nodes[7u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_EXTERNAL,
+        const_val: 0u64,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    };
+
+    bufs.classes[0u64] = |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 };
+    bufs.classes[1u64] = |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 };
+    bufs.classes[2u64] = |dp|::EClassSpan { nodes_start: 2u32, nodes_len: 1u32 };
+    bufs.classes[3u64] = |dp|::EClassSpan { nodes_start: 3u32, nodes_len: 1u32 };
+    bufs.classes[4u64] = |dp|::EClassSpan { nodes_start: 4u32, nodes_len: 2u32 };
+    bufs.classes[5u64] = |dp|::EClassSpan { nodes_start: 6u32, nodes_len: 2u32 };
+
+    bufs.topo[0u64] = 0u32;
+    bufs.topo[1u64] = 1u32;
+    bufs.topo[2u64] = 2u32;
+    bufs.topo[3u64] = 3u32;
+    bufs.topo[4u64] = 4u32;
+    bufs.topo[5u64] = 5u32;
+
+    let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let ok: bool = |dp|::solve_dp_extraction(@bufs.topo[0u64..6u64], @bufs.classes[0u64..6u64], @bufs.nodes[0u64..8u64], m4, @mutable bufs.costs[0u64..6u64]);
+    require_true(ok);
+    // c4 chooses Madd (node 5, cycle_cost = 3, regs = 3) over Add(Mul) (node 4, cycle_cost = 4, regs = 2)
+    require_true(bufs.costs[4u64].best_node == 5u32 && bufs.costs[4u64].cycle_cost == 3u32 && bufs.costs[4u64].regs_needed == 3u16);
+    // c5 chooses External (node 7, total_cost = 0, tie_rank = 0)
+    require_true(bufs.costs[5u64].best_node == 7u32 && bufs.costs[5u64].total_cost == 0u32);
+
+    // Tight budget (target_reg_budget = 2, spill_penalty = 6): Madd needs 3 regs -> 3 + 6 = 9,
+    // while Add(Mul) needs 2 regs -> 4 + 0 = 4! Spill penalty steers DP to node 4!
+    let tight: |cm|::TargetCostModel = |cm|::TargetCostModel {
+        arch: |cm|::ARCH_AARCH64,
+        target_reg_budget: 2u16,
+        spill_penalty_per_reg: 6u32,
+        target_vec_reg_budget: 24u16,
+        vec_spill_penalty_per_reg: 7u32,
+        table: m4.table
+    };
+    let ok_tight: bool = |dp|::solve_dp_extraction(
+        @bufs.topo[0u64..6u64],
+        @bufs.classes[0u64..6u64],
+        @bufs.nodes[0u64..8u64],
+        tight,
+        @mutable bufs.costs[0u64..6u64]
+    );
+    require_true(ok_tight);
+    require_true(bufs.costs[4u64].best_node == 4u32 && bufs.costs[4u64].total_cost == 4u32);
+}
+
+public machine test_sethi_ullman_schedule_orders_heavy_child_first(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+    terminates?
+{
+    // Asymmetric tree:
+    // c0: External (1 reg) -- light left sibling
+    // c1: External (1 reg)
+    // c2: External (1 reg)
+    // c3: Add(c1, c2) (2 regs) -- heavier right sibling!
+    // c4: Add(c0, c3) (max(1, 2) = 2 regs)
+    // Sethi-Ullman MUST schedule c3 (heavier) BEFORE c0 (lighter)!
+    bufs.nodes[0u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_EXTERNAL,
+        const_val: 0u64,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    };
+    bufs.nodes[1u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_EXTERNAL,
+        const_val: 0u64,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    };
+    bufs.nodes[2u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_EXTERNAL,
+        const_val: 0u64,
+        arity: 0u8,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32
+    };
+    bufs.nodes[3u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_ALU,
+        const_val: 0u64,
+        arity: 2u8,
+        c0: 1u32,
+        c1: 2u32,
+        c2: 0u32
+    };
+    bufs.nodes[4u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_ALU,
+        const_val: 0u64,
+        arity: 2u8,
+        c0: 0u32,
+        c1: 3u32,
+        c2: 0u32
+    };
+
+    bufs.classes[0u64] = |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 };
+    bufs.classes[1u64] = |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 };
+    bufs.classes[2u64] = |dp|::EClassSpan { nodes_start: 2u32, nodes_len: 1u32 };
+    bufs.classes[3u64] = |dp|::EClassSpan { nodes_start: 3u32, nodes_len: 1u32 };
+    bufs.classes[4u64] = |dp|::EClassSpan { nodes_start: 4u32, nodes_len: 1u32 };
+    bufs.topo[0u64] = 0u32;
+    bufs.topo[1u64] = 1u32;
+    bufs.topo[2u64] = 2u32;
+    bufs.topo[3u64] = 3u32;
+    bufs.topo[4u64] = 4u32;
+
+    let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    require_true(|dp|::solve_dp_extraction(@bufs.topo[0u64..5u64], @bufs.classes[0u64..5u64], @bufs.nodes[0u64..5u64], m4, @mutable bufs.costs[0u64..5u64]));
+
+    bufs.emitted[0u64] = false;
+    bufs.emitted[1u64] = false;
+    bufs.emitted[2u64] = false;
+    bufs.emitted[3u64] = false;
+    bufs.emitted[4u64] = false;
+
+    let slen: u64 = |dp|::schedule_root(
+        @bufs.nodes[0u64..5u64],
+        @bufs.costs[0u64..5u64],
+        4u32,
+        @mutable bufs.emitted[0u64..5u64],
+        @mutable bufs.stack[..],
+        @mutable bufs.sched[0u64..5u64]
+    );
+    // Expected order: c1, c2, c3 (heavy subtree first!), then c0 (light leaf), then c4 (root)
+    require_true(slen == 5u64);
+    require_true(bufs.sched[2u64] == 3u32 && bufs.sched[3u64] == 0u32 && bufs.sched[4u64] == 4u32);
+}
