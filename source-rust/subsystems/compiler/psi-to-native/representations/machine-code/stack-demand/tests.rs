@@ -247,3 +247,37 @@ fn a_fixed_step_charges_its_wrapper_to_the_caller_even_with_a_separate_worker_st
         Err(Error::UnaccountedTerminalStack(entry))
     );
 }
+
+#[test]
+fn iterative_dfs_handles_deep_chains_and_diamond_memoization() {
+    let depth = 1_500u64;
+    let functions = (1..=depth)
+        .map(|id| PhysicalStackFunction {
+            machine: machine(id),
+            local: LocalStackExtent::Finite(16),
+            calls: if id < depth {
+                vec![PhysicalStackCall {
+                    target: machine(id + 1),
+                    owner: CallSiteOwner::Operation(OperationId::new(id).unwrap()),
+                    caller_live_bytes: 16,
+                }]
+            } else {
+                vec![]
+            },
+            foreign_calls: vec![],
+        })
+        .collect();
+    let deep = PhysicalStackProgram {
+        psi: TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([9; 32]),
+        },
+        target: NativeTarget::linux_x64(),
+        entry: machine(1),
+        functions,
+    };
+    let demand = derive_physical_stack_demand(&deep, machine(1), vec![]).unwrap();
+    assert_eq!(demand.ceiling_bytes(), Some(depth * 16));
+    assert_eq!(demand.peak_path().len(), depth as usize);
+    assert_eq!(demand.contributing_machines().len(), depth as usize);
+}

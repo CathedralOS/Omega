@@ -1,0 +1,76 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/stack-demand/physical_stack.rs`.
+// Physical stack extents and call edges retained after register allocation.
+
+public const LOCAL_FINITE: u8 = 0u8;
+public const LOCAL_CONFLICTING: u8 = 1u8;
+public const LOCAL_UNACCOUNTED: u8 = 2u8;
+
+public const FOREIGN_FIXED_ACTIVATION: u8 = 0u8;
+public const FOREIGN_NONE: u8 = 1u8;
+public const FOREIGN_ADMITTED: u8 = 2u8;
+public const FOREIGN_HOSTED: u8 = 3u8;
+public const FOREIGN_NATIVE_BINDING: u8 = 4u8;
+public const FOREIGN_COMPILER_IMPORT: u8 = 5u8;
+
+public data LocalStackExtent [copy] {
+    kind: u8;
+    bytes: u64;
+}
+
+public data PhysicalStackCall [copy] {
+    target: u64;
+    owner_id: u64;
+    caller_live_bytes: u32;
+}
+
+public data PhysicalForeignStackCall [copy] {
+    owner_id: u64;
+    caller_live_bytes: u32;
+    extent_kind: u8;
+    has_extent_bytes: bool;
+    extent_bytes: u64;
+    has_hosted_receipt: bool;
+    admitted_has_hosted_frames: bool;
+    compiler_import_target: u32;
+    callback_start: u64;
+    callback_count: u64;
+}
+
+public data PhysicalStackFunction [copy] {
+    machine_id: u64;
+    local: LocalStackExtent;
+    call_start: u64;
+    call_count: u64;
+    foreign_start: u64;
+    foreign_count: u64;
+}
+
+public data PrivateDemandEntry [copy] {
+    identity_id: u64;
+    ceiling_bytes: u64;
+    has_hosted_bindings: bool;
+    has_compiler_imports: bool;
+    compiler_import_target: u32;
+}
+
+public machine local_finite(
+    bytes: u64
+) -> LocalStackExtent
+    reaches none
+{
+    LocalStackExtent { kind: LOCAL_FINITE, bytes: bytes }
+}
+
+public machine local_conflicting(
+) -> LocalStackExtent
+    reaches none
+{
+    LocalStackExtent { kind: LOCAL_CONFLICTING, bytes: 0u64 }
+}
+
+public machine local_unaccounted(
+) -> LocalStackExtent
+    reaches none
+{
+    LocalStackExtent { kind: LOCAL_UNACCOUNTED, bytes: 0u64 }
+}
