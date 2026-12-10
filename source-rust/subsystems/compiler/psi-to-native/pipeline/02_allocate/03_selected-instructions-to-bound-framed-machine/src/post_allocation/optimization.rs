@@ -467,35 +467,47 @@ impl UnitLivenessTable {
         successors: &[Vec<usize>],
         units: &[RegisterUnitId],
     ) -> Self {
-        let mut effects = Vec::with_capacity(function.blocks.len());
-        let mut suffix_effects = Vec::with_capacity(function.blocks.len());
-        for block in &function.blocks {
+        let block_count = function.blocks.len();
+        if units.is_empty() {
+            return Self {
+                live_in: vec![false; block_count],
+                suffix_effects: Vec::new(),
+            };
+        }
+        let mut effects = Vec::with_capacity(block_count);
+        let mut suffix_effects = Vec::with_capacity(block_count);
+        let mut live_in = vec![false; block_count];
+        let mut worklist = Vec::new();
+        for (block_idx, block) in function.blocks.iter().enumerate() {
             let (block_eff, suffixes) =
                 compute_block_and_suffix_effects(&block.instructions, units);
+            if block_eff == BlockEffect::Reads {
+                live_in[block_idx] = true;
+                worklist.push(block_idx);
+            }
             effects.push(block_eff);
             suffix_effects.push(suffixes);
         }
-        let mut live_in = vec![false; function.blocks.len()];
-        for _ in 0..=function.blocks.len() {
-            let mut changed = false;
-            for (block, effect) in effects.iter().enumerate().rev() {
-                if live_in[block] {
-                    continue;
-                }
-                let value = match effect {
-                    BlockEffect::Reads => true,
-                    BlockEffect::Kills => false,
-                    BlockEffect::Transparent => successors.get(block).is_some_and(|successors| {
-                        successors.iter().any(|successor| live_in[*successor])
-                    }),
-                };
-                if value {
-                    live_in[block] = true;
-                    changed = true;
+        if !worklist.is_empty() {
+            let mut transparent_preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+            for (block_idx, &effect) in effects.iter().enumerate() {
+                if effect == BlockEffect::Transparent
+                    && let Some(succs) = successors.get(block_idx)
+                {
+                    for &succ in succs {
+                        if let Some(preds) = transparent_preds.get_mut(succ) {
+                            preds.push(block_idx);
+                        }
+                    }
                 }
             }
-            if !changed {
-                break;
+            while let Some(node) = worklist.pop() {
+                for &pred in &transparent_preds[node] {
+                    if !live_in[pred] {
+                        live_in[pred] = true;
+                        worklist.push(pred);
+                    }
+                }
             }
         }
         Self {
@@ -514,6 +526,9 @@ impl UnitLivenessTable {
     ) -> (bool, u64) {
         let instructions = &function.blocks[block].instructions[index + 1..];
         let scanned = instructions.len() as u64;
+        if units.is_empty() {
+            return (false, scanned);
+        }
         let effect = self
             .suffix_effects
             .get(block)
