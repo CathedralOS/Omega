@@ -387,9 +387,113 @@ impl<Id: NumericId + fmt::Debug> fmt::Debug for DenseIdSet<Id> {
     }
 }
 
+/// Flat sorted-vector map for composite ordered keys where a direct dense-ID
+/// table does not apply. Preserves ascending-key order and canonical equality
+/// without heap-allocated tree nodes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SortedMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> Default for SortedMap<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K, V> SortedMap<K, V> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> + '_ {
+        self.entries.iter().map(|(key, _)| key)
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &V> + '_ {
+        self.entries.iter().map(|(_, value)| value)
+    }
+
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
+        self.entries.iter_mut().map(|(_, value)| value)
+    }
+}
+
+impl<K: Ord, V> SortedMap<K, V> {
+    pub(crate) fn from_unsorted(mut entries: Vec<(K, V)>) -> Self {
+        entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+        // Keep last value for duplicate keys, matching `BTreeMap::from_iter`.
+        let mut deduped: Vec<(K, V)> = Vec::with_capacity(entries.len());
+        for (key, value) in entries {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == key
+            {
+                last.1 = value;
+            } else {
+                deduped.push((key, value));
+            }
+        }
+        Self { entries: deduped }
+    }
+
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        let index = self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .ok()?;
+        Some(&self.entries[index].1)
+    }
+
+    pub(crate) fn get_or_insert_with(&mut self, key: K, init: impl FnOnce() -> V) -> &mut V {
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => &mut self.entries[index].1,
+            Err(index) => {
+                self.entries.insert(index, (key, init()));
+                &mut self.entries[index].1
+            }
+        }
+    }
+
+    pub(crate) fn contains_key(&self, key: &K) -> bool {
+        self.entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .is_ok()
+    }
+
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
+            Err(index) => {
+                self.entries.insert(index, (key, value));
+                None
+            }
+        }
+    }
+}
+
+impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        fn split<K, V>(entry: &(K, V)) -> (&K, &V) {
+            (&entry.0, &entry.1)
+        }
+        self.entries.iter().map(split)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DenseIdMap, DenseIdSet};
+    use super::{DenseIdMap, DenseIdSet, SortedMap};
     use semantic_vocabulary::PlaceId;
 
     fn place(raw: u64) -> PlaceId {
@@ -434,5 +538,22 @@ mod tests {
         let mut expected = DenseIdSet::new();
         expected.insert(place(1));
         assert_eq!(a, expected);
+    }
+
+    #[test]
+    fn sorted_map_preserves_order_lookup_and_last_wins_from_unsorted() {
+        let mut m = SortedMap::new();
+        assert_eq!(m.insert((2u32, 1u32), "b"), None);
+        assert_eq!(m.insert((1u32, 0u32), "a"), None);
+        assert_eq!(m.insert((2u32, 1u32), "B"), Some("b"));
+        assert_eq!(m.get(&(1u32, 0u32)), Some(&"a"));
+        assert_eq!(m.get(&(2u32, 1u32)), Some(&"B"));
+        assert!(!m.contains_key(&(3u32, 0u32)));
+        let built = SortedMap::from_unsorted(vec![
+            ((2u32, 1u32), "b"),
+            ((1u32, 0u32), "a"),
+            ((2u32, 1u32), "B"),
+        ]);
+        assert_eq!(m, built);
     }
 }

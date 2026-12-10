@@ -1,23 +1,28 @@
 use super::schedule;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 fn original_schedule(
     incoming: &[Vec<usize>],
     outgoing: &[Vec<usize>],
     entry: usize,
 ) -> Option<Vec<(usize, Option<usize>)>> {
-    let mut reachable = BTreeSet::new();
+    let n = incoming.len();
+    let mut reachable = vec![false; n];
+    let mut reachable_count = 0usize;
     let mut pending = vec![entry];
     while let Some(position) = pending.pop() {
-        if reachable.insert(position) {
+        if !std::mem::replace(reachable.get_mut(position)?, true) {
+            reachable_count += 1;
             pending.extend(outgoing.get(position)?.iter().copied());
         }
     }
-    if reachable.len() != incoming.len() {
+    if reachable_count != n {
         return None;
     }
-    let mut dominators = vec![reachable; incoming.len()];
-    dominators[entry] = BTreeSet::from([entry]);
+    let mut dominators = vec![reachable; n];
+    let mut entry_dom = vec![false; n];
+    entry_dom[entry] = true;
+    dominators[entry] = entry_dom;
     loop {
         let mut changed = false;
         for (position, predecessors) in incoming.iter().enumerate() {
@@ -27,9 +32,11 @@ fn original_schedule(
             let (first, others) = predecessors.split_first()?;
             let mut current = dominators[*first].clone();
             for predecessor in others {
-                current.retain(|candidate| dominators[*predecessor].contains(candidate));
+                for (slot, &has) in current.iter_mut().zip(&dominators[*predecessor]) {
+                    *slot &= has;
+                }
             }
-            current.insert(position);
+            current[position] = true;
             if current != dominators[position] {
                 dominators[position] = current;
                 changed = true;
@@ -39,26 +46,28 @@ fn original_schedule(
             break;
         }
     }
-    let mut order = Vec::with_capacity(incoming.len());
-    let mut visited = BTreeSet::new();
+    let mut order = Vec::with_capacity(n);
+    let mut visited = vec![false; n];
     let mut pending = VecDeque::from([entry]);
     while let Some(position) = pending.pop_front() {
-        if visited.insert(position) {
+        if !std::mem::replace(&mut visited[position], true) {
             order.push(position);
             pending.extend(outgoing[position].iter().copied());
         }
     }
+    let dom_counts: Vec<usize> = dominators
+        .iter()
+        .map(|set| set.iter().filter(|&&present| present).count())
+        .collect();
     order
         .into_iter()
         .map(|position| {
             if position == entry {
                 Some((position, None))
             } else {
-                dominators[position]
-                    .iter()
-                    .copied()
-                    .filter(|dominator| *dominator != position)
-                    .max_by_key(|dominator| dominators[*dominator].len())
+                (0..n)
+                    .filter(|&dominator| dominator != position && dominators[position][dominator])
+                    .max_by_key(|&dominator| dom_counts[dominator])
                     .map(|dominator| (position, Some(dominator)))
             }
         })

@@ -3,7 +3,6 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractFunction;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
-use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::{BoundarySettlementBinding, ScalarFunctionAbi, TargetFunction};
 
@@ -23,10 +22,7 @@ pub(super) fn lower_function(
     boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
-    native_callbacks: &BTreeMap<
-        (semantic_vocabulary::MachineId, OperationId),
-        Vec<target_operations::TargetNativeCallbackArgument>,
-    >,
+    native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
 ) -> Result<TargetFunction, LoweringError> {
     if let Some((operation, boundary)) =

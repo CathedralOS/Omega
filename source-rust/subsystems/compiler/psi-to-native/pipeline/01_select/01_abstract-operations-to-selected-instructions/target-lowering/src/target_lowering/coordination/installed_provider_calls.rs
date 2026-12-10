@@ -1,16 +1,16 @@
+use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use provider_admission::AdmittedProviderInstallation;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
-use std::collections::BTreeMap;
 
 pub(crate) type BoundaryCallKey = (MachineId, InvocationSite, BoundaryMachineId);
 
-pub(crate) type InstalledCallsByCall = BTreeMap<BoundaryCallKey, InstalledProviderCallEvidence>;
+pub(crate) type InstalledCallsByCall = SortedMap<BoundaryCallKey, InstalledProviderCallEvidence>;
 
 pub(crate) type BoundaryCallsByKey<'a> =
-    BTreeMap<(MachineId, InvocationSite, BoundaryMachineId), &'a AbstractOperation>;
+    SortedMap<(MachineId, InvocationSite, BoundaryMachineId), &'a AbstractOperation>;
 
 pub(crate) fn index_installed_provider_calls(
     plan: &AbstractOperationPlan,
@@ -45,7 +45,8 @@ pub(crate) fn index_installed_provider_calls(
 }
 
 pub(crate) fn index_boundary_calls(plan: &AbstractOperationPlan) -> BoundaryCallsByKey<'_> {
-    plan.functions
+    let entries = plan
+        .functions
         .iter()
         .flat_map(|function| {
             function
@@ -72,7 +73,8 @@ pub(crate) fn index_boundary_calls(plan: &AbstractOperationPlan) -> BoundaryCall
                     _ => None,
                 })
         })
-        .collect()
+        .collect();
+    SortedMap::from_unsorted(entries)
 }
 
 pub(crate) fn validate_installed_provider_calls(

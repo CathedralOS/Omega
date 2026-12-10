@@ -17,7 +17,7 @@ use calling_conventions::ValueLocation;
 use semantic_vocabulary::{
     MachineId, ObligationId, OperationId, PlaceId, StructuralTypeId, ValueId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::TargetStructuralResultContract;
 use target_operations::{
@@ -678,16 +678,12 @@ fn result_qualifications_match(
         .qualification_establishments
         .iter()
         .map(|establishment| establishment.domain);
-    let expected = qualifications
-        .iter()
-        .copied()
-        .chain(minted)
-        .collect::<BTreeSet<_>>();
-    let actual = result
-        .qualifications
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
+    let mut expected: Vec<_> = qualifications.iter().copied().chain(minted).collect();
+    expected.sort_unstable();
+    expected.dedup();
+    let mut actual: Vec<_> = result.qualifications.to_vec();
+    actual.sort_unstable();
+    actual.dedup();
     actual.len() == result.qualifications.len() && actual == expected
 }
 

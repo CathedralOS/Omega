@@ -6,9 +6,8 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::unit::known_integers::insert_scalar_home;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use calling_conventions::ValueShape;
-use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, PlaceId, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, MachineId, PlaceId, ScalarType};
 use semantic_vocabulary::{IntegerSign, IntegerType};
-use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::{
     BoundaryRealization, BoundarySettlementBinding, BoundarySettlementRealization,
@@ -30,10 +29,7 @@ pub(crate) fn lower_operation(
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
-    native_callbacks: &BTreeMap<
-        (semantic_vocabulary::MachineId, OperationId),
-        Vec<target_operations::TargetNativeCallbackArgument>,
-    >,
+    native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,

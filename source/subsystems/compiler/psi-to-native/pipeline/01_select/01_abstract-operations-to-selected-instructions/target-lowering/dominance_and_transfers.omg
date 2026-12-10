@@ -1,0 +1,445 @@
+// Dominator bitset solver, immediate dominator extraction, and settlement
+// roster validation mirroring `blocks/dominance/dominance.rs` and
+// `coordination/settlement_roster.rs`.
+
+public const ROSTER_OK: u8 = 0u8;
+public const ROSTER_OVERLAP: u8 = 1u8;
+public const ROSTER_PARTIAL: u8 = 2u8;
+public const ROSTER_MISSING: u8 = 3u8;
+public const ROSTER_UNUSED: u8 = 4u8;
+
+public const NO_IDOM: u64 = 64u64;
+
+public data BoundaryCallSite [copy] {
+    boundary: u32;
+    installed: bool;
+}
+
+public data DomResult [copy] {
+    ok: bool;
+    reachable_mask: u64;
+}
+
+machine bit_for(
+    idx: u64
+) -> u64
+    requires idx < 64u64
+{
+    1u64 << idx
+}
+
+machine has_bit(
+    mask: u64,
+    idx: u64
+) -> bool
+    requires idx < 64u64
+{
+    (mask & (1u64 << idx)) != 0u64
+}
+
+machine popcount_loop(
+    x: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    requires acc <= 64u64 && rem <= 64u64
+    ensures result <= 64u64
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> acc,
+        _ -> {
+            let bit: u64 = x & 1u64;
+            let next_acc: u64 = match acc < 64u64 {
+                true -> acc + bit,
+                _ -> acc
+            };
+            popcount_loop(x >> 1u64, next_acc, rem - 1u64)
+        }
+    }
+}
+
+public machine popcount64(
+    x: u64
+) -> u64
+    ensures result <= 64u64
+{
+    popcount_loop(x, 0u64, 64u64)
+}
+
+machine reach_step_edges(
+    edge_from: @[u64],
+    edge_to: @[u64],
+    block_count: u64,
+    mask: u64,
+    i: u64
+) -> u64
+    requires edge_from.length == edge_to.length && block_count <= 64u64 && i <= edge_from.length
+    terminates by edge_from.length - i
+{
+    transition i < edge_from.length {
+        false -> mask,
+        _ -> {
+            let u: u64 = edge_from[i];
+            let v: u64 = edge_to[i];
+            let next_mask: u64 = match u < block_count && v < block_count && has_bit(mask, u) {
+                true -> mask | bit_for(v),
+                _ -> mask
+            };
+            reach_step_edges(edge_from, edge_to, block_count, next_mask, i + 1u64)
+        }
+    }
+}
+
+machine reach_passes(
+    edge_from: @[u64],
+    edge_to: @[u64],
+    block_count: u64,
+    mask: u64,
+    rem: u64
+) -> u64
+    requires edge_from.length == edge_to.length && block_count <= 64u64
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> mask,
+        _ -> {
+            let next_mask: u64 = reach_step_edges(edge_from, edge_to, block_count, mask, 0u64);
+            reach_passes(edge_from, edge_to, block_count, next_mask, rem - 1u64)
+        }
+    }
+}
+
+machine init_doms(
+    block_count: u64,
+    entry: u64,
+    all_mask: u64,
+    doms: @mutable [u64],
+    i: u64
+)
+    requires block_count <= 64u64 && entry < block_count && block_count <= doms.length && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        false -> {
+        },
+        _ -> {
+            doms[i] = match i == entry {
+                true -> bit_for(entry),
+                _ -> all_mask
+            };
+            init_doms(block_count, entry, all_mask, doms, i + 1u64)
+        }
+    }
+}
+
+machine intersect_preds(
+    target: u64,
+    edge_from: @[u64],
+    edge_to: @[u64],
+    block_count: u64,
+    doms: @[u64],
+    i: u64,
+    acc: u64,
+    saw_pred: bool
+) -> u64
+    requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
+    requires target < block_count && i <= edge_from.length
+    terminates by edge_from.length - i
+{
+    transition i < edge_from.length {
+        false ->
+            match saw_pred {
+                true -> acc | bit_for(target),
+                _ -> bit_for(target)
+            },
+        _ -> {
+            let u: u64 = edge_from[i];
+            let v: u64 = edge_to[i];
+            match v == target && u < block_count && u < doms.length {
+                true -> {
+                    let next_acc: u64 = match saw_pred {
+                        true -> acc & doms[u],
+                        _ -> doms[u]
+                    };
+                    intersect_preds(target, edge_from, edge_to, block_count, doms, i + 1u64, next_acc, true)
+                },
+                _ -> intersect_preds(target, edge_from, edge_to, block_count, doms, i + 1u64, acc, saw_pred)
+            }
+        }
+    }
+}
+
+machine relax_doms_once(
+    block_count: u64,
+    entry: u64,
+    edge_from: @[u64],
+    edge_to: @[u64],
+    doms: @mutable [u64],
+    i: u64
+)
+    requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
+    requires i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        false -> {
+        },
+        _ -> {
+            match i == entry {
+                true -> relax_doms_once(block_count, entry, edge_from, edge_to, doms, i + 1u64),
+                _ -> {
+                    let next_dom: u64 = intersect_preds(i, edge_from, edge_to, block_count, @doms[..], 0u64, 0u64, false);
+                    doms[i] = next_dom;
+                    relax_doms_once(block_count, entry, edge_from, edge_to, doms, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine relax_doms_passes(
+    block_count: u64,
+    entry: u64,
+    edge_from: @[u64],
+    edge_to: @[u64],
+    doms: @mutable [u64],
+    rem: u64
+)
+    requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> {
+        },
+        _ -> {
+            relax_doms_once(block_count, entry, edge_from, edge_to, doms, 0u64);
+            relax_doms_passes(block_count, entry, edge_from, edge_to, doms, rem - 1u64)
+        }
+    }
+}
+
+machine find_idom_loop(
+    node: u64,
+    block_count: u64,
+    doms: @[u64],
+    cand: u64,
+    best: u64,
+    best_depth: u64
+) -> u64
+    requires block_count <= 64u64 && block_count <= doms.length && node < block_count && cand <= block_count
+    terminates by block_count - cand
+{
+    transition cand < block_count {
+        false -> best,
+        _ ->
+            match cand != node && has_bit(doms[node], cand) {
+                true -> {
+                    let depth: u64 = popcount64(doms[cand]);
+                    match depth > best_depth {
+                        true -> find_idom_loop(node, block_count, doms, cand + 1u64, cand, depth),
+                        _ -> find_idom_loop(node, block_count, doms, cand + 1u64, best, best_depth)
+                    }
+                },
+                _ -> find_idom_loop(node, block_count, doms, cand + 1u64, best, best_depth)
+            }
+    }
+}
+
+machine fill_idoms(
+    block_count: u64,
+    entry: u64,
+    doms: @[u64],
+    idoms: @mutable [u64],
+    i: u64
+)
+    requires block_count <= 64u64 && block_count <= doms.length && block_count <= idoms.length && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        false -> {
+        },
+        _ -> {
+            idoms[i] = match i == entry {
+                true -> NO_IDOM,
+                _ -> find_idom_loop(i, block_count, doms, 0u64, NO_IDOM, 0u64)
+            };
+            fill_idoms(block_count, entry, doms, idoms, i + 1u64)
+        }
+    }
+}
+
+public machine compute_dominators(
+    block_count: u64,
+    entry: u64,
+    edge_from: @[u64],
+    edge_to: @[u64],
+    doms: @mutable [u64],
+    idoms: @mutable [u64]
+) -> DomResult
+    requires block_count <= 64u64 && edge_from.length == edge_to.length
+    requires block_count <= doms.length && block_count <= idoms.length
+{
+    match block_count == 0u64 || entry >= block_count {
+        true -> DomResult { ok: false, reachable_mask: 0u64 },
+        _ -> {
+            let reach: u64 = reach_passes(edge_from, edge_to, block_count, bit_for(entry), block_count);
+            match popcount64(reach) == block_count {
+                false -> DomResult { ok: false, reachable_mask: reach },
+                _ -> {
+                    init_doms(block_count, entry, reach, doms, 0u64);
+                    relax_doms_passes(block_count, entry, edge_from, edge_to, doms, block_count);
+                    fill_idoms(block_count, entry, @doms[..], idoms, 0u64);
+                    DomResult { ok: true, reachable_mask: reach }
+                }
+            }
+        }
+    }
+}
+
+machine has_u32(
+    vals: @[u32],
+    target: u32,
+    i: u64
+) -> bool
+    requires i <= vals.length
+    terminates by vals.length - i
+{
+    transition i < vals.length {
+        false -> false,
+        _ ->
+            match vals[i] == target {
+                true -> true,
+                _ -> has_u32(vals, target, i + 1u64)
+            }
+    }
+}
+
+machine any_installed_for(
+    calls: @[BoundaryCallSite],
+    boundary: u32,
+    i: u64
+) -> bool
+    requires i <= calls.length
+    terminates by calls.length - i
+{
+    transition i < calls.length {
+        false -> false,
+        _ ->
+            match calls[i].boundary == boundary && calls[i].installed {
+                true -> true,
+                _ -> any_installed_for(calls, boundary, i + 1u64)
+            }
+    }
+}
+
+machine any_uninstalled_for(
+    calls: @[BoundaryCallSite],
+    boundary: u32,
+    i: u64
+) -> bool
+    requires i <= calls.length
+    terminates by calls.length - i
+{
+    transition i < calls.length {
+        false -> false,
+        _ ->
+            match calls[i].boundary == boundary && !calls[i].installed {
+                true -> true,
+                _ -> any_uninstalled_for(calls, boundary, i + 1u64)
+            }
+    }
+}
+
+machine check_overlap_loop(
+    settlements: @[u32],
+    calls: @[BoundaryCallSite],
+    i: u64
+) -> bool
+    requires i <= settlements.length
+    terminates by settlements.length - i
+{
+    transition i < settlements.length {
+        false -> false,
+        _ ->
+            match any_installed_for(calls, settlements[i], 0u64) {
+                true -> true,
+                _ -> check_overlap_loop(settlements, calls, i + 1u64)
+            }
+    }
+}
+
+machine check_partial_loop(
+    calls: @[BoundaryCallSite],
+    i: u64
+) -> bool
+    requires i <= calls.length
+    terminates by calls.length - i
+{
+    transition i < calls.length {
+        false -> false,
+        _ ->
+            match !calls[i].installed && any_installed_for(calls, calls[i].boundary, 0u64) {
+                true -> true,
+                _ -> check_partial_loop(calls, i + 1u64)
+            }
+    }
+}
+
+machine check_missing_loop(
+    settlements: @[u32],
+    calls: @[BoundaryCallSite],
+    i: u64
+) -> bool
+    requires i <= calls.length
+    terminates by calls.length - i
+{
+    transition i < calls.length {
+        false -> false,
+        _ ->
+            match !calls[i].installed && !has_u32(settlements, calls[i].boundary, 0u64) {
+                true -> true,
+                _ -> check_missing_loop(settlements, calls, i + 1u64)
+            }
+    }
+}
+
+machine check_unused_loop(
+    settlements: @[u32],
+    calls: @[BoundaryCallSite],
+    i: u64
+) -> bool
+    requires i <= settlements.length
+    terminates by settlements.length - i
+{
+    transition i < settlements.length {
+        false -> false,
+        _ ->
+            match !any_uninstalled_for(calls, settlements[i], 0u64) {
+                true -> true,
+                _ -> check_unused_loop(settlements, calls, i + 1u64)
+            }
+    }
+}
+
+public machine validate_settlement_roster(
+    settlements: @[u32],
+    calls: @[BoundaryCallSite]
+) -> u8 {
+    match check_overlap_loop(settlements, calls, 0u64) {
+        true -> ROSTER_OVERLAP,
+        _ ->
+            match check_partial_loop(calls, 0u64) {
+                true -> ROSTER_PARTIAL,
+                _ ->
+                    match check_missing_loop(settlements, calls, 0u64) {
+                        true -> ROSTER_MISSING,
+                        _ ->
+                            match check_unused_loop(settlements, calls, 0u64) {
+                                true -> ROSTER_UNUSED,
+                                _ -> ROSTER_OK
+                            }
+                    }
+            }
+    }
+}

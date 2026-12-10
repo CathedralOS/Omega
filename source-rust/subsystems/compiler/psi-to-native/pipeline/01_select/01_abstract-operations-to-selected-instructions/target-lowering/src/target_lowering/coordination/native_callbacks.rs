@@ -1,26 +1,22 @@
+use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, NativeCallbackArgumentErrorKind};
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use calling_conventions::validate_boundary_entry_plan_with_callback_materializations;
 use calling_conventions::{CallSignature, NativePlace, ValueShape};
 use semantic_vocabulary::OperationId;
-use std::collections::BTreeMap;
 use target::NativeTarget;
+
+pub(crate) type NativeCallbacksByOperation = SortedMap<
+    (semantic_vocabulary::MachineId, OperationId),
+    Vec<target_operations::TargetNativeCallbackArgument>,
+>;
 
 pub(crate) fn bind_native_callback_arguments(
     plan: &AbstractOperationPlan,
     target: NativeTarget,
     admitted_rows: &[crate::target_lowering::AdmittedNativeCallbackArgument],
-) -> Result<
-    BTreeMap<
-        (semantic_vocabulary::MachineId, OperationId),
-        Vec<target_operations::TargetNativeCallbackArgument>,
-    >,
-    LoweringError,
-> {
-    let mut native_callbacks_by_operation: BTreeMap<
-        (semantic_vocabulary::MachineId, OperationId),
-        Vec<target_operations::TargetNativeCallbackArgument>,
-    > = BTreeMap::new();
+) -> Result<NativeCallbacksByOperation, LoweringError> {
+    let mut native_callbacks_by_operation = NativeCallbacksByOperation::new();
     for admitted in admitted_rows {
         if admitted_rows
             .iter()
@@ -65,8 +61,10 @@ pub(crate) fn bind_native_callback_arguments(
             });
         }
         native_callbacks_by_operation
-            .entry((admitted.registrar_machine, admitted.terminal_operation))
-            .or_default()
+            .get_or_insert_with(
+                (admitted.registrar_machine, admitted.terminal_operation),
+                Vec::new,
+            )
             .push(target_operations::TargetNativeCallbackArgument {
                 registrar_invokes_callback: admitted.registrar_invokes_callback,
                 registrar_machine: admitted.registrar_machine,

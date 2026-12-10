@@ -1,8 +1,8 @@
+use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation, AbstractOperationPlan};
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
-use std::collections::BTreeMap;
 use target_operations::NativeCallOrigin;
 
 pub(crate) struct SelectedBoundaryCall {
@@ -15,11 +15,11 @@ pub(crate) struct SelectedBoundaryCall {
 }
 
 pub(crate) type SelectedCallsByCall =
-    BTreeMap<(MachineId, InvocationSite, BoundaryMachineId), SelectedBoundaryCall>;
+    SortedMap<(MachineId, InvocationSite, BoundaryMachineId), SelectedBoundaryCall>;
 
 pub(crate) fn index(
     plan: &AbstractOperationPlan,
-    installed: BTreeMap<
+    installed: SortedMap<
         (MachineId, InvocationSite, BoundaryMachineId),
         InstalledProviderCallEvidence,
     >,

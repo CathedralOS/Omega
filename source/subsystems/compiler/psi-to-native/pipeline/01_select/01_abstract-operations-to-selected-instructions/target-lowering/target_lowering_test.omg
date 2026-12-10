@@ -1,10 +1,13 @@
-use descriptor_coverage.omg as dc;
 use boundaries_and_callbacks.omg as bc;
+use descriptor_coverage.omg as dc;
+use dominance_and_transfers.omg as dt;
 
 public data TlTestBufs {
     rep_rows: [|dc|::PrefixRepetitionRow; 4];
     scratch: [|dc|::ByteInterval; 8];
     out: [|dc|::ByteInterval; 8];
+    doms: [u64; 8];
+    idoms: [u64; 8];
 }
 
 public data TlTestFn = machine(bufs: @mutable TlTestBufs) crashes? Trap terminates?;
@@ -208,4 +211,77 @@ public machine test_native_callback_argument_binding_precedence(
     // Invalid demand count fails with CB_INVALID.
     let bad_demand: [|bc|::AdmittedCallbackRow; 1] = [|bc|::AdmittedCallbackRow { registrar_machine: 5u32, terminal_operation: 42u32, placement_index: 0u32, thunk_placement_index: 0u32, callback_valid: true, commitment_nonzero: true, is_field_destination: false, has_field_placements: false, destination_param: 1u32, application_param: 1u32, materialization_count: 1u32, binder_count: 1u32, demand_count: 2u32 }];
     require_ok(|bc|::validate_native_callback_arguments(@bad_demand[..], @calls[..]) == |bc|::CB_INVALID);
+}
+
+public machine test_dominator_bitset_solver_diamond_and_cycle(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 3 -> 1, 3 -> 4.
+    // Immediate dominators: idom(0)=NO_IDOM, idom(1)=0, idom(2)=0, idom(3)=0, idom(4)=3.
+    let e_from: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 3u64, 3u64];
+    let e_to: [u64; 6] = [1u64, 2u64, 3u64, 3u64, 1u64, 4u64];
+    let res: |dt|::DomResult = |dt|::compute_dominators(5u64, 0u64, @e_from[..], @e_to[..], @mutable bufs.doms[..], @mutable bufs.idoms[..]);
+    require_ok(res.ok);
+    require_ok(res.reachable_mask == 31u64);
+    require_ok(bufs.idoms[0u64] == |dt|::NO_IDOM);
+    require_ok(bufs.idoms[1u64] == 0u64);
+    require_ok(bufs.idoms[2u64] == 0u64);
+    require_ok(bufs.idoms[3u64] == 0u64);
+    require_ok(bufs.idoms[4u64] == 3u64);
+
+    // Reverse-numbered chain: 3 -> 2 -> 1 -> 0 (entry = 3).
+    let r_from: [u64; 3] = [3u64, 2u64, 1u64];
+    let r_to: [u64; 3] = [2u64, 1u64, 0u64];
+    let r_res: |dt|::DomResult = |dt|::compute_dominators(4u64, 3u64, @r_from[..], @r_to[..], @mutable bufs.doms[..], @mutable bufs.idoms[..]);
+    require_ok(r_res.ok);
+    require_ok(bufs.idoms[3u64] == |dt|::NO_IDOM);
+    require_ok(bufs.idoms[2u64] == 3u64);
+    require_ok(bufs.idoms[1u64] == 2u64);
+    require_ok(bufs.idoms[0u64] == 1u64);
+
+    // Unreachable block fails cleanly.
+    let u_from: [u64; 1] = [0u64];
+    let u_to: [u64; 1] = [1u64];
+    let u_res: |dt|::DomResult = |dt|::compute_dominators(3u64, 0u64, @u_from[..], @u_to[..], @mutable bufs.doms[..], @mutable bufs.idoms[..]);
+    require_ok(!u_res.ok);
+}
+
+public machine test_settlement_roster_validation_cases(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.doms[0u64] >= 0u64);
+    let calls_ok: [|dt|::BoundaryCallSite; 3] = [
+        |dt|::BoundaryCallSite { boundary: 10u32, installed: true },
+        |dt|::BoundaryCallSite { boundary: 10u32, installed: true },
+        |dt|::BoundaryCallSite { boundary: 20u32, installed: false }
+    ];
+    let settlements_ok: [u32; 1] = [20u32];
+    require_ok(|dt|::validate_settlement_roster(@settlements_ok[..], @calls_ok[..]) == |dt|::ROSTER_OK);
+
+    // Overlap: settlement provided for installed boundary 10.
+    let settlements_overlap: [u32; 2] = [10u32, 20u32];
+    require_ok(|dt|::validate_settlement_roster(@settlements_overlap[..], @calls_ok[..]) == |dt|::ROSTER_OVERLAP);
+
+    // Partial: boundary 10 has both installed and uninstalled calls.
+    let calls_partial: [|dt|::BoundaryCallSite; 2] = [
+        |dt|::BoundaryCallSite { boundary: 10u32, installed: true },
+        |dt|::BoundaryCallSite { boundary: 10u32, installed: false }
+    ];
+    let settlements_empty: [u32; 0] = [];
+    require_ok(|dt|::validate_settlement_roster(@settlements_empty[..], @calls_partial[..]) == |dt|::ROSTER_PARTIAL);
+
+    // Missing: uninstalled call to boundary 20 has no settlement.
+    require_ok(|dt|::validate_settlement_roster(@settlements_empty[..], @calls_ok[..]) == |dt|::ROSTER_MISSING);
+
+    // Unused: extra settlement for boundary 30.
+    let settlements_extra: [u32; 2] = [20u32, 30u32];
+    require_ok(|dt|::validate_settlement_roster(@settlements_extra[..], @calls_ok[..]) == |dt|::ROSTER_UNUSED);
 }
