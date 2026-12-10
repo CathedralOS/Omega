@@ -1,0 +1,8 @@
+use order_and_domains_test.omg as oadtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_declaration_encoding_order_and_domains" };
+    _ = builder.tests.group::<|oadtest|::OrderAndDomainsTests::run>();
+}

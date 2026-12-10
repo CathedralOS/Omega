@@ -1,0 +1,360 @@
+// Pure Omega port of declaration-encoding canonical proposition ordering
+// and canonical crash-route bucket validation.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/terms/order.rs`
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/crash_routes.rs`
+// Proposition node kinds:
+// 0 = Leaf (Truth/Falsehood/Atom)
+// 1 = SymmetricCompare (left_key <= right_key required)
+// 2 = UnaryWrap (IsMere/Squash/Boxed/Universal -> child_idx = first_child)
+// 3 = Conjunction (no direct Conjunction child; members strictly increasing by order_key)
+// 4 = Disjunction (no direct Disjunction child; members strictly increasing by order_key)
+// 5 = Implication (first_child = premise, second_child = conclusion)
+public data PropNode [copy] {
+    kind: u8;
+    order_key: u64;
+    left_key: u64;
+    right_key: u64;
+    first_child: u64;
+    child_count_or_second: u64;
+}
+
+// Validate canonical structure and ordering of a proposition DAG rooted at `root_idx`.
+// Uses an inline `cur` register so leaf and unary chains never touch `stack`.
+// Status: 0 = Ok, 1 = OutOfBounds, 2 = SymmetricOrderViolation, 3 = NestedConjunction,
+// 4 = NestedDisjunction, 5 = NonCanonicalMemberOrder, 6 = StackOverflow.
+public machine validate_canonical_proposition_tree(
+    nodes: @[PropNode],
+    child_pool: @[u64],
+    root_idx: u64,
+    stack: @mutable [u64]
+) -> u8 {
+    match root_idx >= nodes.length {
+        true -> 1u8,
+        false -> walk(nodes, child_pool, true, root_idx, stack, 0u64, 512u64)
+    }
+
+    machine walk(
+        nodes: @[PropNode],
+        child_pool: @[u64],
+        has_cur: bool,
+        cur_idx: u64,
+        stack: @mutable [u64],
+        sp: u64,
+        budget: u64
+    ) -> u8
+        requires sp <= stack.length
+        terminates by budget
+    {
+        transition (has_cur || sp > 0u64) && budget > 0u64 {
+            false ->
+                match has_cur || sp > 0u64 {
+                    true -> 6u8,
+                    false -> 0u8
+                },
+            true -> {
+                let node_idx: u64 = match has_cur {
+                    true -> cur_idx,
+                    false -> stack[sp - 1u64]
+                };
+                let next_sp: u64 = match has_cur {
+                    true -> sp,
+                    false -> sp - 1u64
+                };
+                match node_idx >= nodes.length {
+                    true -> 1u8,
+                    false -> {
+                        let p: PropNode = nodes[node_idx];
+                        match p.kind == 0u8 {
+                            true -> walk(nodes, child_pool, false, 0u64, stack, next_sp, budget - 1u64),
+                            false ->
+                                match p.kind == 1u8 {
+                                    true ->
+                                        match p.left_key > p.right_key {
+                                            true -> 2u8,
+                                            false -> walk(nodes, child_pool, false, 0u64, stack, next_sp, budget - 1u64)
+                                        },
+                                    false ->
+                                        match p.kind == 2u8 {
+                                            true ->
+                                                match p.first_child >= nodes.length {
+                                                    true -> 1u8,
+                                                    false -> walk(nodes, child_pool, true, p.first_child, stack, next_sp, budget - 1u64)
+                                                },
+                                            false ->
+                                                match p.kind == 5u8 {
+                                                    true ->
+                                                        match p.first_child >= nodes.length || p.child_count_or_second >= nodes.length {
+                                                            true -> 1u8,
+                                                            false ->
+                                                                match next_sp >= stack.length {
+                                                                    true -> 6u8,
+                                                                    false -> {
+                                                                        stack[next_sp] = p.child_count_or_second;
+                                                                        walk(nodes, child_pool, true, p.first_child, stack, next_sp + 1u64, budget - 1u64)
+                                                                    }
+                                                                }
+                                                        },
+                                                    false -> {
+                                                        // kind 3 (Conjunction) or 4 (Disjunction)
+                                                        let nested_err: u8 = match p.kind == 3u8 {
+                                                            true -> 3u8,
+                                                            false -> 4u8
+                                                        };
+                                                        let chk: u8 = check_members(
+                                                            nodes,
+                                                            child_pool,
+                                                            p.first_child,
+                                                            p.child_count_or_second,
+                                                            p.kind,
+                                                            nested_err
+                                                        );
+                                                        match chk != 0u8 {
+                                                            true -> chk,
+                                                            false ->
+                                                                match p.child_count_or_second == 0u64 {
+                                                                    true -> walk(nodes, child_pool, false, 0u64, stack, next_sp, budget - 1u64),
+                                                                    false -> {
+                                                                        let pushed: u64 = push_rest_children(
+                                                                            child_pool,
+                                                                            p.first_child,
+                                                                            p.child_count_or_second,
+                                                                            stack,
+                                                                            next_sp
+                                                                        );
+                                                                        match pushed > stack.length || p.first_child >= child_pool.length {
+                                                                            true -> 6u8,
+                                                                            false ->
+                                                                                walk(
+                                                                                    nodes,
+                                                                                    child_pool,
+                                                                                    true,
+                                                                                    child_pool[p.first_child],
+                                                                                    stack,
+                                                                                    pushed,
+                                                                                    budget - 1u64
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Verify no direct nested member of `forbidden_kind`, and strictly increasing `order_key` when count > 1.
+    machine check_members(
+        nodes: @[PropNode],
+        child_pool: @[u64],
+        start: u64,
+        count: u64,
+        forbidden_kind: u8,
+        nested_err: u8
+    ) -> u8 {
+        match start > child_pool.length || child_pool.length - start < count {
+            true -> 1u8,
+            false -> scan(nodes, child_pool, start, forbidden_kind, nested_err, false, 0u64, count)
+        }
+
+        machine scan(
+            nodes: @[PropNode],
+            child_pool: @[u64],
+            cur: u64,
+            forbidden_kind: u8,
+            nested_err: u8,
+            has_prev: bool,
+            prev_key: u64,
+            remaining: u64
+        ) -> u8
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> 0u8,
+                true ->
+                    match cur >= child_pool.length {
+                        true -> 1u8,
+                        false -> {
+                            let c_idx: u64 = child_pool[cur];
+                            match c_idx >= nodes.length {
+                                true -> 1u8,
+                                false -> {
+                                    let c: PropNode = nodes[c_idx];
+                                    match c.kind == forbidden_kind {
+                                        true -> nested_err,
+                                        false ->
+                                            match has_prev && prev_key >= c.order_key {
+                                                true -> 5u8,
+                                                false -> scan(nodes, child_pool, cur + 1u64, forbidden_kind, nested_err, true, c.order_key, remaining - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    // Push children [start+1 .. start+count) onto `stack` (child[start] goes into `cur`).
+    machine push_rest_children(
+        child_pool: @[u64],
+        start: u64,
+        count: u64,
+        stack: @mutable [u64],
+        sp: u64
+    ) -> u64
+        requires sp <= stack.length
+    {
+        match count <= 1u64 {
+            true -> sp,
+            false ->
+                match start >= child_pool.length {
+                    true -> fail_cap(stack.length),
+                    false -> push_loop(child_pool, start + 1u64, count - 1u64, stack, sp)
+                }
+        }
+
+        machine push_loop(
+            child_pool: @[u64],
+            cur: u64,
+            remaining: u64,
+            stack: @mutable [u64],
+            sp: u64
+        ) -> u64
+            requires sp <= stack.length
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> sp,
+                true ->
+                    match cur >= child_pool.length || sp >= stack.length {
+                        true -> fail_cap(stack.length),
+                        false -> {
+                            stack[sp] = child_pool[cur];
+                            push_loop(child_pool, cur + 1u64, remaining - 1u64, stack, sp + 1u64)
+                        }
+                    }
+            }
+        }
+
+        machine fail_cap(
+            cap: u64
+        ) -> u64 {
+            match cap < 18446744073709551615u64 {
+                true -> cap + 1u64,
+                false -> cap
+            }
+        }
+    }
+}
+
+public data CrashBucketEntry [copy] {
+    // cause: 1 = Trap, 2 = Abort
+    cause: u8;
+    first_guard: u64;
+    guard_count: u64;
+}
+
+// Guard representation: is_truth = true sorts strictly before any predicate guard.
+public data CrashGuardEntry [copy] {
+    is_truth: bool;
+    predicate_key: u64;
+}
+
+// Mirrors `crash_routes.rs::crash_routes_are_canonical`:
+// causes strictly increasing, every bucket non-empty with strictly increasing guards,
+// and Truth only allowed as a singleton alternative at index 0.
+public machine crash_routes_are_canonical(
+    buckets: @[CrashBucketEntry],
+    guards: @[CrashGuardEntry]
+) -> bool {
+    walk_buckets(buckets, guards, false, 0u8, buckets.length)
+
+    machine walk_buckets(
+        buckets: @[CrashBucketEntry],
+        guards: @[CrashGuardEntry],
+        has_prev_cause: bool,
+        prev_cause: u8,
+        remaining: u64
+    ) -> bool
+        requires remaining <= buckets.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let idx: u64 = buckets.length - remaining;
+                let b: CrashBucketEntry = buckets[idx];
+                match (has_prev_cause && prev_cause >= b.cause) || b.guard_count == 0u64 {
+                    true -> false,
+                    false ->
+                        match b.first_guard >= guards.length || guards.length - b.first_guard < b.guard_count {
+                            true -> false,
+                            false ->
+                                match !guards_canonical(guards, b.first_guard, b.guard_count) {
+                                    true -> false,
+                                    false -> walk_buckets(buckets, guards, true, b.cause, remaining - 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine guards_canonical(
+        guards: @[CrashGuardEntry],
+        start: u64,
+        count: u64
+    ) -> bool
+        requires start < guards.length
+        requires count > 0u64
+        requires count <= guards.length - start
+    {
+        let first: CrashGuardEntry = guards[start];
+        match first.is_truth && count != 1u64 {
+            true -> false,
+            false ->
+                match count == 1u64 {
+                    true -> true,
+                    false -> scan_guards(guards, start + 1u64, first, count - 1u64)
+                }
+        }
+
+        machine scan_guards(
+            guards: @[CrashGuardEntry],
+            cur: u64,
+            prev: CrashGuardEntry,
+            remaining: u64
+        ) -> bool
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> true,
+                true ->
+                    match cur >= guards.length {
+                        true -> false,
+                        false -> {
+                            let g: CrashGuardEntry = guards[cur];
+                            // Truth sorts before Predicate, so if prev < g strictly, g can never be Truth
+                            // and if prev is Predicate then prev.predicate_key < g.predicate_key.
+                            let lt: bool = match prev.is_truth {
+                                true -> !g.is_truth,
+                                false -> !g.is_truth && prev.predicate_key < g.predicate_key
+                            };
+                            match !lt {
+                                true -> false,
+                                false -> scan_guards(guards, cur + 1u64, g, remaining - 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

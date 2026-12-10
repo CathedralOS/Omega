@@ -1,0 +1,228 @@
+use proposition_order_and_crash_routes.omg as pcr;
+use domain_and_quotient_wire.omg as dqw;
+
+public trait OrderAndDomainsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_canonical_proposition_order_and_crash_routes()
+    satisfies OrderAndDomainsTests::run
+    crashes? Trap
+{
+    // 1. Proposition tree validation:
+    // 0: Leaf (order_key=10)
+    // 1: SymmetricCompare (left=5 <= right=9, order_key=20)
+    // 2: SymmetricCompare (left=9 > right=5, bad!)
+    // 3: UnaryWrap -> 1 (order_key=30)
+    // 4: Conjunction [0, 1] (strictly increasing 10 < 20 -> ok)
+    // 5: Conjunction [1, 0] (decreasing 20 > 10 -> non-canonical order 5)
+    // 6: Conjunction [4, 0] (nested Conjunction -> error 3)
+    // 7: Implication(premise=3, conclusion=4) -> ok
+    let nodes: [|pcr|::PropNode; 8] = [
+        |pcr|::PropNode {
+            kind: 0u8,
+            order_key: 10u64,
+            left_key: 0u64,
+            right_key: 0u64,
+            first_child: 0u64,
+            child_count_or_second: 0u64
+        },
+        |pcr|::PropNode {
+            kind: 1u8,
+            order_key: 20u64,
+            left_key: 5u64,
+            right_key: 9u64,
+            first_child: 0u64,
+            child_count_or_second: 0u64
+        },
+        |pcr|::PropNode {
+            kind: 1u8,
+            order_key: 25u64,
+            left_key: 9u64,
+            right_key: 5u64,
+            first_child: 0u64,
+            child_count_or_second: 0u64
+        },
+        |pcr|::PropNode {
+            kind: 2u8,
+            order_key: 30u64,
+            left_key: 0u64,
+            right_key: 0u64,
+            first_child: 1u64,
+            child_count_or_second: 0u64
+        },
+        |pcr|::PropNode {
+            kind: 3u8,
+            order_key: 40u64,
+            left_key: 0u64,
+            right_key: 0u64,
+            first_child: 0u64,
+            child_count_or_second: 2u64
+        },
+        |pcr|::PropNode {
+            kind: 3u8,
+            order_key: 45u64,
+            left_key: 0u64,
+            right_key: 0u64,
+            first_child: 2u64,
+            child_count_or_second: 2u64
+        },
+        |pcr|::PropNode {
+            kind: 3u8,
+            order_key: 50u64,
+            left_key: 0u64,
+            right_key: 0u64,
+            first_child: 4u64,
+            child_count_or_second: 2u64
+        },
+        |pcr|::PropNode {
+            kind: 5u8,
+            order_key: 60u64,
+            left_key: 0u64,
+            right_key: 0u64,
+            first_child: 3u64,
+            child_count_or_second: 4u64
+        }
+    ];
+    let child_pool: [u64; 6] = [0u64, 1u64, 1u64, 0u64, 4u64, 0u64];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Leaf & unary chain pass without touching stack
+    require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 0u64, @mutable stack[..]) == 0u8);
+    require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 3u64, @mutable stack[..]) == 0u8);
+    // Symmetric compare violation
+    require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 2u64, @mutable stack[..]) == 2u8);
+    // Ordered conjunction & implication pass
+    require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 4u64, @mutable stack[..]) == 0u8);
+    require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 7u64, @mutable stack[..]) == 0u8);
+    // Unordered conjunction -> 5; nested conjunction -> 3
+    require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 5u64, @mutable stack[..]) == 5u8);
+    require_true(|pcr|::validate_canonical_proposition_tree(@nodes[..], @child_pool[..], 6u64, @mutable stack[..]) == 3u8);
+
+    // 2. Crash-route bucket canonical ordering
+    let guards: [|pcr|::CrashGuardEntry; 4] = [
+        |pcr|::CrashGuardEntry { is_truth: true, predicate_key: 0u64 },
+        |pcr|::CrashGuardEntry { is_truth: false, predicate_key: 10u64 },
+        |pcr|::CrashGuardEntry { is_truth: false, predicate_key: 20u64 },
+        |pcr|::CrashGuardEntry { is_truth: false, predicate_key: 15u64 }
+    ];
+    let ok_buckets: [|pcr|::CrashBucketEntry; 2] = [
+        |pcr|::CrashBucketEntry { cause: 1u8, first_guard: 0u64, guard_count: 1u64 },
+        |pcr|::CrashBucketEntry { cause: 2u8, first_guard: 1u64, guard_count: 2u64 }
+    ];
+    let bad_truth_multi: [|pcr|::CrashBucketEntry; 1] = [|pcr|::CrashBucketEntry { cause: 1u8, first_guard: 0u64, guard_count: 2u64 }];
+    let bad_guard_order: [|pcr|::CrashBucketEntry; 1] = [|pcr|::CrashBucketEntry { cause: 1u8, first_guard: 2u64, guard_count: 2u64 }];
+    let bad_cause_order: [|pcr|::CrashBucketEntry; 2] = [
+        |pcr|::CrashBucketEntry { cause: 2u8, first_guard: 0u64, guard_count: 1u64 },
+        |pcr|::CrashBucketEntry { cause: 1u8, first_guard: 1u64, guard_count: 1u64 }
+    ];
+    require_true(|pcr|::crash_routes_are_canonical(@ok_buckets[..], @guards[..]));
+    require_true(!|pcr|::crash_routes_are_canonical(@bad_truth_multi[..], @guards[..]));
+    require_true(!|pcr|::crash_routes_are_canonical(@bad_guard_order[..], @guards[..]));
+    require_true(!|pcr|::crash_routes_are_canonical(@bad_cause_order[..], @guards[..]));
+}
+
+public machine test_domain_wire_tags_and_quotient_licenses()
+    satisfies OrderAndDomainsTests::run
+    crashes? Trap
+{
+    // 1. ByteSequencePredicate bitmasks (0, 1, 2, 4, 8 valid; 3, 5 invalid)
+    require_true(|dqw|::decode_optional_byte_predicate(0u8) == 0u8);
+    require_true(|dqw|::decode_optional_byte_predicate(1u8) == 1u8);
+    require_true(|dqw|::decode_optional_byte_predicate(4u8) == 4u8);
+    require_true(|dqw|::decode_optional_byte_predicate(8u8) == 8u8);
+    require_true(|dqw|::decode_optional_byte_predicate(3u8) == 255u8);
+
+    // 2. StructuralMultiplicity tags (1..=3 valid; 0, 4 invalid)
+    require_true(|dqw|::decode_multiplicity_tag(1u8) == 1u8);
+    require_true(|dqw|::decode_multiplicity_tag(3u8) == 3u8);
+    require_true(|dqw|::decode_multiplicity_tag(0u8) == 0u8);
+    require_true(|dqw|::decode_multiplicity_tag(4u8) == 0u8);
+
+    // 3. AccessPermissions canonical swap prohibition
+    let perms_ok: |dqw|::AccessPermissionsWire = |dqw|::AccessPermissionsWire {
+        read: true,
+        take: false,
+        write: true,
+        swap: false,
+        atomic_bits: 3u16
+    };
+    let perms_swap: |dqw|::AccessPermissionsWire = |dqw|::AccessPermissionsWire {
+        read: true,
+        take: false,
+        write: false,
+        swap: true,
+        atomic_bits: 0u16
+    };
+    require_true(|dqw|::can_encode_access_permissions(perms_ok));
+    require_true(!|dqw|::can_encode_access_permissions(perms_swap));
+
+    // 4. Quotient adaptation license wire decoding: [Mint=1, Input(op=7, pos=2), Result(op=9)]
+    let lic_wire: [u8; 15] = [
+        1u8,
+        2u8,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        3u8,
+        9u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let l1: |dqw|::QuotientLicense = |dqw|::decode_quotient_license(@lic_wire[..], 0u64);
+    require_true(l1.kind == 1u8 && l1.next_offset == 1u64);
+    let l2: |dqw|::QuotientLicense = |dqw|::decode_quotient_license(@lic_wire[..], l1.next_offset);
+    require_true(l2.kind == 2u8 && l2.operation == 7u32 && l2.position == 2u32 && l2.next_offset == 10u64);
+    let l3: |dqw|::QuotientLicense = |dqw|::decode_quotient_license(@lic_wire[..], l2.next_offset);
+    require_true(l3.kind == 3u8 && l3.operation == 9u32 && l3.next_offset == 15u64);
+
+    // 5. Bounded count check: count=2 with 16 remaining bytes passes min_elem=8, fails min_elem=9
+    let cnt_wire: [u8; 20] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let bc_ok: |dqw|::BoundedCountResult = |dqw|::decode_bounded_count(@cnt_wire[..], 0u64, 8u64);
+    let bc_fail: |dqw|::BoundedCountResult = |dqw|::decode_bounded_count(@cnt_wire[..], 0u64, 9u64);
+    require_true(bc_ok.ok && bc_ok.count == 2u64 && bc_ok.next_offset == 4u64);
+    require_true(!bc_fail.ok);
+}

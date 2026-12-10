@@ -168,14 +168,16 @@ impl Field<Policy> for DomainAccess {
             DomainObservation::write(writer, observation)?;
         }
         writer.len("domain reach", value.reach.services().len())?;
+        writer.reserve(value.reach.services().len().saturating_mul(8));
         for service in value.reach.services() {
             writer.u64(service.normalized_identity());
         }
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<Policy, CodecError> {
-        let image = <crate::fields::Bytes as Field<_>>::read(reader)?;
-        let schema = schema_reflection::SemanticSchemaGraph::from_runtime_image(&image)
+        let image_len = crate::wire::bounded_count(reader, 1)?;
+        let image = reader.take(image_len)?;
+        let schema = schema_reflection::SemanticSchemaGraph::from_runtime_image(image)
             .map_err(CodecError::AccessPlan)?;
         let issuance = <Optional<List<DomainCaller>> as Field<_>>::read(reader)?;
         let mut rules = || {
@@ -194,10 +196,14 @@ impl Field<Policy> for DomainAccess {
                 DomainObservation::read(reader)?,
             ))
         })?;
-        let services = crate::wire::decode_counted(reader, |reader| {
-            access_vocabulary::BoundaryServiceReachId::from_normalized_identity(reader.u64()?)
-                .map_err(|error| CodecError::AccessPlan(error.to_string()))
-        })?;
+        let service_count = crate::wire::bounded_count(reader, 8)?;
+        let mut services = Vec::with_capacity(service_count);
+        for _ in 0..service_count {
+            services.push(
+                access_vocabulary::BoundaryServiceReachId::from_normalized_identity(reader.u64()?)
+                    .map_err(|error| CodecError::AccessPlan(error.to_string()))?,
+            );
+        }
         Ok(access_admission::AccessPlan {
             schema,
             issuance,
