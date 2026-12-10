@@ -2087,10 +2087,10 @@ public machine resolve_receiver_record(
     transition authored_end == src.length && authored_end <= POOL_CAP {
         true -> {
             let offset: u64 = pathbuf_append(@mutable image[..], authored_end, path);
-            transition offset <= 263168 && offset == authored_end + path.length && source.length <= 263168 - offset {
+            transition offset <= image.length && offset == authored_end + path.length && source.length <= image.length - offset {
                 true -> {
                     let end: u64 = pathbuf_append(@mutable image[..], offset, source);
-                    transition end <= 263168 && end == offset + source.length {
+                    transition end <= image.length && end == offset + source.length && authored_end <= end && path.length <= end - authored_end {
                         true -> resolve(@image[0..end], authored_end, path.length, prog, entry),
                         _ -> BuildReceiverRecord::Capacity
                     }
@@ -2195,8 +2195,10 @@ public machine resolve_receiver_record(
         transition borrow.kind == |arena|::TYK_BORROW && (borrow.flags & |arena|::TYF_MUT) != 0 && target > 0 && target < |arena|::MAX_TYPES {
             true -> {
                 let record: |ptab|::TypeEntry = prog.types[target];
-                transition (record.kind == |arena|::TYK_RECORD || record.kind == |arena|::TYK_SUM) && record.decl_id > 0 && record.decl_id < |arena|::MAX_DECLS {
-                    true -> exact_name(src, prog, record.decl_id, plan, entry, parameter),
+                let declaration: u64 = record.decl_id;
+                let is_record: bool = record.kind == |arena|::TYK_RECORD || record.kind == |arena|::TYK_SUM;
+                transition declaration > 0 && declaration < |arena|::MAX_DECLS && is_record {
+                    true -> exact_name(src, prog, declaration, plan, entry, parameter),
                     _ -> BuildReceiverRecord::Deferred
                 }
             },
