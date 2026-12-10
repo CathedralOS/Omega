@@ -1,0 +1,1212 @@
+// 1:1 Omega port of `storage/storage_regions.rs` and `storage/calling_storage.rs`:
+// - `crosses_unaliased_reference`
+// - `projected_static_prefix_len`
+// - `canonical_storage_region_valid`
+// - `foreign_storage_extent_dependencies` (explicit-stack 3-color DFS)
+// - `callback_storage_has_slots` (explicit-stack DFS with cycle & clear-node tracking)
+
+public const MAX_TYPES: u64 = 64u64;
+
+public const SEG_FIELD: u32 = 0u32;
+public const SEG_FIXED_INDEX: u32 = 1u32;
+public const SEG_CASE: u32 = 2u32;
+public const SEG_REFERENT: u32 = 3u32;
+public const SEG_RUNTIME_INDEX: u32 = 4u32;
+public const SEG_REPR_VIEW: u32 = 5u32;
+
+public const FSHAPE_LEAF: u32 = 0u32;
+public const FSHAPE_TYPE_PARAM: u32 = 1u32;
+public const FSHAPE_OPAQUE: u32 = 2u32;
+public const FSHAPE_FIXED_ARRAY: u32 = 3u32;
+public const FSHAPE_RECORD: u32 = 4u32;
+public const FSHAPE_SUM_OR_MIXED: u32 = 5u32;
+
+public const EXTENT_OK: u32 = 0u32;
+public const EXTENT_ERR_CYCLE: u32 = 1u32;
+public const EXTENT_ERR_MISSING: u32 = 2u32;
+public const EXTENT_ERR_TYPE_PARAM: u32 = 3u32;
+public const EXTENT_ERR_OPAQUE: u32 = 4u32;
+public const EXTENT_ERR_CASE_DATA: u32 = 5u32;
+
+public const SLOTS_FALSE: u32 = 0u32;
+public const SLOTS_TRUE: u32 = 1u32;
+public const SLOTS_ERR_CYCLE: u32 = 2u32;
+public const SLOTS_ERR_MISSING: u32 = 3u32;
+
+public data ForeignTypeDesc [copy] {
+    shape: u32;
+    has_opaque_carrier: bool;
+    opaque_carrier: u64;
+    has_app_extent: bool;
+    app_bit: u64;
+    array_element: u64;
+    child_start: u64;
+    child_len: u64;
+    has_private_callbacks: bool;
+}
+
+public data ExtentResult [copy] {
+    status: u32;
+    app_mask: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `storage_regions::crosses_unaliased_reference`.
+public machine crosses_unaliased_reference(
+    seg_kinds: @[u32]
+) -> bool {
+    match seg_kinds.length <= 1u64 {
+        true -> false,
+        _ -> scan(seg_kinds, 1u64)
+    }
+
+    machine scan(
+        seg_kinds: @[u32],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= seg_kinds.length
+        terminates by seg_kinds.length - i
+    {
+        transition i < seg_kinds.length {
+            true ->
+                match seg_kinds[i] == SEG_REFERENT {
+                    true -> true,
+                    _ -> scan(seg_kinds, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+/// 1:1 port of the static prefix cutoff in `storage_regions::projected_storage_region`.
+public machine projected_static_prefix_len(
+    seg_kinds: @[u32]
+) -> u64
+    ensures result <= seg_kinds.length
+{
+    scan(seg_kinds, 0u64)
+
+    machine scan(
+        seg_kinds: @[u32],
+        i: u64
+    ) -> u64
+        requires i <= seg_kinds.length
+        ensures result <= seg_kinds.length
+        terminates by seg_kinds.length - i
+    {
+        transition i < seg_kinds.length {
+            true -> {
+                let k: u32 = seg_kinds[i];
+                match k == SEG_RUNTIME_INDEX || k == SEG_REPR_VIEW || k == SEG_REFERENT {
+                    true -> i,
+                    _ -> scan(seg_kinds, i + 1u64)
+                }
+            },
+            _ -> seg_kinds.length
+        }
+    }
+}
+
+/// 1:1 port of the active-case / referent structural grammar enforced by
+/// `storage_regions::canonical_storage_region`.
+public machine canonical_storage_region_shape_valid(
+    seg_kinds: @[u32]
+) -> bool {
+    walk(seg_kinds, 0u64, false)
+
+    machine walk(
+        seg_kinds: @[u32],
+        i: u64,
+        active_case: bool
+    ) -> bool
+        requires i <= seg_kinds.length
+        terminates by seg_kinds.length - i
+    {
+        transition i < seg_kinds.length {
+            true -> {
+                let k: u32 = seg_kinds[i];
+                match k == SEG_REFERENT {
+                    true -> false,
+                    _ ->
+                        match k == SEG_CASE {
+                            true ->
+                                match active_case {
+                                    true -> false,
+                                    _ -> walk(seg_kinds, i + 1u64, true)
+                                },
+                            _ ->
+                                match k == SEG_FIELD {
+                                    true -> walk(seg_kinds, i + 1u64, false),
+                                    _ ->
+                                        match k == SEG_FIXED_INDEX && !active_case {
+                                            true -> walk(seg_kinds, i + 1u64, false),
+                                            _ -> false
+                                        }
+                                }
+                        }
+                }
+            },
+            _ -> !active_case
+        }
+    }
+}
+
+/// 1:1 port of `calling_storage::foreign_storage_extent_dependencies` using an
+/// explicit 3-color DFS stack over 1-based structural type IDs.
+public machine foreign_storage_extent_dependencies(
+    types: @[ForeignTypeDesc],
+    num_types: u64,
+    children: @[u64],
+    roots: @[u64]
+) -> ExtentResult
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && roots.length <= 64u64
+{
+    mutable visits: [u32; 64] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable stack_id: [u64; 128] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable stack_fin: [bool; 128] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    walk_roots(types, num_types, children, roots, @mutable visits[..], @mutable stack_id[..], @mutable stack_fin[..], 0u64, 0u64)
+
+    machine push_children_rev(
+        children: @[u64],
+        start: u64,
+        rem: u64,
+        stack_id: @mutable [u64],
+        stack_fin: @mutable [bool],
+        sp: u64
+    ) -> u64
+        requires children.length <= 256u64 && start <= rem && rem <= children.length && stack_id.length == 128u64 && stack_fin.length == 128u64 && sp <= 128u64
+        ensures result <= 128u64
+        terminates by rem - start
+    {
+        transition rem > start {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                match sp < 128u64 {
+                    true -> {
+                        stack_id[sp] = children[idx];
+                        stack_fin[sp] = false;
+                        push_children_rev(children, start, idx, stack_id, stack_fin, sp + 1u64)
+                    },
+                    _ -> sp
+                }
+            },
+            _ -> sp
+        }
+    }
+
+    machine dfs(
+        types: @[ForeignTypeDesc],
+        num_types: u64,
+        children: @[u64],
+        visits: @mutable [u32],
+        stack_id: @mutable [u64],
+        stack_fin: @mutable [bool],
+        sp: u64,
+        apps: u64,
+        fuel: u64
+    ) -> ExtentResult
+        requires num_types <= MAX_TYPES
+            && num_types <= types.length
+            && children.length <= 256u64
+            && visits.length == MAX_TYPES
+            && stack_id.length == 128u64
+            && stack_fin.length == 128u64
+            && sp <= 128u64
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let id: u64 = stack_id[top];
+                let fin: bool = stack_fin[top];
+                match fin {
+                    true -> {
+                        match id < MAX_TYPES {
+                            true -> {
+                                visits[id] = 2u32;
+                            },
+                            _ -> {
+                            }
+                        };
+                        dfs(types, num_types, children, visits, stack_id, stack_fin, top, apps, fuel - 1u64)
+                    },
+                    _ ->
+                        match id >= 1u64 {
+                            false -> ExtentResult { status: EXTENT_ERR_MISSING, app_mask: 0u64 },
+                            _ -> {
+                                let slot: u64 = id - 1u64;
+                                match slot < num_types && slot < MAX_TYPES {
+                                    false -> ExtentResult { status: EXTENT_ERR_MISSING, app_mask: 0u64 },
+                                    _ -> {
+                                        let st: u32 = visits[slot];
+                                        match st == 2u32 {
+                                            true -> dfs(types, num_types, children, visits, stack_id, stack_fin, top, apps, fuel - 1u64),
+                                            _ ->
+                                                match st == 1u32 {
+                                                    true -> ExtentResult { status: EXTENT_ERR_CYCLE, app_mask: 0u64 },
+                                                    _ -> {
+                                                        visits[slot] = 1u32;
+                                                        stack_id[top] = slot;
+                                                        stack_fin[top] = true;
+                                                        let d: ForeignTypeDesc = types[slot];
+                                                        match d.has_opaque_carrier {
+                                                            true ->
+                                                                match top + 1u64 < 128u64 {
+                                                                    true -> {
+                                                                        stack_id[top + 1u64] = d.opaque_carrier;
+                                                                        stack_fin[top + 1u64] = false;
+                                                                        dfs(
+                                                                            types,
+                                                                            num_types,
+                                                                            children,
+                                                                            visits,
+                                                                            stack_id,
+                                                                            stack_fin,
+                                                                            top + 2u64,
+                                                                            apps,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                    },
+                                                                    _ ->
+                                                                        dfs(
+                                                                            types,
+                                                                            num_types,
+                                                                            children,
+                                                                            visits,
+                                                                            stack_id,
+                                                                            stack_fin,
+                                                                            top + 1u64,
+                                                                            apps,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                },
+                                                            _ ->
+                                                                match d.shape == FSHAPE_TYPE_PARAM {
+                                                                    true -> ExtentResult { status: EXTENT_ERR_TYPE_PARAM, app_mask: 0u64 },
+                                                                    _ ->
+                                                                        match d.shape == FSHAPE_OPAQUE {
+                                                                            true -> ExtentResult { status: EXTENT_ERR_OPAQUE, app_mask: 0u64 },
+                                                                            _ ->
+                                                                                match d.shape == FSHAPE_SUM_OR_MIXED {
+                                                                                    true -> ExtentResult { status: EXTENT_ERR_CASE_DATA, app_mask: 0u64 },
+                                                                                    _ ->
+                                                                                        match d.shape == FSHAPE_FIXED_ARRAY {
+                                                                                            true -> {
+                                                                                                let next_apps: u64 = match d.has_app_extent {
+                                                                                                    true -> apps | bit_u64(d.app_bit),
+                                                                                                    _ -> apps
+                                                                                                };
+                                                                                                match top + 1u64 < 128u64 {
+                                                                                                    true -> {
+                                                                                                        stack_id[top + 1u64] = d.array_element;
+                                                                                                        stack_fin[top + 1u64] = false;
+                                                                                                        dfs(
+                                                                                                            types,
+                                                                                                            num_types,
+                                                                                                            children,
+                                                                                                            visits,
+                                                                                                            stack_id,
+                                                                                                            stack_fin,
+                                                                                                            top + 2u64,
+                                                                                                            next_apps,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                    },
+                                                                                                    _ ->
+                                                                                                        dfs(
+                                                                                                            types,
+                                                                                                            num_types,
+                                                                                                            children,
+                                                                                                            visits,
+                                                                                                            stack_id,
+                                                                                                            stack_fin,
+                                                                                                            top + 1u64,
+                                                                                                            next_apps,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                }
+                                                                                            },
+                                                                                            _ ->
+                                                                                                match d.shape == FSHAPE_RECORD {
+                                                                                                    true -> {
+                                                                                                        let next_sp: u64 = match d.child_start <= 256u64
+                                                                                                                && d.child_len <= 256u64 && d.child_start + d.child_len <= children.length {
+                                                                                                            true ->
+                                                                                                                push_children_rev(
+                                                                                                                    children,
+                                                                                                                    d.child_start,
+                                                                                                                    d.child_start + d.child_len,
+                                                                                                                    stack_id,
+                                                                                                                    stack_fin,
+                                                                                                                    top + 1u64
+                                                                                                                ),
+                                                                                                            _ -> top + 1u64
+                                                                                                        };
+                                                                                                        dfs(
+                                                                                                            types,
+                                                                                                            num_types,
+                                                                                                            children,
+                                                                                                            visits,
+                                                                                                            stack_id,
+                                                                                                            stack_fin,
+                                                                                                            next_sp,
+                                                                                                            apps,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                    },
+                                                                                                    _ ->
+                                                                                                        dfs(
+                                                                                                            types,
+                                                                                                            num_types,
+                                                                                                            children,
+                                                                                                            visits,
+                                                                                                            stack_id,
+                                                                                                            stack_fin,
+                                                                                                            top + 1u64,
+                                                                                                            apps,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> ExtentResult { status: EXTENT_OK, app_mask: apps }
+        }
+    }
+
+    machine walk_roots(
+        types: @[ForeignTypeDesc],
+        num_types: u64,
+        children: @[u64],
+        roots: @[u64],
+        visits: @mutable [u32],
+        stack_id: @mutable [u64],
+        stack_fin: @mutable [bool],
+        r: u64,
+        apps: u64
+    ) -> ExtentResult
+        requires num_types <= MAX_TYPES
+            && num_types <= types.length
+            && children.length <= 256u64
+            && roots.length <= 64u64
+            && visits.length == MAX_TYPES
+            && stack_id.length == 128u64
+            && stack_fin.length == 128u64
+            && r <= roots.length
+        terminates by roots.length - r
+    {
+        transition r < roots.length {
+            true -> {
+                stack_id[0u64] = roots[r];
+                stack_fin[0u64] = false;
+                let res: ExtentResult = dfs(types, num_types, children, visits, stack_id, stack_fin, 1u64, apps, 256u64);
+                match res.status != EXTENT_OK {
+                    true -> res,
+                    _ -> walk_roots(types, num_types, children, roots, visits, stack_id, stack_fin, r + 1u64, res.app_mask)
+                }
+            },
+            _ -> ExtentResult { status: EXTENT_OK, app_mask: apps }
+        }
+    }
+}
+
+/// 1:1 port of `calling_storage::callback_storage_has_slots` using an explicit
+/// 3-color DFS stack so shared clear sub-records are checked once and cycles reject.
+public machine callback_storage_has_slots(
+    types: @[ForeignTypeDesc],
+    num_types: u64,
+    children: @[u64],
+    root_id: u64
+) -> u32
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
+{
+    mutable visits: [u32; 64] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable stack_id: [u64; 128] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable stack_fin: [bool; 128] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    stack_id[0u64] = root_id;
+    stack_fin[0u64] = false;
+    dfs(types, num_types, children, @mutable visits[..], @mutable stack_id[..], @mutable stack_fin[..], 1u64, 256u64)
+
+    machine push_rec_children(
+        children: @[u64],
+        start: u64,
+        rem: u64,
+        stack_id: @mutable [u64],
+        stack_fin: @mutable [bool],
+        sp: u64
+    ) -> u64
+        requires children.length <= 256u64 && start <= rem && rem <= children.length && stack_id.length == 128u64 && stack_fin.length == 128u64 && sp <= 128u64
+        ensures result <= 128u64
+        terminates by rem - start
+    {
+        transition rem > start {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                match sp < 128u64 {
+                    true -> {
+                        stack_id[sp] = children[idx];
+                        stack_fin[sp] = false;
+                        push_rec_children(children, start, idx, stack_id, stack_fin, sp + 1u64)
+                    },
+                    _ -> sp
+                }
+            },
+            _ -> sp
+        }
+    }
+
+    machine dfs(
+        types: @[ForeignTypeDesc],
+        num_types: u64,
+        children: @[u64],
+        visits: @mutable [u32],
+        stack_id: @mutable [u64],
+        stack_fin: @mutable [bool],
+        sp: u64,
+        fuel: u64
+    ) -> u32
+        requires num_types <= MAX_TYPES
+            && num_types <= types.length
+            && children.length <= 256u64
+            && visits.length == MAX_TYPES
+            && stack_id.length == 128u64
+            && stack_fin.length == 128u64
+            && sp <= 128u64
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let id: u64 = stack_id[top];
+                let fin: bool = stack_fin[top];
+                match fin {
+                    true -> {
+                        match id < MAX_TYPES {
+                            true -> {
+                                visits[id] = 2u32;
+                            },
+                            _ -> {
+                            }
+                        };
+                        dfs(types, num_types, children, visits, stack_id, stack_fin, top, fuel - 1u64)
+                    },
+                    _ ->
+                        match id >= 1u64 {
+                            false -> SLOTS_ERR_MISSING,
+                            _ -> {
+                                let slot: u64 = id - 1u64;
+                                match slot < num_types && slot < MAX_TYPES {
+                                    false -> SLOTS_ERR_MISSING,
+                                    _ -> {
+                                        let st: u32 = visits[slot];
+                                        match st == 2u32 {
+                                            true -> dfs(types, num_types, children, visits, stack_id, stack_fin, top, fuel - 1u64),
+                                            _ ->
+                                                match st == 1u32 {
+                                                    true -> SLOTS_ERR_CYCLE,
+                                                    _ -> {
+                                                        let d: ForeignTypeDesc = types[slot];
+                                                        match d.shape != FSHAPE_RECORD {
+                                                            true -> dfs(types, num_types, children, visits, stack_id, stack_fin, top, fuel - 1u64),
+                                                            _ ->
+                                                                match d.has_private_callbacks {
+                                                                    true -> SLOTS_TRUE,
+                                                                    _ -> {
+                                                                        visits[slot] = 1u32;
+                                                                        stack_id[top] = slot;
+                                                                        stack_fin[top] = true;
+                                                                        let next_sp: u64 = match d.child_start <= 256u64 && d.child_len <= 256u64
+                                                                                && d.child_start + d.child_len <= children.length {
+                                                                            true ->
+                                                                                push_rec_children(
+                                                                                    children,
+                                                                                    d.child_start,
+                                                                                    d.child_start + d.child_len,
+                                                                                    stack_id,
+                                                                                    stack_fin,
+                                                                                    top + 1u64
+                                                                                ),
+                                                                            _ -> top + 1u64
+                                                                        };
+                                                                        dfs(types, num_types, children, visits, stack_id, stack_fin, next_sp, fuel - 1u64)
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> SLOTS_FALSE
+        }
+    }
+}

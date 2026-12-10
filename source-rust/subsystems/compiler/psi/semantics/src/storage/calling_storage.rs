@@ -8,89 +8,129 @@ pub(crate) fn foreign_storage_extent_dependencies(
     roots: impl IntoIterator<Item = StructuralTypeId>,
     target: &str,
 ) -> Result<Vec<ScalarApplicationId>, String> {
-    fn visit(
-        module: &TerminalModule,
-        subject: StructuralTypeId,
-        target: &str,
-        active: &mut Vec<StructuralTypeId>,
-        closed: &mut Vec<StructuralTypeId>,
-        applications: &mut Vec<ScalarApplicationId>,
-    ) -> Result<(), String> {
-        if closed.contains(&subject) {
-            return Ok(());
-        }
-        if active.contains(&subject) {
-            return Err("recursive by-value Terminal data has no finite boundary shape".into());
-        }
-        let declaration = module
-            .structural_type(subject)
-            .ok_or("boundary value has no canonical storage declaration")?;
-        active.push(subject);
-        let mut children = Vec::new();
-        if let Some((_, selected)) = foreign_opaque_carrier(module, declaration)? {
-            children.push(selected.carrier);
-        } else {
-            match &declaration.shape {
-                StructuralTypeShape::TypeParameter => {
-                    return Err("a boundary value requires a specialized storage type".into());
-                }
-                StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => {
-                    return Err(
-                        "opaque boundary value has no selected storage representation".into(),
-                    );
-                }
-                StructuralTypeShape::PrimitiveScalar(_)
-                | StructuralTypeShape::AtomicCell(_)
-                | StructuralTypeShape::Reference { .. }
-                | StructuralTypeShape::ByteSequence(_)
-                | StructuralTypeShape::ElementView { .. } => {}
-                StructuralTypeShape::FixedArray { element, length } => {
-                    if let terminal_psi::ArrayExtent::Application(application) = length {
-                        applications.push(*application);
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Visit {
+        Unseen,
+        Active,
+        Complete,
+    }
+    #[derive(Clone, Copy)]
+    enum Frame {
+        Enter(StructuralTypeId),
+        Finish(StructuralTypeId),
+    }
+    let catalog = &module.types.structural_types;
+    let dense_slot = |id: StructuralTypeId| -> Option<usize> {
+        let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+        catalog
+            .get(slot)
+            .is_some_and(|row| row.id == id)
+            .then_some(slot)
+    };
+    let mut dense_state = vec![Visit::Unseen; catalog.len()];
+    let mut sparse_state: Vec<(StructuralTypeId, Visit)> = Vec::new();
+    let mut applications = Vec::new();
+    let mut stack: Vec<Frame> = Vec::new();
+    for root in roots {
+        stack.push(Frame::Enter(root));
+        while let Some(frame) = stack.pop() {
+            match frame {
+                Frame::Finish(subject) => {
+                    if let Some(slot) = dense_slot(subject) {
+                        dense_state[slot] = Visit::Complete;
+                    } else if let Ok(pos) =
+                        sparse_state.binary_search_by_key(&subject, |(id, _)| *id)
+                    {
+                        sparse_state[pos].1 = Visit::Complete;
                     }
-                    children.push(*element);
                 }
-                StructuralTypeShape::Record { fields, storage } => {
-                    let selected = foreign_record_storage(module, subject, *storage, target)?;
-                    for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
-                        let storage = selected.field(field)?;
-                        if storage
-                            .as_ref()
-                            .and_then(|storage| storage.stored_scalar())
-                            .is_none()
-                            && let terminal_psi::StructuralFieldType::Structural(child) =
-                                field.field_type
-                        {
-                            children.push(child);
+                Frame::Enter(subject) => {
+                    let state = if let Some(slot) = dense_slot(subject) {
+                        dense_state[slot]
+                    } else {
+                        sparse_state
+                            .binary_search_by_key(&subject, |(id, _)| *id)
+                            .map_or(Visit::Unseen, |pos| sparse_state[pos].1)
+                    };
+                    match state {
+                        Visit::Complete => continue,
+                        Visit::Active => {
+                            return Err(
+                                "recursive by-value Terminal data has no finite boundary shape"
+                                    .into(),
+                            );
+                        }
+                        Visit::Unseen => {}
+                    }
+                    let declaration = module
+                        .structural_type(subject)
+                        .ok_or("boundary value has no canonical storage declaration")?;
+                    if let Some(slot) = dense_slot(subject) {
+                        dense_state[slot] = Visit::Active;
+                    } else if let Err(pos) =
+                        sparse_state.binary_search_by_key(&subject, |(id, _)| *id)
+                    {
+                        sparse_state.insert(pos, (subject, Visit::Active));
+                    }
+                    stack.push(Frame::Finish(subject));
+                    let children_start = stack.len();
+                    if let Some((_, selected)) = foreign_opaque_carrier(module, declaration)? {
+                        stack.push(Frame::Enter(selected.carrier));
+                    } else {
+                        match &declaration.shape {
+                            StructuralTypeShape::TypeParameter => {
+                                return Err(
+                                    "a boundary value requires a specialized storage type".into()
+                                );
+                            }
+                            StructuralTypeShape::Opaque
+                            | StructuralTypeShape::BorrowingOpaque { .. } => {
+                                return Err(
+                                    "opaque boundary value has no selected storage representation"
+                                        .into(),
+                                );
+                            }
+                            StructuralTypeShape::PrimitiveScalar(_)
+                            | StructuralTypeShape::AtomicCell(_)
+                            | StructuralTypeShape::Reference { .. }
+                            | StructuralTypeShape::ByteSequence(_)
+                            | StructuralTypeShape::ElementView { .. } => {}
+                            StructuralTypeShape::FixedArray { element, length } => {
+                                if let terminal_psi::ArrayExtent::Application(application) = length
+                                {
+                                    applications.push(*application);
+                                }
+                                stack.push(Frame::Enter(*element));
+                            }
+                            StructuralTypeShape::Record { fields, storage } => {
+                                let selected =
+                                    foreign_record_storage(module, subject, *storage, target)?;
+                                for field in
+                                    fields.iter().filter(|field| !field.relevance.is_erased())
+                                {
+                                    let storage = selected.field(field)?;
+                                    if storage
+                                        .as_ref()
+                                        .and_then(|storage| storage.stored_scalar())
+                                        .is_none()
+                                        && let terminal_psi::StructuralFieldType::Structural(child) =
+                                            field.field_type
+                                    {
+                                        stack.push(Frame::Enter(child));
+                                    }
+                                }
+                            }
+                            StructuralTypeShape::Sum { .. }
+                            | StructuralTypeShape::Mixed { .. }
+                            | StructuralTypeShape::TargetSum { .. } => {
+                                return Err("case data is not yet classifiable as a boundary value; pass it by reference".into());
+                            }
                         }
                     }
-                }
-                StructuralTypeShape::Sum { .. }
-                | StructuralTypeShape::Mixed { .. }
-                | StructuralTypeShape::TargetSum { .. } => {
-                    return Err("case data is not yet classifiable as a boundary value; pass it by reference".into());
+                    stack[children_start..].reverse();
                 }
             }
         }
-        for child in children {
-            visit(module, child, target, active, closed, applications)?;
-        }
-        active.pop();
-        closed.push(subject);
-        Ok(())
-    }
-    let mut applications = Vec::new();
-    let mut active = Vec::new();
-    let mut closed = Vec::new();
-    for root in roots {
-        visit(
-            module,
-            root,
-            target,
-            &mut active,
-            &mut closed,
-            &mut applications,
-        )?;
     }
     applications.sort_unstable();
     applications.dedup();
@@ -128,7 +168,9 @@ pub fn callback_storage_has_slots(
     target: &str,
     record: StructuralTypeId,
 ) -> Result<bool, String> {
-    storage_has_slots(module, target, record, &mut Vec::new())
+    let mut active = Vec::new();
+    let mut clear_records = Vec::new();
+    storage_has_slots(module, target, record, &mut active, &mut clear_records)
 }
 
 fn storage_has_slots(
@@ -136,9 +178,13 @@ fn storage_has_slots(
     target: &str,
     record: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
+    clear_records: &mut Vec<StructuralTypeId>,
 ) -> Result<bool, String> {
     if active.len() >= 128 || active.contains(&record) {
         return Err("canonical callback storage has a recursive inline record path".into());
+    }
+    if clear_records.binary_search(&record).is_ok() {
+        return Ok(false);
     }
     let declaration = module
         .structural_type(record)
@@ -167,7 +213,7 @@ fn storage_has_slots(
                     .structural_type(child)
                     .ok_or("callback inline field has no retained storage declaration")?;
                 if matches!(child_declaration.shape, StructuralTypeShape::Record { .. })
-                    && storage_has_slots(module, target, child, active)?
+                    && storage_has_slots(module, target, child, active, clear_records)?
                 {
                     return Ok(true);
                 }
@@ -176,6 +222,11 @@ fn storage_has_slots(
         Ok(false)
     })();
     active.pop();
+    if matches!(result, Ok(false))
+        && let Err(pos) = clear_records.binary_search(&record)
+    {
+        clear_records.insert(pos, record);
+    }
     result
 }
 

@@ -1,0 +1,156 @@
+use storage_regions.omg as sr;
+
+public trait StorageRegionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_storage_region_paths()
+    satisfies StorageRegionsTests::run
+    crashes? Trap
+{
+    // crosses_unaliased_reference ignores index 0 referent, flags index >= 1 referent.
+    let leading_ref: [u32; 2] = [|sr|::SEG_REFERENT, |sr|::SEG_FIELD];
+    let nested_ref: [u32; 3] = [|sr|::SEG_FIELD, |sr|::SEG_REFERENT, |sr|::SEG_FIELD];
+    require_true(!|sr|::crosses_unaliased_reference(@leading_ref[..]));
+    require_true(|sr|::crosses_unaliased_reference(@nested_ref[..]));
+
+    // projected_static_prefix_len stops at RuntimeIndex / ReprView / Referent.
+    let p_static: [u32; 3] = [|sr|::SEG_FIELD, |sr|::SEG_FIXED_INDEX, |sr|::SEG_FIELD];
+    let p_dyn: [u32; 3] = [|sr|::SEG_FIELD, |sr|::SEG_RUNTIME_INDEX, |sr|::SEG_FIELD];
+    require_true(|sr|::projected_static_prefix_len(@p_static[..]) == 3u64);
+    require_true(|sr|::projected_static_prefix_len(@p_dyn[..]) == 1u64);
+    require_true(|sr|::projected_static_prefix_len(@leading_ref[..]) == 0u64);
+
+    // canonical_storage_region_shape_valid: Case must be followed by Field, no Referent, no dangling Case.
+    let c_ok: [u32; 4] = [
+        |sr|::SEG_FIELD,
+        |sr|::SEG_CASE,
+        |sr|::SEG_FIELD,
+        |sr|::SEG_FIXED_INDEX
+    ];
+    let c_dangle: [u32; 2] = [|sr|::SEG_FIELD, |sr|::SEG_CASE];
+    let c_double_case: [u32; 3] = [|sr|::SEG_CASE, |sr|::SEG_CASE, |sr|::SEG_FIELD];
+    let c_ref: [u32; 2] = [|sr|::SEG_FIELD, |sr|::SEG_REFERENT];
+    require_true(|sr|::canonical_storage_region_shape_valid(@c_ok[..]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@c_dangle[..]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@c_double_case[..]));
+    require_true(!|sr|::canonical_storage_region_shape_valid(@c_ref[..]));
+}
+
+public machine test_foreign_extents_and_callback_slots()
+    satisfies StorageRegionsTests::run
+    crashes? Trap
+{
+    // 6 types (1-based):
+    //   1: leaf scalar
+    //   2: FixedArray { elem: 1, app_bit: 3 }
+    //   3: Record { children: [2, 1], has_private_callbacks: false }
+    //   4: Record { children: [3], has_private_callbacks: true }
+    //   5: Opaque with selected carrier -> 2
+    //   6: Cycle record -> [6]
+    let t1: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_LEAF,
+        has_opaque_carrier: false,
+        opaque_carrier: 0u64,
+        has_app_extent: false,
+        app_bit: 0u64,
+        array_element: 0u64,
+        child_start: 0u64,
+        child_len: 0u64,
+        has_private_callbacks: false
+    };
+    let t2: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_FIXED_ARRAY,
+        has_opaque_carrier: false,
+        opaque_carrier: 0u64,
+        has_app_extent: true,
+        app_bit: 3u64,
+        array_element: 1u64,
+        child_start: 0u64,
+        child_len: 0u64,
+        has_private_callbacks: false
+    };
+    let t3: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_RECORD,
+        has_opaque_carrier: false,
+        opaque_carrier: 0u64,
+        has_app_extent: false,
+        app_bit: 0u64,
+        array_element: 0u64,
+        child_start: 0u64,
+        child_len: 2u64,
+        has_private_callbacks: false
+    };
+    let t4: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_RECORD,
+        has_opaque_carrier: false,
+        opaque_carrier: 0u64,
+        has_app_extent: false,
+        app_bit: 0u64,
+        array_element: 0u64,
+        child_start: 2u64,
+        child_len: 1u64,
+        has_private_callbacks: true
+    };
+    let t5: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_OPAQUE,
+        has_opaque_carrier: true,
+        opaque_carrier: 2u64,
+        has_app_extent: false,
+        app_bit: 0u64,
+        array_element: 0u64,
+        child_start: 0u64,
+        child_len: 0u64,
+        has_private_callbacks: false
+    };
+    let t6: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
+        shape: |sr|::FSHAPE_RECORD,
+        has_opaque_carrier: false,
+        opaque_carrier: 0u64,
+        has_app_extent: false,
+        app_bit: 0u64,
+        array_element: 0u64,
+        child_start: 3u64,
+        child_len: 1u64,
+        has_private_callbacks: false
+    };
+    let types: [|sr|::ForeignTypeDesc; 6] = [t1, t2, t3, t4, t5, t6];
+    let children: [u64; 4] = [2u64, 1u64, 3u64, 6u64];
+
+    // Foreign extent dependencies from [3, 5] collect app_bit 3 without error.
+    let roots_ok: [u64; 2] = [3u64, 5u64];
+    let ext_ok: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@types[..], 6u64, @children[..], @roots_ok[..]);
+    require_true(ext_ok.status == |sr|::EXTENT_OK && ext_ok.app_mask == |sr|::bit_u64(3u64));
+
+    // Cycle root 6 rejects with EXTENT_ERR_CYCLE.
+    let roots_cyc: [u64; 1] = [6u64];
+    let ext_cyc: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@types[..], 6u64, @children[..], @roots_cyc[..]);
+    require_true(ext_cyc.status == |sr|::EXTENT_ERR_CYCLE);
+
+    // callback_storage_has_slots: 3 -> false, 4 -> true, 6 -> cycle error.
+    require_true(|sr|::callback_storage_has_slots(@types[..], 6u64, @children[..], 3u64) == |sr|::SLOTS_FALSE);
+    require_true(|sr|::callback_storage_has_slots(@types[..], 6u64, @children[..], 4u64) == |sr|::SLOTS_TRUE);
+    require_true(|sr|::callback_storage_has_slots(@types[..], 6u64, @children[..], 6u64) == |sr|::SLOTS_ERR_CYCLE);
+}

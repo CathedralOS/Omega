@@ -53,38 +53,60 @@ pub(crate) fn canonical_field_storage_region<'a>(
     field: StructuralFieldId,
 ) -> Vec<StructuralPathSegment> {
     let mut region = Vec::with_capacity(path.len() + 1);
-    for (position, segment) in path
-        .iter()
-        .chain(std::iter::once(&CanonicalStructuralPathSegment::Field(
-            field,
-        )))
-        .enumerate()
-    {
+    let mut current = Some(root);
+    for segment in path {
         match segment {
             CanonicalStructuralPathSegment::Case(_) | CanonicalStructuralPathSegment::Referent => {
                 return Vec::new();
             }
             CanonicalStructuralPathSegment::FixedIndex(index) => {
-                region.push(StructuralPathSegment::FixedIndex(*index))
+                region.push(StructuralPathSegment::FixedIndex(*index));
+                current = current
+                    .and_then(|id| declarations.unique(id))
+                    .and_then(|declaration| match &declaration.shape {
+                        StructuralTypeShape::FixedArray { element, length }
+                            if length.literal().is_some_and(|length| *index < length) =>
+                        {
+                            Some(*element)
+                        }
+                        StructuralTypeShape::ElementView { element, .. } => Some(*element),
+                        _ => None,
+                    });
             }
-            CanonicalStructuralPathSegment::Field(field) => {
-                let Some(declaration) = crate::canonical_structural_path_tip(
-                    declarations.clone(),
-                    root,
-                    &path[..position],
-                ) else {
+            CanonicalStructuralPathSegment::Field(field_id) => {
+                let Some(declaration) = current.and_then(|id| declarations.unique(id)) else {
                     return Vec::new();
                 };
                 let Some(fields) = declaration.shape.record_fields() else {
                     return Vec::new();
                 };
-                let Some(field) = live_field_by_id(fields, *field) else {
+                let Some(found) = live_field_by_id(fields, *field_id) else {
                     return Vec::new();
                 };
-                region.push(StructuralPathSegment::Field(field.identity));
+                region.push(StructuralPathSegment::Field(found.identity));
+                current = match &found.field_type {
+                    terminal_psi::StructuralFieldType::Structural(child) => Some(*child),
+                    leaf if leaf.byte_sequence_carrier().is_some() => {
+                        declarations.inline_carrier(found).map(|row| row.id)
+                    }
+                    leaf => leaf
+                        .canonical_leaf_type()
+                        .and_then(|kind| declarations.leaf_declaration(&kind))
+                        .map(|row| row.id),
+                };
             }
         }
     }
+    let Some(declaration) = current.and_then(|id| declarations.unique(id)) else {
+        return Vec::new();
+    };
+    let Some(fields) = declaration.shape.record_fields() else {
+        return Vec::new();
+    };
+    let Some(found) = live_field_by_id(fields, field) else {
+        return Vec::new();
+    };
+    region.push(StructuralPathSegment::Field(found.identity));
     region
 }
 
