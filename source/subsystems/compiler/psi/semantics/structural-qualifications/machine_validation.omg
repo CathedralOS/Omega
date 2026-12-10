@@ -1,0 +1,576 @@
+// Machine-level structural qualification validation: cast changes, byte
+// qualification judgments, and provisional zero use validation.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/machine_validation.rs`.
+
+use structural_qualifications.omg as sq;
+use default_requirements.omg as dr;
+
+public const SUBJ_WHOLE: u8 = 0u8;
+public const SUBJ_REFERENT: u8 = 1u8;
+public const SUBJ_ALL_ELEMENTS: u8 = 2u8;
+
+public const CHANGE_OK: u8 = 0u8;
+public const CHANGE_PROJECTED_CHANGED: u8 = 1u8;
+public const CHANGE_NOT_STRICT_ADD_OR_ERASE: u8 = 2u8;
+public const CHANGE_ERASES_ACCESS_RULES: u8 = 3u8;
+public const CHANGE_ERASURE_WITH_ESTABLISHMENT: u8 = 4u8;
+public const CHANGE_ABSENT_DOMAIN: u8 = 5u8;
+public const CHANGE_MISSING_ISSUER_ROUTE: u8 = 6u8;
+public const CHANGE_UNAUTHORIZED_ISSUER: u8 = 7u8;
+public const CHANGE_EXTRA_ESTABLISHMENT: u8 = 8u8;
+
+public data DisplayedDomain [copy] {
+    domain: u64;
+    subject: u8;
+}
+
+public data ByteJudgmentResult [copy] {
+    has_byte_domain: bool;
+    established: bool;
+}
+
+public data ProvisionalZeroRow [copy] {
+    place: u64;
+    block_id: u64;
+    op_id: u64;
+}
+
+public data StorageUseRow [copy] {
+    root: u64;
+    block_id: u64;
+    op_id: u64;
+    is_owned_aggregate_init: bool;
+    is_terminator: bool;
+}
+
+public machine displayed_domain_eq(
+    left: DisplayedDomain,
+    right: DisplayedDomain
+) -> bool {
+    left.domain == right.domain && left.subject == right.subject
+}
+
+public machine displayed_list_contains_loop(
+    list: @[DisplayedDomain],
+    count: u64,
+    target: DisplayedDomain,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= count || idx >= list.length) {
+        true -> false,
+        false -> {
+            transition (displayed_domain_eq(list[idx], target)) {
+                true -> true,
+                false -> displayed_list_contains_loop(list, count, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine count_added_loop(
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= shown_count || idx >= shown.length) {
+        true -> acc,
+        false -> {
+            transition (displayed_list_contains_loop(held, held_count, shown[idx], 0u64)) {
+                true -> count_added_loop(held, held_count, shown, shown_count, idx + 1u64, acc),
+                false -> {
+                    transition (acc < 1000000u64) {
+                        true -> count_added_loop(held, held_count, shown, shown_count, idx + 1u64, acc + 1u64),
+                        false -> acc
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine any_removed_loop(
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= held_count || idx >= held.length) {
+        true -> false,
+        false -> {
+            transition (!displayed_list_contains_loop(shown, shown_count, held[idx], 0u64)) {
+                true -> true,
+                false -> any_removed_loop(held, held_count, shown, shown_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine any_removed_has_access_rules_loop(
+    domains: @[|dr|::DomainDeclRow],
+    domain_count: u64,
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= held_count || idx >= held.length) {
+        true -> false,
+        false -> {
+            let entry: DisplayedDomain = held[idx];
+            transition (!displayed_list_contains_loop(shown, shown_count, entry, 0u64)) {
+                true -> {
+                    let pos: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
+                    transition (pos < domain_count && pos < domains.length && domains[pos].has_access_rules) {
+                        true -> true,
+                        false -> any_removed_has_access_rules_loop(domains, domain_count, held, held_count, shown, shown_count, idx + 1u64)
+                    }
+                },
+                false -> any_removed_has_access_rules_loop(domains, domain_count, held, held_count, shown, shown_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_added_domains_loop(
+    domains: @[|dr|::DomainDeclRow],
+    domain_count: u64,
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    forwarded_domains: @[u64],
+    forwarded_count: u64,
+    established_domains: @[u64],
+    established_count: u64,
+    authorized_domains: @[u64],
+    authorized_count: u64,
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition (idx >= shown_count || idx >= shown.length) {
+        true -> CHANGE_OK,
+        false -> {
+            let entry: DisplayedDomain = shown[idx];
+            transition (displayed_list_contains_loop(held, held_count, entry, 0u64)) {
+                true ->
+                    validate_added_domains_loop(
+                        domains,
+                        domain_count,
+                        held,
+                        held_count,
+                        shown,
+                        shown_count,
+                        forwarded_domains,
+                        forwarded_count,
+                        established_domains,
+                        established_count,
+                        authorized_domains,
+                        authorized_count,
+                        idx + 1u64
+                    ),
+                false -> {
+                    let pos: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
+                    transition (pos >= domain_count || pos >= domains.length) {
+                        true -> CHANGE_ABSENT_DOMAIN,
+                        false -> {
+                            let decl: |dr|::DomainDeclRow = domains[pos];
+                            let has_est: bool = |sq|::u64_slice_contains(established_domains, 0u64, established_count, entry.domain);
+                            let is_fwd: bool = |sq|::u64_slice_contains(forwarded_domains, 0u64, forwarded_count, entry.domain);
+                            transition (!decl.has_establishment_routes) {
+                                true -> {
+                                    transition (has_est) {
+                                        true -> CHANGE_EXTRA_ESTABLISHMENT,
+                                        false ->
+                                            validate_added_domains_loop(
+                                                domains,
+                                                domain_count,
+                                                held,
+                                                held_count,
+                                                shown,
+                                                shown_count,
+                                                forwarded_domains,
+                                                forwarded_count,
+                                                established_domains,
+                                                established_count,
+                                                authorized_domains,
+                                                authorized_count,
+                                                idx + 1u64
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    transition (!has_est) {
+                                        true -> {
+                                            transition (is_fwd) {
+                                                true ->
+                                                    validate_added_domains_loop(
+                                                        domains,
+                                                        domain_count,
+                                                        held,
+                                                        held_count,
+                                                        shown,
+                                                        shown_count,
+                                                        forwarded_domains,
+                                                        forwarded_count,
+                                                        established_domains,
+                                                        established_count,
+                                                        authorized_domains,
+                                                        authorized_count,
+                                                        idx + 1u64
+                                                    ),
+                                                false -> CHANGE_MISSING_ISSUER_ROUTE
+                                            }
+                                        },
+                                        false -> {
+                                            transition (|sq|::u64_slice_contains(authorized_domains, 0u64, authorized_count, entry.domain)) {
+                                                false -> CHANGE_UNAUTHORIZED_ISSUER,
+                                                true ->
+                                                    validate_added_domains_loop(
+                                                        domains,
+                                                        domain_count,
+                                                        held,
+                                                        held_count,
+                                                        shown,
+                                                        shown_count,
+                                                        forwarded_domains,
+                                                        forwarded_count,
+                                                        established_domains,
+                                                        established_count,
+                                                        authorized_domains,
+                                                        authorized_count,
+                                                        idx + 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine added_contains_domain_loop(
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    target_domain: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= shown_count || idx >= shown.length) {
+        true -> false,
+        false -> {
+            let entry: DisplayedDomain = shown[idx];
+            transition (entry.domain == target_domain && !displayed_list_contains_loop(held, held_count, entry, 0u64)) {
+                true -> true,
+                false -> added_contains_domain_loop(held, held_count, shown, shown_count, target_domain, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine any_extra_establishment_loop(
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    established_domains: @[u64],
+    established_count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= established_count || idx >= established_domains.length) {
+        true -> false,
+        false -> {
+            transition (!added_contains_domain_loop(held, held_count, shown, shown_count, established_domains[idx], 0u64)) {
+                true -> true,
+                false -> any_extra_establishment_loop(held, held_count, shown, shown_count, established_domains, established_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_change(
+    domains: @[|dr|::DomainDeclRow],
+    domain_count: u64,
+    projected_unchanged: bool,
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    forwarded_domains: @[u64],
+    forwarded_count: u64,
+    established_domains: @[u64],
+    established_count: u64,
+    authorized_domains: @[u64],
+    authorized_count: u64
+) -> u8
+    terminates?
+{
+    transition (!projected_unchanged) {
+        true -> CHANGE_PROJECTED_CHANGED,
+        false -> {
+            let added_count: u64 = count_added_loop(held, held_count, shown, shown_count, 0u64, 0u64);
+            let removed: bool = any_removed_loop(held, held_count, shown, shown_count, 0u64);
+            transition ((added_count == 0u64) == !removed) {
+                true -> CHANGE_NOT_STRICT_ADD_OR_ERASE,
+                false -> {
+                    transition (removed) {
+                        true -> {
+                            transition (any_removed_has_access_rules_loop(domains, domain_count, held, held_count, shown, shown_count, 0u64)) {
+                                true -> CHANGE_ERASES_ACCESS_RULES,
+                                false -> {
+                                    transition (established_count > 0u64) {
+                                        true -> CHANGE_ERASURE_WITH_ESTABLISHMENT,
+                                        false -> CHANGE_OK
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let status: u8 = validate_added_domains_loop(
+                                domains,
+                                domain_count,
+                                held,
+                                held_count,
+                                shown,
+                                shown_count,
+                                forwarded_domains,
+                                forwarded_count,
+                                established_domains,
+                                established_count,
+                                authorized_domains,
+                                authorized_count,
+                                0u64
+                            );
+                            transition (status != CHANGE_OK) {
+                                true -> status,
+                                false -> {
+                                    transition (any_extra_establishment_loop(held, held_count, shown, shown_count, established_domains, established_count, 0u64)) {
+                                        true -> CHANGE_EXTRA_ESTABLISHMENT,
+                                        false -> CHANGE_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mask_for_pos(
+    required_masks: @[u64],
+    pos: u64
+) -> u64 {
+    transition (pos < required_masks.length) {
+        true -> required_masks[pos],
+        false -> 0u64
+    }
+}
+
+public machine byte_change_judgment_loop(
+    domains: @[|dr|::DomainDeclRow],
+    domain_count: u64,
+    required_masks: @[u64],
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    supplied_mask: u64,
+    idx: u64,
+    has_byte: bool,
+    established: bool
+) -> ByteJudgmentResult
+    terminates?
+{
+    transition (idx >= shown_count || idx >= shown.length) {
+        true -> ByteJudgmentResult { has_byte_domain: has_byte, established: established },
+        false -> {
+            let entry: DisplayedDomain = shown[idx];
+            transition (displayed_list_contains_loop(held, held_count, entry, 0u64)) {
+                true ->
+                    byte_change_judgment_loop(
+                        domains,
+                        domain_count,
+                        required_masks,
+                        held,
+                        held_count,
+                        shown,
+                        shown_count,
+                        supplied_mask,
+                        idx + 1u64,
+                        has_byte,
+                        established
+                    ),
+                false -> {
+                    let pos: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
+                    transition (pos < domain_count && pos < domains.length && domains[pos].has_byte_predicate) {
+                        true -> {
+                            let req_mask: u64 = mask_for_pos(required_masks, pos);
+                            let implies: bool = (supplied_mask & req_mask) == req_mask;
+                            byte_change_judgment_loop(
+                                domains,
+                                domain_count,
+                                required_masks,
+                                held,
+                                held_count,
+                                shown,
+                                shown_count,
+                                supplied_mask,
+                                idx + 1u64,
+                                true,
+                                established && implies
+                            )
+                        },
+                        false ->
+                            byte_change_judgment_loop(
+                                domains,
+                                domain_count,
+                                required_masks,
+                                held,
+                                held_count,
+                                shown,
+                                shown_count,
+                                supplied_mask,
+                                idx + 1u64,
+                                has_byte,
+                                established
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine byte_change_judgment(
+    domains: @[|dr|::DomainDeclRow],
+    domain_count: u64,
+    required_masks: @[u64],
+    held: @[DisplayedDomain],
+    held_count: u64,
+    shown: @[DisplayedDomain],
+    shown_count: u64,
+    supplied_mask: u64
+) -> ByteJudgmentResult
+    terminates?
+{
+    byte_change_judgment_loop(domains, domain_count, required_masks, held, held_count, shown, shown_count, supplied_mask, 0u64, false, true)
+}
+
+public machine find_provisional_loop(
+    provisional: @[ProvisionalZeroRow],
+    count: u64,
+    place: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= count || idx >= provisional.length) {
+        true -> count,
+        false -> {
+            transition (provisional[idx].place == place) {
+                true -> idx,
+                false -> find_provisional_loop(provisional, count, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_provisional_uses_loop(
+    provisional: @[ProvisionalZeroRow],
+    prov_count: u64,
+    uses: @[StorageUseRow],
+    use_count: u64,
+    delivered: @mutable [bool],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= use_count || idx >= uses.length) {
+        true -> true,
+        false -> {
+            let u: StorageUseRow = uses[idx];
+            let pos: u64 = find_provisional_loop(provisional, prov_count, u.root, 0u64);
+            transition (pos >= prov_count || pos >= provisional.length || pos >= delivered.length) {
+                true -> validate_provisional_uses_loop(provisional, prov_count, uses, use_count, delivered, idx + 1u64),
+                false -> {
+                    transition (u.is_terminator) {
+                        true -> false,
+                        false -> {
+                            let p: ProvisionalZeroRow = provisional[pos];
+                            transition (!u.is_owned_aggregate_init || p.block_id != u.block_id || p.op_id >= u.op_id || delivered[pos]) {
+                                true -> false,
+                                false -> {
+                                    delivered[pos] = true;
+                                    validate_provisional_uses_loop(provisional, prov_count, uses, use_count, delivered, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine all_delivered_loop(
+    delivered: @[bool],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= count || idx >= delivered.length) {
+        true -> true,
+        false -> {
+            transition (!delivered[idx]) {
+                true -> false,
+                false -> all_delivered_loop(delivered, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_provisional_uses(
+    provisional: @[ProvisionalZeroRow],
+    prov_count: u64,
+    uses: @[StorageUseRow],
+    use_count: u64,
+    delivered: @mutable [bool]
+) -> bool
+    terminates?
+{
+    transition (prov_count == 0u64) {
+        true -> true,
+        false -> {
+            transition (!validate_provisional_uses_loop(provisional, prov_count, uses, use_count, delivered, 0u64)) {
+                true -> false,
+                false -> all_delivered_loop(@delivered[..], prov_count, 0u64)
+            }
+        }
+    }
+}

@@ -1,0 +1,457 @@
+// Default requirements reconstruction, plain byte-view check, domain clause
+// evaluation, call-restored domains, and zero-active case suffix check.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/default_requirements.rs`.
+
+use structural_qualifications.omg as sq;
+
+public const DEMAND_SNAPSHOT: u8 = 0u8;
+public const DEMAND_RESTORATION: u8 = 1u8;
+public const DEMAND_PARTIAL_WRITE: u8 = 2u8;
+
+public const CLAUSE_STATUS_OK: u8 = 0u8;
+public const CLAUSE_STATUS_ABSENT_DOMAIN: u8 = 1u8;
+public const CLAUSE_STATUS_CARRIER_MISMATCH: u8 = 2u8;
+public const CLAUSE_STATUS_INCOMPLETE_THEORY: u8 = 3u8;
+public const CLAUSE_STATUS_REF_DISPLAY_SNAPSHOT: u8 = 4u8;
+
+public data DomainDeclRow [copy] {
+    id: u64;
+    carrier: u64;
+    semantic_domain: u64;
+    complete_predicate_theory: bool;
+    has_content_projection: bool;
+    content_observes_no_storage: bool;
+    has_predicate: bool;
+    predicate_is_truth: bool;
+    has_byte_predicate: bool;
+    has_establishment_routes: bool;
+    has_access_rules: bool;
+    req_start: u64;
+    req_len: u64;
+}
+
+public data CallEnsureRow [copy] {
+    root: u64;
+    path_start: u64;
+    path_len: u64;
+    is_current: bool;
+    domain: u64;
+}
+
+public data DomainClauseResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public machine find_domain_row_loop(
+    domains: @[DomainDeclRow],
+    count: u64,
+    id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= count || idx >= domains.length) {
+        true -> count,
+        false -> {
+            transition (domains[idx].id == id) {
+                true -> idx,
+                false -> find_domain_row_loop(domains, count, id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine find_domain_row(
+    domains: @[DomainDeclRow],
+    count: u64,
+    id: u64
+) -> u64
+    terminates?
+{
+    find_domain_row_loop(domains, count, id, 0u64)
+}
+
+public machine call_restored_domains_loop(
+    ensures: @[CallEnsureRow],
+    ensure_count: u64,
+    ensure_paths: @[|sq|::PathSegment],
+    formal_place: u64,
+    expected_paths: @[|sq|::PathSegment],
+    expected_start: u64,
+    expected_len: u64,
+    idx: u64,
+    out_domains: @mutable [u64],
+    out_count: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= ensure_count || idx >= ensures.length || out_count >= out_domains.length) {
+        true -> out_count,
+        false -> {
+            let row: CallEnsureRow = ensures [idx];
+            transition (row.is_current && row.root == formal_place && |sq|::path_slices_eq(
+                    ensure_paths,
+                    row.path_start,
+                    row.path_len,
+                    expected_paths,
+                    expected_start,
+                    expected_len
+                )) {
+                true -> {
+                    out_domains[out_count] = row.domain;
+                    call_restored_domains_loop(
+                        ensures,
+                        ensure_count,
+                        ensure_paths,
+                        formal_place,
+                        expected_paths,
+                        expected_start,
+                        expected_len,
+                        idx + 1u64,
+                        out_domains,
+                        out_count + 1u64
+                    )
+                },
+                false ->
+                    call_restored_domains_loop(
+                        ensures,
+                        ensure_count,
+                        ensure_paths,
+                        formal_place,
+                        expected_paths,
+                        expected_start,
+                        expected_len,
+                        idx + 1u64,
+                        out_domains,
+                        out_count
+                    )
+            }
+        }
+    }
+}
+
+public machine call_restored_domains_at(
+    formal_access: u8,
+    formal_place: u64,
+    ensures: @[CallEnsureRow],
+    ensure_count: u64,
+    ensure_paths: @[|sq|::PathSegment],
+    expected_paths: @[|sq|::PathSegment],
+    expected_start: u64,
+    expected_len: u64,
+    out_domains: @mutable [u64]
+) -> u64
+    terminates?
+{
+    transition (ensure_count == 0u64 || !|sq|::is_exclusive_borrow(formal_access)) {
+        true -> 0u64,
+        false ->
+            call_restored_domains_loop(ensures, ensure_count, ensure_paths, formal_place, expected_paths, expected_start, expected_len, 0u64, out_domains, 0u64)
+    }
+}
+
+public machine path_contains_referent_loop(
+    paths: @[|sq|::PathSegment],
+    start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len || start >= paths.length || len > paths.length - start) {
+        true -> false,
+        false -> {
+            transition (paths[start + idx].kind == |sq|::SEG_REFERENT) {
+                true -> true,
+                false -> path_contains_referent_loop(paths, start, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine rewrite_indices_to_all_elements_loop(
+    src: @[|sq|::PathSegment],
+    start: u64,
+    len: u64,
+    idx: u64,
+    dst: @mutable [|sq|::PathSegment]
+)
+    terminates?
+{
+    transition (idx >= len || start >= src.length || len > src.length - start || idx >= dst.length) {
+        true -> {
+        },
+        false -> {
+            let seg: |sq|::PathSegment = src[start + idx];
+            transition (seg.kind == |sq|::SEG_RUNTIME_INDEX || seg.kind == |sq|::SEG_FIXED_INDEX) {
+                true -> {
+                    dst[idx] = |sq|::PathSegment { kind: |sq|::SEG_ALL_ELEMENTS, id: 0u64 };
+                    rewrite_indices_to_all_elements_loop(src, start, len, idx + 1u64, dst)
+                },
+                false -> {
+                    dst[idx] = seg;
+                    rewrite_indices_to_all_elements_loop(src, start, len, idx + 1u64, dst)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DefaultRequirements::plain_view_byte` with early empty-membership fast path.
+public machine plain_view_byte(
+    is_byte_element_tip: bool,
+    root_memberships: |sq|::MembershipsSummary,
+    projected: @[|sq|::ProjectedMembership],
+    decl_paths: @[|sq|::PathSegment],
+    query_paths: @[|sq|::PathSegment],
+    query_start: u64,
+    query_len: u64,
+    scratch: @mutable [|sq|::PathSegment]
+) -> bool
+    terminates?
+{
+    transition (!is_byte_element_tip) {
+        true -> false,
+        false -> {
+            transition (|sq|::memberships_is_empty(root_memberships)) {
+                true -> true,
+                false -> {
+                    transition (!|sq|::memberships_empty_at(root_memberships, projected, decl_paths, query_paths, query_start, query_len)) {
+                        true -> false,
+                        false -> {
+                            transition (query_len > scratch.length) {
+                                true -> false,
+                                false -> {
+                                    rewrite_indices_to_all_elements_loop(query_paths, query_start, query_len, 0u64, scratch);
+                                    |sq|::memberships_empty_at(root_memberships, projected, decl_paths, @scratch[..], 0u64, query_len)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine content_projection_blocks_demand(
+    has_content_projection: bool,
+    content_observes_no_storage: bool,
+    demand: u8
+) -> bool {
+    has_content_projection && (demand == DEMAND_RESTORATION || (demand == DEMAND_PARTIAL_WRITE && !content_observes_no_storage))
+}
+
+public machine domain_clauses_loop(
+    domains: @[DomainDeclRow],
+    domain_count: u64,
+    closure: @[u64],
+    closure_start: u64,
+    closure_len: u64,
+    has_referent: bool,
+    demand: u8,
+    delivered: @[u64],
+    delivered_count: u64,
+    idx: u64,
+    out_ids: @mutable [u64],
+    out_count: u64
+) -> DomainClauseResult
+    terminates?
+{
+    transition (idx >= closure_len || closure_start >= closure.length || closure_len > closure.length - closure_start) {
+        true -> DomainClauseResult { status: CLAUSE_STATUS_OK, count: out_count },
+        false -> {
+            let dom_id: u64 = closure[closure_start + idx];
+            transition (|sq|::u64_slice_contains(delivered, 0u64, delivered_count, dom_id)) {
+                true ->
+                    domain_clauses_loop(
+                        domains,
+                        domain_count,
+                        closure,
+                        closure_start,
+                        closure_len,
+                        has_referent,
+                        demand,
+                        delivered,
+                        delivered_count,
+                        idx + 1u64,
+                        out_ids,
+                        out_count
+                    ),
+                false -> {
+                    let pos: u64 = find_domain_row(domains, domain_count, dom_id);
+                    transition (pos >= domain_count || pos >= domains.length) {
+                        true -> DomainClauseResult { status: CLAUSE_STATUS_ABSENT_DOMAIN, count: out_count },
+                        false -> {
+                            let dom: DomainDeclRow = domains[pos];
+                            transition (!dom.complete_predicate_theory || content_projection_blocks_demand(
+                                    dom.has_content_projection,
+                                    dom.content_observes_no_storage,
+                                    demand
+                                )) {
+                                true -> DomainClauseResult { status: CLAUSE_STATUS_INCOMPLETE_THEORY, count: out_count },
+                                false -> {
+                                    transition (dom.has_predicate || dom.has_byte_predicate) {
+                                        false ->
+                                            domain_clauses_loop(
+                                                domains,
+                                                domain_count,
+                                                closure,
+                                                closure_start,
+                                                closure_len,
+                                                has_referent,
+                                                demand,
+                                                delivered,
+                                                delivered_count,
+                                                idx + 1u64,
+                                                out_ids,
+                                                out_count
+                                            ),
+                                        true -> {
+                                            transition (has_referent && !dom.has_byte_predicate && dom.has_predicate && dom.predicate_is_truth) {
+                                                true ->
+                                                    domain_clauses_loop(
+                                                        domains,
+                                                        domain_count,
+                                                        closure,
+                                                        closure_start,
+                                                        closure_len,
+                                                        has_referent,
+                                                        demand,
+                                                        delivered,
+                                                        delivered_count,
+                                                        idx + 1u64,
+                                                        out_ids,
+                                                        out_count
+                                                    ),
+                                                false -> {
+                                                    transition (has_referent && demand == DEMAND_SNAPSHOT) {
+                                                        true -> DomainClauseResult { status: CLAUSE_STATUS_REF_DISPLAY_SNAPSHOT, count: out_count },
+                                                        false -> {
+                                                            transition (out_count < out_ids.length) {
+                                                                true -> {
+                                                                    out_ids[out_count] = dom.id;
+                                                                    domain_clauses_loop(
+                                                                        domains,
+                                                                        domain_count,
+                                                                        closure,
+                                                                        closure_start,
+                                                                        closure_len,
+                                                                        has_referent,
+                                                                        demand,
+                                                                        delivered,
+                                                                        delivered_count,
+                                                                        idx + 1u64,
+                                                                        out_ids,
+                                                                        out_count + 1u64
+                                                                    )
+                                                                },
+                                                                false -> DomainClauseResult { status: CLAUSE_STATUS_OK, count: out_count }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine domain_clauses(
+    domains: @[DomainDeclRow],
+    domain_count: u64,
+    id: u64,
+    carrier: u64,
+    closure: @[u64],
+    closure_start: u64,
+    closure_len: u64,
+    path_pool: @[|sq|::PathSegment],
+    path_start: u64,
+    path_len: u64,
+    demand: u8,
+    delivered: @[u64],
+    delivered_count: u64,
+    out_ids: @mutable [u64]
+) -> DomainClauseResult
+    terminates?
+{
+    let pos: u64 = find_domain_row(domains, domain_count, id);
+    transition (pos >= domain_count || pos >= domains.length) {
+        true -> DomainClauseResult { status: CLAUSE_STATUS_ABSENT_DOMAIN, count: 0u64 },
+        false -> {
+            transition (domains[pos].carrier != carrier) {
+                true -> DomainClauseResult { status: CLAUSE_STATUS_CARRIER_MISMATCH, count: 0u64 },
+                false -> {
+                    let has_ref: bool = path_contains_referent_loop(path_pool, path_start, path_len, 0u64);
+                    domain_clauses_loop(
+                        domains,
+                        domain_count,
+                        closure,
+                        closure_start,
+                        closure_len,
+                        has_ref,
+                        demand,
+                        delivered,
+                        delivered_count,
+                        0u64,
+                        out_ids,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine zero_active_suffix_loop(
+    suffix: @[|sq|::PathSegment],
+    start: u64,
+    len: u64,
+    zero_case_ids: @[u64],
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len || start >= suffix.length || len > suffix.length - start) {
+        true -> true,
+        false -> {
+            let seg: |sq|::PathSegment = suffix[start + idx];
+            transition (seg.kind == |sq|::SEG_CASE) {
+                true -> {
+                    transition (idx >= zero_case_ids.length || zero_case_ids[idx] != seg.id) {
+                        true -> false,
+                        false -> zero_active_suffix_loop(suffix, start, len, zero_case_ids, idx + 1u64)
+                    }
+                },
+                false -> zero_active_suffix_loop(suffix, start, len, zero_case_ids, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine zero_active_suffix(
+    suffix: @[|sq|::PathSegment],
+    start: u64,
+    len: u64,
+    zero_case_ids: @[u64]
+) -> bool
+    terminates?
+{
+    zero_active_suffix_loop(suffix, start, len, zero_case_ids, 0u64)
+}
+
+public machine needs_borrowed_storage(
+    machine_writes_default: bool,
+    has_non_owned_block_param: bool,
+    has_borrowed_storage_type: bool
+) -> bool {
+    machine_writes_default && (has_non_owned_block_param || has_borrowed_storage_type)
+}

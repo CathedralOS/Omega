@@ -75,10 +75,16 @@ impl<'a> DefaultRequirements<'a> {
         // weaker view, a domain proved restored by the callee's checked
         // `ensures` contract (`membership_ensures`) is discharged at handback.
         let mut shown = self.declared.at(displayed_root, displayed_path).whole;
-        let mut referent = Vec::with_capacity(displayed_path.len() + 1);
-        referent.extend_from_slice(displayed_path);
-        referent.push(StructuralPathSegment::Referent);
-        shown.extend(self.declared.at(displayed_root, &referent).whole);
+        if self
+            .declared
+            .row(displayed_root)
+            .is_some_and(|row| !row.2.projected.is_empty())
+        {
+            let mut referent = Vec::with_capacity(displayed_path.len() + 1);
+            referent.extend_from_slice(displayed_path);
+            referent.push(StructuralPathSegment::Referent);
+            shown.extend(self.declared.at(displayed_root, &referent).whole);
+        }
         if let Some(argument_index) = call_argument {
             shown.extend(call_restored_domains(module, operation, argument_index));
         }
@@ -445,18 +451,51 @@ impl<'a> DefaultRequirements<'a> {
         root: PlaceId,
         path: &[StructuralPathSegment],
     ) -> Judged<()> {
-        let lost = self
-            .at_except(
-                root,
-                path,
-                self.carrier(root, path)?,
-                DefaultDemand::Restoration,
-                delivered,
-            )?
+        let carrier = self.carrier(root, path)?;
+        let _ = self.declaration(carrier)?;
+        let Some((_, _, memberships)) = self.declared.row(root) else {
+            return Ok(());
+        };
+        if memberships.is_empty() {
+            return Ok(());
+        }
+        let mut named = Vec::new();
+        if path.is_empty() {
+            for &id in &memberships.whole {
+                named.extend(self.domain_clauses(
+                    id,
+                    carrier,
+                    path,
+                    DefaultDemand::Restoration,
+                    delivered,
+                )?);
+            }
+        } else if !memberships.projected.is_empty() {
+            for id in memberships.beneath(path).whole {
+                named.extend(self.domain_clauses(
+                    id,
+                    carrier,
+                    path,
+                    DefaultDemand::Restoration,
+                    delivered,
+                )?);
+            }
+        }
+        if named.is_empty() {
+            return Ok(());
+        }
+        if named.len() > 1 {
+            named.sort_unstable();
+            named.dedup();
+        }
+        let lost = named
             .into_iter()
-            .filter(|required| {
-                matches!(required.origin, DefaultClause::Domain(domain)
-                if !delivered.contains(&domain))
+            .filter(|domain| !delivered.contains(domain))
+            .map(|domain| DefaultRequirement {
+                root,
+                path: path.to_vec(),
+                carrier,
+                origin: DefaultClause::Domain(domain),
             })
             .collect();
         self.append_unique(result, lost);
@@ -488,6 +527,13 @@ impl<'a> DefaultRequirements<'a> {
             | StructuralTypeShape::ElementView { element, .. } => (element, None),
             _ => return Ok(()),
         };
+        if self
+            .declared
+            .row(root)
+            .is_none_or(|row| row.2.projected.is_empty())
+        {
+            return Ok(());
+        }
         let mut backing_elem_path = path.to_vec();
         backing_elem_path.push(StructuralPathSegment::AllElements);
         let backing_elem = self.declared.at(root, &backing_elem_path).whole;
@@ -763,11 +809,16 @@ impl<'a> DefaultRequirements<'a> {
         root: PlaceId,
         path: &[StructuralPathSegment],
     ) -> Judged<()> {
+        let Some((_, _, memberships)) = self.declared.row(root) else {
+            return Ok(());
+        };
+        if memberships.projected.is_empty() {
+            return Ok(());
+        }
         for (position, step) in path.iter().enumerate() {
             if matches!(step, StructuralPathSegment::FixedRange { .. })
-                && self
-                    .declared
-                    .at(root, &path[..position])
+                && memberships
+                    .beneath(&path[..position])
                     .projected
                     .iter()
                     .any(|row| {

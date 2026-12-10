@@ -322,13 +322,9 @@ pub(super) fn byte_change_judgment(
     }
     let (held, _) = displayed(&places.argument(source));
     let (shown, _) = displayed(destination);
-    let added = shown
-        .into_iter()
-        .filter(|domain| !held.contains(domain))
-        .collect::<Vec<_>>();
     let mut byte_domain = false;
     let mut established = true;
-    for &(id, subject) in &added {
+    for &(id, subject) in shown.iter().filter(|domain| !held.contains(domain)) {
         let declared = domain(module, id).ok_or(StructuralQualificationError {
             violation: None,
             machine,
@@ -442,7 +438,6 @@ pub(super) fn validate_machine(
     let mut used = vec![false; changes.len()];
     let mut byte_establishments = Vec::new();
     let mut provisional = Vec::new();
-    let find_block = |target| machine.blocks.iter().find(|block| block.id == target);
     for block in &machine.blocks {
         let edges = block.terminator.successor_edges();
         let arguments = block.terminator.successor_block_arguments();
@@ -450,7 +445,7 @@ pub(super) fn validate_machine(
             return malformed(id, "a successor's structural arguments lost their edge");
         }
         for ((edge, target), arguments) in edges.into_iter().zip(arguments) {
-            let Some(target) = find_block(target) else {
+            let Some(target) = machine.block(&target) else {
                 return malformed(id, "a structural successor names an absent block");
             };
             if target.structural_parameters.len() != arguments.len() {
@@ -848,26 +843,32 @@ pub(super) fn validate_machine(
                         }
                         _ => places.argument(source),
                     };
-                    let mut expected = Memberships::default();
-                    expected
-                        .projected
-                        .extend(
-                            lent.whole
-                                .into_iter()
-                                .map(|domain| StructuralPathQualification {
+                    let expected = if lent.is_empty() {
+                        Memberships::default()
+                    } else {
+                        let mut expected = Memberships::default();
+                        expected
+                            .projected
+                            .reserve(lent.whole.len() + lent.projected.len());
+                        expected
+                            .projected
+                            .extend(lent.whole.into_iter().map(|domain| {
+                                StructuralPathQualification {
                                     path: vec![StructuralPathSegment::Referent],
                                     domain,
-                                }),
-                        );
-                    for row in lent.projected {
-                        let mut path = vec![StructuralPathSegment::Referent];
-                        path.extend(row.path);
-                        expected.projected.push(StructuralPathQualification {
-                            path,
-                            domain: row.domain,
-                        });
-                    }
-                    let expected = Memberships::of(&expected.whole, &expected.projected);
+                                }
+                            }));
+                        for row in lent.projected {
+                            let mut path = Vec::with_capacity(1 + row.path.len());
+                            path.push(StructuralPathSegment::Referent);
+                            path.extend(row.path);
+                            expected.projected.push(StructuralPathQualification {
+                                path,
+                                domain: row.domain,
+                            });
+                        }
+                        Memberships::of(&expected.whole, &expected.projected)
+                    };
                     require_exact(
                         &places,
                         &expected,
