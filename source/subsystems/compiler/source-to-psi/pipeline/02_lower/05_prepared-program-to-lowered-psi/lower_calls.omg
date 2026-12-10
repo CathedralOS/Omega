@@ -4716,6 +4716,14 @@ machine lower_nested_callee_args(
         prog.mods.active_fid = cfid;
         let pti: |lcor|::ParamTypeInfo = |llfp|::resolve_param_type_info(src, prog, mono, first_p, arg_idx, c_sub);
         prog.mods.active_fid = saved_fid;
+        let saved_mode: u8 = ir.erased_mode;
+        match first_p > 0 && first_p < |arena|::MAX_PARAMS && arg_idx < |arena|::MAX_PARAMS && first_p + arg_idx < |arena|::MAX_PARAMS && (prog.param_flags[first_p + arg_idx] & |arena|::PARAM_ERASED) != 0 {
+            true -> {
+                ir.erased_mode = |fir|::INST_ERASED;
+            },
+            _ -> {
+            }
+        };
         let a: |lcor|::ExprResult = match first_p == 0 {
             true -> lower_one_simple_arg(src, prog, mono, prov, ts, cur, |llfp|::stub_arg_pti(ts, cur), base, ir),
             _ ->
@@ -4724,6 +4732,7 @@ machine lower_nested_callee_args(
                     _ -> |lcor|::err_expr_d(ir, 140, pos)
                 }
         };
+        ir.erased_mode = saved_mode;
         let next_i: u64 = match |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_COMMA && a.next_tok < |lex|::TOK_LAST {
             true -> a.next_tok + 1,
             _ -> a.next_tok

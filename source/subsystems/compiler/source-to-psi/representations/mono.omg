@@ -4865,32 +4865,42 @@ public machine instantiate_decl(
             _ -> resolve_type_mono(src, prog, mono, tm.type_start, tm.type_len, subst, next_d)
         };
         prog.mods.active_fid = saved_fid;
-        let fsz: u64 = match rt.ok {
+        let flags: u8 = prog.member_flags[m_slot];
+        let erased: bool = (flags & |arena|::MEMBER_ERASED) != 0;
+        let type_size: u64 = match rt.ok {
             true -> |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len),
             _ -> 0
         };
-        let fal: u64 = match rt.ok {
+        let type_align: u64 = match rt.ok {
             true -> |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type),
             _ -> 1
+        };
+        let fsz: u64 = match erased {
+            true -> 0,
+            _ -> type_size
+        };
+        let fal: u64 = match erased {
+            true -> 1,
+            _ -> type_align
         };
         let aligned: u64 = |arena|::align_up(cur_off, fal);
         let next_al: u64 = match fal > cur_al {
             true -> fal,
             _ -> cur_al
         };
-        let nu: u8 = match v_uninh != 0 || rt.type_id == |fir|::TY_NEVER {
+        let nu: u8 = match v_uninh != 0 || (!erased && rt.type_id == |fir|::TY_NEVER) {
             true -> 1,
             _ -> 0
         };
-        let n_nc: u8 = match anc != 0 || rt.copy_kind != |arena|::COPY_COPY {
+        let n_nc: u8 = match anc != 0 || (!erased && rt.copy_kind != |arena|::COPY_COPY) {
             true -> 1,
             _ -> 0
         };
-        let n_ln: u8 = match aln != 0 || rt.copy_kind == |arena|::COPY_LINEAR {
+        let n_ln: u8 = match aln != 0 || (!erased && rt.copy_kind == |arena|::COPY_LINEAR) {
             true -> 1,
             _ -> 0
         };
-        let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, fsz, fal);
+        let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, type_size, type_align);
         let nm: |ptab|::Member = |ptab|::Member {
             kind: tm.kind,
             type_id: m_tid,
@@ -4898,7 +4908,10 @@ public machine instantiate_decl(
             name_len: tm.name_len,
             type_start: tm.type_start,
             type_len: tm.type_len,
-            byte_offset: aligned
+            byte_offset: match erased {
+                true -> 0,
+                _ -> aligned
+            }
         };
         let dst_slot: u64 = match v_fm < |arena|::MAX_MEMBERS && fk < |arena|::MAX_MEMBERS {
             true -> v_fm + fk,
@@ -4907,7 +4920,7 @@ public machine instantiate_decl(
         transition rt.ok && aligned <= 1000000 && fsz <= 1000000 && dst_slot > 0 && dst_slot <= prog.member_count && dst_slot < |arena|::MAX_MEMBERS {
             true -> {
                 prog.members[dst_slot] = nm;
-                prog.member_flags[dst_slot] = 0;
+                prog.member_flags[dst_slot] = flags;
                 walk_svf(
                     src,
                     prog,
@@ -5287,32 +5300,42 @@ public machine instantiate_decl(
             _ -> resolve_type_mono(src, prog, mono, tm.type_start, tm.type_len, subst, next_d)
         };
         prog.mods.active_fid = saved_fid;
-        let fsz: u64 = match rt.ok {
+        let flags: u8 = prog.member_flags[t_slot];
+        let erased: bool = (flags & |arena|::MEMBER_ERASED) != 0;
+        let type_size: u64 = match rt.ok {
             true -> |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len),
             _ -> 0
         };
-        let fal: u64 = match rt.ok {
+        let type_align: u64 = match rt.ok {
             true -> |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type),
             _ -> 1
+        };
+        let fsz: u64 = match erased {
+            true -> 0,
+            _ -> type_size
+        };
+        let fal: u64 = match erased {
+            true -> 1,
+            _ -> type_align
         };
         let aligned: u64 = |arena|::align_up(cur_off, fal);
         let next_al: u64 = match fal > max_al {
             true -> fal,
             _ -> max_al
         };
-        let n_nev: u8 = match has_nev != 0 || rt.type_id == |fir|::TY_NEVER {
+        let n_nev: u8 = match has_nev != 0 || (!erased && rt.type_id == |fir|::TY_NEVER) {
             true -> 1,
             _ -> 0
         };
-        let n_nc: u8 = match anc != 0 || rt.copy_kind != |arena|::COPY_COPY {
+        let n_nc: u8 = match anc != 0 || (!erased && rt.copy_kind != |arena|::COPY_COPY) {
             true -> 1,
             _ -> 0
         };
-        let n_ln: u8 = match aln != 0 || rt.copy_kind == |arena|::COPY_LINEAR {
+        let n_ln: u8 = match aln != 0 || (!erased && rt.copy_kind == |arena|::COPY_LINEAR) {
             true -> 1,
             _ -> 0
         };
-        let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, fsz, fal);
+        let m_tid: u16 = |mfld|::intern_mono_member_tid(prog, rt, type_size, type_align);
         let nm: |ptab|::Member = |ptab|::Member {
             kind: tm.kind,
             type_id: m_tid,
@@ -5320,7 +5343,10 @@ public machine instantiate_decl(
             name_len: tm.name_len,
             type_start: tm.type_start,
             type_len: tm.type_len,
-            byte_offset: aligned
+            byte_offset: match erased {
+                true -> 0,
+                _ -> aligned
+            }
         };
         let dst_slot: u64 = match nfm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS {
             true -> nfm + k,
@@ -5329,7 +5355,7 @@ public machine instantiate_decl(
         transition rt.ok && aligned <= 1000000 && fsz <= 1000000 && dst_slot > 0 && dst_slot <= prog.member_count && dst_slot < |arena|::MAX_MEMBERS {
             true -> {
                 prog.members[dst_slot] = nm;
-                prog.member_flags[dst_slot] = 0;
+                prog.member_flags[dst_slot] = flags;
                 walk_f(src, prog, mono, new_did, new_mid, tfm, mc, nfm, k + 1, aligned + fsz, next_al, n_nev, n_nc, n_ln, subst, depth)
             },
             _ -> 0
