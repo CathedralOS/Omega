@@ -8,12 +8,35 @@ binding preserved general-purpose (`x19`..`x28`) and low-64-bit vector
 
 use register_model::{
     PreservationStorageCatalog, PreservationStorageCatalogValidationError,
-    PreservationStorageGroup, PreservationStorageGroupId, ValidatedPhysicalRegisterModel,
-    ValidatedPreservationStorageCatalog, validate_preservation_storage_catalog,
+    PreservationStorageGroup, PreservationStorageGroupId, RegisterViewId,
+    ValidatedPhysicalRegisterModel, ValidatedPreservationStorageCatalog,
+    validate_preservation_storage_catalog,
 };
 use target::NativeTarget;
 
-use crate::register_model::aarch64_preservation_convention_for_target;
+use crate::register_model::{aarch64_preservation_convention_for_target, view_d, view_x};
+
+const AARCH64_PRESERVATION_GROUPS: [(&str, RegisterViewId); 19] = [
+    ("x19", view_x(19)),
+    ("x20", view_x(20)),
+    ("x21", view_x(21)),
+    ("x22", view_x(22)),
+    ("x23", view_x(23)),
+    ("x24", view_x(24)),
+    ("x25", view_x(25)),
+    ("x26", view_x(26)),
+    ("x27", view_x(27)),
+    ("x28", view_x(28)),
+    ("x29", view_x(29)),
+    ("d8", view_d(8)),
+    ("d9", view_d(9)),
+    ("d10", view_d(10)),
+    ("d11", view_d(11)),
+    ("d12", view_d(12)),
+    ("d13", view_d(13)),
+    ("d14", view_d(14)),
+    ("d15", view_d(15)),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Aarch64PreservationStorageCatalogError {
@@ -51,30 +74,22 @@ pub fn aarch64_preservation_storage_catalog(
     }
     let convention = aarch64_preservation_convention_for_target(model, target)
         .ok_or(Aarch64PreservationStorageCatalogError::UnsupportedTarget)?;
-    let group_names = (19..=29)
-        .map(|index| format!("x{index}"))
-        .chain((8..=15).map(|index| format!("d{index}")))
-        .collect::<Vec<_>>();
-    let groups = group_names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| {
-            let view = model
-                .model()
-                .view_named(name)
-                .expect("canonical AArch64 preservation view exists");
-            PreservationStorageGroup {
-                id: PreservationStorageGroupId(
-                    u16::try_from(index).expect("AArch64 preservation group id fits u16"),
-                ),
-                name: name.clone(),
-                storage_view: view.id,
-                preserved_units: view.units.clone(),
-                size_bytes: 8,
-                alignment_bytes: 8,
-            }
-        })
-        .collect();
+    let views = &model.model().views;
+    let mut groups = Vec::with_capacity(AARCH64_PRESERVATION_GROUPS.len());
+    for (index, &(name, view_id)) in AARCH64_PRESERVATION_GROUPS.iter().enumerate() {
+        let view = &views[usize::from(view_id.0)];
+        debug_assert_eq!(view.name, name);
+        groups.push(PreservationStorageGroup {
+            id: PreservationStorageGroupId(
+                u16::try_from(index).expect("AArch64 preservation group id fits u16"),
+            ),
+            name: name.to_owned(),
+            storage_view: view.id,
+            preserved_units: view.units.clone(),
+            size_bytes: 8,
+            alignment_bytes: 8,
+        });
+    }
     validate_preservation_storage_catalog(
         PreservationStorageCatalog {
             physical_register_model: model.identity(),

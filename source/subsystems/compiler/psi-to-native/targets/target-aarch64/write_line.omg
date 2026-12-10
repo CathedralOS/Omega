@@ -1,0 +1,139 @@
+// Inspect the Linux AArch64 write loop, its address/branch words, and aligned literal.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/write_line.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public data WriteLineLayout [copy] {
+    ok: bool;
+    data_start: u64;
+    data_end: u64;
+    total_end: u64;
+}
+
+public data WriteLineDecode [copy] {
+    ok: bool;
+    literal_start: u64;
+    literal_end: u64;
+}
+
+public machine layout(
+    literal_bytes: u64
+) -> WriteLineLayout
+    ensures result.data_start <= result.data_end && result.data_end <= result.total_end
+{
+    // payload = literal_bytes + 1 < 1 << 20 => literal_bytes <= 1048574
+    transition literal_bytes > 1048574u64 {
+        true -> WriteLineLayout { ok: false, data_start: 0u64, data_end: 0u64, total_end: 0u64 },
+        _ -> {
+            let payload: u64 = literal_bytes + 1u64;
+            let start: u64 = match payload > 65535u64 {
+                true -> 52u64,
+                _ -> 48u64
+            };
+            let end: u64 = start + payload;
+            let pad: u64 = match end & 3u64 {
+                0u64 -> 0u64,
+                1u64 -> 3u64,
+                2u64 -> 2u64,
+                _ -> 1u64
+            };
+            let aligned: u64 = end + pad;
+            WriteLineLayout {
+                ok: true,
+                data_start: start,
+                data_end: end,
+                total_end: aligned
+            }
+        }
+    }
+}
+
+machine word_at_off(
+    bytes: @[u8],
+    off: u64
+) -> u32
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+{
+    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+}
+
+machine all_zero(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= bytes.length
+    terminates?
+{
+    transition start < end {
+        true -> {
+            transition bytes[start] == 0u8 {
+                true -> all_zero(bytes, start + 1u64, end),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine decode(
+    bytes: @[u8]
+) -> WriteLineDecode
+    terminates?
+{
+    transition bytes.length < 48u64 || (bytes.length % 4u64) != 0u64 {
+        true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
+        _ -> {
+            let adr: u32 = word_at_off(bytes, 0u64);
+            let low: u32 = word_at_off(bytes, 4u64);
+            transition (adr & 2667577375u32) != 268435457u32 || (low & 4292870175u32) != 3531603970u32 {
+                true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
+                _ -> {
+                    let base_len: u32 = (low >> 5u32) & 65535u32;
+                    let high: u32 = word_at_off(bytes, 8u64);
+                    let is_wide: bool = (high & 4292870175u32) == 4070572034u32;
+                    let length: u32 = match is_wide {
+                        true -> {
+                            base_len | (((high >> 5u32) & 65535u32) << 16u32)
+                        },
+                        _ -> base_len
+                    };
+                    let call_off: u64 = match is_wide {
+                        true -> 12u64,
+                        _ -> 8u64
+                    };
+                    transition length == 0u32 {
+                        true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
+                        _ -> {
+                            let lay: WriteLineLayout = layout((length - 1u32) as u64);
+                            let data_off: u64 = ((((adr >> 5u32) & 524287u32) << 2u32) | ((adr >> 29u32) & 3u32)) as u64;
+                            transition lay.ok && bytes.length == lay.total_end && data_off == lay.data_start && call_off + 40u64 == lay.data_start
+                                    && lay.data_end > lay.data_start {
+                                true -> {
+                                    let loop_ok: bool = word_at_off(bytes, call_off) == 3531606024u32 && word_at_off(bytes, call_off + 4u64) == 3531604000u32
+                                        && word_at_off(bytes, call_off + 8u64) == 3556769793u32 && word_at_off(bytes, call_off + 12u64) == 4043309087u32
+                                        && word_at_off(bytes, call_off + 16u64) == 1409286317u32 && word_at_off(bytes, call_off + 20u64) == 2332033057u32
+                                        && word_at_off(bytes, call_off + 24u64) == 3942645826u32 && word_at_off(bytes, call_off + 28u64) == 1426063169u32;
+                                    let skip_off: u64 = call_off + 32u64;
+                                    let branch: u32 = word_at_off(bytes, skip_off);
+                                    let brk: u32 = word_at_off(bytes, skip_off + 4u64);
+                                    let br_ok: bool = (branch & 4227858432u32) == 335544320u32 && ((branch & 67108863u32) as u64) == (lay.total_end - skip_off) / 4u64
+                                        && brk == 3558866944u32 && all_zero(bytes, lay.data_end, lay.total_end) && bytes[lay.data_end - 1u64] == 10u8;
+                                    transition loop_ok && br_ok {
+                                        true -> WriteLineDecode {
+                                                ok: true,
+                                                literal_start: lay.data_start,
+                                                literal_end: lay.data_end - 1u64
+                                            },
+                                        _ -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 }
+                                    }
+                                },
+                                _ -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -15,8 +15,8 @@ use calling_conventions::{
 struct Effects {
     reads: Vec<Register>,
     writes: Vec<Register>,
-    used: Vec<State>,
-    clobbered: Vec<State>,
+    used: MachineStateSet,
+    clobbered: MachineStateSet,
 }
 impl Effects {
     fn read(&mut self, register: u8, stack: bool, vector: bool) {
@@ -25,7 +25,7 @@ impl Effects {
         } else if register != 31 {
             self.reads.push(Register::Aarch64X(register));
         } else if stack {
-            self.used.push(State::StackPointer);
+            self.used = self.used.union(MachineStateSet::new([State::StackPointer]));
         }
     }
     fn write(&mut self, register: u8, stack: bool, vector: bool) {
@@ -34,15 +34,20 @@ impl Effects {
         } else if register != 31 {
             self.writes.push(Register::Aarch64X(register));
         } else if stack {
-            self.clobbered.push(State::StackPointer);
+            self.clobbered = self
+                .clobbered
+                .union(MachineStateSet::new([State::StackPointer]));
         }
+    }
+    fn clobber_state(&mut self, state: State) {
+        self.clobbered = self.clobbered.union(MachineStateSet::new([state]));
     }
     fn finish(self) -> StateEffectsEvidence {
         StateEffectsEvidence::new(
             RegisterSet::new(self.reads),
             RegisterSet::new(self.writes),
-            MachineStateSet::new(self.used),
-            MachineStateSet::new(self.clobbered),
+            self.used,
+            self.clobbered,
         )
     }
 }
@@ -54,11 +59,11 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
     let destination = (word & 31) as u8;
     if word.to_le_bytes() == crate::ORDINARY_RETURN_BYTES {
         effects.read(30, false, false);
-        effects.clobbered.push(State::InstructionPointer);
+        effects.clobber_state(State::InstructionPointer);
         control = Control::Return;
     } else if word & 0xfc00_0000 == 0x9400_0000 {
         effects.write(30, false, false);
-        effects.clobbered.push(State::InstructionPointer);
+        effects.clobber_state(State::InstructionPointer);
         control = Control::Call {
             field_byte_offset: offset,
         };
@@ -68,7 +73,7 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
         effects.read(source, true, false);
         effects.write(destination, !sets_flags, false);
         if sets_flags {
-            effects.clobbered.push(State::Flags);
+            effects.clobber_state(State::Flags);
         }
     } else if matches!(
         word & 0xffc0_0000,

@@ -1,0 +1,284 @@
+// Validate fixed AArch64 frame protocol, split-lower offsets, stack probes,
+// and scratch register selection.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/abi/frame_protocol.rs` 1:1.
+
+public const MAX_STACK_PROBE_INTERVAL_BYTES: u64 = 65536u64;
+public const MAX_DIRECT_SAVE_OFFSET_BYTES: u64 = 504u64;
+
+public const FRAME_OK: u8 = 0u8;
+public const FRAME_ERR_MODEL_MISMATCH: u8 = 1u8;
+public const FRAME_ERR_INVALID_FRAME_SIZE: u8 = 2u8;
+public const FRAME_ERR_NON_CANONICAL_SLOTS: u8 = 3u8;
+public const FRAME_ERR_NON_CANONICAL_PROBE: u8 = 4u8;
+public const FRAME_ERR_UNKNOWN_VIEW: u8 = 5u8;
+public const FRAME_ERR_OFFSET_OUT_OF_RANGE: u8 = 6u8;
+
+public const REG_KIND_X: u8 = 0u8;
+public const REG_KIND_D: u8 = 1u8;
+public const REG_KIND_Q: u8 = 2u8;
+
+public data Aarch64FrameSlot [copy] {
+    view_id: u16;
+    offset_bytes: u64;
+    size_bytes: u64;
+}
+
+public data Aarch64StackProbe [copy] {
+    interval_bytes: u64;
+    touches: u32;
+}
+
+public data Aarch64RegDecode [copy] {
+    ok: bool;
+    kind: u8;
+    number: u8;
+}
+
+public data Aarch64FramePlanResult [copy] {
+    error: u8;
+    bad_view_id: u16;
+    split_lower_bytes: u64;
+    has_scratch: bool;
+    scratch: u8;
+}
+
+public machine decode_canonical_frame_register(
+    view_id: u16
+) -> Aarch64RegDecode {
+    // Canonical AArch64 views:
+    //   x{0..=30} => 2 * i (even, <= 60)
+    //   q{0..=31} => 66 + 3 * i
+    //   d{0..=31} => 67 + 3 * i
+    transition view_id <= 60u16 && (view_id % 2u16) == 0u16 {
+        true -> Aarch64RegDecode { ok: true, kind: REG_KIND_X, number: (view_id / 2u16) as u8 },
+        _ -> {
+            transition view_id >= 66u16 && view_id <= 161u16 {
+                true -> {
+                    let rel: u16 = view_id - 66u16;
+                    let idx: u8 = (rel / 3u16) as u8;
+                    let lane: u16 = rel % 3u16;
+                    transition lane == 0u16 {
+                        true -> Aarch64RegDecode { ok: true, kind: REG_KIND_Q, number: idx },
+                        _ -> {
+                            transition lane == 1u16 {
+                                true -> Aarch64RegDecode { ok: true, kind: REG_KIND_D, number: idx },
+                                _ -> Aarch64RegDecode { ok: false, kind: 0u8, number: 0u8 }
+                            }
+                        }
+                    }
+                },
+                _ -> Aarch64RegDecode { ok: false, kind: 0u8, number: 0u8 }
+            }
+        }
+    }
+}
+
+machine fail_plan(
+    err: u8,
+    bad_v: u16
+) -> Aarch64FramePlanResult {
+    Aarch64FramePlanResult {
+        error: err,
+        bad_view_id: bad_v,
+        split_lower_bytes: 0u64,
+        has_scratch: false,
+        scratch: 0u8
+    }
+}
+
+machine is_pow2_u64(
+    x: u64
+) -> bool {
+    x > 0u64 && (x & (x - 1u64)) == 0u64
+}
+
+machine validate_probe(
+    frame_size_bytes: u64,
+    probe: Aarch64StackProbe
+) -> bool {
+    transition probe.interval_bytes == 0u64 || !is_pow2_u64(probe.interval_bytes) || probe.interval_bytes > MAX_STACK_PROBE_INTERVAL_BYTES {
+        true -> false,
+        _ -> {
+            transition frame_size_bytes > probe.interval_bytes {
+                true -> {
+                    transition probe.touches == 0u32 {
+                        true -> false,
+                        _ -> {
+                            let expected_m1: u64 = (frame_size_bytes - 1u64) / probe.interval_bytes;
+                            ((probe.touches - 1u32) as u64) == expected_m1
+                        }
+                    }
+                },
+                _ -> {
+                    probe.touches == 0u32
+                }
+            }
+        }
+    }
+}
+
+machine validate_slots(
+    frame_size_bytes: u64,
+    slots: @[Aarch64FrameSlot],
+    i: u64,
+    prev_end: u64
+) -> u8
+    requires i <= slots.length
+    terminates?
+{
+    transition i < slots.length {
+        true -> {
+            let s: Aarch64FrameSlot = slots[i];
+            transition s.size_bytes > 18446744073709551615u64 - s.offset_bytes {
+                true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
+                _ -> {
+                    let end: u64 = s.offset_bytes + s.size_bytes;
+                    transition s.size_bytes != 8u64 || (s.offset_bytes % 8u64) != 0u64 || end > frame_size_bytes || (i != 0u64 && s.offset_bytes < prev_end) {
+                        true -> FRAME_ERR_NON_CANONICAL_SLOTS,
+                        _ -> validate_slots(frame_size_bytes, slots, i + 1u64, end)
+                    }
+                }
+            }
+        },
+        _ -> FRAME_OK
+    }
+}
+
+machine compute_split_lower(
+    slots: @[Aarch64FrameSlot]
+) -> u64 {
+    transition slots.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let first: Aarch64FrameSlot = slots[0u64];
+            let last: Aarch64FrameSlot = slots[slots.length - 1u64];
+            transition last.offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+                true -> 0u64,
+                _ -> {
+                    let lower: u64 = first.offset_bytes & (~15u64);
+                    transition lower > 0u64 && last.offset_bytes >= lower && (last.offset_bytes - lower) <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+                        true -> lower,
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_direct_scaled(
+    slots: @[Aarch64FrameSlot],
+    lower_bytes: u64,
+    i: u64
+) -> bool
+    requires i <= slots.length
+    terminates?
+{
+    transition i < slots.length {
+        true -> {
+            let off: u64 = slots[i].offset_bytes;
+            transition off < lower_bytes || ((off - lower_bytes) / 8u64) > 4095u64 {
+                true -> false,
+                _ -> all_direct_scaled(slots, lower_bytes, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine find_scratch(
+    slots: @[Aarch64FrameSlot],
+    lower_bytes: u64,
+    i: u64,
+    x16_free: bool,
+    x17_free: bool
+) -> Aarch64FramePlanResult
+    requires i <= slots.length
+    terminates?
+{
+    transition i < slots.length {
+        true -> {
+            let dec: Aarch64RegDecode = decode_canonical_frame_register(slots[i].view_id);
+            transition !dec.ok {
+                true -> fail_plan(FRAME_ERR_UNKNOWN_VIEW, slots[i].view_id),
+                _ -> {
+                    let next16: bool = match dec.kind == REG_KIND_X && dec.number == 16u8 {
+                        true -> false,
+                        _ -> x16_free
+                    };
+                    let next17: bool = match dec.kind == REG_KIND_X && dec.number == 17u8 {
+                        true -> false,
+                        _ -> x17_free
+                    };
+                    find_scratch(slots, lower_bytes, i + 1u64, next16, next17)
+                }
+            }
+        },
+        _ -> {
+            transition x16_free {
+                true -> Aarch64FramePlanResult {
+                        error: FRAME_OK,
+                        bad_view_id: 0u16,
+                        split_lower_bytes: lower_bytes,
+                        has_scratch: true,
+                        scratch: 16u8
+                    },
+                _ -> {
+                    transition x17_free {
+                        true -> Aarch64FramePlanResult {
+                                error: FRAME_OK,
+                                bad_view_id: 0u16,
+                                split_lower_bytes: lower_bytes,
+                                has_scratch: true,
+                                scratch: 17u8
+                            },
+                        _ -> fail_plan(FRAME_ERR_NON_CANONICAL_SLOTS, 0u16)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_aapcs64_frame_protocol(
+    model_is_canonical: bool,
+    frame_size_bytes: u64,
+    probe: Aarch64StackProbe,
+    slots: @[Aarch64FrameSlot]
+) -> Aarch64FramePlanResult
+    terminates?
+{
+    transition !model_is_canonical {
+        true -> fail_plan(FRAME_ERR_MODEL_MISMATCH, 0u16),
+        _ -> {
+            transition (frame_size_bytes % 16u64) != 0u64 || frame_size_bytes > 4294967295u64 {
+                true -> fail_plan(FRAME_ERR_INVALID_FRAME_SIZE, 0u16),
+                _ -> {
+                    transition !validate_probe(frame_size_bytes, probe) {
+                        true -> fail_plan(FRAME_ERR_NON_CANONICAL_PROBE, 0u16),
+                        _ -> {
+                            let s_err: u8 = validate_slots(frame_size_bytes, slots, 0u64, 0u64);
+                            transition s_err != FRAME_OK {
+                                true -> fail_plan(s_err, 0u16),
+                                _ -> {
+                                    let lower: u64 = compute_split_lower(slots);
+                                    transition all_direct_scaled(slots, lower, 0u64) {
+                                        true ->
+                                            Aarch64FramePlanResult {
+                                                error: FRAME_OK,
+                                                bad_view_id: 0u16,
+                                                split_lower_bytes: lower,
+                                                has_scratch: false,
+                                                scratch: 0u8
+                                            },
+                                        _ -> find_scratch(slots, lower, 0u64, true, true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

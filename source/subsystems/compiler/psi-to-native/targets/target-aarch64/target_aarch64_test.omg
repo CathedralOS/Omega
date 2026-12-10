@@ -1,0 +1,385 @@
+// Tests for `backend_target_aarch64` core, ABI, decoders, physical model, and preservation storage.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/aarch64_features.omg as af;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/preservation_storage.omg as ps;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+use {backend_calling_conventions}/plans.omg as pl;
+use import_thunk.omg as it;
+use callback_geometry.omg as cg;
+use frame_protocol.omg as fp;
+use float_sizes.omg as fs;
+use saturating_forms.omg as sat;
+use write_line.omg as wl;
+use generated_entry.omg as ge;
+use inspection.omg as insp;
+use physical_model.omg as pm;
+use preservation_storage.omg as aps;
+
+public data TargetAarch64Bufs {
+    insts: [|pl|::GeneratedEntryInstruction; 16];
+    reg_pool: [|na|::MachineRegister; 64];
+    reads: [|na|::MachineRegister; 32];
+    writes: [|na|::MachineRegister; 32];
+    enc: |dde|::DomainDigestEncoder;
+    digest_scratch: [u8; 16384];
+    flags_scratch: [bool; 128];
+    units: [|rv|::RegisterUnit; 101];
+    views: [|rv|::RegisterView; 166];
+    classes: [|rv|::RegisterClass; 11];
+    conventions: [|rm|::PreservationConvention; 2];
+    reservations: [|rm|::RegisterReservationOverlay; 7];
+    name_pool: [u8; 4096];
+    unit_pool: [u16; 1024];
+    view_pool: [u16; 256];
+    pres_groups: [|ps|::PreservationStorageGroup; 19];
+    pres_names: [u8; 256];
+    pres_units: [u16; 32];
+}
+
+public trait TargetAarch64Tests {
+    machine run(
+        bufs: @mutable TargetAarch64Bufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TargetAarch64TestFn = machine(bufs: @mutable TargetAarch64Bufs) crashes? Trap terminates?;
+
+public machine with_a64_bufs<const Test: TargetAarch64TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TargetAarch64Bufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_abi_thunks_frames_floats_and_saturating(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Import thunk decode + patch (2 pages ahead, offset 0x38 => adrp=0xd0000010, ldr=0xf9401e10).
+    mutable thunk: [u8; 12];
+    _ = |cb|::write_u32(@mutable thunk[..], 0u64, |it|::ADRP_X16);
+    _ = |cb|::write_u32(@mutable thunk[..], 4u64, |it|::LDR_X16_FROM_X16);
+    _ = |cb|::write_u32(@mutable thunk[..], 8u64, |it|::BR_X16);
+    assert_true(|it|::decode_aarch64_import_thunk(@thunk[..]));
+    assert_true(|it|::patch_aarch64_import_thunk(@mutable thunk[..], 5368717296u64, 5368721464u64) == |it|::THUNK_OK);
+    let p_adrp: u32 = |cb|::u32_from_le_bytes(thunk[0u64], thunk[1u64], thunk[2u64], thunk[3u64]);
+    let p_ldr: u32 = |cb|::u32_from_le_bytes(thunk[4u64], thunk[5u64], thunk[6u64], thunk[7u64]);
+    assert_true(p_adrp == 3489660944u32 && p_ldr == 4181728784u32);
+    assert_true(|it|::decode_aarch64_import_thunk(@thunk[..]));
+    // Re-patching fails.
+    assert_true(|it|::patch_aarch64_import_thunk(@mutable thunk[..], 4096u64, 12296u64) == |it|::THUNK_ERR_NOT_ZERO_PLACEHOLDER);
+    assert_true(|it|::aarch64_import_thunk_footprint_register().index == 16u8);
+
+    // Callback geometry (whole 8-byte at offset 16 => 8 + (1+1)*4 = 16; x16 rejected).
+    let cb_p: [|sf|::LayoutPlacementReport; 1] = [|sf|::LayoutPlacementReport { kind: |sf|::PLACEMENT_AT, offset: 16u64, container_width: 64u64, destination_lsb: 0u64, source_lsb: 0u64, width: 64u64 }];
+    let g_x0: |cg|::OptU16 = |cg|::callback_field_bytes(|na|::reg_aarch64_x(0u8), @cb_p[..]);
+    let g_x16: |cg|::OptU16 = |cg|::callback_field_bytes(|na|::reg_aarch64_x(16u8), @cb_p[..]);
+    assert_true(g_x0.some && g_x0.value == 16u16 && !g_x16.some);
+
+    // Frame protocol: direct saves, split-lower (> 504 bytes), and scratch selection (> 32760 bytes).
+    let probe0: |fp|::Aarch64StackProbe = |fp|::Aarch64StackProbe { interval_bytes: 4096u64, touches: 0u32 };
+    let slots_split: [|fp|::Aarch64FrameSlot; 2] = [
+        |fp|::Aarch64FrameSlot { view_id: 38u16, offset_bytes: 512u64, size_bytes: 8u64 },
+        |fp|::Aarch64FrameSlot { view_id: 40u16, offset_bytes: 520u64, size_bytes: 8u64 }
+    ];
+    let r_split: |fp|::Aarch64FramePlanResult = |fp|::plan_aapcs64_frame_protocol(true, 1024u64, probe0, @slots_split[..]);
+    assert_true(r_split.error == |fp|::FRAME_OK && r_split.split_lower_bytes == 512u64 && !r_split.has_scratch);
+
+    let probe_big: |fp|::Aarch64StackProbe = |fp|::Aarch64StackProbe { interval_bytes: 65536u64, touches: 0u32 };
+    let slots_big: [|fp|::Aarch64FrameSlot; 2] = [
+        |fp|::Aarch64FrameSlot { view_id: 32u16, offset_bytes: 0u64, size_bytes: 8u64 }, // x16 saved
+        |fp|::Aarch64FrameSlot { view_id: 38u16, offset_bytes: 40000u64, size_bytes: 8u64 } // x19 far
+    ];
+    let r_big: |fp|::Aarch64FramePlanResult = |fp|::plan_aapcs64_frame_protocol(true, 40960u64, probe_big, @slots_big[..]);
+    assert_true(r_big.error == |fp|::FRAME_OK && r_big.has_scratch && r_big.scratch == 17u8);
+
+    // Float sizes.
+    assert_true(|fs|::float_result_policy_size(|fs|::FLOAT_POLICY_TRAPPING) == 28u16);
+    assert_true(|fs|::float_result_policy_size(|fs|::FLOAT_POLICY_SATURATING) == 72u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_ADD, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, 0u8) == 16u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(
+        |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |fs|::FLOAT_FMT_BINARY32,
+        |fs|::INT_CARRIER_I8,
+        |fs|::TRUNC_DOMAIN_TRAPPING,
+        0u8
+    ) == 68u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(
+        |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |fs|::FLOAT_FMT_BINARY64,
+        |fs|::INT_CARRIER_I8,
+        |fs|::TRUNC_DOMAIN_TRAPPING,
+        0u8
+    ) == 64u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_CLASSIFY, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, 0u8) == 112u16);
+
+    // Saturating realizations.
+    let r_addu64: |sat|::SaturatingRealization = |sat|::realization_of(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U64);
+    assert_true(r_addu64.kind == |sat|::SAT_REAL_ADD_U64 && |sat|::realization_operand_count(r_addu64) == 3u64 && |sat|::realization_byte_size(r_addu64) == 8u16);
+    let r_clamp_i8: |sat|::SaturatingRealization = |sat|::realization_of(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_I8);
+    let cb_i8: |sat|::ClampBounds = |sat|::realization_clamp_bounds(r_clamp_i8);
+    assert_true(r_clamp_i8.kind == |sat|::SAT_REAL_CLAMP_NARROW && cb_i8.count == 2u8 && cb_i8.bound0 == 127u64 && cb_i8.bound1 == 18446744073709551488u64
+        && |sat|::realization_byte_size(r_clamp_i8) == 28u16);
+    let r_mulu8: |sat|::SaturatingRealization = |sat|::realization_of(|sat|::SAT_OP_MULTIPLY, |sat|::SAT_CARRIER_U8);
+    assert_true(|sat|::realization_upper_condition(r_mulu8) == 8u32 && |sat|::realization_byte_size(r_mulu8) == 16u16);
+}
+
+machine test_write_line_generated_entry_and_inspection(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Linux AArch64 write_line layout & short-count decode ("hi\n", 3 bytes => start=48, end=51, total=52).
+    let wlay: |wl|::WriteLineLayout = |wl|::layout(2u64);
+    assert_true(wlay.ok && wlay.data_start == 48u64 && wlay.data_end == 51u64 && wlay.total_end == 52u64);
+    assert_true(!|wl|::layout(1048575u64).ok);
+    mutable wbuf: [u8; 52];
+    // adr x1, #48 => 0x1000_0181 (immhi=12 -> 12<<5=384, immlo=0)
+    _ = |cb|::write_u32(@mutable wbuf[..], 0u64, 268435841u32);
+    // movz x2, #3 => 0xd280_0062
+    _ = |cb|::write_u32(@mutable wbuf[..], 4u64, 3531604066u32);
+    // loop words at index 2..10
+    _ = |cb|::write_u32(@mutable wbuf[..], 8u64, 3531606024u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 12u64, 3531604000u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 16u64, 3556769793u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 20u64, 4043309087u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 24u64, 1409286317u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 28u64, 2332033057u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 32u64, 3942645826u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 36u64, 1426063169u32);
+    // b +(52/4 - 10) = b +3 => 0x1400_0003; brk #0 => 0xd420_0000
+    _ = |cb|::write_u32(@mutable wbuf[..], 40u64, 335544323u32);
+    _ = |cb|::write_u32(@mutable wbuf[..], 44u64, 3558866944u32);
+    wbuf[48u64] = 104u8;
+    wbuf[49u64] = 105u8;
+    wbuf[50u64] = 10u8;
+    wbuf[51u64] = 0u8;
+    let wd: |wl|::WriteLineDecode = |wl|::decode(@wbuf[..]);
+    assert_true(wd.ok && wd.literal_start == 48u64 && wd.literal_end == 50u64);
+
+    // Generated entry decode: sub sp, sp, #16; bl 0 (body call @4); add sp, sp, #16; ret.
+    mutable entry: [u8; 16];
+    _ = |cb|::write_u32(@mutable entry[..], 0u64, 3506455551u32); // 0xd100_43ff
+    _ = |cb|::write_u32(@mutable entry[..], 4u64, 2483027968u32); // 0x9400_0000
+    _ = |cb|::write_u32(@mutable entry[..], 8u64, 2432713727u32); // 0x9100_43ff
+    _ = |cb|::write_u32(@mutable entry[..], 12u64, 3596551104u32); // 0xd65f_03c0
+    let dec: |ge|::A64GeneratedEntryDecode = |ge|::decode_aarch64_generated_entry(
+        @entry[..],
+        true,
+        4u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec.error == |ge|::A64_GEN_OK && dec.inst_count == 4u64);
+    assert_true(|voc|::mstate_set_contains_all(
+        dec.clobbered_state,
+        |voc|::MachineStateSet {
+            bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER)
+        }
+    ));
+    // Reserved/invalid logical immediate word (0x9200_fc00) must reject, valid (0x927c_ec00) must accept.
+    assert_true(!|ge|::valid_logical_immediate(2449538048u32));
+    assert_true(|ge|::valid_logical_immediate(2457660416u32));
+
+    // Inspection: floating control save/restore at slot 16 (direct scaled offset 2 => imm12=2).
+    mutable fc_save: [u8; 8];
+    _ = |cb|::write_u32(@mutable fc_save[..], 0u64, 3577431049u32); // mrs x9, fpcr
+    _ = |cb|::write_u32(@mutable fc_save[..], 4u64, 4177529833u32); // str x9, [sp, #16]
+    mutable fc_rest: [u8; 20];
+    _ = |cb|::write_u32(@mutable fc_rest[..], 0u64, 4181724137u32); // ldr x9, [sp, #16]
+    _ = |cb|::write_u32(@mutable fc_rest[..], 4u64, 3577431056u32);
+    _ = |cb|::write_u32(@mutable fc_rest[..], 8u64, 3389620752u32);
+    _ = |cb|::write_u32(@mutable fc_rest[..], 12u64, 3019898960u32);
+    _ = |cb|::write_u32(@mutable fc_rest[..], 16u64, 3575333897u32);
+    let fcs: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@fc_save[..], @fc_rest[..]);
+    assert_true(fcs.some && fcs.save_slot == 16u32 && fcs.restore_slot == 16u32);
+
+    // Inspection: hosted exit_process Linux (w0 = x5 => 0x2a05_03e0).
+    mutable ex_lin: [u8; 16];
+    _ = |cb|::write_u32(@mutable ex_lin[..], 0u64, 704971744u32);
+    _ = |cb|::write_u32(@mutable ex_lin[..], 4u64, 3531606984u32);
+    _ = |cb|::write_u32(@mutable ex_lin[..], 8u64, 3556769793u32);
+    _ = |cb|::write_u32(@mutable ex_lin[..], 12u64, 3558866944u32);
+    let ex: |insp|::OptMachineRegister = |insp|::decode_aarch64_selected_hosted_exit_process_i32(|tp|::target_linux_arm64(), @ex_lin[..]);
+    assert_true(ex.some && ex.register.wire_class == |na|::REG_CLASS_AARCH64_X && ex.register.index == 5u8);
+    assert_true(!|insp|::decode_aarch64_selected_hosted_exit_process_i32(|tp|::target_macos_arm64(), @ex_lin[..]).some);
+}
+
+machine test_physical_model_and_preservation_storage(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    let lay: |pm|::A64PhysicalModelLayout = |pm|::build_aarch64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(lay.ok && lay.unit_count == 101u64 && lay.view_count == 166u64 && lay.class_count == 11u64);
+
+    let val: |rm|::PhysicalModelValidationResult = |pm|::validate_aarch64_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @bufs.units[..],
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.conventions[..],
+        @bufs.reservations[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @bufs.view_pool[0u64..lay.view_pool_len]
+    );
+    assert_true(val.error == |rm|::REG_MODEL_OK);
+
+    // Fixed register view lookups (O(1) arithmetic) and forged-identity rejection.
+    let id_ok: [u8; 32] = val.identity;
+    let id_zero: [u8; 32] = |af|::digest32_zero();
+    let vx0: |pm|::OptViewId = |pm|::aarch64_fixed_register_view(@id_ok, @id_ok, |na|::reg_aarch64_x(0u8));
+    let vx29: |pm|::OptViewId = |pm|::aarch64_fixed_register_view(@id_ok, @id_ok, |na|::reg_aarch64_x(29u8));
+    let vd8: |pm|::OptViewId = |pm|::aarch64_fixed_register_view(@id_ok, @id_ok, |na|::reg_aarch64_v(8u8));
+    let vq8: |pm|::OptViewId = |pm|::aarch64_fixed_vector128_register_view(@id_ok, @id_ok, |na|::reg_aarch64_v(8u8));
+    assert_true(vx0.some && vx0.view_id == 0u16);
+    assert_true(vx29.some && vx29.view_id == 58u16);
+    assert_true(vd8.some && vd8.view_id == 91u16);
+    assert_true(vq8.some && vq8.view_id == 90u16);
+    assert_true(!|pm|::aarch64_fixed_register_view(@id_zero, @id_ok, |na|::reg_aarch64_x(0u8)).some);
+    assert_true(!|pm|::aarch64_fixed_register_view(@id_ok, @id_ok, |na|::reg_x86_gpr(0u8)).some);
+
+    // AAPCS64 (Linux) vs Darwin-AAPCS64 (macOS & Windows): both 19 groups, 152 bytes, distinct identities.
+    let cat_lin: |aps|::A64PreservationCatalogResult = |aps|::aarch64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_linux_arm64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(cat_lin.error == |aps|::A64_PRES_OK && cat_lin.group_count == 19u64 && cat_lin.total_size_bytes == 152u64);
+
+    let cat_mac: |aps|::A64PreservationCatalogResult = |aps|::aarch64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_macos_arm64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(cat_mac.error == |aps|::A64_PRES_OK && cat_mac.group_count == 19u64 && cat_mac.total_size_bytes == 152u64);
+    assert_true(!|af|::digest32_eq(@cat_lin.identity, @cat_mac.identity));
+
+    let cat_win: |aps|::A64PreservationCatalogResult = |aps|::aarch64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_windows_arm64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(cat_win.error == |aps|::A64_PRES_OK && |af|::digest32_eq(@cat_mac.identity, @cat_win.identity));
+
+    // Reject wrong target and mismatched model identity.
+    let bad_t: |aps|::A64PreservationCatalogResult = |aps|::aarch64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_linux_x64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(bad_t.error == |aps|::A64_PRES_ERR_UNSUPPORTED_TARGET);
+
+    let bad_m: |aps|::A64PreservationCatalogResult = |aps|::aarch64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_zero,
+        @id_ok,
+        |tp|::target_linux_arm64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(bad_m.error == |aps|::A64_PRES_ERR_PHYSICAL_MODEL_MISMATCH);
+}

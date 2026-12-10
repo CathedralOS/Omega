@@ -1,0 +1,15 @@
+use {omega}/build/dependency.omg;
+use target_aarch64_test.omg as ta64test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_aarch64" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../register-model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-conventions" }));
+    _ = builder.tests.group::<|ta64test|::TargetAarch64Tests::run, |ta64test|::with_a64_bufs>();
+}

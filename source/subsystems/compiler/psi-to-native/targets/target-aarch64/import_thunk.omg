@@ -1,0 +1,117 @@
+// Exact page-relative indirect branch used by AArch64 import stubs:
+// `adrp x16, slot@page; ldr x16, [x16, slot@pageoff]; br x16`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/abi/import_thunk.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+
+public const AARCH64_IMPORT_THUNK_BYTE_COUNT: u64 = 12u64;
+
+public const ADRP_X16: u32 = 2415919120u32; // 0x9000_0010
+public const ADRP_IMMEDIATE_MASK: u32 = 1627389920u32; // 0x60ff_ffe0
+public const LDR_X16_FROM_X16: u32 = 4181721616u32; // 0xf940_0210
+public const LDR_IMMEDIATE_MASK: u32 = 4193280u32; // 0x003f_fc00
+public const BR_X16: u32 = 3592356352u32; // 0xd61f_0200
+
+public const THUNK_OK: u8 = 0u8;
+public const THUNK_ERR_WRONG_LENGTH: u8 = 1u8;
+public const THUNK_ERR_NOT_ZERO_PLACEHOLDER: u8 = 2u8;
+public const THUNK_ERR_ADRP_OUT_OF_RANGE: u8 = 3u8;
+public const THUNK_ERR_MISALIGNED_SLOT: u8 = 4u8;
+
+public machine aarch64_import_thunk_footprint_register(
+) -> |na|::MachineRegister {
+    |na|::reg_aarch64_x(16u8)
+}
+
+public machine aarch64_import_thunk_footprint_state(
+) -> |voc|::MachineStateSet {
+    |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) }
+}
+
+public machine decode_aarch64_import_thunk(
+    bytes: @[u8]
+) -> bool {
+    transition bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
+        true -> false,
+        _ -> {
+            let adrp: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
+            let ldr: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+            let br: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
+            (adrp & (~ADRP_IMMEDIATE_MASK)) == ADRP_X16 && (ldr & (~LDR_IMMEDIATE_MASK)) == LDR_X16_FROM_X16 && br == BR_X16
+        }
+    }
+}
+
+public machine patch_aarch64_import_thunk(
+    bytes: @mutable [u8],
+    thunk_address: u64,
+    slot_address: u64
+) -> u8 {
+    transition bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
+        true -> THUNK_ERR_WRONG_LENGTH,
+        _ -> {
+            let adrp: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
+            let ldr: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+            let br: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
+            transition adrp != ADRP_X16 || ldr != LDR_X16_FROM_X16 || br != BR_X16 {
+                true -> THUNK_ERR_NOT_ZERO_PLACEHOLDER,
+                _ -> {
+                    let slot_page: u64 = slot_address >> 12u64;
+                    let thunk_page: u64 = thunk_address >> 12u64;
+                    let page_offset: u64 = slot_address & 4095u64;
+                    transition (page_offset & 7u64) != 0u64 {
+                        true -> THUNK_ERR_MISALIGNED_SLOT,
+                        _ -> {
+                            transition slot_page >= thunk_page {
+                                true -> {
+                                    let diff: u64 = slot_page - thunk_page;
+                                    transition diff >= 1048576u64 {
+                                        true -> THUNK_ERR_ADRP_OUT_OF_RANGE,
+                                        _ -> write_patched(bytes, adrp, ldr, diff as u32, page_offset)
+                                    }
+                                },
+                                _ -> {
+                                    let mag: u64 = thunk_page - slot_page;
+                                    transition mag > 1048576u64 {
+                                        true -> THUNK_ERR_ADRP_OUT_OF_RANGE,
+                                        _ -> {
+                                            let imm21: u32 = ((2097152u64 - mag) & 2097151u64) as u32;
+                                            write_patched(bytes, adrp, ldr, imm21, page_offset)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_patched(
+        bytes: @mutable [u8],
+        adrp: u32,
+        ldr: u32,
+        imm21: u32,
+        page_offset: u64
+    ) -> u8
+        requires bytes.length == 12u64 && imm21 <= 2097151u32 && page_offset <= 4095u64
+    {
+        let immlo: u32 = imm21 & 3u32;
+        let immhi: u32 = (imm21 >> 2u32) & 524287u32;
+        let new_adrp: u32 = adrp | (immlo << 29u32) | (immhi << 5u32);
+        let scaled: u32 = (page_offset / 8u64) as u32;
+        let new_ldr: u32 = ldr | (scaled << 10u32);
+        bytes[0u64] = (new_adrp & 255u32) as u8;
+        bytes[1u64] = ((new_adrp >> 8u32) & 255u32) as u8;
+        bytes[2u64] = ((new_adrp >> 16u32) & 255u32) as u8;
+        bytes[3u64] = ((new_adrp >> 24u32) & 255u32) as u8;
+        bytes[4u64] = (new_ldr & 255u32) as u8;
+        bytes[5u64] = ((new_ldr >> 8u32) & 255u32) as u8;
+        bytes[6u64] = ((new_ldr >> 16u32) & 255u32) as u8;
+        bytes[7u64] = ((new_ldr >> 24u32) & 255u32) as u8;
+        THUNK_OK
+    }
+}

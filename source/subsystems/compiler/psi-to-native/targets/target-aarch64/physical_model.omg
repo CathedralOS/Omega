@@ -1,0 +1,1288 @@
+// Canonical AArch64 physical register model, fixed register view lookup, and
+// target preservation convention selection.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/register_model/physical_model.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/aarch64_features.omg as af;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/reservation_profiles.omg as rp;
+
+// Canonical AArch64 RegisterClassId constants (0..=10).
+public const CLASS_GPR64: u16 = 0u16;
+public const CLASS_GPR32: u16 = 1u16;
+public const CLASS_VECTOR128: u16 = 2u16;
+public const CLASS_FLOAT64: u16 = 3u16;
+public const CLASS_FLOAT32: u16 = 4u16;
+public const CLASS_FLAGS: u16 = 5u16;
+public const CLASS_STACK64: u16 = 6u16;
+public const CLASS_STACK32: u16 = 7u16;
+public const CLASS_ZERO: u16 = 8u16;
+public const CLASS_FLOAT_CONTROL: u16 = 9u16;
+public const CLASS_INSTRUCTION_POINTER: u16 = 10u16;
+
+// Canonical AArch64 table counts.
+public const A64_UNIT_COUNT: u64 = 101u64;
+public const A64_VIEW_COUNT: u64 = 166u64;
+public const A64_CLASS_COUNT: u64 = 11u64;
+public const A64_CONVENTION_COUNT: u64 = 2u64;
+public const A64_RESERVATION_COUNT: u64 = 7u64;
+
+public const CONV_INDEX_AAPCS64: u64 = 0u64;
+public const CONV_INDEX_DARWIN_AAPCS64: u64 = 1u64;
+
+public data OptViewId [copy] {
+    some: bool;
+    view_id: u16;
+}
+
+public data OptConventionIndex [copy] {
+    some: bool;
+    index: u64;
+}
+
+public data A64PhysicalModelLayout [copy] {
+    ok: bool;
+    unit_count: u64;
+    view_count: u64;
+    class_count: u64;
+    convention_count: u64;
+    reservation_count: u64;
+    name_pool_len: u64;
+    unit_pool_len: u64;
+    view_pool_len: u64;
+}
+
+data PoolCursor [copy] {
+    ok: bool;
+    units: u64;
+    views: u64;
+    names: u64;
+    unit_pool: u64;
+    view_pool: u64;
+}
+
+data AppendRange [copy] {
+    ok: bool;
+    range: |rv|::SliceRange;
+    next_len: u64;
+}
+
+data StepOut [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+public machine view_x(
+    index: u8
+) -> u16
+    requires index <= 30u8
+{
+    (index as u16) * 2u16
+}
+
+public machine view_q(
+    index: u8
+) -> u16
+    requires index <= 31u8
+{
+    66u16 + (index as u16) * 3u16
+}
+
+public machine view_d(
+    index: u8
+) -> u16
+    requires index <= 31u8
+{
+    67u16 + (index as u16) * 3u16
+}
+
+public machine aarch64_fixed_register_view(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    register: |na|::MachineRegister
+) -> OptViewId
+    terminates?
+{
+    transition !|af|::digest32_eq(model_identity, canonical_identity) {
+        true -> OptViewId { some: false, view_id: 0u16 },
+        _ -> {
+            transition register.wire_class == |na|::REG_CLASS_AARCH64_X && register.index <= 30u8 {
+                true -> OptViewId { some: true, view_id: view_x(register.index) },
+                _ -> {
+                    transition register.wire_class == |na|::REG_CLASS_AARCH64_V && register.index <= 31u8 {
+                        true -> OptViewId { some: true, view_id: view_d(register.index) },
+                        _ -> OptViewId { some: false, view_id: 0u16 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine aarch64_fixed_vector128_register_view(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    register: |na|::MachineRegister
+) -> OptViewId
+    terminates?
+{
+    transition !|af|::digest32_eq(model_identity, canonical_identity) {
+        true -> OptViewId { some: false, view_id: 0u16 },
+        _ -> {
+            transition register.wire_class == |na|::REG_CLASS_AARCH64_V && register.index <= 31u8 {
+                true -> OptViewId { some: true, view_id: view_q(register.index) },
+                _ -> OptViewId { some: false, view_id: 0u16 }
+            }
+        }
+    }
+}
+
+public machine aarch64_preservation_convention_index_for_target(
+    target: |tp|::NativeTarget
+) -> OptConventionIndex {
+    transition |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
+        true -> OptConventionIndex { some: true, index: CONV_INDEX_AAPCS64 },
+        _ -> {
+            transition |tp|::native_target_eq(target, |tp|::target_macos_arm64()) || |tp|::native_target_eq(target, |tp|::target_windows_arm64()) {
+                true -> OptConventionIndex { some: true, index: CONV_INDEX_DARWIN_AAPCS64 },
+                _ -> OptConventionIndex { some: false, index: 0u64 }
+            }
+        }
+    }
+}
+
+machine append_bytes(
+    pool: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> AppendRange
+    requires pos <= pool.length
+    ensures result.next_len <= pool.length
+    terminates?
+{
+    transition src.length > pool.length - pos {
+        true -> AppendRange {
+                ok: false,
+                range: |rv|::SliceRange { start: 0u64, end: 0u64 },
+                next_len: pos
+            },
+        _ -> {
+            copy_loop(pool, pos, src, 0u64);
+            AppendRange {
+                ok: true,
+                range: |rv|::SliceRange { start: pos, end: pos + src.length },
+                next_len: pos + src.length
+            }
+        }
+    }
+
+    machine copy_loop(
+        pool: @mutable [u8],
+        pos: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires pos <= pool.length && src.length <= pool.length - pos && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                pool[pos + i] = src[i];
+                copy_loop(pool, pos, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine append_u16s(
+    pool: @mutable [u16],
+    pos: u64,
+    src: @[u16]
+) -> AppendRange
+    requires pos <= pool.length
+    ensures result.next_len <= pool.length
+    terminates?
+{
+    transition src.length > pool.length - pos {
+        true -> AppendRange {
+                ok: false,
+                range: |rv|::SliceRange { start: 0u64, end: 0u64 },
+                next_len: pos
+            },
+        _ -> {
+            copy_loop(pool, pos, src, 0u64);
+            AppendRange {
+                ok: true,
+                range: |rv|::SliceRange { start: pos, end: pos + src.length },
+                next_len: pos + src.length
+            }
+        }
+    }
+
+    machine copy_loop(
+        pool: @mutable [u16],
+        pos: u64,
+        src: @[u16],
+        i: u64
+    )
+        requires pos <= pool.length && src.length <= pool.length - pos && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                pool[pos + i] = src[i];
+                copy_loop(pool, pos, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine append_indexed_name(
+    pool: @mutable [u8],
+    pos: u64,
+    prefix: @[u8],
+    index: u8,
+    suffix: @[u8]
+) -> AppendRange
+    requires pos <= pool.length && index <= 31u8
+    ensures result.next_len <= pool.length
+    terminates?
+{
+    let r1: AppendRange = append_bytes(pool, pos, prefix);
+    transition !r1.ok {
+        true -> r1,
+        _ -> {
+            let r2: AppendRange = append_digits(pool, r1.next_len, index);
+            transition !r2.ok {
+                true -> r2,
+                _ -> {
+                    let r3: AppendRange = append_bytes(pool, r2.next_len, suffix);
+                    transition !r3.ok {
+                        true -> r3,
+                        _ -> AppendRange {
+                                ok: true,
+                                range: |rv|::SliceRange { start: pos, end: r3.next_len },
+                                next_len: r3.next_len
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_digits(
+        pool: @mutable [u8],
+        p: u64,
+        idx: u8
+    ) -> AppendRange
+        requires p <= pool.length && idx <= 31u8
+        ensures result.next_len <= pool.length
+        terminates?
+    {
+        transition idx < 10u8 {
+            true -> {
+                let d: [u8; 1] = [48u8 + idx];
+                append_bytes(pool, p, @d[..])
+            },
+            _ -> {
+                let tens: u8 = idx / 10u8;
+                let ones: u8 = idx % 10u8;
+                let d: [u8; 2] = [48u8 + tens, 48u8 + ones];
+                append_bytes(pool, p, @d[..])
+            }
+        }
+    }
+}
+
+machine push_unit(
+    units_out: @mutable [|rv|::RegisterUnit],
+    name_pool: @mutable [u8],
+    cur: PoolCursor,
+    name: @[u8],
+    bits: u16,
+    kind: u8
+) -> PoolCursor
+    requires cur.units <= units_out.length && cur.names <= name_pool.length && cur.units <= 65535u64 && cur.view_pool == 0u64
+    ensures result.units <= units_out.length
+        && result.names <= name_pool.length
+        && result.units <= 65535u64
+        && result.views == cur.views
+        && result.unit_pool == cur.unit_pool
+        && result.view_pool == 0u64
+    terminates?
+{
+    transition !cur.ok || cur.units >= units_out.length || cur.units >= 65535u64 {
+        true -> PoolCursor {
+                ok: false,
+                units: cur.units,
+                views: cur.views,
+                names: cur.names,
+                unit_pool: cur.unit_pool,
+                view_pool: 0u64
+            },
+        _ -> {
+            let nr: AppendRange = append_bytes(name_pool, cur.names, name);
+            transition !nr.ok {
+                true -> PoolCursor {
+                        ok: false,
+                        units: cur.units,
+                        views: cur.views,
+                        names: cur.names,
+                        unit_pool: cur.unit_pool,
+                        view_pool: 0u64
+                    },
+                _ -> {
+                    units_out[cur.units] = |rv|::RegisterUnit { id: cur.units as u16, name: nr.range, bits: bits, kind: kind };
+                    PoolCursor {
+                        ok: true,
+                        units: cur.units + 1u64,
+                        views: cur.views,
+                        names: nr.next_len,
+                        unit_pool: cur.unit_pool,
+                        view_pool: 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_view(
+    views_out: @mutable [|rv|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    cur: PoolCursor,
+    name: @[u8],
+    class_id: u16,
+    u_slice: @[u16],
+    w_slice: @[u16],
+    bits: u16,
+    write_sem: u8,
+    allocatable: bool
+) -> PoolCursor
+    requires cur.views <= views_out.length
+        && cur.names <= name_pool.length
+        && cur.unit_pool <= unit_pool.length
+        && cur.views <= 65535u64
+        && cur.view_pool == 0u64
+    ensures result.views <= views_out.length
+        && result.names <= name_pool.length
+        && result.unit_pool <= unit_pool.length
+        && result.views <= 65535u64
+        && result.units == cur.units
+        && result.view_pool == 0u64
+    terminates?
+{
+    transition !cur.ok || cur.views >= views_out.length || cur.views >= 65535u64 {
+        true -> PoolCursor {
+                ok: false,
+                units: cur.units,
+                views: cur.views,
+                names: cur.names,
+                unit_pool: cur.unit_pool,
+                view_pool: 0u64
+            },
+        _ -> {
+            let nr: AppendRange = append_bytes(name_pool, cur.names, name);
+            transition !nr.ok {
+                true -> PoolCursor {
+                        ok: false,
+                        units: cur.units,
+                        views: cur.views,
+                        names: cur.names,
+                        unit_pool: cur.unit_pool,
+                        view_pool: 0u64
+                    },
+                _ -> {
+                    let ur: AppendRange = append_u16s(unit_pool, cur.unit_pool, u_slice);
+                    transition !ur.ok {
+                        true -> PoolCursor {
+                                ok: false,
+                                units: cur.units,
+                                views: cur.views,
+                                names: cur.names,
+                                unit_pool: cur.unit_pool,
+                                view_pool: 0u64
+                            },
+                        _ -> {
+                            let wr: AppendRange = append_u16s(unit_pool, ur.next_len, w_slice);
+                            transition !wr.ok {
+                                true ->
+                                    PoolCursor {
+                                        ok: false,
+                                        units: cur.units,
+                                        views: cur.views,
+                                        names: cur.names,
+                                        unit_pool: cur.unit_pool,
+                                        view_pool: 0u64
+                                    },
+                                _ -> {
+                                    views_out[cur.views] = |rv|::RegisterView {
+                                        id: cur.views as u16,
+                                        name: nr.range,
+                                        class_id: class_id,
+                                        units: ur.range,
+                                        write_units: wr.range,
+                                        bits: bits,
+                                        write_semantics: write_sem,
+                                        allocatable: allocatable
+                                    };
+                                    PoolCursor {
+                                        ok: true,
+                                        units: cur.units,
+                                        views: cur.views + 1u64,
+                                        names: nr.next_len,
+                                        unit_pool: wr.next_len,
+                                        view_pool: 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_x_loop(
+    units_out: @mutable [|rv|::RegisterUnit],
+    views_out: @mutable [|rv|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    cur: PoolCursor,
+    idx: u8
+) -> PoolCursor
+    requires cur.units <= units_out.length
+        && cur.views <= views_out.length
+        && cur.names <= name_pool.length
+        && cur.unit_pool <= unit_pool.length
+        && cur.units <= 65535u64
+        && cur.views <= 65535u64
+        && cur.view_pool == 0u64
+        && idx <= 31u8
+    ensures result.units <= units_out.length
+        && result.views <= views_out.length
+        && result.names <= name_pool.length
+        && result.unit_pool <= unit_pool.length
+        && result.units <= 65535u64
+        && result.views <= 65535u64
+        && result.view_pool == 0u64
+    terminates?
+{
+    transition !cur.ok || idx >= 31u8 {
+        true -> cur,
+        _ -> {
+            transition cur.units >= units_out.length || cur.units >= 65535u64 || cur.views > 65533u64 || cur.views + 2u64 > views_out.length {
+                true -> PoolCursor {
+                        ok: false,
+                        units: cur.units,
+                        views: cur.views,
+                        names: cur.names,
+                        unit_pool: cur.unit_pool,
+                        view_pool: 0u64
+                    },
+                _ -> {
+                    let uid: u16 = cur.units as u16;
+                    let nr_u: AppendRange = append_indexed_name(name_pool, cur.names, "x", idx, ".storage");
+                    transition !nr_u.ok {
+                        true -> PoolCursor {
+                                ok: false,
+                                units: cur.units,
+                                views: cur.views,
+                                names: cur.names,
+                                unit_pool: cur.unit_pool,
+                                view_pool: 0u64
+                            },
+                        _ -> {
+                            units_out[cur.units] = |rv|::RegisterUnit {
+                                id: uid,
+                                name: nr_u.range,
+                                bits: 64u16,
+                                kind: |rv|::UNIT_KIND_INTEGER_LANE
+                            };
+                            let nr_x: AppendRange = append_indexed_name(name_pool, nr_u.next_len, "x", idx, "");
+                            let nr_w: AppendRange = append_indexed_name(name_pool, nr_x.next_len, "w", idx, "");
+                            let u_arr: [u16; 1] = [uid];
+                            let ux: AppendRange = append_u16s(unit_pool, cur.unit_pool, @u_arr[..]);
+                            let wx: AppendRange = append_u16s(unit_pool, ux.next_len, @u_arr[..]);
+                            let uw: AppendRange = append_u16s(unit_pool, wx.next_len, @u_arr[..]);
+                            let ww: AppendRange = append_u16s(unit_pool, uw.next_len, @u_arr[..]);
+                            transition !nr_x.ok || !nr_w.ok || !ux.ok || !wx.ok || !uw.ok || !ww.ok {
+                                true ->
+                                    PoolCursor {
+                                        ok: false,
+                                        units: cur.units + 1u64,
+                                        views: cur.views,
+                                        names: nr_w.next_len,
+                                        unit_pool: ww.next_len,
+                                        view_pool: 0u64
+                                    },
+                                _ -> {
+                                    let vx: u16 = cur.views as u16;
+                                    views_out[cur.views] = |rv|::RegisterView {
+                                        id: vx,
+                                        name: nr_x.range,
+                                        class_id: CLASS_GPR64,
+                                        units: ux.range,
+                                        write_units: wx.range,
+                                        bits: 64u16,
+                                        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+                                        allocatable: true
+                                    };
+                                    views_out[cur.views + 1u64] = |rv|::RegisterView {
+                                        id: vx + 1u16,
+                                        name: nr_w.range,
+                                        class_id: CLASS_GPR32,
+                                        units: uw.range,
+                                        write_units: ww.range,
+                                        bits: 32u16,
+                                        write_semantics: |rv|::WRITE_SEM_ZERO_EXTENDS_WITHIN_UNIT,
+                                        allocatable: true
+                                    };
+                                    let next_c: PoolCursor = PoolCursor {
+                                        ok: true,
+                                        units: cur.units + 1u64,
+                                        views: cur.views + 2u64,
+                                        names: nr_w.next_len,
+                                        unit_pool: ww.next_len,
+                                        view_pool: 0u64
+                                    };
+                                    emit_x_loop(units_out, views_out, name_pool, unit_pool, next_c, idx + 1u8)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_v_loop(
+    units_out: @mutable [|rv|::RegisterUnit],
+    views_out: @mutable [|rv|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    cur: PoolCursor,
+    idx: u8
+) -> PoolCursor
+    requires cur.units <= units_out.length
+        && cur.views <= views_out.length
+        && cur.names <= name_pool.length
+        && cur.unit_pool <= unit_pool.length
+        && cur.units <= 65535u64
+        && cur.views <= 65535u64
+        && cur.view_pool == 0u64
+        && idx <= 32u8
+    ensures result.units <= units_out.length
+        && result.views <= views_out.length
+        && result.names <= name_pool.length
+        && result.unit_pool <= unit_pool.length
+        && result.units <= 65535u64
+        && result.views <= 65535u64
+        && result.view_pool == 0u64
+    terminates?
+{
+    transition !cur.ok || idx >= 32u8 {
+        true -> cur,
+        _ -> {
+            transition cur.units > 65533u64 || cur.units + 2u64 > units_out.length || cur.views > 65532u64 || cur.views + 3u64 > views_out.length {
+                true -> PoolCursor {
+                        ok: false,
+                        units: cur.units,
+                        views: cur.views,
+                        names: cur.names,
+                        unit_pool: cur.unit_pool,
+                        view_pool: 0u64
+                    },
+                _ -> {
+                    let low_id: u16 = cur.units as u16;
+                    let high_id: u16 = low_id + 1u16;
+                    let nr_low: AppendRange = append_indexed_name(name_pool, cur.names, "v", idx, ".bits0_63");
+                    let nr_high: AppendRange = append_indexed_name(name_pool, nr_low.next_len, "v", idx, ".bits64_127");
+                    let nr_q: AppendRange = append_indexed_name(name_pool, nr_high.next_len, "q", idx, "");
+                    let nr_d: AppendRange = append_indexed_name(name_pool, nr_q.next_len, "d", idx, "");
+                    let nr_s: AppendRange = append_indexed_name(name_pool, nr_d.next_len, "s", idx, "");
+                    let u_pair: [u16; 2] = [low_id, high_id];
+                    let u_low: [u16; 1] = [low_id];
+                    let uq: AppendRange = append_u16s(unit_pool, cur.unit_pool, @u_pair[..]);
+                    let wq: AppendRange = append_u16s(unit_pool, uq.next_len, @u_pair[..]);
+                    let ud: AppendRange = append_u16s(unit_pool, wq.next_len, @u_low[..]);
+                    let wd: AppendRange = append_u16s(unit_pool, ud.next_len, @u_pair[..]);
+                    let us: AppendRange = append_u16s(unit_pool, wd.next_len, @u_low[..]);
+                    let ws: AppendRange = append_u16s(unit_pool, us.next_len, @u_low[..]);
+                    let all_ok: bool = nr_low.ok && nr_high.ok && nr_q.ok && nr_d.ok && nr_s.ok && uq.ok && wq.ok && ud.ok && wd.ok && us.ok && ws.ok;
+                    transition !all_ok {
+                        true -> PoolCursor {
+                                ok: false,
+                                units: cur.units,
+                                views: cur.views,
+                                names: nr_s.next_len,
+                                unit_pool: ws.next_len,
+                                view_pool: 0u64
+                            },
+                        _ -> {
+                            units_out[cur.units] = |rv|::RegisterUnit {
+                                id: low_id,
+                                name: nr_low.range,
+                                bits: 64u16,
+                                kind: |rv|::UNIT_KIND_VECTOR_LANE
+                            };
+                            units_out[cur.units + 1u64] = |rv|::RegisterUnit {
+                                id: high_id,
+                                name: nr_high.range,
+                                bits: 64u16,
+                                kind: |rv|::UNIT_KIND_VECTOR_LANE
+                            };
+                            let vq: u16 = cur.views as u16;
+                            views_out[cur.views] = |rv|::RegisterView {
+                                id: vq,
+                                name: nr_q.range,
+                                class_id: CLASS_VECTOR128,
+                                units: uq.range,
+                                write_units: wq.range,
+                                bits: 128u16,
+                                write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+                                allocatable: true
+                            };
+                            views_out[cur.views + 1u64] = |rv|::RegisterView {
+                                id: vq + 1u16,
+                                name: nr_d.range,
+                                class_id: CLASS_FLOAT64,
+                                units: ud.range,
+                                write_units: wd.range,
+                                bits: 64u16,
+                                write_semantics: |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                                allocatable: true
+                            };
+                            views_out[cur.views + 2u64] = |rv|::RegisterView {
+                                id: vq + 2u16,
+                                name: nr_s.range,
+                                class_id: CLASS_FLOAT32,
+                                units: us.range,
+                                write_units: ws.range,
+                                bits: 32u16,
+                                write_semantics: |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                                allocatable: true
+                            };
+                            let next_c: PoolCursor = PoolCursor {
+                                ok: true,
+                                units: cur.units + 2u64,
+                                views: cur.views + 3u64,
+                                names: nr_s.next_len,
+                                unit_pool: ws.next_len,
+                                view_pool: 0u64
+                            };
+                            emit_v_loop(units_out, views_out, name_pool, unit_pool, next_c, idx + 1u8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_classes(
+    classes_out: @mutable [|rv|::RegisterClass],
+    views: @[|rv|::RegisterView],
+    name_pool: @mutable [u8],
+    view_pool: @mutable [u16],
+    cur: PoolCursor
+) -> PoolCursor
+    requires classes_out.length >= A64_CLASS_COUNT && cur.names <= name_pool.length && cur.view_pool <= view_pool.length
+    ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == cur.unit_pool
+    terminates?
+{
+    let c0: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, cur, 0u16, "aarch64.gpr64");
+    let c1: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c0, 1u16, "aarch64.gpr32");
+    let c2: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c1, 2u16, "aarch64.vector128");
+    let c3: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c2, 3u16, "aarch64.float64");
+    let c4: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c3, 4u16, "aarch64.float32");
+    let c5: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c4, 5u16, "aarch64.flags");
+    let c6: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c5, 6u16, "aarch64.stack64");
+    let c7: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c6, 7u16, "aarch64.stack32");
+    let c8: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c7, 8u16, "aarch64.zero");
+    let c9: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c8, 9u16, "aarch64.float-control");
+    emit_one_class(classes_out, views, name_pool, view_pool, c9, 10u16, "aarch64.instruction-pointer")
+
+    machine emit_one_class(
+        classes_out: @mutable [|rv|::RegisterClass],
+        views: @[|rv|::RegisterView],
+        name_pool: @mutable [u8],
+        view_pool: @mutable [u16],
+        cur: PoolCursor,
+        cid: u16,
+        cname: @[u8]
+    ) -> PoolCursor
+        requires (cid as u64) < classes_out.length && cur.names <= name_pool.length && cur.view_pool <= view_pool.length
+        ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == cur.unit_pool
+        terminates?
+    {
+        transition !cur.ok {
+            true -> cur,
+            _ -> {
+                let nr: AppendRange = append_bytes(name_pool, cur.names, cname);
+                transition !nr.ok {
+                    true -> PoolCursor {
+                            ok: false,
+                            units: cur.units,
+                            views: cur.views,
+                            names: cur.names,
+                            unit_pool: cur.unit_pool,
+                            view_pool: cur.view_pool
+                        },
+                    _ -> {
+                        let vp_start: u64 = cur.view_pool;
+                        let collected: StepOut = collect_views(views, cid, view_pool, vp_start, 0u64);
+                        transition !collected.ok {
+                            true ->
+                                PoolCursor {
+                                    ok: false,
+                                    units: cur.units,
+                                    views: cur.views,
+                                    names: nr.next_len,
+                                    unit_pool: cur.unit_pool,
+                                    view_pool: cur.view_pool
+                                },
+                            _ -> {
+                                classes_out[cid as u64] = |rv|::RegisterClass {
+                                    id: cid,
+                                    name: nr.range,
+                                    views: |rv|::SliceRange { start: vp_start, end: collected.pos }
+                                };
+                                PoolCursor {
+                                    ok: true,
+                                    units: cur.units,
+                                    views: cur.views,
+                                    names: nr.next_len,
+                                    unit_pool: cur.unit_pool,
+                                    view_pool: collected.pos
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_views(
+        views: @[|rv|::RegisterView],
+        cid: u16,
+        view_pool: @mutable [u16],
+        pos: u64,
+        i: u64
+    ) -> StepOut
+        requires pos <= view_pool.length && i <= views.length
+        ensures result.pos <= view_pool.length
+        terminates?
+    {
+        transition i < views.length {
+            true -> {
+                transition views[i].class_id == cid {
+                    true -> {
+                        transition pos >= view_pool.length {
+                            true -> StepOut { ok: false, pos: pos },
+                            _ -> {
+                                view_pool[pos] = views[i].id;
+                                collect_views(views, cid, view_pool, pos + 1u64, i + 1u64)
+                            }
+                        }
+                    },
+                    _ -> collect_views(views, cid, view_pool, pos, i + 1u64)
+                }
+            },
+            _ -> StepOut { ok: true, pos: pos }
+        }
+    }
+}
+
+machine u16_in_slice(
+    vals: @[u16],
+    target: u16,
+    i: u64
+) -> bool
+    requires i <= vals.length
+    terminates?
+{
+    transition i < vals.length {
+        true -> {
+            transition vals[i] == target {
+                true -> true,
+                _ -> u16_in_slice(vals, target, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append_complement(
+    unit_pool: @mutable [u16],
+    pos: u64,
+    fixed: @[u16],
+    callee: @[u16]
+) -> AppendRange
+    requires pos <= unit_pool.length
+    ensures result.next_len <= unit_pool.length
+    terminates?
+{
+    let walked: StepOut = walk(unit_pool, pos, fixed, callee, 0u16);
+    transition !walked.ok {
+        true -> AppendRange {
+                ok: false,
+                range: |rv|::SliceRange { start: 0u64, end: 0u64 },
+                next_len: pos
+            },
+        _ -> AppendRange {
+                ok: true,
+                range: |rv|::SliceRange { start: pos, end: walked.pos },
+                next_len: walked.pos
+            }
+    }
+
+    machine walk(
+        unit_pool: @mutable [u16],
+        pos: u64,
+        fixed: @[u16],
+        callee: @[u16],
+        u: u16
+    ) -> StepOut
+        requires pos <= unit_pool.length && u <= 101u16
+        ensures result.pos <= unit_pool.length
+        terminates?
+    {
+        transition u < 101u16 {
+            true -> {
+                transition u16_in_slice(fixed, u, 0u64) || u16_in_slice(callee, u, 0u64) {
+                    true -> walk(unit_pool, pos, fixed, callee, u + 1u16),
+                    _ -> {
+                        transition pos >= unit_pool.length {
+                            true -> StepOut { ok: false, pos: pos },
+                            _ -> {
+                                unit_pool[pos] = u;
+                                walk(unit_pool, pos + 1u64, fixed, callee, u + 1u16)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> StepOut { ok: true, pos: pos }
+        }
+    }
+}
+
+machine emit_conventions_and_reservations(
+    convs_out: @mutable [|rm|::PreservationConvention],
+    res_out: @mutable [|rm|::RegisterReservationOverlay],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    view_pool: @mutable [u16],
+    cur: PoolCursor
+) -> PoolCursor
+    requires convs_out.length >= A64_CONVENTION_COUNT
+        && res_out.length >= A64_RESERVATION_COUNT
+        && cur.names <= name_pool.length
+        && cur.unit_pool <= unit_pool.length
+        && cur.view_pool <= view_pool.length
+    ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool <= view_pool.length
+    terminates?
+{
+    transition !cur.ok {
+        true -> cur,
+        _ -> {
+            let common_fixed: [u16; 5] = [31u16, 32u16, 98u16, 99u16, 100u16];
+            let darwin_fixed: [u16; 6] = [18u16, 31u16, 32u16, 98u16, 99u16, 100u16];
+            let callee_arr: [u16; 19] = [
+                19u16,
+                20u16,
+                21u16,
+                22u16,
+                23u16,
+                24u16,
+                25u16,
+                26u16,
+                27u16,
+                28u16,
+                29u16,
+                49u16,
+                51u16,
+                53u16,
+                55u16,
+                57u16,
+                59u16,
+                61u16,
+                63u16
+            ];
+            let args_arr: [u16; 8] = [0u16, 2u16, 4u16, 6u16, 8u16, 10u16, 12u16, 14u16];
+            let res_arr: [u16; 1] = [0u16];
+
+            let n_aapcs: AppendRange = append_bytes(name_pool, cur.names, "aapcs64");
+            let n_darwin: AppendRange = append_bytes(name_pool, n_aapcs.next_len, "darwin-aapcs64");
+            let vp_args: AppendRange = append_u16s(view_pool, cur.view_pool, @args_arr[..]);
+            let vp_res: AppendRange = append_u16s(view_pool, vp_args.next_len, @res_arr[..]);
+
+            let up_cfix: AppendRange = append_u16s(unit_pool, cur.unit_pool, @common_fixed[..]);
+            let up_dfix: AppendRange = append_u16s(unit_pool, up_cfix.next_len, @darwin_fixed[..]);
+            let up_callee: AppendRange = append_u16s(unit_pool, up_dfix.next_len, @callee_arr[..]);
+            let up_acall: AppendRange = append_complement(unit_pool, up_callee.next_len, @common_fixed[..], @callee_arr[..]);
+            let up_dcall: AppendRange = append_complement(unit_pool, up_acall.next_len, @darwin_fixed[..], @callee_arr[..]);
+
+            let conv_ok: bool = n_aapcs.ok && n_darwin.ok && vp_args.ok && vp_res.ok && up_cfix.ok && up_dfix.ok && up_callee.ok && up_acall.ok
+                && up_dcall.ok;
+            transition !conv_ok {
+                true -> PoolCursor {
+                        ok: false,
+                        units: cur.units,
+                        views: cur.views,
+                        names: cur.names,
+                        unit_pool: cur.unit_pool,
+                        view_pool: cur.view_pool
+                    },
+                _ -> {
+                    convs_out[0u64] = |rm|::PreservationConvention {
+                        name: n_aapcs.range,
+                        argument_views: vp_args.range,
+                        result_views: vp_res.range,
+                        caller_saved: up_acall.range,
+                        callee_saved: up_callee.range,
+                        fixed: up_cfix.range,
+                        stack_alignment: 16u16,
+                        red_zone_bytes: 0u16
+                    };
+                    convs_out[1u64] = |rm|::PreservationConvention {
+                        name: n_darwin.range,
+                        argument_views: vp_args.range,
+                        result_views: vp_res.range,
+                        caller_saved: up_dcall.range,
+                        callee_saved: up_callee.range,
+                        fixed: up_dfix.range,
+                        stack_alignment: 16u16,
+                        red_zone_bytes: 0u16
+                    };
+                    emit_reservations(
+                        res_out,
+                        name_pool,
+                        unit_pool,
+                        PoolCursor {
+                            ok: true,
+                            units: cur.units,
+                            views: cur.views,
+                            names: n_darwin.next_len,
+                            unit_pool: up_dcall.next_len,
+                            view_pool: vp_res.next_len
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    machine emit_reservations(
+        res_out: @mutable [|rm|::RegisterReservationOverlay],
+        name_pool: @mutable [u8],
+        unit_pool: @mutable [u16],
+        cur: PoolCursor
+    ) -> PoolCursor
+        requires res_out.length >= A64_RESERVATION_COUNT && cur.names <= name_pool.length && cur.unit_pool <= unit_pool.length
+        ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == cur.view_pool
+        terminates?
+    {
+        let u_sp: [u16; 1] = [31u16];
+        let u_zero: [u16; 1] = [32u16];
+        let u_pc: [u16; 1] = [100u16];
+        let u_x29: [u16; 1] = [29u16];
+        let u_x18: [u16; 1] = [18u16];
+        let u_x27: [u16; 1] = [27u16];
+        let u_x28: [u16; 1] = [28u16];
+
+        let r0: PoolCursor = add_res(res_out, name_pool, unit_pool, cur, 0u64, "aarch64.stack-pointer", |rp|::RES_REASON_STACK_POINTER, @u_sp[..]);
+        let r1: PoolCursor = add_res(res_out, name_pool, unit_pool, r0, 1u64, "aarch64.zero-register", |rp|::RES_REASON_ARCHITECTURAL, @u_zero[..]);
+        let r2: PoolCursor = add_res(res_out, name_pool, unit_pool, r1, 2u64, "aarch64.instruction-pointer", |rp|::RES_REASON_ARCHITECTURAL, @u_pc[..]);
+        let r3: PoolCursor = add_res(res_out, name_pool, unit_pool, r2, 3u64, "aarch64.frame-pointer", |rp|::RES_REASON_FRAME_POINTER, @u_x29[..]);
+        let r4: PoolCursor = add_res(res_out, name_pool, unit_pool, r3, 4u64, "darwin.aarch64.platform", |rp|::RES_REASON_PLATFORM, @u_x18[..]);
+        let r5: PoolCursor = add_res(res_out, name_pool, unit_pool, r4, 5u64, "omega.aarch64.dispatch", |rp|::RES_REASON_DISPATCH, @u_x27[..]);
+        add_res(res_out, name_pool, unit_pool, r5, 6u64, "omega.aarch64.metering", |rp|::RES_REASON_METERING, @u_x28[..])
+    }
+
+    machine add_res(
+        res_out: @mutable [|rm|::RegisterReservationOverlay],
+        name_pool: @mutable [u8],
+        unit_pool: @mutable [u16],
+        cur: PoolCursor,
+        idx: u64,
+        name: @[u8],
+        reason: u8,
+        units: @[u16]
+    ) -> PoolCursor
+        requires idx < res_out.length && cur.names <= name_pool.length && cur.unit_pool <= unit_pool.length
+        ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == cur.view_pool
+        terminates?
+    {
+        transition !cur.ok {
+            true -> cur,
+            _ -> {
+                let nr: AppendRange = append_bytes(name_pool, cur.names, name);
+                transition !nr.ok {
+                    true -> PoolCursor {
+                            ok: false,
+                            units: cur.units,
+                            views: cur.views,
+                            names: cur.names,
+                            unit_pool: cur.unit_pool,
+                            view_pool: cur.view_pool
+                        },
+                    _ -> {
+                        let ur: AppendRange = append_u16s(unit_pool, cur.unit_pool, units);
+                        transition !ur.ok {
+                            true ->
+                                PoolCursor {
+                                    ok: false,
+                                    units: cur.units,
+                                    views: cur.views,
+                                    names: nr.next_len,
+                                    unit_pool: cur.unit_pool,
+                                    view_pool: cur.view_pool
+                                },
+                            _ -> {
+                                res_out[idx] = |rm|::RegisterReservationOverlay { name: nr.range, reason: reason, units: ur.range };
+                                PoolCursor {
+                                    ok: true,
+                                    units: cur.units,
+                                    views: cur.views,
+                                    names: nr.next_len,
+                                    unit_pool: ur.next_len,
+                                    view_pool: cur.view_pool
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_aarch64_physical_register_model(
+    units_out: @mutable [|rv|::RegisterUnit],
+    views_out: @mutable [|rv|::RegisterView],
+    classes_out: @mutable [|rv|::RegisterClass],
+    convs_out: @mutable [|rm|::PreservationConvention],
+    res_out: @mutable [|rm|::RegisterReservationOverlay],
+    name_pool_out: @mutable [u8],
+    unit_pool_out: @mutable [u16],
+    view_pool_out: @mutable [u16]
+) -> A64PhysicalModelLayout
+    ensures result.name_pool_len <= name_pool_out.length && result.unit_pool_len <= unit_pool_out.length && result.view_pool_len <= view_pool_out.length
+    terminates?
+{
+    transition units_out.length < A64_UNIT_COUNT || views_out.length < A64_VIEW_COUNT || classes_out.length < A64_CLASS_COUNT || convs_out.length < A64_CONVENTION_COUNT
+            || res_out.length < A64_RESERVATION_COUNT {
+        true -> fail_layout(),
+        _ -> {
+            let c0: PoolCursor = PoolCursor {
+                ok: true,
+                units: 0u64,
+                views: 0u64,
+                names: 0u64,
+                unit_pool: 0u64,
+                view_pool: 0u64
+            };
+            let c1: PoolCursor = emit_x_loop(units_out, views_out, name_pool_out, unit_pool_out, c0, 0u8);
+            let c2: PoolCursor = push_unit(units_out, name_pool_out, c1, "sp.storage", 64u16, |rv|::UNIT_KIND_STACK_POINTER);
+            let u_sp: [u16; 1] = [31u16];
+            let c3: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c2,
+                "sp",
+                CLASS_STACK64,
+                @u_sp[..],
+                @u_sp[..],
+                64u16,
+                |rv|::WRITE_SEM_EXACT_VIEW,
+                false
+            );
+            let c4: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c3,
+                "wsp",
+                CLASS_STACK32,
+                @u_sp[..],
+                @u_sp[..],
+                32u16,
+                |rv|::WRITE_SEM_ZERO_EXTENDS_WITHIN_UNIT,
+                false
+            );
+            let c5: PoolCursor = push_unit(units_out, name_pool_out, c4, "zero.storage", 64u16, |rv|::UNIT_KIND_ZERO);
+            let u_zero: [u16; 1] = [32u16];
+            let c6: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c5,
+                "xzr",
+                CLASS_ZERO,
+                @u_zero[..],
+                @u_zero[..],
+                64u16,
+                |rv|::WRITE_SEM_DISCARDS,
+                false
+            );
+            let c7: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c6,
+                "wzr",
+                CLASS_ZERO,
+                @u_zero[..],
+                @u_zero[..],
+                32u16,
+                |rv|::WRITE_SEM_DISCARDS,
+                false
+            );
+            let c8: PoolCursor = emit_v_loop(units_out, views_out, name_pool_out, unit_pool_out, c7, 0u8);
+            let c9: PoolCursor = push_unit(units_out, name_pool_out, c8, "nzcv.storage", 4u16, |rv|::UNIT_KIND_FLAGS);
+            let u_nzcv: [u16; 1] = [97u16];
+            let c10: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c9,
+                "nzcv",
+                CLASS_FLAGS,
+                @u_nzcv[..],
+                @u_nzcv[..],
+                4u16,
+                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                false
+            );
+            let c11: PoolCursor = push_unit(units_out, name_pool_out, c10, "fpcr.storage", 32u16, |rv|::UNIT_KIND_FLOATING_CONTROL);
+            let u_fpcr: [u16; 1] = [98u16];
+            let c12: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c11,
+                "fpcr",
+                CLASS_FLOAT_CONTROL,
+                @u_fpcr[..],
+                @u_fpcr[..],
+                32u16,
+                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                false
+            );
+            let c13: PoolCursor = push_unit(units_out, name_pool_out, c12, "fpsr.storage", 32u16, |rv|::UNIT_KIND_FLOATING_CONTROL);
+            let u_fpsr: [u16; 1] = [99u16];
+            let c14: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c13,
+                "fpsr",
+                CLASS_FLOAT_CONTROL,
+                @u_fpsr[..],
+                @u_fpsr[..],
+                32u16,
+                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                false
+            );
+            let c15: PoolCursor = push_unit(units_out, name_pool_out, c14, "pc.storage", 64u16, |rv|::UNIT_KIND_INSTRUCTION_POINTER);
+            let u_pc: [u16; 1] = [100u16];
+            let c16: PoolCursor = push_view(
+                views_out,
+                name_pool_out,
+                unit_pool_out,
+                c15,
+                "pc",
+                CLASS_INSTRUCTION_POINTER,
+                @u_pc[..],
+                @u_pc[..],
+                64u16,
+                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                false
+            );
+            transition !c16.ok || c16.units != A64_UNIT_COUNT || c16.views != A64_VIEW_COUNT {
+                true -> fail_layout(),
+                _ -> {
+                    let c17: PoolCursor = emit_classes(classes_out, views_out[0u64..A64_VIEW_COUNT], name_pool_out, view_pool_out, c16);
+                    let c18: PoolCursor = emit_conventions_and_reservations(convs_out, res_out, name_pool_out, unit_pool_out, view_pool_out, c17);
+                    transition !c18.ok {
+                        true -> fail_layout(),
+                        _ ->
+                            A64PhysicalModelLayout {
+                                ok: true,
+                                unit_count: A64_UNIT_COUNT,
+                                view_count: A64_VIEW_COUNT,
+                                class_count: A64_CLASS_COUNT,
+                                convention_count: A64_CONVENTION_COUNT,
+                                reservation_count: A64_RESERVATION_COUNT,
+                                name_pool_len: c18.names,
+                                unit_pool_len: c18.unit_pool,
+                                view_pool_len: c18.view_pool
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_layout(
+    ) -> A64PhysicalModelLayout
+        ensures result.name_pool_len == 0u64 && result.unit_pool_len == 0u64 && result.view_pool_len == 0u64
+    {
+        A64PhysicalModelLayout {
+            ok: false,
+            unit_count: 0u64,
+            view_count: 0u64,
+            class_count: 0u64,
+            convention_count: 0u64,
+            reservation_count: 0u64,
+            name_pool_len: 0u64,
+            unit_pool_len: 0u64,
+            view_pool_len: 0u64
+        }
+    }
+}
+
+public machine validate_aarch64_physical_register_model(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    flags_scratch: @mutable [bool],
+    units: @[|rv|::RegisterUnit],
+    views: @[|rv|::RegisterView],
+    classes: @[|rv|::RegisterClass],
+    conventions: @[|rm|::PreservationConvention],
+    reservations: @[|rm|::RegisterReservationOverlay],
+    name_pool: @[u8],
+    unit_pool: @[u16],
+    view_pool: @[u16]
+) -> |rm|::PhysicalModelValidationResult
+    terminates?
+{
+    |rm|::validate_physical_register_model(
+        enc,
+        scratch,
+        flags_scratch,
+        |tp|::ARCH_AARCH64,
+        units,
+        views,
+        classes,
+        conventions,
+        reservations,
+        name_pool,
+        unit_pool,
+        view_pool
+    )
+}
