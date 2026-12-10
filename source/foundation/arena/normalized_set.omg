@@ -1,0 +1,365 @@
+// Canonical finite sets over ordered caller-owned numeric identities.
+// Mirrors `source-rust/foundation/arena/src/normalized_set.rs` 1:1 using a
+// contiguous sorted array so union and subset checks run in O(n + m) linear
+// merges with binary-search membership and zero node pointer chasing.
+
+public const NORMALIZED_SET_MAX: u64 = 64u64;
+
+public data NormalizedIdentitySet {
+    len: u64;
+    items: [u64; 64];
+}
+
+public machine norm_set_init(
+    set: @mutable NormalizedIdentitySet
+) {
+    set.len = 0u64;
+}
+
+public machine norm_set_len(
+    set: @NormalizedIdentitySet
+) -> u64 {
+    set.len
+}
+
+public machine norm_set_is_empty(
+    set: @NormalizedIdentitySet
+) -> bool {
+    set.len == 0u64
+}
+
+// Binary search for `id` in a sorted normalized set.
+public machine norm_set_contains_id(
+    set: @NormalizedIdentitySet,
+    id: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = match set.len <= NORMALIZED_SET_MAX {
+        true -> set.len,
+        _ -> NORMALIZED_SET_MAX
+    };
+    bsearch(set, id, 0u64, n)
+
+    machine bsearch(
+        set: @NormalizedIdentitySet,
+        id: u64,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let v: u64 = set.items[mid];
+                match v == id {
+                    true -> true,
+                    _ ->
+                        match v < id {
+                            true -> bsearch(set, id, mid + 1u64, hi),
+                            _ -> bsearch(set, id, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Inserts `id` into `set`, keeping sorted deduplicated order.
+// Returns true if inserted (or already present), false if capacity is exhausted.
+public machine norm_set_insert(
+    set: @mutable NormalizedIdentitySet,
+    id: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = match set.len <= NORMALIZED_SET_MAX {
+        true -> set.len,
+        _ -> NORMALIZED_SET_MAX
+    };
+    let pos: u64 = lower_bound(set, id, 0u64, n);
+    match pos < n && set.items[pos] == id {
+        true -> true,
+        _ ->
+            match n < NORMALIZED_SET_MAX && pos <= n {
+                true -> {
+                    shift_right(set, n, pos);
+                    set.items[pos] = id;
+                    set.len = n + 1u64;
+                    true
+                },
+                _ -> false
+            }
+    }
+
+    machine lower_bound(
+        set: @NormalizedIdentitySet,
+        id: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match set.items[mid] < id {
+                    true -> lower_bound(set, id, mid + 1u64, hi),
+                    _ -> lower_bound(set, id, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine shift_right(
+        set: @mutable NormalizedIdentitySet,
+        i: u64,
+        stop: u64
+    )
+        requires stop <= i && i < NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition i > stop {
+            true -> {
+                let prev: u64 = i - 1u64;
+                set.items[i] = set.items[prev];
+                shift_right(set, prev, stop)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine norm_set_from_slice(
+    out: @mutable NormalizedIdentitySet,
+    ids: @[u64]
+) -> bool
+    terminates?
+{
+    norm_set_init(out);
+    loop_ins(out, ids, 0u64)
+
+    machine loop_ins(
+        out: @mutable NormalizedIdentitySet,
+        ids: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= ids.length
+        terminates?
+    {
+        transition i < ids.length {
+            true ->
+                match norm_set_insert(out, ids[i]) {
+                    true -> loop_ins(out, ids, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// O(n + m) two-pointer merge writing `a U b` into `out`.
+// Returns false only if the merged cardinality exceeds `NORMALIZED_SET_MAX`.
+public machine norm_set_union(
+    a: @NormalizedIdentitySet,
+    b: @NormalizedIdentitySet,
+    out: @mutable NormalizedIdentitySet
+) -> bool
+    terminates?
+{
+    let na: u64 = match a.len <= NORMALIZED_SET_MAX {
+        true -> a.len,
+        _ -> NORMALIZED_SET_MAX
+    };
+    let nb: u64 = match b.len <= NORMALIZED_SET_MAX {
+        true -> b.len,
+        _ -> NORMALIZED_SET_MAX
+    };
+    out.len = 0u64;
+    merge(a, na, b, nb, out, 0u64, 0u64, 0u64)
+
+    machine merge(
+        a: @NormalizedIdentitySet,
+        na: u64,
+        b: @NormalizedIdentitySet,
+        nb: u64,
+        out: @mutable NormalizedIdentitySet,
+        ia: u64,
+        ib: u64,
+        io: u64
+    ) -> bool
+        requires ia <= na && na <= NORMALIZED_SET_MAX && ib <= nb && nb <= NORMALIZED_SET_MAX && io <= NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition ia < na && ib < nb {
+            true -> {
+                let va: u64 = a.items[ia];
+                let vb: u64 = b.items[ib];
+                match io < NORMALIZED_SET_MAX {
+                    true ->
+                        match va < vb {
+                            true -> {
+                                out.items[io] = va;
+                                merge(a, na, b, nb, out, ia + 1u64, ib, io + 1u64)
+                            },
+                            _ ->
+                                match vb < va {
+                                    true -> {
+                                        out.items[io] = vb;
+                                        merge(a, na, b, nb, out, ia, ib + 1u64, io + 1u64)
+                                    },
+                                    _ -> {
+                                        out.items[io] = va;
+                                        merge(a, na, b, nb, out, ia + 1u64, ib + 1u64, io + 1u64)
+                                    }
+                                }
+                        },
+                    _ -> false
+                }
+            },
+            _ -> drain_a(a, na, b, nb, out, ia, ib, io)
+        }
+    }
+
+    machine drain_a(
+        a: @NormalizedIdentitySet,
+        na: u64,
+        b: @NormalizedIdentitySet,
+        nb: u64,
+        out: @mutable NormalizedIdentitySet,
+        ia: u64,
+        ib: u64,
+        io: u64
+    ) -> bool
+        requires ia <= na && na <= NORMALIZED_SET_MAX && ib <= nb && nb <= NORMALIZED_SET_MAX && io <= NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition ia < na {
+            true ->
+                match io < NORMALIZED_SET_MAX {
+                    true -> {
+                        out.items[io] = a.items[ia];
+                        drain_a(a, na, b, nb, out, ia + 1u64, ib, io + 1u64)
+                    },
+                    _ -> false
+                },
+            _ -> drain_b(b, nb, out, ib, io)
+        }
+    }
+
+    machine drain_b(
+        b: @NormalizedIdentitySet,
+        nb: u64,
+        out: @mutable NormalizedIdentitySet,
+        ib: u64,
+        io: u64
+    ) -> bool
+        requires ib <= nb && nb <= NORMALIZED_SET_MAX && io <= NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition ib < nb {
+            true ->
+                match io < NORMALIZED_SET_MAX {
+                    true -> {
+                        out.items[io] = b.items[ib];
+                        drain_b(b, nb, out, ib + 1u64, io + 1u64)
+                    },
+                    _ -> false
+                },
+            _ -> {
+                out.len = io;
+                true
+            }
+        }
+    }
+}
+
+// O(n + m) two-pointer check whether `required` is a subset of `superset`.
+public machine norm_set_contains_subset(
+    superset: @NormalizedIdentitySet,
+    required: @NormalizedIdentitySet
+) -> bool
+    terminates?
+{
+    let ns: u64 = match superset.len <= NORMALIZED_SET_MAX {
+        true -> superset.len,
+        _ -> NORMALIZED_SET_MAX
+    };
+    let nr: u64 = match required.len <= NORMALIZED_SET_MAX {
+        true -> required.len,
+        _ -> NORMALIZED_SET_MAX
+    };
+    match nr > ns {
+        true -> false,
+        _ -> scan(superset, ns, required, nr, 0u64, 0u64)
+    }
+
+    machine scan(
+        superset: @NormalizedIdentitySet,
+        ns: u64,
+        required: @NormalizedIdentitySet,
+        nr: u64,
+        is: u64,
+        ir: u64
+    ) -> bool
+        requires is <= ns && ns <= NORMALIZED_SET_MAX && ir <= nr && nr <= NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition ir < nr {
+            true ->
+                match is < ns {
+                    true -> {
+                        let vs: u64 = superset.items[is];
+                        let vr: u64 = required.items[ir];
+                        match vs == vr {
+                            true -> scan(superset, ns, required, nr, is + 1u64, ir + 1u64),
+                            _ ->
+                                match vs < vr {
+                                    true -> scan(superset, ns, required, nr, is + 1u64, ir),
+                                    _ -> false
+                                }
+                        }
+                    },
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine norm_set_eq(
+    a: @NormalizedIdentitySet,
+    b: @NormalizedIdentitySet
+) -> bool
+    terminates?
+{
+    match a.len == b.len && a.len <= NORMALIZED_SET_MAX {
+        true -> cmp(a, b, a.len, 0u64),
+        _ -> false
+    }
+
+    machine cmp(
+        a: @NormalizedIdentitySet,
+        b: @NormalizedIdentitySet,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= NORMALIZED_SET_MAX
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match a.items[i] == b.items[i] {
+                    true -> cmp(a, b, n, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

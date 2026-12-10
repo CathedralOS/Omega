@@ -62,17 +62,22 @@ impl<T: Default> OrderedRootArena<T> {
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
-        let retained = self
-            .handles
-            .span_or_empty(self.roots)
+        let handles = self.handles.span_or_empty(self.roots);
+        let Some(first_drop) = handles
             .iter()
-            .copied()
-            .filter(|handle| keep(self.storage.get(*handle)))
-            .collect::<Vec<_>>();
-        if retained.len() != self.roots.len() {
-            self.revision.invalidate();
-            self.roots = self.handles.insert_many(retained);
+            .position(|handle| !keep(self.storage.get(*handle)))
+        else {
+            return;
+        };
+        let mut retained = Vec::with_capacity(handles.len() - 1);
+        retained.extend_from_slice(&handles[..first_drop]);
+        for &handle in &handles[first_drop + 1..] {
+            if keep(self.storage.get(handle)) {
+                retained.push(handle);
+            }
         }
+        self.revision.invalidate();
+        self.roots = self.handles.insert_many(retained);
     }
 
     #[inline]
@@ -195,10 +200,11 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for O
             if roots.iter().any(|handle| !result.storage.is_valid(*handle)) {
                 return Err(input.error("ordered root does not name live declaration storage"));
             }
-            let mut identities = roots.to_vec();
-            identities.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
-            if identities.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(input.error("ordered roots repeat a declaration"));
+            let mut seen = crate::HandleSet::new();
+            for &root in roots {
+                if !seen.insert(root) {
+                    return Err(input.error("ordered roots repeat a declaration"));
+                }
             }
             Ok(result)
         })
