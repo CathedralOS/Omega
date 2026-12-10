@@ -31,25 +31,18 @@ pub(crate) fn copy_emissions<'a>(
     let mut emissions = Vec::with_capacity(groups.len());
     for mut members in groups {
         let exit = if members.len() > 1 {
-            members
-                .iter()
-                .map(|member| member.incoming)
-                .collect::<Option<Vec<_>>>()
-                .and_then(|connectors| {
-                    let first = connectors[0];
-                    connectors
-                        .iter()
-                        .all(|connector| {
-                            connector.source == first.source
-                                && connector.terminator == first.terminator
-                        })
-                        .then_some(first)
+            members[0].incoming.filter(|first| {
+                members[1..].iter().all(|member| {
+                    member.incoming.is_some_and(|connector| {
+                        connector.source == first.source && connector.terminator == first.terminator
+                    })
                 })
+            })
         } else {
             None
         };
         if let Some(exit) = exit {
-            members.sort_by_key(|member| site_key(member));
+            members.sort_unstable_by_key(|member| site_key(member));
             emissions.push(CopyEmission {
                 members,
                 exit: Some(exit),

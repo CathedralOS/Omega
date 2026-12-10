@@ -1,9 +1,9 @@
 use super::apply::{apply_copy, is_i64};
 use super::preflight::{find_leaf_block, find_site_block};
 use super::{
-    BTreeSet, FixedViewCopy, FixedViewCopyDestination, FixedViewCopyError,
-    RegisterInstructionConstraint, RegisterOperandAccess, SelectedInstructionId,
-    VirtualFixedConstraintSite, VirtualRegisterId, VirtualRegisterOrigin,
+    FixedViewCopy, FixedViewCopyDestination, FixedViewCopyError, RegisterInstructionConstraint,
+    RegisterOperandAccess, SelectedInstructionId, VirtualFixedConstraintSite, VirtualRegisterId,
+    VirtualRegisterOrigin, insert_unique_sorted,
 };
 use register_model::RegisterConstraintKey;
 
@@ -106,8 +106,8 @@ pub(crate) fn build_site_copies(
     mut next_instruction: u32,
     mut next_register: u32,
 ) -> Result<Vec<FixedViewCopy>, FixedViewCopyError> {
-    let mut copies = Vec::new();
-    let mut destinations = BTreeSet::new();
+    let mut copies = Vec::with_capacity(boundaries.len());
+    let mut destinations = Vec::with_capacity(boundaries.len());
     for boundary in boundaries {
         let VirtualFixedConstraintSite::Operand {
             instruction,
@@ -121,7 +121,7 @@ pub(crate) fn build_site_copies(
                 register: boundary.virtual_register.0,
             });
         };
-        if !destinations.insert((instruction, operand)) {
+        if !insert_unique_sorted(&mut destinations, (instruction, operand)) {
             return Err(FixedViewCopyError::NonCanonicalCopies);
         }
         let (source_register, source_value) =

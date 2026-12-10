@@ -1,0 +1,239 @@
+use fixed_view_copy.omg as fvc;
+
+public trait FixedViewCopyRecoveryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_derive_boundaries_source_start_incoming_and_incompatible()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Fragment 0 (block 1): SourceRangeStartV1 (seg 0, domain 10, view 1) -> closing home for block 1.
+    // Fragment 1 (block 2): IncomingSourceEdgeV1 from block 1 (seg 1, domain 10, view 1), followed by
+    //   IncompatibleFixedUseDomainBoundaryV1 (seg 2, domain 11, view 2, intra-block from prev).
+    // Fragment 2 (block 3): IncompatibleFixedUseDomainBoundaryV1 via incoming edge from block 1 (seg 3, domain 12, view 3).
+    let segs: [|fvc|::SegmentRow; 4] = [
+        |fvc|::SegmentRow {
+            block_id: 1u32,
+            is_fragment_start: true,
+            is_fragment_end: true,
+            opening_kind: |fvc|::OPENING_SOURCE_RANGE_START,
+            source_segment: 0u32,
+            allocation_domain: 10u32,
+            view: 1u16,
+            expected_dest_view: 0u16,
+            has_incoming: false,
+            connector_source: 0u32,
+            connector_target: 0u32,
+            connector_terminator: 0u32,
+            site_instruction: 0u32,
+            site_operand: 0u16
+        },
+        |fvc|::SegmentRow {
+            block_id: 2u32,
+            is_fragment_start: true,
+            is_fragment_end: false,
+            opening_kind: |fvc|::OPENING_INCOMING_SOURCE_EDGE,
+            source_segment: 1u32,
+            allocation_domain: 10u32,
+            view: 1u16,
+            expected_dest_view: 0u16,
+            has_incoming: true,
+            connector_source: 1u32,
+            connector_target: 2u32,
+            connector_terminator: 100u32,
+            site_instruction: 0u32,
+            site_operand: 0u16
+        },
+        |fvc|::SegmentRow {
+            block_id: 2u32,
+            is_fragment_start: false,
+            is_fragment_end: true,
+            opening_kind: |fvc|::OPENING_INCOMPATIBLE_FIXED_USE,
+            source_segment: 2u32,
+            allocation_domain: 11u32,
+            view: 2u16,
+            expected_dest_view: 2u16,
+            has_incoming: false,
+            connector_source: 0u32,
+            connector_target: 0u32,
+            connector_terminator: 0u32,
+            site_instruction: 201u32,
+            site_operand: 0u16
+        },
+        |fvc|::SegmentRow {
+            block_id: 3u32,
+            is_fragment_start: true,
+            is_fragment_end: true,
+            opening_kind: |fvc|::OPENING_INCOMPATIBLE_FIXED_USE,
+            source_segment: 3u32,
+            allocation_domain: 12u32,
+            view: 3u16,
+            expected_dest_view: 3u16,
+            has_incoming: true,
+            connector_source: 1u32,
+            connector_target: 3u32,
+            connector_terminator: 100u32,
+            site_instruction: 301u32,
+            site_operand: 1u16
+        }
+    ];
+    let zero_b: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 0u32,
+        source_segment: 0u32,
+        source_domain: 0u32,
+        from_view: 0u16,
+        dest_segment: 0u32,
+        dest_domain: 0u32,
+        block_id: 0u32,
+        to_view: 0u16,
+        has_incoming: false,
+        connector_source: 0u32,
+        connector_terminator: 0u32,
+        site_instruction: 0u32,
+        site_operand: 0u16
+    };
+    mutable out: [|fvc|::AuthenticatedBoundary; 4] = [zero_b, zero_b, zero_b, zero_b];
+    let res: |fvc|::DeriveResult = |fvc|::derive_register_boundaries(7u32, @segs[..], @mutable out[..]);
+    require_ok(res.status == |fvc|::EVIDENCE_OK && res.boundary_count == 2u64 && out[0u64].virtual_register == 7u32 && out[0u64].source_segment == 1u32
+        && out[0u64].from_view == 1u16 && out[0u64].to_view == 2u16 && !out[0u64].has_incoming && out[1u64].source_segment == 0u32 && out[1u64].from_view == 1u16
+        && out[1u64].to_view == 3u16 && out[1u64].has_incoming && out[1u64].connector_source == 1u32);
+}
+
+public machine test_copy_emissions_shared_exit_vs_individual_fallback()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Group A (vreg 1, seg 0, view 1->2): 2 members sharing exit (block 1, term 50) => 1 shared emission.
+    // Group B (vreg 2, seg 0, view 3->4): 2 members with mismatched exits (block 1 vs block 2) => 2 individual emissions.
+    let boundaries: [|fvc|::AuthenticatedBoundary; 4] = [
+        |fvc|::AuthenticatedBoundary {
+            virtual_register: 1u32,
+            source_segment: 0u32,
+            source_domain: 10u32,
+            from_view: 1u16,
+            dest_segment: 1u32,
+            dest_domain: 11u32,
+            block_id: 2u32,
+            to_view: 2u16,
+            has_incoming: true,
+            connector_source: 1u32,
+            connector_terminator: 50u32,
+            site_instruction: 20u32,
+            site_operand: 0u16
+        },
+        |fvc|::AuthenticatedBoundary {
+            virtual_register: 1u32,
+            source_segment: 0u32,
+            source_domain: 10u32,
+            from_view: 1u16,
+            dest_segment: 2u32,
+            dest_domain: 12u32,
+            block_id: 3u32,
+            to_view: 2u16,
+            has_incoming: true,
+            connector_source: 1u32,
+            connector_terminator: 50u32,
+            site_instruction: 30u32,
+            site_operand: 0u16
+        },
+        |fvc|::AuthenticatedBoundary {
+            virtual_register: 2u32,
+            source_segment: 0u32,
+            source_domain: 20u32,
+            from_view: 3u16,
+            dest_segment: 3u32,
+            dest_domain: 21u32,
+            block_id: 4u32,
+            to_view: 4u16,
+            has_incoming: true,
+            connector_source: 1u32,
+            connector_terminator: 60u32,
+            site_instruction: 40u32,
+            site_operand: 0u16
+        },
+        |fvc|::AuthenticatedBoundary {
+            virtual_register: 2u32,
+            source_segment: 0u32,
+            source_domain: 20u32,
+            from_view: 3u16,
+            dest_segment: 4u32,
+            dest_domain: 22u32,
+            block_id: 5u32,
+            to_view: 4u16,
+            has_incoming: true,
+            connector_source: 2u32,
+            connector_terminator: 60u32,
+            site_instruction: 50u32,
+            site_operand: 0u16
+        }
+    ];
+    let zero_e: |fvc|::CopyEmissionSummary = |fvc|::CopyEmissionSummary {
+        member_count: 0u64,
+        has_shared_exit: false,
+        exit_source_block: 0u32,
+        exit_terminator: 0u32
+    };
+    mutable out: [|fvc|::CopyEmissionSummary; 4] = [zero_e, zero_e, zero_e, zero_e];
+    let n: u64 = |fvc|::plan_copy_emissions(@boundaries[..], @mutable out[..]);
+    require_ok(n == 3u64 && out[0u64].has_shared_exit && out[0u64].member_count == 2u64 && out[0u64].exit_source_block == 1u32 && out[0u64].exit_terminator == 50u32
+        && !out[1u64].has_shared_exit && out[1u64].member_count == 1u64 && !out[2u64].has_shared_exit && out[2u64].member_count == 1u64);
+}
+
+public machine test_destination_uniqueness_accepts_distinct_and_rejects_duplicate()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+    terminates?
+{
+    let b1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 1u32,
+        dest_domain: 11u32,
+        block_id: 2u32,
+        to_view: 2u16,
+        has_incoming: false,
+        connector_source: 0u32,
+        connector_terminator: 0u32,
+        site_instruction: 100u32,
+        site_operand: 0u16
+    };
+    let b2: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 2u32,
+        dest_domain: 12u32,
+        block_id: 2u32,
+        to_view: 2u16,
+        has_incoming: false,
+        connector_source: 0u32,
+        connector_terminator: 0u32,
+        site_instruction: 100u32,
+        site_operand: 1u16
+    };
+    let distinct: [|fvc|::AuthenticatedBoundary; 2] = [b1, b2];
+    let duplicate: [|fvc|::AuthenticatedBoundary; 2] = [b1, b1];
+    require_ok(|fvc|::destinations_are_canonical(@distinct[..]) && !|fvc|::destinations_are_canonical(@duplicate[..]));
+}
