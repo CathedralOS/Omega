@@ -159,34 +159,10 @@ impl SelectedProgramEntryCallingPlans {
             let physical_app =
                 program.evaluate(&analysis, policy, target, physical, providers, admission)?;
             (physical_app.clone(), physical_app)
-        } else if worker_budget::current_workers() > 1 {
-            let admission_semantic = admission.clone();
-            let (semantic_app, physical_app) = worker_budget::join(
-                || {
-                    program.evaluate(
-                        &analysis,
-                        policy,
-                        target,
-                        semantic,
-                        providers,
-                        admission_semantic,
-                    )
-                },
-                || program.evaluate(&analysis, policy, target, physical, providers, admission),
-            );
-            (semantic_app?, physical_app?)
         } else {
-            let semantic_app = program.evaluate(
-                &analysis,
-                policy,
-                target,
-                semantic,
-                providers,
-                admission.clone(),
-            )?;
-            let physical_app =
-                program.evaluate(&analysis, policy, target, physical, providers, admission)?;
-            (semantic_app, physical_app)
+            program.evaluate_pair(
+                &analysis, policy, target, semantic, physical, providers, admission,
+            )?
         };
         let applications: Vec<&calling_conventions::BoundaryCallingApplication> =
             if is_direct_physical {

@@ -14,21 +14,23 @@ use terminal_interpreter::{
 use terminal_psi::TargetMachineCallable;
 use terminal_work::WorkUsage;
 
-pub(super) fn evaluate_terminal_calling_policy(
-    invocation: TerminalCallingPolicyInvocation<'_>,
-) -> Result<(ValidatedBoundaryEntryPlan, Option<u32>, WorkUsage), String> {
-    let TerminalCallingPolicyInvocation {
-        artifact,
-        analysis,
-        entry,
-        target,
-        signature,
-        account,
-        admission,
-    } = invocation;
-    if signature.target != target.native_target() {
-        return Err("calling policy target differs from its materialized signature".into());
-    }
+pub(super) struct PreparedTerminalCallingPolicy<'input> {
+    analysis: &'input terminal_interpreter::TerminalCallableAnalysis<'input, 'input>,
+    target: target::TargetProfile,
+    installation: terminal_interpreter::TerminalRuntimeSupplies,
+    scalars: psi_scalar_applications::AdmittedScalarApplications,
+    parameter_type: semantic_vocabulary::StructuralTypeId,
+    result_type: semantic_vocabulary::StructuralTypeId,
+}
+
+pub(super) fn prepare_terminal_calling_policy<'input>(
+    artifact: &'input terminal_codec::CanonicalTerminalArtifact,
+    analysis: &'input terminal_interpreter::TerminalCallableAnalysis<'input, 'input>,
+    entry: TargetMachineCallable,
+    target: target::TargetProfile,
+    admission: &super::TerminalCallingPolicyAdmission,
+    meter: &mut build_model::work::EvaluationWorkMeter,
+) -> Result<PreparedTerminalCallingPolicy<'input>, String> {
     let selected =
         psi_target_layouts::terminal_target_context(artifact.view(), target.target_name());
     let facts = target
@@ -84,8 +86,6 @@ pub(super) fn evaluate_terminal_calling_policy(
             demanded.push(application);
         }
     }
-    let mut meter = build_model::work::sponsored_meter(account.clone(), None)
-        .map_err(|error| format!("calling policy work: {error:?}"))?;
     let declaration = artifact
         .semantic_module()
         .scalars
@@ -101,7 +101,7 @@ pub(super) fn evaluate_terminal_calling_policy(
             applications: &demanded,
         },
         providers,
-        &mut meter,
+        meter,
     )?;
     let installation = if scalars.primary().layouts() == Some(&layouts) {
         installation
@@ -120,75 +120,116 @@ pub(super) fn evaluate_terminal_calling_policy(
             })
             .map_err(|error| format!("calling policy scalar installation: {error:?}"))?
     };
-    let entry = program
+    let installed_entry = program
         .entry_installed(&installation)
         .map_err(|error| format!("calling policy entry: {error:?}"))?;
-    if !entry.scalar_parameters.is_empty() {
+    if !installed_entry.scalar_parameters.is_empty() {
         return Err("calling policy entry must have one structural signature argument".into());
     }
-    let [parameter] = entry.structural_parameters else {
+    let [parameter] = installed_entry.structural_parameters else {
         return Err("calling policy entry must have one structural signature argument".into());
     };
-    let result_type = entry
+    let result_type = installed_entry
         .result
         .structural()
         .ok_or("calling policy result must be structural")?
         .structural_type;
-    let argument = encode_calling_policy_signature(signature)?;
-    let contents = [signature_contents(
-        program,
-        parameter.structural_type,
-        &argument,
-    )?];
-    let arguments = [TerminalStructuralValue::minted(
-        1,
-        parameter.structural_type,
-        Vec::new(),
-    )];
-    let mut instance = program
-        .instantiate_with_callable_analysis(
-            TerminalInstantiation {
-                float_evaluation:
-                    terminal_interpreter::float_result_policy::FloatEvaluation::CompileTime,
-                structural_inputs: TerminalStructuralInputs {
-                    arguments: &arguments,
-                    contents: &contents,
+    Ok(PreparedTerminalCallingPolicy {
+        analysis,
+        target,
+        installation,
+        scalars,
+        parameter_type: parameter.structural_type,
+        result_type,
+    })
+}
+
+impl PreparedTerminalCallingPolicy<'_> {
+    pub(super) fn execute(
+        &self,
+        signature: &super::CallingPolicySignature,
+        account: build_model::accounting::EvaluationInvocationAccount,
+        meter: &mut build_model::work::EvaluationWorkMeter,
+    ) -> Result<(ValidatedBoundaryEntryPlan, Option<u32>), String> {
+        if signature.target != self.target.native_target() {
+            return Err("calling policy target differs from its materialized signature".into());
+        }
+        let program = self.analysis.program();
+        let argument = encode_calling_policy_signature(signature)?;
+        let contents = [signature_contents(program, self.parameter_type, &argument)?];
+        let arguments = [TerminalStructuralValue::minted(
+            1,
+            self.parameter_type,
+            Vec::new(),
+        )];
+        let mut instance = program
+            .instantiate_with_callable_analysis(
+                TerminalInstantiation {
+                    float_evaluation:
+                        terminal_interpreter::float_result_policy::FloatEvaluation::CompileTime,
+                    structural_inputs: TerminalStructuralInputs {
+                        arguments: &arguments,
+                        contents: &contents,
+                        ..Default::default()
+                    },
+                    installation: Some(&self.installation),
+                    account: Some(&account),
+                    scalar_admission: Some(&self.scalars),
                     ..Default::default()
                 },
-                installation: Some(&installation),
-                account: Some(&account),
-                scalar_admission: Some(&scalars),
-                ..Default::default()
-            },
-            analysis,
-        )
-        .map_err(|error| format!("calling policy arguments: {error:?}"))?;
-    let result = instance
-        .invoke(&mut meter)
-        .map_err(|error| format!("calling policy execution: {error:?}"))?;
-    match result {
-        TerminalExecutionStatus::Complete(TerminalExecutionResult::Structural(_))
-        | TerminalExecutionStatus::Complete(TerminalExecutionResult::ScalarCase(_)) => {}
-        status => {
-            return Err(format!(
-                "calling policy did not return a structural plan: {status:?}"
-            ));
+                self.analysis,
+            )
+            .map_err(|error| format!("calling policy arguments: {error:?}"))?;
+        let result = instance
+            .invoke(meter)
+            .map_err(|error| format!("calling policy execution: {error:?}"))?;
+        match result {
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Structural(_))
+            | TerminalExecutionStatus::Complete(TerminalExecutionResult::ScalarCase(_)) => {}
+            status => {
+                return Err(format!(
+                    "calling policy did not return a structural plan: {status:?}"
+                ));
+            }
         }
+        let value = plan_value(&instance, self.result_type)?;
+        let cells = value
+            .retained_cell_count()
+            .ok_or("calling policy result cell count overflowed")?;
+        let bytes = value
+            .retained_text_byte_count()
+            .ok_or("calling policy result payload count overflowed")?;
+        account
+            .charge_result_custody(cells, bytes)
+            .map_err(|error| format!("calling policy result custody: {error}"))?;
+        let (plan, dispatch) = decode_boundary_plan_result(&value, self.target.native_target())?;
+        let (validated, dispatch_only) = validate_calling_policy_result(plan, signature, dispatch)?;
+        instance
+            .close()
+            .map_err(|error| format!("calling policy close: {error:?}"))?;
+        Ok((validated, dispatch_only))
     }
-    let value = plan_value(&instance, result_type)?;
-    let cells = value
-        .retained_cell_count()
-        .ok_or("calling policy result cell count overflowed")?;
-    let bytes = value
-        .retained_text_byte_count()
-        .ok_or("calling policy result payload count overflowed")?;
-    account
-        .charge_result_custody(cells, bytes)
-        .map_err(|error| format!("calling policy result custody: {error}"))?;
-    let (plan, dispatch) = decode_boundary_plan_result(&value, target.native_target())?;
-    let (validated, dispatch_only) = validate_calling_policy_result(plan, signature, dispatch)?;
-    instance
-        .close()
-        .map_err(|error| format!("calling policy close: {error:?}"))?;
+}
+
+pub(super) fn evaluate_terminal_calling_policy(
+    invocation: TerminalCallingPolicyInvocation<'_>,
+) -> Result<(ValidatedBoundaryEntryPlan, Option<u32>, WorkUsage), String> {
+    let TerminalCallingPolicyInvocation {
+        artifact,
+        analysis,
+        entry,
+        target,
+        signature,
+        account,
+        admission,
+    } = invocation;
+    if signature.target != target.native_target() {
+        return Err("calling policy target differs from its materialized signature".into());
+    }
+    let mut meter = build_model::work::sponsored_meter(account.clone(), None)
+        .map_err(|error| format!("calling policy work: {error:?}"))?;
+    let prepared =
+        prepare_terminal_calling_policy(artifact, analysis, entry, target, &admission, &mut meter)?;
+    let (validated, dispatch_only) = prepared.execute(signature, account, &mut meter)?;
     Ok((validated, dispatch_only, meter.into_usage()))
 }
