@@ -49,6 +49,7 @@ pub fn validate_task_activations(
             owned_sequences: reach.owned_sequence_bounds(),
             package_witnesses: &witnesses,
             execution_owners: reach.execution_owners(),
+            ..Default::default()
         },
         profile,
     )?;

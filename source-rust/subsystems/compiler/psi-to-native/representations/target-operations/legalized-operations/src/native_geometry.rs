@@ -187,22 +187,25 @@ impl<'a> NativeGeometries<'a> {
     fn key(
         rows: &[StructuralTypeDeclaration],
         inputs: StorageLayoutInputs<'_>,
-    ) -> [(usize, usize); 4] {
-        [
-            (rows.as_ptr() as usize, rows.len()),
-            (
-                inputs.owned_sequences.as_ptr() as usize,
-                inputs.owned_sequences.len(),
-            ),
-            (
-                inputs.package_witnesses.as_ptr() as usize,
-                inputs.package_witnesses.len(),
-            ),
-            (
-                inputs.execution_owners.as_ptr() as usize,
-                inputs.execution_owners.len(),
-            ),
-        ]
+    ) -> ([(usize, usize); 4], bool) {
+        (
+            [
+                (rows.as_ptr() as usize, rows.len()),
+                (
+                    inputs.owned_sequences.as_ptr() as usize,
+                    inputs.owned_sequences.len(),
+                ),
+                (
+                    inputs.package_witnesses.as_ptr() as usize,
+                    inputs.package_witnesses.len(),
+                ),
+                (
+                    inputs.execution_owners.as_ptr() as usize,
+                    inputs.execution_owners.len(),
+                ),
+            ],
+            inputs.disable_x86_64_internal_vector128,
+        )
     }
 
     pub fn get(
