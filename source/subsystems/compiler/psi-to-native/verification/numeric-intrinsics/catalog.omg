@@ -1,0 +1,614 @@
+// Map a selected numeric identity into an executable IEEE operation and format,
+// and check scalar signatures against the operation catalog.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/numeric-intrinsics/catalog.rs` 1:1.
+
+use {compiler_foundation}/numerics/arithmetic.omg as arith;
+use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+
+// CompilerIntrinsicExecutionIdentity kinds.
+public const EXEC_ID_NONE: u8 = 0u8;
+public const EXEC_ID_PRIMITIVE_FLOAT_BINARY: u8 = 1u8;
+public const EXEC_ID_BUILTIN_FUNCTION: u8 = 2u8;
+public const EXEC_ID_NAMED_FLOAT_NEGATION: u8 = 3u8;
+public const EXEC_ID_NAMED_FLOAT_CONVERSION: u8 = 4u8;
+public const EXEC_ID_HOSTED_EXIT_PROCESS_I32: u8 = 5u8;
+
+// CompilerPrimitiveFloatBinaryOperation tags.
+public const PRIM_FBIN_ADD: u8 = 1u8;
+public const PRIM_FBIN_SUBTRACT: u8 = 2u8;
+public const PRIM_FBIN_MULTIPLY: u8 = 3u8;
+public const PRIM_FBIN_DIVIDE: u8 = 4u8;
+public const PRIM_FBIN_EQUAL: u8 = 5u8;
+public const PRIM_FBIN_NOT_EQUAL: u8 = 6u8;
+public const PRIM_FBIN_LESS: u8 = 7u8;
+public const PRIM_FBIN_LESS_OR_EQUAL: u8 = 8u8;
+public const PRIM_FBIN_GREATER: u8 = 9u8;
+public const PRIM_FBIN_GREATER_OR_EQUAL: u8 = 10u8;
+
+// CompilerNumericType tags.
+public const NUM_TYPE_NONE: u8 = 0u8;
+public const NUM_TYPE_F32: u8 = 1u8;
+public const NUM_TYPE_F64: u8 = 2u8;
+public const NUM_TYPE_INTEGER: u8 = 3u8;
+
+// IeeeFloatBinaryOperation tags.
+public const FBIN_NONE: u8 = 0u8;
+public const FBIN_ADD: u8 = 1u8;
+public const FBIN_SUBTRACT: u8 = 2u8;
+public const FBIN_MULTIPLY: u8 = 3u8;
+public const FBIN_DIVIDE: u8 = 4u8;
+
+// IeeeFloatRoundingDirection tags.
+public const ROUND_NONE: u8 = 0u8;
+public const ROUND_TOWARD_ZERO: u8 = 1u8;
+public const ROUND_TOWARD_POSITIVE: u8 = 2u8;
+public const ROUND_TOWARD_NEGATIVE: u8 = 3u8;
+
+// IeeeFloatIntegerCarrier tags.
+public const CARRIER_NONE: u8 = 0u8;
+public const CARRIER_I8: u8 = 1u8;
+public const CARRIER_I16: u8 = 2u8;
+public const CARRIER_I32: u8 = 3u8;
+public const CARRIER_I64: u8 = 4u8;
+public const CARRIER_U8: u8 = 5u8;
+public const CARRIER_U16: u8 = 6u8;
+public const CARRIER_U32: u8 = 7u8;
+public const CARRIER_U64: u8 = 8u8;
+
+// IeeeFloatToIntegerDomain tags.
+public const F2I_NONE: u8 = 0u8;
+public const F2I_EXACT: u8 = 1u8;
+public const F2I_SATURATING: u8 = 2u8;
+public const F2I_TRAPPING: u8 = 3u8;
+
+// IeeeFloatArithmeticOperation tags.
+public const OP_NONE: u8 = 0u8;
+public const OP_ADD: u8 = 1u8;
+public const OP_SUBTRACT: u8 = 2u8;
+public const OP_MULTIPLY: u8 = 3u8;
+public const OP_DIVIDE: u8 = 4u8;
+public const OP_COMPARE: u8 = 5u8;
+public const OP_MINIMUM: u8 = 6u8;
+public const OP_MAXIMUM: u8 = 7u8;
+public const OP_SQUARE_ROOT: u8 = 8u8;
+public const OP_IS_NAN: u8 = 9u8;
+public const OP_IS_INFINITE: u8 = 10u8;
+public const OP_IS_FINITE: u8 = 11u8;
+public const OP_IS_NORMAL: u8 = 12u8;
+public const OP_IS_SUBNORMAL: u8 = 13u8;
+public const OP_CLASSIFY: u8 = 14u8;
+public const OP_FUSED_MULTIPLY_ADD: u8 = 15u8;
+public const OP_MULTIPLY_THEN_ADD: u8 = 16u8;
+public const OP_DIRECTED_BINARY: u8 = 17u8;
+public const OP_DIRECTED_SQUARE_ROOT: u8 = 18u8;
+public const OP_DIRECTED_FMA: u8 = 19u8;
+public const OP_NEGATE: u8 = 20u8;
+public const OP_CONVERT_FORMAT: u8 = 21u8;
+public const OP_FROM_INTEGER: u8 = 22u8;
+public const OP_TRUNCATE_TO_INTEGER: u8 = 23u8;
+
+public data CompilerNumericType [copy] {
+    kind: u8;
+    int_signed: bool;
+    int_width: u64;
+}
+
+public data CompilerIntrinsicExecutionIdentity [copy] {
+    kind: u8;
+    primitive_op: u8;
+    format: u8; // IEEE_FMT_BINARY32 or IEEE_FMT_BINARY64 (0 = none)
+    builtin_ordinal: u64;
+    conv_source: CompilerNumericType;
+    conv_target: CompilerNumericType;
+    conv_domain: u8; // arith::ARITH_*
+}
+
+public data NearestIeeeFloatArithmeticRealization [copy] {
+    operation: u8;
+    binary_op: u8;
+    compare_rel: u8;
+    rounding: u8;
+    carrier: u8;
+    trunc_domain: u8;
+    format: u8;
+    has_x86_fma: bool;
+    x86_fma_profile: u8;
+}
+
+public data OptRealization [copy] {
+    some: bool;
+    value: NearestIeeeFloatArithmeticRealization;
+}
+
+public machine empty_numeric_type(
+) -> CompilerNumericType {
+    CompilerNumericType { kind: NUM_TYPE_NONE, int_signed: false, int_width: 0u64 }
+}
+
+public machine numeric_f32(
+) -> CompilerNumericType {
+    CompilerNumericType { kind: NUM_TYPE_F32, int_signed: false, int_width: 0u64 }
+}
+
+public machine numeric_f64(
+) -> CompilerNumericType {
+    CompilerNumericType { kind: NUM_TYPE_F64, int_signed: false, int_width: 0u64 }
+}
+
+public machine numeric_int(
+    signed: bool,
+    width: u64
+) -> CompilerNumericType {
+    CompilerNumericType { kind: NUM_TYPE_INTEGER, int_signed: signed, int_width: width }
+}
+
+public machine empty_realization(
+) -> NearestIeeeFloatArithmeticRealization {
+    NearestIeeeFloatArithmeticRealization {
+        operation: OP_NONE,
+        binary_op: FBIN_NONE,
+        compare_rel: 0u8,
+        rounding: ROUND_NONE,
+        carrier: CARRIER_NONE,
+        trunc_domain: F2I_NONE,
+        format: 0u8,
+        has_x86_fma: false,
+        x86_fma_profile: 0u8
+    }
+}
+
+public machine exec_id_is_numeric(
+    id: CompilerIntrinsicExecutionIdentity
+) -> bool {
+    id.kind == EXEC_ID_PRIMITIVE_FLOAT_BINARY || id.kind == EXEC_ID_BUILTIN_FUNCTION || id.kind == EXEC_ID_NAMED_FLOAT_NEGATION || id.kind == EXEC_ID_NAMED_FLOAT_CONVERSION
+}
+
+public machine exec_id_eq(
+    a: CompilerIntrinsicExecutionIdentity,
+    b: CompilerIntrinsicExecutionIdentity
+) -> bool {
+    a.kind == b.kind && a.primitive_op == b.primitive_op && a.format == b.format && a.builtin_ordinal == b.builtin_ordinal && a.conv_source.kind == b.conv_source.kind
+        && a.conv_source.int_signed == b.conv_source.int_signed && a.conv_source.int_width == b.conv_source.int_width && a.conv_target.kind == b.conv_target.kind
+        && a.conv_target.int_signed == b.conv_target.int_signed && a.conv_target.int_width == b.conv_target.int_width && a.conv_domain == b.conv_domain
+}
+
+public machine realization_op_eq(
+    a: NearestIeeeFloatArithmeticRealization,
+    b: NearestIeeeFloatArithmeticRealization
+) -> bool {
+    a.operation == b.operation && a.binary_op == b.binary_op && a.compare_rel == b.compare_rel && a.rounding == b.rounding && a.carrier == b.carrier
+        && a.trunc_domain == b.trunc_domain && a.format == b.format
+}
+
+machine nearest_arithmetic(
+    op: u8,
+    format: u8
+) -> OptRealization {
+    OptRealization {
+        some: true,
+        value: NearestIeeeFloatArithmeticRealization {
+            operation: op,
+            binary_op: FBIN_NONE,
+            compare_rel: 0u8,
+            rounding: ROUND_NONE,
+            carrier: CARRIER_NONE,
+            trunc_domain: F2I_NONE,
+            format: format,
+            has_x86_fma: false,
+            x86_fma_profile: 0u8
+        }
+    }
+}
+
+machine nearest_directed_binary(
+    bin_op: u8,
+    rounding: u8,
+    format: u8
+) -> OptRealization {
+    OptRealization {
+        some: true,
+        value: NearestIeeeFloatArithmeticRealization {
+            operation: OP_DIRECTED_BINARY,
+            binary_op: bin_op,
+            compare_rel: 0u8,
+            rounding: rounding,
+            carrier: CARRIER_NONE,
+            trunc_domain: F2I_NONE,
+            format: format,
+            has_x86_fma: false,
+            x86_fma_profile: 0u8
+        }
+    }
+}
+
+machine nearest_directed_sqrt(
+    rounding: u8,
+    format: u8
+) -> OptRealization {
+    OptRealization {
+        some: true,
+        value: NearestIeeeFloatArithmeticRealization {
+            operation: OP_DIRECTED_SQUARE_ROOT,
+            binary_op: FBIN_NONE,
+            compare_rel: 0u8,
+            rounding: rounding,
+            carrier: CARRIER_NONE,
+            trunc_domain: F2I_NONE,
+            format: format,
+            has_x86_fma: false,
+            x86_fma_profile: 0u8
+        }
+    }
+}
+
+machine nearest_directed_fma(
+    rounding: u8,
+    format: u8
+) -> OptRealization {
+    OptRealization {
+        some: true,
+        value: NearestIeeeFloatArithmeticRealization {
+            operation: OP_DIRECTED_FMA,
+            binary_op: FBIN_NONE,
+            compare_rel: 0u8,
+            rounding: rounding,
+            carrier: CARRIER_NONE,
+            trunc_domain: F2I_NONE,
+            format: format,
+            has_x86_fma: false,
+            x86_fma_profile: 0u8
+        }
+    }
+}
+
+machine format_bearing_builtin(
+    ord: u64
+) -> OptRealization {
+    let f32: u8 = |sc|::IEEE_FMT_BINARY32;
+    let f64: u8 = |sc|::IEEE_FMT_BINARY64;
+    match ord {
+        31u64 -> nearest_arithmetic(OP_CLASSIFY, f32),
+        32u64 -> nearest_arithmetic(OP_CLASSIFY, f64),
+        35u64 -> nearest_directed_binary(FBIN_ADD, ROUND_TOWARD_ZERO, f32),
+        36u64 -> nearest_directed_binary(FBIN_ADD, ROUND_TOWARD_ZERO, f64),
+        37u64 -> nearest_directed_binary(FBIN_ADD, ROUND_TOWARD_POSITIVE, f32),
+        38u64 -> nearest_directed_binary(FBIN_ADD, ROUND_TOWARD_POSITIVE, f64),
+        39u64 -> nearest_directed_binary(FBIN_ADD, ROUND_TOWARD_NEGATIVE, f32),
+        40u64 -> nearest_directed_binary(FBIN_ADD, ROUND_TOWARD_NEGATIVE, f64),
+        41u64 -> nearest_directed_binary(FBIN_SUBTRACT, ROUND_TOWARD_ZERO, f32),
+        42u64 -> nearest_directed_binary(FBIN_SUBTRACT, ROUND_TOWARD_ZERO, f64),
+        43u64 -> nearest_directed_binary(FBIN_SUBTRACT, ROUND_TOWARD_POSITIVE, f32),
+        44u64 -> nearest_directed_binary(FBIN_SUBTRACT, ROUND_TOWARD_POSITIVE, f64),
+        45u64 -> nearest_directed_binary(FBIN_SUBTRACT, ROUND_TOWARD_NEGATIVE, f32),
+        46u64 -> nearest_directed_binary(FBIN_SUBTRACT, ROUND_TOWARD_NEGATIVE, f64),
+        47u64 -> nearest_directed_binary(FBIN_MULTIPLY, ROUND_TOWARD_ZERO, f32),
+        48u64 -> nearest_directed_binary(FBIN_MULTIPLY, ROUND_TOWARD_ZERO, f64),
+        49u64 -> nearest_directed_binary(FBIN_MULTIPLY, ROUND_TOWARD_POSITIVE, f32),
+        50u64 -> nearest_directed_binary(FBIN_MULTIPLY, ROUND_TOWARD_POSITIVE, f64),
+        51u64 -> nearest_directed_binary(FBIN_MULTIPLY, ROUND_TOWARD_NEGATIVE, f32),
+        52u64 -> nearest_directed_binary(FBIN_MULTIPLY, ROUND_TOWARD_NEGATIVE, f64),
+        53u64 -> nearest_directed_binary(FBIN_DIVIDE, ROUND_TOWARD_ZERO, f32),
+        54u64 -> nearest_directed_binary(FBIN_DIVIDE, ROUND_TOWARD_ZERO, f64),
+        55u64 -> nearest_directed_binary(FBIN_DIVIDE, ROUND_TOWARD_POSITIVE, f32),
+        56u64 -> nearest_directed_binary(FBIN_DIVIDE, ROUND_TOWARD_POSITIVE, f64),
+        57u64 -> nearest_directed_binary(FBIN_DIVIDE, ROUND_TOWARD_NEGATIVE, f32),
+        58u64 -> nearest_directed_binary(FBIN_DIVIDE, ROUND_TOWARD_NEGATIVE, f64),
+        59u64 -> nearest_directed_sqrt(ROUND_TOWARD_ZERO, f32),
+        60u64 -> nearest_directed_sqrt(ROUND_TOWARD_ZERO, f64),
+        61u64 -> nearest_directed_sqrt(ROUND_TOWARD_POSITIVE, f32),
+        62u64 -> nearest_directed_sqrt(ROUND_TOWARD_POSITIVE, f64),
+        63u64 -> nearest_directed_sqrt(ROUND_TOWARD_NEGATIVE, f32),
+        64u64 -> nearest_directed_sqrt(ROUND_TOWARD_NEGATIVE, f64),
+        65u64 -> nearest_directed_fma(ROUND_TOWARD_ZERO, f32),
+        66u64 -> nearest_directed_fma(ROUND_TOWARD_ZERO, f64),
+        67u64 -> nearest_directed_fma(ROUND_TOWARD_POSITIVE, f32),
+        68u64 -> nearest_directed_fma(ROUND_TOWARD_POSITIVE, f64),
+        69u64 -> nearest_directed_fma(ROUND_TOWARD_NEGATIVE, f32),
+        70u64 -> nearest_directed_fma(ROUND_TOWARD_NEGATIVE, f64),
+        25u64 -> nearest_arithmetic(OP_FUSED_MULTIPLY_ADD, f32),
+        26u64 -> nearest_arithmetic(OP_FUSED_MULTIPLY_ADD, f64),
+        23u64 -> nearest_arithmetic(OP_MULTIPLY_THEN_ADD, f32),
+        24u64 -> nearest_arithmetic(OP_MULTIPLY_THEN_ADD, f64),
+        _ -> OptRealization { some: false, value: empty_realization() }
+    }
+}
+
+machine exact_integer_carrier(
+    numeric: CompilerNumericType
+) -> u8 {
+    match numeric.kind != NUM_TYPE_INTEGER {
+        true -> CARRIER_NONE,
+        _ ->
+            match numeric.int_signed {
+                true ->
+                    match numeric.int_width {
+                        8u64 -> CARRIER_I8,
+                        16u64 -> CARRIER_I16,
+                        32u64 -> CARRIER_I32,
+                        64u64 -> CARRIER_I64,
+                        _ -> CARRIER_NONE
+                    },
+                _ ->
+                    match numeric.int_width {
+                        8u64 -> CARRIER_U8,
+                        16u64 -> CARRIER_U16,
+                        32u64 -> CARRIER_U32,
+                        64u64 -> CARRIER_U64,
+                        _ -> CARRIER_NONE
+                    }
+            }
+    }
+}
+
+machine numeric_to_ieee_format(
+    numeric: CompilerNumericType
+) -> u8 {
+    match numeric.kind {
+        1u8 -> |sc|::IEEE_FMT_BINARY32,
+        2u8 -> |sc|::IEEE_FMT_BINARY64,
+        _ -> 0u8
+    }
+}
+
+public machine catalog_realization(
+    identity: CompilerIntrinsicExecutionIdentity,
+    has_boundary_format: bool,
+    boundary_format: u8
+) -> OptRealization {
+    let none: OptRealization = OptRealization { some: false, value: empty_realization() };
+    match identity.kind {
+        1u8 -> {
+            let fmt: u8 = identity.format;
+            match fmt != |sc|::IEEE_FMT_BINARY32 && fmt != |sc|::IEEE_FMT_BINARY64 {
+                true -> none,
+                _ ->
+                    match identity.primitive_op {
+                        1u8 -> nearest_arithmetic(OP_ADD, fmt),
+                        2u8 -> nearest_arithmetic(OP_SUBTRACT, fmt),
+                        3u8 -> nearest_arithmetic(OP_MULTIPLY, fmt),
+                        4u8 -> nearest_arithmetic(OP_DIVIDE, fmt),
+                        5u8 -> make_compare(|sc|::IEEE_CMP_EQUAL, fmt),
+                        6u8 -> make_compare(|sc|::IEEE_CMP_NOT_EQUAL, fmt),
+                        7u8 -> make_compare(|sc|::IEEE_CMP_LESS, fmt),
+                        8u8 -> make_compare(|sc|::IEEE_CMP_LESS_OR_EQUAL, fmt),
+                        9u8 -> make_compare(|sc|::IEEE_CMP_GREATER, fmt),
+                        10u8 -> make_compare(|sc|::IEEE_CMP_GREATER_OR_EQUAL, fmt),
+                        _ -> none
+                    }
+            }
+        },
+        2u8 -> {
+            let fb: OptRealization = format_bearing_builtin(identity.builtin_ordinal);
+            match fb.some {
+                true -> fb,
+                _ ->
+                    match !has_boundary_format || (boundary_format != |sc|::IEEE_FMT_BINARY32 && boundary_format != |sc|::IEEE_FMT_BINARY64) {
+                        true -> none,
+                        _ ->
+                            match identity.builtin_ordinal {
+                                1u64 -> nearest_arithmetic(OP_MINIMUM, boundary_format),
+                                0u64 -> nearest_arithmetic(OP_MAXIMUM, boundary_format),
+                                2u64 -> nearest_arithmetic(OP_SQUARE_ROOT, boundary_format),
+                                22u64 -> nearest_arithmetic(OP_IS_NAN, boundary_format),
+                                28u64 -> nearest_arithmetic(OP_IS_INFINITE, boundary_format),
+                                27u64 -> nearest_arithmetic(OP_IS_FINITE, boundary_format),
+                                29u64 -> nearest_arithmetic(OP_IS_NORMAL, boundary_format),
+                                30u64 -> nearest_arithmetic(OP_IS_SUBNORMAL, boundary_format),
+                                _ -> none
+                            }
+                    }
+            }
+        },
+        3u8 ->
+            match identity.format == |sc|::IEEE_FMT_BINARY32 || identity.format == |sc|::IEEE_FMT_BINARY64 {
+                true -> nearest_arithmetic(OP_NEGATE, identity.format),
+                _ -> none
+            },
+        4u8 -> {
+            let src_fmt: u8 = numeric_to_ieee_format(identity.conv_source);
+            let dst_fmt: u8 = numeric_to_ieee_format(identity.conv_target);
+            let dom: u8 = identity.conv_domain;
+            match src_fmt != 0u8 && dst_fmt != 0u8 && dom == |arith|::ARITH_EXACT && src_fmt != dst_fmt {
+                true -> nearest_arithmetic(OP_CONVERT_FORMAT, dst_fmt),
+                _ ->
+                    match src_fmt == 0u8 && dst_fmt != 0u8 && dom == |arith|::ARITH_EXACT {
+                        true -> {
+                            let c: u8 = exact_integer_carrier(identity.conv_source);
+                            match c == CARRIER_NONE {
+                                true -> none,
+                                _ ->
+                                    OptRealization {
+                                        some: true,
+                                        value: NearestIeeeFloatArithmeticRealization {
+                                            operation: OP_FROM_INTEGER,
+                                            binary_op: FBIN_NONE,
+                                            compare_rel: 0u8,
+                                            rounding: ROUND_NONE,
+                                            carrier: c,
+                                            trunc_domain: F2I_NONE,
+                                            format: dst_fmt,
+                                            has_x86_fma: false,
+                                            x86_fma_profile: 0u8
+                                        }
+                                    }
+                            }
+                        },
+                        _ ->
+                            match src_fmt != 0u8 && dst_fmt == 0u8 {
+                                true -> {
+                                    let f2i_dom: u8 = match dom {
+                                        1u8 -> F2I_EXACT,
+                                        3u8 -> F2I_SATURATING,
+                                        4u8 -> F2I_TRAPPING,
+                                        _ -> F2I_NONE
+                                    };
+                                    let c: u8 = exact_integer_carrier(identity.conv_target);
+                                    match f2i_dom == F2I_NONE || c == CARRIER_NONE {
+                                        true -> none,
+                                        _ ->
+                                            OptRealization {
+                                                some: true,
+                                                value: NearestIeeeFloatArithmeticRealization {
+                                                    operation: OP_TRUNCATE_TO_INTEGER,
+                                                    binary_op: FBIN_NONE,
+                                                    compare_rel: 0u8,
+                                                    rounding: ROUND_NONE,
+                                                    carrier: c,
+                                                    trunc_domain: f2i_dom,
+                                                    format: src_fmt,
+                                                    has_x86_fma: false,
+                                                    x86_fma_profile: 0u8
+                                                }
+                                            }
+                                    }
+                                },
+                                _ -> none
+                            }
+                    }
+            }
+        },
+        _ -> none
+    }
+
+    machine make_compare(
+        rel: u8,
+        fmt: u8
+    ) -> OptRealization {
+        OptRealization {
+            some: true,
+            value: NearestIeeeFloatArithmeticRealization {
+                operation: OP_COMPARE,
+                binary_op: FBIN_NONE,
+                compare_rel: rel,
+                rounding: ROUND_NONE,
+                carrier: CARRIER_NONE,
+                trunc_domain: F2I_NONE,
+                format: fmt,
+                has_x86_fma: false,
+                x86_fma_profile: 0u8
+            }
+        }
+    }
+}
+
+public machine carrier_to_scalar(
+    carrier: u8
+) -> |sc|::ScalarTypeDesc {
+    let signed: u8 = match carrier <= CARRIER_I64 {
+        true -> |ic|::SIGN_SIGNED,
+        _ -> |ic|::SIGN_UNSIGNED
+    };
+    let bits: u16 = match carrier {
+        1u8 -> 8u16,
+        2u8 -> 16u16,
+        3u8 -> 32u16,
+        4u8 -> 64u16,
+        5u8 -> 8u16,
+        6u8 -> 16u16,
+        7u8 -> 32u16,
+        8u8 -> 64u16,
+        _ -> 0u16
+    };
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: signed,
+        int_bits: bits,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine scalar_eq(
+    a: |sc|::ScalarTypeDesc,
+    b: |sc|::ScalarTypeDesc
+) -> bool {
+    a.kind == b.kind && a.int_carrier == b.int_carrier && a.int_sign == b.int_sign && a.int_bits == b.int_bits && a.float_format == b.float_format
+        && a.callable_contract_id == b.callable_contract_id
+}
+
+public machine scalar_float(
+    fmt: u8
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: fmt,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine scalar_bool(
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_BOOLEAN,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine realization_signature_matches(
+    r: NearestIeeeFloatArithmeticRealization,
+    scalar_params: @[|sc|::ScalarTypeDesc],
+    result_scalar: |sc|::ScalarTypeDesc
+) -> bool {
+    let f: |sc|::ScalarTypeDesc = scalar_float(r.format);
+    let b: |sc|::ScalarTypeDesc = scalar_bool();
+    let other_fmt: u8 = match r.format == |sc|::IEEE_FMT_BINARY32 {
+        true -> |sc|::IEEE_FMT_BINARY64,
+        _ -> |sc|::IEEE_FMT_BINARY32
+    };
+    let op: u8 = r.operation;
+    match op == OP_ADD || op == OP_SUBTRACT || op == OP_MULTIPLY || op == OP_DIVIDE || op == OP_MINIMUM || op == OP_MAXIMUM || op == OP_DIRECTED_BINARY {
+        true -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        _ ->
+            match op == OP_COMPARE {
+                true -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, b),
+                _ ->
+                    match op == OP_SQUARE_ROOT || op == OP_DIRECTED_SQUARE_ROOT || op == OP_NEGATE {
+                        true -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
+                        _ ->
+                            match op == OP_IS_NAN || op == OP_IS_INFINITE || op == OP_IS_FINITE || op == OP_IS_NORMAL || op == OP_IS_SUBNORMAL {
+                                true -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
+                                _ ->
+                                    match op == OP_FUSED_MULTIPLY_ADD || op == OP_MULTIPLY_THEN_ADD || op == OP_DIRECTED_FMA {
+                                        true ->
+                                            scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(
+                                                scalar_params[2],
+                                                f
+                                            ) && scalar_eq(result_scalar, f),
+                                        _ ->
+                                            match op == OP_CONVERT_FORMAT {
+                                                true ->
+                                                    scalar_params.length == 1u64 && scalar_eq(scalar_params[0], scalar_float(other_fmt)) && scalar_eq(
+                                                        result_scalar,
+                                                        f
+                                                    ),
+                                                _ ->
+                                                    match op == OP_FROM_INTEGER {
+                                                        true ->
+                                                            scalar_params.length == 1u64 && scalar_eq(scalar_params[0], carrier_to_scalar(r.carrier))
+                                                                && scalar_eq(result_scalar, f),
+                                                        _ ->
+                                                            match op == OP_TRUNCATE_TO_INTEGER {
+                                                                true ->
+                                                                    scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(
+                                                                        result_scalar,
+                                                                        carrier_to_scalar(r.carrier)
+                                                                    ),
+                                                                _ -> false
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

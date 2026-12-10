@@ -1,0 +1,213 @@
+// Custody-bound Terminal numeric intrinsic admission records and reconciliation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/numeric-intrinsics/admission.rs` 1:1.
+
+use catalog.omg as cat;
+
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_ANOTHER_ARTIFACT: u8 = 1u8;
+public const ADMIT_ERR_MEANING_CONFLICT: u8 = 2u8;
+public const ADMIT_ERR_NO_CATALOG_EXECUTION: u8 = 3u8;
+public const ADMIT_ERR_NOT_NUMERIC: u8 = 4u8;
+public const ADMIT_ERR_COMPETING_EXECUTIONS: u8 = 5u8;
+public const ADMIT_ERR_PROVIDER_DISAGREES: u8 = 6u8;
+public const ADMIT_ERR_CAPACITY_EXCEEDED: u8 = 7u8;
+
+public data TerminalExecutionIdentity [copy] {
+    vocabulary_marker: u32;
+    program_fingerprint: [u8; 32];
+}
+
+public data AdmittedOperation [copy] {
+    boundary_id: u64;
+    realization: |cat|::NearestIeeeFloatArithmeticRealization;
+}
+
+public machine terminal_identity_eq(
+    a: TerminalExecutionIdentity,
+    b: TerminalExecutionIdentity
+) -> bool
+    terminates?
+{
+    transition a.vocabulary_marker != b.vocabulary_marker {
+        true -> false,
+        _ -> cmp(a.program_fingerprint, b.program_fingerprint, 0u64)
+    }
+
+    machine cmp(
+        x: [u8; 32],
+        y: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition x[i] == y[i] {
+                    true -> cmp(x, y, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine operations_for_artifact(
+    admitted_terminal: TerminalExecutionIdentity,
+    receiving_terminal: TerminalExecutionIdentity
+) -> u8
+    terminates?
+{
+    match terminal_identity_eq(admitted_terminal, receiving_terminal) {
+        true -> ADMIT_OK,
+        _ -> ADMIT_ERR_ANOTHER_ARTIFACT
+    }
+}
+
+public machine realizes_boundary(
+    ops: @[AdmittedOperation],
+    count: u64,
+    boundary_id: u64
+) -> bool
+    requires count <= ops.length
+    terminates?
+{
+    scan(ops, count, boundary_id, 0u64)
+
+    machine scan(
+        ops: @[AdmittedOperation],
+        count: u64,
+        boundary_id: u64,
+        i: u64
+    ) -> bool
+        requires count <= ops.length
+        requires i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                transition ops[i].boundary_id == boundary_id {
+                    true -> true,
+                    _ -> scan(ops, count, boundary_id, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `reconcile_numeric_meaning`: portable numeric meaning can never
+// authorize or replace provider custody.
+public machine reconcile_numeric_meaning(
+    has_meaning: bool,
+    meaning_id: |cat|::CompilerIntrinsicExecutionIdentity,
+    has_selected: bool,
+    selected_id: |cat|::CompilerIntrinsicExecutionIdentity
+) -> u8 {
+    match has_meaning {
+        true ->
+            match has_selected && |cat|::exec_id_is_numeric(selected_id) && |cat|::exec_id_eq(meaning_id, selected_id) {
+                true -> ADMIT_OK,
+                _ -> ADMIT_ERR_MEANING_CONFLICT
+            },
+        _ ->
+            match has_selected && |cat|::exec_id_is_numeric(selected_id) {
+                true -> ADMIT_ERR_MEANING_CONFLICT,
+                _ -> ADMIT_OK
+            }
+    }
+}
+
+// Inserts one selected operation into the admitted table, rejecting competing
+// executions for the same boundary slot.
+public machine record_admitted_operation(
+    ops: @mutable [AdmittedOperation],
+    count: @mutable u64,
+    boundary_id: u64,
+    realization: |cat|::NearestIeeeFloatArithmeticRealization
+) -> u8
+    terminates?
+{
+    let n: u64 = $count;
+    transition n > ops.length {
+        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
+        _ -> {
+            transition realizes_boundary(@ops[0..n], n, boundary_id) {
+                true -> ADMIT_ERR_COMPETING_EXECUTIONS,
+                _ -> {
+                    transition n >= ops.length {
+                        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
+                        _ -> {
+                            ops[n] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
+                            $count = n + 1u64;
+                            ADMIT_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Merges a direct numeric boundary into the admitted table (matching
+// `AdmittedTerminalIntrinsics::with_direct_numeric`).
+public machine merge_direct_numeric_operation(
+    ops: @mutable [AdmittedOperation],
+    count: @mutable u64,
+    boundary_id: u64,
+    realization: |cat|::NearestIeeeFloatArithmeticRealization
+) -> u8
+    terminates?
+{
+    let n: u64 = $count;
+    transition n > ops.length {
+        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
+        _ -> {
+            let idx: u64 = find_slot(@ops[0..n], n, boundary_id, 0u64);
+            transition idx < n {
+                true -> {
+                    let existing: |cat|::NearestIeeeFloatArithmeticRealization = ops[idx].realization;
+                    transition !|cat|::realization_op_eq(existing, realization) {
+                        true -> ADMIT_ERR_PROVIDER_DISAGREES,
+                        _ -> {
+                            ops[idx] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
+                            ADMIT_OK
+                        }
+                    }
+                },
+                _ -> {
+                    transition n >= ops.length {
+                        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
+                        _ -> {
+                            ops[n] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
+                            $count = n + 1u64;
+                            ADMIT_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_slot(
+        ops: @[AdmittedOperation],
+        n: u64,
+        boundary_id: u64,
+        i: u64
+    ) -> u64
+        requires n <= ops.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                transition ops[i].boundary_id == boundary_id {
+                    true -> i,
+                    _ -> find_slot(ops, n, boundary_id, i + 1u64)
+                }
+            },
+            _ -> n
+        }
+    }
+}

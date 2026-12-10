@@ -59,7 +59,7 @@ pub fn admit_terminal_intrinsics<'selection>(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid),
         ]
     })?;
-    let mut operations = Vec::new();
+    let mut operations = Vec::with_capacity(demanded.len());
     provider_correspondence::intrinsic_selection::visit_selected_intrinsics(
         selected,
         provenance,

@@ -163,3 +163,70 @@ fn admission_requires_a_published_boundary_for_a_demanded_selected_row() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn const_catalog_realization_covers_conversions_and_rejects_non_catalog_widths() {
+    use native_intrinsics::CompilerNumericType as Numeric;
+    use numerics::arithmetic::ArithmeticDomain;
+    use numerics::integer_carrier::{FixedInteger, IntegerSign};
+    use semantic_vocabulary::IeeeFloatFormat;
+    use target_vocabulary::{
+        IeeeFloatArithmeticOperation as Arithmetic, IeeeFloatIntegerCarrier as Carrier,
+        IeeeFloatToIntegerDomain,
+    };
+
+    const CONVERT: Option<NearestIeeeFloatArithmeticRealization> = catalog_realization(
+        CompilerIntrinsicExecutionIdentity::NamedFloatConversion {
+            source: Numeric::F32,
+            target: Numeric::F64,
+            domain: ArithmeticDomain::Exact,
+        },
+        None,
+    );
+    assert_eq!(
+        CONVERT.map(|r| (r.operation, r.format)),
+        Some((Arithmetic::ConvertFormat, IeeeFloatFormat::Binary64))
+    );
+
+    let trunc = catalog_realization(
+        CompilerIntrinsicExecutionIdentity::NamedFloatConversion {
+            source: Numeric::F64,
+            target: Numeric::Integer(FixedInteger::new(IntegerSign::Unsigned, 16).unwrap()),
+            domain: ArithmeticDomain::Saturating,
+        },
+        None,
+    );
+    assert_eq!(
+        trunc.map(|r| (r.operation, r.format)),
+        Some((
+            Arithmetic::TruncateToInteger {
+                target: Carrier::U16,
+                domain: IeeeFloatToIntegerDomain::Saturating,
+            },
+            IeeeFloatFormat::Binary64
+        ))
+    );
+
+    assert_eq!(
+        catalog_realization(
+            CompilerIntrinsicExecutionIdentity::NamedFloatConversion {
+                source: Numeric::Integer(FixedInteger::new(IntegerSign::Signed, 13).unwrap()),
+                target: Numeric::F64,
+                domain: ArithmeticDomain::Exact,
+            },
+            None,
+        ),
+        None
+    );
+    assert_eq!(
+        catalog_realization(
+            CompilerIntrinsicExecutionIdentity::NamedFloatConversion {
+                source: Numeric::F64,
+                target: Numeric::Integer(FixedInteger::new(IntegerSign::Unsigned, 32).unwrap()),
+                domain: ArithmeticDomain::Wrapping,
+            },
+            None,
+        ),
+        None
+    );
+}

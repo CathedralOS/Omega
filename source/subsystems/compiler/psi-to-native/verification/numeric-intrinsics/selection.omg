@@ -1,0 +1,189 @@
+// Demand-driven validation of external provider declaring owners for selected
+// intrinsic rows.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/numeric-intrinsics/selection.rs` 1:1.
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_INCOMPLETE_ROW_CUSTODY: u8 = 1u8;
+public const SEL_ERR_NON_INTRINSIC_EXTERNAL_REALIZATION: u8 = 2u8;
+public const SEL_ERR_EMPTY_REALIZATION_IDENTITY: u8 = 3u8;
+public const SEL_ERR_SEALED_WRONG_PUBLIC_REQUIREMENT: u8 = 4u8;
+public const SEL_ERR_WRONG_DECLARING_OWNER: u8 = 5u8;
+public const SEL_ERR_MISSING_RETAINED_IMPLEMENTATION: u8 = 6u8;
+
+public data SelectedRowOwnerView [copy] {
+    plan_index: u64;
+    is_compiler_intrinsic: bool;
+    requirement_id: u64;
+    has_realization: bool;
+    realization_empty: bool;
+    realization_id: u64;
+    has_sealed_supply: bool;
+    sealed_requirement_id: u64;
+    sealed_package_id: u64;
+    sealed_owner_id: u64;
+}
+
+public data PlanOwnerView [copy] {
+    rows_count: u64;
+    realizations_count: u64;
+    trait_package_id: u64;
+    provider_declaration_id: u64;
+}
+
+public data ExternalProviderRow [copy] {
+    matches_plan_index: u64;
+    matches_requirement_id: u64;
+    realization_id: u64;
+    owner_id: u64;
+}
+
+public machine validate_retained_provider_owners(
+    plans: @[PlanOwnerView],
+    rows: @[SelectedRowOwnerView],
+    external_providers: @[ExternalProviderRow],
+    retained_requirements: @[u64]
+) -> u8
+    terminates?
+{
+    let perr: u8 = check_plan_lengths(plans, 0u64);
+    transition perr != SEL_OK {
+        true -> perr,
+        _ -> check_rows(plans, rows, external_providers, retained_requirements, 0u64)
+    }
+
+    machine check_plan_lengths(
+        plans: @[PlanOwnerView],
+        i: u64
+    ) -> u8
+        requires i <= plans.length
+        terminates?
+    {
+        transition i < plans.length {
+            true -> {
+                transition plans[i].realizations_count != plans[i].rows_count {
+                    true -> SEL_ERR_INCOMPLETE_ROW_CUSTODY,
+                    _ -> check_plan_lengths(plans, i + 1u64)
+                }
+            },
+            _ -> SEL_OK
+        }
+    }
+
+    machine is_retained(
+        retained: @[u64],
+        req_id: u64,
+        i: u64
+    ) -> bool
+        requires i <= retained.length
+        terminates?
+    {
+        transition i < retained.length {
+            true -> {
+                transition retained[i] == req_id {
+                    true -> true,
+                    _ -> is_retained(retained, req_id, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_external_matches(
+        external_providers: @[ExternalProviderRow],
+        row: SelectedRowOwnerView,
+        expected_owner: u64,
+        i: u64,
+        found: bool
+    ) -> u8
+        requires i <= external_providers.length
+        terminates?
+    {
+        // Returns 0 = ok & not found, 1 = ok & found, or SEL_ERR_WRONG_DECLARING_OWNER.
+        transition i < external_providers.length {
+            true -> {
+                let ext: ExternalProviderRow = external_providers[i];
+                let matches_sel: bool = ext.matches_plan_index == row.plan_index && ext.matches_requirement_id == row.requirement_id && (!row.has_realization
+                    || ext.realization_id == row.realization_id);
+                transition matches_sel {
+                    true -> {
+                        transition ext.owner_id != expected_owner {
+                            true -> SEL_ERR_WRONG_DECLARING_OWNER,
+                            _ -> check_external_matches(external_providers, row, expected_owner, i + 1u64, true)
+                        }
+                    },
+                    _ -> check_external_matches(external_providers, row, expected_owner, i + 1u64, found)
+                }
+            },
+            _ ->
+                match found {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+        }
+    }
+
+    machine check_rows(
+        plans: @[PlanOwnerView],
+        rows: @[SelectedRowOwnerView],
+        external_providers: @[ExternalProviderRow],
+        retained: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let row: SelectedRowOwnerView = rows[i];
+                let pi: u64 = row.plan_index;
+                transition pi >= plans.length {
+                    true -> SEL_ERR_INCOMPLETE_ROW_CUSTODY,
+                    _ -> {
+                        let plan: PlanOwnerView = plans[pi];
+                        transition !row.is_compiler_intrinsic {
+                            true -> {
+                                transition row.has_realization {
+                                    true -> SEL_ERR_NON_INTRINSIC_EXTERNAL_REALIZATION,
+                                    _ -> check_rows(plans, rows, external_providers, retained, i + 1u64)
+                                }
+                            },
+                            _ -> {
+                                transition row.has_realization && row.realization_empty {
+                                    true -> SEL_ERR_EMPTY_REALIZATION_IDENTITY,
+                                    _ -> {
+                                        transition row.has_sealed_supply && (row.sealed_requirement_id != row.requirement_id || row.sealed_package_id != plan.trait_package_id) {
+                                            true -> SEL_ERR_SEALED_WRONG_PUBLIC_REQUIREMENT,
+                                            _ -> {
+                                                let ext_res: u8 = check_external_matches(external_providers, row, plan.provider_declaration_id, 0u64, false);
+                                                transition ext_res == SEL_ERR_WRONG_DECLARING_OWNER {
+                                                    true -> SEL_ERR_WRONG_DECLARING_OWNER,
+                                                    _ -> {
+                                                        transition row.has_sealed_supply && row.sealed_owner_id != plan.provider_declaration_id {
+                                                            true -> SEL_ERR_WRONG_DECLARING_OWNER,
+                                                            _ -> {
+                                                                let found: bool = ext_res == 1u8 || row.has_sealed_supply;
+                                                                transition row.has_realization && !found && retained.length > 0u64 && is_retained(
+                                                                        retained,
+                                                                        row.requirement_id,
+                                                                        0u64
+                                                                    ) {
+                                                                    true -> SEL_ERR_MISSING_RETAINED_IMPLEMENTATION,
+                                                                    _ -> check_rows(plans, rows, external_providers, retained, i + 1u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> SEL_OK
+        }
+    }
+}
