@@ -1,0 +1,236 @@
+// Unit & parity tests for `source/subsystems/compiler/foundation/measurements/`.
+// Ports every unit test from `source-rust/subsystems/compiler/foundation/measurements/`
+// (`compile_timings.rs` and `counters.rs`) plus stage-label formatting checks.
+
+use measurements/source.omg as ms;
+use measurements/counters.omg as mc;
+use measurements/compile_timings.omg as ct;
+
+const KIND_FILES: [u8; 5] = "files";
+const KIND_BYTES: [u8; 5] = "bytes";
+const KIND_TOKENS: [u8; 6] = "tokens";
+const LABEL_PARSE: [u8; 35] = "Psi 01: TokenStreams -> SyntaxTrees";
+const LABEL_LOAD: [u8; 46] = "Source acquisition: SourcePaths -> SourceFiles";
+const LABEL_CHECKED_TARGET: [u8; 61] = "native preparation: PublishedTargetPrograms -> NativePrograms";
+const LABEL_PUBLISH: [u8; 83] = "terminal-production/publication: CheckedPublicationModule -> TerminalProgramProduct";
+const LABEL_EMIT_TARGET: [u8; 42] = "Native/emit: NativeProgram -> EmittedImage";
+
+public data MeasurementsTestBufs {
+    a: |ct|::CompileTimings;
+    b: |ct|::CompileTimings;
+    c: |ct|::CompileTimings;
+    scratch: [u8; 256];
+}
+
+public trait MeasurementsTests {
+    machine run(
+        bufs: @mutable MeasurementsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data MeasurementsTestFn = machine(bufs: @mutable MeasurementsTestBufs) crashes? Trap terminates?;
+
+public machine with_measurements_bufs<const Test: MeasurementsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: MeasurementsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    len: u64,
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match len <= a.length && len == b.length {
+        true -> loop_cmp(a, b, len, 0u64),
+        _ -> false
+    }
+
+    machine loop_cmp(
+        a: @[u8],
+        b: @[u8],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= a.length && len <= b.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_cmp(a, b, len, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_repeated_phase_measurements_aggregate_without_reordering(
+    bufs: @mutable MeasurementsTestBufs
+)
+    satisfies MeasurementsTests::run
+    crashes? Trap
+    terminates?
+{
+    |ct|::timings_init_enabled(@mutable bufs.a);
+    |ct|::timings_add_completed(@mutable bufs.a, |ms|::STAGE_PARSE_FILES, 7u64);
+    |ct|::timings_add_completed(@mutable bufs.a, |ms|::STAGE_LOAD_FILES, 13u64);
+    |ct|::timings_add_completed(@mutable bufs.a, |ms|::STAGE_PARSE_FILES, 17u64);
+
+    require_true(|ct|::timings_phase_count(@bufs.a) == 2u64);
+    require_true(|ct|::timings_phase_label_eq(@bufs.a, 0u64, @LABEL_PARSE[..]));
+    require_true(bufs.a.phases[0].microseconds == 24u64);
+    require_true(bufs.a.phases[0].measurements == 2u64);
+    require_true(|ct|::timings_phase_label_eq(@bufs.a, 1u64, @LABEL_LOAD[..]));
+    require_true(bufs.a.phases[1].microseconds == 13u64);
+    require_true(bufs.a.phases[1].measurements == 1u64);
+}
+
+machine test_disabled_collection_retains_nothing(
+    bufs: @mutable MeasurementsTestBufs
+)
+    satisfies MeasurementsTests::run
+    crashes? Trap
+    terminates?
+{
+    |ct|::timings_init_disabled(@mutable bufs.a);
+    require_true(!|ct|::timings_is_enabled(@bufs.a));
+    |ct|::timings_add_completed(@mutable bufs.a, |ms|::STAGE_LOAD_FILES, 3u64);
+    |ct|::timings_add_completed_with_counts(@mutable bufs.a, |ms|::STAGE_LEX_FILES, 9u64, true, 100u64, @KIND_BYTES[..], true, 25u64, @KIND_TOKENS[..]);
+    require_true(|ct|::timings_phase_count(@bufs.a) == 0u64);
+}
+
+machine test_shared_work_extends_local_without_enabling_disabled(
+    bufs: @mutable MeasurementsTestBufs
+)
+    satisfies MeasurementsTests::run
+    crashes? Trap
+    terminates?
+{
+    |ct|::timings_init_enabled(@mutable bufs.a);
+    |ct|::timings_add_completed_with_counts(@mutable bufs.a, |ms|::STAGE_LOAD_FILES, 7u64, true, 2u64, @KIND_FILES[..], true, 120u64, @KIND_BYTES[..]);
+    |ct|::timings_add_completed_with_counts(@mutable bufs.a, |ms|::STAGE_LOAD_FILES, 3u64, true, 1u64, @KIND_FILES[..], true, 80u64, @KIND_BYTES[..]);
+
+    |ct|::timings_init_enabled(@mutable bufs.b);
+    |ct|::timings_add_completed_with_counts(@mutable bufs.b, |ms|::STAGE_LOAD_FILES, 3u64, true, 3u64, @KIND_FILES[..], true, 300u64, @KIND_BYTES[..]);
+    |ct|::timings_extend(@mutable bufs.b, @bufs.a);
+
+    require_true(bufs.b.phases[0].microseconds == 13u64);
+    require_true(bufs.b.phases[0].measurements == 3u64);
+    require_true(bufs.b.phases[0].has_input);
+    require_true(bufs.b.phases[0].input_units == 6u64);
+    require_true(|ct|::timings_phase_input_kind_eq(@bufs.b, 0u64, @KIND_FILES[..]));
+    require_true(bufs.b.phases[0].has_output);
+    require_true(bufs.b.phases[0].output_units == 500u64);
+    require_true(|ct|::timings_phase_output_kind_eq(@bufs.b, 0u64, @KIND_BYTES[..]));
+
+    require_true(bufs.a.phases[0].microseconds == 10u64);
+    require_true(bufs.a.phases[0].input_units == 3u64);
+    require_true(bufs.a.phases[0].output_units == 200u64);
+
+    |ct|::timings_init_disabled(@mutable bufs.c);
+    |ct|::timings_extend(@mutable bufs.c, @bufs.a);
+    require_true(|ct|::timings_phase_count(@bufs.c) == 0u64);
+}
+
+machine test_boundary_counts_preserve_partial_updates_and_drop_mismatched_kinds(
+    bufs: @mutable MeasurementsTestBufs
+)
+    satisfies MeasurementsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: [u8; 1] = [0u8];
+    |ct|::timings_init_enabled(@mutable bufs.a);
+    |ct|::timings_add_completed_with_counts(@mutable bufs.a, |ms|::STAGE_LEX_FILES, 10u64, true, 100u64, @KIND_BYTES[..], true, 25u64, @KIND_TOKENS[..]);
+    // Uncounted update preserves existing counts.
+    |ct|::timings_add_completed(@mutable bufs.a, |ms|::STAGE_LEX_FILES, 5u64);
+    require_true(bufs.a.phases[0].has_input);
+    require_true(bufs.a.phases[0].input_units == 100u64);
+    require_true(bufs.a.phases[0].has_output);
+    require_true(bufs.a.phases[0].output_units == 25u64);
+
+    // Partial output-only update sums output without disturbing input.
+    |ct|::timings_add_completed_with_counts(@mutable bufs.a, |ms|::STAGE_LEX_FILES, 4u64, false, 0u64, @empty[..], true, 15u64, @KIND_TOKENS[..]);
+    require_true(bufs.a.phases[0].has_input);
+    require_true(bufs.a.phases[0].input_units == 100u64);
+    require_true(bufs.a.phases[0].has_output);
+    require_true(bufs.a.phases[0].output_units == 40u64);
+
+    // Mismatched kind clears only that side rather than adding incompatible units.
+    |ct|::timings_add_completed_with_counts(@mutable bufs.a, |ms|::STAGE_LEX_FILES, 1u64, true, 2u64, @KIND_FILES[..], false, 0u64, @empty[..]);
+    require_true(!bufs.a.phases[0].has_input);
+    require_true(bufs.a.phases[0].has_output);
+    require_true(bufs.a.phases[0].output_units == 40u64);
+    require_true(|ct|::timings_phase_output_kind_eq(@bufs.a, 0u64, @KIND_TOKENS[..]));
+}
+
+machine test_stage_labels_and_work_counters(
+    bufs: @mutable MeasurementsTestBufs
+)
+    satisfies MeasurementsTests::run
+    crashes? Trap
+    terminates?
+{
+    let n1: u64 = |ms|::stage_write_label(|ms|::STAGE_CHECKED_TARGET_PREPARATION, @mutable bufs.scratch[..], 0u64);
+    require_true(bytes_eq(@bufs.scratch[..], n1, @LABEL_CHECKED_TARGET[..]));
+    require_true(|ms|::stage_matches_label(|ms|::STAGE_CHECKED_TARGET_PREPARATION, @bufs.scratch[..], 0u64, n1));
+    require_true(!|ms|::stage_matches_label(|ms|::STAGE_EMIT_TARGET, @bufs.scratch[..], 0u64, n1));
+
+    let n2: u64 = |ms|::stage_write_label(|ms|::STAGE_PUBLISH, @mutable bufs.scratch[..], 0u64);
+    require_true(bytes_eq(@bufs.scratch[..], n2, @LABEL_PUBLISH[..]));
+
+    let n3: u64 = |ms|::stage_write_label(|ms|::STAGE_EMIT_TARGET, @mutable bufs.scratch[..], 0u64);
+    require_true(bytes_eq(@bufs.scratch[..], n3, @LABEL_EMIT_TARGET[..]));
+    require_true(!|ms|::stage_is_valid(|ms|::STAGE_NONE));
+    require_true(!|ms|::stage_is_valid(26u16));
+
+    mutable wc: |mc|::CompileWorkCounters = |mc|::work_counters_zero();
+    let before: |mc|::CompileWorkCounters = wc;
+    |mc|::record_kernel_verification(@mutable wc);
+    |mc|::record_join_prepare(@mutable wc);
+    |mc|::record_join_plan_discard(@mutable wc);
+    |mc|::record_result_summary_eval(@mutable wc);
+    |mc|::record_compile_time_judgment(@mutable wc);
+    |mc|::record_lowered_machines(@mutable wc, 3u64);
+    let delta: |mc|::CompileWorkCounters = |mc|::work_counters_delta(wc, before);
+    require_true(delta.kernel_verifications == 1u64);
+    require_true(delta.join_prepares == 1u64);
+    require_true(delta.join_plan_discards == 1u64);
+    require_true(delta.result_summary_evals == 1u64);
+    require_true(delta.compile_time_judgments == 1u64);
+    require_true(delta.lowered_machines == 3u64);
+
+    mutable bc: |mc|::BuildExecutionCounters = |mc|::build_execution_counters_zero();
+    |mc|::record_build_execution(@mutable bc, |mc|::BUILD_PURPOSE_SOURCE);
+    require_true(bc.source_executions == 1u64);
+    require_true(bc.provider_default_executions == 0u64);
+    |mc|::record_build_execution(@mutable bc, |mc|::BUILD_PURPOSE_PROVIDER_DEFAULTS);
+    require_true(bc.source_executions == 1u64);
+    require_true(bc.provider_default_executions == 1u64);
+}

@@ -1,0 +1,494 @@
+// Canonical timing stage metadata (`StageMeta` / `StageId`) for acquiring source
+// and producing Psi and native targets.
+// Mirrors `source-rust/subsystems/compiler/foundation/measurements/src/compile_timings/source.rs`
+// and `CHECKED_TARGET_PREPARATION` from `compile_timings.rs` 1:1 with a flat
+// deduplicated byte pool and O(1) ZII `u16` stage IDs (`0 = none`).
+
+public const STAGE_NONE: u16 = 0u16;
+public const STAGE_CHECKED_TARGET_PREPARATION: u16 = 1u16;
+public const STAGE_LOAD_FILES: u16 = 2u16;
+public const STAGE_LEX_FILES: u16 = 3u16;
+public const STAGE_PARSE_FILES: u16 = 4u16;
+public const STAGE_RESOLVE: u16 = 5u16;
+public const STAGE_TYPE: u16 = 6u16;
+public const STAGE_PREPARE: u16 = 7u16;
+public const STAGE_LOWER: u16 = 8u16;
+public const STAGE_CHECK: u16 = 9u16;
+public const STAGE_ACCEPT: u16 = 10u16;
+public const STAGE_PROVIDER_SETTLEMENT: u16 = 11u16;
+public const STAGE_CHECK_SELECTIONS: u16 = 12u16;
+public const STAGE_ADVISORIES: u16 = 13u16;
+public const STAGE_PUBLISH: u16 = 14u16;
+public const STAGE_RESOLVE_SOURCE: u16 = 15u16;
+public const STAGE_JUDGE_SOURCE: u16 = 16u16;
+public const STAGE_EMIT_PSI: u16 = 17u16;
+public const STAGE_PREPARE_PROVIDERS: u16 = 18u16;
+public const STAGE_RELEASE_SOURCE: u16 = 19u16;
+public const STAGE_COMPLETE_SOURCE: u16 = 20u16;
+public const STAGE_ADMIT_POLICY: u16 = 21u16;
+public const STAGE_RESOLVE_NATIVE: u16 = 22u16;
+public const STAGE_OBSERVE_USAGE: u16 = 23u16;
+public const STAGE_PREPARE_TARGET: u16 = 24u16;
+public const STAGE_EMIT_TARGET: u16 = 25u16;
+public const STAGE_COUNT: u16 = 25u16;
+
+const STAGE_POOL: [u8; 945] = "native preparationPublishedTargetProgramsNativeProgramsSource acquisitionSourcePathsSourceFilesPsi 00TokenStreamsPsi 01SyntaxTreesPsi 02SymbolResolvedTreesPsi 03TypedTreestyped-source-preparationPreparedTypedTreesPsi 05LoweredProgramPsi 06CheckedProgramsource acceptanceAcceptedTerminalSourceprovider settlementSourcePublicationProviderWorkselection admissionSourceSelectionsAdmittedSelectionsadvisoriesDiagnosticsterminal-production/publicationCheckedPublicationModuleTerminalProgramProductProduct/resolveStageSourceSourceTypingCheckpointProduct/judgeCompletedProductSourceProduct/publishPublishedPsiProduct/providersPublishedTargetProgramProduct/releaseReleasedSourceProduct/complete sourceCompletedSourceProduct/admit policyProductPolicyInputsAdmittedProductPolicyProduct/native selectionsNativeBindingInputsNativeBuildSuppliesProduct/declaration usageDeclarationUsageAdvisoriesNative/prepare inputsProgramNativeProgramNative/emitEmittedImage";
+
+const STAGE_NAME_OFF: [u16; 26] = [
+    0u16,
+    0u16,
+    55u16,
+    95u16,
+    113u16,
+    130u16,
+    155u16,
+    171u16,
+    213u16,
+    233u16,
+    253u16,
+    292u16,
+    340u16,
+    393u16,
+    414u16,
+    491u16,
+    539u16,
+    574u16,
+    601u16,
+    640u16,
+    669u16,
+    707u16,
+    767u16,
+    830u16,
+    881u16,
+    922u16
+];
+const STAGE_NAME_LEN: [u8; 26] = [
+    0u8,
+    18u8,
+    18u8,
+    6u8,
+    6u8,
+    6u8,
+    6u8,
+    24u8,
+    6u8,
+    6u8,
+    17u8,
+    19u8,
+    19u8,
+    10u8,
+    31u8,
+    15u8,
+    13u8,
+    15u8,
+    17u8,
+    15u8,
+    23u8,
+    20u8,
+    25u8,
+    25u8,
+    21u8,
+    11u8
+];
+
+const STAGE_IN_OFF: [u16; 26] = [
+    0u16,
+    18u16,
+    73u16,
+    84u16,
+    101u16,
+    119u16,
+    136u16,
+    161u16,
+    195u16,
+    219u16,
+    239u16,
+    311u16,
+    359u16,
+    270u16,
+    445u16,
+    506u16,
+    517u16,
+    552u16,
+    589u16,
+    552u16,
+    517u16,
+    727u16,
+    792u16,
+    552u16,
+    902u16,
+    909u16
+];
+const STAGE_IN_LEN: [u8; 26] = [
+    0u8,
+    23u8,
+    11u8,
+    11u8,
+    12u8,
+    11u8,
+    19u8,
+    10u8,
+    18u8,
+    14u8,
+    14u8,
+    17u8,
+    16u8,
+    22u8,
+    24u8,
+    11u8,
+    22u8,
+    22u8,
+    12u8,
+    22u8,
+    22u8,
+    19u8,
+    19u8,
+    22u8,
+    7u8,
+    13u8
+];
+
+const STAGE_OUT_OFF: [u16; 26] = [
+    0u16,
+    41u16,
+    84u16,
+    101u16,
+    119u16,
+    136u16,
+    161u16,
+    195u16,
+    219u16,
+    239u16,
+    270u16,
+    328u16,
+    375u16,
+    403u16,
+    469u16,
+    517u16,
+    552u16,
+    589u16,
+    618u16,
+    655u16,
+    692u16,
+    746u16,
+    811u16,
+    855u16,
+    909u16,
+    933u16
+];
+const STAGE_OUT_LEN: [u8; 26] = [
+    0u8,
+    14u8,
+    11u8,
+    12u8,
+    11u8,
+    19u8,
+    10u8,
+    18u8,
+    14u8,
+    14u8,
+    22u8,
+    12u8,
+    18u8,
+    11u8,
+    22u8,
+    22u8,
+    22u8,
+    12u8,
+    22u8,
+    14u8,
+    15u8,
+    21u8,
+    19u8,
+    26u8,
+    13u8,
+    12u8
+];
+
+public machine stage_is_valid(
+    stage_id: u16
+) -> bool {
+    stage_id >= 1u16 && stage_id <= STAGE_COUNT
+}
+
+public machine stage_label_len(
+    stage_id: u16
+) -> u64 {
+    match stage_id >= 1u16 && stage_id <= STAGE_COUNT {
+        true -> {
+            let idx: u64 = stage_id as u64;
+            let nl: u64 = STAGE_NAME_LEN[idx] as u64;
+            let il: u64 = STAGE_IN_LEN[idx] as u64;
+            let ol: u64 = STAGE_OUT_LEN[idx] as u64;
+            nl + 2u64 + il + 4u64 + ol
+        },
+        _ -> 0u64
+    }
+}
+
+machine copy_pool_slice(
+    src_off: u64,
+    src_len: u64,
+    out: @mutable [u8],
+    dst_pos: u64
+) -> u64
+    requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos
+    terminates?
+{
+    copy_loop(src_off, src_len, out, dst_pos, 0u64);
+    dst_pos + src_len
+
+    machine copy_loop(
+        src_off: u64,
+        src_len: u64,
+        out: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    )
+        requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos && i <= src_len
+        terminates?
+    {
+        match i < src_len {
+            true -> {
+                out[dst_pos + i] = STAGE_POOL[src_off + i];
+                copy_loop(src_off, src_len, out, dst_pos, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine write_pool_checked(
+    src_off: u64,
+    src_len: u64,
+    out: @mutable [u8],
+    dst_pos: u64
+) -> u64
+    terminates?
+{
+    match src_off <= 945u64 && src_len <= 945u64 - src_off {
+        true ->
+            match dst_pos <= out.length && src_len <= out.length - dst_pos {
+                true -> copy_pool_slice(src_off, src_len, out, dst_pos),
+                _ -> dst_pos
+            },
+        _ -> dst_pos
+    }
+}
+
+machine write_byte_checked(
+    b: u8,
+    out: @mutable [u8],
+    dst_pos: u64
+) -> u64 {
+    match dst_pos < out.length {
+        true -> {
+            out[dst_pos] = b;
+            dst_pos + 1u64
+        },
+        _ -> dst_pos
+    }
+}
+
+// Writes `"{name}: {input} -> {output}"` for `stage_id` into `out` starting at
+// `dst_pos`. Returns the new end position on success, or `dst_pos` if `stage_id`
+// is invalid or `out` lacks capacity.
+public machine stage_write_label(
+    stage_id: u16,
+    out: @mutable [u8],
+    dst_pos: u64
+) -> u64
+    terminates?
+{
+    match stage_id >= 1u16 && stage_id <= STAGE_COUNT {
+        true -> {
+            let idx: u64 = stage_id as u64;
+            let no: u64 = STAGE_NAME_OFF[idx] as u64;
+            let nl: u64 = STAGE_NAME_LEN[idx] as u64;
+            let io: u64 = STAGE_IN_OFF[idx] as u64;
+            let il: u64 = STAGE_IN_LEN[idx] as u64;
+            let oo: u64 = STAGE_OUT_OFF[idx] as u64;
+            let ol: u64 = STAGE_OUT_LEN[idx] as u64;
+            let needed: u64 = nl + 2u64 + il + 4u64 + ol;
+            match dst_pos <= out.length && needed <= out.length - dst_pos {
+                true -> {
+                    let p1: u64 = write_pool_checked(no, nl, out, dst_pos);
+                    let p2: u64 = write_byte_checked(58u8, out, p1);
+                    let p3: u64 = write_byte_checked(32u8, out, p2);
+                    let p4: u64 = write_pool_checked(io, il, out, p3);
+                    let p5: u64 = write_byte_checked(32u8, out, p4);
+                    let p6: u64 = write_byte_checked(45u8, out, p5);
+                    let p7: u64 = write_byte_checked(62u8, out, p6);
+                    let p8: u64 = write_byte_checked(32u8, out, p7);
+                    write_pool_checked(oo, ol, out, p8)
+                },
+                _ -> dst_pos
+            }
+        },
+        _ -> dst_pos
+    }
+}
+
+machine pool_eq_slice(
+    src_off: u64,
+    src_len: u64,
+    buf: @[u8],
+    buf_off: u64
+) -> bool
+    requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off
+    terminates?
+{
+    cmp_loop(src_off, src_len, buf, buf_off, 0u64)
+
+    machine cmp_loop(
+        src_off: u64,
+        src_len: u64,
+        buf: @[u8],
+        buf_off: u64,
+        i: u64
+    ) -> bool
+        requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off && i <= src_len
+        terminates?
+    {
+        match i < src_len {
+            true ->
+                match STAGE_POOL[src_off + i] == buf[buf_off + i] {
+                    true -> cmp_loop(src_off, src_len, buf, buf_off, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine pool_eq_checked(
+    src_off: u64,
+    src_len: u64,
+    buf: @[u8],
+    buf_off: u64
+) -> bool
+    terminates?
+{
+    match src_off <= 945u64 && src_len <= 945u64 - src_off {
+        true ->
+            match buf_off <= buf.length && src_len <= buf.length - buf_off {
+                true -> pool_eq_slice(src_off, src_len, buf, buf_off),
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+machine match_colon_space(
+    buf: @[u8],
+    pos: u64
+) -> bool {
+    match buf.length >= 2u64 && pos <= buf.length - 2u64 {
+        true -> buf[pos] == 58u8 && buf[pos + 1u64] == 32u8,
+        _ -> false
+    }
+}
+
+machine match_arrow(
+    buf: @[u8],
+    pos: u64
+) -> bool {
+    match buf.length >= 4u64 && pos <= buf.length - 4u64 {
+        true -> buf[pos] == 32u8 && buf[pos + 1u64] == 45u8 && buf[pos + 2u64] == 62u8 && buf[pos + 3u64] == 32u8,
+        _ -> false
+    }
+}
+
+// Zero-allocation check whether `buf[buf_off .. buf_off + buf_len]` equals
+// `"{name}: {input} -> {output}"` for `stage_id`.
+public machine stage_matches_label(
+    stage_id: u16,
+    buf: @[u8],
+    buf_off: u64,
+    buf_len: u64
+) -> bool
+    terminates?
+{
+    match stage_id >= 1u16 && stage_id <= STAGE_COUNT {
+        true -> {
+            let idx: u64 = stage_id as u64;
+            let no: u64 = STAGE_NAME_OFF[idx] as u64;
+            let nl: u64 = STAGE_NAME_LEN[idx] as u64;
+            let io: u64 = STAGE_IN_OFF[idx] as u64;
+            let il: u64 = STAGE_IN_LEN[idx] as u64;
+            let oo: u64 = STAGE_OUT_OFF[idx] as u64;
+            let ol: u64 = STAGE_OUT_LEN[idx] as u64;
+            let expected: u64 = nl + 2u64 + il + 4u64 + ol;
+            match buf_len == expected && buf_off <= buf.length && expected <= buf.length - buf_off {
+                true -> check_after_name(no, nl, io, il, oo, ol, buf, buf_off),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine check_after_name(
+        no: u64,
+        nl: u64,
+        io: u64,
+        il: u64,
+        oo: u64,
+        ol: u64,
+        buf: @[u8],
+        buf_off: u64
+    ) -> bool
+        terminates?
+    {
+        match buf_off <= buf.length && nl <= buf.length - buf_off && pool_eq_checked(no, nl, buf, buf_off) {
+            true -> check_after_colon(io, il, oo, ol, buf, buf_off + nl),
+            _ -> false
+        }
+    }
+
+    machine check_after_colon(
+        io: u64,
+        il: u64,
+        oo: u64,
+        ol: u64,
+        buf: @[u8],
+        sep1: u64
+    ) -> bool
+        terminates?
+    {
+        match sep1 <= buf.length && 2u64 <= buf.length - sep1 && match_colon_space(buf, sep1) {
+            true -> check_after_input(io, il, oo, ol, buf, sep1 + 2u64),
+            _ -> false
+        }
+    }
+
+    machine check_after_input(
+        io: u64,
+        il: u64,
+        oo: u64,
+        ol: u64,
+        buf: @[u8],
+        in_pos: u64
+    ) -> bool
+        terminates?
+    {
+        match in_pos <= buf.length && il <= buf.length - in_pos && pool_eq_checked(io, il, buf, in_pos) {
+            true -> check_after_arrow(oo, ol, buf, in_pos + il),
+            _ -> false
+        }
+    }
+
+    machine check_after_arrow(
+        oo: u64,
+        ol: u64,
+        buf: @[u8],
+        sep2: u64
+    ) -> bool
+        terminates?
+    {
+        match sep2 <= buf.length && 4u64 <= buf.length - sep2 && match_arrow(buf, sep2) {
+            true -> pool_eq_checked(oo, ol, buf, sep2 + 4u64),
+            _ -> false
+        }
+    }
+}

@@ -1,0 +1,135 @@
+// Explicit compiler work counters and Build execution activity counters.
+// Mirrors `source-rust/subsystems/compiler/foundation/measurements/src/compile_timings/counters.rs` 1:1
+// in the self-host Omega subset using explicit caller-owned `[copy]` structs.
+
+public const BUILD_PURPOSE_SOURCE: u8 = 0u8;
+public const BUILD_PURPOSE_PROVIDER_DEFAULTS: u8 = 1u8;
+
+public data CompileWorkCounters [copy] {
+    kernel_verifications: u64;
+    join_prepares: u64;
+    join_plan_discards: u64;
+    result_summary_evals: u64;
+    compile_time_judgments: u64;
+    lowered_machines: u64;
+}
+
+public data BuildExecutionCounters [copy] {
+    source_executions: u64;
+    provider_default_executions: u64;
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match b <= max_u64 - a {
+        true -> a + b,
+        _ -> max_u64
+    }
+}
+
+machine sat_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a - b,
+        _ -> 0u64
+    }
+}
+
+public machine work_counters_zero(
+) -> CompileWorkCounters {
+    CompileWorkCounters {
+        kernel_verifications: 0u64,
+        join_prepares: 0u64,
+        join_plan_discards: 0u64,
+        result_summary_evals: 0u64,
+        compile_time_judgments: 0u64,
+        lowered_machines: 0u64
+    }
+}
+
+public machine record_kernel_verification(
+    c: @mutable CompileWorkCounters
+) {
+    c.kernel_verifications = sat_add_u64(c.kernel_verifications, 1u64);
+}
+
+public machine record_join_prepare(
+    c: @mutable CompileWorkCounters
+) {
+    c.join_prepares = sat_add_u64(c.join_prepares, 1u64);
+}
+
+public machine record_join_plan_discard(
+    c: @mutable CompileWorkCounters
+) {
+    c.join_plan_discards = sat_add_u64(c.join_plan_discards, 1u64);
+}
+
+public machine record_result_summary_eval(
+    c: @mutable CompileWorkCounters
+) {
+    c.result_summary_evals = sat_add_u64(c.result_summary_evals, 1u64);
+}
+
+public machine record_compile_time_judgment(
+    c: @mutable CompileWorkCounters
+) {
+    c.compile_time_judgments = sat_add_u64(c.compile_time_judgments, 1u64);
+}
+
+public machine record_lowered_machines(
+    c: @mutable CompileWorkCounters,
+    count: u64
+) {
+    c.lowered_machines = sat_add_u64(c.lowered_machines, count);
+}
+
+public machine work_counters_merge(
+    dst: @mutable CompileWorkCounters,
+    src: CompileWorkCounters
+) {
+    dst.kernel_verifications = sat_add_u64(dst.kernel_verifications, src.kernel_verifications);
+    dst.join_prepares = sat_add_u64(dst.join_prepares, src.join_prepares);
+    dst.join_plan_discards = sat_add_u64(dst.join_plan_discards, src.join_plan_discards);
+    dst.result_summary_evals = sat_add_u64(dst.result_summary_evals, src.result_summary_evals);
+    dst.compile_time_judgments = sat_add_u64(dst.compile_time_judgments, src.compile_time_judgments);
+    dst.lowered_machines = sat_add_u64(dst.lowered_machines, src.lowered_machines);
+}
+
+public machine work_counters_delta(
+    after: CompileWorkCounters,
+    before: CompileWorkCounters
+) -> CompileWorkCounters {
+    CompileWorkCounters {
+        kernel_verifications: sat_sub_u64(after.kernel_verifications, before.kernel_verifications),
+        join_prepares: sat_sub_u64(after.join_prepares, before.join_prepares),
+        join_plan_discards: sat_sub_u64(after.join_plan_discards, before.join_plan_discards),
+        result_summary_evals: sat_sub_u64(after.result_summary_evals, before.result_summary_evals),
+        compile_time_judgments: sat_sub_u64(after.compile_time_judgments, before.compile_time_judgments),
+        lowered_machines: sat_sub_u64(after.lowered_machines, before.lowered_machines)
+    }
+}
+
+public machine build_execution_counters_zero(
+) -> BuildExecutionCounters {
+    BuildExecutionCounters { source_executions: 0u64, provider_default_executions: 0u64 }
+}
+
+public machine record_build_execution(
+    c: @mutable BuildExecutionCounters,
+    purpose: u8
+) {
+    match purpose {
+        0u8 -> {
+            c.source_executions = sat_add_u64(c.source_executions, 1u64);
+        },
+        _ -> {
+            c.provider_default_executions = sat_add_u64(c.provider_default_executions, 1u64);
+        }
+    }
+}
