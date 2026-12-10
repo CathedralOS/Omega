@@ -1,0 +1,174 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/arrival_storage.rs`.
+
+public const ARR_ACCESS_NONE: u8 = 0u8;
+public const ARR_ACCESS_OWNED: u8 = 1u8;
+public const ARR_ACCESS_SHARED: u8 = 2u8;
+public const ARR_ACCESS_MUTABLE: u8 = 3u8;
+public const ARR_ACCESS_WRITE_ONLY: u8 = 4u8;
+
+public const ARR_MULT_UNRESTRICTED: u8 = 0u8;
+public const ARR_MULT_AFFINE: u8 = 1u8;
+public const ARR_MULT_LINEAR: u8 = 2u8;
+
+public data ArrivalTypeRow [copy] {
+    type_id: u32;
+    is_element_view: bool;
+    is_canonical_view_descriptor: bool;
+    is_view_descriptor: bool;
+    has_stored_ref_access: bool;
+    stored_ref_access: u8;
+    has_descriptor_value_access: bool;
+    descriptor_value_access: u8;
+    has_declared_access: bool;
+}
+
+public data ArrivalParamRow [copy] {
+    structural_type_id: u32;
+    access: u8;
+    multiplicity: u8;
+    has_projected_quals: bool;
+    all_projected_are_element_membership: bool;
+}
+
+data UniqueTypeHit [copy] {
+    unique: bool;
+    index: u64;
+}
+
+machine find_unique_arr_type_step(
+    types: @[ArrivalTypeRow],
+    idx: u64,
+    len: u64,
+    target: u32,
+    count: u64,
+    first_idx: u64
+) -> UniqueTypeHit
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> UniqueTypeHit { unique: count == 1u64, index: first_idx },
+        false -> {
+            transition types[idx].type_id != target {
+                true -> find_unique_arr_type_step(types, idx + 1u64, len, target, count, first_idx),
+                false -> {
+                    transition count == 0u64 {
+                        true -> find_unique_arr_type_step(types, idx + 1u64, len, target, 1u64, idx),
+                        false -> UniqueTypeHit { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine access_admits_referent(
+    outer: u8,
+    ceiling: u8
+) -> bool
+    terminates?
+{
+    transition outer == ARR_ACCESS_SHARED {
+        true -> {
+            ceiling == ARR_ACCESS_SHARED || ceiling == ARR_ACCESS_MUTABLE
+        },
+        false -> {
+            transition outer == ARR_ACCESS_MUTABLE {
+                true -> {
+                    ceiling == ARR_ACCESS_MUTABLE
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine is_reading_borrow(
+    access: u8
+) -> bool
+    terminates?
+{
+    access == ARR_ACCESS_SHARED || access == ARR_ACCESS_MUTABLE
+}
+
+// Single-lookup helper mirroring `view_descriptor_parameter`.
+machine view_descriptor_matches(
+    param: ArrivalParamRow,
+    decl: ArrivalTypeRow
+) -> bool
+    terminates?
+{
+    let reading: bool = is_reading_borrow(param.access);
+    let mult_ok: bool = param.multiplicity == ARR_MULT_UNRESTRICTED || param.multiplicity == ARR_MULT_AFFINE;
+    let proj_ok: bool = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
+    let shape_ok: bool = decl.is_canonical_view_descriptor || (decl.has_descriptor_value_access && access_admits_referent(
+        param.access,
+        decl.descriptor_value_access
+    ));
+    reading && mult_ok && proj_ok && shape_ok
+}
+
+// Single-lookup helper mirroring `borrowed_storage_reference_ceiling`.
+machine borrowed_storage_ceiling_for_decl(
+    param: ArrivalParamRow,
+    decl: ArrivalTypeRow
+) -> u8
+    terminates?
+{
+    let borrowed_ok: bool = param.access != ARR_ACCESS_OWNED && param.multiplicity == ARR_MULT_UNRESTRICTED && !decl.is_canonical_view_descriptor
+        && decl.has_stored_ref_access;
+    transition !borrowed_ok {
+        true -> ARR_ACCESS_NONE,
+        false -> {
+            transition param.access == ARR_ACCESS_SHARED && decl.stored_ref_access != ARR_ACCESS_WRITE_ONLY {
+                true -> ARR_ACCESS_SHARED,
+                false -> {
+                    transition param.access == ARR_ACCESS_MUTABLE {
+                        true -> decl.stored_ref_access,
+                        false -> ARR_ACCESS_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `descriptor_parameter_access(parameter, declarations)` with a single
+// declaration lookup per call.
+public machine descriptor_parameter_access(
+    param: ArrivalParamRow,
+    types: @[ArrivalTypeRow],
+    types_len: u64
+) -> u8
+    requires types_len <= types.length
+    terminates?
+{
+    let hit: UniqueTypeHit = find_unique_arr_type_step(types, 0u64, types_len, param.structural_type_id, 0u64, 0u64);
+    transition hit.unique && hit.index < types_len {
+        false -> ARR_ACCESS_NONE,
+        true -> {
+            let decl: ArrivalTypeRow = types[hit.index];
+            transition param.access == ARR_ACCESS_OWNED {
+                true -> {
+                    let proj_ok: bool = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
+                    transition proj_ok && decl.has_descriptor_value_access {
+                        true -> decl.descriptor_value_access,
+                        false -> ARR_ACCESS_NONE
+                    }
+                },
+                false -> {
+                    transition view_descriptor_matches(param, decl) {
+                        true -> param.access,
+                        false -> {
+                            transition decl.has_declared_access {
+                                true -> borrowed_storage_ceiling_for_decl(param, decl),
+                                false -> ARR_ACCESS_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

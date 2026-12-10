@@ -12,18 +12,18 @@ pub fn proof_provider_edges(
     scope: &ProofApplicationScope,
     providers: impl IntoIterator<Item = (BoundaryMachineId, MachineId)>,
 ) -> Result<Vec<(ProofDeclarationId, ProofDeclarationId)>, String> {
-    providers
-        .into_iter()
-        .map(|(boundary, body)| {
-            let requirement = scope
-                .callable_declaration(TargetMachineCallable::Boundary(boundary))
-                .ok_or("selected provider requirement lost its proof declaration")?;
-            let realization = scope
-                .callable_declaration(TargetMachineCallable::Machine(body))
-                .ok_or("selected provider body lost its proof declaration")?;
-            Ok((requirement, realization))
-        })
-        .collect()
+    let iter = providers.into_iter();
+    let mut edges = Vec::with_capacity(iter.size_hint().0);
+    for (boundary, body) in iter {
+        let requirement = scope
+            .callable_declaration(TargetMachineCallable::Boundary(boundary))
+            .ok_or("selected provider requirement lost its proof declaration")?;
+        let realization = scope
+            .callable_declaration(TargetMachineCallable::Machine(body))
+            .ok_or("selected provider body lost its proof declaration")?;
+        edges.push((requirement, realization));
+    }
+    Ok(edges)
 }
 
 pub fn invocation_declarations(
@@ -31,7 +31,8 @@ pub fn invocation_declarations(
     roots: &[ProofDeclarationId],
     machines: &[ProofDeclarationId],
 ) -> Vec<ProofDeclarationId> {
-    let mut dependencies = roots.to_vec();
+    let mut dependencies = Vec::with_capacity(roots.len() + machines.len());
+    dependencies.extend_from_slice(roots);
     dependencies.extend_from_slice(machines);
     scope.plan.declaration_closure(&dependencies)
 }

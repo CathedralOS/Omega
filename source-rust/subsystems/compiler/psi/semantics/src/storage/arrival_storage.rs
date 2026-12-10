@@ -80,15 +80,43 @@ pub fn borrowed_view_payload_parameter<'types>(
             || !borrowed_storage_parameter(parameter, std::iter::once(declaration)))
 }
 
-pub fn borrowed_storage_reference_ceiling<'types>(
+fn view_descriptor_parameter_for_declaration(
     parameter: &StructuralParameterDeclaration,
-    declarations: impl crate::StructuralDeclarations<'types>,
+    declaration: &terminal_psi::StructuralTypeDeclaration,
+) -> bool {
+    matches!(
+        parameter.access,
+        terminal_psi::reading_borrow_pair_pattern!()
+    ) && matches!(
+        parameter.multiplicity,
+        terminal_psi::StructuralMultiplicity::Unrestricted
+            | terminal_psi::StructuralMultiplicity::Affine
+    ) && (parameter.projected_qualifications.is_empty()
+        || matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+            && parameter
+                .projected_qualifications
+                .iter()
+                .all(|row| row.is_element_membership()))
+        && (declaration.shape.is_canonical_view_descriptor()
+            || crate::descriptors::descriptor_results::descriptor_value_access(
+                std::iter::once(declaration),
+                parameter.structural_type,
+                parameter.multiplicity,
+            )
+            .is_some_and(|ceiling| parameter.access.admits_referent(ceiling)))
+}
+
+fn borrowed_storage_reference_ceiling_for_declaration(
+    parameter: &StructuralParameterDeclaration,
+    declaration: &terminal_psi::StructuralTypeDeclaration,
 ) -> Option<terminal_psi::StructuralAccess> {
     use terminal_psi::StructuralAccess;
-    if !borrowed_storage_parameter(parameter, declarations.clone()) {
+    if parameter.access == StructuralAccess::Owned
+        || parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+        || declaration.shape.is_canonical_view_descriptor()
+    {
         return None;
     }
-    let declaration = declarations.find_declaration(parameter.structural_type)?;
     let inner = crate::stored_reference_access(&declaration.shape)?;
     match parameter.access {
         StructuralAccess::SharedBorrow if inner != StructuralAccess::WriteOnlyBorrow => {
@@ -97,6 +125,19 @@ pub fn borrowed_storage_reference_ceiling<'types>(
         StructuralAccess::MutableBorrow => Some(inner),
         _ => None,
     }
+}
+
+pub fn borrowed_storage_reference_ceiling<'types>(
+    parameter: &StructuralParameterDeclaration,
+    declarations: impl crate::StructuralDeclarations<'types>,
+) -> Option<terminal_psi::StructuralAccess> {
+    if parameter.access == terminal_psi::StructuralAccess::Owned
+        || parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+    {
+        return None;
+    }
+    let declaration = declarations.unique(parameter.structural_type)?;
+    borrowed_storage_reference_ceiling_for_declaration(parameter, declaration)
 }
 
 pub fn descriptor_parameter_access<'types>(
@@ -111,20 +152,19 @@ pub fn descriptor_parameter_access<'types>(
         ) {
             return None;
         }
-        crate::descriptors::descriptor_results::descriptor_value_access_in(
+        return crate::descriptors::descriptor_results::descriptor_value_access_in(
             declarations,
             parameter.structural_type,
             parameter.multiplicity,
-        )
-    } else if view_descriptor_parameter(parameter, declarations.clone()) {
+        );
+    }
+    let declaration = declarations.unique(parameter.structural_type)?;
+    if view_descriptor_parameter_for_declaration(parameter, declaration) {
         Some(parameter.access)
-    } else if declarations
-        .find_declaration(parameter.structural_type)
-        .is_some_and(|row| {
-            crate::references::reference_views::descriptor_declared_access(&row.shape).is_some()
-        })
+    } else if crate::references::reference_views::descriptor_declared_access(&declaration.shape)
+        .is_some()
     {
-        borrowed_storage_reference_ceiling(parameter, declarations)
+        borrowed_storage_reference_ceiling_for_declaration(parameter, declaration)
     } else {
         None
     }
