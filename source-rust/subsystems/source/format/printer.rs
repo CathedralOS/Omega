@@ -2413,45 +2413,45 @@ fn compute_delim_match(tokens: &[CodeToken<'_>]) -> Vec<u32> {
 /// argument lists (as opposed to comparison operators `<` / `>` or shifts `>>`).
 /// Stored as dense 1-based `u32` indices (`0` = none).
 fn compute_generic_brackets(tokens: &[CodeToken<'_>], delim_match: &[u32]) -> Vec<u32> {
-    let mut pairs = vec![0u32; tokens.len()];
-    for i in 0..tokens.len() {
-        if tokens[i].kind != TokenKind::Punctuation(PunctuationKind::Less) {
+    let mut matching_indexes = vec![0u32; tokens.len()];
+    for opening_index in 0..tokens.len() {
+        if tokens[opening_index].kind != TokenKind::Punctuation(PunctuationKind::Less) {
             continue;
         }
-        if !can_open_generics(tokens, i) {
+        if !can_open_generics(tokens, opening_index) {
             continue;
         }
-        if let Some(close) = match_generic_close(tokens, delim_match, i) {
-            pairs[i] = (close + 1) as u32;
-            pairs[close] = (i + 1) as u32;
+        if let Some(closing_index) = match_generic_close(tokens, delim_match, opening_index) {
+            matching_indexes[opening_index] = (closing_index + 1) as u32;
+            matching_indexes[closing_index] = (opening_index + 1) as u32;
         }
     }
-    pairs
+    matching_indexes
 }
 
-fn can_open_generics(tokens: &[CodeToken<'_>], lt_idx: usize) -> bool {
-    if lt_idx == 0 {
+fn can_open_generics(tokens: &[CodeToken<'_>], opening_index: usize) -> bool {
+    if opening_index == 0 {
         return false;
     }
-    let prev = &tokens[lt_idx - 1];
+    let previous_token = &tokens[opening_index - 1];
     // Turbofish `::<T>`.
-    if prev.kind == TokenKind::Punctuation(PunctuationKind::ColonColon) {
+    if previous_token.kind == TokenKind::Punctuation(PunctuationKind::ColonColon) {
         return true;
     }
     // Generic declaration or capitalized type name (`Foo<T>`, `machine bar<T>`, `data Baz<T>`).
-    if prev.kind == TokenKind::Identifier {
-        let starts_upper = prev
+    if previous_token.kind == TokenKind::Identifier {
+        let starts_with_uppercase = previous_token
             .text
             .as_bytes()
             .first()
             .is_some_and(u8::is_ascii_uppercase);
-        if starts_upper {
+        if starts_with_uppercase {
             return true;
         }
         // Lowercase generic machine/function name in declaration: `machine foo<T>(...)`.
-        if lt_idx >= 2
+        if opening_index >= 2
             && matches!(
-                tokens[lt_idx - 2].kind,
+                tokens[opening_index - 2].kind,
                 TokenKind::Keyword(KeywordKind::Machine | KeywordKind::Data)
             )
         {
@@ -2460,53 +2460,53 @@ fn can_open_generics(tokens: &[CodeToken<'_>], lt_idx: usize) -> bool {
     }
     // `machine<T>` / `data<T>` / `domain<T>`.
     matches!(
-        prev.kind,
+        previous_token.kind,
         TokenKind::Keyword(KeywordKind::Machine | KeywordKind::Data)
-    ) || (prev.kind == TokenKind::Identifier && prev.text == "domain")
+    ) || (previous_token.kind == TokenKind::Identifier && previous_token.text == "domain")
 }
 
 fn match_generic_close(
     tokens: &[CodeToken<'_>],
     delim_match: &[u32],
-    lt_idx: usize,
+    opening_index: usize,
 ) -> Option<usize> {
-    let mut angle = 0usize;
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut i = lt_idx;
-    while i < tokens.len() {
-        let kind = tokens[i].kind;
-        if paren == 0
-            && bracket == 0
+    let mut generic_depth = 0usize;
+    let mut parenthesis_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut token_index = opening_index;
+    while token_index < tokens.len() {
+        let token_kind = tokens[token_index].kind;
+        if parenthesis_depth == 0
+            && bracket_depth == 0
             && matches!(
-                kind,
+                token_kind,
                 TokenKind::Punctuation(PunctuationKind::LeftParen | PunctuationKind::LeftBracket)
             )
-            && delim_match[i] != 0
+            && delim_match[token_index] != 0
         {
-            i = delim_match[i] as usize;
+            token_index = delim_match[token_index] as usize;
             continue;
         }
-        match kind {
-            TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+        match token_kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
             TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                if paren == 0 {
+                if parenthesis_depth == 0 {
                     return None;
                 }
-                paren -= 1;
+                parenthesis_depth -= 1;
             }
-            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
             TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                if bracket == 0 {
+                if bracket_depth == 0 {
                     return None;
                 }
-                bracket -= 1;
+                bracket_depth -= 1;
             }
             TokenKind::Punctuation(
                 PunctuationKind::LeftBrace
                 | PunctuationKind::RightBrace
                 | PunctuationKind::Semicolon,
-            ) if paren == 0 && bracket == 0 => {
+            ) if parenthesis_depth == 0 && bracket_depth == 0 => {
                 return None;
             }
             TokenKind::Punctuation(
@@ -2516,18 +2516,22 @@ fn match_generic_close(
                 | PunctuationKind::ExclamationEqual
                 | PunctuationKind::LessEqual
                 | PunctuationKind::GreaterEqual,
-            ) if paren == 0 && bracket == 0 => {
+            ) if parenthesis_depth == 0 && bracket_depth == 0 => {
                 return None;
             }
-            TokenKind::Punctuation(PunctuationKind::Less) if paren == 0 && bracket == 0 => {
-                angle += 1;
+            TokenKind::Punctuation(PunctuationKind::Less)
+                if parenthesis_depth == 0 && bracket_depth == 0 =>
+            {
+                generic_depth += 1;
             }
-            TokenKind::Punctuation(PunctuationKind::Greater) if paren == 0 && bracket == 0 => {
-                angle -= 1;
-                if angle == 0 {
+            TokenKind::Punctuation(PunctuationKind::Greater)
+                if parenthesis_depth == 0 && bracket_depth == 0 =>
+            {
+                generic_depth -= 1;
+                if generic_depth == 0 {
                     // Confirm a plausible token follows the closing `>`.
-                    return if valid_after_generic_close(tokens, i) {
-                        Some(i)
+                    return if valid_after_generic_close(tokens, token_index) {
+                        Some(token_index)
                     } else {
                         None
                     };
@@ -2535,16 +2539,16 @@ fn match_generic_close(
             }
             _ => {}
         }
-        i += 1;
+        token_index += 1;
     }
     None
 }
 
-fn valid_after_generic_close(tokens: &[CodeToken<'_>], gt_idx: usize) -> bool {
-    let Some(next) = tokens.get(gt_idx + 1) else {
+fn valid_after_generic_close(tokens: &[CodeToken<'_>], closing_index: usize) -> bool {
+    let Some(following_token) = tokens.get(closing_index + 1) else {
         return true;
     };
-    match next.kind {
+    match following_token.kind {
         TokenKind::Punctuation(
             PunctuationKind::LeftParen
             | PunctuationKind::LeftBrace
@@ -2565,7 +2569,7 @@ fn valid_after_generic_close(tokens: &[CodeToken<'_>], gt_idx: usize) -> bool {
         TokenKind::Keyword(KeywordKind::As) => true,
         TokenKind::Identifier => {
             matches!(
-                next.text,
+                following_token.text,
                 "in" | "satisfies"
                     | "requires"
                     | "ensures"
@@ -2577,7 +2581,7 @@ fn valid_after_generic_close(tokens: &[CodeToken<'_>], gt_idx: usize) -> bool {
                     | "suspends"
                     | "access"
                     | "where"
-            ) || next
+            ) || following_token
                 .text
                 .as_bytes()
                 .first()
