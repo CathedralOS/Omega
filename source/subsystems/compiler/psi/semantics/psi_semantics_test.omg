@@ -132,3 +132,39 @@ machine test_work_budget_exhaustion_replenish_and_atomic_refusal()
 
     require_true(exh_ok && refusal_ok && retry_ok && ovf_ok);
 }
+
+// Tests O(1) dense direct-indexed work attribution tables matching Rust `WorkAttributionMap`.
+machine test_work_dense_direct_indexed_attribution()
+    satisfies PsiSemanticsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable meter: |wk|::WorkMeter = |wk|::work_meter_with_budget(4u64);
+    mutable ops: [|wk|::WorkAttribution; 16];
+    mutable edges: [|wk|::WorkAttribution; 16];
+
+    let o1: |wk|::WorkChargeOutcome = |wk|::work_dense_meter_charge_operation(@mutable meter, @mutable ops[..], 5u64, true);
+    let o2: |wk|::WorkChargeOutcome = |wk|::work_dense_meter_charge_operation(@mutable meter, @mutable ops[..], 5u64, true);
+    let o3: |wk|::WorkChargeOutcome = |wk|::work_dense_meter_charge_terminator(@mutable meter, @mutable edges[..], false, 3u64, true);
+
+    // Refused payment leaves dense tables and counters atomic.
+    let o_ref: |wk|::WorkChargeOutcome = |wk|::work_dense_meter_charge_operation(@mutable meter, @mutable ops[..], 9u64, false);
+    let r9_before: |wk|::WorkAttributionResult = |wk|::work_dense_usage_at(@ops[..], @edges[..], |wk|::work_site_operation(9u64));
+
+    mutable allowed: [u64; 2];
+    allowed[0] = 3u64;
+    allowed[1] = 7u64;
+    let o_unowned: |wk|::WorkChargeOutcome = |wk|::work_dense_meter_charge_edge(@mutable meter, @mutable edges[..], 12u64, @allowed[..], true);
+    let o_edge7: |wk|::WorkChargeOutcome = |wk|::work_dense_meter_charge_edge(@mutable meter, @mutable edges[..], 7u64, @allowed[..], true);
+    let o_exh: |wk|::WorkChargeOutcome = |wk|::work_dense_meter_charge_operation(@mutable meter, @mutable ops[..], 1u64, true);
+
+    let r5: |wk|::WorkAttributionResult = |wk|::work_dense_usage_at(@ops[..], @edges[..], |wk|::work_site_operation(5u64));
+    let r3: |wk|::WorkAttributionResult = |wk|::work_dense_usage_at(@ops[..], @edges[..], |wk|::work_site_edge(3u64));
+    let r7: |wk|::WorkAttributionResult = |wk|::work_dense_usage_at(@ops[..], @edges[..], |wk|::work_site_edge(7u64));
+    let r_oob: |wk|::WorkAttributionResult = |wk|::work_dense_usage_at(@ops[..], @edges[..], |wk|::work_site_operation(99u64));
+
+    require_true(o1.error == |wk|::WORK_ERR_NONE && o2.error == |wk|::WORK_ERR_NONE && o3.error == |wk|::WORK_ERR_NONE && o_ref.error == |wk|::WORK_ERR_PAYMENT_REFUSED
+        && !r9_before.found && o_unowned.error == |wk|::WORK_ERR_EDGE_NOT_OWNED && o_edge7.error == |wk|::WORK_ERR_NONE && o_exh.error == |wk|::WORK_ERR_EXHAUSTED
+        && meter.total_units == 4u64 && meter.work_remaining == 0u64 && meter.entry_count == 3u64 && r5.found && r5.attribution.executions == 2u64
+        && r5.attribution.units == 2u64 && r3.found && r3.attribution.executions == 1u64 && r7.found && r7.attribution.executions == 1u64 && !r_oob.found);
+}
