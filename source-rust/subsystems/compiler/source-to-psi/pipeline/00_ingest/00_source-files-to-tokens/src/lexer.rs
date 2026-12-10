@@ -46,7 +46,7 @@ pub fn lex_unit_reusing<'source>(
     source: &'source str,
     scratch: &mut tokens::TokenScratch,
 ) -> Result<TokenStream<'source>, LexError> {
-    let capacity = source.len().saturating_div(3).max(16);
+    let capacity = source.len().saturating_mul(2).saturating_div(5).max(16);
     let mut tokens = TokenStream::with_scratch(source, capacity, scratch);
     match ByteScanner::new(source).fill_tokens(&mut tokens) {
         Ok(()) => Ok(tokens),
@@ -94,6 +94,18 @@ const FAST_TOKEN_KIND: [TokenKind; 256] = {
     }
     table[b'_' as usize] = TokenKind::Identifier;
 
+    let mut b = b'0';
+    while b <= b'9' {
+        table[b as usize] = TokenKind::NumericLiteral(NumericLiteralKind::Integer(
+            IntegerLiteralKind {
+                base: NumericBase::Decimal,
+                empty_digits: false,
+                has_suffix: false,
+            },
+        ));
+        b += 1;
+    }
+
     table[b'(' as usize] = TokenKind::Punctuation(PunctuationKind::LeftParen);
     table[b')' as usize] = TokenKind::Punctuation(PunctuationKind::RightParen);
     table[b',' as usize] = TokenKind::Punctuation(PunctuationKind::Comma);
@@ -128,80 +140,94 @@ const FAST_TOKEN_KIND: [TokenKind; 256] = {
     table
 };
 
-/// Collision-free 64-entry perfect hash table for all 28 Omega keywords.
-/// Hash function: `((bytes[0] as usize).wrapping_mul(25) ^ bytes.len()) & 63`.
-///
-/// Every keyword of length <= 8 is verified with a single masked `u64` compare.
-/// The 3 longer keywords (`capability`, `transition`, `calling_convention`) are
-/// verified inline with integer loads (zero `memcmp` calls).
-/// Compact 16-byte (power-of-two) slot for the 64-entry perfect hash table (1 KiB total).
+/// Compact 16-byte aligned slot for the 128-entry perfect hash table (2 KiB total).
 #[derive(Clone, Copy)]
-#[repr(align(16))]
+#[repr(C, align(16))]
 struct KeywordSlot {
     word: u64,
     kind: TokenKind,
     len: u8,
     shift: u8,
+    _pad: u16,
 }
 
 const EMPTY_KW_SLOT: KeywordSlot = KeywordSlot {
-    word: 0,
+    word: u64::MAX,
     kind: TokenKind::Identifier,
     len: 0,
     shift: 0,
+    _pad: 0,
 };
 
-const KEYWORD_ENTRIES: &[(&[u8], KeywordKind)] = &[
-    (b"as", KeywordKind::As),
-    (b"calling_convention", KeywordKind::CallingConvention),
-    (b"capability", KeywordKind::Capability),
-    (b"contains", KeywordKind::Contains),
-    (b"data", KeywordKind::Data),
-    (b"else", KeywordKind::Else),
-    (b"false", KeywordKind::False),
-    (b"foreign", KeywordKind::Foreign),
-    (b"host", KeywordKind::Host),
-    (b"if", KeywordKind::If),
-    (b"let", KeywordKind::Let),
-    (b"library", KeywordKind::Library),
-    (b"loop", KeywordKind::Loop),
-    (b"machine", KeywordKind::Machine),
-    (b"match", KeywordKind::Match),
-    (b"owns", KeywordKind::Owns),
-    (b"platform", KeywordKind::Platform),
-    (b"public", KeywordKind::Public),
-    (b"return", KeywordKind::Return),
-    (b"self", KeywordKind::SelfValue),
-    (b"state", KeywordKind::State),
-    (b"struct", KeywordKind::Struct),
-    (b"target", KeywordKind::Target),
-    (b"transition", KeywordKind::Transition),
-    (b"true", KeywordKind::True),
-    (b"use", KeywordKind::Use),
-    (b"when", KeywordKind::When),
-    (b"while", KeywordKind::While),
+#[inline(always)]
+const fn fast_multi_slot(w16: u16, len: usize) -> usize {
+    (((w16 as usize) ^ (len << 8)).wrapping_mul(46189) >> 11) & 127
+}
+
+const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
+    (b"as", TokenKind::Keyword(KeywordKind::As)),
+    (b"calling_convention", TokenKind::Keyword(KeywordKind::CallingConvention)),
+    (b"capability", TokenKind::Keyword(KeywordKind::Capability)),
+    (b"contains", TokenKind::Keyword(KeywordKind::Contains)),
+    (b"data", TokenKind::Keyword(KeywordKind::Data)),
+    (b"else", TokenKind::Keyword(KeywordKind::Else)),
+    (b"false", TokenKind::Keyword(KeywordKind::False)),
+    (b"foreign", TokenKind::Keyword(KeywordKind::Foreign)),
+    (b"host", TokenKind::Keyword(KeywordKind::Host)),
+    (b"if", TokenKind::Keyword(KeywordKind::If)),
+    (b"let", TokenKind::Keyword(KeywordKind::Let)),
+    (b"library", TokenKind::Keyword(KeywordKind::Library)),
+    (b"loop", TokenKind::Keyword(KeywordKind::Loop)),
+    (b"machine", TokenKind::Keyword(KeywordKind::Machine)),
+    (b"match", TokenKind::Keyword(KeywordKind::Match)),
+    (b"owns", TokenKind::Keyword(KeywordKind::Owns)),
+    (b"platform", TokenKind::Keyword(KeywordKind::Platform)),
+    (b"public", TokenKind::Keyword(KeywordKind::Public)),
+    (b"return", TokenKind::Keyword(KeywordKind::Return)),
+    (b"self", TokenKind::Keyword(KeywordKind::SelfValue)),
+    (b"state", TokenKind::Keyword(KeywordKind::State)),
+    (b"struct", TokenKind::Keyword(KeywordKind::Struct)),
+    (b"target", TokenKind::Keyword(KeywordKind::Target)),
+    (b"transition", TokenKind::Keyword(KeywordKind::Transition)),
+    (b"true", TokenKind::Keyword(KeywordKind::True)),
+    (b"use", TokenKind::Keyword(KeywordKind::Use)),
+    (b"when", TokenKind::Keyword(KeywordKind::When)),
+    (b"while", TokenKind::Keyword(KeywordKind::While)),
+    // All 24 unambiguous two-byte punctuation operators (`<<` and `..` can extend to 3 bytes)
+    (b"::", TokenKind::Punctuation(PunctuationKind::ColonColon)),
+    (b"==", TokenKind::Punctuation(PunctuationKind::EqualEqual)),
+    (b"!=", TokenKind::Punctuation(PunctuationKind::ExclamationEqual)),
+    (b">=", TokenKind::Punctuation(PunctuationKind::GreaterEqual)),
+    (b"&&", TokenKind::Punctuation(PunctuationKind::AndAnd)),
+    (b"||", TokenKind::Punctuation(PunctuationKind::PipePipe)),
+    (b"+%", TokenKind::Punctuation(PunctuationKind::PlusWrapping)),
+    (b"+|", TokenKind::Punctuation(PunctuationKind::PlusSaturating)),
+    (b"+!", TokenKind::Punctuation(PunctuationKind::PlusTrapping)),
+    (b"+=", TokenKind::Punctuation(PunctuationKind::PlusEqual)),
+    (b"->", TokenKind::Punctuation(PunctuationKind::Arrow)),
+    (b"-%", TokenKind::Punctuation(PunctuationKind::MinusWrapping)),
+    (b"-|", TokenKind::Punctuation(PunctuationKind::MinusSaturating)),
+    (b"-!", TokenKind::Punctuation(PunctuationKind::MinusTrapping)),
+    (b"-=", TokenKind::Punctuation(PunctuationKind::MinusEqual)),
+    (b"*%", TokenKind::Punctuation(PunctuationKind::AsteriskWrapping)),
+    (b"*|", TokenKind::Punctuation(PunctuationKind::AsteriskSaturating)),
+    (b"*!", TokenKind::Punctuation(PunctuationKind::AsteriskTrapping)),
+    (b"*=", TokenKind::Punctuation(PunctuationKind::AsteriskEqual)),
+    (b"%%", TokenKind::Punctuation(PunctuationKind::PercentWrapping)),
+    (b"%|", TokenKind::Punctuation(PunctuationKind::PercentSaturating)),
+    (b"%!", TokenKind::Punctuation(PunctuationKind::PercentTrapping)),
+    (b"%=", TokenKind::Punctuation(PunctuationKind::PercentEqual)),
+    (b"<=", TokenKind::Punctuation(PunctuationKind::LessEqual)),
 ];
 
-/// Compact 128-byte (2 cache lines) prefilter storing `(first as u16) | ((len as u16) << 8)`.
-const KW_FIRST_LEN: [u16; 64] = {
-    let mut table = [0u16; 64];
+const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
+    let mut table = [EMPTY_KW_SLOT; 128];
     let mut i = 0;
-    while i < KEYWORD_ENTRIES.len() {
-        let (bytes, _) = KEYWORD_ENTRIES[i];
-        let slot = ((bytes[0] as usize).wrapping_mul(25) ^ bytes.len()) & 63;
-        assert!(table[slot] == 0, "keyword perfect hash collision");
-        table[slot] = (bytes[0] as u16) | ((bytes.len() as u16) << 8);
-        i += 1;
-    }
-    table
-};
-
-const KEYWORD_HASH_TABLE: [KeywordSlot; 64] = {
-    let mut table = [EMPTY_KW_SLOT; 64];
-    let mut i = 0;
-    while i < KEYWORD_ENTRIES.len() {
-        let (bytes, kw) = KEYWORD_ENTRIES[i];
-        let slot = ((bytes[0] as usize).wrapping_mul(25) ^ bytes.len()) & 63;
+    while i < FAST_MULTI_ENTRIES.len() {
+        let (bytes, kind) = FAST_MULTI_ENTRIES[i];
+        let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
+        let slot = fast_multi_slot(w16, bytes.len());
+        assert!(table[slot].word == u64::MAX, "fast multi perfect hash collision");
         let mut word = 0u64;
         let mut j = 0;
         let n = if bytes.len() < 8 { bytes.len() } else { 8 };
@@ -216,25 +242,27 @@ const KEYWORD_HASH_TABLE: [KeywordSlot; 64] = {
         };
         table[slot] = KeywordSlot {
             word,
-            kind: TokenKind::Keyword(kw),
+            kind,
             len: if bytes.len() <= 8 {
                 bytes.len() as u8
             } else {
-                0
+                0xFF
             },
             shift,
+            _pad: 0,
         };
         i += 1;
     }
     table
 };
 
-const KEYWORD_BYTES_TABLE: [&[u8]; 64] = {
-    let mut table: [&[u8]; 64] = [b""; 64];
+const KEYWORD_BYTES_TABLE: [&[u8]; 128] = {
+    let mut table: [&[u8]; 128] = [b""; 128];
     let mut i = 0;
-    while i < KEYWORD_ENTRIES.len() {
-        let (bytes, _) = KEYWORD_ENTRIES[i];
-        let slot = ((bytes[0] as usize).wrapping_mul(25) ^ bytes.len()) & 63;
+    while i < FAST_MULTI_ENTRIES.len() {
+        let (bytes, _) = FAST_MULTI_ENTRIES[i];
+        let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
+        let slot = fast_multi_slot(w16, bytes.len());
         table[slot] = bytes;
         i += 1;
     }
@@ -276,8 +304,7 @@ impl<'source> ByteScanner<'source> {
         // Stage 1: classify 64 bytes in SIMD registers into `ws`, `ident_cont`, `digit`,
         //          `simple_punct`, and `maybe_multi` bitmasks.
         // Stage 2: compute `starts` and `bad` (complex token starts), then drain every
-        //          contiguous run of safe tokens via `extend_source_exact` (single reserve,
-        //          register-resident pointer bump, zero per-token capacity checks or flags).
+        //          contiguous run of safe tokens directly.
         while self.offset + 72 <= len {
             let chunk_start = self.offset;
             let window: &[u8; 72] = bytes[chunk_start..chunk_start + 72]
@@ -292,127 +319,102 @@ impl<'source> ByteScanner<'source> {
             let other = !(m.ws | m.ident_cont);
             let mut starts = ws_starts | id_starts | other;
 
-            let always_complex = !(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi);
-            let bad = always_complex
-                | ((always_complex >> 1) & m.ident_cont)
-                | (m.maybe_multi & ((other | m.digit) >> 1))
-                | (id_starts & m.digit);
-
-            // Fast path: drain runs of guaranteed-safe tokens strictly before the chunk's
-            // final token (`last_bit`) and strictly before any `bad` token.
-            let mut rem_bad = bad;
-            while starts != 0 {
-                // Find the last set bit in `starts` (the chunk-tail token, which may cross 64B).
-                let last_bit = 63 - starts.leading_zeros();
-                let stop_bit = if rem_bad != 0 {
-                    rem_bad.trailing_zeros().min(last_bit)
-                } else {
-                    last_bit
-                };
-
-                let safe_mask = starts & ((1u64 << stop_bit) - 1);
-                let fast_count = safe_mask.count_ones() as usize;
-                if fast_count > 0 {
-                    starts = emit_fast_run(window, chunk_start, starts, fast_count, tokens);
-                }
-
-                let cur_bit = starts.trailing_zeros() as usize;
-                let start = chunk_start + cur_bit;
-                let first = chunk[cur_bit & 63];
-
-                if cur_bit == last_bit as usize && ((rem_bad >> cur_bit) & 1 == 0) {
-                    // Chunk-tail non-bad token (ws, ident, simple_punct, or maybe_multi at tail).
-                    if ((m.maybe_multi >> cur_bit) & 1) != 0 {
-                        self.offset = start;
-                        self.scan_complex_in_chunk(start, first, cur_bit, m.ident_cont, tokens)?;
-                    } else if ((m.ws >> cur_bit) & 1) != 0 {
-                        self.offset = chunk_end;
-                        if matches!(window[64], b' ' | b'\t' | b'\r' | b'\n') {
-                            self.extend_ws();
-                        }
-                        tokens
-                            .push_source_fast(TokenKind::Whitespace, Span::new(start, self.offset));
-                    } else if ((m.ident_cont >> cur_bit) & 1) != 0 {
-                        if first == b'r' && cur_bit == 63 && matches!(window[64], b'"' | b'#') {
-                            self.offset = chunk_end;
-                            if let Some(raw_end) = self.raw_quote_end() {
-                                return Err(LexError::outside_lexical_profile(Span::new(
-                                    start, raw_end,
-                                )));
-                            }
-                        }
-                        self.offset = chunk_end;
-                        if is_identifier_continue(window[64]) {
-                            self.extend_ident();
-                        }
-                        let kw_kind = classify_ident_or_keyword(&bytes[start..self.offset]);
-                        tokens.push_source_fast(kw_kind, Span::new(start, self.offset));
+            let always_complex =
+                !(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
+            let cc = m.colon & (m.colon >> 1);
+            let aa = m.amp & (m.amp >> 1);
+            let pair_iso = cc | aa;
+            let bad_iso = if ((cc & (cc >> 1)) | (aa & (aa >> 1))) != 0 {
+                pair_iso
+            } else {
+                starts &= !(pair_iso << 1);
+                0
+            };
+            let digit_starts = id_starts & m.digit;
+            let bad_digit_inside = m.digit & (((m.ident_cont & !m.digit) | m.maybe_multi) >> 1);
+            let mut bad_digits = 0u64;
+            if digit_starts != 0 && bad_digit_inside != 0 {
+                let mut ds = digit_starts;
+                while ds != 0 {
+                    let d = ds.trailing_zeros() as usize;
+                    ds &= ds - 1;
+                    let rem = (!m.ident_cont) >> d;
+                    if rem == 0 {
+                        bad_digits |= 1u64 << d;
                     } else {
-                        self.offset = start + 1;
-                        tokens.push_source_fast(
-                            FAST_TOKEN_KIND[first as usize],
-                            Span::new(start, self.offset),
-                        );
-                    }
-                    break;
-                }
-
-                // Inline fast handling for the two most frequent complex tokens:
-                // 1) Multi-byte punctuation (`::`, `->`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, etc.)
-                if (m.maybe_multi >> (cur_bit & 63)) & 1 != 0 && first != b'.' {
-                    let (punct, width) = scan_multi_punct(first, &window[cur_bit & 63..]);
-                    let end = start + width;
-                    tokens.push_source_fast(TokenKind::Punctuation(punct), Span::new(start, end));
-                    self.offset = end;
-                    if end >= chunk_end {
-                        break;
-                    }
-                    let next_bit = end - chunk_start;
-                    let keep = u64::MAX << next_bit;
-                    starts &= keep;
-                    rem_bad &= keep;
-                    continue;
-                }
-
-                // 2) Plain decimal integers (`0`, `1`, `42`, `256`) verified purely via bitmasks.
-                if (m.digit >> (cur_bit & 63)) & 1 != 0 {
-                    let rem = (!m.ident_cont) >> cur_bit;
-                    if rem != 0 {
                         let run = rem.trailing_zeros() as usize;
-                        let end_bit = cur_bit + run;
-                        let run_mask = ((1u64 << run) - 1) << cur_bit;
-                        if (m.digit & run_mask) == run_mask && window[end_bit & 63] != b'.' {
-                            let end = chunk_start + end_bit;
-                            tokens.push_source_fast(
-                                TokenKind::NumericLiteral(NumericLiteralKind::Integer(
-                                    IntegerLiteralKind {
-                                        base: NumericBase::Decimal,
-                                        empty_digits: false,
-                                        has_suffix: false,
-                                    },
-                                )),
-                                Span::new(start, end),
-                            );
-                            self.offset = end;
-                            let keep = u64::MAX << end_bit;
-                            starts &= keep;
-                            rem_bad &= keep;
-                            continue;
+                        let end_bit = d + run;
+                        let run_mask = ((1u64 << run) - 1) << d;
+                        if (m.digit & run_mask) != run_mask || simd::load_u8(window, end_bit) == b'.'
+                        {
+                            bad_digits |= 1u64 << d;
                         }
                     }
                 }
-
-                // Complex token at `start` (numbers, `.`, `/`, `"`, `#`, `r"`, invalid).
-                self.offset = start;
-                self.scan_complex_in_chunk(start, first, cur_bit, m.ident_cont, tokens)?;
-                if self.offset >= chunk_end {
-                    break;
-                }
-                let next_bit = self.offset - chunk_start;
-                let keep = u64::MAX << next_bit;
-                starts = (starts & keep) | (1u64 << next_bit);
-                rem_bad &= keep;
             }
+            let maybe_pair = m.maybe_multi & ((m.maybe_multi | m.digit) >> 1);
+            let mut bad = always_complex
+                | ((always_complex >> 1) & m.ident_cont)
+                | maybe_pair
+                | bad_digits
+                | bad_iso;
+
+            // Pre-merge unambiguous 2-byte punctuation operators (`::`, `->`, `==`, `!=`,
+            // `<=`, `>=`, `&&`, `||`, `+=`, `-=`, etc.) branchlessly into `starts` so they
+            // flow through the fast loop without fragmenting the chunk.
+            if maybe_pair != 0 {
+                let mut pm = maybe_pair;
+                while pm != 0 {
+                    let p = pm.trailing_zeros() as usize;
+                    let w16 = simd::load_u16_le(window, p);
+                    let kw = KEYWORD_HASH_TABLE[fast_multi_slot(w16, 2)];
+                    let is_op2 = (kw.len == 2) & ((kw.word as u16) == w16);
+                    let c0 = w16 as u8;
+                    let is_single = !is_op2 & (c0 != b'.') & (c0 != b'<');
+                    let op2_bit = if is_op2 { 1u64 << p } else { 0 };
+                    let single_bit = if is_single { 1u64 << p } else { 0 };
+                    let skip_next = is_op2
+                        | (w16 == u16::from_le_bytes(*b"<<"))
+                        | (w16 == u16::from_le_bytes(*b".."));
+                    starts &= !(op2_bit << 1);
+                    bad &= !(op2_bit | (op2_bit << 1) | single_bit);
+                    if skip_next {
+                        pm &= !(1u64 << (p + 1));
+                    }
+                    pm &= pm - 1;
+                }
+            }
+
+            let last_bit = 63 - starts.leading_zeros();
+
+            // Fast path when no complex tokens remain strictly before `last_bit` (~82%+ of chunks):
+            // drain all tokens strictly before `last_bit` in one tight register-resident loop,
+            // then resume the next 64-byte window at `chunk_start + last_bit`.
+            let safe_bad = bad & ((1u64 << last_bit) - 1);
+            if safe_bad == 0 && last_bit > 0 {
+                let mut s = starts;
+                let mut bit = s.trailing_zeros() as usize;
+                let limit = last_bit as usize;
+                while bit < limit {
+                    let rest = s & (s - 1);
+                    let next_b = rest.trailing_zeros() as usize;
+                    let word = simd::load_u64_le(window, bit);
+                    let tok_len = next_b.wrapping_sub(bit);
+                    let kind = resolve_fast_kind_word(window, bit, word, tok_len);
+                    tokens.push_source_fast(
+                        kind,
+                        Span::new(chunk_start + bit, chunk_start + next_b),
+                    );
+                    s = rest;
+                    bit = next_b;
+                }
+                self.offset = chunk_start + limit;
+                continue;
+            }
+
+            // Complex-chunk path outlined so the `safe_bad == 0` hot loop keeps all tables,
+            // masks, and token-stream pointers in registers without spilling.
+            self.scan_chunk_with_complex(window, chunk_start, m, starts, bad, last_bit, tokens)?;
             if self.offset < chunk_end {
                 self.offset = chunk_end;
             }
@@ -420,6 +422,140 @@ impl<'source> ByteScanner<'source> {
 
         // Handle remaining < 72 trailing bytes with the exact same semantics.
         self.fill_tokens_scalar(tokens)
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn scan_chunk_with_complex(
+        &mut self,
+        window: &[u8; 72],
+        chunk_start: usize,
+        m: simd::ChunkMasks,
+        mut starts: u64,
+        bad: u64,
+        last_bit: u32,
+        tokens: &mut TokenStream<'source>,
+    ) -> Result<(), LexError> {
+        let bytes = self.source.as_bytes();
+        let chunk_end = chunk_start + 64;
+        let mut rem_bad = bad;
+        while starts != 0 {
+            let stop_bit = if rem_bad != 0 {
+                rem_bad.trailing_zeros().min(last_bit)
+            } else {
+                last_bit
+            };
+
+            let mut bit = starts.trailing_zeros() as usize;
+            if bit < stop_bit as usize {
+                let (new_s, new_bit) = emit_fast_run(
+                    window,
+                    chunk_start,
+                    starts,
+                    bit,
+                    stop_bit as usize,
+                    tokens,
+                );
+                starts = new_s;
+                bit = new_bit;
+            }
+
+            let cur_bit = bit;
+            let start = chunk_start + cur_bit;
+            let first = simd::load_u8(window, cur_bit & 63);
+
+            if cur_bit == last_bit as usize && ((rem_bad >> cur_bit) & 1 == 0) {
+                if (((m.maybe_multi | m.colon | m.amp | m.digit) >> cur_bit) & 1) != 0 {
+                    self.offset = start;
+                    self.scan_complex_in_chunk(start, first, cur_bit, m.ident_cont, tokens)?;
+                } else if ((m.ws >> cur_bit) & 1) != 0 {
+                    self.offset = chunk_end;
+                    if matches!(window[64], b' ' | b'\t' | b'\r' | b'\n') {
+                        self.extend_ws();
+                    }
+                    tokens.push_source_fast(TokenKind::Whitespace, Span::new(start, self.offset));
+                } else if ((m.ident_cont >> cur_bit) & 1) != 0 {
+                    if first == b'r' && cur_bit == 63 && matches!(window[64], b'"' | b'#') {
+                        self.offset = chunk_end;
+                        if let Some(raw_end) = self.raw_quote_end() {
+                            return Err(LexError::outside_lexical_profile(Span::new(
+                                start, raw_end,
+                            )));
+                        }
+                    }
+                    self.offset = chunk_end;
+                    if is_identifier_continue(window[64]) {
+                        self.extend_ident();
+                    }
+                    let kw_kind = classify_ident_or_keyword(&bytes[start..self.offset]);
+                    tokens.push_source_fast(kw_kind, Span::new(start, self.offset));
+                } else {
+                    self.offset = start + 1;
+                    tokens.push_source_fast(
+                        FAST_TOKEN_KIND[first as usize],
+                        Span::new(start, self.offset),
+                    );
+                }
+                break;
+            }
+
+            // Inline fast handling for multi-byte punctuation (`<<%`, `<<|`, `<<!`, `<<`, `:::`, `&&&`)
+            if ((m.maybe_multi | m.colon | m.amp) >> (cur_bit & 63)) & 1 != 0 && first != b'.' {
+                let (punct, width) = scan_multi_punct(first, &window[cur_bit & 63..]);
+                let end = start + width;
+                tokens.push_source_fast(TokenKind::Punctuation(punct), Span::new(start, end));
+                self.offset = end;
+                if end >= chunk_end {
+                    break;
+                }
+                let next_bit = end - chunk_start;
+                let keep = u64::MAX << next_bit;
+                starts &= keep;
+                rem_bad &= keep;
+                continue;
+            }
+
+            // Plain decimal integers in chunks that also contain a complex digit
+            if (m.digit >> (cur_bit & 63)) & 1 != 0 {
+                let rem = (!m.ident_cont) >> cur_bit;
+                if rem != 0 {
+                    let run = rem.trailing_zeros() as usize;
+                    let end_bit = cur_bit + run;
+                    let run_mask = ((1u64 << run) - 1) << cur_bit;
+                    if (m.digit & run_mask) == run_mask && window[end_bit & 63] != b'.' {
+                        let end = chunk_start + end_bit;
+                        tokens.push_source_fast(
+                            TokenKind::NumericLiteral(NumericLiteralKind::Integer(
+                                IntegerLiteralKind {
+                                    base: NumericBase::Decimal,
+                                    empty_digits: false,
+                                    has_suffix: false,
+                                },
+                            )),
+                            Span::new(start, end),
+                        );
+                        self.offset = end;
+                        let keep = u64::MAX << end_bit;
+                        starts &= keep;
+                        rem_bad &= keep;
+                        continue;
+                    }
+                }
+            }
+
+            // Complex token at `start` (numbers, `.`, `/`, `"`, `#`, `r"`, invalid).
+            self.offset = start;
+            self.scan_complex_in_chunk(start, first, cur_bit, m.ident_cont, tokens)?;
+            if self.offset >= chunk_end {
+                break;
+            }
+            let next_bit = self.offset - chunk_start;
+            let keep = u64::MAX << next_bit;
+            starts = (starts & keep) | (1u64 << next_bit);
+            rem_bad &= keep;
+        }
+        Ok(())
     }
 
     #[inline(never)]
@@ -693,37 +829,33 @@ fn emit_fast_run(
     window: &[u8; 72],
     chunk_start: usize,
     mut s: u64,
-    fast_count: usize,
+    mut bit: usize,
+    stop_bit: usize,
     tokens: &mut TokenStream<'_>,
-) -> u64 {
-    let mut bit = s.trailing_zeros() as usize;
-    for _ in 0..fast_count {
+) -> (u64, usize) {
+    while bit < stop_bit {
         let b = bit & 63;
         let rest = s & (s - 1);
         let next_b = rest.trailing_zeros() as usize;
-        let first = window[b];
-        let tok_len = next_b - b;
-        let kind = resolve_fast_kind(window, b, first, tok_len);
+        let word = simd::load_u64_le(window, b);
+        let tok_len = next_b.wrapping_sub(b);
+        let kind = resolve_fast_kind_word(window, b, word, tok_len);
         tokens.push_source_fast(kind, Span::new(chunk_start + b, chunk_start + next_b));
         s = rest;
         bit = next_b;
     }
-    s
+    (s, bit)
 }
 
 #[inline(always)]
-fn resolve_fast_kind(window: &[u8; 72], b: usize, first: u8, tok_len: usize) -> TokenKind {
-    let base_kind = FAST_TOKEN_KIND[first as usize];
-    let slot = ((first as usize).wrapping_mul(25) ^ tok_len) & 63;
-    let kw = &KEYWORD_HASH_TABLE[slot];
-    let word = u64::from_le_bytes(window[b..b + 8].try_into().unwrap());
-    let is_short_kw = (kw.len as usize == tok_len) & (((word ^ kw.word) << kw.shift) == 0);
+fn resolve_fast_kind_word(window: &[u8; 72], b: usize, word: u64, tok_len: usize) -> TokenKind {
+    let base_kind = FAST_TOKEN_KIND[(word as u8) as usize];
+    let slot = fast_multi_slot(word as u16, tok_len);
+    let kw = KEYWORD_HASH_TABLE[slot];
+    let matched = ((word ^ kw.word) << kw.shift) == 0;
+    let is_short_kw = matched & (kw.len as usize == tok_len);
     let mut kind = if is_short_kw { kw.kind } else { base_kind };
-    if tok_len >= 10
-        && KW_FIRST_LEN[slot] == ((first as u16) | ((tok_len as u16) << 8))
-        && word == kw.word
-        && verify_long_keyword(window, b, tok_len)
-    {
+    if ((kw.len == 0xFF) & matched) && verify_long_keyword(window, b, tok_len) {
         kind = kw.kind;
     }
     kind
@@ -731,20 +863,23 @@ fn resolve_fast_kind(window: &[u8; 72], b: usize, first: u8, tok_len: usize) -> 
 
 /// Inline tail verification for the 3 keywords longer than 8 bytes
 /// (`capability`, `transition`, `calling_convention`), after the first 8 bytes matched.
-#[inline(always)]
+#[cold]
+#[inline(never)]
 fn verify_long_keyword(window: &[u8; 72], b: usize, tok_len: usize) -> bool {
     if tok_len == 10 {
-        let tail = u16::from_le_bytes([window[b + 8], window[b + 9]]);
-        if window[b] == b'c' {
+        let tail = simd::load_u16_le(window, (b + 8) & 63);
+        if simd::load_u8(window, b) == b'c' {
             tail == u16::from_le_bytes(*b"ty")
         } else {
             tail == u16::from_le_bytes(*b"on")
         }
-    } else {
+    } else if tok_len == 18 && b + 18 <= 64 {
         // `calling_convention` (len 18): bytes 8..18 == b"convention"
-        let mid = u64::from_le_bytes(window[b + 8..b + 16].try_into().unwrap());
-        let tail = u16::from_le_bytes([window[b + 16], window[b + 17]]);
+        let mid = simd::load_u64_le(window, b + 8);
+        let tail = simd::load_u16_le(window, b + 16);
         mid == u64::from_le_bytes(*b"conventi") && tail == u16::from_le_bytes(*b"on")
+    } else {
+        false
     }
 }
 
@@ -828,10 +963,12 @@ fn scan_multi_punct(first: u8, slice: &[u8]) -> (PunctuationKind, usize) {
 #[inline(always)]
 fn classify_ident_or_keyword(bytes: &[u8]) -> TokenKind {
     let len = bytes.len();
-    let first = bytes[0];
-    let slot = ((first as usize).wrapping_mul(25) ^ len) & 63;
-    let key = (first as u16) | ((len as u16) << 8);
-    if KW_FIRST_LEN[slot] == key && bytes == KEYWORD_BYTES_TABLE[slot] {
+    if len < 2 {
+        return TokenKind::Identifier;
+    }
+    let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let slot = fast_multi_slot(w16, len);
+    if bytes == KEYWORD_BYTES_TABLE[slot] {
         return KEYWORD_HASH_TABLE[slot].kind;
     }
     TokenKind::Identifier

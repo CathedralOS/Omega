@@ -114,10 +114,10 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
         "as calling_convention capability contains data else false foreign host if let library loop machine match owns platform public return self state struct target transition true use when while",
         // Keyword near-misses and mixed case
         "AS If calling_convention_2 capability_x transition_y _if return1 self_",
-        // Punctuation (1-, 2-, 3-byte, touching >>, dots, ranges)
-        "+% +| +! += + -% -| -! -> -= - *% *| *! *= * /% /| /! /= / %% %| %! %= % <<% <<| <<! << <= < :: : ..= .. . == = != ! >= > >> \\ $ @ && & || | ' ^ , # { [ ( } ] ) ; ? ~",
-        // Numeric literals (plain decimal, 0, hex, bin, oct, float, exp, suffix, malformed)
-        "0 1 42 123456 0xDEAD_BEEF_u64 0b1010_0101 0o755 1.5 .5 1. 1..2 1e10 1.2e-3_f64 0x 1e",
+        // Punctuation (1-, 2-, 3-byte, touching >>, :::, &&&, |:, ->=, <<= ..=, dots, ranges)
+        "+% +| +! += + -% -| -! -> ->= -= - *% *| *! *= * /% /| /! /= / %% %| %! %= % <<% <<| <<! <<= << <= < ::: :: |: :< : ..= .. . === == = != ! >= > >> \\ $ @ &&& && & || | ' ^ , # { [ ( } ] ) ; ? ~",
+        // Numeric literals mixed with digit-suffixed identifiers (u32: 0, x1::1, etc.)
+        "0 1 42 123456 0xDEAD_BEEF_u64 0b1010_0101 0o755 1.5 .5 1. 1..2 1e10 1.2e-3_f64 0x 1e u32: 0 u64::1 i32 = 42",
         // Strings with escapes and UTF-8
         "\"\" \"hello\" \"café\\n\\r\\t\\0\\\"\\\\\\x41\\xff\" \"😀文\"",
         // Comments (line, CRLF, UTF-8, nested block)
