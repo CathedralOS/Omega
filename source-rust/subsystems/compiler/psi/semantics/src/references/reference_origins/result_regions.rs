@@ -222,7 +222,33 @@ fn collect_reference_inventory_with<'types>(
             });
             continue;
         }
-        let fields: Vec<_> = match &declaration.shape {
+        let mut push_field = |case: Option<semantic_vocabulary::StructuralCaseId>,
+                              field: &terminal_psi::StructuralFieldDeclaration|
+         -> Option<()> {
+            let Some(child) = field.field_type.as_structural() else {
+                return Some(());
+            };
+            if !contains_reference(child) {
+                return Some(());
+            }
+            if pending
+                .len()
+                .checked_add(output.len())?
+                .checked_add(unknown_contents.len())?
+                >= maximum_leaves
+            {
+                return None;
+            }
+            let mut child_path = Vec::with_capacity(path.len() + 1 + usize::from(case.is_some()));
+            child_path.extend_from_slice(&path);
+            if let Some(case) = case {
+                child_path.push(StructuralPathSegment::Case(case));
+            }
+            child_path.push(terminal_psi::StructuralPathSegment::Field(field.identity));
+            pending.push((child, child_path));
+            Some(())
+        };
+        match &declaration.shape {
             terminal_psi::StructuralTypeShape::ElementView { .. } => continue,
             terminal_psi::StructuralTypeShape::Reference { .. } => {
                 if output.len() + unknown_contents.len() == maximum_leaves {
@@ -235,18 +261,28 @@ fn collect_reference_inventory_with<'types>(
                 continue;
             }
             terminal_psi::StructuralTypeShape::Record { fields, .. } => {
-                fields.iter().map(|field| (None, field)).collect()
+                for field in fields.iter().rev() {
+                    push_field(None, field)?;
+                }
             }
-            terminal_psi::StructuralTypeShape::Sum { cases } => cases
-                .iter()
-                .flat_map(|case| case.fields.iter().map(move |field| (Some(case.id), field)))
-                .collect(),
+            terminal_psi::StructuralTypeShape::Sum { cases } => {
+                for case in cases.iter().rev() {
+                    for field in case.fields.iter().rev() {
+                        push_field(Some(case.id), field)?;
+                    }
+                }
+            }
             terminal_psi::StructuralTypeShape::Mixed { fields, cases }
-            | terminal_psi::StructuralTypeShape::TargetSum { fields, cases, .. } => cases
-                .iter()
-                .flat_map(|case| case.fields.iter().map(move |field| (Some(case.id), field)))
-                .chain(fields.iter().map(|field| (None, field)))
-                .collect(),
+            | terminal_psi::StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                for field in fields.iter().rev() {
+                    push_field(None, field)?;
+                }
+                for case in cases.iter().rev() {
+                    for field in case.fields.iter().rev() {
+                        push_field(Some(case.id), field)?;
+                    }
+                }
+            }
             terminal_psi::StructuralTypeShape::FixedArray {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
@@ -261,8 +297,10 @@ fn collect_reference_inventory_with<'types>(
                 {
                     return None;
                 }
+                pending.reserve(count);
                 for element_index in (0..*length).rev() {
-                    let mut child_path = path.clone();
+                    let mut child_path = Vec::with_capacity(path.len() + 1);
+                    child_path.extend_from_slice(&path);
                     child_path.push(terminal_psi::StructuralPathSegment::FixedIndex(
                         element_index,
                     ));
@@ -271,38 +309,17 @@ fn collect_reference_inventory_with<'types>(
                 continue;
             }
             _ => return None,
-        };
-        for (case, field) in fields.into_iter().rev() {
-            if let Some(child) = field.field_type.as_structural() {
-                if !contains_reference(child) {
-                    continue;
-                }
-                if pending
-                    .len()
-                    .checked_add(output.len())?
-                    .checked_add(unknown_contents.len())?
-                    >= maximum_leaves
-                {
-                    return None;
-                }
-                let mut child_path = path.clone();
-                if let Some(case) = case {
-                    child_path.push(StructuralPathSegment::Case(case));
-                }
-                child_path.push(terminal_psi::StructuralPathSegment::Field(field.identity));
-                pending.push((child, child_path));
-            }
         }
     }
 
-    output.sort_by(|left, right| left.path.cmp(&right.path));
+    output.sort_unstable_by(|left, right| left.path.cmp(&right.path));
     if output.windows(2).any(|pair| {
         pair[0].path == pair[1].path && pair[0].structural_type != pair[1].structural_type
     }) {
         return None;
     }
     output.dedup_by(|left, right| left.path == right.path);
-    unknown_contents.sort_by(|left, right| left.path.cmp(&right.path));
+    unknown_contents.sort_unstable_by(|left, right| left.path.cmp(&right.path));
     if unknown_contents.windows(2).any(|pair| {
         pair[0].path == pair[1].path && pair[0].structural_type != pair[1].structural_type
     }) {
