@@ -1,0 +1,197 @@
+use caller_matching.omg as cm;
+
+public trait CallerMatchingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_caller_nominal_and_application_matching()
+    satisfies CallerMatchingTests::run
+    crashes? Trap
+{
+    let pkg_a: |cm|::CallerNominal = |cm|::CallerNominal {
+        owner: |cm|::OWNER_PACKAGE,
+        has_digest: true,
+        digest: 77u64,
+        path_id: 5u64
+    };
+    let pkg_b: |cm|::CallerNominal = |cm|::CallerNominal {
+        owner: |cm|::OWNER_PACKAGE,
+        has_digest: true,
+        digest: 88u64,
+        path_id: 5u64
+    };
+    let tc_src: |cm|::CallerNominal = |cm|::CallerNominal {
+        owner: |cm|::OWNER_TOOLCHAIN_SOURCE,
+        has_digest: true,
+        digest: 99u64,
+        path_id: 6u64
+    };
+    let tc_desc: |cm|::CallerNominal = |cm|::CallerNominal {
+        owner: |cm|::OWNER_TOOLCHAIN,
+        has_digest: false,
+        digest: 0u64,
+        path_id: 6u64
+    };
+
+    require_true(|cm|::caller_nominal_matches(pkg_a, pkg_a, 0u64));
+    require_true(!|cm|::caller_nominal_matches(pkg_a, pkg_b, 0u64));
+    require_true(|cm|::caller_nominal_matches(tc_src, tc_desc, 99u64));
+    require_true(!|cm|::caller_nominal_matches(tc_src, tc_desc, 100u64));
+
+    // Specialized machine caller with Type(10) and Const(20) telescope args.
+    let base_in: |cm|::MachineCallerInput = |cm|::MachineCallerInput {
+        is_exact_machine_route: true,
+        description_is_boundary: false,
+        route_owner: 1u64,
+        expected_owner: 1u64,
+        route_semantic: 2u64,
+        expected_semantic: 2u64,
+        route_machine_identity: 3u64,
+        expected_machine_identity: 3u64,
+        described_sig: 4u64,
+        expected_sig: 4u64,
+        actual_decl: tc_src,
+        described_decl: tc_desc,
+        actual_entry: pkg_a,
+        described_entry: pkg_a,
+        revision_digest: 99u64,
+        has_specialization: true,
+        has_closed_reach_app: true,
+        spec_has_capture: false,
+        app_has_capture: false,
+        spec_commitment: 55u64,
+        app_commitment: 55u64,
+        spec_template_id: 66u64,
+        app_template_id: 66u64
+    };
+    let args_ok: [u64; 2] = [10u64, 20u64];
+    let tele_ok: [|cm|::TelescopeParamRow; 2] = [
+        |cm|::TelescopeParamRow {
+            kind: |cm|::PARAM_TYPE,
+            expected_id: 10u64,
+            has_const_identity: false
+        },
+        |cm|::TelescopeParamRow {
+            kind: |cm|::PARAM_CONST,
+            expected_id: 20u64,
+            has_const_identity: true
+        }
+    ];
+    require_true(|cm|::caller_matches_machine(base_in, @args_ok[..], @tele_ok[..]) == |cm|::MATCH_TRUE);
+
+    // Mismatched const argument -> MATCH_FALSE.
+    let args_bad: [u64; 2] = [10u64, 21u64];
+    require_true(|cm|::caller_matches_machine(base_in, @args_bad[..], @tele_ok[..]) == |cm|::MATCH_FALSE);
+
+    // Machine parameter in telescope -> MATCH_ERR_UNSUPPORTED_PARAM.
+    let tele_mach: [|cm|::TelescopeParamRow; 2] = [
+        |cm|::TelescopeParamRow {
+            kind: |cm|::PARAM_TYPE,
+            expected_id: 10u64,
+            has_const_identity: false
+        },
+        |cm|::TelescopeParamRow {
+            kind: |cm|::PARAM_MACHINE,
+            expected_id: 20u64,
+            has_const_identity: false
+        }
+    ];
+    require_true(|cm|::caller_matches_machine(base_in, @args_ok[..], @tele_mach[..]) == |cm|::MATCH_ERR_UNSUPPORTED_PARAM);
+}
+
+public machine test_routed_domain_closure_and_authorization()
+    satisfies CallerMatchingTests::run
+    crashes? Trap
+{
+    // Domains:
+    // 10 (plain) -> requires 20 (routed, unauthorized)
+    // 20 (routed, unauthorized) -> requires 30 (routed, authorized)
+    // 30 (routed, authorized)
+    let domains: [|cm|::DomainDeclRow; 3] = [
+        |cm|::DomainDeclRow {
+            id: 10u64,
+            req_start: 0u64,
+            req_len: 1u64,
+            has_routes: false,
+            caller_authorized: false
+        },
+        |cm|::DomainDeclRow {
+            id: 20u64,
+            req_start: 1u64,
+            req_len: 1u64,
+            has_routes: true,
+            caller_authorized: false
+        },
+        |cm|::DomainDeclRow {
+            id: 30u64,
+            req_start: 0u64,
+            req_len: 0u64,
+            has_routes: true,
+            caller_authorized: true
+        }
+    ];
+    let req_edges: [u64; 2] = [20u64, 30u64];
+    let req_seeds: [u64; 1] = [10u64];
+    let deliv_empty: [u64; 0] = [];
+    let deliv_20: [u64; 1] = [20u64];
+    let req_30: [u64; 1] = [30u64];
+
+    mutable req_buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable deliv_buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Requiring domain 10 transitively requires routed unauthorized domain 20 -> rejected with 20.
+    let r1: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
+        @domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @deliv_empty[..],
+        @mutable req_buf[..],
+        @mutable deliv_buf[..],
+        16u64
+    );
+    require_true(r1.found && r1.value == 20u64);
+
+    // Delivering domain 20 discharges 20 (and 30 is authorized) -> allowed!
+    let r2: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
+        @domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @deliv_20[..],
+        @mutable req_buf[..],
+        @mutable deliv_buf[..],
+        16u64
+    );
+    require_true(!r2.found);
+
+    // Requiring only domain 30 (caller_authorized = true) -> allowed!
+    let r3: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
+        @domains[..],
+        @req_edges[..],
+        @req_30[..],
+        @deliv_empty[..],
+        @mutable req_buf[..],
+        @mutable deliv_buf[..],
+        16u64
+    );
+    require_true(!r3.found);
+}

@@ -75,7 +75,8 @@ impl<'a> DefaultRequirements<'a> {
         // weaker view, a domain proved restored by the callee's checked
         // `ensures` contract (`membership_ensures`) is discharged at handback.
         let mut shown = self.declared.at(displayed_root, displayed_path).whole;
-        let mut referent = displayed_path.to_vec();
+        let mut referent = Vec::with_capacity(displayed_path.len() + 1);
+        referent.extend_from_slice(displayed_path);
         referent.push(StructuralPathSegment::Referent);
         shown.extend(self.declared.at(displayed_root, &referent).whole);
         if let Some(argument_index) = call_argument {
@@ -147,13 +148,17 @@ impl<'a> DefaultRequirements<'a> {
                 }
             }
             if !backing.projected.is_empty() {
-                let mut referent_displayed = displayed_path.to_vec();
-                referent_displayed.push(StructuralPathSegment::Referent);
+                let disp_base_len = displayed_path.len();
+                let mut disp_sub = displayed_path.to_vec();
+                let mut ref_sub = Vec::with_capacity(disp_base_len + 1);
+                ref_sub.extend_from_slice(displayed_path);
+                ref_sub.push(StructuralPathSegment::Referent);
+                let ref_base_len = ref_sub.len();
                 for row in &backing.projected {
-                    let mut disp_sub = displayed_path.to_vec();
+                    disp_sub.truncate(disp_base_len);
                     disp_sub.extend_from_slice(&row.path);
                     let mut delivered = self.declared.at(displayed_root, &disp_sub).whole;
-                    let mut ref_sub = referent_displayed.clone();
+                    ref_sub.truncate(ref_base_len);
                     ref_sub.extend_from_slice(&row.path);
                     delivered.extend(self.declared.at(displayed_root, &ref_sub).whole);
                     if let Some(argument_index) = call_argument {
@@ -202,18 +207,23 @@ impl<'a> DefaultRequirements<'a> {
         required: &[StructuralDomainId],
         delivered: &[StructuralDomainId],
     ) -> Option<StructuralDomainId> {
+        if required.is_empty() {
+            return None;
+        }
         let required_ids = self.domain_closure_ids(required);
-        let delivered_ids = self.domain_closure_ids(delivered);
+        let mut delivered_ids: Option<Vec<StructuralDomainId>> = None;
         for id in required_ids {
-            if delivered_ids.contains(&id) {
-                continue;
-            }
             let Ok(position) = self.domains.binary_search_by_key(&id, |row| row.id) else {
                 continue;
             };
             let Some(routes) = self.domains[position].establishment_routes.as_deref() else {
                 continue;
             };
+            let delivered_closure =
+                delivered_ids.get_or_insert_with(|| self.domain_closure_ids(delivered));
+            if delivered_closure.contains(&id) {
+                continue;
+            }
             let authorized = self
                 .machine
                 .declaration
