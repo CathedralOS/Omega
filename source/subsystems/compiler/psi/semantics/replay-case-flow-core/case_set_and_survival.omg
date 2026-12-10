@@ -1,0 +1,250 @@
+// 1:1 Omega port of `CaseSet`, `Survival`, `FlowFeasibility`, and `join`
+// unowned-fact tracking from `descriptors/replay/case_flow/case_flow.rs`.
+
+public data CaseSet8 [copy] {
+    len: u64;
+    items: [u64; 8];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+public machine case_set_empty(
+) -> CaseSet8
+    ensures result.len == 0u64
+{
+    CaseSet8 {
+        len: 0u64,
+        items: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine case_set_singleton(
+    id: u64
+) -> CaseSet8
+    ensures result.len == 1u64
+{
+    CaseSet8 {
+        len: 1u64,
+        items: [id, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+machine contains_scan(
+    cs: CaseSet8,
+    target: u64,
+    idx: u64
+) -> bool
+    requires cs.len <= 8u64
+    requires idx <= cs.len
+    terminates by cs.len - idx
+{
+    transition (idx < cs.len) {
+        false -> false,
+        true -> {
+            transition (cs.items[idx] == target) {
+                true -> true,
+                false -> contains_scan(cs, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine case_set_contains(
+    cs: CaseSet8,
+    target: u64
+) -> bool
+    requires cs.len <= 8u64
+{
+    contains_scan(cs, target, 0u64)
+}
+
+public data UniqueCase [copy] {
+    has_unique: bool;
+    case_id: u64;
+}
+
+public machine case_set_unique(
+    cs: CaseSet8
+) -> UniqueCase
+    requires cs.len <= 8u64
+{
+    transition (cs.len == 1u64) {
+        true -> UniqueCase { has_unique: true, case_id: cs.items[0u64] },
+        false -> UniqueCase { has_unique: false, case_id: 0u64 }
+    }
+}
+
+machine merge_case_sets(
+    a: CaseSet8,
+    b: CaseSet8,
+    ai: u64,
+    bi: u64,
+    out: [u64; 8],
+    olen: u64
+) -> CaseSet8
+    requires a.len <= 8u64
+    requires b.len <= 8u64
+    requires ai <= a.len
+    requires bi <= b.len
+    requires olen <= 8u64
+    ensures result.len <= 8u64
+    terminates by 16u64 - ai - bi
+{
+    transition (olen == 8u64) {
+        true -> CaseSet8 { len: olen, items: out },
+        false -> {
+            transition (ai < a.len && bi < b.len) {
+                true -> {
+                    let av: u64 = a.items[ai];
+                    let bv: u64 = b.items[bi];
+                    transition (av < bv) {
+                        true -> merge_case_sets(a, b, ai + 1u64, bi, set_u64_8(out, olen, av), olen + 1u64),
+                        false -> {
+                            transition (bv < av) {
+                                true -> merge_case_sets(a, b, ai, bi + 1u64, set_u64_8(out, olen, bv), olen + 1u64),
+                                false -> merge_case_sets(a, b, ai + 1u64, bi + 1u64, set_u64_8(out, olen, av), olen + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (ai < a.len) {
+                        true -> merge_case_sets(a, b, ai + 1u64, bi, set_u64_8(out, olen, a.items[ai]), olen + 1u64),
+                        false -> {
+                            transition (bi < b.len) {
+                                true -> merge_case_sets(a, b, ai, bi + 1u64, set_u64_8(out, olen, b.items[bi]), olen + 1u64),
+                                false -> CaseSet8 { len: olen, items: out }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine case_set_union(
+    a: CaseSet8,
+    b: CaseSet8
+) -> CaseSet8
+    requires a.len <= 8u64
+    requires b.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (a.len == 1u64 && b.len == 1u64) {
+        true -> {
+            let av: u64 = a.items[0u64];
+            let bv: u64 = b.items[0u64];
+            transition (av == bv) {
+                true -> a,
+                false -> {
+                    transition (av < bv) {
+                        true -> CaseSet8 {
+                                len: 2u64,
+                                items: [av, bv, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+                            },
+                        false -> CaseSet8 {
+                                len: 2u64,
+                                items: [bv, av, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+                            }
+                    }
+                }
+            }
+        },
+        false -> merge_case_sets(a, b, 0u64, 0u64, [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], 0u64)
+    }
+}
+
+// Survival modes: 0 = All, 1 = Nothing, 2 = Disjoint
+public machine classify_survival(
+    writes_known: bool,
+    writes_count: u64,
+    all_writes_owned: bool
+) -> u64 {
+    transition (writes_known) {
+        false -> 1u64,
+        true -> {
+            transition (writes_count == 0u64) {
+                true -> 0u64,
+                false -> {
+                    transition (all_writes_owned) {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine survival_keeps_subject(
+    survival_mode: u64,
+    subject_owned: bool,
+    any_write_invalidates: bool
+) -> bool {
+    transition (survival_mode == 0u64) {
+        true -> true,
+        false -> {
+            transition (survival_mode == 2u64) {
+                true -> {
+                    subject_owned && (!any_write_invalidates)
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// FlowFeasibility tags: 0 = Unknown, 1 = Possible, 2 = ProvedImpossible
+public machine membership_feasibility(
+    has_known_cases: bool,
+    cases: CaseSet8,
+    predicate_case: u64
+) -> u64
+    requires cases.len <= 8u64
+{
+    transition (has_known_cases) {
+        false -> 0u64,
+        true -> {
+            transition (case_set_contains(cases, predicate_case)) {
+                true -> 1u64,
+                false -> 2u64
+            }
+        }
+    }
+}
+
+public machine join_may_have_unowned(
+    left_unowned: bool,
+    right_unowned: bool,
+    left_has_zeroed: bool,
+    right_has_zeroed: bool
+) -> bool {
+    (left_unowned && right_unowned) || (right_has_zeroed && left_unowned) || (left_has_zeroed && right_unowned)
+}

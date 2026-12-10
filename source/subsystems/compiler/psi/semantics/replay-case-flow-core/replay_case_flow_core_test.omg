@@ -1,0 +1,141 @@
+use case_set_and_survival.omg as cs;
+use destination_overlap_index.omg as doi;
+
+public trait PsiSemanticsReplayCaseFlowCoreTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_case_set_union_and_unique()
+    satisfies PsiSemanticsReplayCaseFlowCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let s1: |cs|::CaseSet8 = |cs|::case_set_singleton(5u64);
+    let s2: |cs|::CaseSet8 = |cs|::case_set_singleton(2u64);
+    let u_same: |cs|::CaseSet8 = |cs|::case_set_union(s1, s1);
+    assert_true(u_same.len == 1u64 && |cs|::case_set_contains(u_same, 5u64));
+    let uq1: |cs|::UniqueCase = |cs|::case_set_unique(u_same);
+    assert_true(uq1.has_unique && uq1.case_id == 5u64);
+
+    let u12: |cs|::CaseSet8 = |cs|::case_set_union(s1, s2);
+    assert_true(u12.len == 2u64 && u12.items[0u64] == 2u64 && u12.items[1u64] == 5u64);
+    let uq12: |cs|::UniqueCase = |cs|::case_set_unique(u12);
+    assert_true(!uq12.has_unique);
+
+    let s3: |cs|::CaseSet8 = |cs|::case_set_singleton(4u64);
+    let u123: |cs|::CaseSet8 = |cs|::case_set_union(u12, s3);
+    assert_true(u123.len == 3u64 && u123.items[0u64] == 2u64 && u123.items[1u64] == 4u64 && u123.items[2u64] == 5u64);
+    assert_true(|cs|::case_set_contains(u123, 4u64));
+    assert_true(!|cs|::case_set_contains(u123, 9u64));
+}
+
+public machine test_survival_feasibility_and_join_unowned()
+    satisfies PsiSemanticsReplayCaseFlowCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cs|::classify_survival(false, 0u64, true) == 1u64);
+    assert_true(|cs|::classify_survival(true, 0u64, false) == 0u64);
+    assert_true(|cs|::classify_survival(true, 2u64, true) == 2u64);
+    assert_true(|cs|::classify_survival(true, 2u64, false) == 1u64);
+
+    assert_true(|cs|::survival_keeps_subject(0u64, false, true));
+    assert_true(!|cs|::survival_keeps_subject(1u64, true, false));
+    assert_true(|cs|::survival_keeps_subject(2u64, true, false));
+    assert_true(!|cs|::survival_keeps_subject(2u64, false, false));
+    assert_true(!|cs|::survival_keeps_subject(2u64, true, true));
+
+    let s: |cs|::CaseSet8 = |cs|::case_set_singleton(3u64);
+    assert_true(|cs|::membership_feasibility(false, s, 3u64) == 0u64);
+    assert_true(|cs|::membership_feasibility(true, s, 3u64) == 1u64);
+    assert_true(|cs|::membership_feasibility(true, s, 7u64) == 2u64);
+
+    assert_true(!|cs|::join_may_have_unowned(true, false, false, false));
+    assert_true(|cs|::join_may_have_unowned(true, true, false, false));
+    assert_true(|cs|::join_may_have_unowned(true, false, false, true));
+    assert_true(|cs|::join_may_have_unowned(false, true, true, false));
+}
+
+public machine test_destination_overlap_index_rules()
+    satisfies PsiSemanticsReplayCaseFlowCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let e: |doi|::DerivationPair = |doi|::empty_derivation();
+
+    // Exact duplicate (source, dest) is disjoint; conflicting source on same dest overlaps;
+    // distinct cases overlap; FixedRange(1..4) overlaps FixedIndex(2) but not FixedIndex(5);
+    // Extent is disjoint from RuntimeIndex.
+    let p0: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(1u64),
+        dest: |doi|::loc_1(2u64, |doi|::seg_field(1u64))
+    };
+    let p1: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(1u64),
+        dest: |doi|::loc_1(2u64, |doi|::seg_field(1u64))
+    };
+    let p2: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(1u64),
+        dest: |doi|::loc_2(6u64, |doi|::seg_case(1u64), |doi|::seg_field(1u64))
+    };
+    let p3: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(2u64),
+        dest: |doi|::loc_2(6u64, |doi|::seg_case(2u64), |doi|::seg_field(1u64))
+    };
+    let p4: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(3u64),
+        dest: |doi|::loc_1(7u64, |doi|::seg_fixed_range(1u64, 4u64))
+    };
+    let p5: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(4u64),
+        dest: |doi|::loc_1(7u64, |doi|::seg_fixed_index(2u64))
+    };
+    let p6: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(5u64),
+        dest: |doi|::loc_1(7u64, |doi|::seg_fixed_index(5u64))
+    };
+    let p7: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(6u64),
+        dest: |doi|::loc_1(8u64, |doi|::seg_extent())
+    };
+    let batch: [|doi|::DerivationPair; 8] = [p0, p1, p2, p3, p4, p5, p6, p7];
+
+    // Exact duplicate (p0, p1) is disjoint
+    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 0u64));
+    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 1u64));
+    // Distinct cases on same root overlap
+    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 2u64));
+    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 3u64));
+    // FixedRange(1..4) overlaps FixedIndex(2)
+    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 4u64));
+    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 5u64));
+    // FixedIndex(5) is outside FixedRange(1..4) => disjoint
+    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 6u64));
+    // Extent on root 8 is disjoint
+    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 7u64));
+
+    // Extent vs RuntimeIndex on same root remain disjoint
+    let p_rt: |doi|::DerivationPair = |doi|::DerivationPair {
+        source: |doi|::loc_empty(7u64),
+        dest: |doi|::loc_1(8u64, |doi|::seg_runtime_index(1u64))
+    };
+    let ext_rt: [|doi|::DerivationPair; 8] = [p7, p_rt, e, e, e, e, e, e];
+    assert_true(|doi|::derivation_is_disjoint(ext_rt, 2u64, 0u64));
+    assert_true(|doi|::derivation_is_disjoint(ext_rt, 2u64, 1u64));
+}

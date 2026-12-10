@@ -1,0 +1,268 @@
+// 1:1 Omega port of `DestinationOverlapIndex` derivation-destination
+// disjointness checking from `descriptors/replay/case_flow/case_flow.rs`.
+// Segment kinds:
+// 0 = Field(id)
+// 1 = FixedIndex(idx)
+// 2 = Case(case_id)
+// 3 = FixedRange(start, end)
+// 4 = RuntimeIndex(selector)
+// 5 = Extent
+public data PathSeg [copy] {
+    kind: u64;
+    a: u64;
+    b: u64;
+}
+
+public machine seg_field(
+    id: u64
+) -> PathSeg {
+    PathSeg { kind: 0u64, a: id, b: 0u64 }
+}
+
+public machine seg_fixed_index(
+    idx: u64
+) -> PathSeg {
+    PathSeg { kind: 1u64, a: idx, b: 0u64 }
+}
+
+public machine seg_case(
+    id: u64
+) -> PathSeg {
+    PathSeg { kind: 2u64, a: id, b: 0u64 }
+}
+
+public machine seg_fixed_range(
+    start: u64,
+    end: u64
+) -> PathSeg {
+    PathSeg { kind: 3u64, a: start, b: end }
+}
+
+public machine seg_runtime_index(
+    sel: u64
+) -> PathSeg {
+    PathSeg { kind: 4u64, a: sel, b: 0u64 }
+}
+
+public machine seg_extent(
+) -> PathSeg {
+    PathSeg { kind: 5u64, a: 0u64, b: 0u64 }
+}
+
+public data Loc4 [copy] {
+    root: u64;
+    len: u64;
+    segs: [PathSeg; 4];
+}
+
+public machine loc_empty(
+    root: u64
+) -> Loc4
+    ensures result.len == 0u64
+{
+    let z: PathSeg = seg_field(0u64);
+    Loc4 { root: root, len: 0u64, segs: [z, z, z, z] }
+}
+
+public machine loc_1(
+    root: u64,
+    s0: PathSeg
+) -> Loc4
+    ensures result.len == 1u64
+{
+    let z: PathSeg = seg_field(0u64);
+    Loc4 { root: root, len: 1u64, segs: [s0, z, z, z] }
+}
+
+public machine loc_2(
+    root: u64,
+    s0: PathSeg,
+    s1: PathSeg
+) -> Loc4
+    ensures result.len == 2u64
+{
+    let z: PathSeg = seg_field(0u64);
+    Loc4 { root: root, len: 2u64, segs: [s0, s1, z, z] }
+}
+
+public machine seg_equal(
+    x: PathSeg,
+    y: PathSeg
+) -> bool {
+    x.kind == y.kind && x.a == y.a && x.b == y.b
+}
+
+// Segment overlap rules matching `DescriptorLocation::overlaps`:
+// - Equal segments overlap.
+// - Distinct Case segments overlap (shared sum payload storage).
+// - FixedRange(start..end) overlaps FixedIndex(i) iff start <= i < end.
+// - FixedRange overlaps FixedRange iff their intervals overlap.
+// - RuntimeIndex overlaps FixedIndex, FixedRange, and RuntimeIndex.
+// - Extent only overlaps Extent (disjoint from indices/fields).
+public machine segs_overlap(
+    x: PathSeg,
+    y: PathSeg
+) -> bool {
+    transition (seg_equal(x, y)) {
+        true -> true,
+        false -> {
+            transition (x.kind == 2u64 && y.kind == 2u64) {
+                true -> true,
+                false -> {
+                    transition (x.kind == 3u64 && y.kind == 1u64) {
+                        true -> {
+                            x.a <= y.a && y.a < x.b
+                        },
+                        false -> {
+                            transition (x.kind == 1u64 && y.kind == 3u64) {
+                                true -> {
+                                    y.a <= x.a && x.a < y.b
+                                },
+                                false -> {
+                                    transition (x.kind == 3u64 && y.kind == 3u64) {
+                                        true -> {
+                                            x.a < y.b && y.a < x.b
+                                        },
+                                        false -> {
+                                            let x_idx: bool = x.kind == 1u64 || x.kind == 3u64 || x.kind == 4u64;
+                                            let y_idx: bool = y.kind == 1u64 || y.kind == 3u64 || y.kind == 4u64;
+                                            (x.kind == 4u64 && y_idx) || (y.kind == 4u64 && x_idx)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine loc_eq_loop(
+    a: Loc4,
+    b: Loc4,
+    idx: u64
+) -> bool
+    requires a.len <= 4u64
+    requires b.len == a.len
+    requires idx <= a.len
+    terminates by a.len - idx
+{
+    transition (idx < a.len) {
+        false -> true,
+        true -> {
+            transition (seg_equal(a.segs[idx], b.segs[idx])) {
+                false -> false,
+                true -> loc_eq_loop(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine loc_equal(
+    a: Loc4,
+    b: Loc4
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    transition (a.root == b.root && a.len == b.len) {
+        false -> false,
+        true -> loc_eq_loop(a, b, 0u64)
+    }
+}
+
+machine loc_overlaps_loop(
+    a: Loc4,
+    b: Loc4,
+    limit: u64,
+    idx: u64
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+    requires limit <= a.len
+    requires limit <= b.len
+    requires idx <= limit
+    terminates by limit - idx
+{
+    transition (idx < limit) {
+        false -> true,
+        true -> {
+            transition (segs_overlap(a.segs[idx], b.segs[idx])) {
+                false -> false,
+                true -> loc_overlaps_loop(a, b, limit, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine loc_overlaps(
+    a: Loc4,
+    b: Loc4
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    transition (a.root == b.root) {
+        false -> false,
+        true -> {
+            transition (a.len <= b.len) {
+                true -> loc_overlaps_loop(a, b, a.len, 0u64),
+                false -> loc_overlaps_loop(a, b, b.len, 0u64)
+            }
+        }
+    }
+}
+
+public data DerivationPair [copy] {
+    source: Loc4;
+    dest: Loc4;
+}
+
+public machine empty_derivation(
+) -> DerivationPair {
+    DerivationPair { source: loc_empty(0u64), dest: loc_empty(0u64) }
+}
+
+machine derivation_has_conflict_scan(
+    pairs: [DerivationPair; 8],
+    len: u64,
+    target_idx: u64,
+    other_idx: u64
+) -> bool
+    requires len <= 8u64
+    requires target_idx < len
+    requires other_idx <= len
+    terminates by len - other_idx
+{
+    transition (other_idx < len) {
+        false -> false,
+        true -> {
+            let a: DerivationPair = pairs[target_idx];
+            let b: DerivationPair = pairs[other_idx];
+            transition (a.source.len <= 4u64 && a.dest.len <= 4u64 && b.source.len <= 4u64 && b.dest.len <= 4u64) {
+                false -> true,
+                true -> {
+                    let identical: bool = loc_equal(a.source, b.source) && loc_equal(a.dest, b.dest);
+                    let conflicts: bool = (!identical) && loc_overlaps(a.dest, b.dest);
+                    transition (conflicts) {
+                        true -> true,
+                        false -> derivation_has_conflict_scan(pairs, len, target_idx, other_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine derivation_is_disjoint(
+    pairs: [DerivationPair; 8],
+    len: u64,
+    index: u64
+) -> bool
+    requires len <= 8u64
+    requires index < len
+{
+    !derivation_has_conflict_scan(pairs, len, index, 0u64)
+}
