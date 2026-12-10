@@ -64,28 +64,34 @@ impl CompilerInvocationScope {
                 ));
             }
         }
+        let mut pending = Vec::new();
+        let mut visited = Vec::new();
         for edge in &self.closure.invocations {
-            let mut pending = vec![edge.target.clone()];
-            let mut visited = Vec::new();
+            if covered_recursive_edge(scope, edge) {
+                continue;
+            }
+            pending.clear();
+            visited.clear();
+            pending.push(&edge.target);
             let mut recurrent = false;
             while let Some(application) = pending.pop() {
-                if application == edge.source {
+                if *application == edge.source {
                     recurrent = true;
                     break;
                 }
                 if visited.contains(&application) {
                     continue;
                 }
-                visited.push(application.clone());
+                visited.push(application);
                 pending.extend(
                     self.closure
                         .invocations
                         .iter()
-                        .filter(|next| next.source == application)
-                        .map(|next| next.target.clone()),
+                        .filter(|next| next.source == *application)
+                        .map(|next| &next.target),
                 );
             }
-            if recurrent && !covered_recursive_edge(scope, edge) {
+            if recurrent {
                 closure_violation = Some("recursive machine-call cycle has no ordinary termination proof for its exact selected application edges".into());
                 break;
             }
@@ -105,8 +111,9 @@ fn header(
 ) -> Result<&terminal_psi::ProofCallableHeader, String> {
     let mut headers = scope
         .callable_headers
+        .storage_slice()
         .iter()
-        .filter_map(|(_, header)| (header.declaration == declaration).then_some(header));
+        .filter(|header| header.declaration == declaration);
     let header = headers
         .next()
         .ok_or("compiler-evaluation declaration has no retained checked facts")?;
@@ -143,24 +150,32 @@ fn covered_recursive_edge(
     scope: &ProofApplicationScope,
     edge: &proof_applications::ProofInvocationEdge<ProofDeclarationId>,
 ) -> bool {
+    if edge.provider {
+        return false;
+    }
     let Some(ordinal) = edge
         .call_ordinal
         .and_then(|ordinal| u32::try_from(ordinal).ok())
     else {
         return false;
     };
-    !edge.provider
-        && scope.recursive_components.iter().any(|(_, component)| {
+    let source = edge.source.machine();
+    let target = edge.target.machine();
+    scope
+        .recursive_components
+        .storage_slice()
+        .iter()
+        .any(|component| {
             let members = scope.recursive_members.span_or_empty(component.members);
-            members.contains(&edge.source.machine())
-                && members.contains(&edge.target.machine())
+            members.contains(&source)
+                && members.contains(&target)
                 && scope
                     .recursive_calls
                     .span_or_empty(component.calls)
                     .iter()
                     .any(|call| {
-                        call.caller == edge.source.machine()
-                            && call.callee == edge.target.machine()
+                        call.caller == source
+                            && call.callee == target
                             && call.call_ordinal == ordinal
                     })
         })
@@ -172,6 +187,14 @@ fn require_compiler_evaluation_floor(
     closure_violation: Option<&str>,
     selection_violation: Option<&str>,
 ) -> Result<(), String> {
+    if effects.services.is_empty()
+        && !effects.may_suspend
+        && !effects.may_block
+        && closure_violation.is_none()
+        && selection_violation.is_none()
+    {
+        return Ok(());
+    }
     let mut violations = Vec::new();
     if !effects.services.is_empty() {
         violations.push(format!("service reach [{}]", effects.services.join(", ")));

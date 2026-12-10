@@ -1,0 +1,286 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/execution/evaluation_crashes.rs`.
+
+public const CRASH_OK: u8 = 0u8;
+public const CRASH_ERR_MALFORMED_SUMMARY: u8 = 1u8;
+public const CRASH_ERR_MALFORMED_OPERAND: u8 = 2u8;
+public const CRASH_ERR_ROUTE_CAN_OCCUR: u8 = 3u8;
+public const CRASH_ERR_ROUTE_UNRESOLVED: u8 = 4u8;
+
+public const BODY_OK: u8 = 0u8;
+public const BODY_ERR_MISSING_OR_NON_MACHINE: u8 = 1u8;
+public const BODY_ERR_COMPETING: u8 = 2u8;
+
+public const GUARD_TRUTH: u8 = 0u8;
+public const GUARD_PRED_FALSE: u8 = 1u8;
+public const GUARD_PRED_TRUE: u8 = 2u8;
+public const GUARD_PRED_UNRESOLVED: u8 = 3u8;
+public const GUARD_PRED_ZERO_DIVISOR: u8 = 4u8;
+public const GUARD_PRED_BAD_SHIFT: u8 = 5u8;
+
+public data CrashRouteGuardRow [copy] {
+    order_key: u64;
+    kind: u8;
+}
+
+public data CrashRouteBucketRow [copy] {
+    cause: u8;
+    alts_start: u64;
+    alts_len: u64;
+}
+
+public data CallableBodyRow [copy] {
+    declaration_id: u32;
+    is_machine: bool;
+    machine_id: u64;
+}
+
+public data UniqueBodyLookup [copy] {
+    status: u8;
+    machine_id: u64;
+}
+
+machine scan_emitted_body_step(
+    rows: @[CallableBodyRow],
+    idx: u64,
+    len: u64,
+    root_decl: u32,
+    found_count: u64,
+    first_is_machine: bool,
+    first_machine_id: u64
+) -> UniqueBodyLookup
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition found_count == 1u64 && first_is_machine {
+                true -> UniqueBodyLookup { status: BODY_OK, machine_id: first_machine_id },
+                false -> {
+                    transition found_count > 1u64 {
+                        true -> UniqueBodyLookup { status: BODY_ERR_COMPETING, machine_id: 0u64 },
+                        false -> UniqueBodyLookup { status: BODY_ERR_MISSING_OR_NON_MACHINE, machine_id: 0u64 }
+                    }
+                }
+            }
+        },
+        false -> {
+            let row: CallableBodyRow = rows[idx];
+            transition row.declaration_id != root_decl {
+                true -> scan_emitted_body_step(rows, idx + 1u64, len, root_decl, found_count, first_is_machine, first_machine_id),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> scan_emitted_body_step(rows, idx + 1u64, len, root_decl, 1u64, row.is_machine, row.machine_id),
+                        false -> UniqueBodyLookup { status: BODY_ERR_COMPETING, machine_id: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the unique emitted machine body lookup in `require_crash_free_evaluation`.
+public machine require_unique_emitted_body(
+    rows: @[CallableBodyRow],
+    len: u64,
+    root_decl: u32
+) -> UniqueBodyLookup
+    requires len <= rows.length
+    terminates?
+{
+    scan_emitted_body_step(rows, 0u64, len, root_decl, 0u64, false, 0u64)
+}
+
+machine check_alts_order_step(
+    alts: @[CrashRouteGuardRow],
+    idx: u64,
+    end: u64,
+    len: u64,
+    has_prev: bool,
+    prev_key: u64
+) -> bool
+    requires idx <= end
+    requires end <= alts.length
+    terminates?
+{
+    transition idx == end {
+        true -> true,
+        false -> {
+            let g: CrashRouteGuardRow = alts[idx];
+            let order_ok: bool = !has_prev || prev_key < g.order_key;
+            let truth_ok: bool = g.kind != GUARD_TRUTH || len == 1u64;
+            transition order_ok && truth_ok {
+                false -> false,
+                true -> check_alts_order_step(alts, idx + 1u64, end, len, true, g.order_key)
+            }
+        }
+    }
+}
+
+machine check_buckets_well_formed_step(
+    buckets: @[CrashRouteBucketRow],
+    idx: u64,
+    len: u64,
+    alts: @[CrashRouteGuardRow],
+    has_prev: bool,
+    prev_cause: u8
+) -> bool
+    requires idx <= len
+    requires len <= buckets.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let b: CrashRouteBucketRow = buckets[idx];
+            let cause_ok: bool = !has_prev || prev_cause < b.cause;
+            transition cause_ok && b.alts_len > 0u64 && b.alts_start <= alts.length {
+                false -> false,
+                true -> {
+                    transition b.alts_len <= alts.length - b.alts_start {
+                        false -> false,
+                        true -> {
+                            let alts_ok: bool = check_alts_order_step(alts, b.alts_start, b.alts_start + b.alts_len, b.alts_len, false, 0u64);
+                            transition alts_ok {
+                                false -> false,
+                                true -> check_buckets_well_formed_step(buckets, idx + 1u64, len, alts, true, b.cause)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_operands_formed_alts_step(
+    alts: @[CrashRouteGuardRow],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= alts.length
+    terminates?
+{
+    transition idx == end {
+        true -> true,
+        false -> {
+            let k: u8 = alts[idx].kind;
+            transition k == GUARD_PRED_ZERO_DIVISOR || k == GUARD_PRED_BAD_SHIFT {
+                true -> false,
+                false -> check_operands_formed_alts_step(alts, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine check_operands_formed_step(
+    buckets: @[CrashRouteBucketRow],
+    idx: u64,
+    len: u64,
+    alts: @[CrashRouteGuardRow]
+) -> bool
+    requires idx <= len
+    requires len <= buckets.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let b: CrashRouteBucketRow = buckets[idx];
+            transition b.alts_start <= alts.length {
+                false -> false,
+                true -> {
+                    transition b.alts_len <= alts.length - b.alts_start {
+                        false -> false,
+                        true -> {
+                            transition check_operands_formed_alts_step(alts, b.alts_start, b.alts_start + b.alts_len) {
+                                false -> false,
+                                true -> check_operands_formed_step(buckets, idx + 1u64, len, alts)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_alts_step(
+    alts: @[CrashRouteGuardRow],
+    idx: u64,
+    end: u64
+) -> u8
+    requires idx <= end
+    requires end <= alts.length
+    terminates?
+{
+    transition idx == end {
+        true -> CRASH_OK,
+        false -> {
+            let k: u8 = alts[idx].kind;
+            transition k == GUARD_PRED_FALSE {
+                true -> eval_alts_step(alts, idx + 1u64, end),
+                false -> {
+                    transition k == GUARD_TRUTH || k == GUARD_PRED_TRUE {
+                        true -> CRASH_ERR_ROUTE_CAN_OCCUR,
+                        false -> CRASH_ERR_ROUTE_UNRESOLVED
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_buckets_step(
+    buckets: @[CrashRouteBucketRow],
+    idx: u64,
+    len: u64,
+    alts: @[CrashRouteGuardRow]
+) -> u8
+    requires idx <= len
+    requires len <= buckets.length
+    terminates?
+{
+    transition idx == len {
+        true -> CRASH_OK,
+        false -> {
+            let b: CrashRouteBucketRow = buckets[idx];
+            transition b.alts_start <= alts.length {
+                false -> CRASH_ERR_MALFORMED_SUMMARY,
+                true -> {
+                    transition b.alts_len <= alts.length - b.alts_start {
+                        false -> CRASH_ERR_MALFORMED_SUMMARY,
+                        true -> {
+                            let st: u8 = eval_alts_step(alts, b.alts_start, b.alts_start + b.alts_len);
+                            transition st != CRASH_OK {
+                                true -> st,
+                                false -> eval_buckets_step(buckets, idx + 1u64, len, alts)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `evaluation_crashes::exclude_failure_routes`.
+public machine exclude_failure_routes(
+    buckets: @[CrashRouteBucketRow],
+    buckets_len: u64,
+    alts: @[CrashRouteGuardRow]
+) -> u8
+    requires buckets_len <= buckets.length
+    terminates?
+{
+    transition !check_buckets_well_formed_step(buckets, 0u64, buckets_len, alts, false, 0u8) {
+        true -> CRASH_ERR_MALFORMED_SUMMARY,
+        false -> {
+            transition !check_operands_formed_step(buckets, 0u64, buckets_len, alts) {
+                true -> CRASH_ERR_MALFORMED_OPERAND,
+                false -> eval_buckets_step(buckets, 0u64, buckets_len, alts)
+            }
+        }
+    }
+}

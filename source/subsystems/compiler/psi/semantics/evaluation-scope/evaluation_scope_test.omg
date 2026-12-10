@@ -1,0 +1,223 @@
+use evaluation_scope.omg as es;
+use evaluation_crashes.omg as ec;
+
+public trait PsiSemanticsEvaluationScopeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine hermetic_evaluation_and_recursive_cycle_test()
+    satisfies PsiSemanticsEvaluationScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let headers: [|es|::CompilerEvaluationFactRow; 3] = [
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 1u32,
+            has_refusal: false,
+            services_mask: 0u64,
+            may_suspend: false,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: true
+        },
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 2u32,
+            has_refusal: false,
+            services_mask: 0u64,
+            may_suspend: false,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: true
+        },
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 3u32,
+            has_refusal: false,
+            services_mask: 4u64,
+            may_suspend: true,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: false
+        }
+    ];
+    let machines: [u32; 2] = [1u32, 2u32];
+    let cycle_edges: [|es|::InvocationEdgeRow; 2] = [
+        |es|::InvocationEdgeRow {
+            source_app: 10u64,
+            source_machine: 1u32,
+            target_app: 20u64,
+            target_machine: 2u32,
+            provider: false,
+            has_call_ordinal: true,
+            call_ordinal: 0u32
+        },
+        |es|::InvocationEdgeRow {
+            source_app: 20u64,
+            source_machine: 2u32,
+            target_app: 10u64,
+            target_machine: 1u32,
+            provider: false,
+            has_call_ordinal: true,
+            call_ordinal: 1u32
+        }
+    ];
+    let members: [u32; 2] = [1u32, 2u32];
+    let calls_all: [|es|::RecursiveCallRow; 2] = [
+        |es|::RecursiveCallRow { caller: 1u32, callee: 2u32, call_ordinal: 0u32 },
+        |es|::RecursiveCallRow { caller: 2u32, callee: 1u32, call_ordinal: 1u32 }
+    ];
+    let comp_full: [|es|::RecursiveComponentRow; 1] = [|es|::RecursiveComponentRow { members_start: 0u64, members_len: 2u64, calls_start: 0u64, calls_len: 2u64 }];
+    let comp_partial: [|es|::RecursiveComponentRow; 1] = [|es|::RecursiveComponentRow { members_start: 0u64, members_len: 2u64, calls_start: 0u64, calls_len: 1u64 }];
+
+    // Fully covered mutual recursion is hermetic (0 violations)
+    let ok_v: u32 = |es|::require_hermetic_evaluation(
+        @machines[..],
+        2u64,
+        0u64,
+        @headers[..],
+        3u64,
+        @cycle_edges[..],
+        2u64,
+        @comp_full[..],
+        1u64,
+        @members[..],
+        @calls_all[..],
+        false
+    );
+    expect(ok_v == 0u32);
+
+    // Uncovered backedge triggers FLOOR_VIOL_UNCOVERED_CYCLE
+    let bad_cycle: u32 = |es|::require_hermetic_evaluation(
+        @machines[..],
+        2u64,
+        0u64,
+        @headers[..],
+        3u64,
+        @cycle_edges[..],
+        2u64,
+        @comp_partial[..],
+        1u64,
+        @members[..],
+        @calls_all[..],
+        false
+    );
+    expect((bad_cycle & |es|::FLOOR_VIOL_UNCOVERED_CYCLE) != 0u32);
+
+    // Impure machine 3 triggers services + suspend + non-terminating + selection
+    let impure_m: [u32; 1] = [3u32];
+    let impure_v: u32 = |es|::require_hermetic_evaluation(
+        @impure_m[..],
+        1u64,
+        0u64,
+        @headers[..],
+        3u64,
+        @cycle_edges[..],
+        0u64,
+        @comp_full[..],
+        0u64,
+        @members[..],
+        @calls_all[..],
+        true
+    );
+    expect(impure_v == (|es|::FLOOR_VIOL_SERVICES | |es|::FLOOR_VIOL_SUSPEND | |es|::FLOOR_VIOL_NON_TERMINATING | |es|::FLOOR_VIOL_SELECTION));
+}
+
+machine header_uniqueness_and_body_lookup_test()
+    satisfies PsiSemanticsEvaluationScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let headers: [|es|::CompilerEvaluationFactRow; 3] = [
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 10u32,
+            has_refusal: true,
+            services_mask: 0u64,
+            may_suspend: false,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: true
+        },
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 20u32,
+            has_refusal: false,
+            services_mask: 0u64,
+            may_suspend: false,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: true
+        },
+        |es|::CompilerEvaluationFactRow {
+            declaration_id: 20u32,
+            has_refusal: false,
+            services_mask: 0u64,
+            may_suspend: false,
+            may_block: false,
+            has_linear_carrier: false,
+            local_terminates: true
+        }
+    ];
+    expect(|es|::lookup_evaluation_header(@headers[..], 3u64, 10u32, false).status == |es|::HEADER_OK);
+    expect(|es|::lookup_evaluation_header(@headers[..], 3u64, 10u32, true).status == |es|::HEADER_ERR_REFUSED);
+    expect(|es|::lookup_evaluation_header(@headers[..], 3u64, 20u32, false).status == |es|::HEADER_ERR_COMPETING);
+    expect(|es|::lookup_evaluation_header(@headers[..], 3u64, 99u32, false).status == |es|::HEADER_ERR_MISSING);
+
+    let bodies: [|ec|::CallableBodyRow; 4] = [
+        |ec|::CallableBodyRow { declaration_id: 1u32, is_machine: true, machine_id: 101u64 },
+        |ec|::CallableBodyRow { declaration_id: 2u32, is_machine: false, machine_id: 0u64 },
+        |ec|::CallableBodyRow { declaration_id: 3u32, is_machine: true, machine_id: 301u64 },
+        |ec|::CallableBodyRow { declaration_id: 3u32, is_machine: true, machine_id: 302u64 }
+    ];
+    let b1: |ec|::UniqueBodyLookup = |ec|::require_unique_emitted_body(@bodies[..], 4u64, 1u32);
+    let b2: |ec|::UniqueBodyLookup = |ec|::require_unique_emitted_body(@bodies[..], 4u64, 2u32);
+    let b3: |ec|::UniqueBodyLookup = |ec|::require_unique_emitted_body(@bodies[..], 4u64, 3u32);
+    expect(b1.status == |ec|::BODY_OK && b1.machine_id == 101u64);
+    expect(b2.status == |ec|::BODY_ERR_MISSING_OR_NON_MACHINE);
+    expect(b3.status == |ec|::BODY_ERR_COMPETING);
+}
+
+machine exclude_failure_routes_admission_test()
+    satisfies PsiSemanticsEvaluationScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let alts_ok: [|ec|::CrashRouteGuardRow; 2] = [
+        |ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_FALSE },
+        |ec|::CrashRouteGuardRow { order_key: 2u64, kind: |ec|::GUARD_PRED_FALSE }
+    ];
+    let buckets_ok: [|ec|::CrashRouteBucketRow; 1] = [|ec|::CrashRouteBucketRow { cause: 1u8, alts_start: 0u64, alts_len: 2u64 }];
+    expect(|ec|::exclude_failure_routes(@buckets_ok[..], 0u64, @alts_ok[..]) == |ec|::CRASH_OK);
+    expect(|ec|::exclude_failure_routes(@buckets_ok[..], 1u64, @alts_ok[..]) == |ec|::CRASH_OK);
+
+    // Truth alongside another guard is malformed
+    let alts_bad_truth: [|ec|::CrashRouteGuardRow; 2] = [
+        |ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_TRUTH },
+        |ec|::CrashRouteGuardRow { order_key: 2u64, kind: |ec|::GUARD_PRED_FALSE }
+    ];
+    expect(|ec|::exclude_failure_routes(@buckets_ok[..], 1u64, @alts_bad_truth[..]) == |ec|::CRASH_ERR_MALFORMED_SUMMARY);
+
+    // Zero divisor operand rejected before evaluation
+    let alts_zdiv: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_ZERO_DIVISOR }];
+    let buckets_one: [|ec|::CrashRouteBucketRow; 1] = [|ec|::CrashRouteBucketRow { cause: 1u8, alts_start: 0u64, alts_len: 1u64 }];
+    expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_zdiv[..]) == |ec|::CRASH_ERR_MALFORMED_OPERAND);
+
+    // Truth alone can occur; unresolved cannot be proved impossible
+    let alts_truth: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_TRUTH }];
+    let alts_unres: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_UNRESOLVED }];
+    expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_truth[..]) == |ec|::CRASH_ERR_ROUTE_CAN_OCCUR);
+    expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_unres[..]) == |ec|::CRASH_ERR_ROUTE_UNRESOLVED);
+}

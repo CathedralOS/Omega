@@ -30,18 +30,12 @@ pub fn compiler_invocation_scope<'target>(
     let closure = scope
         .applications()
         .invocation_reachability(&selected, &[root]);
-    let mut dependencies = closure.machines.clone();
-    dependencies.extend(closure.calls.iter().copied());
-    for (_, machine) in scope.plan.machines.iter() {
+    let mut dependencies = Vec::with_capacity(closure.machines.len() + closure.calls.len());
+    dependencies.extend_from_slice(&closure.machines);
+    dependencies.extend_from_slice(&closure.calls);
+    for machine in scope.plan.machines.storage_slice() {
         if closure.machines.contains(&machine.machine) {
-            dependencies.extend(
-                scope
-                    .plan
-                    .symbols
-                    .span_or_empty(machine.states)
-                    .iter()
-                    .copied(),
-            );
+            dependencies.extend_from_slice(scope.plan.symbols.span_or_empty(machine.states));
         }
     }
     let retained = scope.plan.declaration_closure(&dependencies);

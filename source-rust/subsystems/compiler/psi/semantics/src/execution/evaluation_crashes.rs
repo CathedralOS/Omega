@@ -18,8 +18,9 @@ pub fn require_crash_free_evaluation(
     let facts = evaluation_declaration(scope, root)?;
     let mut bodies = scope
         .callables
+        .storage_slice()
         .iter()
-        .filter_map(|(_, association)| match association {
+        .filter_map(|association| match association {
             ProofCallableAssociation::Callable {
                 declaration,
                 callable,
@@ -57,8 +58,8 @@ fn exclude_failure_routes(
                     .alternatives
                     .windows(2)
                     .any(|pair| pair[0] >= pair[1])
-                || (bucket.alternatives.contains(&CrashRouteGuard::Truth)
-                    && bucket.alternatives != [CrashRouteGuard::Truth])
+                || (bucket.alternatives.len() > 1
+                    && bucket.alternatives.contains(&CrashRouteGuard::Truth))
         })
     {
         return Err("the checked crash summary is malformed".into());
