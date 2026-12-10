@@ -3969,8 +3969,8 @@ public machine emit_x64_with_ready_plan(
     terminates?
 {
     // Safety gate: never emit bytes unless Pass 3 returned CheckState.ok == true.
-    transition ir.ok && cs.ok && ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS && ir.block_count > 0 && ir.block_count < |fir|::MAX_BLOCKS
-            && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi)) {
+    transition out.scoped_entry == 0 && ir.ok && cs.ok && ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS && ir.block_count > 0
+            && ir.block_count < |fir|::MAX_BLOCKS && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi)) {
         true -> record_decl(prog, ir, abi, plan, out),
         _ -> false
     }
@@ -4024,13 +4024,55 @@ public machine emit_x64_with_ready_plan(
         requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, did < |arena|::MAX_DECLS
         terminates?
     {
+        let track: bool = abi == |obuf|::ABI_SYSV64 && out.tracked_code_end == out.len && out.tracked_fixup_end == start_fix && out.decl_emitted[did] == 0
+            && trackable_edges(ir, 0);
         out.decl_offsets[did] = out.len;
         out.decl_emitted[did] = 1;
         out.dirty_decl_max = match did > out.dirty_decl_max {
             true -> did,
             _ -> out.dirty_decl_max
         };
-        begin_emit(prog, ir, start_fix, abi, plan, out)
+        let ok: bool = begin_emit(prog, ir, start_fix, abi, plan, out);
+        match ok && track && start_fix <= |obuf|::OUT_MAX_FIXUPS && out.fixup_count <= |obuf|::OUT_MAX_FIXUPS {
+            true -> {
+                out.decl_fixup_first[did] = start_fix as u16;
+                out.decl_fixup_end[did] = out.fixup_count as u16;
+                out.tracked_code_end = out.len;
+                out.tracked_fixup_end = out.fixup_count;
+            },
+            _ -> {
+                out.tracked_code_end = |obuf|::OUT_BUF_CAP + 1;
+            }
+        };
+        ok
+    }
+
+    machine trackable_edges(
+        ir: @|fir|::FlatIR,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= ir.inst_count -> true,
+            i < |fir|::MAX_INSTS -> track_one(ir, i),
+            _ -> false
+        }
+    }
+
+    machine track_one(
+        ir: @|fir|::FlatIR,
+        i: u64
+    ) -> bool
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let op: u8 = ir.insts[i].op;
+        transition {
+            op == |fir|::OP_CALL_INDIRECT || op == |fir|::OP_CODE_LAYOUT || op == |fir|::OP_TASK_START || op == |fir|::OP_ASM_BEGIN || op == |fir|::OP_ASM_INST || op == |fir|::OP_HW_INSTALL || op == |fir|::OP_EXT_ROOT_INSTALL ->
+                false,
+            _ -> trackable_edges(ir, i + 1)
+        }
     }
 
     machine begin_emit(
@@ -5212,4 +5254,168 @@ public machine emit_win64_prologue_checked(
     terminates?
 {
     |xops|::emit_win64_prologue_checked(out, frame_bytes)
+}
+
+data EntryCallQueue {
+    seen: [u8; 4096];
+    decls: [u16; 4096];
+    count: u64;
+}
+
+public machine patch_linux_entry_calls(
+    out: @mutable |obuf|::OutputBuffer,
+    entry: u64
+) -> bool
+    terminates?
+{
+    transition {
+        out.scoped_entry != 0 -> (entry == out.scoped_entry && out.ok),
+        |xops|::patch_call_fixups(out) -> true,
+        out.tracked_code_end == out.len && out.tracked_fixup_end == out.fixup_count && out.len > 0 && entry > 0 && entry < |arena|::MAX_DECLS ->
+            scoped(out, entry),
+        _ -> false
+    }
+
+    machine scoped(
+        out: @mutable |obuf|::OutputBuffer,
+        entry: u64
+    ) -> bool
+        requires entry < |arena|::MAX_DECLS
+        terminates?
+    {
+        mutable queue: EntryCallQueue;
+        queue.count = 0;
+        clear_seen(@mutable queue.seen[..], 0);
+        transition enqueue(out, @mutable queue, entry) && walk(out, @mutable queue, 0) {
+            true -> {
+                out.scoped_entry = entry;
+                discard_unreachable_calls(out, 0) && |xops|::patch_call_fixups(out)
+            },
+            _ -> false
+        }
+    }
+
+    machine clear_seen(
+        seen: @mutable [u8],
+        i: u64
+    )
+        terminates?
+    {
+        transition i < seen.length {
+            true -> {
+                seen[i] = 0;
+                clear_seen(seen, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine enqueue(
+        out: @|obuf|::OutputBuffer,
+        queue: @mutable EntryCallQueue,
+        did: u64
+    ) -> bool
+        terminates?
+    {
+        let tail: u64 = queue.count;
+        transition {
+            did == 0 || did >= |arena|::MAX_DECLS -> false,
+            out.decl_emitted[did] != 1 -> false,
+            queue.seen[did] == 1 -> true,
+            tail < |arena|::MAX_DECLS -> {
+                queue.decls[tail] = did as u16;
+                queue.seen[did] = 1;
+                queue.count = tail + 1;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        queue: @mutable EntryCallQueue,
+        head: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            head >= queue.count -> true,
+            head < |arena|::MAX_DECLS -> {
+                let did: u64 = queue.decls[head] as u64;
+                transition did < |arena|::MAX_DECLS {
+                    true -> walk_edges(out, queue, head, out.decl_fixup_first[did] as u64, out.decl_fixup_end[did] as u64),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine walk_edges(
+        out: @|obuf|::OutputBuffer,
+        queue: @mutable EntryCallQueue,
+        head: u64,
+        i: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= end && head < |arena|::MAX_DECLS -> walk(out, queue, head + 1),
+            i < |obuf|::OUT_MAX_FIXUPS && i < out.fixup_count -> {
+                let fix: |obuf|::Fixup = out.fixups[i];
+                transition fix.kind != |obuf|::FIXUP_CALL || enqueue(out, queue, fix.target_id as u64) {
+                    true -> walk_edges(out, queue, head, i + 1, end),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine discard_unreachable_calls(
+        out: @mutable |obuf|::OutputBuffer,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= out.fixup_count -> true,
+            i < |obuf|::OUT_MAX_FIXUPS -> {
+                let fix: |obuf|::Fixup = out.fixups[i];
+                let did: u64 = fix.target_id as u64;
+                let missing: bool = fix.kind == |obuf|::FIXUP_CALL && !(did > 0 && did < |arena|::MAX_DECLS && out.decl_emitted[did] == 1);
+                transition !missing || trap_inactive_branch(out, i, fix.patch_pos as u64) {
+                    true -> discard_unreachable_calls(out, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine trap_inactive_branch(
+        out: @mutable |obuf|::OutputBuffer,
+        i: u64,
+        pos: u64
+    ) -> bool
+        terminates?
+    {
+        // A successful walk already proved every reachable relocation resolved.
+        // Keep its offsets stable and leave a trap in the unused branch's slot.
+        transition i < |obuf|::OUT_MAX_FIXUPS && pos > 0 && pos <= 65532 && pos + 4 <= out.len && (out.bytes[pos - 1] == 232 || out.bytes[pos - 1] == 233) {
+            true -> {
+                out.bytes[pos - 1] = 15;
+                out.bytes[pos] = 11;
+                out.bytes[pos + 1] = 144;
+                out.bytes[pos + 2] = 144;
+                out.bytes[pos + 3] = 144;
+                out.fixups[i].kind = |obuf|::FIXUP_INACTIVE_CALL;
+                true
+            },
+            _ -> false
+        }
+    }
 }

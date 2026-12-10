@@ -274,3 +274,34 @@ machine versioned_elf_tail_call(
     require_true(bound && !wrong_version && collected && !|elf64|::static_code_has_no_external_relocs(out) && layout.ok && layout.user_code_off < 16384
         && bytes[layout.user_code_off] == 233);
 }
+
+machine linux_entry_scoped_calls(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |obuf|::reset_output(out);
+    let emitted: bool = |xops|::push_u8(out, 195) && |xops|::push_u8(out, 233) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(
+        out,
+        |obuf|::FIXUP_CALL,
+        2,
+        3
+    );
+    out.decl_emitted[1] = 1;
+    out.decl_emitted[2] = 1;
+    out.decl_offsets[2] = 1;
+    out.decl_fixup_end[2] = 1;
+    let untracked_refused: bool = !|emit|::patch_linux_entry_calls(out, 1);
+    out.tracked_code_end = out.len;
+    out.tracked_fixup_end = out.fixup_count;
+    let reachable_refused: bool = !|emit|::patch_linux_entry_calls(out, 2);
+    let unreachable_linked: bool = |emit|::patch_linux_entry_calls(out, 1);
+    let relink_refused: bool = !|emit|::patch_linux_entry_calls(out, 2);
+    require_true(emitted && untracked_refused && reachable_refused && unreachable_linked && relink_refused && out.bytes[0] == 195 && out.bytes[1] == 15
+        && out.bytes[2] == 11 && out.fixups[0].kind == |obuf|::FIXUP_INACTIVE_CALL);
+}
