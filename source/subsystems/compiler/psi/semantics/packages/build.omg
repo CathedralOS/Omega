@@ -1,0 +1,8 @@
+use packages_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "packages" };
+    _ = builder.tests.group::<|test|::PackagesTests::run>();
+}
