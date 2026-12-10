@@ -330,9 +330,13 @@ impl Reader<'_> {
                     return Err(Error::FieldTooLarge);
                 }
                 if token != "fixed" {
-                    self.append(&(length as u64).to_le_bytes())?;
+                    let total = length.checked_add(8).ok_or(Error::LengthOverflow)?;
+                    self.reserve(total)?;
+                    self.output
+                        .extend_from_slice(&(length as u64).to_le_bytes());
+                } else {
+                    self.reserve(length)?;
                 }
-                self.reserve(length)?;
                 if length == encoded.len() {
                     self.output.extend_from_slice(encoded);
                 } else {

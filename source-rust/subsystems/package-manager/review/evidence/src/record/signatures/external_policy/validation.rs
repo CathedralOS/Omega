@@ -28,25 +28,33 @@ impl PackagePolicyExternalExecutableSupply {
                 {
                     return Err("external requirement lifetime escapes the callable telescope");
                 }
-                let mut seen = Vec::new();
-                let normalized = value
-                    .trait_lifetime_arguments
-                    .iter()
-                    .map(|ordinal| {
-                        let index = match seen.iter().position(|prior| prior == ordinal) {
-                            Some(index) => index,
-                            None => {
-                                seen.push(*ordinal);
-                                seen.len() - 1
-                            }
-                        };
-                        u32::try_from(index).map_err(|_| "external lifetime partition overflows")
-                    })
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                if value.requirement_lifetime_partition != normalized {
+                if value.requirement_lifetime_partition.len()
+                    != value.trait_lifetime_arguments.len()
+                {
                     return Err(
                         "external requirement lifetime partition differs from its actual arguments",
                     );
+                }
+                let mut seen = Vec::new();
+                for (&ordinal, &actual) in value
+                    .trait_lifetime_arguments
+                    .iter()
+                    .zip(&value.requirement_lifetime_partition)
+                {
+                    let index = match seen.iter().position(|prior| *prior == ordinal) {
+                        Some(index) => index,
+                        None => {
+                            seen.push(ordinal);
+                            seen.len() - 1
+                        }
+                    };
+                    let expected = u32::try_from(index)
+                        .map_err(|_| "external lifetime partition overflows")?;
+                    if actual != expected {
+                        return Err(
+                            "external requirement lifetime partition differs from its actual arguments",
+                        );
+                    }
                 }
                 for argument in &value.arguments {
                     value_type(argument)?;

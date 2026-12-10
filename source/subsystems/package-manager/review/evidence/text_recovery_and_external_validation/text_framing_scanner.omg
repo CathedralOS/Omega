@@ -1,0 +1,345 @@
+// Named-text policy framing lexical scanner, quoted escape decoder,
+// 64-hex digest decoder, and compact 1024-level bitset markup scope stack.
+// Mirrors: `review/evidence/src/encoding/{recovery/policy/framing/text.rs,encode/encoder/text.rs}`
+// QuotedScanResult status codes:
+// 0 = Ok, 1 = MissingOpenQuote, 2 = UnexpectedEnd, 3 = InvalidEscapeOrByte, 4 = OutputFull
+// ScopeOp status codes:
+// 0 = Ok, 1 = NestingLimitExceeded, 2 = ScopeUnderflow, 3 = ScalarNoField, 4 = CompoundNeedsField
+public data QuotedScanResult [copy] {
+    status: u8;
+    next_pos: u64;
+    decoded_len: u64;
+}
+
+public data ScopeBitset [copy] {
+    permits: [u64; 16];
+    has_scalar: [u64; 16];
+    depth: u64;
+}
+
+public machine is_valid_label(
+    src: @[u8],
+    start: u64,
+    end: u64
+) -> bool {
+    match start >= end || end > src.length {
+        true -> false,
+        false -> {
+            let len: u64 = end - start;
+            match len > 64u64 {
+                true -> false,
+                false -> {
+                    let first: u8 = src[start];
+                    match first >= 97u8 && first <= 122u8 {
+                        false -> false,
+                        true -> walk(src, end, len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        src: @[u8],
+        end: u64,
+        remaining: u64
+    ) -> bool
+        requires end <= src.length
+        requires remaining <= end
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let idx: u64 = end - remaining;
+                let b: u8 = src[idx];
+                let ok: bool = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
+                match ok {
+                    false -> false,
+                    true -> walk(src, end, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine hex_nibble(
+    b: u8
+) -> u8 {
+    match b >= 48u8 && b <= 57u8 {
+        true -> b - 48u8,
+        false ->
+            match b >= 97u8 && b <= 102u8 {
+                true -> (b - 97u8) + 10u8,
+                false -> 255u8
+            }
+    }
+}
+
+public machine scan_and_decode_quoted(
+    src: @[u8],
+    pos: u64,
+    out: @mutable [u8],
+    out_start: u64
+) -> QuotedScanResult {
+    match pos >= src.length {
+        true -> QuotedScanResult { status: 1u8, next_pos: pos, decoded_len: 0u64 },
+        false ->
+            match src[pos] != 34u8 {
+                true -> QuotedScanResult { status: 1u8, next_pos: pos, decoded_len: 0u64 },
+                false -> {
+                    let start: u64 = pos + 1u64;
+                    walk(src, out, out_start, 0u64, src.length - start)
+                }
+            }
+    }
+
+    machine walk(
+        src: @[u8],
+        out: @mutable [u8],
+        out_pos: u64,
+        decoded_len: u64,
+        remaining: u64
+    ) -> QuotedScanResult
+        requires remaining <= src.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: decoded_len },
+            true -> {
+                let idx: u64 = src.length - remaining;
+                let b: u8 = src[idx];
+                match b == 34u8 {
+                    true -> QuotedScanResult { status: 0u8, next_pos: idx + 1u64, decoded_len: decoded_len },
+                    false ->
+                        match b == 92u8 {
+                            true -> {
+                                let idx1: u64 = idx + 1u64;
+                                match idx1 < src.length && remaining >= 2u64 {
+                                    false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: decoded_len },
+                                    true -> {
+                                        let esc: u8 = src[idx1];
+                                        match esc == 34u8 || esc == 92u8 {
+                                            true ->
+                                                match out_pos < out.length {
+                                                    false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: decoded_len },
+                                                    true -> {
+                                                        out[out_pos] = esc;
+                                                        let next_dec: u64 = match decoded_len < src.length {
+                                                            true -> decoded_len + 1u64,
+                                                            false -> decoded_len
+                                                        };
+                                                        walk(src, out, out_pos + 1u64, next_dec, remaining - 2u64)
+                                                    }
+                                                },
+                                            false ->
+                                                match esc == 120u8 {
+                                                    false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: decoded_len },
+                                                    true -> {
+                                                        let idx2: u64 = idx1 + 1u64;
+                                                        match idx2 < src.length && remaining >= 4u64 {
+                                                            false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: decoded_len },
+                                                            true -> {
+                                                                let idx3: u64 = idx2 + 1u64;
+                                                                match idx3 < src.length {
+                                                                    false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: decoded_len },
+                                                                    true -> {
+                                                                        let hi: u8 = hex_nibble(src[idx2]);
+                                                                        let lo: u8 = hex_nibble(src[idx3]);
+                                                                        match hi < 16u8 && lo < 16u8 {
+                                                                            false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: decoded_len },
+                                                                            true ->
+                                                                                match out_pos < out.length {
+                                                                                    false ->
+                                                                                        QuotedScanResult {
+                                                                                            status: 4u8,
+                                                                                            next_pos: idx,
+                                                                                            decoded_len: decoded_len
+                                                                                        },
+                                                                                    true -> {
+                                                                                        out[out_pos] = hi * 16u8 + lo;
+                                                                                        let next_dec: u64 = match decoded_len < src.length {
+                                                                                            true -> decoded_len + 1u64,
+                                                                                            false -> decoded_len
+                                                                                        };
+                                                                                        walk(src, out, out_pos + 1u64, next_dec, remaining - 4u64)
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                match b >= 32u8 && b <= 126u8 {
+                                    false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: decoded_len },
+                                    true ->
+                                        match out_pos < out.length {
+                                            false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: decoded_len },
+                                            true -> {
+                                                out[out_pos] = b;
+                                                let next_dec: u64 = match decoded_len < src.length {
+                                                    true -> decoded_len + 1u64,
+                                                    false -> decoded_len
+                                                };
+                                                walk(src, out, out_pos + 1u64, next_dec, remaining - 1u64)
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_hex_digest(
+    src: @[u8],
+    start: u64,
+    out: @mutable [u8],
+    out_start: u64
+) -> bool {
+    match start > src.length || src.length - start < 64u64 || out_start > out.length || out.length - out_start < 32u64 {
+        true -> false,
+        false -> walk(src, start, out, out_start, 32u64)
+    }
+
+    machine walk(
+        src: @[u8],
+        s_idx: u64,
+        out: @mutable [u8],
+        o_idx: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= 32u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true ->
+                match s_idx < src.length && o_idx < out.length {
+                    false -> false,
+                    true -> {
+                        let s1: u64 = s_idx + 1u64;
+                        match s1 < src.length {
+                            false -> false,
+                            true -> {
+                                let hi: u8 = hex_nibble(src[s_idx]);
+                                let lo: u8 = hex_nibble(src[s1]);
+                                match hi < 16u8 && lo < 16u8 {
+                                    false -> false,
+                                    true -> {
+                                        out[o_idx] = hi * 16u8 + lo;
+                                        walk(src, s1 + 1u64, out, o_idx + 1u64, remaining - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine scope_bitset_empty(
+) -> ScopeBitset {
+    ScopeBitset {
+        permits: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        has_scalar: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        depth: 0u64
+    }
+}
+
+public machine scope_open(
+    state: @mutable ScopeBitset,
+    permits_scalar: bool
+) -> u8 {
+    match state.depth >= 1024u64 {
+        true -> 1u8,
+        false -> {
+            let word: u64 = state.depth >> 6u64;
+            let bit: u64 = 1u64 << (state.depth & 63u64);
+            state.permits[word] = match permits_scalar {
+                true -> state.permits[word] | bit,
+                false -> state.permits[word] & (~bit)
+            };
+            state.has_scalar[word] = state.has_scalar[word] & (~bit);
+            state.depth = state.depth + 1u64;
+            0u8
+        }
+    }
+}
+
+public machine scope_scalar(
+    state: @mutable ScopeBitset
+) -> u8 {
+    match state.depth == 0u64 || state.depth > 1024u64 {
+        true -> 3u8,
+        false -> {
+            let top: u64 = state.depth - 1u64;
+            let word: u64 = top >> 6u64;
+            let bit: u64 = 1u64 << (top & 63u64);
+            let allowed: bool = (state.permits[word] & bit) != 0u64;
+            let used: bool = (state.has_scalar[word] & bit) != 0u64;
+            match !allowed || used {
+                true -> 4u8,
+                false -> {
+                    state.has_scalar[word] = state.has_scalar[word] | bit;
+                    0u8
+                }
+            }
+        }
+    }
+}
+
+public machine scope_close(
+    state: @mutable ScopeBitset
+) -> u8 {
+    match state.depth == 0u64 {
+        true -> 2u8,
+        false -> {
+            state.depth = state.depth - 1u64;
+            0u8
+        }
+    }
+}

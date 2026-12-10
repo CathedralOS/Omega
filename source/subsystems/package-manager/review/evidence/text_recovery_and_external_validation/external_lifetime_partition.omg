@@ -1,0 +1,110 @@
+// External executable supply lifetime-argument partition validation.
+// Mirrors: `review/evidence/src/record/signatures/external_policy/validation.rs`
+// Validation status codes:
+// 0 = Ok, 1 = LifetimeEscapesTelescope, 2 = PartitionMismatch, 3 = ScratchTooSmall
+machine find_seen(
+    seen: @[u32],
+    seen_len: u64,
+    target: u32
+) -> u64 {
+    let bound: u64 = match seen_len <= seen.length {
+        true -> seen_len,
+        false -> seen.length
+    };
+    walk(seen, bound, target, bound)
+
+    machine walk(
+        seen: @[u32],
+        bound: u64,
+        target: u32,
+        remaining: u64
+    ) -> u64
+        requires bound <= seen.length
+        requires remaining <= bound
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> bound,
+            true -> {
+                let idx: u64 = bound - remaining;
+                match seen[idx] == target {
+                    true -> idx,
+                    false -> walk(seen, bound, target, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_external_lifetime_partition(
+    lifetime_parameter_count: u64,
+    trait_lifetime_arguments: @[u32],
+    requirement_lifetime_partition: @[u32],
+    seen_scratch: @mutable [u32]
+) -> u8 {
+    match trait_lifetime_arguments.length != requirement_lifetime_partition.length {
+        true -> 2u8,
+        false ->
+            match trait_lifetime_arguments.length == 0u64 {
+                true -> 0u8,
+                false ->
+                    walk(
+                        lifetime_parameter_count,
+                        trait_lifetime_arguments,
+                        requirement_lifetime_partition,
+                        seen_scratch,
+                        0u64,
+                        trait_lifetime_arguments.length
+                    )
+            }
+    }
+
+    machine walk(
+        lifetime_parameter_count: u64,
+        args: @[u32],
+        partition: @[u32],
+        seen: @mutable [u32],
+        seen_len: u64,
+        remaining: u64
+    ) -> u8
+        requires args.length == partition.length
+        requires remaining <= args.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> 0u8,
+            true -> {
+                let idx: u64 = args.length - remaining;
+                let ord: u32 = args[idx];
+                match (ord as u64) >= lifetime_parameter_count {
+                    true -> 1u8,
+                    false -> {
+                        let bound: u64 = match seen_len <= seen.length {
+                            true -> seen_len,
+                            false -> seen.length
+                        };
+                        let found: u64 = find_seen(@seen[..], bound, ord);
+                        match found < bound {
+                            true ->
+                                match (partition[idx] as u64) != found {
+                                    true -> 2u8,
+                                    false -> walk(lifetime_parameter_count, args, partition, seen, bound, remaining - 1u64)
+                                },
+                            false ->
+                                match bound >= seen.length {
+                                    true -> 3u8,
+                                    false -> {
+                                        seen[bound] = ord;
+                                        match (partition[idx] as u64) != bound {
+                                            true -> 2u8,
+                                            false -> walk(lifetime_parameter_count, args, partition, seen, bound + 1u64, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

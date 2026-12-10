@@ -3,8 +3,6 @@
 use super::{Encoder, PackageReviewEncodingError};
 use crate::encoding::{PackagePolicyRecoveryLimits, PackageReviewEncodingError as Error};
 use crate::record::PackagePolicyBaseline;
-use std::fmt;
-use std::fmt::Write;
 use std::str::from_utf8;
 
 pub(in crate::encoding) const MAXIMUM_TEXT_BYTES: usize = 32 * 1024 * 1024;
@@ -99,6 +97,7 @@ impl<'text> Encoder<'text> {
 // Canonical text markup header, nesting ceiling, and label character predicate shared with bounded recovery.
 
 pub(in crate::encoding) const MAXIMUM_MARKUP_DEPTH: usize = 1024;
+const SCOPE_WORDS: usize = MAXIMUM_MARKUP_DEPTH / 64;
 pub(in crate::encoding) const HEADER: &str = "omega_package_policy_text 1\n";
 
 pub(in crate::encoding) fn label(value: &str) -> bool {
@@ -112,18 +111,13 @@ pub(in crate::encoding) fn label(value: &str) -> bool {
 
 // Bounded canonical text writer supporting allocation-free measurement, exact preallocation, and in-place verification against borrowed expected bytes.
 
-#[derive(Clone, Copy, Default)]
-pub(in crate::encoding::encode::encoder::text) struct Scope {
-    permits_scalar: bool,
-    has_scalar: bool,
-}
-
 pub(in crate::encoding) struct Writer<'text> {
     output: String,
     expected: Option<&'text [u8]>,
     position: usize,
     maximum: usize,
-    scopes: [Scope; MAXIMUM_MARKUP_DEPTH],
+    permits_scalar: [u64; SCOPE_WORDS],
+    has_scalar: [u64; SCOPE_WORDS],
     depth: usize,
     error: Option<&'static str>,
     measure_only: bool,
@@ -142,7 +136,8 @@ impl<'text> Writer<'text> {
             expected: expected.map(str::as_bytes),
             position: 0,
             maximum,
-            scopes: [Scope::default(); MAXIMUM_MARKUP_DEPTH],
+            permits_scalar: [0; SCOPE_WORDS],
+            has_scalar: [0; SCOPE_WORDS],
             depth: 0,
             error: None,
             measure_only: false,
@@ -211,7 +206,9 @@ impl<'text> Writer<'text> {
                 return;
             }
         } else if !self.measure_only {
-            if self.output.try_reserve(value.len()).is_err() {
+            if self.output.capacity() - self.output.len() < value.len()
+                && self.output.try_reserve(value.len()).is_err()
+            {
                 self.fail("package policy text allocation failed");
                 return;
             }
@@ -256,10 +253,14 @@ impl<'text> Writer<'text> {
             self.fail("package policy text exceeds its markup nesting ceiling");
             return;
         }
-        self.scopes[self.depth] = Scope {
-            permits_scalar,
-            has_scalar: false,
-        };
+        let word = self.depth >> 6;
+        let bit = 1u64 << (self.depth & 63);
+        if permits_scalar {
+            self.permits_scalar[word] |= bit;
+        } else {
+            self.permits_scalar[word] &= !bit;
+        }
+        self.has_scalar[word] &= !bit;
         self.depth += 1;
     }
 
@@ -285,27 +286,32 @@ impl<'text> Writer<'text> {
     }
 
     fn scalar(&mut self) {
-        let Some(scope) = self
-            .depth
-            .checked_sub(1)
-            .and_then(|index| self.scopes.get_mut(index))
-        else {
+        let Some(index) = self.depth.checked_sub(1) else {
             self.fail("package policy text scalar has no named field");
             return;
         };
-        if !scope.permits_scalar || scope.has_scalar {
+        let word = index >> 6;
+        let bit = 1u64 << (index & 63);
+        if (self.permits_scalar[word] & bit) == 0 || (self.has_scalar[word] & bit) != 0 {
             self.fail("package policy text compound value needs named fields");
             return;
         }
-        scope.has_scalar = true;
+        self.has_scalar[word] |= bit;
         self.indent();
     }
 
-    pub(in crate::encoding) fn number(&mut self, kind: &'static str, value: impl fmt::Display) {
+    pub(in crate::encoding) fn unsigned_number(&mut self, kind: &'static str, value: u64) {
         self.scalar();
         self.append(kind);
         self.append(" ");
-        let _ = writeln!(self, "{value}");
+        self.append_u64_decimal(value, Some(b'\n'));
+    }
+
+    pub(in crate::encoding) fn signed_number(&mut self, kind: &'static str, value: i64) {
+        self.scalar();
+        self.append(kind);
+        self.append(if value < 0 { " -" } else { " " });
+        self.append_u64_decimal(value.unsigned_abs(), Some(b'\n'));
     }
 
     pub(in crate::encoding) fn boolean(&mut self, value: bool) {
@@ -390,16 +396,5 @@ impl<'text> Writer<'text> {
             self.append(from_utf8(&value[run_start..]).expect("ASCII tail"));
         }
         self.append("\"\n");
-    }
-}
-
-impl Write for Writer<'_> {
-    fn write_str(&mut self, value: &str) -> fmt::Result {
-        self.append(value);
-        if self.error.is_some() {
-            Err(fmt::Error)
-        } else {
-            Ok(())
-        }
     }
 }
