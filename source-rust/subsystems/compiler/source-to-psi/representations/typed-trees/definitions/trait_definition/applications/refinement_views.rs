@@ -7,6 +7,27 @@ use crate::source_state::{
 use symbols::SymbolHandle;
 
 impl TraitRefinementClause {
+    pub fn apply_operational_bounds(&self, signature: &mut StateSignature) {
+        if !self.signature.suspends_keyword_source_spans.is_empty() {
+            if !self.signature.suspends {
+                signature.suspends = false;
+                signature.suspend_modality = language_core::OperationalModality::Never;
+            }
+            signature
+                .suspends_keyword_source_spans
+                .extend_from_slice(&self.signature.suspends_keyword_source_spans);
+        }
+        if !self.signature.blocks_keyword_source_spans.is_empty() {
+            if !self.signature.blocks {
+                signature.blocks = false;
+                signature.block_modality = language_core::OperationalModality::Never;
+            }
+            signature
+                .blocks_keyword_source_spans
+                .extend_from_slice(&self.signature.blocks_keyword_source_spans);
+        }
+    }
+
     fn applies_to(&self, member: &str) -> bool {
         self.requirement
             .as_ref()
@@ -257,18 +278,7 @@ impl TypedTrees {
             if !clause.signature.contracts.is_empty() {
                 self.apply_refinement_postconditions(signature, &clause.signature, environment)?;
             }
-            if !clause.signature.suspends_keyword_source_spans.is_empty() {
-                signature.suspends &= clause.signature.suspends;
-                signature
-                    .suspends_keyword_source_spans
-                    .extend_from_slice(&clause.signature.suspends_keyword_source_spans);
-            }
-            if !clause.signature.blocks_keyword_source_spans.is_empty() {
-                signature.blocks &= clause.signature.blocks;
-                signature
-                    .blocks_keyword_source_spans
-                    .extend_from_slice(&clause.signature.blocks_keyword_source_spans);
-            }
+            clause.apply_operational_bounds(signature);
             if let source_declarations::TerminationGuarantee::Terminates { premises } =
                 &clause.signature.termination_guarantee
                 && (premises.is_empty()

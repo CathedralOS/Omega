@@ -313,3 +313,35 @@ machine main() {
     let (output, report) = program::invoke(conflicting_defaults, &["--check"]);
     assert!(!output.status.success(), "{report}");
 }
+
+#[test]
+fn transparent_refinement_removes_only_the_authored_operational_possibilities() {
+    fn check(clause: &str, slow: &str, fast: &str, accepted: bool) {
+        let source = format!(
+            "trait Base {{ machine slow() blocks? suspends?; machine fast() blocks? suspends?; }}
+             trait Refined = Base {{ machine {clause}; }}
+             trait Needs<const Impl: Refined> {{}}
+             Choice satisfies Base {{ machine slow() {slow} {{}} machine fast() {fast} {{}} }}
+             Chosen satisfies Needs<Choice> {{}}
+             machine main() {{}}"
+        );
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert_eq!(output.status.success(), accepted, "{source}\n{report}");
+    }
+    check("* suspends false blocks false", "", "", true);
+    check("slow blocks false", "suspends?", "blocks?", true);
+    check("slow reaches none", "suspends? blocks?", "", true);
+    check("* blocks false", "", "blocks?", false);
+    check("slow suspends false", "suspends?", "", false);
+
+    for ordinary in [
+        "trait Base { machine slow() blocks false; }",
+        "machine slow() suspends false {}",
+        "trait Base { machine slow() blocks?; } trait Refined = Base { machine slow blocks true; }",
+    ] {
+        let (output, report) =
+            program::invoke(&format!("{ordinary} machine main() {{}}"), &["--check"]);
+        assert!(!output.status.success(), "{ordinary}\n{report}");
+        assert!(report.contains("found keyword"), "{report}");
+    }
+}

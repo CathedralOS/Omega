@@ -373,7 +373,7 @@ public machine scan_data(
     ) -> u64
         terminates?
     {
-        let cs_res: |icor|::ContractScanResult = scan_contracts_ex(src, ts, i, true, fp, pc, fgp, gpc, prog);
+        let cs_res: |icor|::ContractScanResult = scan_contracts_ex(src, ts, i, false, fp, pc, fgp, gpc, prog);
         transition cs_res.next_tok > 0 && cs_res.next_tok < |lex|::TOK_LAST && |icor|::tok_kind(ts, cs_res.next_tok) == |lex|::TOK_SEMI {
             true ->
                 push_ca(
@@ -2441,7 +2441,7 @@ machine step_contract_token(
     cur: u64,
     k: u16,
     cur_kind: u8,
-    allow_semi: bool,
+    is_refinement: bool,
     first_p: u64,
     p_cnt: u64,
     fgp: u64,
@@ -2497,14 +2497,14 @@ machine step_contract_token(
                 se_s: se_s,
                 se_l: se_l
             },
-        k == |lex|::TOK_REACHES -> do_reaches(src, ts, cur + 1, allow_semi, eff, term, se_s, se_l),
-        k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, allow_semi, first_p, p_cnt, eff, term, se_s, se_l, prog),
+        k == |lex|::TOK_REACHES -> do_reaches(src, ts, cur + 1, true, eff, term, se_s, se_l),
+        k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, true, first_p, p_cnt, eff, term, se_s, se_l, prog),
         k == |lex|::TOK_SUSPENDS ->
-            do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_SUSPENDS, |arena|::EFF_SUSPENDS, |arena|::EFF_MUST_SUSPENDS, eff, term, se_s, se_l),
-        k == |lex|::TOK_BLOCKS -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, |arena|::EFF_MUST_BLOCKS, eff, term, se_s, se_l),
-        k == |lex|::TOK_INVOKES -> do_invokes(src, ts, cur + 1, allow_semi, eff, term, se_s, se_l),
-        k == |lex|::TOK_SATISFIES && se_l == 0 -> do_sat(src, ts, cur + 1, allow_semi, eff, term),
-        k == |lex|::TOK_TERMINATES -> do_term(src, ts, cur, allow_semi, eff, term, se_s, se_l, prog),
+            do_bool_eff(ts, cur + 1, is_refinement, |arena|::EFF_HAS_SUSPENDS, |arena|::EFF_SUSPENDS, |arena|::EFF_MUST_SUSPENDS, eff, term, se_s, se_l),
+        k == |lex|::TOK_BLOCKS -> do_bool_eff(ts, cur + 1, is_refinement, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, |arena|::EFF_MUST_BLOCKS, eff, term, se_s, se_l),
+        k == |lex|::TOK_INVOKES -> do_invokes(src, ts, cur + 1, true, eff, term, se_s, se_l),
+        k == |lex|::TOK_SATISFIES && se_l == 0 -> do_sat(src, ts, cur + 1, true, eff, term),
+        k == |lex|::TOK_TERMINATES -> do_term(src, ts, cur, true, eff, term, se_s, se_l, prog),
         ctx_k == 2 ->
             |icor|::ContractStepRes {
                 next_tok: cur + 1,
@@ -2527,7 +2527,7 @@ machine step_contract_token(
                 se_l: se_l
             },
         cur_kind == |arena|::CONTRACT_REQUIRES && k == |lex|::TOK_MACHINE -> do_req_machine(ts, cur, eff, term, se_s, se_l),
-        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog),
+        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, true, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog),
         _ -> |icor|::ContractStepRes {
                 next_tok: 0,
                 next_kind: 0,
@@ -2889,6 +2889,7 @@ machine step_contract_token(
     machine do_bool_eff(
         ts: @|lex|::TokenStream,
         next_i: u64,
+        is_refinement: bool,
         has_bit: u8,
         val_bit: u8,
         must_bit: u8,
@@ -2902,19 +2903,18 @@ machine step_contract_token(
     {
         let nk: u16 = |icor|::tok_kind(ts, next_i);
         let is_q: bool = nk == |lex|::TOK_QUESTION;
-        let is_bad_bool: bool = nk == |lex|::TOK_FALSE || nk == |lex|::TOK_TRUE;
-        let nf: u8 = eff.op_flags | has_bit | val_bit;
-        let nm: u8 = match is_q {
+        let is_never: bool = is_refinement && nk == |lex|::TOK_FALSE;
+        let nf: u8 = match is_never {
+            true -> (eff.op_flags | has_bit) & (~val_bit),
+            _ -> eff.op_flags | has_bit | val_bit
+        };
+        let nm: u8 = match is_q || is_never {
             true -> eff.must_flags & (~must_bit),
             _ -> eff.must_flags | must_bit
         };
-        let adv: u64 = match is_bad_bool {
-            true -> 0,
-            _ ->
-                match is_q {
-                    true -> next_i + 1,
-                    _ -> next_i
-                }
+        let adv: u64 = match is_q || is_never {
+            true -> next_i + 1,
+            _ -> match nk == |lex|::TOK_TRUE || nk == |lex|::TOK_FALSE { true -> 0, _ -> next_i }
         };
         let ne: |icor|::EffectClauseData = |icor|::EffectClauseData {
             op_flags: nf,
@@ -3051,7 +3051,7 @@ machine scan_contracts_ex(
     src: @[u8],
     ts: @|lex|::TokenStream,
     i: u64,
-    allow_semi: bool,
+    is_refinement: bool,
     first_p: u64,
     p_cnt: u64,
     fgp: u64,
@@ -3071,7 +3071,7 @@ machine scan_contracts_ex(
     };
     let is_cl: bool = |icor|::is_header_clause_kw(k) || |icor|::is_ctx_clause_ident(src, ts, i) != 0;
     transition is_cl && i < 4091 && fc > 0 {
-        true -> walk(src, ts, i, 0, allow_semi, first_p, p_cnt, fgp, gpc, fr, 0, fc, 0, 0, |icor|::empty_eff_data(), |icor|::empty_term_data(), 0, 0, prog),
+        true -> walk(src, ts, i, 0, is_refinement, first_p, p_cnt, fgp, gpc, fr, 0, fc, 0, 0, |icor|::empty_eff_data(), |icor|::empty_term_data(), 0, 0, prog),
         _ ->
             |icor|::ContractScanResult {
                 next_tok: i,
@@ -3091,7 +3091,7 @@ machine scan_contracts_ex(
         ts: @|lex|::TokenStream,
         cur: u64,
         cur_kind: u8,
-        allow_semi: bool,
+        is_refinement: bool,
         first_p: u64,
         p_cnt: u64,
         fgp: u64,
@@ -3111,7 +3111,7 @@ machine scan_contracts_ex(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
-            k == |lex|::TOK_LBRACE || (allow_semi && k == |lex|::TOK_SEMI) ->
+            k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI ->
                 |icor|::ContractScanResult {
                     next_tok: cur,
                     first_req: match rc > 0 {
@@ -3130,7 +3130,7 @@ machine scan_contracts_ex(
                     sat_edge_len: se_l
                 },
             cc < 32 && rc < 32 && grp < 8 && cur < 4092 ->
-                step(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc, fc, cc, grp, eff, term, se_s, se_l, prog),
+                step(src, ts, cur, k, cur_kind, is_refinement, first_p, p_cnt, fgp, gpc, fr, rc, fc, cc, grp, eff, term, se_s, se_l, prog),
             _ -> err_cs(prog, |icor|::tok_start(ts, cur))
         }
     }
@@ -3161,7 +3161,7 @@ machine scan_contracts_ex(
         cur: u64,
         k: u16,
         cur_kind: u8,
-        allow_semi: bool,
+        is_refinement: bool,
         first_p: u64,
         p_cnt: u64,
         fgp: u64,
@@ -3180,7 +3180,7 @@ machine scan_contracts_ex(
         requires cc < 32, rc < 32, grp < 8, cur < 4092
         terminates?
     {
-        let r: |icor|::ContractStepRes = step_contract_token(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog);
+        let r: |icor|::ContractStepRes = step_contract_token(src, ts, cur, k, cur_kind, is_refinement, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog);
         transition r.next_tok > cur && r.add_req <= 16 && r.add_con <= 1 && r.add_grp <= 1 {
             true ->
                 walk(
@@ -3188,7 +3188,7 @@ machine scan_contracts_ex(
                     ts,
                     r.next_tok,
                     r.next_kind,
-                    allow_semi,
+                    is_refinement,
                     first_p,
                     p_cnt,
                     fgp,
@@ -3666,7 +3666,7 @@ public machine scan_machine(
     ) -> u64
         terminates?
     {
-        let cs_res: |icor|::ContractScanResult = scan_contracts_ex(src, ts, i, true, first_p, p_cnt, fgp, gpc, prog);
+        let cs_res: |icor|::ContractScanResult = scan_contracts_ex(src, ts, i, false, first_p, p_cnt, fgp, gpc, prog);
         transition cs_res.next_tok > 0 {
             true ->
                 body_header(
@@ -3976,6 +3976,7 @@ public machine scan_trait_op(
     m_idx: u64,
     trait_did: u64,
     is_boundary: u8,
+    is_refinement: bool,
     prog: @mutable |pops|::ProgramArena
 ) -> u64
     requires m_idx < 4093
@@ -4009,7 +4010,7 @@ public machine scan_trait_op(
     };
     let after_name: u64 = name_idx + 1;
     transition |icor|::is_name_tok(|icor|::tok_kind(ts, name_idx)) || is_wildcard {
-        true -> scan_gp(src, ts, after_name, name_idx, trait_did, is_boundary, prog),
+        true -> scan_gp(src, ts, after_name, name_idx, trait_did, is_boundary, is_refinement, prog),
         _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
     }
 
@@ -4020,6 +4021,7 @@ public machine scan_trait_op(
         name_idx: u64,
         trait_did: u64,
         is_boundary: u8,
+        is_refinement: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         terminates?
@@ -4045,6 +4047,7 @@ public machine scan_trait_op(
                     name_idx,
                     trait_did,
                     is_boundary,
+                    is_refinement,
                     next_fl,
                     gp_res.first_lt,
                     gp_res.lt_count,
@@ -4060,6 +4063,7 @@ public machine scan_trait_op(
                     name_idx,
                     trait_did,
                     is_boundary,
+                    is_refinement,
                     next_fl,
                     0,
                     0,
@@ -4081,6 +4085,7 @@ public machine scan_trait_op(
         name_idx: u64,
         trait_did: u64,
         is_boundary: u8,
+        is_refinement: bool,
         flags: u8,
         flt: u64,
         ltc: u64,
@@ -4092,7 +4097,7 @@ public machine scan_trait_op(
     {
         let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, i, prog);
         transition pl.next_tok > 0 {
-            true -> after_params(src, ts, pl.next_tok, name_idx, trait_did, is_boundary, flags, pl.first_p, pl.p_cnt, flt, ltc, fgp, gpc, prog),
+            true -> after_params(src, ts, pl.next_tok, name_idx, trait_did, is_boundary, is_refinement, flags, pl.first_p, pl.p_cnt, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -4104,6 +4109,7 @@ public machine scan_trait_op(
         name_idx: u64,
         trait_did: u64,
         is_boundary: u8,
+        is_refinement: bool,
         flags: u8,
         first_p: u64,
         p_cnt: u64,
@@ -4116,8 +4122,8 @@ public machine scan_trait_op(
         terminates?
     {
         transition i < 4094 && |icor|::tok_kind(ts, i) == |lex|::TOK_ARROW {
-            true -> do_ret(src, ts, i + 1, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            _ -> after_ret(src, ts, i, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, 0, 0, flt, ltc, fgp, gpc, prog)
+            true -> do_ret(src, ts, i + 1, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
+            _ -> after_ret(src, ts, i, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, 0, 0, flt, ltc, fgp, gpc, prog)
         }
     }
 
@@ -4128,6 +4134,7 @@ public machine scan_trait_op(
         name_idx: u64,
         trait_did: u64,
         is_boundary: u8,
+        is_refinement: bool,
         flags: u8,
         first_p: u64,
         p_cnt: u64,
@@ -4148,7 +4155,7 @@ public machine scan_trait_op(
         };
         transition {
             end_i > start_i && r_e >= r_s ->
-                after_ret(src, ts, end_i, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_e - r_s, flt, ltc, fgp, gpc, prog),
+                after_ret(src, ts, end_i, name_idx, trait_did, is_boundary, is_refinement, flags, first_p, p_cnt, r_s, r_e - r_s, flt, ltc, fgp, gpc, prog),
             !prog.ok -> 0,
             _ -> |icor|::fail_zero(prog, r_s)
         }
@@ -4161,6 +4168,7 @@ public machine scan_trait_op(
         name_idx: u64,
         trait_did: u64,
         is_boundary: u8,
+        is_refinement: bool,
         flags: u8,
         first_p: u64,
         p_cnt: u64,
@@ -4174,7 +4182,7 @@ public machine scan_trait_op(
     ) -> u64
         terminates?
     {
-        let cs_res: |icor|::ContractScanResult = scan_contracts_ex(src, ts, i, true, first_p, p_cnt, fgp, gpc, prog);
+        let cs_res: |icor|::ContractScanResult = scan_contracts_ex(src, ts, i, is_refinement, first_p, p_cnt, fgp, gpc, prog);
         let n_s: u64 = |icor|::tok_start(ts, name_idx);
         let has_r: u8 = match (cs_res.eff.op_flags & |arena|::EFF_HAS_REACHES) != 0 {
             true -> 1,
