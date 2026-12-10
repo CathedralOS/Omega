@@ -1,0 +1,212 @@
+use leaf_operations.omg as lo;
+
+public trait LeafOperationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine ty_bool(
+) -> |lo|::ScalarTypeDesc {
+    |lo|::ScalarTypeDesc {
+        kind: |lo|::SCALAR_BOOLEAN,
+        int_bits: 0u16,
+        int_signed: false,
+        int_is_address: false,
+        float_format: 0u8
+    }
+}
+
+machine ty_int(
+    bits: u16,
+    signed: bool,
+    is_addr: bool
+) -> |lo|::ScalarTypeDesc {
+    |lo|::ScalarTypeDesc {
+        kind: |lo|::SCALAR_INTEGER,
+        int_bits: bits,
+        int_signed: signed,
+        int_is_address: is_addr,
+        float_format: 0u8
+    }
+}
+
+machine ty_float(
+    fmt: u8
+) -> |lo|::ScalarTypeDesc {
+    |lo|::ScalarTypeDesc {
+        kind: |lo|::SCALAR_FLOAT,
+        int_bits: 0u16,
+        int_signed: false,
+        int_is_address: false,
+        float_format: fmt
+    }
+}
+
+public machine test_schema_and_dense_sparse_value_types()
+    satisfies LeafOperationsTests::run
+    crashes? Trap
+{
+    // BooleanConstant -> FACT_RESULT_EQUATION; BooleanEqual -> FACT_BOOLEAN_EQUATION_AND_POLARITY.
+    let s_bconst: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_BOOLEAN, |lo|::OPERANDS_BOOLEAN_LITERAL, |lo|::DENOT_BOOLEAN_CONSTANT);
+    require_true(s_bconst.fact == |lo|::FACT_RESULT_EQUATION);
+
+    let s_beq: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_BOOLEAN, |lo|::OPERANDS_BINARY_BOOLEAN, |lo|::DENOT_BOOLEAN_EQUAL);
+    require_true(s_beq.fact == |lo|::FACT_BOOLEAN_EQUATION_AND_POLARITY);
+
+    let s_add: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_DECLARED_INTEGER, |lo|::OPERANDS_BINARY_INTEGER, |lo|::DENOT_WRAPPING_ADD);
+    require_true(s_add.fact == |lo|::FACT_RESULT_EQUATION);
+
+    // Dense 1-based table vs sparse sorted table.
+    let dense_rows: [|lo|::ValueTypeRow; 3] = [
+        |lo|::ValueTypeRow { id: 1u64, scalar_type: ty_bool() },
+        |lo|::ValueTypeRow { id: 2u64, scalar_type: ty_int(32u16, false, false) },
+        |lo|::ValueTypeRow { id: 3u64, scalar_type: ty_int(64u16, true, false) }
+    ];
+    require_true(|lo|::value_types_are_dense(@dense_rows[..]));
+
+    let sparse_rows: [|lo|::ValueTypeRow; 3] = [
+        |lo|::ValueTypeRow { id: 2u64, scalar_type: ty_bool() },
+        |lo|::ValueTypeRow { id: 10u64, scalar_type: ty_int(32u16, false, false) },
+        |lo|::ValueTypeRow { id: 50u64, scalar_type: ty_int(64u16, true, false) }
+    ];
+    require_true(!|lo|::value_types_are_dense(@sparse_rows[..]));
+
+    // Both dense O(1) and sparse binary search validate identical operations.
+    let widen_schema: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(
+        |lo|::RESULT_DECLARED_INTEGER,
+        |lo|::OPERANDS_WIDENING_INTEGER,
+        |lo|::DENOT_INTEGER_WIDEN
+    );
+    let dense_widen: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_UNARY,
+        float_format: 0u8,
+        left_id: 2u64,
+        right_id: 0u64
+    };
+    let sparse_widen: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_UNARY,
+        float_format: 0u8,
+        left_id: 10u64,
+        right_id: 0u64
+    };
+    require_true(|lo|::validate_leaf_operation(widen_schema, dense_widen, ty_int(64u16, true, false), @dense_rows[..]) == |lo|::ERR_OK);
+    require_true(|lo|::validate_leaf_operation(widen_schema, sparse_widen, ty_int(64u16, true, false), @sparse_rows[..]) == |lo|::ERR_OK);
+
+    // Invalid widening: u32 -> i32 loses sign range -> ERR_OPERAND_SHAPE_MISMATCH.
+    require_true(|lo|::validate_leaf_operation(widen_schema, dense_widen, ty_int(32u16, true, false), @dense_rows[..]) == |lo|::ERR_OPERAND_SHAPE_MISMATCH);
+}
+
+public machine test_leaf_operation_validation_matrix()
+    satisfies LeafOperationsTests::run
+    crashes? Trap
+{
+    // Dense value table:
+    // 1: bool, 2: u32, 3: i64, 4: usize (address), 5: u8
+    let rows: [|lo|::ValueTypeRow; 5] = [
+        |lo|::ValueTypeRow { id: 1u64, scalar_type: ty_bool() },
+        |lo|::ValueTypeRow { id: 2u64, scalar_type: ty_int(32u16, false, false) },
+        |lo|::ValueTypeRow { id: 3u64, scalar_type: ty_int(64u16, true, false) },
+        |lo|::ValueTypeRow { id: 4u64, scalar_type: ty_int(64u16, false, true) },
+        |lo|::ValueTypeRow { id: 5u64, scalar_type: ty_int(8u16, false, false) }
+    ];
+
+    // Cross-width non-address integer comparison (u32 < i64 -> bool) is accepted.
+    let cmp_schema: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_BOOLEAN, |lo|::OPERANDS_BINARY_INTEGER, |lo|::DENOT_INTEGER_LESS_THAN);
+    let u32_vs_i64: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 2u64,
+        right_id: 3u64
+    };
+    require_true(|lo|::validate_leaf_operation(cmp_schema, u32_vs_i64, ty_bool(), @rows[..]) == |lo|::ERR_OK);
+
+    // Mixed address + non-address integer comparison (u32 < usize) is refused!
+    let u32_vs_addr: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 2u64,
+        right_id: 4u64
+    };
+    require_true(|lo|::validate_leaf_operation(cmp_schema, u32_vs_addr, ty_bool(), @rows[..]) == |lo|::ERR_OPERAND_SHAPE_MISMATCH);
+
+    // Same-type address comparison (usize < usize) is accepted!
+    let addr_vs_addr: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 4u64,
+        right_id: 4u64
+    };
+    require_true(|lo|::validate_leaf_operation(cmp_schema, addr_vs_addr, ty_bool(), @rows[..]) == |lo|::ERR_OK);
+
+    // Wrapping shift: u32 shifted by u8 -> u32 is accepted; shifted by bool is refused.
+    let shl_schema: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(
+        |lo|::RESULT_DECLARED_INTEGER,
+        |lo|::OPERANDS_INTEGER_SHIFT,
+        |lo|::DENOT_WRAPPING_SHIFT_LEFT
+    );
+    let shl_ok: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 2u64,
+        right_id: 5u64
+    };
+    let shl_bad_count: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 2u64,
+        right_id: 1u64
+    };
+    require_true(|lo|::validate_leaf_operation(shl_schema, shl_ok, ty_int(32u16, false, false), @rows[..]) == |lo|::ERR_OK);
+    require_true(|lo|::validate_leaf_operation(shl_schema, shl_bad_count, ty_int(32u16, false, false), @rows[..]) == |lo|::ERR_OPERAND_SHAPE_MISMATCH);
+
+    // Float literal format check.
+    let flt_schema: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_DECLARED_FLOAT, |lo|::OPERANDS_FLOAT_LITERAL, |lo|::DENOT_FLOAT_CONSTANT);
+    let flt_in: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_FLOAT_LITERAL,
+        float_format: 2u8,
+        left_id: 0u64,
+        right_id: 0u64
+    };
+    require_true(|lo|::validate_leaf_operation(flt_schema, flt_in, ty_float(2u8), @rows[..]) == |lo|::ERR_OK);
+    require_true(|lo|::validate_leaf_operation(flt_schema, flt_in, ty_float(1u8), @rows[..]) == |lo|::ERR_OPERAND_SHAPE_MISMATCH);
+
+    // Short-circuit priority: BinaryBoolean with non-bool left + unknown right returns OPERAND_SHAPE_MISMATCH!
+    let beq_schema: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_BOOLEAN, |lo|::OPERANDS_BINARY_BOOLEAN, |lo|::DENOT_BOOLEAN_EQUAL);
+    let beq_prio: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 2u64,
+        right_id: 999u64
+    };
+    require_true(|lo|::validate_leaf_operation(beq_schema, beq_prio, ty_bool(), @rows[..]) == |lo|::ERR_OPERAND_SHAPE_MISMATCH);
+
+    // Unknown left operand -> ERR_UNKNOWN_VALUE.
+    let beq_unk: |lo|::LeafInputs = |lo|::LeafInputs {
+        kind: |lo|::INPUT_BINARY,
+        float_format: 0u8,
+        left_id: 999u64,
+        right_id: 1u64
+    };
+    require_true(|lo|::validate_leaf_operation(beq_schema, beq_unk, ty_bool(), @rows[..]) == |lo|::ERR_UNKNOWN_VALUE);
+}

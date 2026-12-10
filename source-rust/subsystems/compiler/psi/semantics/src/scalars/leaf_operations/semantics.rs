@@ -20,26 +20,47 @@ impl ValueTypes for arena::IdTable<ValueId, ScalarType> {
 }
 
 /// Value types read from declarations whose identities need not be
-/// dense, sorted once and searched by binary search.
-pub struct SortedValueTypes(Vec<(ValueId, ScalarType)>);
+/// dense: indexed in O(1) when densely 1-based, otherwise searched by
+/// binary search.
+pub struct SortedValueTypes {
+    rows: Vec<(ValueId, ScalarType)>,
+    dense: bool,
+}
 
 impl SortedValueTypes {
     /// `None` when one value is declared twice.
     pub fn new(mut rows: Vec<(ValueId, ScalarType)>) -> Option<Self> {
-        rows.sort_unstable_by_key(|(value, _)| *value);
-        if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return None;
-        }
-        Some(Self(rows))
+        let dense = if rows
+            .iter()
+            .enumerate()
+            .all(|(index, (value, _))| value.get() == (index + 1) as u64)
+        {
+            true
+        } else {
+            rows.sort_unstable_by_key(|(value, _)| *value);
+            if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return None;
+            }
+            rows.iter()
+                .enumerate()
+                .all(|(index, (value, _))| value.get() == (index + 1) as u64)
+        };
+        Some(Self { rows, dense })
     }
 }
 
 impl ValueTypes for SortedValueTypes {
     fn value_type(&self, value: ValueId) -> Option<ScalarType> {
-        self.0
+        if self.dense {
+            return usize::try_from(value.get().checked_sub(1)?)
+                .ok()
+                .and_then(|index| self.rows.get(index))
+                .map(|(_, scalar_type)| *scalar_type);
+        }
+        self.rows
             .binary_search_by_key(&value, |(row, _)| *row)
             .ok()
-            .map(|position| self.0[position].1)
+            .map(|position| self.rows[position].1)
     }
 }
 
@@ -118,37 +139,72 @@ fn validate_result_shape(
         .ok_or(OperationSemanticError::ResultShapeMismatch(tag))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValidatedLeafOperands {
+    IntegerLiteral(IntegerValue),
+    FloatLiteral(semantic_vocabulary::IeeeFloatValue),
+    BooleanLiteral(bool),
+    Unary(ValueId, ScalarType),
+    Binary((ValueId, ScalarType), (ValueId, ScalarType)),
+}
+
 fn validate_operand_shape(
     tag: OperationSemanticTag,
     schema: GoalFreeScalarLeafSchema,
     inputs: ScalarLeafInputs,
     result_type: ScalarType,
     value_types: &dyn ValueTypes,
-) -> Result<(), OperationSemanticError> {
+) -> Result<ValidatedLeafOperands, OperationSemanticError> {
     let type_of = |value: ValueId| {
         value_types
             .value_type(value)
             .ok_or(OperationSemanticError::UnknownValue(value))
     };
-    let valid = match (schema.operands, inputs) {
-        (ScalarLeafOperandShape::IntegerLiteral, ScalarLeafInputs::IntegerLiteral(_))
-        | (ScalarLeafOperandShape::BooleanLiteral, ScalarLeafInputs::BooleanLiteral(_)) => true,
+    let mismatch = || OperationSemanticError::OperandShapeMismatch(tag);
+    match (schema.operands, inputs) {
+        (ScalarLeafOperandShape::IntegerLiteral, ScalarLeafInputs::IntegerLiteral(value)) => {
+            Ok(ValidatedLeafOperands::IntegerLiteral(value))
+        }
+        (ScalarLeafOperandShape::BooleanLiteral, ScalarLeafInputs::BooleanLiteral(value)) => {
+            Ok(ValidatedLeafOperands::BooleanLiteral(value))
+        }
         (ScalarLeafOperandShape::FloatLiteral, ScalarLeafInputs::FloatLiteral(value)) => {
-            result_type == ScalarType::IeeeFloat(value.format())
+            (result_type == ScalarType::IeeeFloat(value.format()))
+                .then_some(ValidatedLeafOperands::FloatLiteral(value))
+                .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::UnaryBoolean, ScalarLeafInputs::Unary(operand)) => {
-            type_of(operand)? == ScalarType::Boolean
+            let operand_type = type_of(operand)?;
+            (operand_type == ScalarType::Boolean)
+                .then_some(ValidatedLeafOperands::Unary(operand, operand_type))
+                .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::BinaryBoolean, ScalarLeafInputs::Binary(left, right)) => {
-            type_of(left)? == ScalarType::Boolean && type_of(right)? == ScalarType::Boolean
+            let left_type = type_of(left)?;
+            if left_type != ScalarType::Boolean {
+                return Err(mismatch());
+            }
+            let right_type = type_of(right)?;
+            (right_type == ScalarType::Boolean)
+                .then_some(ValidatedLeafOperands::Binary(
+                    (left, left_type),
+                    (right, right_type),
+                ))
+                .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::UnaryInteger, ScalarLeafInputs::Unary(operand)) => {
-            matches!(result_type, ScalarType::Integer(_)) && type_of(operand)? == result_type
+            if !matches!(result_type, ScalarType::Integer(_)) {
+                return Err(mismatch());
+            }
+            let operand_type = type_of(operand)?;
+            (operand_type == result_type)
+                .then_some(ValidatedLeafOperands::Unary(operand, operand_type))
+                .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::BinaryInteger, ScalarLeafInputs::Binary(left, right)) => {
             let left_type = type_of(left)?;
             let right_type = type_of(right)?;
-            if result_type == ScalarType::Boolean {
+            let valid = if result_type == ScalarType::Boolean {
                 matches!((left_type, right_type),
                     (ScalarType::Integer(left), ScalarType::Integer(right))
                         if left == right || (!left.is_address() && !right.is_address()))
@@ -156,131 +212,198 @@ fn validate_operand_shape(
                 matches!(left_type, ScalarType::Integer(_))
                     && left_type == right_type
                     && result_type == left_type
-            }
+            };
+            valid
+                .then_some(ValidatedLeafOperands::Binary(
+                    (left, left_type),
+                    (right, right_type),
+                ))
+                .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::WideningInteger, ScalarLeafInputs::Unary(operand)) => {
+            let operand_type = type_of(operand)?;
             let (ScalarType::Integer(source), ScalarType::Integer(target)) =
-                (type_of(operand)?, result_type)
+                (operand_type, result_type)
             else {
-                return Err(OperationSemanticError::OperandShapeMismatch(tag));
+                return Err(mismatch());
             };
-            source.can_widen_to(target)
+            source
+                .can_widen_to(target)
+                .then_some(ValidatedLeafOperands::Unary(operand, operand_type))
+                .ok_or_else(mismatch)
         }
         (ScalarLeafOperandShape::IntegerShift, ScalarLeafInputs::Binary(value, count)) => {
-            type_of(value)? == result_type
-                && matches!(result_type, ScalarType::Integer(_))
-                && matches!(type_of(count)?, ScalarType::Integer(_))
+            let value_type = type_of(value)?;
+            if value_type != result_type || !matches!(result_type, ScalarType::Integer(_)) {
+                return Err(mismatch());
+            }
+            let count_type = type_of(count)?;
+            matches!(count_type, ScalarType::Integer(_))
+                .then_some(ValidatedLeafOperands::Binary(
+                    (value, value_type),
+                    (count, count_type),
+                ))
+                .ok_or_else(mismatch)
         }
-        _ => false,
-    };
-    valid
-        .then_some(())
-        .ok_or(OperationSemanticError::OperandShapeMismatch(tag))
+        _ => Err(mismatch()),
+    }
 }
 
 fn denotation_term(
     tag: OperationSemanticTag,
     schema: GoalFreeScalarLeafSchema,
-    inputs: ScalarLeafInputs,
+    inputs: ValidatedLeafOperands,
     result_type: ScalarType,
-    value_types: &dyn ValueTypes,
 ) -> Result<ScalarTerm, OperationSemanticError> {
-    let term = |value| value_term(value, value_types);
     let invalid = || OperationSemanticError::DenotationShapeMismatch(tag);
     let built = match (schema.denotation, inputs) {
-        (ScalarLeafDenotation::IntegerConstant, ScalarLeafInputs::IntegerLiteral(value)) => {
+        (ScalarLeafDenotation::IntegerConstant, ValidatedLeafOperands::IntegerLiteral(value)) => {
             let Some(integer_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
             ScalarTerm::integer(integer_type, value)
         }
-        (ScalarLeafDenotation::BooleanConstant, ScalarLeafInputs::BooleanLiteral(value)) => {
+        (ScalarLeafDenotation::BooleanConstant, ValidatedLeafOperands::BooleanLiteral(value)) => {
             return Ok(ScalarTerm::boolean(value));
         }
-        (ScalarLeafDenotation::FloatConstant, ScalarLeafInputs::FloatLiteral(value)) => {
+        (ScalarLeafDenotation::FloatConstant, ValidatedLeafOperands::FloatLiteral(value)) => {
             return Ok(ScalarTerm::IeeeFloatLiteral(value));
         }
-        (ScalarLeafDenotation::BooleanNot, ScalarLeafInputs::Unary(operand)) => {
-            ScalarTerm::boolean_not(term(operand)?)
+        (ScalarLeafDenotation::BooleanNot, ValidatedLeafOperands::Unary(operand, operand_type)) => {
+            ScalarTerm::boolean_not(ScalarTerm::value(operand, operand_type))
         }
-        (ScalarLeafDenotation::BooleanEqual, ScalarLeafInputs::Binary(left, right)) => {
-            ScalarTerm::boolean_equal(term(left)?, term(right)?)
-        }
-        (ScalarLeafDenotation::IntegerEqual, ScalarLeafInputs::Binary(left, right)) => {
-            let left = term(left)?;
+        (
+            ScalarLeafDenotation::BooleanEqual,
+            ValidatedLeafOperands::Binary((left, left_type), (right, right_type)),
+        ) => ScalarTerm::boolean_equal(
+            ScalarTerm::value(left, left_type),
+            ScalarTerm::value(right, right_type),
+        ),
+        (
+            ScalarLeafDenotation::IntegerEqual,
+            ValidatedLeafOperands::Binary((left, left_type), (right, right_type)),
+        ) => {
+            let left = ScalarTerm::value(left, left_type);
             let integer_type = integer_type(&left).ok_or_else(invalid)?;
-            ScalarTerm::integer_equal(integer_type, left, term(right)?)
+            ScalarTerm::integer_equal(integer_type, left, ScalarTerm::value(right, right_type))
         }
-        (ScalarLeafDenotation::IntegerLessThan, ScalarLeafInputs::Binary(left, right)) => {
-            let left = term(left)?;
+        (
+            ScalarLeafDenotation::IntegerLessThan,
+            ValidatedLeafOperands::Binary((left, left_type), (right, right_type)),
+        ) => {
+            let left = ScalarTerm::value(left, left_type);
             let integer_type = integer_type(&left).ok_or_else(invalid)?;
-            ScalarTerm::integer_less_than(integer_type, left, term(right)?)
+            ScalarTerm::integer_less_than(integer_type, left, ScalarTerm::value(right, right_type))
         }
-        (ScalarLeafDenotation::IntegerLessOrEqual, ScalarLeafInputs::Binary(left, right)) => {
-            let left = term(left)?;
+        (
+            ScalarLeafDenotation::IntegerLessOrEqual,
+            ValidatedLeafOperands::Binary((left, left_type), (right, right_type)),
+        ) => {
+            let left = ScalarTerm::value(left, left_type);
             let integer_type = integer_type(&left).ok_or_else(invalid)?;
-            ScalarTerm::integer_less_or_equal(integer_type, left, term(right)?)
+            ScalarTerm::integer_less_or_equal(
+                integer_type,
+                left,
+                ScalarTerm::value(right, right_type),
+            )
         }
-        (ScalarLeafDenotation::IntegerBitwiseNot, ScalarLeafInputs::Unary(operand)) => {
+        (
+            ScalarLeafDenotation::IntegerBitwiseNot,
+            ValidatedLeafOperands::Unary(operand, operand_type),
+        ) => {
             let Some(integer_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
-            ScalarTerm::integer_bitwise_not(integer_type, term(operand)?)
+            ScalarTerm::integer_bitwise_not(integer_type, ScalarTerm::value(operand, operand_type))
         }
-        (ScalarLeafDenotation::IntegerWiden, ScalarLeafInputs::Unary(operand)) => {
-            let operand = term(operand)?;
+        (
+            ScalarLeafDenotation::IntegerWiden,
+            ValidatedLeafOperands::Unary(operand, operand_type),
+        ) => {
+            let operand = ScalarTerm::value(operand, operand_type);
             let source_type = integer_type(&operand).ok_or_else(invalid)?;
             let Some(target_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
             ScalarTerm::integer_widen(source_type, target_type, operand)
         }
-        (ScalarLeafDenotation::IntegerBitwiseAnd, ScalarLeafInputs::Binary(left, right)) => {
+        (
+            ScalarLeafDenotation::IntegerBitwiseAnd,
+            ValidatedLeafOperands::Binary((left, left_type), (right, right_type)),
+        ) => {
             let Some(integer_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
-            ScalarTerm::integer_bitwise_and(integer_type, term(left)?, term(right)?)
+            ScalarTerm::integer_bitwise_and(
+                integer_type,
+                ScalarTerm::value(left, left_type),
+                ScalarTerm::value(right, right_type),
+            )
         }
-        (ScalarLeafDenotation::IntegerBitwiseOr, ScalarLeafInputs::Binary(left, right)) => {
+        (
+            ScalarLeafDenotation::IntegerBitwiseOr,
+            ValidatedLeafOperands::Binary((left, left_type), (right, right_type)),
+        ) => {
             let Some(integer_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
-            ScalarTerm::integer_bitwise_or(integer_type, term(left)?, term(right)?)
+            ScalarTerm::integer_bitwise_or(
+                integer_type,
+                ScalarTerm::value(left, left_type),
+                ScalarTerm::value(right, right_type),
+            )
         }
-        (ScalarLeafDenotation::IntegerBitwiseXor, ScalarLeafInputs::Binary(left, right)) => {
+        (
+            ScalarLeafDenotation::IntegerBitwiseXor,
+            ValidatedLeafOperands::Binary((left, left_type), (right, right_type)),
+        ) => {
             let Some(integer_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
-            ScalarTerm::integer_bitwise_xor(integer_type, term(left)?, term(right)?)
+            ScalarTerm::integer_bitwise_xor(
+                integer_type,
+                ScalarTerm::value(left, left_type),
+                ScalarTerm::value(right, right_type),
+            )
         }
         (
             ScalarLeafDenotation::WrappingIntegerShiftLeft,
-            ScalarLeafInputs::Binary(value, count),
+            ValidatedLeafOperands::Binary((value, value_type), (count, count_type)),
         ) => {
-            let Some(value_type) = result_type.as_integer() else {
+            let Some(result_int_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
-            let count = term(count)?;
-            let count_type = integer_type(&count).ok_or_else(invalid)?;
-            ScalarTerm::wrapping_integer_shift_left(value_type, count_type, term(value)?, count)
+            let count = ScalarTerm::value(count, count_type);
+            let count_int_type = integer_type(&count).ok_or_else(invalid)?;
+            ScalarTerm::wrapping_integer_shift_left(
+                result_int_type,
+                count_int_type,
+                ScalarTerm::value(value, value_type),
+                count,
+            )
         }
         (
             ScalarLeafDenotation::WrappingIntegerShiftRight,
-            ScalarLeafInputs::Binary(value, count),
+            ValidatedLeafOperands::Binary((value, value_type), (count, count_type)),
         ) => {
-            let Some(value_type) = result_type.as_integer() else {
+            let Some(result_int_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
-            let count = term(count)?;
-            let count_type = integer_type(&count).ok_or_else(invalid)?;
-            ScalarTerm::wrapping_integer_shift_right(value_type, count_type, term(value)?, count)
+            let count = ScalarTerm::value(count, count_type);
+            let count_int_type = integer_type(&count).ok_or_else(invalid)?;
+            ScalarTerm::wrapping_integer_shift_right(
+                result_int_type,
+                count_int_type,
+                ScalarTerm::value(value, value_type),
+                count,
+            )
         }
-        (denotation, ScalarLeafInputs::Binary(left, right)) => {
+        (denotation, ValidatedLeafOperands::Binary((left, left_type), (right, right_type))) => {
             let Some(integer_type) = result_type.as_integer() else {
                 return Err(invalid());
             };
-            let left = term(left)?;
-            let right = term(right)?;
+            let left = ScalarTerm::value(left, left_type);
+            let right = ScalarTerm::value(right, right_type);
             match denotation {
                 ScalarLeafDenotation::WrappingIntegerAdd => {
                     ScalarTerm::wrapping_integer_add(integer_type, left, right)
@@ -335,8 +458,9 @@ pub fn goal_free_scalar_leaf_semantics(
         .scalar_ref()
         .ok_or(OperationSemanticError::MissingScalarResult(row.tag))?;
     validate_result_shape(row.tag, schema.result, result.scalar_type)?;
-    validate_operand_shape(row.tag, schema, inputs, result.scalar_type, value_types)?;
-    let denotation = denotation_term(row.tag, schema, inputs, result.scalar_type, value_types)?;
+    let validated =
+        validate_operand_shape(row.tag, schema, inputs, result.scalar_type, value_types)?;
+    let denotation = denotation_term(row.tag, schema, validated, result.scalar_type)?;
     Ok(Some(GoalFreeScalarLeafSemantics {
         result_equation: Proposition::Equal(
             ScalarTerm::value(result.id, result.scalar_type),
