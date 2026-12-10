@@ -1558,10 +1558,16 @@ public machine lower_borrow_expr(
         };
         let want_base: u16 = |fir|::strip_domains(prog, want_bty);
         let is_paren_sl: bool = tgt_i < 4093 && |lcor|::tok_kind(ts, tgt_i) == |lex|::TOK_LPAREN && (want_base == |fir|::TY_NONE || want_base == |fir|::TY_SLICE);
-        let is_fld_sl: bool = tgt_i < 4091 && |lcor|::tok_kind(ts, tgt_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_DOT
-            && want_base == |fir|::TY_SLICE;
-        transition (want_base == |fir|::TY_NONE || bty == want_base || is_paren_sl || is_fld_sl) && tgt_i < 4093 {
-            true -> dispatch_tgt(src, prog, ts, tgt_i, access, bty, pos, base, ir),
+        let projected_slice: bool = tgt_i < 4091 && |lcor|::tok_kind(ts, tgt_i) == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_DOT
+            || |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_LBRACKET) && want_base == |fir|::TY_SLICE;
+        transition (want_base == |fir|::TY_NONE || bty == want_base || is_paren_sl || projected_slice) && tgt_i < 4093 {
+            true -> {
+                let result: |lcor|::ExprResult = dispatch_tgt(src, prog, ts, tgt_i, access, bty, pos, base, ir);
+                match want_base == |fir|::TY_SLICE && result.type_id != |fir|::TY_SLICE {
+                    true -> |lcor|::err_expr_d(ir, 125, pos),
+                    _ -> result
+                }
+            },
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         }
     }
@@ -2387,52 +2393,19 @@ public machine lower_borrow_expr(
             }
         }
     }
-    machine field_arr_len_for_path(
-        src: @[u8],
+    machine field_array_type(
         prog: @|pops|::ProgramArena,
-        rec_ty: u16,
-        byte_off: u64
+        member_slot: u64
     ) -> u64
         terminates?
     {
-        let did: u64 = |fir|::data_decl_id(rec_ty);
-        transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> scan_m(src, prog, prog.decls[did].first_member, prog.decls[did].member_count, 0, byte_off),
+        let tid: u64 = match member_slot > 0 && member_slot < |arena|::MAX_MEMBERS {
+            true -> |fir|::strip_domains(prog, prog.members[member_slot].type_id) as u64,
             _ -> 0
-        }
-        machine scan_m(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            fm: u64,
-            mc: u64,
-            k: u64,
-            byte_off: u64
-        ) -> u64
-            terminates?
-        {
-            transition k < mc && fm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && fm + k < |arena|::MAX_MEMBERS {
-                true -> chk_m(src, prog, fm, mc, k, fm + k, byte_off),
-                _ -> 0
-            }
-        }
-        machine chk_m(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            fm: u64,
-            mc: u64,
-            k: u64,
-            slot: u64,
-            byte_off: u64
-        ) -> u64
-            requires k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS
-            terminates?
-        {
-            let m: |ptab|::Member = prog.members[slot];
-            let tid: u64 = |fir|::strip_domains(prog, m.type_id) as u64;
-            transition m.byte_offset == byte_off && tid > 0 && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY {
-                true -> prog.types[tid].array_len,
-                _ -> scan_m(src, prog, fm, mc, k + 1, byte_off)
-            }
+        };
+        match tid > 0 && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY {
+            true -> tid,
+            _ -> 0
         }
     }
     machine do_reborrow_deref(
@@ -2593,9 +2566,9 @@ public machine lower_borrow_expr(
         transition {
             is_bitfield_borrow -> fail_bf_borrow(ir, pos),
             fp.next_tok < 4092 && is_sl_full && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
-                emit_fb_slice(src, prog, fp.next_tok + 3, op, pid, rec_ty, fp, access, pos, ir),
+                emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
-                emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, rec_ty, fp, access, pos, base, ir),
+                emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, fp, access, pos, base, ir),
             fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 -> {
                 let loan: |lcor|::ExprResult = emit_op(fp.next_tok, op, bty, projected, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir);
                 match array && arr_mask != 0 && loan.val_id > 0 && loan.val_id < |fir|::MAX_VALS {
@@ -2731,7 +2704,6 @@ public machine lower_borrow_expr(
         lo_i: u64,
         op: u8,
         pid: u64,
-        rec_ty: u16,
         fp: |lcor|::FieldPathResult,
         access: u64,
         pos: u64,
@@ -2741,7 +2713,19 @@ public machine lower_borrow_expr(
         requires lo_i < 4091, access <= 3, fp.byte_off <= 4194304
         terminates?
     {
-        let arr_len: u64 = field_arr_len_for_path(src, prog, rec_ty, fp.byte_off);
+        let tid: u64 = field_array_type(prog, fp.member_slot);
+        let arr_len: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> prog.types[tid].array_len,
+            _ -> 0
+        };
+        let elem_idx: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> prog.types[tid].elem_ty as u64,
+            _ -> 0
+        };
+        let elem: u16 = match elem_idx > 0 && elem_idx < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_fir(prog, elem_idx),
+            _ -> |fir|::TY_NONE
+        };
         let bty: u16 = match access == |fir|::ACCESS_MUT {
             true -> |fir|::TY_BORROW_MUT,
             _ -> |fir|::TY_BORROW
@@ -2754,10 +2738,13 @@ public machine lower_borrow_expr(
             true -> |arena|::COPY_AFFINE,
             _ -> |arena|::COPY_COPY
         };
-        let bvid: u64 = |lcor|::emit_val_inst_local(op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir);
+        let bvid: u64 = match elem != |fir|::TY_NONE && access != |fir|::ACCESS_WRITE {
+            true -> |lcor|::emit_val_inst_local(op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir),
+            _ -> 0
+        };
         match bvid > 0 && bvid < 1024 {
             true -> {
-                ir.val_elem_types[bvid] = |fir|::TY_U8;
+                ir.val_elem_types[bvid] = elem;
             },
             _ -> {
             }
@@ -2772,7 +2759,7 @@ public machine lower_borrow_expr(
                         copy_kind: sck,
                         lifetime_origin: 0,
                         type_id: bty,
-                        elem_type: |fir|::TY_U8,
+                        elem_type: elem,
                         name_start: 0,
                         name_len: 0,
                         byte_offset: 0,
@@ -2806,7 +2793,7 @@ public machine lower_borrow_expr(
                         copy_kind: sck,
                         lifetime_origin: 0,
                         type_id: |fir|::TY_SLICE,
-                        elem_type: |fir|::TY_U8,
+                        elem_type: elem,
                         name_start: 0,
                         name_len: 0,
                         byte_offset: 0,
@@ -2905,23 +2892,24 @@ public machine lower_borrow_expr(
                 true -> |lcor|::emit_val_inst_local(|fir|::OP_MAKE_SUBSLICE, |fir|::TY_SLICE, tmp_p, hdr_p, packed, pos, ir),
                 _ -> 0
             };
-            transition vid > 0 && hi_r.next_tok < |lex|::TOK_LAST {
-                true -> |lcor|::ExprResult {
+            transition vid > 0 && vid < |fir|::MAX_VALS && hdr_p < |fir|::MAX_PLACES && hi_r.next_tok < |lex|::TOK_LAST {
+                true -> {
+                    ir.val_elem_types[vid] = ir.places[hdr_p].elem_type;
+                    |lcor|::ExprResult {
                         val_id: vid,
                         type_id: |fir|::TY_SLICE,
                         next_tok: hi_r.next_tok + 1
-                    },
+                    }
+                },
                 _ -> |lcor|::err_expr_d(ir, 125, pos)
             }
         }
     }
     machine emit_fb_slice(
-        src: @[u8],
         prog: @|pops|::ProgramArena,
         next_i: u64,
         op: u8,
         pid: u64,
-        rec_ty: u16,
         fp: |lcor|::FieldPathResult,
         access: u64,
         pos: u64,
@@ -2930,7 +2918,19 @@ public machine lower_borrow_expr(
         requires access <= 3, fp.byte_off <= 4194304
         terminates?
     {
-        let arr_len: u64 = field_arr_len_for_path(src, prog, rec_ty, fp.byte_off);
+        let tid: u64 = field_array_type(prog, fp.member_slot);
+        let arr_len: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> prog.types[tid].array_len,
+            _ -> 0
+        };
+        let elem_idx: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> prog.types[tid].elem_ty as u64,
+            _ -> 0
+        };
+        let elem: u16 = match elem_idx > 0 && elem_idx < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_fir(prog, elem_idx),
+            _ -> |fir|::TY_NONE
+        };
         let bty: u16 = match access == |fir|::ACCESS_MUT {
             true -> |fir|::TY_BORROW_MUT,
             _ -> |fir|::TY_BORROW
@@ -2943,10 +2943,13 @@ public machine lower_borrow_expr(
             true -> |arena|::COPY_AFFINE,
             _ -> |arena|::COPY_COPY
         };
-        let bvid: u64 = |lcor|::emit_val_inst_local(op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir);
+        let bvid: u64 = match elem != |fir|::TY_NONE && access != |fir|::ACCESS_WRITE {
+            true -> |lcor|::emit_val_inst_local(op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, pos, ir),
+            _ -> 0
+        };
         match bvid > 0 && bvid < 1024 {
             true -> {
-                ir.val_elem_types[bvid] = |fir|::TY_U8;
+                ir.val_elem_types[bvid] = elem;
             },
             _ -> {
             }
@@ -2961,7 +2964,7 @@ public machine lower_borrow_expr(
                         copy_kind: sck,
                         lifetime_origin: 0,
                         type_id: bty,
-                        elem_type: |fir|::TY_U8,
+                        elem_type: elem,
                         name_start: 0,
                         name_len: 0,
                         byte_offset: 0,
@@ -2995,7 +2998,7 @@ public machine lower_borrow_expr(
                         copy_kind: sck,
                         lifetime_origin: 0,
                         type_id: |fir|::TY_SLICE,
-                        elem_type: |fir|::TY_U8,
+                        elem_type: elem,
                         name_start: 0,
                         name_len: 0,
                         byte_offset: 0,
@@ -3010,8 +3013,11 @@ public machine lower_borrow_expr(
             true -> |lcor|::emit_val_inst_local(|fir|::OP_MAKE_SLICE, |fir|::TY_SLICE, tmp_p, hdr_p, arr_len, pos, ir),
             _ -> 0
         };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i },
+        transition vid > 0 && vid < |fir|::MAX_VALS {
+            true -> {
+                ir.val_elem_types[vid] = elem;
+                |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i }
+            },
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         }
     }

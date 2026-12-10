@@ -18,6 +18,101 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 
+// A match joins descriptors, so its result must use the same element
+// geometry and qualifications on every incoming edge.
+machine slice_arm_element(
+    ir: @|fir|::FlatIR,
+    vid: u64,
+    depth: u64
+) -> u16
+    terminates?
+{
+    transition vid > 0 && vid < |fir|::MAX_VALS && depth < 16 {
+        true -> read_element(ir, vid, depth),
+        _ -> |fir|::TY_NONE
+    }
+    machine read_element(
+        ir: @|fir|::FlatIR,
+        vid: u64,
+        depth: u64
+    ) -> u16
+        requires vid < |fir|::MAX_VALS
+        terminates?
+    {
+        let elem: u16 = ir.val_elem_types[vid];
+        let di: u64 = ir.vals[vid].def_inst;
+        transition {
+            elem != |fir|::TY_NONE -> elem,
+            di > 0 && di < |fir|::MAX_INSTS -> from_producer(ir, ir.insts[di], depth),
+            _ -> |fir|::TY_NONE
+        }
+    }
+    machine from_producer(
+        ir: @|fir|::FlatIR,
+        inst: |fir|::Inst,
+        depth: u64
+    ) -> u16
+        terminates?
+    {
+        transition {
+            (inst.op == |fir|::OP_MAKE_SLICE || inst.op == |fir|::OP_MAKE_SUBSLICE || inst.op == |fir|::OP_BYTE_VIEW_EST) && inst.arg1 > 0 && inst.arg1 < |fir|::MAX_PLACES ->
+                ir.places[inst.arg1].elem_type,
+            (inst.op == |fir|::OP_STRIP_DOMAIN || inst.op == |fir|::OP_ADMIT_DOMAIN) && depth < 16 -> slice_arm_element(ir, inst.arg0, depth + 1),
+            _ -> |fir|::TY_NONE
+        }
+    }
+}
+
+machine alloc_slice_match_result(
+    ir: @mutable |fir|::FlatIR,
+    ty: u16,
+    vid: u64,
+    pos: u64
+) -> u64
+    terminates?
+{
+    let elem: u16 = slice_arm_element(ir, vid, 0);
+    transition elem != |fir|::TY_NONE {
+        true ->
+            |fir|::push_place_sized(
+                ir,
+                |fir|::Place {
+                    kind: |fir|::PLACE_LOCAL,
+                    mutable_flag: 1,
+                    copy_kind: |arena|::COPY_AFFINE,
+                    type_id: ty,
+                    elem_type: elem,
+                    field_count: 2,
+                    ..
+                },
+                16,
+                8,
+                pos
+            ),
+        _ -> 0
+    }
+}
+
+machine arm_element_matches(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    res_p: u64,
+    ty: u16,
+    vid: u64
+) -> bool
+    terminates?
+{
+    transition |fir|::strip_domains(prog, ty) == |fir|::TY_SLICE {
+        true ->
+            (res_p > 0 && res_p < |fir|::MAX_PLACES && ir.places[res_p].elem_type != |fir|::TY_NONE && ir.places[res_p].elem_type == slice_arm_element(
+                ir,
+                vid,
+                0
+            )),
+        _ -> |lcor|::match_arm_elem_ok(prog, ir, res_p, ty, vid)
+    }
+}
+
 // Standalone acyclic helper for evaluating a match arm body (handling `Never` unification + optional trailing comma).
 // Nested `match <cond> { true -> e1, _ -> e2 }` chain inside a match arm (arbitrary `_ -> match ...` depth).
 machine lower_pratt_or_ack(
@@ -419,13 +514,17 @@ public machine lower_nested_match(
                 match eff_ty != |fir|::TY_NONE {
                     true ->
                         match res_p == 0 {
-                            true -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir),
+                            true ->
+                                match |fir|::strip_domains(prog, eff_ty) == |fir|::TY_SLICE {
+                                    true -> alloc_slice_match_result(ir, eff_ty, e1.val_id, pos),
+                                    _ -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir)
+                                },
                             _ -> res_p
                         },
                     _ -> 0
                 }
         };
-        let arm_ok: bool = e1.val_id > 0 && (is_unit || res_p == 0 || |lcor|::match_arm_elem_ok(prog, ir, rp, eff_ty, e1.val_id));
+        let arm_ok: bool = e1.val_id > 0 && (is_unit || res_p == 0 || arm_element_matches(prog, ir, rp, eff_ty, e1.val_id));
         match e1.val_id > 0 && !is_unit && res_p != 0 && !arm_ok {
             true -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
@@ -565,13 +664,17 @@ public machine lower_nested_match(
                 match eff_ty != |fir|::TY_NONE {
                     true ->
                         match res_p == 0 {
-                            true -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir),
+                            true ->
+                                match |fir|::strip_domains(prog, eff_ty) == |fir|::TY_SLICE {
+                                    true -> alloc_slice_match_result(ir, eff_ty, e1.val_id, pos),
+                                    _ -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir)
+                                },
                             _ -> res_p
                         },
                     _ -> 0
                 }
         };
-        let arm_ok: bool = e1.val_id > 0 && (is_unit || res_p == 0 || |lcor|::match_arm_elem_ok(prog, ir, rp, eff_ty, e1.val_id));
+        let arm_ok: bool = e1.val_id > 0 && (is_unit || res_p == 0 || arm_element_matches(prog, ir, rp, eff_ty, e1.val_id));
         match e1.val_id > 0 && !is_unit && res_p != 0 && !arm_ok {
             true -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
@@ -1724,13 +1827,17 @@ public machine lower_nested_match(
                 match eff_ty != |fir|::TY_NONE {
                     true ->
                         match res_p == 0 {
-                            true -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir),
+                            true ->
+                                match |fir|::strip_domains(prog, eff_ty) == |fir|::TY_SLICE {
+                                    true -> alloc_slice_match_result(ir, eff_ty, e1.val_id, pos),
+                                    _ -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir)
+                                },
                             _ -> res_p
                         },
                     _ -> 0
                 }
         };
-        let arm_ok: bool = e1.val_id > 0 && (is_unit || res_p == 0 || |lcor|::match_arm_elem_ok(prog, ir, rp, eff_ty, e1.val_id));
+        let arm_ok: bool = e1.val_id > 0 && (is_unit || res_p == 0 || arm_element_matches(prog, ir, rp, eff_ty, e1.val_id));
         match e1.val_id > 0 && !is_unit && res_p != 0 && !arm_ok {
             true -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
@@ -1826,7 +1933,7 @@ public machine lower_nested_match(
             _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, arm2_i, base, res_ty, ir)
         };
         let is_unit: bool = res_ty == |fir|::TY_UNIT;
-        let arm_ok: bool = e2.val_id > 0 && (is_unit || res_p == 0 || |lcor|::match_arm_elem_ok(prog, ir, res_p, res_ty, e2.val_id));
+        let arm_ok: bool = e2.val_id > 0 && (is_unit || res_p == 0 || arm_element_matches(prog, ir, res_p, res_ty, e2.val_id));
         match e2.val_id > 0 && !is_unit && res_p != 0 && !arm_ok {
             true -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
@@ -5220,17 +5327,14 @@ machine finish_match_arm_body(
             true -> ir.val_elem_types[vid],
             _ -> |fir|::TY_NONE
         };
-        let res_elem: u16 = match bty == |fir|::TY_SLICE {
-            true -> |fir|::TY_U8,
-            _ -> v_elem
-        };
         let rp: u64 = match is_unit {
             true -> res_p,
             _ ->
                 match res_p == 0 {
                     true ->
-                        match d_did > 0 && d_did < |arena|::MAX_DECLS {
-                            true -> alloc_data_res(src, prog, eff_ty, d_did, pos, ir),
+                        match {
+                            bty == |fir|::TY_SLICE -> alloc_slice_match_result(ir, eff_ty, vid, pos),
+                            d_did > 0 && d_did < |arena|::MAX_DECLS -> alloc_data_res(src, prog, eff_ty, d_did, pos, ir),
                             _ ->
                                 |fir|::push_place(
                                     ir,
@@ -5240,7 +5344,7 @@ machine finish_match_arm_body(
                                         copy_kind: |lcor|::type_copy_kind(prog, eff_ty),
                                         lifetime_origin: 0,
                                         type_id: eff_ty,
-                                        elem_type: res_elem,
+                                        elem_type: v_elem,
                                         name_start: 0,
                                         name_len: 0,
                                         byte_offset: 0,
@@ -5253,7 +5357,7 @@ machine finish_match_arm_body(
                     _ -> res_p
                 }
         };
-        let arm_ok: bool = is_unit || res_p == 0 || |lcor|::match_arm_elem_ok(prog, ir, rp, eff_ty, vid);
+        let arm_ok: bool = is_unit || res_p == 0 || arm_element_matches(prog, ir, rp, eff_ty, vid);
         match !is_unit && res_p != 0 && !arm_ok {
             true -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
