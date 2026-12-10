@@ -48,24 +48,14 @@ pub(crate) fn fold_usage(
             })?;
             total
                 .checked_add(u64::try_from(function.virtual_registers.len()).ok()?)?
-                .checked_add(instructions)
+                .checked_add(instructions)?
+                .checked_add(instructions)?
+                .checked_add(successor_sites(function))
         })
         .ok_or(LiteralFoldError::WorkOverflow)?;
-    for function in &plan.functions {
-        let per_function = function
-            .blocks
-            .iter()
-            .try_fold(0_u64, |count, block| {
-                count.checked_add(u64::try_from(block.instructions.len() + 1).ok()?)
-            })
-            .and_then(|sites| sites.checked_add(successor_sites(function)))
-            .ok_or(LiteralFoldError::WorkOverflow)?;
-        validation_steps = validation_steps
-            .checked_add(per_function)
-            .ok_or(LiteralFoldError::WorkOverflow)?;
-    }
     let mut applied = 0_u64;
     for (function, fold) in plan.functions.iter().zip(functions.iter()) {
+        let mut cached_scan_edges: Option<(u64, u64)> = None;
         for action in &fold.actions {
             applied = applied
                 .checked_add(1)
@@ -95,22 +85,30 @@ pub(crate) fn fold_usage(
             if !audited {
                 continue;
             }
-            let scan = function
-                .blocks
-                .iter()
-                .try_fold(0_u64, |count, block| {
-                    count.checked_add(u64::try_from(block.instructions.len() + 1).ok()?)
-                })
-                .ok_or(LiteralFoldError::WorkOverflow)?;
-            let edges = function
-                .blocks
-                .iter()
-                .try_fold(0_u64, |count, block| {
-                    count.checked_add(
-                        u64::try_from(terminator_successors(&block.terminator).len()).ok()?,
-                    )
-                })
-                .ok_or(LiteralFoldError::WorkOverflow)?;
+            let (scan, edges) = match cached_scan_edges {
+                Some(pair) => pair,
+                None => {
+                    let scan = function
+                        .blocks
+                        .iter()
+                        .try_fold(0_u64, |count, block| {
+                            count.checked_add(u64::try_from(block.instructions.len() + 1).ok()?)
+                        })
+                        .ok_or(LiteralFoldError::WorkOverflow)?;
+                    let edges = function
+                        .blocks
+                        .iter()
+                        .try_fold(0_u64, |count, block| {
+                            count.checked_add(
+                                u64::try_from(terminator_successors(&block.terminator).len())
+                                    .ok()?,
+                            )
+                        })
+                        .ok_or(LiteralFoldError::WorkOverflow)?;
+                    cached_scan_edges = Some((scan, edges));
+                    (scan, edges)
+                }
+            };
             validation_steps = validation_steps
                 .checked_add(
                     u64::try_from(consumer.implicit_defs.len())

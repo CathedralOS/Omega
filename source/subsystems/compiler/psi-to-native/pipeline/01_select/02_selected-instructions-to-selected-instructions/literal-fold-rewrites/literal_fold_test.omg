@@ -1,0 +1,290 @@
+use pair_predicates.omg as pp;
+use actions_and_rewrite.omg as ar;
+
+public data TestBufs {
+    blocks: [|pp|::CfgBlock; 3];
+    insts: [|pp|::CfgInst; 6];
+    succs: [u32; 4];
+    visited: [bool; 3];
+    frontier: [u32; 4];
+    row_ops: [|pp|::RowOperand; 2];
+    sum_ops: [|ar|::SummaryOperand; 6];
+    edge_regs: [u32; 2];
+    summaries: [|ar|::RegUseSummary; 5];
+    removed: [u32; 4];
+}
+
+public trait LiteralFoldTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_pair_predicates_and_equality_only_dfs(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|pp|::equality_sensing_reader(|pp|::KIND_MAT_BOOL_EQ));
+    require_true(|pp|::equality_sensing_reader(|pp|::KIND_BRANCH_ZERO));
+    require_true(!|pp|::equality_sensing_reader(|pp|::KIND_BRANCH_LT));
+
+    // Row validation: 1 surviving Use (class 0) + 1 Def (class 0), scalar_result => implicit_defs_empty == true
+    bufs.row_ops[0u64] = |pp|::RowOperand {
+        operand: 0u16,
+        access: |pp|::ACCESS_USE,
+        reg_class: 0u16,
+        admitted: true
+    };
+    bufs.row_ops[1u64] = |pp|::RowOperand {
+        operand: 1u16,
+        access: |pp|::ACCESS_DEF,
+        reg_class: 0u16,
+        admitted: true
+    };
+    require_true(|pp|::validate_immediate_row(@bufs.row_ops[..], true, true, true, true, true));
+    // Mismatched class fails
+    bufs.row_ops[1u64].reg_class = 1u16;
+    require_true(!|pp|::validate_immediate_row(@bufs.row_ops[..], true, true, true, true, true));
+
+    // CFG: block 0 (insts 0..2) -> block 1 (insts 2..4) -> block 0 (cycle!) & block 2 (insts 4..6)
+    // Consumer at block 0 offset 0 defines flag bit 1; inst 1 is nop; block 1 inst 2 reads eq, inst 3 kills flag bit 1;
+    // block 2 inst 4 reads ordering (<), but is unreachable because block 1 kills bit 1 before exiting!
+    bufs.insts[0u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_OTHER,
+        uses_unit_mask: 0u64,
+        kills_unit_mask: 1u64
+    };
+    bufs.insts[1u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_OTHER,
+        uses_unit_mask: 0u64,
+        kills_unit_mask: 0u64
+    };
+    bufs.insts[2u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_BRANCH_ZERO,
+        uses_unit_mask: 1u64,
+        kills_unit_mask: 0u64
+    };
+    bufs.insts[3u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_OTHER,
+        uses_unit_mask: 0u64,
+        kills_unit_mask: 1u64
+    };
+    bufs.insts[4u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_BRANCH_LT,
+        uses_unit_mask: 1u64,
+        kills_unit_mask: 0u64
+    };
+    bufs.insts[5u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_OTHER,
+        uses_unit_mask: 0u64,
+        kills_unit_mask: 0u64
+    };
+
+    bufs.blocks[0u64] = |pp|::CfgBlock {
+        insts_start: 0u32,
+        insts_len: 2u32,
+        succs_start: 0u32,
+        succs_len: 1u32
+    };
+    bufs.blocks[1u64] = |pp|::CfgBlock {
+        insts_start: 2u32,
+        insts_len: 2u32,
+        succs_start: 1u32,
+        succs_len: 2u32
+    };
+    bufs.blocks[2u64] = |pp|::CfgBlock {
+        insts_start: 4u32,
+        insts_len: 2u32,
+        succs_start: 3u32,
+        succs_len: 0u32
+    };
+    bufs.succs[0u64] = 1u32;
+    bufs.succs[1u64] = 0u32;
+    bufs.succs[2u64] = 2u32;
+
+    bufs.visited[0u64] = false;
+    bufs.visited[1u64] = false;
+    bufs.visited[2u64] = false;
+    let ok_killed: bool = |pp|::swapped_unit_readers_equality_only(
+        @bufs.blocks[..],
+        @bufs.insts[..],
+        @bufs.succs[0u64..3u64],
+        0u64,
+        0u64,
+        1u64,
+        @mutable bufs.visited[..],
+        @mutable bufs.frontier[..]
+    );
+    require_true(ok_killed);
+
+    // If block 1 inst 3 does NOT kill flag bit 1, flow reaches block 2's KIND_BRANCH_LT -> MUST REJECT
+    bufs.insts[3u64].kills_unit_mask = 0u64;
+    bufs.visited[0u64] = false;
+    bufs.visited[1u64] = false;
+    bufs.visited[2u64] = false;
+    let rej_lt: bool = |pp|::swapped_unit_readers_equality_only(
+        @bufs.blocks[..],
+        @bufs.insts[..],
+        @bufs.succs[0u64..3u64],
+        0u64,
+        0u64,
+        1u64,
+        @mutable bufs.visited[..],
+        @mutable bufs.frontier[..]
+    );
+    require_true(!rej_lt);
+}
+
+public machine test_reg_use_summaries_and_sole_use(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_sum: |ar|::RegUseSummary = |ar|::RegUseSummary {
+        defs: 0u32,
+        has_use: false,
+        use_block: 0u32,
+        use_in_body: false,
+        use_inst_index: 0u32,
+        use_operand: 0u16,
+        disqualified: false
+    };
+    bufs.summaries[0u64] = zero_sum;
+    bufs.summaries[1u64] = zero_sum;
+    bufs.summaries[2u64] = zero_sum;
+    bufs.summaries[3u64] = zero_sum;
+    bufs.summaries[4u64] = zero_sum;
+
+    // v0: 1 def (blk 0, idx 0), 1 use (blk 0, idx 2, op 1) -> SOLE USE OK
+    // v1: 1 def, 2 uses -> DISQUALIFIED
+    // v2: 1 def, 1 use, AND mentioned in edge_regs -> DISQUALIFIED
+    bufs.sum_ops[0u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 0u32,
+        operand: 0u16,
+        vreg: 0u32,
+        access: |pp|::ACCESS_DEF
+    };
+    bufs.sum_ops[1u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 2u32,
+        operand: 1u16,
+        vreg: 0u32,
+        access: |pp|::ACCESS_USE
+    };
+    bufs.sum_ops[2u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 0u32,
+        operand: 0u16,
+        vreg: 1u32,
+        access: |pp|::ACCESS_DEF
+    };
+    bufs.sum_ops[3u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 1u32,
+        operand: 0u16,
+        vreg: 1u32,
+        access: |pp|::ACCESS_USE
+    };
+    bufs.sum_ops[4u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 2u32,
+        operand: 0u16,
+        vreg: 1u32,
+        access: |pp|::ACCESS_USE
+    };
+    bufs.sum_ops[5u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 0u32,
+        operand: 0u16,
+        vreg: 2u32,
+        access: |pp|::ACCESS_DEF
+    };
+    bufs.edge_regs[0u64] = 2u32;
+
+    _ = |ar|::build_reg_use_summaries(@bufs.sum_ops[..], @bufs.edge_regs[0u64..1u64], @mutable bufs.summaries[..]);
+
+    let s0: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32);
+    require_true(s0.found && s0.consumer_index == 2u32 && s0.operand == 1u16);
+    // Use not strictly after literal_index=2 -> rejected
+    let s0_bad_pos: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 2u32, 0u32);
+    require_true(!s0_bad_pos.found);
+    // Multi-use v1 -> rejected
+    let s1: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 1u32);
+    require_true(!s1.found);
+    // Edge-disqualified v2 -> rejected
+    let s2: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 2u32);
+    require_true(!s2.found);
+}
+
+public machine test_sorted_lower_id_settlement_shift_and_usage(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted removed IDs: [2, 5, 9, 12]
+    bufs.removed[0u64] = 2u32;
+    bufs.removed[1u64] = 5u32;
+    bufs.removed[2u64] = 9u32;
+    bufs.removed[3u64] = 12u32;
+
+    let r0: |ar|::LowerIdResult = |ar|::lower_id_sorted(0u32, @bufs.removed[..]);
+    let r2: |ar|::LowerIdResult = |ar|::lower_id_sorted(2u32, @bufs.removed[..]);
+    let r4: |ar|::LowerIdResult = |ar|::lower_id_sorted(4u32, @bufs.removed[..]);
+    let r7: |ar|::LowerIdResult = |ar|::lower_id_sorted(7u32, @bufs.removed[..]);
+    let r15: |ar|::LowerIdResult = |ar|::lower_id_sorted(15u32, @bufs.removed[..]);
+
+    require_true(r0.ok && r0.value == 0u32);
+    require_true(!r2.ok); // removed ID rejected!
+    require_true(r4.ok && r4.value == 3u32); // 1 element < 4
+    require_true(r7.ok && r7.value == 5u32); // 2 elements < 7
+    require_true(r15.ok && r15.value == 11u32); // 4 elements < 15
+
+    // Settlement at index 10 has 3 removed positions < 10 ([2, 5, 9]) -> 10 - 3 = 7
+    let sh: |ar|::LowerIdResult = |ar|::shift_settlement_index(10u32, @bufs.removed[..]);
+    require_true(sh.ok && sh.value == 7u32);
+
+    // Usage steps: vregs=10, inst_plus_term=20, succ_sites=5, edges=4, audited_defs=2
+    // base = 10 + 40 + 5 = 55; audit = 2 * 2 * (20 + 4) = 96; total = 151
+    let u: |ar|::FoldUsageResult = |ar|::compute_function_fold_steps(10u64, 20u64, 5u64, 4u64, 2u64);
+    require_true(u.ok && u.validation_steps == 151u64);
+}
