@@ -1,0 +1,402 @@
+// Caller-supplied platform environment assumptions for one exact installed
+// execution scope (`BootstrapEnvironmentAssumption` and
+// `X86InterruptDeliveryAssumption`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/conditions/src/environment.rs` 1:1
+// with zero-copy provenance byte spans over a caller-supplied text arena.
+
+use {backend_target}/target_profile.omg as tp;
+use {psi_program_identity}/identity.omg as pid;
+
+public const CONDITION_BOOTSTRAP: u8 = 0u8;
+public const CONDITION_INTERRUPT_DELIVERY: u8 = 1u8;
+
+public const BOOTSTRAP_INTERVAL_ENTRY_UNTIL_PUBLISHED: u8 = 0u8;
+public const INTERRUPT_INTERVAL_INSTALLED_SCOPE_LIFETIME: u8 = 0u8;
+public const X86_DELIVERY_ARCH_EXCEPTIONS_AND_EXTERNAL_IRQS: u8 = 0u8;
+
+public const MAX_PROVENANCE_BYTES: u64 = 4096u64;
+
+public const DESC_OK: u8 = 0u8;
+public const DESC_ERR_ZERO_DIGEST: u8 = 1u8;
+public const DESC_ERR_PROVENANCE_EMPTY_OR_BLANK: u8 = 2u8;
+public const DESC_ERR_PROVENANCE_TOO_LONG: u8 = 3u8;
+public const DESC_ERR_PROVENANCE_CONTROL_CHAR: u8 = 4u8;
+public const DESC_ERR_NON_X86_64_TARGET: u8 = 5u8;
+public const DESC_ERR_UNKNOWN_CONDITION: u8 = 6u8;
+public const DESC_ERR_INVALID_UTF8: u8 = 7u8;
+public const DESC_ERR_SPAN_OOB: u8 = 8u8;
+
+public data TextSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data BootstrapEnvironmentAssumption [copy] {
+    psi: |pid|::TerminalPsiIdentity;
+    profile: u8;
+    entry: u64;
+    installation: u64;
+    interval: u8;
+    environment_description_sha256: [u8; 32];
+    source_provenance: TextSpan;
+    caller_provenance: TextSpan;
+}
+
+public data X86InterruptDeliveryAssumption [copy] {
+    psi: |pid|::TerminalPsiIdentity;
+    profile: u8;
+    entry: u64;
+    installation: u64;
+    interval: u8;
+    delivery: u8;
+    environment_description_sha256: [u8; 32];
+    source_provenance: TextSpan;
+    caller_provenance: TextSpan;
+}
+
+public data InstallationEnvironmentAssumption [copy] {
+    condition_tag: u8;
+    psi: |pid|::TerminalPsiIdentity;
+    profile: u8;
+    entry: u64;
+    installation: u64;
+    interval: u8;
+    delivery: u8;
+    environment_description_sha256: [u8; 32];
+    source_provenance: TextSpan;
+    caller_provenance: TextSpan;
+}
+
+public machine assumption_from_bootstrap(
+    row: BootstrapEnvironmentAssumption
+) -> InstallationEnvironmentAssumption {
+    InstallationEnvironmentAssumption {
+        condition_tag: CONDITION_BOOTSTRAP,
+        psi: row.psi,
+        profile: row.profile,
+        entry: row.entry,
+        installation: row.installation,
+        interval: row.interval,
+        delivery: 0u8,
+        environment_description_sha256: row.environment_description_sha256,
+        source_provenance: row.source_provenance,
+        caller_provenance: row.caller_provenance
+    }
+}
+
+public machine assumption_from_interrupt_delivery(
+    row: X86InterruptDeliveryAssumption
+) -> InstallationEnvironmentAssumption {
+    InstallationEnvironmentAssumption {
+        condition_tag: CONDITION_INTERRUPT_DELIVERY,
+        psi: row.psi,
+        profile: row.profile,
+        entry: row.entry,
+        installation: row.installation,
+        interval: row.interval,
+        delivery: row.delivery,
+        environment_description_sha256: row.environment_description_sha256,
+        source_provenance: row.source_provenance,
+        caller_provenance: row.caller_provenance
+    }
+}
+
+public machine is_bootstrap(
+    row: @InstallationEnvironmentAssumption
+) -> bool {
+    row.condition_tag == CONDITION_BOOTSTRAP
+}
+
+public machine is_interrupt_delivery(
+    row: @InstallationEnvironmentAssumption
+) -> bool {
+    row.condition_tag == CONDITION_INTERRUPT_DELIVERY
+}
+
+public machine digest_is_zero(
+    digest: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(digest, 0u64)
+
+    machine scan(
+        digest: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match digest[i] == 0u8 {
+                    true -> scan(digest, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine is_unicode_whitespace(
+    cp: u32
+) -> bool {
+    cp == 0x20u32 || (cp >= 0x09u32 && cp <= 0x0du32) || cp == 0x85u32 || cp == 0xa0u32 || cp == 0x1680u32 || (cp >= 0x2000u32 && cp <= 0x200au32)
+        || cp == 0x2028u32 || cp == 0x2029u32 || cp == 0x202fu32 || cp == 0x205fu32 || cp == 0x3000u32
+}
+
+machine is_unicode_control(
+    cp: u32
+) -> bool {
+    cp <= 0x1fu32 || (cp >= 0x7fu32 && cp <= 0x9fu32)
+}
+
+// Single-pass UTF-8 provenance validator matching Rust's
+// `value.trim().is_empty() || value.len() > 4096 || value.chars().any(char::is_control)`.
+public machine validate_provenance_range(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> u8
+    terminates?
+{
+    match start <= end && end <= bytes.length {
+        true -> validate_provenance_slice(@bytes[start..end]),
+        _ -> DESC_ERR_SPAN_OOB
+    }
+}
+
+public machine validate_provenance_slice(
+    slice: @[u8]
+) -> u8
+    terminates?
+{
+    match slice.length == 0u64 {
+        true -> DESC_ERR_PROVENANCE_EMPTY_OR_BLANK,
+        _ ->
+            match slice.length <= MAX_PROVENANCE_BYTES {
+                true -> scan(slice, 0u64, false),
+                _ -> DESC_ERR_PROVENANCE_TOO_LONG
+            }
+    }
+
+    machine scan(
+        slice: @[u8],
+        pos: u64,
+        has_non_ws: bool
+    ) -> u8
+        requires slice.length <= 4096u64 && pos <= slice.length
+        terminates?
+    {
+        transition pos < slice.length {
+            true -> step(slice, pos, has_non_ws),
+            _ ->
+                match has_non_ws {
+                    true -> DESC_OK,
+                    _ -> DESC_ERR_PROVENANCE_EMPTY_OR_BLANK
+                }
+        }
+    }
+
+    machine step(
+        slice: @[u8],
+        pos: u64,
+        has_non_ws: bool
+    ) -> u8
+        requires slice.length <= 4096u64 && pos < slice.length
+        terminates?
+    {
+        let b0: u8 = slice[pos];
+        match b0 < 0x80u8 {
+            true ->
+                match b0 < 0x20u8 || b0 == 0x7fu8 {
+                    true -> DESC_ERR_PROVENANCE_CONTROL_CHAR,
+                    _ -> {
+                        let non_ws: bool = has_non_ws || (b0 != 0x20u8);
+                        scan(slice, pos + 1u64, non_ws)
+                    }
+                },
+            _ -> step_utf8(slice, pos, b0, has_non_ws)
+        }
+    }
+
+    machine step_utf8(
+        slice: @[u8],
+        pos: u64,
+        b0: u8,
+        has_non_ws: bool
+    ) -> u8
+        requires slice.length <= 4096u64 && pos < slice.length
+        terminates?
+    {
+        match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
+            true -> step_utf8_2(slice, pos, b0, has_non_ws),
+            _ ->
+                match b0 >= 0xe0u8 && b0 <= 0xefu8 {
+                    true -> step_utf8_3(slice, pos, b0, has_non_ws),
+                    _ ->
+                        match b0 >= 0xf0u8 && b0 <= 0xf4u8 {
+                            true -> step_utf8_4(slice, pos, b0, has_non_ws),
+                            _ -> DESC_ERR_INVALID_UTF8
+                        }
+                }
+        }
+    }
+
+    machine step_utf8_2(
+        slice: @[u8],
+        pos: u64,
+        b0: u8,
+        has_non_ws: bool
+    ) -> u8
+        requires slice.length <= 4096u64 && pos < slice.length
+        terminates?
+    {
+        match pos + 1u64 < slice.length {
+            true -> {
+                let b1: u8 = slice[pos + 1u64];
+                match (b1 & 0xc0u8) == 0x80u8 {
+                    true -> {
+                        let cp: u32 = (((b0 & 0x1fu8) as u32) << 6u8) | ((b1 & 0x3fu8) as u32);
+                        match is_unicode_control(cp) {
+                            true -> DESC_ERR_PROVENANCE_CONTROL_CHAR,
+                            _ -> {
+                                let non_ws: bool = has_non_ws || (!is_unicode_whitespace(cp));
+                                scan(slice, pos + 2u64, non_ws)
+                            }
+                        }
+                    },
+                    _ -> DESC_ERR_INVALID_UTF8
+                }
+            },
+            _ -> DESC_ERR_INVALID_UTF8
+        }
+    }
+
+    machine step_utf8_3(
+        slice: @[u8],
+        pos: u64,
+        b0: u8,
+        has_non_ws: bool
+    ) -> u8
+        requires slice.length <= 4096u64 && pos < slice.length
+        terminates?
+    {
+        match pos + 2u64 < slice.length {
+            true -> {
+                let b1: u8 = slice[pos + 1u64];
+                let b2: u8 = slice[pos + 2u64];
+                let valid_b1: bool = match b0 == 0xe0u8 {
+                    true -> b1 >= 0xa0u8 && b1 <= 0xbfu8,
+                    _ ->
+                        match b0 == 0xedu8 {
+                            true -> b1 >= 0x80u8 && b1 <= 0x9fu8,
+                            _ -> (b1 & 0xc0u8) == 0x80u8
+                        }
+                };
+                match valid_b1 && (b2 & 0xc0u8) == 0x80u8 {
+                    true -> {
+                        let cp: u32 = (((b0 & 0x0fu8) as u32) << 12u8) | (((b1 & 0x3fu8) as u32) << 6u8) | ((b2 & 0x3fu8) as u32);
+                        let non_ws: bool = has_non_ws || (!is_unicode_whitespace(cp));
+                        scan(slice, pos + 3u64, non_ws)
+                    },
+                    _ -> DESC_ERR_INVALID_UTF8
+                }
+            },
+            _ -> DESC_ERR_INVALID_UTF8
+        }
+    }
+
+    machine step_utf8_4(
+        slice: @[u8],
+        pos: u64,
+        b0: u8,
+        has_non_ws: bool
+    ) -> u8
+        requires slice.length <= 4096u64 && pos < slice.length
+        terminates?
+    {
+        match pos + 3u64 < slice.length {
+            true -> {
+                let b1: u8 = slice[pos + 1u64];
+                let b2: u8 = slice[pos + 2u64];
+                let b3: u8 = slice[pos + 3u64];
+                let valid_b1: bool = match b0 == 0xf0u8 {
+                    true -> b1 >= 0x90u8 && b1 <= 0xbfu8,
+                    _ ->
+                        match b0 == 0xf4u8 {
+                            true -> b1 >= 0x80u8 && b1 <= 0x8fu8,
+                            _ -> (b1 & 0xc0u8) == 0x80u8
+                        }
+                };
+                match valid_b1 && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8 {
+                    true -> scan(slice, pos + 4u64, true),
+                    _ -> DESC_ERR_INVALID_UTF8
+                }
+            },
+            _ -> DESC_ERR_INVALID_UTF8
+        }
+    }
+}
+
+public machine validate_description_slices(
+    digest: @[u8; 32],
+    source: @[u8],
+    caller: @[u8]
+) -> u8
+    terminates?
+{
+    match digest_is_zero(digest) {
+        true -> DESC_ERR_ZERO_DIGEST,
+        _ -> {
+            let s_err: u8 = validate_provenance_range(source, 0u64, source.length);
+            match s_err == DESC_OK {
+                true -> validate_provenance_range(caller, 0u64, caller.length),
+                _ -> s_err
+            }
+        }
+    }
+}
+
+public machine validate_assumption_in_arena(
+    row: @InstallationEnvironmentAssumption,
+    arena: @[u8],
+    host_fallback: |tp|::NativeTarget
+) -> u8
+    terminates?
+{
+    match row.condition_tag {
+        0u8 -> validate_fields(row, arena),
+        1u8 -> {
+            match |tp|::profile_has_native_realization(row.profile) {
+                true -> {
+                    let target: |tp|::NativeTarget = |tp|::profile_native_target(row.profile, host_fallback);
+                    match target.architecture == |tp|::ARCH_X86_64 {
+                        true -> validate_fields(row, arena),
+                        _ -> DESC_ERR_NON_X86_64_TARGET
+                    }
+                },
+                _ -> DESC_ERR_NON_X86_64_TARGET
+            }
+        },
+        _ -> DESC_ERR_UNKNOWN_CONDITION
+    }
+
+    machine validate_fields(
+        row: @InstallationEnvironmentAssumption,
+        arena: @[u8]
+    ) -> u8
+        terminates?
+    {
+        match digest_is_zero(@row.environment_description_sha256) {
+            true -> DESC_ERR_ZERO_DIGEST,
+            _ -> {
+                let s_err: u8 = validate_provenance_range(arena, row.source_provenance.start, row.source_provenance.end);
+                match s_err == DESC_OK {
+                    true -> validate_provenance_range(arena, row.caller_provenance.start, row.caller_provenance.end),
+                    _ -> s_err
+                }
+            }
+        }
+    }
+}

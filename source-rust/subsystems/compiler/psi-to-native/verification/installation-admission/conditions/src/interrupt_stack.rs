@@ -18,19 +18,24 @@ pub struct InstalledInterruptStackRequirement {
 }
 
 impl InstalledInterruptStackRequirement {
-    pub fn required_bytes(&self) -> Option<u64> {
-        let own = self.own_bytes()?;
-        Some(
-            self.arrival
-                .as_ref()
-                .map_or(own, |arrival| own.max(arrival.domain_bytes)),
-        )
+    #[inline]
+    pub const fn required_bytes(&self) -> Option<u64> {
+        let Some(own) = self.own_bytes() else {
+            return None;
+        };
+        let bytes = match &self.arrival {
+            Some(arrival) if arrival.domain_bytes > own => arrival.domain_bytes,
+            _ => own,
+        };
+        Some(bytes)
     }
 
-    pub fn own_bytes(&self) -> Option<u64> {
-        self.body_bytes
-            .checked_add(u64::from(self.bridge_bytes))?
-            .checked_add(u64::from(self.call_stack_bias))
+    #[inline]
+    pub const fn own_bytes(&self) -> Option<u64> {
+        let Some(sum) = self.body_bytes.checked_add(self.bridge_bytes as u64) else {
+            return None;
+        };
+        sum.checked_add(self.call_stack_bias as u64)
     }
 }
 

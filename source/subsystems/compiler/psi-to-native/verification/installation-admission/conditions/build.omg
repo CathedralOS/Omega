@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use conditions_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "installation_conditions" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/record-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/identities/program" }));
+    _ = builder.tests.group::<|ctest|::InstallationConditionsTests::run, |ctest|::with_conditions_bufs>();
+}

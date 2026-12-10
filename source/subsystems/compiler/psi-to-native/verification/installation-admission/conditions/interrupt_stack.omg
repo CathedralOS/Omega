@@ -1,0 +1,97 @@
+// Physical stack requirements and conditional arrival demands for installed handlers.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/conditions/src/interrupt_stack.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {psi_program_identity}/identity.omg as pid;
+
+public const MAX_SIMULTANEOUS_PLACEMENTS: u64 = 64u64;
+
+public const INTERRUPT_FRAME_NO_ERROR_CODE: u8 = 0u8;
+public const INTERRUPT_FRAME_ERROR_CODE: u8 = 1u8;
+public const INTERRUPT_FRAME_OPAQUE_FATAL: u8 = 2u8;
+
+public const INTERRUPT_PROTOCOL_ACKNOWLEDGEMENT: u8 = 0u8;
+public const INTERRUPT_PROTOCOL_FATAL_CONTEXT: u8 = 1u8;
+
+public data InstalledInterruptEntryPlan [copy] {
+    frame: u8;
+    protocol: u8;
+    anchor_gate_byte_offset: u32;
+    entry_gate_byte_offset: u32;
+    table_bytes: u32;
+    root_slot_from_top: u32;
+    return_frame_bytes: u32;
+    saved_register_bytes: u32;
+}
+
+public data InstalledBodyFaultPremises [copy] {
+    physical_program_identity: [u8; 32];
+}
+
+public data InstalledPhysicalStackRoot [copy] {
+    semantic_entry: u64;
+    adapter: u64;
+}
+
+public data InstalledArrivalStackDemand [copy] {
+    physical_entry: InstalledPhysicalStackRoot;
+    root_reserve_bytes: u64;
+    domain_bytes: u64;
+    simultaneous_count: u64;
+    simultaneous_placements: [u64; 64];
+}
+
+public data InstalledInterruptStackRequirement [copy] {
+    installation_machine: u64;
+    has_arrival: bool;
+    arrival: InstalledArrivalStackDemand;
+    has_fault_exclusion: bool;
+    fault_exclusion: InstalledBodyFaultPremises;
+    psi: |pid|::TerminalPsiIdentity;
+    target: |tp|::NativeTarget;
+    operation: u64;
+    placement_index: u64;
+    entry: u64;
+    entry_plan: InstalledInterruptEntryPlan;
+    body_bytes: u64;
+    bridge_bytes: u32;
+    call_stack_bias: u32;
+    alignment: u32;
+}
+
+public machine requirement_own_bytes(
+    req: @InstalledInterruptStackRequirement
+) -> |tp|::OptU64 {
+    let bridge: u64 = req.bridge_bytes as u64;
+    let bias: u64 = req.call_stack_bias as u64;
+    match req.body_bytes <= 18446744073709551615u64 - bridge {
+        true -> {
+            let sum1: u64 = req.body_bytes + bridge;
+            match sum1 <= 18446744073709551615u64 - bias {
+                true -> |tp|::OptU64 { some: true, value: sum1 + bias },
+                _ -> |tp|::OptU64 { some: false, value: 0u64 }
+            }
+        },
+        _ -> |tp|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine requirement_required_bytes(
+    req: @InstalledInterruptStackRequirement
+) -> |tp|::OptU64 {
+    let own: |tp|::OptU64 = requirement_own_bytes(req);
+    match own.some {
+        true ->
+            match req.has_arrival {
+                true -> {
+                    let req_bytes: u64 = match own.value >= req.arrival.domain_bytes {
+                        true -> own.value,
+                        _ -> req.arrival.domain_bytes
+                    };
+                    |tp|::OptU64 { some: true, value: req_bytes }
+                },
+                _ -> own
+            },
+        _ -> own
+    }
+}

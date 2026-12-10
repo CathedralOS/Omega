@@ -64,7 +64,9 @@ pub enum X86InterruptDeliveryProfile {
 
 impl X86InterruptDeliveryAssumption {
     pub fn validate_description(&self) -> Result<(), &'static str> {
-        if self.profile.native_target().architecture != target::Architecture::X86_64 {
+        if matches!(self.profile, target::TargetProfile::AlphaBootstrap)
+            || self.profile.native_target().architecture != target::Architecture::X86_64
+        {
             return Err("interrupt delivery assumption requires an x86-64 target");
         }
         validate_description(
@@ -165,14 +167,29 @@ impl InstallationEnvironmentAssumption {
     }
 }
 
+fn is_valid_provenance(value: &str) -> bool {
+    if value.is_empty() || value.len() > 4096 {
+        return false;
+    }
+    if value.is_ascii() {
+        let mut has_non_space = false;
+        for &byte in value.as_bytes() {
+            if byte < 0x20 || byte == 0x7f {
+                return false;
+            }
+            has_non_space |= byte != b' ';
+        }
+        return has_non_space;
+    }
+    !value.trim().is_empty() && !value.chars().any(char::is_control)
+}
+
 fn validate_description(digest: &[u8; 32], source: &str, caller: &str) -> Result<(), &'static str> {
     if *digest == [0; 32] {
         return Err("installation assumption has no environment description digest");
     }
-    for value in [source, caller] {
-        if value.trim().is_empty() || value.len() > 4096 || value.chars().any(char::is_control) {
-            return Err("installation assumption requires bounded source and caller provenance");
-        }
+    if !is_valid_provenance(source) || !is_valid_provenance(caller) {
+        return Err("installation assumption requires bounded source and caller provenance");
     }
     Ok(())
 }
