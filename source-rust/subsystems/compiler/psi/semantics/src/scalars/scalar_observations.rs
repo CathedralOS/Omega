@@ -135,21 +135,29 @@ pub fn storage_alignment_bounds(
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> (u64, Option<u64>) {
-    if let Some(bounds) = fresh_inline_alignment(types, machine, place, path) {
+    let type_index = std::cell::OnceCell::new();
+    let get_index = || {
+        type_index.get_or_init(|| {
+            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
+        })
+    };
+    if let Some(bounds) = fresh_inline_alignment_with_index(&get_index, machine, place, path) {
         return (*bounds.start(), Some(*bounds.end()));
     }
-    (1, storage_alignment_cap(types, machine, place, path))
+    (
+        1,
+        storage_alignment_cap_with_index(&get_index, machine, place, path),
+    )
 }
 
-fn storage_alignment_cap(
-    types: &[StructuralTypeDeclaration],
+fn storage_alignment_cap_with_index<'a>(
+    get_index: &impl Fn() -> &'a crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'a>,
     machine: &terminal_psi::TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Option<u64> {
     let root = machine.structural_place_type(place)?;
-    let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
-    let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |id| {
+    let mut geometry = crate::ReferenceStorageGeometry::new(get_index(), |id| {
         Err(crate::StorageGeometryError::UnresolvedExtent(id))
     });
     geometry.location_alignment_limit(root, path)
@@ -165,16 +173,14 @@ fn storage_alignment_proposition(
         return None;
     }
     let integer = ty.as_integer()?;
-    let lower = Proposition::LessOrEqual(
-        ScalarTerm::Integer {
-            scalar_type: integer,
-            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(minimum)),
-        },
-        subject.clone(),
-    );
-    let Some(cap) = maximum.filter(|cap| *cap >= minimum) else {
-        return Some(lower);
+    let lower_term = ScalarTerm::Integer {
+        scalar_type: integer,
+        value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(minimum)),
     };
+    let Some(cap) = maximum.filter(|cap| *cap >= minimum) else {
+        return Some(Proposition::LessOrEqual(lower_term, subject));
+    };
+    let lower = Proposition::LessOrEqual(lower_term, subject.clone());
     let upper = Proposition::LessOrEqual(
         subject,
         ScalarTerm::Integer {
@@ -351,10 +357,10 @@ fn constant_u64_value(
             let OperationKind::IntegerConstant { value: literal } = operation.kind else {
                 return None;
             };
-            found = match literal {
-                semantic_vocabulary::IntegerValue::Unsigned(n) => u64::try_from(n).ok(),
-                semantic_vocabulary::IntegerValue::Signed(n) => u64::try_from(n).ok(),
-            };
+            found = Some(match literal {
+                semantic_vocabulary::IntegerValue::Unsigned(n) => u64::try_from(n).ok()?,
+                semantic_vocabulary::IntegerValue::Signed(n) => u64::try_from(n).ok()?,
+            });
         }
     }
     found
@@ -362,6 +368,25 @@ fn constant_u64_value(
 
 fn fresh_inline_alignment(
     types: &[StructuralTypeDeclaration],
+    machine: &terminal_psi::TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Option<std::ops::RangeInclusive<u64>> {
+    let type_index = std::cell::OnceCell::new();
+    fresh_inline_alignment_with_index(
+        &|| {
+            type_index.get_or_init(|| {
+                crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
+            })
+        },
+        machine,
+        place,
+        path,
+    )
+}
+
+fn fresh_inline_alignment_with_index<'a>(
+    get_index: &impl Fn() -> &'a crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'a>,
     machine: &terminal_psi::TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
@@ -439,10 +464,13 @@ fn fresh_inline_alignment(
                 )
                 && descriptor_place_is_immutable(machine, current_place, producer.id) =>
             {
-                let mut next_path = source.path.clone();
-                next_path.extend(current_path);
+                if !source.path.is_empty() {
+                    let mut next_path = Vec::with_capacity(source.path.len() + current_path.len());
+                    next_path.extend_from_slice(&source.path);
+                    next_path.extend(current_path);
+                    current_path = next_path;
+                }
                 current_place = source.place;
-                current_path = next_path;
                 continue;
             }
             OperationKind::EstablishReference {
@@ -453,10 +481,16 @@ fn fresh_inline_alignment(
                 Some(terminal_psi::StructuralPathSegment::Referent)
             ) && descriptor_place_is_immutable(machine, current_place, producer.id) =>
             {
-                let mut next_path = source.path.clone();
-                next_path.extend_from_slice(&current_path[1..]);
+                if source.path.is_empty() {
+                    current_path.remove(0);
+                } else {
+                    let mut next_path =
+                        Vec::with_capacity(source.path.len() + current_path.len() - 1);
+                    next_path.extend_from_slice(&source.path);
+                    next_path.extend(current_path.into_iter().skip(1));
+                    current_path = next_path;
+                }
                 current_place = source.place;
-                current_path = next_path;
                 continue;
             }
             OperationKind::EstablishPrimitiveLocal { .. }
@@ -473,12 +507,11 @@ fn fresh_inline_alignment(
             | OperationKind::EstablishRecord { .. }
             | OperationKind::EstablishScalarCase { .. }
             | OperationKind::EstablishStructuralCase { .. } => {
-                let type_index =
-                    crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
-                if !crate::projection_stays_in_inline_storage(&type_index, root, &current_path) {
+                let type_index = get_index();
+                if !crate::projection_stays_in_inline_storage(type_index, root, &current_path) {
                     return None;
                 }
-                let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |id| {
+                let mut geometry = crate::ReferenceStorageGeometry::new(type_index, |id| {
                     Err(crate::StorageGeometryError::UnresolvedExtent(id))
                 });
                 // Only a contiguous region inside a fresh aligned allocation

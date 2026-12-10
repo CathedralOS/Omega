@@ -1,0 +1,1558 @@
+// 1:1 Omega port of source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_observations.rs.
+// Covers scalar application read equations, layout observation bounds,
+// storage alignment bounds/propositions, fresh inline allocation alignment
+// chain resolution, fixed-array length queries, and structural read endpoint
+// scalar/extent/crossing resolution.
+
+public const SCALAR_BOOLEAN: u8 = 0u8;
+public const SCALAR_INTEGER: u8 = 1u8;
+public const SCALAR_FLOAT: u8 = 2u8;
+public const SCALAR_CALLABLE: u8 = 3u8;
+
+public const LAYOUT_SIZE: u8 = 0u8;
+public const LAYOUT_ALIGNMENT: u8 = 1u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const CARRIER_OWNED: u8 = 0u8;
+public const CARRIER_BOUNDED_OWNED: u8 = 1u8;
+public const CARRIER_BORROWED_VIEW: u8 = 2u8;
+public const CARRIER_BOUNDED_VIEW: u8 = 3u8;
+
+public const FIELD_SCALAR: u8 = 0u8;
+public const FIELD_STRUCTURAL: u8 = 1u8;
+public const FIELD_BYTE_SEQUENCE: u8 = 2u8;
+public const FIELD_ATOMIC: u8 = 3u8;
+public const FIELD_ERASED: u8 = 4u8;
+
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_SUM: u8 = 2u8;
+public const SHAPE_MIXED: u8 = 3u8;
+public const SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 6u8;
+public const SHAPE_REFERENCE: u8 = 7u8;
+
+public const PROJ_STATIC_FIELD: u8 = 0u8;
+public const PROJ_STATIC_CASE: u8 = 1u8;
+public const PROJ_STATIC_FIXED_INDEX: u8 = 2u8;
+public const PROJ_STATIC_REFERENT: u8 = 3u8;
+public const PROJ_RUNTIME_INDEX: u8 = 4u8;
+public const PROJ_REFERENT: u8 = 5u8;
+public const PROJ_EXTENT: u8 = 6u8;
+public const PROJ_ALIGNMENT: u8 = 7u8;
+
+public const PRODUCER_OTHER: u8 = 0u8;
+public const PRODUCER_MOVE: u8 = 1u8;
+public const PRODUCER_ELEMENT_VIEW_WHOLE: u8 = 2u8;
+public const PRODUCER_REFERENCE_LOCAL: u8 = 3u8;
+public const PRODUCER_FRESH_INLINE: u8 = 4u8;
+
+public const STEP_FIELD: u8 = 0u8;
+public const STEP_FIXED_INDEX: u8 = 1u8;
+public const STEP_RUNTIME_INDEX: u8 = 2u8;
+public const STEP_REFERENT: u8 = 3u8;
+
+public const TARGET_DECL: u8 = 0u8;
+public const TARGET_BYTES: u8 = 1u8;
+public const TARGET_SCALAR: u8 = 2u8;
+
+public const ERR_NONE: u8 = 0u8;
+public const ERR_NO_CATALOG_DECL: u8 = 1u8;
+public const ERR_CARRIER_MISMATCH: u8 = 2u8;
+
+public data ScalarType [copy] {
+    kind: u8;
+    bits: u64;
+    is_signed: bool;
+    is_address: bool;
+}
+
+public data ScalarApplicationEntry [copy] {
+    application_id: u64;
+    subject_type_id: u64;
+    measurement: u8;
+    carrier: ScalarType;
+}
+
+public data ReadEquationResult [copy] {
+    ok: bool;
+    has_equation: bool;
+    value_id: u64;
+    application_id: u64;
+    carrier: ScalarType;
+    error_code: u8;
+}
+
+public data AlignmentBoundFact [copy] {
+    has_fact: bool;
+    minimum: u64;
+    has_maximum: bool;
+    maximum: u64;
+}
+
+public data FieldDecl [copy] {
+    owner_type_id: u64;
+    case_id: u64;
+    field_id: u64;
+    is_erased: bool;
+    kind: u8;
+    scalar: ScalarType;
+    child_type_id: u64;
+    byte_carrier: u8;
+    byte_access: u8;
+    byte_capacity: u64;
+}
+
+public data TypeDecl [copy] {
+    type_id: u64;
+    shape: u8;
+    scalar: ScalarType;
+    element_type_id: u64;
+    has_literal_length: bool;
+    array_length: u64;
+    access: u8;
+    byte_carrier: u8;
+    byte_capacity: u64;
+    inline_alignment: u64;
+    has_alignment_cap: bool;
+    alignment_cap: u64;
+}
+
+public data ReadProjection [copy] {
+    kind: u8;
+    target_id: u64;
+    index_is_valid_integer: bool;
+    index_is_address: bool;
+}
+
+public data ReadEndpointResult [copy] {
+    found: bool;
+    scalar: ScalarType;
+    has_primitive_decl: bool;
+    primitive_decl_id: u64;
+    indexed_count: u64;
+    fixed_indexed_count: u64;
+    last_fixed_extent: u64;
+    crossing_count: u64;
+    last_crossing_access: u8;
+}
+
+public data PlaceProducer [copy] {
+    place_id: u64;
+    root_type_id: u64;
+    kind: u8;
+    source_place_id: u64;
+    source_path_len: u64;
+    is_immutable: bool;
+    stays_inline: bool;
+    base_alignment: u64;
+    region_alignment: u64;
+    cap_alignment: u64;
+}
+
+public data PathStep [copy] {
+    kind: u8;
+    value: u64;
+    has_const_u64: bool;
+    const_u64: u64;
+}
+
+public data InlineAlignmentResult [copy] {
+    found: bool;
+    min_align: u64;
+    max_align: u64;
+}
+
+data WalkState [copy] {
+    ok: bool;
+    done_early: bool;
+    target_kind: u8;
+    decl_id: u64;
+    byte_carrier: u8;
+    byte_access: u8;
+    byte_capacity: u64;
+    scalar: ScalarType;
+    has_case: bool;
+    active_case_id: u64;
+    indexed_count: u64;
+    fixed_indexed_count: u64;
+    last_fixed_extent: u64;
+    crossing_count: u64;
+    last_crossing_access: u8;
+}
+
+public machine u64_scalar(
+) -> ScalarType {
+    ScalarType {
+        kind: SCALAR_INTEGER,
+        bits: 64u64,
+        is_signed: false,
+        is_address: false
+    }
+}
+
+public machine u8_scalar(
+) -> ScalarType {
+    ScalarType {
+        kind: SCALAR_INTEGER,
+        bits: 8u64,
+        is_signed: false,
+        is_address: false
+    }
+}
+
+public machine bool_scalar(
+) -> ScalarType {
+    ScalarType {
+        kind: SCALAR_BOOLEAN,
+        bits: 1u64,
+        is_signed: false,
+        is_address: false
+    }
+}
+
+public machine scalar_type_eq(
+    a: ScalarType,
+    b: ScalarType
+) -> bool {
+    a.kind == b.kind && a.bits == b.bits && a.is_signed == b.is_signed && a.is_address == b.is_address
+}
+
+public machine is_u64_count(
+    ty: ScalarType
+) -> bool {
+    scalar_type_eq(ty, u64_scalar())
+}
+
+public machine access_is_readable_borrow(
+    access: u8
+) -> bool {
+    access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+}
+
+machine find_application_loop(
+    entries: [ScalarApplicationEntry; 8],
+    count: u64,
+    idx: u64,
+    app_id: u64
+) -> u64
+    requires count <= 8u64 && idx <= count
+    ensures result <= 8u64
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+            8u64
+        },
+        false -> {
+            transition (entries[idx].application_id == app_id) {
+                true -> {
+                    idx
+                },
+                false -> {
+                    find_application_loop(entries, count, idx + 1u64, app_id)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_application_read_equation`: links a ReadScalarApplication
+// result to its exact catalog application and validates carrier equality.
+public machine scalar_application_read_equation(
+    entries: [ScalarApplicationEntry; 8],
+    entry_count: u64,
+    is_read_op: bool,
+    application_id: u64,
+    result_value_id: u64,
+    result_has_scalar: bool,
+    result_carrier: ScalarType
+) -> ReadEquationResult
+    requires entry_count <= 8u64
+    terminates?
+{
+    transition (!is_read_op) {
+        true -> {
+            ReadEquationResult {
+                ok: true,
+                has_equation: false,
+                value_id: 0u64,
+                application_id: 0u64,
+                carrier: u64_scalar(),
+                error_code: ERR_NONE
+            }
+        },
+        false -> {
+            let idx: u64 = find_application_loop(entries, entry_count, 0u64, application_id);
+            transition (idx >= entry_count) {
+                true -> {
+                    ReadEquationResult {
+                        ok: false,
+                        has_equation: false,
+                        value_id: 0u64,
+                        application_id: 0u64,
+                        carrier: u64_scalar(),
+                        error_code: ERR_NO_CATALOG_DECL
+                    }
+                },
+                false -> {
+                    let declared: ScalarType = entries[idx].carrier;
+                    transition (!result_has_scalar || !scalar_type_eq(result_carrier, declared)) {
+                        true -> {
+                            ReadEquationResult {
+                                ok: false,
+                                has_equation: false,
+                                value_id: 0u64,
+                                application_id: 0u64,
+                                carrier: u64_scalar(),
+                                error_code: ERR_CARRIER_MISMATCH
+                            }
+                        },
+                        false -> {
+                            ReadEquationResult {
+                                ok: true,
+                                has_equation: true,
+                                value_id: result_value_id,
+                                application_id: application_id,
+                                carrier: declared,
+                                error_code: ERR_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `layout_observation_bound`: returns `>= 1` only for LayoutAlignment
+// queries whose declared carrier matches the subject's integer carrier.
+public machine layout_observation_bound(
+    entries: [ScalarApplicationEntry; 8],
+    entry_count: u64,
+    application_id: u64,
+    subject_carrier: ScalarType
+) -> AlignmentBoundFact
+    requires entry_count <= 8u64
+    terminates?
+{
+    let idx: u64 = find_application_loop(entries, entry_count, 0u64, application_id);
+    transition (idx >= entry_count) {
+        true -> {
+            AlignmentBoundFact {
+                has_fact: false,
+                minimum: 0u64,
+                has_maximum: false,
+                maximum: 0u64
+            }
+        },
+        false -> {
+            let entry: ScalarApplicationEntry = entries[idx];
+            transition (entry.measurement != LAYOUT_ALIGNMENT || subject_carrier.kind != SCALAR_INTEGER || !scalar_type_eq(entry.carrier, subject_carrier)) {
+                true -> {
+                    AlignmentBoundFact {
+                        has_fact: false,
+                        minimum: 0u64,
+                        has_maximum: false,
+                        maximum: 0u64
+                    }
+                },
+                false -> {
+                    AlignmentBoundFact {
+                        has_fact: true,
+                        minimum: 1u64,
+                        has_maximum: false,
+                        maximum: 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `storage_alignment_proposition`: requires u64 result, emits lower
+// bound always and upper bound only when `has_cap && cap >= minimum`.
+public machine storage_alignment_proposition(
+    subject_carrier: ScalarType,
+    minimum: u64,
+    has_cap: bool,
+    cap: u64
+) -> AlignmentBoundFact {
+    transition (!is_u64_count(subject_carrier)) {
+        true -> {
+            AlignmentBoundFact {
+                has_fact: false,
+                minimum: 0u64,
+                has_maximum: false,
+                maximum: 0u64
+            }
+        },
+        false -> {
+            transition (has_cap && cap >= minimum) {
+                true -> {
+                    AlignmentBoundFact {
+                        has_fact: true,
+                        minimum: minimum,
+                        has_maximum: true,
+                        maximum: cap
+                    }
+                },
+                false -> {
+                    AlignmentBoundFact {
+                        has_fact: true,
+                        minimum: minimum,
+                        has_maximum: false,
+                        maximum: 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `structural_observation_bound`: alignment reads carry intrinsic `>= 1`.
+public machine structural_observation_bound(
+    path: [ReadProjection; 8],
+    path_len: u64,
+    subject_carrier: ScalarType
+) -> AlignmentBoundFact
+    requires path_len <= 8u64
+{
+    transition (path_len == 0u64) {
+        true -> {
+            AlignmentBoundFact {
+                has_fact: false,
+                minimum: 0u64,
+                has_maximum: false,
+                maximum: 0u64
+            }
+        },
+        false -> {
+            let last: ReadProjection = path[path_len - 1u64];
+            transition (last.kind != PROJ_ALIGNMENT) {
+                true -> {
+                    AlignmentBoundFact {
+                        has_fact: false,
+                        minimum: 0u64,
+                        has_maximum: false,
+                        maximum: 0u64
+                    }
+                },
+                false -> {
+                    storage_alignment_proposition(subject_carrier, 1u64, false, 0u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `known_storage_alignment`: exact alignment only when lower == upper.
+public machine known_storage_alignment(
+    inline: InlineAlignmentResult
+) -> u64 {
+    transition (inline.found && inline.min_align == inline.max_align) {
+        true -> {
+            inline.max_align
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine find_producer_loop(
+    producers: [PlaceProducer; 8],
+    count: u64,
+    idx: u64,
+    place_id: u64
+) -> u64
+    requires count <= 8u64 && idx <= count
+    ensures result <= 8u64
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+            8u64
+        },
+        false -> {
+            transition (producers[idx].place_id == place_id) {
+                true -> {
+                    idx
+                },
+                false -> {
+                    find_producer_loop(producers, count, idx + 1u64, place_id)
+                }
+            }
+        }
+    }
+}
+
+machine sat_inc_u64(
+    x: u64
+) -> u64 {
+    transition (x < 18446744073709551615u64) {
+        true -> {
+            x + 1u64
+        },
+        false -> {
+            x
+        }
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> {
+            a
+        },
+        false -> {
+            b
+        }
+    }
+}
+
+machine no_inline_align(
+) -> InlineAlignmentResult {
+    InlineAlignmentResult { found: false, min_align: 0u64, max_align: 0u64 }
+}
+
+// Mirrors `fresh_inline_alignment`: follows up to 16 immutable Move/View/Reference
+// hops to a fresh aligned inline allocation, resolving constant u64 runtime indices.
+machine fresh_inline_chain_loop(
+    producers: [PlaceProducer; 8],
+    producer_count: u64,
+    current_place: u64,
+    lead_step: PathStep,
+    path_len: u64,
+    remaining_hops: u64
+) -> InlineAlignmentResult
+    requires producer_count <= 8u64
+    terminates?
+{
+    transition (remaining_hops == 0u64) {
+        true -> {
+            no_inline_align()
+        },
+        false -> {
+            let idx: u64 = find_producer_loop(producers, producer_count, 0u64, current_place);
+            transition (idx >= producer_count) {
+                true -> {
+                    no_inline_align()
+                },
+                false -> {
+                    let prod: PlaceProducer = producers[idx];
+                    transition (prod.kind == PRODUCER_MOVE) {
+                        true -> {
+                            transition (prod.source_path_len != 0u64 || !prod.is_immutable) {
+                                true -> {
+                                    no_inline_align()
+                                },
+                                false -> {
+                                    fresh_inline_chain_loop(producers, producer_count, prod.source_place_id, lead_step, path_len, remaining_hops - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (prod.kind == PRODUCER_ELEMENT_VIEW_WHOLE) {
+                                true -> {
+                                    let is_fixed: bool = lead_step.kind == STEP_FIXED_INDEX || (lead_step.kind == STEP_RUNTIME_INDEX && lead_step.has_const_u64);
+                                    transition (path_len == 0u64 || !is_fixed || !prod.is_immutable) {
+                                        true -> {
+                                            no_inline_align()
+                                        },
+                                        false -> {
+                                            let next_lead: PathStep = PathStep {
+                                                kind: STEP_FIXED_INDEX,
+                                                value: lead_step.const_u64,
+                                                has_const_u64: true,
+                                                const_u64: lead_step.const_u64
+                                            };
+                                            fresh_inline_chain_loop(producers, producer_count, prod.source_place_id, next_lead, path_len, remaining_hops - 1u64)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (prod.kind == PRODUCER_REFERENCE_LOCAL) {
+                                        true -> {
+                                            transition (path_len == 0u64 || lead_step.kind != STEP_REFERENT || !prod.is_immutable) {
+                                                true -> {
+                                                    no_inline_align()
+                                                },
+                                                false -> {
+                                                    let next_lead: PathStep = PathStep {
+                                                        kind: STEP_FIELD,
+                                                        value: 0u64,
+                                                        has_const_u64: false,
+                                                        const_u64: 0u64
+                                                    };
+                                                    fresh_inline_chain_loop(
+                                                        producers,
+                                                        producer_count,
+                                                        prod.source_place_id,
+                                                        next_lead,
+                                                        path_len - 1u64,
+                                                        remaining_hops - 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (prod.kind == PRODUCER_FRESH_INLINE && prod.stays_inline && prod.region_alignment > 0u64
+                                                    && prod.cap_alignment > 0u64) {
+                                                true -> {
+                                                    let lo: u64 = min_u64(prod.region_alignment, prod.cap_alignment);
+                                                    InlineAlignmentResult { found: true, min_align: lo, max_align: prod.cap_alignment }
+                                                },
+                                                false -> {
+                                                    no_inline_align()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fresh_inline_alignment(
+    producers: [PlaceProducer; 8],
+    producer_count: u64,
+    place_id: u64,
+    lead_step: PathStep,
+    path_len: u64
+) -> InlineAlignmentResult
+    requires producer_count <= 8u64
+    terminates?
+{
+    fresh_inline_chain_loop(producers, producer_count, place_id, lead_step, path_len, 16u64)
+}
+
+machine find_unique_type_loop(
+    types: [TypeDecl; 8],
+    count: u64,
+    idx: u64,
+    type_id: u64,
+    found_idx: u64,
+    hits: u64
+) -> u64
+    requires count <= 8u64 && idx <= count && found_idx <= 8u64 && hits <= idx
+    ensures result <= 8u64
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+            transition (hits == 1u64) {
+                true -> {
+                    found_idx
+                },
+                false -> {
+                    8u64
+                }
+            }
+        },
+        false -> {
+            transition (types[idx].type_id == type_id) {
+                true -> {
+                    transition (hits >= 1u64) {
+                        true -> {
+                            8u64
+                        },
+                        false -> {
+                            find_unique_type_loop(types, count, idx + 1u64, type_id, idx, hits + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    find_unique_type_loop(types, count, idx + 1u64, type_id, found_idx, hits)
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_field_loop(
+    fields: [FieldDecl; 8],
+    count: u64,
+    idx: u64,
+    owner_type_id: u64,
+    case_id: u64,
+    field_id: u64,
+    found_idx: u64,
+    hits: u64
+) -> u64
+    requires count <= 8u64 && idx <= count && found_idx <= 8u64 && hits <= idx
+    ensures result <= 8u64
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+            transition (hits == 1u64) {
+                true -> {
+                    found_idx
+                },
+                false -> {
+                    8u64
+                }
+            }
+        },
+        false -> {
+            let row: FieldDecl = fields[idx];
+            transition (row.owner_type_id == owner_type_id && row.case_id == case_id && row.field_id == field_id) {
+                true -> {
+                    transition (hits >= 1u64) {
+                        true -> {
+                            8u64
+                        },
+                        false -> {
+                            find_unique_field_loop(fields, count, idx + 1u64, owner_type_id, case_id, field_id, idx, hits + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    find_unique_field_loop(fields, count, idx + 1u64, owner_type_id, case_id, field_id, found_idx, hits)
+                }
+            }
+        }
+    }
+}
+
+machine has_case_loop(
+    fields: [FieldDecl; 8],
+    count: u64,
+    idx: u64,
+    owner_type_id: u64,
+    case_id: u64
+) -> bool
+    requires count <= 8u64 && idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+            false
+        },
+        false -> {
+            let row: FieldDecl = fields[idx];
+            transition (row.owner_type_id == owner_type_id && row.case_id == case_id) {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_case_loop(fields, count, idx + 1u64, owner_type_id, case_id)
+                }
+            }
+        }
+    }
+}
+
+machine fail_walk(
+    st: WalkState
+) -> WalkState {
+    WalkState {
+        ok: false,
+        done_early: true,
+        target_kind: st.target_kind,
+        decl_id: st.decl_id,
+        byte_carrier: st.byte_carrier,
+        byte_access: st.byte_access,
+        byte_capacity: st.byte_capacity,
+        scalar: st.scalar,
+        has_case: st.has_case,
+        active_case_id: st.active_case_id,
+        indexed_count: st.indexed_count,
+        fixed_indexed_count: st.fixed_indexed_count,
+        last_fixed_extent: st.last_fixed_extent,
+        crossing_count: st.crossing_count,
+        last_crossing_access: st.last_crossing_access
+    }
+}
+
+machine step_alignment(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    st: WalkState,
+    is_last: bool
+) -> WalkState
+    requires type_count <= 8u64
+    terminates?
+{
+    transition (!is_last || st.has_case) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            transition (st.target_kind == TARGET_DECL) {
+                true -> {
+                    let idx: u64 = find_unique_type_loop(types, type_count, 0u64, st.decl_id, 8u64, 0u64);
+                    transition (idx >= type_count) {
+                        true -> {
+                            fail_walk(st)
+                        },
+                        false -> {
+                            WalkState {
+                                ok: true,
+                                done_early: true,
+                                target_kind: TARGET_SCALAR,
+                                decl_id: 0u64,
+                                byte_carrier: st.byte_carrier,
+                                byte_access: st.byte_access,
+                                byte_capacity: st.byte_capacity,
+                                scalar: u64_scalar(),
+                                has_case: false,
+                                active_case_id: 0u64,
+                                indexed_count: st.indexed_count,
+                                fixed_indexed_count: st.fixed_indexed_count,
+                                last_fixed_extent: st.last_fixed_extent,
+                                crossing_count: st.crossing_count,
+                                last_crossing_access: st.last_crossing_access
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    WalkState {
+                        ok: true,
+                        done_early: true,
+                        target_kind: TARGET_SCALAR,
+                        decl_id: 0u64,
+                        byte_carrier: st.byte_carrier,
+                        byte_access: st.byte_access,
+                        byte_capacity: st.byte_capacity,
+                        scalar: u64_scalar(),
+                        has_case: false,
+                        active_case_id: 0u64,
+                        indexed_count: st.indexed_count,
+                        fixed_indexed_count: st.fixed_indexed_count,
+                        last_fixed_extent: st.last_fixed_extent,
+                        crossing_count: st.crossing_count,
+                        last_crossing_access: st.last_crossing_access
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_extent_bytes(
+    st: WalkState,
+    carrier: u8,
+    access: u8
+) -> WalkState {
+    let is_view: bool = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
+    transition (is_view && access == ACCESS_WRITE_ONLY_BORROW) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            WalkState {
+                ok: true,
+                done_early: false,
+                target_kind: TARGET_SCALAR,
+                decl_id: 0u64,
+                byte_carrier: st.byte_carrier,
+                byte_access: st.byte_access,
+                byte_capacity: st.byte_capacity,
+                scalar: u64_scalar(),
+                has_case: false,
+                active_case_id: 0u64,
+                indexed_count: st.indexed_count,
+                fixed_indexed_count: st.fixed_indexed_count,
+                last_fixed_extent: st.last_fixed_extent,
+                crossing_count: st.crossing_count,
+                last_crossing_access: st.last_crossing_access
+            }
+        }
+    }
+}
+
+machine step_extent(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    st: WalkState,
+    is_last: bool
+) -> WalkState
+    requires type_count <= 8u64
+    terminates?
+{
+    transition (!is_last || st.has_case || st.target_kind == TARGET_SCALAR) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            transition (st.target_kind == TARGET_BYTES) {
+                true -> {
+                    step_extent_bytes(st, st.byte_carrier, st.byte_access)
+                },
+                false -> {
+                    let idx: u64 = find_unique_type_loop(types, type_count, 0u64, st.decl_id, 8u64, 0u64);
+                    transition (idx >= type_count) {
+                        true -> {
+                            fail_walk(st)
+                        },
+                        false -> {
+                            let decl: TypeDecl = types[idx];
+                            transition (decl.shape == SHAPE_ELEMENT_VIEW) {
+                                true -> {
+                                    transition (decl.access == ACCESS_WRITE_ONLY_BORROW) {
+                                        true -> {
+                                            fail_walk(st)
+                                        },
+                                        false -> {
+                                            WalkState {
+                                                ok: true,
+                                                done_early: false,
+                                                target_kind: TARGET_SCALAR,
+                                                decl_id: 0u64,
+                                                byte_carrier: st.byte_carrier,
+                                                byte_access: st.byte_access,
+                                                byte_capacity: st.byte_capacity,
+                                                scalar: u64_scalar(),
+                                                has_case: false,
+                                                active_case_id: 0u64,
+                                                indexed_count: st.indexed_count,
+                                                fixed_indexed_count: st.fixed_indexed_count,
+                                                last_fixed_extent: st.last_fixed_extent,
+                                                crossing_count: st.crossing_count,
+                                                last_crossing_access: st.last_crossing_access
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (decl.shape == SHAPE_BYTE_SEQUENCE) {
+                                        true -> {
+                                            step_extent_bytes(st, decl.byte_carrier, decl.access)
+                                        },
+                                        false -> {
+                                            fail_walk(st)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_referent(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    st: WalkState
+) -> WalkState
+    requires type_count <= 8u64
+    terminates?
+{
+    transition (st.has_case || st.target_kind != TARGET_DECL) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            let idx: u64 = find_unique_type_loop(types, type_count, 0u64, st.decl_id, 8u64, 0u64);
+            transition (idx >= type_count) {
+                true -> {
+                    fail_walk(st)
+                },
+                false -> {
+                    let decl: TypeDecl = types[idx];
+                    transition (decl.shape != SHAPE_REFERENCE || !access_is_readable_borrow(decl.access)) {
+                        true -> {
+                            fail_walk(st)
+                        },
+                        false -> {
+                            let cc: u64 = st.crossing_count;
+                            WalkState {
+                                ok: true,
+                                done_early: false,
+                                target_kind: TARGET_DECL,
+                                decl_id: decl.element_type_id,
+                                byte_carrier: st.byte_carrier,
+                                byte_access: st.byte_access,
+                                byte_capacity: st.byte_capacity,
+                                scalar: st.scalar,
+                                has_case: false,
+                                active_case_id: 0u64,
+                                indexed_count: st.indexed_count,
+                                fixed_indexed_count: st.fixed_indexed_count,
+                                last_fixed_extent: st.last_fixed_extent,
+                                crossing_count: sat_inc_u64(cc),
+                                last_crossing_access: decl.access
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_case(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    fields: [FieldDecl; 8],
+    field_count: u64,
+    st: WalkState,
+    case_id: u64
+) -> WalkState
+    requires type_count <= 8u64 && field_count <= 8u64
+    terminates?
+{
+    transition (st.has_case || st.target_kind != TARGET_DECL || case_id == 0u64) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            let idx: u64 = find_unique_type_loop(types, type_count, 0u64, st.decl_id, 8u64, 0u64);
+            transition (idx >= type_count) {
+                true -> {
+                    fail_walk(st)
+                },
+                false -> {
+                    let decl: TypeDecl = types[idx];
+                    let is_sum: bool = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED;
+                    transition (!is_sum || !has_case_loop(fields, field_count, 0u64, st.decl_id, case_id)) {
+                        true -> {
+                            fail_walk(st)
+                        },
+                        false -> {
+                            WalkState {
+                                ok: true,
+                                done_early: false,
+                                target_kind: TARGET_DECL,
+                                decl_id: st.decl_id,
+                                byte_carrier: st.byte_carrier,
+                                byte_access: st.byte_access,
+                                byte_capacity: st.byte_capacity,
+                                scalar: st.scalar,
+                                has_case: true,
+                                active_case_id: case_id,
+                                indexed_count: st.indexed_count,
+                                fixed_indexed_count: st.fixed_indexed_count,
+                                last_fixed_extent: st.last_fixed_extent,
+                                crossing_count: st.crossing_count,
+                                last_crossing_access: st.last_crossing_access
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_field_row(
+    fields: [FieldDecl; 8],
+    field_count: u64,
+    st: WalkState,
+    case_id: u64,
+    field_id: u64,
+    is_last: bool
+) -> WalkState
+    requires field_count <= 8u64
+    terminates?
+{
+    let fidx: u64 = find_unique_field_loop(fields, field_count, 0u64, st.decl_id, case_id, field_id, 8u64, 0u64);
+    transition (fidx >= field_count) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            let field: FieldDecl = fields[fidx];
+            transition (field.is_erased) {
+                true -> {
+                    transition (!is_last || field.kind != FIELD_ERASED || field.scalar.bits == 0u64) {
+                        true -> {
+                            fail_walk(st)
+                        },
+                        false -> {
+                            WalkState {
+                                ok: true,
+                                done_early: false,
+                                target_kind: TARGET_SCALAR,
+                                decl_id: 0u64,
+                                byte_carrier: st.byte_carrier,
+                                byte_access: st.byte_access,
+                                byte_capacity: st.byte_capacity,
+                                scalar: field.scalar,
+                                has_case: false,
+                                active_case_id: 0u64,
+                                indexed_count: st.indexed_count,
+                                fixed_indexed_count: st.fixed_indexed_count,
+                                last_fixed_extent: st.last_fixed_extent,
+                                crossing_count: st.crossing_count,
+                                last_crossing_access: st.last_crossing_access
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (field.kind == FIELD_STRUCTURAL) {
+                        true -> {
+                            WalkState {
+                                ok: true,
+                                done_early: false,
+                                target_kind: TARGET_DECL,
+                                decl_id: field.child_type_id,
+                                byte_carrier: st.byte_carrier,
+                                byte_access: st.byte_access,
+                                byte_capacity: st.byte_capacity,
+                                scalar: st.scalar,
+                                has_case: false,
+                                active_case_id: 0u64,
+                                indexed_count: st.indexed_count,
+                                fixed_indexed_count: st.fixed_indexed_count,
+                                last_fixed_extent: st.last_fixed_extent,
+                                crossing_count: st.crossing_count,
+                                last_crossing_access: st.last_crossing_access
+                            }
+                        },
+                        false -> {
+                            transition (field.kind == FIELD_BYTE_SEQUENCE) {
+                                true -> {
+                                    WalkState {
+                                        ok: true,
+                                        done_early: false,
+                                        target_kind: TARGET_BYTES,
+                                        decl_id: 0u64,
+                                        byte_carrier: field.byte_carrier,
+                                        byte_access: field.byte_access,
+                                        byte_capacity: field.byte_capacity,
+                                        scalar: st.scalar,
+                                        has_case: false,
+                                        active_case_id: 0u64,
+                                        indexed_count: st.indexed_count,
+                                        fixed_indexed_count: st.fixed_indexed_count,
+                                        last_fixed_extent: st.last_fixed_extent,
+                                        crossing_count: st.crossing_count,
+                                        last_crossing_access: st.last_crossing_access
+                                    }
+                                },
+                                false -> {
+                                    transition (field.kind == FIELD_SCALAR) {
+                                        true -> {
+                                            WalkState {
+                                                ok: true,
+                                                done_early: false,
+                                                target_kind: TARGET_SCALAR,
+                                                decl_id: 0u64,
+                                                byte_carrier: st.byte_carrier,
+                                                byte_access: st.byte_access,
+                                                byte_capacity: st.byte_capacity,
+                                                scalar: field.scalar,
+                                                has_case: false,
+                                                active_case_id: 0u64,
+                                                indexed_count: st.indexed_count,
+                                                fixed_indexed_count: st.fixed_indexed_count,
+                                                last_fixed_extent: st.last_fixed_extent,
+                                                crossing_count: st.crossing_count,
+                                                last_crossing_access: st.last_crossing_access
+                                            }
+                                        },
+                                        false -> {
+                                            fail_walk(st)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_field(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    fields: [FieldDecl; 8],
+    field_count: u64,
+    st: WalkState,
+    field_id: u64,
+    is_last: bool
+) -> WalkState
+    requires type_count <= 8u64 && field_count <= 8u64
+    terminates?
+{
+    transition (st.target_kind != TARGET_DECL) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            transition (st.has_case) {
+                true -> {
+                    resolve_field_row(fields, field_count, st, st.active_case_id, field_id, is_last)
+                },
+                false -> {
+                    let idx: u64 = find_unique_type_loop(types, type_count, 0u64, st.decl_id, 8u64, 0u64);
+                    transition (idx >= type_count) {
+                        true -> {
+                            fail_walk(st)
+                        },
+                        false -> {
+                            let decl: TypeDecl = types[idx];
+                            let is_rec: bool = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED;
+                            transition (!is_rec) {
+                                true -> {
+                                    fail_walk(st)
+                                },
+                                false -> {
+                                    resolve_field_row(fields, field_count, st, 0u64, field_id, is_last)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_index_bytes(
+    st: WalkState,
+    carrier: u8,
+    access: u8,
+    capacity: u64,
+    is_fixed: bool,
+    fixed_index: u64
+) -> WalkState {
+    let is_view: bool = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
+    let is_bounded: bool = carrier == CARRIER_BOUNDED_VIEW || carrier == CARRIER_BOUNDED_OWNED;
+    transition ((is_view && access == ACCESS_WRITE_ONLY_BORROW) || (is_bounded && is_fixed && fixed_index >= capacity)) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            let ic: u64 = st.indexed_count;
+            WalkState {
+                ok: true,
+                done_early: false,
+                target_kind: TARGET_SCALAR,
+                decl_id: 0u64,
+                byte_carrier: carrier,
+                byte_access: access,
+                byte_capacity: capacity,
+                scalar: u8_scalar(),
+                has_case: false,
+                active_case_id: 0u64,
+                indexed_count: sat_inc_u64(ic),
+                fixed_indexed_count: st.fixed_indexed_count,
+                last_fixed_extent: st.last_fixed_extent,
+                crossing_count: st.crossing_count,
+                last_crossing_access: st.last_crossing_access
+            }
+        }
+    }
+}
+
+machine step_index(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    st: WalkState,
+    proj: ReadProjection,
+    is_fixed: bool
+) -> WalkState
+    requires type_count <= 8u64
+    terminates?
+{
+    transition (st.has_case || (!is_fixed && (!proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            transition (st.target_kind == TARGET_BYTES) {
+                true -> {
+                    step_index_bytes(st, st.byte_carrier, st.byte_access, st.byte_capacity, is_fixed, proj.target_id)
+                },
+                false -> {
+                    let idx: u64 = find_unique_type_loop(types, type_count, 0u64, st.decl_id, 8u64, 0u64);
+                    transition (idx >= type_count) {
+                        true -> {
+                            fail_walk(st)
+                        },
+                        false -> {
+                            let decl: TypeDecl = types[idx];
+                            transition (decl.shape == SHAPE_FIXED_ARRAY) {
+                                true -> {
+                                    transition (decl.has_literal_length && is_fixed && proj.target_id >= decl.array_length) {
+                                        true -> {
+                                            fail_walk(st)
+                                        },
+                                        false -> {
+                                            let ic: u64 = st.indexed_count;
+                                            let fc: u64 = st.fixed_indexed_count;
+                                            WalkState {
+                                                ok: true,
+                                                done_early: false,
+                                                target_kind: TARGET_DECL,
+                                                decl_id: decl.element_type_id,
+                                                byte_carrier: st.byte_carrier,
+                                                byte_access: st.byte_access,
+                                                byte_capacity: st.byte_capacity,
+                                                scalar: st.scalar,
+                                                has_case: false,
+                                                active_case_id: 0u64,
+                                                indexed_count: sat_inc_u64(ic),
+                                                fixed_indexed_count: sat_inc_u64(fc),
+                                                last_fixed_extent: decl.array_length,
+                                                crossing_count: st.crossing_count,
+                                                last_crossing_access: st.last_crossing_access
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (decl.shape == SHAPE_ELEMENT_VIEW) {
+                                        true -> {
+                                            transition (decl.access == ACCESS_WRITE_ONLY_BORROW) {
+                                                true -> {
+                                                    fail_walk(st)
+                                                },
+                                                false -> {
+                                                    let ic: u64 = st.indexed_count;
+                                                    WalkState {
+                                                        ok: true,
+                                                        done_early: false,
+                                                        target_kind: TARGET_DECL,
+                                                        decl_id: decl.element_type_id,
+                                                        byte_carrier: st.byte_carrier,
+                                                        byte_access: st.byte_access,
+                                                        byte_capacity: st.byte_capacity,
+                                                        scalar: st.scalar,
+                                                        has_case: false,
+                                                        active_case_id: 0u64,
+                                                        indexed_count: sat_inc_u64(ic),
+                                                        fixed_indexed_count: st.fixed_indexed_count,
+                                                        last_fixed_extent: st.last_fixed_extent,
+                                                        crossing_count: st.crossing_count,
+                                                        last_crossing_access: st.last_crossing_access
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (decl.shape == SHAPE_BYTE_SEQUENCE) {
+                                                true -> {
+                                                    step_index_bytes(st, decl.byte_carrier, decl.access, decl.byte_capacity, is_fixed, proj.target_id)
+                                                },
+                                                false -> {
+                                                    fail_walk(st)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_read_path(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    fields: [FieldDecl; 8],
+    field_count: u64,
+    path: [ReadProjection; 8],
+    path_len: u64,
+    pos: u64,
+    st: WalkState
+) -> WalkState
+    requires type_count <= 8u64 && field_count <= 8u64 && path_len <= 8u64 && pos <= path_len
+    terminates?
+{
+    transition (!st.ok || st.done_early || pos == path_len) {
+        true -> {
+            st
+        },
+        false -> {
+            let proj: ReadProjection = path[pos];
+            let is_last: bool = pos + 1u64 == path_len;
+            let next: WalkState = dispatch_projection(types, type_count, fields, field_count, st, proj, is_last);
+            walk_read_path(types, type_count, fields, field_count, path, path_len, pos + 1u64, next)
+        }
+    }
+}
+
+machine dispatch_projection(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    fields: [FieldDecl; 8],
+    field_count: u64,
+    st: WalkState,
+    proj: ReadProjection,
+    is_last: bool
+) -> WalkState
+    requires type_count <= 8u64 && field_count <= 8u64
+    terminates?
+{
+    transition (proj.kind == PROJ_STATIC_REFERENT) {
+        true -> {
+            fail_walk(st)
+        },
+        false -> {
+            transition (proj.kind == PROJ_ALIGNMENT) {
+                true -> {
+                    step_alignment(types, type_count, st, is_last)
+                },
+                false -> {
+                    transition (proj.kind == PROJ_EXTENT) {
+                        true -> {
+                            step_extent(types, type_count, st, is_last)
+                        },
+                        false -> {
+                            transition (proj.kind == PROJ_REFERENT) {
+                                true -> {
+                                    step_referent(types, type_count, st)
+                                },
+                                false -> {
+                                    transition (proj.kind == PROJ_STATIC_CASE) {
+                                        true -> {
+                                            step_case(types, type_count, fields, field_count, st, proj.target_id)
+                                        },
+                                        false -> {
+                                            transition (proj.kind == PROJ_STATIC_FIELD) {
+                                                true -> {
+                                                    step_field(types, type_count, fields, field_count, st, proj.target_id, is_last)
+                                                },
+                                                false -> {
+                                                    let is_fixed: bool = proj.kind == PROJ_STATIC_FIXED_INDEX;
+                                                    step_index(types, type_count, st, proj, is_fixed)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine no_endpoint(
+) -> ReadEndpointResult {
+    ReadEndpointResult {
+        found: false,
+        scalar: u64_scalar(),
+        has_primitive_decl: false,
+        primitive_decl_id: 0u64,
+        indexed_count: 0u64,
+        fixed_indexed_count: 0u64,
+        last_fixed_extent: 0u64,
+        crossing_count: 0u64,
+        last_crossing_access: ACCESS_OWNED
+    }
+}
+
+// Mirrors `scalar_read_endpoint` / `structural_read_scalar_type` /
+// `structural_read_type_with_extents` / `structural_read_type_with_crossings` /
+// `indexed_borrowed_scalar_declaration`.
+public machine scalar_read_endpoint(
+    types: [TypeDecl; 8],
+    type_count: u64,
+    fields: [FieldDecl; 8],
+    field_count: u64,
+    root_type_id: u64,
+    path: [ReadProjection; 8],
+    path_len: u64
+) -> ReadEndpointResult
+    requires type_count <= 8u64 && field_count <= 8u64 && path_len <= 8u64
+    terminates?
+{
+    let init: WalkState = WalkState {
+        ok: true,
+        done_early: false,
+        target_kind: TARGET_DECL,
+        decl_id: root_type_id,
+        byte_carrier: CARRIER_OWNED,
+        byte_access: ACCESS_OWNED,
+        byte_capacity: 0u64,
+        scalar: u64_scalar(),
+        has_case: false,
+        active_case_id: 0u64,
+        indexed_count: 0u64,
+        fixed_indexed_count: 0u64,
+        last_fixed_extent: 0u64,
+        crossing_count: 0u64,
+        last_crossing_access: ACCESS_OWNED
+    };
+    let final_st: WalkState = walk_read_path(types, type_count, fields, field_count, path, path_len, 0u64, init);
+    transition (!final_st.ok || final_st.has_case) {
+        true -> {
+            no_endpoint()
+        },
+        false -> {
+            transition (final_st.target_kind == TARGET_SCALAR) {
+                true -> {
+                    ReadEndpointResult {
+                        found: true,
+                        scalar: final_st.scalar,
+                        has_primitive_decl: false,
+                        primitive_decl_id: 0u64,
+                        indexed_count: final_st.indexed_count,
+                        fixed_indexed_count: final_st.fixed_indexed_count,
+                        last_fixed_extent: final_st.last_fixed_extent,
+                        crossing_count: final_st.crossing_count,
+                        last_crossing_access: final_st.last_crossing_access
+                    }
+                },
+                false -> {
+                    transition (final_st.target_kind == TARGET_DECL) {
+                        true -> {
+                            let idx: u64 = find_unique_type_loop(types, type_count, 0u64, final_st.decl_id, 8u64, 0u64);
+                            transition (idx >= type_count) {
+                                true -> {
+                                    no_endpoint()
+                                },
+                                false -> {
+                                    let decl: TypeDecl = types[idx];
+                                    transition (decl.shape != SHAPE_PRIMITIVE_SCALAR) {
+                                        true -> {
+                                            no_endpoint()
+                                        },
+                                        false -> {
+                                            ReadEndpointResult {
+                                                found: true,
+                                                scalar: decl.scalar,
+                                                has_primitive_decl: true,
+                                                primitive_decl_id: final_st.decl_id,
+                                                indexed_count: final_st.indexed_count,
+                                                fixed_indexed_count: final_st.fixed_indexed_count,
+                                                last_fixed_extent: final_st.last_fixed_extent,
+                                                crossing_count: final_st.crossing_count,
+                                                last_crossing_access: final_st.last_crossing_access
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            no_endpoint()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
