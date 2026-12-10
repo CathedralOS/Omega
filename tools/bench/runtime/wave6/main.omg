@@ -1,0 +1,85 @@
+// Measure one scan of a runtime-loaded file. File I/O and reporting are outside the timer.
+use {compiler_source_to_psi}/representations/ingest.omg as ing;
+use {compiler_source_to_psi}/pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as wave;
+use {bench_runtime_harness}/harness.omg as h;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/process_authority.omg as proc;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/process/process_exit.omg as exit;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/time_host.omg as clock;
+use {system}/time.omg as time;
+use {system}/console.omg as console;
+use {system}/arguments.omg as args;
+
+public machine main()
+blocks?
+reaches |proc|::ProcessArguments + |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+terminates? {
+    mutable raw: [u8; 4096];
+    let n: u64 = |args|::CommandLine::read_command_line(@mutable raw);
+    mutable parsed: |h|::ArgList;
+    |h|::tokenize_cmdline(@raw[0..n], @mutable parsed);
+    let item: |h|::ArgToken = parsed.items[1];
+    transition parsed.count == 2 && item.len > 0 && item.len <= |h|::ARG_CAP {
+        true -> blocks? load(@item.bytes[0..item.len]),
+        false -> |exit|::ProcessExit::exit_process(2)
+    }
+
+    machine load(path: @[u8])
+    blocks?
+    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    terminates? {
+        transition |bytes|::no_nul(path) {
+            true -> blocks? read_file(path),
+            _ -> |exit|::ProcessExit::exit_process(2)
+        }
+    }
+
+    machine read_file(path: @[u8])
+    requires |bytes|::no_nul(path)
+    blocks?
+    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    terminates? {
+        mutable buf: [u8; 393216];
+        let read: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable buf[..], 393216);
+        match read {
+            |fs|::IoResult::Ok { count } -> match count > 0 && count < 393216 {
+                true -> warm_and_measure(@buf[0..count]),
+                _ -> |exit|::ProcessExit::exit_process(3)
+            },
+            _ -> |exit|::ProcessExit::exit_process(3)
+        }
+    }
+
+    machine warm_and_measure(src: @[u8])
+    requires src.length > 0
+    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost
+    terminates? {
+        let warm: |ing|::TokenCursor = |wave|::cursor_drain_count(src, 0, src.length - 1);
+        transition !warm.err && warm.pos == src.length - 1 {
+            true -> measure(src),
+            false -> |exit|::ProcessExit::exit_process(4)
+        }
+    }
+
+    machine measure(src: @[u8])
+    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost
+    terminates? {
+        let start: |time|::Instant = |time|::instant_now();
+        let result: |ing|::TokenCursor = |wave|::cursor_drain_count(src, 0, src.length);
+        let elapsed: |time|::Duration = |time|::elapsed_since(start);
+        transition !result.err && result.pos == src.length {
+            true -> {
+                mutable text: |h|::TextBuf;
+                |h|::format_result_line(@mutable text, "omega_wave6", 1, src.length, "bytes", result.tokens_yielded as u64);
+                |console|::Console::write(@text.bytes[0..text.len]);
+                |h|::format_timing_line(@mutable text, |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds));
+                |console|::Console::write(@text.bytes[0..text.len]);
+                |exit|::ProcessExit::exit_process(0);
+            },
+            _ -> |exit|::ProcessExit::exit_process(4)
+        }
+    }
+}

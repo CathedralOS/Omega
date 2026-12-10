@@ -32,7 +32,8 @@
         {
           "id": "intel-i9-9880h-8c-16g",
           "label": "Intel Core i9-9880H (8c/16t \u00b7 16 GiB)",
-          "file": "macos_x86_64--intel-i9-9880h-8c-16g.json"
+          "file": "macos_x86_64--intel-i9-9880h-8c-16g.json",
+          "stage1File": "stage1/macos_x86_64--intel-i9-9880h-8c-16g.json"
         },
         {
           "id": "intel-i9-8950hk-6c-16g",
