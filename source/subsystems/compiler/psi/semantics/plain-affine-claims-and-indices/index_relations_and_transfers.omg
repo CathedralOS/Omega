@@ -1,0 +1,617 @@
+// 1:1 port of `storage/plain_affine/regions/index_relations.rs` (`IndexBounds`
+// closure + comparison) and `storage/plain_affine/transferred_inputs.rs`.
+
+use claims_state_and_bindings.omg as csb;
+
+// Atom encoding:
+//   is_literal == true => integer literal `val`
+//   is_literal == false => runtime ValueId `val`
+public data Atom [copy] {
+    is_literal: bool;
+    val: u64;
+}
+
+public machine atom_eq(
+    a: Atom,
+    b: Atom
+) -> bool {
+    a.is_literal == b.is_literal && a.val == b.val
+}
+
+public machine atom_preferred_rep(
+    a: Atom,
+    b: Atom
+) -> bool {
+    transition (a.is_literal && (!b.is_literal)) {
+        true -> true,
+        false -> {
+            transition ((!a.is_literal) && b.is_literal) {
+                true -> false,
+                false -> {
+                    a.val < b.val
+                }
+            }
+        }
+    }
+}
+
+public data AtomPair [copy] {
+    left: Atom;
+    right: Atom;
+}
+
+public data BoundsTable [copy] {
+    eq_len: u64;
+    eqs: [AtomPair; 16];
+    weak_len: u64;
+    weak: [AtomPair; 16];
+    strict_len: u64;
+    strict: [AtomPair; 16];
+    ne_len: u64;
+    ne: [AtomPair; 16];
+}
+
+public machine empty_bounds(
+) -> BoundsTable
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    let z: AtomPair = AtomPair {
+        left: Atom { is_literal: false, val: 0u64 },
+        right: Atom { is_literal: false, val: 0u64 }
+    };
+    mutable arr: [AtomPair; 16];
+    arr[0u64] = z;
+    arr[1u64] = z;
+    arr[2u64] = z;
+    arr[3u64] = z;
+    arr[4u64] = z;
+    arr[5u64] = z;
+    arr[6u64] = z;
+    arr[7u64] = z;
+    arr[8u64] = z;
+    arr[9u64] = z;
+    arr[10u64] = z;
+    arr[11u64] = z;
+    arr[12u64] = z;
+    arr[13u64] = z;
+    arr[14u64] = z;
+    arr[15u64] = z;
+    BoundsTable {
+        eq_len: 0u64,
+        eqs: arr,
+        weak_len: 0u64,
+        weak: arr,
+        strict_len: 0u64,
+        strict: arr,
+        ne_len: 0u64,
+        ne: arr
+    }
+}
+
+machine pair_list_contains_loop(
+    arr: [AtomPair; 16],
+    len: u64,
+    a: Atom,
+    b: Atom,
+    idx: u64
+) -> bool
+    requires len <= 16u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (atom_eq(arr[idx].left, a) && atom_eq(arr[idx].right, b)) {
+                true -> true,
+                false -> pair_list_contains_loop(arr, len, a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+data FindAtomResult [copy] {
+    found: bool;
+    atom: Atom;
+}
+
+machine find_eq_next_loop(
+    eqs: [AtomPair; 16],
+    len: u64,
+    cur: Atom,
+    idx: u64
+) -> FindAtomResult
+    requires len <= 16u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> FindAtomResult { found: false, atom: cur },
+        false -> {
+            transition (atom_eq(eqs[idx].left, cur)) {
+                true -> FindAtomResult { found: true, atom: eqs[idx].right },
+                false -> find_eq_next_loop(eqs, len, cur, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine representative_loop(
+    eqs: [AtomPair; 16],
+    len: u64,
+    cur: Atom,
+    fuel: u64
+) -> Atom
+    requires len <= 16u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> cur,
+        false -> {
+            let step: FindAtomResult = find_eq_next_loop(eqs, len, cur, 0u64);
+            transition (step.found) {
+                true -> representative_loop(eqs, len, step.atom, fuel - 1u64),
+                false -> cur
+            }
+        }
+    }
+}
+
+public machine representative(
+    b: BoundsTable,
+    a: Atom
+) -> Atom
+    requires b.eq_len <= 16u64
+{
+    representative_loop(b.eqs, b.eq_len, a, 16u64)
+}
+
+public machine add_equal(
+    b: BoundsTable,
+    x: Atom,
+    y: Atom
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    let rx: Atom = representative(b, x);
+    let ry: Atom = representative(b, y);
+    transition (atom_eq(rx, ry) || b.eq_len >= 16u64) {
+        true -> b,
+        false -> {
+            mutable next_eqs: [AtomPair; 16] = b.eqs;
+            transition (atom_preferred_rep(rx, ry)) {
+                true -> {
+                    next_eqs[b.eq_len] = AtomPair { left: ry, right: rx };
+                    BoundsTable {
+                        eq_len: b.eq_len + 1u64,
+                        eqs: next_eqs,
+                        weak_len: b.weak_len,
+                        weak: b.weak,
+                        strict_len: b.strict_len,
+                        strict: b.strict,
+                        ne_len: b.ne_len,
+                        ne: b.ne
+                    }
+                },
+                false -> {
+                    next_eqs[b.eq_len] = AtomPair { left: rx, right: ry };
+                    BoundsTable {
+                        eq_len: b.eq_len + 1u64,
+                        eqs: next_eqs,
+                        weak_len: b.weak_len,
+                        weak: b.weak,
+                        strict_len: b.strict_len,
+                        strict: b.strict,
+                        ne_len: b.ne_len,
+                        ne: b.ne
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine add_weak(
+    b: BoundsTable,
+    x: Atom,
+    y: Atom
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    transition (atom_eq(x, y)) {
+        true -> b,
+        false -> {
+            transition (b.weak_len > 0u64 && pair_list_contains_loop(b.weak, b.weak_len, y, x, 0u64)) {
+                true -> add_equal(b, x, y),
+                false -> {
+                    transition (b.weak_len >= 16u64 || pair_list_contains_loop(b.weak, b.weak_len, x, y, 0u64)) {
+                        true -> b,
+                        false -> {
+                            mutable next_w: [AtomPair; 16] = b.weak;
+                            next_w[b.weak_len] = AtomPair { left: x, right: y };
+                            BoundsTable {
+                                eq_len: b.eq_len,
+                                eqs: b.eqs,
+                                weak_len: b.weak_len + 1u64,
+                                weak: next_w,
+                                strict_len: b.strict_len,
+                                strict: b.strict,
+                                ne_len: b.ne_len,
+                                ne: b.ne
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_strict_pair(
+    b: BoundsTable,
+    x: Atom,
+    y: Atom
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    transition (b.strict_len < 16u64 && (!pair_list_contains_loop(b.strict, b.strict_len, x, y, 0u64))) {
+        true -> {
+            mutable next_s: [AtomPair; 16] = b.strict;
+            next_s[b.strict_len] = AtomPair { left: x, right: y };
+            BoundsTable {
+                eq_len: b.eq_len,
+                eqs: b.eqs,
+                weak_len: b.weak_len,
+                weak: b.weak,
+                strict_len: b.strict_len + 1u64,
+                strict: next_s,
+                ne_len: b.ne_len,
+                ne: b.ne
+            }
+        },
+        false -> b
+    }
+}
+
+machine push_ne_pair(
+    b: BoundsTable,
+    x: Atom,
+    y: Atom
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    transition (b.ne_len < 16u64 && (!pair_list_contains_loop(b.ne, b.ne_len, x, y, 0u64))) {
+        true -> {
+            mutable next_ne: [AtomPair; 16] = b.ne;
+            next_ne[b.ne_len] = AtomPair { left: x, right: y };
+            BoundsTable {
+                eq_len: b.eq_len,
+                eqs: b.eqs,
+                weak_len: b.weak_len,
+                weak: b.weak,
+                strict_len: b.strict_len,
+                strict: b.strict,
+                ne_len: b.ne_len + 1u64,
+                ne: next_ne
+            }
+        },
+        false -> b
+    }
+}
+
+public machine add_strict(
+    b: BoundsTable,
+    x: Atom,
+    y: Atom
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    let b1: BoundsTable = add_weak(b, x, y);
+    let b2: BoundsTable = push_strict_pair(b1, x, y);
+    push_ne_pair(b2, x, y)
+}
+
+machine add_strict_if(
+    cond: bool,
+    b: BoundsTable,
+    x: Atom,
+    y: Atom
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    transition (cond) {
+        true -> add_strict(b, x, y),
+        false -> b
+    }
+}
+
+machine close_strict_inner(
+    b: BoundsTable,
+    a: Atom,
+    mid: Atom,
+    w_idx: u64,
+    orig_weak_len: u64
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    requires orig_weak_len <= b.weak_len
+    requires w_idx <= orig_weak_len
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+    terminates by orig_weak_len - w_idx
+{
+    transition (w_idx >= orig_weak_len) {
+        true -> b,
+        false -> {
+            let wp: AtomPair = b.weak[w_idx];
+            let b1: BoundsTable = add_strict_if(atom_eq(mid, wp.left), b, a, wp.right);
+            let b2: BoundsTable = add_strict_if(atom_eq(wp.right, a), b1, wp.left, mid);
+            transition (orig_weak_len <= b2.weak_len) {
+                true -> close_strict_inner(b2, a, mid, w_idx + 1u64, orig_weak_len),
+                false -> b2
+            }
+        }
+    }
+}
+
+machine close_strict_outer(
+    b: BoundsTable,
+    s_idx: u64,
+    orig_strict_len: u64
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    requires orig_strict_len <= b.strict_len
+    requires s_idx <= orig_strict_len
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+    terminates by orig_strict_len - s_idx
+{
+    transition (s_idx >= orig_strict_len) {
+        true -> b,
+        false -> {
+            let sp: AtomPair = b.strict[s_idx];
+            let b1: BoundsTable = close_strict_inner(b, sp.left, sp.right, 0u64, b.weak_len);
+            transition (orig_strict_len <= b1.strict_len) {
+                true -> close_strict_outer(b1, s_idx + 1u64, orig_strict_len),
+                false -> b1
+            }
+        }
+    }
+}
+
+// Mirrors `IndexBounds::close` with early exit when `weak` and `strict` are empty.
+public machine close_bounds(
+    b: BoundsTable
+) -> BoundsTable
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+    ensures result.eq_len <= 16u64
+    ensures result.weak_len <= 16u64
+    ensures result.strict_len <= 16u64
+    ensures result.ne_len <= 16u64
+{
+    transition (b.weak_len == 0u64 && b.strict_len == 0u64) {
+        true -> b,
+        false -> close_strict_outer(b, 0u64, b.strict_len)
+    }
+}
+
+machine ne_matches_loop(
+    b: BoundsTable,
+    na: Atom,
+    nb: Atom,
+    idx: u64
+) -> bool
+    requires b.eq_len <= 16u64
+    requires b.ne_len <= 16u64
+    requires idx <= b.ne_len
+    terminates by b.ne_len - idx
+{
+    transition (idx >= b.ne_len) {
+        true -> false,
+        false -> {
+            let nu: Atom = representative(b, b.ne[idx].left);
+            let nv: Atom = representative(b, b.ne[idx].right);
+            transition ((atom_eq(nu, na) && atom_eq(nv, nb)) || (atom_eq(nu, nb) && atom_eq(nv, na))) {
+                true -> true,
+                false -> ne_matches_loop(b, na, nb, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Relation codes: 0 = Equal, 1 = NotEqual, 2 = Unknown
+public machine compare_atoms(
+    b: BoundsTable,
+    x: Atom,
+    y: Atom
+) -> u64
+    requires b.eq_len <= 16u64
+    requires b.weak_len <= 16u64
+    requires b.strict_len <= 16u64
+    requires b.ne_len <= 16u64
+{
+    let na: Atom = representative(b, x);
+    let nb: Atom = representative(b, y);
+    transition (atom_eq(na, nb)) {
+        true -> 0u64,
+        false -> {
+            transition (na.is_literal && nb.is_literal) {
+                true -> 1u64,
+                false -> {
+                    transition (b.ne_len == 0u64) {
+                        true -> 2u64,
+                        false -> {
+                            transition (ne_matches_loop(b, na, nb, 0u64)) {
+                                true -> 1u64,
+                                false -> 2u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- transferred_inputs.rs ---
+public data MoveSiteRow [copy] {
+    op_id: u64;
+    block_id: u64;
+    op_pos: u64;
+    place: u64;
+    path: |csb|::InlinePath;
+    stays_moved_after: bool;
+}
+
+public data DomEdge [copy] {
+    dominator: u64;
+    dominated: u64;
+}
+
+machine dominates_loop(
+    doms: @[DomEdge],
+    a: u64,
+    b: u64,
+    idx: u64
+) -> bool
+    requires idx <= doms.length
+    terminates by doms.length - idx
+{
+    transition (idx >= doms.length) {
+        true -> false,
+        false -> {
+            transition (doms[idx].dominator == a && doms[idx].dominated == b) {
+                true -> true,
+                false -> dominates_loop(doms, a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine move_before(
+    doms: @[DomEdge],
+    earlier: MoveSiteRow,
+    later: MoveSiteRow
+) -> bool {
+    transition (earlier.block_id == later.block_id) {
+        true -> {
+            earlier.op_pos < later.op_pos
+        },
+        false -> dominates_loop(doms, earlier.block_id, later.block_id, 0u64)
+    }
+}
+
+machine has_earlier_conflicting_move_loop(
+    moves: @[MoveSiteRow],
+    doms: @[DomEdge],
+    later: MoveSiteRow,
+    idx: u64
+) -> bool
+    requires idx <= moves.length
+    terminates by moves.length - idx
+{
+    transition (idx >= moves.length) {
+        true -> false,
+        false -> {
+            let first: MoveSiteRow = moves[idx];
+            transition (first.place == later.place && |csb|::path_overlaps(first.path, later.path) && move_before(doms, first, later) && first.stays_moved_after) {
+                true -> true,
+                false -> has_earlier_conflicting_move_loop(moves, doms, later, idx + 1u64)
+            }
+        }
+    }
+}
+
+public data SecondMoveResult [copy] {
+    found: bool;
+    failing_op: u64;
+    place: u64;
+}
+
+machine find_second_move_loop(
+    moves: @[MoveSiteRow],
+    doms: @[DomEdge],
+    idx: u64
+) -> SecondMoveResult
+    requires idx <= moves.length
+    terminates by moves.length - idx
+{
+    transition (idx >= moves.length) {
+        true -> SecondMoveResult { found: false, failing_op: 0u64, place: 0u64 },
+        false -> {
+            let later: MoveSiteRow = moves[idx];
+            transition (has_earlier_conflicting_move_loop(moves, doms, later, 0u64)) {
+                true -> SecondMoveResult { found: true, failing_op: later.op_id, place: later.place },
+                false -> find_second_move_loop(moves, doms, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `transferred_inputs::transferred_input_at` with `< 2` fast-path skip.
+public machine find_second_explicit_move(
+    moves: @[MoveSiteRow],
+    doms: @[DomEdge]
+) -> SecondMoveResult {
+    transition (moves.length < 2u64) {
+        true -> SecondMoveResult { found: false, failing_op: 0u64, place: 0u64 },
+        false -> find_second_move_loop(moves, doms, 0u64)
+    }
+}

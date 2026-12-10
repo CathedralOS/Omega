@@ -40,16 +40,20 @@ pub(super) struct ClaimsState {
 
 impl ClaimsState {
     fn new(machine: &TerminalMachine, mut claim_ids: Vec<ClaimId>) -> Result<Self, Error> {
-        claim_ids.sort_unstable();
-        claim_ids.dedup();
+        if claim_ids.len() > 1 {
+            claim_ids.sort_unstable();
+            claim_ids.dedup();
+        }
         let mut place_ids = machine
             .structural_places
             .iter()
             .map(|place| place.id)
             .collect::<Vec<_>>();
-        place_ids.sort_unstable();
-        if place_ids.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(Error::malformed("claim storage repeats a declared place"));
+        if place_ids.len() > 1 {
+            place_ids.sort_unstable();
+            if place_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(Error::malformed("claim storage repeats a declared place"));
+            }
         }
         Ok(Self {
             claims: vec![None; claim_ids.len()],
@@ -459,16 +463,29 @@ fn validate_binding_paths(
     supplied: &[Binding],
     complete: bool,
 ) -> Result<(), Error> {
+    if supplied.is_empty() {
+        return if complete && !expected.is_empty() {
+            Err(Error::malformed(
+                "claim bindings do not cover the exact guarded type catalogue",
+            ))
+        } else {
+            Ok(())
+        };
+    }
     let paths = supplied
         .iter()
-        .map(|row| row.path.clone())
+        .map(|row| row.path.as_slice())
         .collect::<BTreeSet<_>>();
     if supplied
         .windows(2)
         .any(|rows| rows[0].claim >= rows[1].claim)
         || paths.len() != supplied.len()
         || (complete && paths.len() != expected.len())
-        || expected.iter().filter(|path| paths.contains(*path)).count() != paths.len()
+        || expected
+            .iter()
+            .filter(|path| paths.contains(path.as_slice()))
+            .count()
+            != paths.len()
     {
         return Err(Error::malformed(
             "claim bindings do not cover the exact guarded type catalogue",
@@ -581,7 +598,8 @@ fn prepare_loan_completions(
             let paths = children
                 .iter()
                 .map(|child| {
-                    let mut path = argument.path.clone();
+                    let mut path = Vec::with_capacity(argument.path.len() + child.len());
+                    path.extend_from_slice(&argument.path);
                     path.extend_from_slice(child);
                     path
                 })
@@ -595,7 +613,10 @@ fn prepare_loan_completions(
             ));
         }
     }
-    requests.sort_by(|left, right| (left.0, left.1, &left.2).cmp(&(right.0, right.1, &right.2)));
+    if requests.len() > 1 {
+        requests
+            .sort_by(|left, right| (left.0, left.1, &left.2).cmp(&(right.0, right.1, &right.2)));
+    }
     if mode == Mode::Verify && published.len() != requests.len() {
         return Err(Error::malformed(
             "exclusive call has an inexact loan completion roster",
