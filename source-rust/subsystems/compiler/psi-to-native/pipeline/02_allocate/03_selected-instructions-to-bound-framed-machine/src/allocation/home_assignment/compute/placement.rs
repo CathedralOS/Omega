@@ -7,6 +7,7 @@ use selected_instructions::{ConsecutiveRegisterTuple, LiveRangePoint, VirtualReg
 use super::domain::{AllocationDomain, build_domains};
 use super::prepared_affinities::PreparedAffinities;
 use super::prepared_conflicts::PreparedConflicts;
+use super::preservation_preference::{PreservationPreference, ViewChoice};
 use super::two_address::PreparedTwoAddressPreferences;
 use crate::allocation::{FunctionRegisterHomes, RegisterHomeError, VirtualRegisterHome};
 use register_homes::FunctionAllocationLegality;
@@ -55,6 +56,7 @@ pub(crate) fn compute_function(
         selected,
         &conflicts,
     );
+    let preference = PreservationPreference::new(physical);
     if conflicts.uses_bitmasks() {
         return compute_function_bitmask(
             function,
@@ -66,11 +68,13 @@ pub(crate) fn compute_function(
             &consecutive,
             &conflicts,
             physical,
+            &preference,
             pressure,
         );
     }
     let mut active = vec![true; domains.len()];
     let mut homes = vec![None::<RegisterViewId>; max_reg_id + 1];
+    let mut used_preserved = vec![false; physical.model().views.len()];
     let mut viable = domains
         .iter()
         .map(AllocationDomain::materialize_candidates)
@@ -95,6 +99,11 @@ pub(crate) fn compute_function(
             &consecutive,
             &conflicts,
             physical,
+            ViewChoice {
+                preference: &preference,
+                used_mask: 0,
+                used: &used_preserved,
+            },
         );
         let Some(view) = view else {
             let failure = RegisterHomeError::NoCompatibleHome {
@@ -116,6 +125,7 @@ pub(crate) fn compute_function(
             }
             continue;
         };
+        preference.mark_used(view, &mut used_preserved);
         homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
             homes[member.virtual_register.0 as usize] = Some(view);
@@ -180,6 +190,7 @@ fn preferred_view(
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
+    choice: ViewChoice<'_>,
 ) -> Option<RegisterViewId> {
     let candidates = viable[domain_index].as_slice();
     if candidates.is_empty() {
@@ -227,6 +238,7 @@ fn preferred_view(
         u32,
         usize,
         usize,
+        Reverse<u8>,
         RegisterViewId,
     )>;
     for (pool_idx, &view) in pool.iter().enumerate() {
@@ -248,6 +260,7 @@ fn preferred_view(
             two_address.score_view_slice(domain_index, view, viable, active, homes, affinities);
         let (consec_matched, consec_feasible) =
             consecutive.score_view_slice(domain_index, view, viable, homes, domains, physical);
+        let preservation = Reverse(choice.slice_cost(view));
         let rank = (
             guaranteed,
             votes,
@@ -256,6 +269,7 @@ fn preferred_view(
             two_addr_compat,
             consec_matched,
             consec_feasible,
+            preservation,
         );
         if leading.is_none_or(
             |(
@@ -266,6 +280,7 @@ fn preferred_view(
                 best_ta_compat,
                 best_cm,
                 best_cf,
+                best_preservation,
                 _,
             )| {
                 rank > (
@@ -276,6 +291,7 @@ fn preferred_view(
                     best_ta_compat,
                     best_cm,
                     best_cf,
+                    best_preservation,
                 )
             },
         ) {
@@ -287,12 +303,13 @@ fn preferred_view(
                 two_addr_compat,
                 consec_matched,
                 consec_feasible,
+                preservation,
                 view,
             ));
         }
     }
     leading
-        .map(|(_, _, _, _, _, _, _, view)| view)
+        .map(|(_, _, _, _, _, _, _, _, view)| view)
         .or_else(|| pool.first().copied())
 }
 
@@ -548,6 +565,7 @@ fn compute_function_bitmask(
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
+    preference: &PreservationPreference,
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let viable_masks = domains
@@ -579,6 +597,7 @@ fn compute_function_bitmask(
             consecutive,
             conflicts,
             physical,
+            preference,
             pressure,
             viable_masks,
             degrees,
@@ -604,6 +623,7 @@ fn compute_function_bitmask(
             consecutive,
             conflicts,
             physical,
+            preference,
             pressure,
             viable_masks,
             degrees,
@@ -623,6 +643,7 @@ fn place_packed<K: PackedSelectionKey>(
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
+    preference: &PreservationPreference,
     mut pressure: Option<&mut Vec<RegisterHomeError>>,
     mut viable_masks: Vec<u128>,
     mut degrees: Vec<usize>,
@@ -650,6 +671,7 @@ fn place_packed<K: PackedSelectionKey>(
         })
         .collect::<Vec<_>>();
     let mut unassigned = PackedSelectionTree::<K>::new(&initial_keys);
+    let mut used_preserved_mask = 0u128;
     while let Some(domain_index) = unassigned.pop_first() {
         active[domain_index] = false;
         let view = preferred_view_mask(
@@ -664,6 +686,11 @@ fn place_packed<K: PackedSelectionKey>(
             consecutive,
             conflicts,
             physical,
+            ViewChoice {
+                preference,
+                used_mask: used_preserved_mask,
+                used: &[],
+            },
         );
         let Some(view) = view else {
             let failure = RegisterHomeError::NoCompatibleHome {
@@ -691,6 +718,7 @@ fn place_packed<K: PackedSelectionKey>(
             continue;
         };
         colorable_remaining -= 1;
+        used_preserved_mask |= preference.aliases_of(view);
         homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
             homes[member.virtual_register.0 as usize] = Some(view);
@@ -748,6 +776,7 @@ fn preferred_view_mask(
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
+    choice: ViewChoice<'_>,
 ) -> Option<RegisterViewId> {
     let candidates_mask = viable_masks[domain_index];
     if candidates_mask == 0 {
@@ -802,7 +831,7 @@ fn preferred_view_mask(
     if (affinities.is_empty() && two_address.is_empty() && consecutive.is_empty())
         || pool_mask.is_power_of_two()
     {
-        return Some(RegisterViewId(pool_mask.trailing_zeros() as u16));
+        return Some(choice.pick(pool_mask));
     }
     let domain_affinities = affinities.get_domain_affinities(domain_index);
     let mut search_mask = pool_mask;
@@ -875,6 +904,7 @@ fn preferred_view_mask(
             homes,
             domains,
             physical,
+            choice,
         ));
     }
     let mut stolen_mask = 0u128;
@@ -923,6 +953,7 @@ fn preferred_view_mask(
             homes,
             domains,
             physical,
+            choice,
         ));
     }
     let mut best_stolen = u16::MAX;
@@ -954,6 +985,7 @@ fn preferred_view_mask(
         homes,
         domains,
         physical,
+        choice,
     ))
 }
 
@@ -1075,8 +1107,9 @@ impl PreparedConsecutiveTuples {
         homes: &[Option<RegisterViewId>],
         domains: &[AllocationDomain<'_>],
         physical: &ValidatedPhysicalRegisterModel,
+        choice: ViewChoice<'_>,
     ) -> RegisterViewId {
-        let default_view = RegisterViewId(mask.trailing_zeros() as u16);
+        let default_view = choice.pick(mask);
         let refs = self.get(domain_index);
         if refs.is_empty() || mask.is_power_of_two() {
             return default_view;
@@ -1464,6 +1497,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         let fallback_choice = preferred_view(
             1,
@@ -1476,6 +1510,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(mask_choice, Some(high));
         assert_eq!(fallback_choice, Some(high));
@@ -1558,6 +1593,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         let fallback_choice = preferred_view(
             1,
@@ -1570,6 +1606,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(mask_choice, Some(high));
         assert_eq!(fallback_choice, Some(high));
@@ -1663,6 +1700,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(mask_choice, Some(next));
     }
@@ -1750,6 +1788,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(slot3, Some(vec_views[3]));
         homes[3] = slot3;
@@ -1767,6 +1806,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(slot0, Some(vec_views[0]));
     }
@@ -1998,6 +2038,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         let v0_slice = preferred_view(
             0,
@@ -2010,6 +2051,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(v0_mask, Some(xmm1));
         assert_eq!(v0_slice, Some(xmm1));
@@ -2029,6 +2071,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         let v2_slice = preferred_view(
             2,
@@ -2041,6 +2084,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(v2_mask, Some(xmm1));
         assert_eq!(v2_slice, Some(xmm1));
@@ -2060,6 +2104,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         let v3_slice = preferred_view(
             3,
@@ -2072,6 +2117,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(v3_mask, Some(xmm0));
         assert_eq!(v3_slice, Some(xmm0));
@@ -2201,6 +2247,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         let or_slice = preferred_view(
             2,
@@ -2213,6 +2260,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(or_mask, Some(r2));
         assert_eq!(or_slice, Some(r2));
@@ -2230,6 +2278,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         let sub_slice = preferred_view(
             5,
@@ -2242,6 +2291,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(sub_mask, Some(r1));
         assert_eq!(sub_slice, Some(r1));
@@ -2262,6 +2312,7 @@ mod tests {
             &consecutive,
             &conflicts,
             env.physical(),
+            ViewChoice::neutral(),
         );
         assert_eq!(intf_mask, Some(r0));
     }
@@ -2383,6 +2434,7 @@ mod tests {
                 &consecutive,
                 &conflicts,
                 env.physical(),
+                ViewChoice::neutral(),
             ),
             Some(v2)
         );
@@ -2398,6 +2450,7 @@ mod tests {
                 &consecutive,
                 &conflicts,
                 env.physical(),
+                ViewChoice::neutral(),
             ),
             Some(v2)
         );
@@ -2416,6 +2469,7 @@ mod tests {
                 &consecutive,
                 &conflicts,
                 env.physical(),
+                ViewChoice::neutral(),
             ),
             Some(v2)
         );
@@ -2431,6 +2485,7 @@ mod tests {
                 &consecutive,
                 &conflicts,
                 env.physical(),
+                ViewChoice::neutral(),
             ),
             Some(v2)
         );
@@ -2538,6 +2593,7 @@ mod tests {
                 &consecutive,
                 &conflicts,
                 env.physical(),
+                ViewChoice::neutral(),
             ),
             Some(v2)
         );
@@ -2554,6 +2610,7 @@ mod tests {
                 &consecutive,
                 &conflicts,
                 env.physical(),
+                ViewChoice::neutral(),
             ),
             Some(v2)
         );
