@@ -59,24 +59,23 @@ pub(crate) fn install_import_thunks(
     image: &mut FinalImage,
     isa: MachoIsa,
 ) -> Result<InstalledMachoImports, Diagnostic> {
-    let referenced: Vec<_> = image
+    let referenced: arena::HandleSet<_> = image
         .relocation_table
         .relocations
         .iter()
         .map(|(_, relocation)| relocation.symbol_handle)
         .filter(|handle| image.symbol_table.symbols.is_valid(*handle))
         .collect();
-    let mut import_handles = Vec::new();
+    let mut import_handles = arena::HandleSet::with_capacity(image.symbol_table.imports.len());
     let mut normalized_imports = Vec::<(FinalImageSymbolHandle, NormalizedImportLocator)>::new();
     let mut prepared = Vec::new();
     for (_, import) in image.symbol_table.imports.iter() {
-        if import_handles.contains(&import.symbol_handle) {
+        if !import_handles.insert(import.symbol_handle) {
             return Err(Diagnostic::error(
                 "Mach-O final image retains duplicate import rows for one symbol handle",
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
-        import_handles.push(import.symbol_handle);
         let symbol = image
             .symbol_table
             .symbols
@@ -269,7 +268,12 @@ pub(crate) fn macho_bind_info_for_segment(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
         );
     }
-    let mut bytes = Vec::new();
+    let capacity: usize = thunks
+        .iter()
+        .map(|thunk| thunk.bind_symbol.len() + 10)
+        .sum::<usize>()
+        + usize::from(!thunks.is_empty());
+    let mut bytes = Vec::with_capacity(capacity);
 
     for thunk in thunks {
         debug_assert!(

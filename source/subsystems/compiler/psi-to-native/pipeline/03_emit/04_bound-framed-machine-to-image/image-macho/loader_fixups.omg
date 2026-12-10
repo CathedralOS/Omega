@@ -1,0 +1,727 @@
+// Mach-O loader fixup replay validator: verifies `LC_DYLD_INFO_ONLY` rebase
+// and bind opcode streams, `__DATA`/`__LINKEDIT`/`LC_LOAD_DYLIB`/`LC_CODE_SIGNATURE`
+// load commands, and patched/zeroed 64-bit pointer slots in `final_data`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/loader_fixups.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use exports.omg as mexp;
+use imports.omg as mimp;
+
+public const FIXUP_OK: u8 = 0u8;
+public const FIXUP_ERR_INVALID: u8 = 1u8;
+
+public data MachoRebasePointer [copy] {
+    data_offset: u64;
+    preferred_address: u64;
+}
+
+public data MachoImportPointer [copy] {
+    data_offset: u64;
+    install_name: |mimp|::TextSpan;
+    symbol: |mimp|::TextSpan;
+}
+
+public data FixupValidateScratch {
+    dylibs: [|mimp|::TextSpan; 15];
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    off: u64
+) -> u32
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    reaches none
+{
+    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+}
+
+machine read_le_u64(
+    bytes: @[u8],
+    off: u64
+) -> u64
+    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    reaches none
+{
+    |cb|::u64_from_le_bytes(
+        bytes[off],
+        bytes[off + 1u64],
+        bytes[off + 2u64],
+        bytes[off + 3u64],
+        bytes[off + 4u64],
+        bytes[off + 5u64],
+        bytes[off + 6u64],
+        bytes[off + 7u64]
+    )
+}
+
+machine bytes_eq_at(
+    buf_a: @[u8],
+    start_a: u64,
+    buf_b: @[u8],
+    start_b: u64,
+    len: u64
+) -> bool
+    reaches none
+{
+    match len <= buf_a.length && start_a <= buf_a.length - len && len <= buf_b.length && start_b <= buf_b.length - len {
+        false -> false,
+        true -> cmp(buf_a, start_a, buf_b, start_b, len, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        sa: u64,
+        b: @[u8],
+        sb: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= len && sa <= a.length && sb <= b.length
+        reaches none
+        terminates by len - i
+    {
+        transition i < len && sa < a.length && sb < b.length {
+            false -> (i >= len),
+            true ->
+                match a[sa] == b[sb] {
+                    true -> cmp(a, sa + 1u64, b, sb + 1u64, len, i + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine all_zero(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= bytes.length
+    reaches none
+{
+    loop (bytes, start, end)
+
+    machine loop(
+        bytes: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i <= end && end <= bytes.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            false -> true,
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> loop (bytes, i + 1u64, end),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine find_nul(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= bytes.length
+    ensures result >= start && result <= end
+    reaches none
+{
+    loop (bytes, start, end)
+
+    machine loop(
+        bytes: @[u8],
+        i: u64,
+        end: u64
+    ) -> u64
+        requires i <= end && end <= bytes.length
+        ensures result >= i && result <= end
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            false -> end,
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> i,
+                    false -> loop (bytes, i + 1u64, end)
+                }
+        }
+    }
+}
+
+data ParsedCommands [copy] {
+    ok: bool;
+    has_data_segment: bool;
+    data_segment: u64;
+    has_linkedit: bool;
+    linkedit_offset: u64;
+    linkedit_size: u64;
+    has_signature: bool;
+    signature_offset: u64;
+    has_dyld_info: bool;
+    dyld_info_offset: u64;
+    dylib_count: u64;
+}
+
+// Validates the emitted Mach-O image's load commands, `LC_DYLD_INFO_ONLY`
+// rebase and bind opcode streams, and exact `final_data` pointer slots.
+public machine validate_macho_loader_fixups_for_segment(
+    bytes: @[u8],
+    final_data: @[u8],
+    pool: @[u8],
+    rebases: @[MachoRebasePointer],
+    imports: @[MachoImportPointer],
+    expected_data_segment: u8,
+    scratch: @mutable FixupValidateScratch
+) -> u8
+    reaches none
+    terminates?
+{
+    match expected_data_segment > 0xfu8 || bytes.length < 32u64 {
+        true -> FIXUP_ERR_INVALID,
+        false -> {
+            let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
+            let sizeofcmds: u64 = read_le_u32(bytes, 20u64) as u64;
+            match sizeofcmds > bytes.length - 32u64 {
+                true -> FIXUP_ERR_INVALID,
+                false -> {
+                    let cmds_end: u64 = 32u64 + sizeofcmds;
+                    let init: ParsedCommands = ParsedCommands {
+                        ok: true,
+                        has_data_segment: false,
+                        data_segment: 0u64,
+                        has_linkedit: false,
+                        linkedit_offset: 0u64,
+                        linkedit_size: 0u64,
+                        has_signature: false,
+                        signature_offset: 0u64,
+                        has_dyld_info: false,
+                        dyld_info_offset: 0u64,
+                        dylib_count: 0u64
+                    };
+                    let parsed: ParsedCommands = scan_cmds(bytes, cmd_count, 0u64, 32u64, cmds_end, 0u64, init, scratch);
+                    match !parsed.ok {
+                        true -> FIXUP_ERR_INVALID,
+                        false ->
+                            match !parsed.has_dyld_info {
+                                true ->
+                                    match rebases.length == 0u64 && imports.length == 0u64 {
+                                        true -> FIXUP_OK,
+                                        false -> FIXUP_ERR_INVALID
+                                    },
+                                false -> verify_dyld_streams(bytes, final_data, pool, rebases, imports, expected_data_segment, parsed, @scratch.dylibs[..])
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_cmds(
+        bytes: @[u8],
+        cmd_count: u64,
+        idx: u64,
+        cursor: u64,
+        cmds_end: u64,
+        seg_count: u64,
+        st: ParsedCommands,
+        scratch: @mutable FixupValidateScratch
+    ) -> ParsedCommands
+        requires idx <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && st.dylib_count <= 15u64
+        ensures result.dylib_count <= 15u64
+        reaches none
+        terminates by cmd_count - idx
+    {
+        transition idx < cmd_count {
+            false ->
+                match cursor == cmds_end {
+                    true -> st,
+                    false ->
+                        ParsedCommands {
+                            ok: false,
+                            has_data_segment: false,
+                            data_segment: 0u64,
+                            has_linkedit: false,
+                            linkedit_offset: 0u64,
+                            linkedit_size: 0u64,
+                            has_signature: false,
+                            signature_offset: 0u64,
+                            has_dyld_info: false,
+                            dyld_info_offset: 0u64,
+                            dylib_count: 0u64
+                        }
+                },
+            true ->
+                match bytes.length >= 8u64 && cursor <= bytes.length - 8u64 && cmds_end - cursor >= 8u64 {
+                    false ->
+                        ParsedCommands {
+                            ok: false,
+                            has_data_segment: false,
+                            data_segment: 0u64,
+                            has_linkedit: false,
+                            linkedit_offset: 0u64,
+                            linkedit_size: 0u64,
+                            has_signature: false,
+                            signature_offset: 0u64,
+                            has_dyld_info: false,
+                            dyld_info_offset: 0u64,
+                            dylib_count: 0u64
+                        },
+                    true -> {
+                        let cmd: u32 = read_le_u32(bytes, cursor);
+                        let cmd_size: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
+                        match cmd_size < 8u64 || (cmd_size & 7u64) != 0u64 || cmd_size > cmds_end - cursor {
+                            true ->
+                                ParsedCommands {
+                                    ok: false,
+                                    has_data_segment: false,
+                                    data_segment: 0u64,
+                                    has_linkedit: false,
+                                    linkedit_offset: 0u64,
+                                    linkedit_size: 0u64,
+                                    has_signature: false,
+                                    signature_offset: 0u64,
+                                    has_dyld_info: false,
+                                    dyld_info_offset: 0u64,
+                                    dylib_count: 0u64
+                                },
+                            false -> {
+                                let next_cur: u64 = cursor + cmd_size;
+                                match cmd {
+                                    0x19u32 ->
+                                        match cmd_size < 56u64 || bytes.length < 56u64 || cursor > bytes.length - 56u64 || seg_count >= 1024u64 {
+                                            true ->
+                                                ParsedCommands {
+                                                    ok: false,
+                                                    has_data_segment: false,
+                                                    data_segment: 0u64,
+                                                    has_linkedit: false,
+                                                    linkedit_offset: 0u64,
+                                                    linkedit_size: 0u64,
+                                                    has_signature: false,
+                                                    signature_offset: 0u64,
+                                                    has_dyld_info: false,
+                                                    dyld_info_offset: 0u64,
+                                                    dylib_count: 0u64
+                                                },
+                                            false -> {
+                                                let is_data: bool = bytes_eq_at(bytes, cursor + 8u64, "__DATA\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64);
+                                                let is_linkedit: bool = bytes_eq_at(bytes, cursor + 8u64, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64);
+                                                match (is_data && st.has_data_segment) || (is_linkedit && st.has_linkedit) {
+                                                    true ->
+                                                        ParsedCommands {
+                                                            ok: false,
+                                                            has_data_segment: false,
+                                                            data_segment: 0u64,
+                                                            has_linkedit: false,
+                                                            linkedit_offset: 0u64,
+                                                            linkedit_size: 0u64,
+                                                            has_signature: false,
+                                                            signature_offset: 0u64,
+                                                            has_dyld_info: false,
+                                                            dyld_info_offset: 0u64,
+                                                            dylib_count: 0u64
+                                                        },
+                                                    false -> {
+                                                        let next_st: ParsedCommands = ParsedCommands {
+                                                            ok: true,
+                                                            has_data_segment: st.has_data_segment || is_data,
+                                                            data_segment: match is_data {
+                                                                true -> seg_count,
+                                                                false -> st.data_segment
+                                                            },
+                                                            has_linkedit: st.has_linkedit || is_linkedit,
+                                                            linkedit_offset: match is_linkedit {
+                                                                true -> read_le_u64(bytes, cursor + 40u64),
+                                                                false -> st.linkedit_offset
+                                                            },
+                                                            linkedit_size: match is_linkedit {
+                                                                true -> read_le_u64(bytes, cursor + 48u64),
+                                                                false -> st.linkedit_size
+                                                            },
+                                                            has_signature: st.has_signature,
+                                                            signature_offset: st.signature_offset,
+                                                            has_dyld_info: st.has_dyld_info,
+                                                            dyld_info_offset: st.dyld_info_offset,
+                                                            dylib_count: st.dylib_count
+                                                        };
+                                                        scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count + 1u64, next_st, scratch)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    0xcu32 ->
+                                        match cmd_size < 32u64 || st.dylib_count >= 15u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
+                                            true ->
+                                                ParsedCommands {
+                                                    ok: false,
+                                                    has_data_segment: false,
+                                                    data_segment: 0u64,
+                                                    has_linkedit: false,
+                                                    linkedit_offset: 0u64,
+                                                    linkedit_size: 0u64,
+                                                    has_signature: false,
+                                                    signature_offset: 0u64,
+                                                    has_dyld_info: false,
+                                                    dyld_info_offset: 0u64,
+                                                    dylib_count: 0u64
+                                                },
+                                            false ->
+                                                match read_le_u32(bytes, cursor + 8u64) != 24u32 {
+                                                    true ->
+                                                        ParsedCommands {
+                                                            ok: false,
+                                                            has_data_segment: false,
+                                                            data_segment: 0u64,
+                                                            has_linkedit: false,
+                                                            linkedit_offset: 0u64,
+                                                            linkedit_size: 0u64,
+                                                            has_signature: false,
+                                                            signature_offset: 0u64,
+                                                            has_dyld_info: false,
+                                                            dyld_info_offset: 0u64,
+                                                            dylib_count: 0u64
+                                                        },
+                                                    false -> {
+                                                        let path_start: u64 = cursor + 24u64;
+                                                        let nul_pos: u64 = find_nul(bytes, path_start, next_cur);
+                                                        match nul_pos >= next_cur {
+                                                            true ->
+                                                                ParsedCommands {
+                                                                    ok: false,
+                                                                    has_data_segment: false,
+                                                                    data_segment: 0u64,
+                                                                    has_linkedit: false,
+                                                                    linkedit_offset: 0u64,
+                                                                    linkedit_size: 0u64,
+                                                                    has_signature: false,
+                                                                    signature_offset: 0u64,
+                                                                    has_dyld_info: false,
+                                                                    dyld_info_offset: 0u64,
+                                                                    dylib_count: 0u64
+                                                                },
+                                                            false -> {
+                                                                scratch.dylibs[st.dylib_count] = |mimp|::TextSpan {
+                                                                    start: path_start,
+                                                                    len: nul_pos - path_start
+                                                                };
+                                                                let next_st: ParsedCommands = ParsedCommands {
+                                                                    ok: true,
+                                                                    has_data_segment: st.has_data_segment,
+                                                                    data_segment: st.data_segment,
+                                                                    has_linkedit: st.has_linkedit,
+                                                                    linkedit_offset: st.linkedit_offset,
+                                                                    linkedit_size: st.linkedit_size,
+                                                                    has_signature: st.has_signature,
+                                                                    signature_offset: st.signature_offset,
+                                                                    has_dyld_info: st.has_dyld_info,
+                                                                    dyld_info_offset: st.dyld_info_offset,
+                                                                    dylib_count: st.dylib_count + 1u64
+                                                                };
+                                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        },
+                                    0x80000022u32 ->
+                                        match cmd_size != 48u64 || st.has_dyld_info {
+                                            true ->
+                                                ParsedCommands {
+                                                    ok: false,
+                                                    has_data_segment: false,
+                                                    data_segment: 0u64,
+                                                    has_linkedit: false,
+                                                    linkedit_offset: 0u64,
+                                                    linkedit_size: 0u64,
+                                                    has_signature: false,
+                                                    signature_offset: 0u64,
+                                                    has_dyld_info: false,
+                                                    dyld_info_offset: 0u64,
+                                                    dylib_count: 0u64
+                                                },
+                                            false -> {
+                                                let next_st: ParsedCommands = ParsedCommands {
+                                                    ok: true,
+                                                    has_data_segment: st.has_data_segment,
+                                                    data_segment: st.data_segment,
+                                                    has_linkedit: st.has_linkedit,
+                                                    linkedit_offset: st.linkedit_offset,
+                                                    linkedit_size: st.linkedit_size,
+                                                    has_signature: st.has_signature,
+                                                    signature_offset: st.signature_offset,
+                                                    has_dyld_info: true,
+                                                    dyld_info_offset: cursor,
+                                                    dylib_count: st.dylib_count
+                                                };
+                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
+                                            }
+                                        },
+                                    0x1du32 ->
+                                        match cmd_size != 16u64 || st.has_signature || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
+                                            true ->
+                                                ParsedCommands {
+                                                    ok: false,
+                                                    has_data_segment: false,
+                                                    data_segment: 0u64,
+                                                    has_linkedit: false,
+                                                    linkedit_offset: 0u64,
+                                                    linkedit_size: 0u64,
+                                                    has_signature: false,
+                                                    signature_offset: 0u64,
+                                                    has_dyld_info: false,
+                                                    dyld_info_offset: 0u64,
+                                                    dylib_count: 0u64
+                                                },
+                                            false -> {
+                                                let next_st: ParsedCommands = ParsedCommands {
+                                                    ok: true,
+                                                    has_data_segment: st.has_data_segment,
+                                                    data_segment: st.data_segment,
+                                                    has_linkedit: st.has_linkedit,
+                                                    linkedit_offset: st.linkedit_offset,
+                                                    linkedit_size: st.linkedit_size,
+                                                    has_signature: true,
+                                                    signature_offset: read_le_u32(bytes, cursor + 8u64) as u64,
+                                                    has_dyld_info: st.has_dyld_info,
+                                                    dyld_info_offset: st.dyld_info_offset,
+                                                    dylib_count: st.dylib_count
+                                                };
+                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
+                                            }
+                                        },
+                                    _ -> scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, st, scratch)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine verify_dyld_streams(
+        bytes: @[u8],
+        final_data: @[u8],
+        pool: @[u8],
+        rebases: @[MachoRebasePointer],
+        imports: @[MachoImportPointer],
+        expected_seg: u8,
+        p: ParsedCommands,
+        dylibs: @[|mimp|::TextSpan]
+    ) -> u8
+        requires expected_seg <= 0xfu8 && p.dylib_count <= 15u64 && dylibs.length >= 15u64
+        reaches none
+    {
+        match bytes.length < 48u64 || p.dyld_info_offset > bytes.length - 48u64 || !p.has_data_segment || p.data_segment != (expected_seg as u64)
+                || !p.has_linkedit || !p.has_signature {
+            true -> FIXUP_ERR_INVALID,
+            false ->
+                match !all_zero(bytes, p.dyld_info_offset + 24u64, p.dyld_info_offset + 48u64) {
+                    true -> FIXUP_ERR_INVALID,
+                    false -> {
+                        let reb_off: u64 = read_le_u32(bytes, p.dyld_info_offset + 8u64) as u64;
+                        let reb_sz: u64 = read_le_u32(bytes, p.dyld_info_offset + 12u64) as u64;
+                        let bind_off: u64 = read_le_u32(bytes, p.dyld_info_offset + 16u64) as u64;
+                        let bind_sz: u64 = read_le_u32(bytes, p.dyld_info_offset + 20u64) as u64;
+                        match p.linkedit_size > 18446744073709551615u64 - p.linkedit_offset || reb_sz > bytes.length || reb_off > bytes.length - reb_sz
+                                || bind_sz > bytes.length || bind_off > bytes.length - bind_sz {
+                            true -> FIXUP_ERR_INVALID,
+                            false -> {
+                                let linkedit_end: u64 = p.linkedit_offset + p.linkedit_size;
+                                let reb_end: u64 = reb_off + reb_sz;
+                                let fixup_end: u64 = bind_off + bind_sz;
+                                match reb_off != p.linkedit_offset || reb_end > bind_off || bind_off - reb_end >= 8u64 || (bind_off & 7u64) != 0u64
+                                        || !all_zero(bytes, reb_end, bind_off) || fixup_end > p.signature_offset || fixup_end > linkedit_end {
+                                    true -> FIXUP_ERR_INVALID,
+                                    false -> {
+                                        let reb_res: ReplayResult = replay_rebases(bytes, reb_off, reb_end, final_data, rebases, expected_seg);
+                                        match !reb_res.ok {
+                                            true -> FIXUP_ERR_INVALID,
+                                            false ->
+                                                match replay_binds(
+                                                        bytes,
+                                                        bind_off,
+                                                        fixup_end,
+                                                        final_data,
+                                                        pool,
+                                                        imports,
+                                                        expected_seg,
+                                                        dylibs,
+                                                        p.dylib_count,
+                                                        reb_res.prev_end
+                                                    ) {
+                                                    true -> FIXUP_OK,
+                                                    false -> FIXUP_ERR_INVALID
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine replay_rebases(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        final_data: @[u8],
+        rebases: @[MachoRebasePointer],
+        expected_seg: u8
+    ) -> ReplayResult
+        requires start <= end && end <= bytes.length && expected_seg <= 0xfu8
+        reaches none
+    {
+        match rebases.length == 0u64 {
+            true -> ReplayResult { ok: start == end, prev_end: 0u64 },
+            false ->
+                match start < end && bytes[start] == 0x11u8 {
+                    false -> ReplayResult { ok: false, prev_end: 0u64 },
+                    true -> loop (bytes, start + 1u64, end, final_data, rebases, expected_seg, 0u64, 0u64)
+                }
+        }
+
+        machine loop(
+            bytes: @[u8],
+            cur: u64,
+            end: u64,
+            final_data: @[u8],
+            rebases: @[MachoRebasePointer],
+            seg: u8,
+            idx: u64,
+            prev_end: u64
+        ) -> ReplayResult
+            requires cur <= end && end <= bytes.length && seg <= 0xfu8 && idx <= rebases.length
+            reaches none
+            terminates by rebases.length - idx
+        {
+            transition idx < rebases.length {
+                false -> ReplayResult {
+                        ok: cur < end && bytes[cur] == 0u8 && cur + 1u64 == end,
+                        prev_end: prev_end
+                    },
+                true -> {
+                    let ptr: MachoRebasePointer = rebases[idx];
+                    match ptr.data_offset < prev_end || (ptr.data_offset & 7u64) != 0u64 || final_data.length < 8u64 || ptr.data_offset > final_data.length - 8u64
+                            || cur >= end || bytes[cur] != (0x20u8 | seg) {
+                        true -> ReplayResult { ok: false, prev_end: 0u64 },
+                        false -> {
+                            let off_r: |mexp|::UlebReadResult = |mexp|::read_canonical_uleb128(@bytes[0..end], cur + 1u64);
+                            match !off_r.ok || off_r.value != ptr.data_offset || read_le_u64(final_data, ptr.data_offset) != ptr.preferred_address
+                                    || off_r.next_cursor >= end || bytes[off_r.next_cursor] != 0x51u8 {
+                                true -> ReplayResult { ok: false, prev_end: 0u64 },
+                                false -> loop (bytes, off_r.next_cursor + 1u64, end, final_data, rebases, seg, idx + 1u64, ptr.data_offset + 8u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine replay_binds(
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        final_data: @[u8],
+        pool: @[u8],
+        imports: @[MachoImportPointer],
+        expected_seg: u8,
+        dylibs: @[|mimp|::TextSpan],
+        dylib_count: u64,
+        prev_end: u64
+    ) -> bool
+        requires start <= end && end <= bytes.length && expected_seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64
+        reaches none
+    {
+        match imports.length == 0u64 {
+            true -> start == end,
+            false -> loop (bytes, start, end, final_data, pool, imports, expected_seg, dylibs, dylib_count, 0u64, prev_end)
+        }
+
+        machine loop(
+            bytes: @[u8],
+            cur: u64,
+            end: u64,
+            final_data: @[u8],
+            pool: @[u8],
+            imports: @[MachoImportPointer],
+            seg: u8,
+            dylibs: @[|mimp|::TextSpan],
+            dylib_count: u64,
+            idx: u64,
+            prev_end: u64
+        ) -> bool
+            requires cur <= end && end <= bytes.length && seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64 && idx <= imports.length
+            reaches none
+            terminates by imports.length - idx
+        {
+            transition idx < imports.length {
+                false -> (cur < end && bytes[cur] == 0u8 && cur + 1u64 == end),
+                true -> {
+                    let imp: MachoImportPointer = imports[idx];
+                    match imp.data_offset < prev_end || (imp.data_offset & 7u64) != 0u64 || final_data.length < 8u64 || imp.data_offset > final_data.length - 8u64
+                            || imp.symbol.len == 0u64 || end < 2u64 || cur > end - 2u64 {
+                        true -> false,
+                        false -> {
+                            let ord_byte: u8 = bytes[cur];
+                            let ord: u64 = (ord_byte & 0xfu8) as u64;
+                            match (ord_byte & 0xf0u8) == 0x10u8 && ord >= 1u64 && ord <= dylib_count && bytes[cur + 1u64] == 0x40u8 {
+                                false -> false,
+                                true -> {
+                                    let dylib_span: |mimp|::TextSpan = dylibs[ord - 1u64];
+                                    let sym_start: u64 = cur + 2u64;
+                                    let nul_pos: u64 = find_nul(bytes, sym_start, end);
+                                    let sym_len: u64 = nul_pos - sym_start;
+                                    match end < 3u64 || nul_pos > end - 3u64 || dylib_span.len != imp.install_name.len || !bytes_eq_at(
+                                            bytes,
+                                            dylib_span.start,
+                                            pool,
+                                            imp.install_name.start,
+                                            dylib_span.len
+                                        ) || sym_len != imp.symbol.len || !bytes_eq_at(bytes, sym_start, pool, imp.symbol.start, sym_len) || read_le_u64(
+                                            final_data,
+                                            imp.data_offset
+                                        ) != 0u64 || bytes[nul_pos + 1u64] != 0x51u8 || bytes[nul_pos + 2u64] != (0x70u8 | seg) {
+                                        true -> false,
+                                        false -> {
+                                            let off_r: |mexp|::UlebReadResult = |mexp|::read_canonical_uleb128(@bytes[0..end], nul_pos + 3u64);
+                                            match !off_r.ok || off_r.value != imp.data_offset || off_r.next_cursor >= end || bytes[off_r.next_cursor] != 0x90u8 {
+                                                true -> false,
+                                                false ->
+                                                    loop (
+                                                        bytes,
+                                                        off_r.next_cursor + 1u64,
+                                                        end,
+                                                        final_data,
+                                                        pool,
+                                                        imports,
+                                                        seg,
+                                                        dylibs,
+                                                        dylib_count,
+                                                        idx + 1u64,
+                                                        imp.data_offset + 8u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ReplayResult [copy] {
+    ok: bool;
+    prev_end: u64;
+}
