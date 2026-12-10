@@ -1,0 +1,145 @@
+use {backend_target}/target_profile.omg as tp;
+use observations.omg as obs;
+use registered_tests.omg as rt;
+
+public trait BuildPlanningTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_process_exit_and_trap_observations()
+    satisfies BuildPlanningTests::run
+    crashes? Trap
+    terminates?
+{
+    // Trap presentation per architecture and target profile.
+    let linux_x64_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_LINUX_X64);
+    require_true(linux_x64_trap.some && linux_x64_trap.obs.kind == |obs|::EXIT_OBS_SIGNALED && linux_x64_trap.obs.value == |obs|::UNIX_SIGILL);
+    let mac_arm_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_MACOS_ARM64);
+    require_true(mac_arm_trap.some && mac_arm_trap.obs.kind == |obs|::EXIT_OBS_SIGNALED && mac_arm_trap.obs.value == |obs|::UNIX_SIGTRAP);
+    let win_x64_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_WINDOWS_X64);
+    require_true(win_x64_trap.some && win_x64_trap.obs.kind == |obs|::EXIT_OBS_EXITED && win_x64_trap.obs.value == |obs|::WIN_STATUS_ILLEGAL_INSTRUCTION);
+    let wasm_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_WASM32_WASI);
+    require_true(wasm_trap.some && wasm_trap.obs.kind == |obs|::EXIT_OBS_WASM_TRAP);
+    require_true(!|obs|::trap_presentation(|tp|::PROFILE_UEFI_X64).some);
+
+    // Numeric completion never accepts a signal or unclassified termination.
+    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_signaled(5i32), 5i32, true) == |obs|::MATCH_FALSE);
+    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_terminated(), -1i32, true) == |obs|::MATCH_FALSE);
+    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(70i32), 70i32, true) == |obs|::MATCH_TRUE);
+
+    // Truncated Unix low-byte exit status is unverified, never agreement.
+    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(212i32), -44i32, true) == |obs|::MATCH_UNVERIFIED);
+    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(0i32), 256i32, true) == |obs|::MATCH_UNVERIFIED);
+    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(1i32), 256i32, true) == |obs|::MATCH_FALSE);
+    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(-44i32), -44i32, false) == |obs|::MATCH_TRUE);
+
+    // Typed trap rejects unrelated signals (e.g. SIGSEGV=11) and Abort is unverified.
+    require_true(|obs|::matches_crash_presentation_for_target(
+        |obs|::exit_obs_signaled(4i32),
+        |tp|::PROFILE_LINUX_X64,
+        |tp|::PROFILE_LINUX_X64,
+        |obs|::CRASH_TRAP
+    ) == |obs|::MATCH_TRUE);
+    require_true(|obs|::matches_crash_presentation_for_target(
+        |obs|::exit_obs_signaled(11i32),
+        |tp|::PROFILE_LINUX_X64,
+        |tp|::PROFILE_LINUX_X64,
+        |obs|::CRASH_TRAP
+    ) == |obs|::MATCH_FALSE);
+    require_true(|obs|::matches_crash_presentation_for_target(
+        |obs|::exit_obs_signaled(4i32),
+        |tp|::PROFILE_LINUX_X64,
+        |tp|::PROFILE_LINUX_X64,
+        |obs|::CRASH_ABORT
+    ) == |obs|::MATCH_UNVERIFIED);
+    require_true(|obs|::matches_crash_presentation_for_target(
+        |obs|::exit_obs_wasm_trap(),
+        |tp|::PROFILE_WASM32_WASI,
+        |tp|::PROFILE_LINUX_X64,
+        |obs|::CRASH_TRAP
+    ) == |obs|::MATCH_TRUE);
+}
+
+public machine test_registered_test_streams_and_comparison()
+    satisfies BuildPlanningTests::run
+    crashes? Trap
+    terminates?
+{
+    let out_full: [u8; 2] = [255u8, 66u8];
+    let out_short: [u8; 1] = [255u8];
+    let err_full: [u8; 2] = "!\n";
+    let err_short: [u8; 1] = "!";
+
+    // Identical streams have no diff; shorter prefix reports its length as diff offset.
+    require_true(!|rt|::streams_first_difference(@out_full[..], @err_full[..], @out_full[..], @err_full[..]).differs);
+    let d1: |rt|::StreamDiff = |rt|::streams_first_difference(@out_full[..], @err_full[..], @out_short[..], @err_short[0..0]);
+    require_true(d1.differs && d1.stream == |rt|::STREAM_STDOUT && d1.offset == 1u64);
+    let d2: |rt|::StreamDiff = |rt|::streams_first_difference(@out_full[..], @err_full[..], @out_full[..], @err_short[..]);
+    require_true(d2.differs && d2.stream == |rt|::STREAM_STDERR && d2.offset == 1u64);
+
+    // File observation comparison distinguishes absent/present and byte offsets.
+    require_true(|rt|::compare_file_observations(false, @out_short[0..0], false, @out_short[0..0]).verdict == |rt|::FILE_CMP_EQUAL);
+    require_true(|rt|::compare_file_observations(false, @out_short[0..0], true, @out_short[..]).verdict == |rt|::FILE_CMP_PRESENCE_DIFF);
+    let fd: |rt|::FileDiffResult = |rt|::compare_file_observations(true, @out_full[..], true, @out_short[..]);
+    require_true(fd.verdict == |rt|::FILE_CMP_BYTE_DIFF && fd.offset == 1u64);
+
+    // Native/Psi termination matching and ambiguity rules.
+    let psi_ret: |rt|::PsiTermination = |rt|::PsiTermination {
+        kind: |rt|::PSI_TERM_RETURNED,
+        crash_cause: 0u8,
+        exit_code: 0i32
+    };
+    let nat_ret: |rt|::NativeTermination = |rt|::NativeTermination {
+        target_profile: |tp|::PROFILE_LINUX_X64,
+        host_profile: |tp|::PROFILE_LINUX_X64,
+        is_unix_host: true,
+        status: |obs|::exit_obs_exited(0i32),
+        can_exit: false
+    };
+    require_true(|rt|::psi_termination_expect_return(psi_ret) == |rt|::EXPECT_OK);
+    require_true(|rt|::native_termination_expect_return(nat_ret) == |rt|::EXPECT_OK);
+    require_true(|rt|::compare_streams_and_termination(psi_ret, nat_ret, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |rt|::COMPARE_AGREES);
+
+    // When can_exit = true, exit 0 cannot distinguish return from explicit exit -> incomplete / unverified.
+    let nat_can_exit: |rt|::NativeTermination = |rt|::NativeTermination {
+        target_profile: |tp|::PROFILE_LINUX_X64,
+        host_profile: |tp|::PROFILE_LINUX_X64,
+        is_unix_host: true,
+        status: |obs|::exit_obs_exited(0i32),
+        can_exit: true
+    };
+    require_true(|rt|::native_termination_expect_return(nat_can_exit) == |rt|::EXPECT_INCOMPLETE);
+    require_true(|rt|::compare_streams_and_termination(psi_ret, nat_can_exit, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |rt|::COMPARE_UNAVAILABLE_TERMINATION);
+    // Stream mismatch still wins before unavailable termination!
+    let cv_stream: |rt|::CompareVerdict = |rt|::compare_streams_and_termination(
+        psi_ret,
+        nat_can_exit,
+        @out_full[..],
+        @err_full[..],
+        @out_short[..],
+        @err_full[..]
+    );
+    require_true(cv_stream.code == |rt|::COMPARE_DIFF_STDOUT && cv_stream.offset == 1u64);
+}

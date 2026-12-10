@@ -1,0 +1,169 @@
+// Portable host wait-status observation, trap presentation comparison, and
+// installed native entry execution limits.
+// Mirrors `source-rust/subsystems/compiler/build/planning/{observations.rs, native_entry.rs}` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+
+// ProcessExitObservation kinds.
+public const EXIT_OBS_EXITED: u8 = 0u8;
+public const EXIT_OBS_SIGNALED: u8 = 1u8;
+public const EXIT_OBS_TERMINATED: u8 = 2u8;
+public const EXIT_OBS_WASM_TRAP: u8 = 3u8;
+
+// CrashCause tags (matching `terminal_psi::CrashCause`).
+public const CRASH_TRAP: u8 = 0u8;
+public const CRASH_ABORT: u8 = 1u8;
+
+// Tri-state match outcome (`Option<bool>`).
+public const MATCH_UNVERIFIED: u8 = 0u8; // None
+public const MATCH_FALSE: u8 = 1u8; // Some(false)
+public const MATCH_TRUE: u8 = 2u8; // Some(true)
+
+// Architectural trap exit status constants.
+public const UNIX_SIGILL: i32 = 4i32;
+public const UNIX_SIGTRAP: i32 = 5i32;
+public const WIN_STATUS_ILLEGAL_INSTRUCTION: i32 = -1073741795i32;
+public const WIN_STATUS_BREAKPOINT: i32 = -2147483645i32;
+
+// NativeEntryLimits::INSTALLED constants (matching `native_entry.rs`).
+public const INSTALLED_CPU_SECONDS: u64 = 60u64;
+public const INSTALLED_ADDRESS_SPACE_BYTES: u64 = 1073741824u64; // 1 GiB
+public const INSTALLED_STACK_BYTES: u64 = 8388608u64; // 8 MiB
+public const INSTALLED_OPEN_FILES: u64 = 64u64;
+public const INSTALLED_PROCESSES: u64 = 1u64;
+public const INSTALLED_FILE_SIZE_BYTES: u64 = 1073741824u64; // 1 GiB
+public const INSTALLED_DATA_BYTES: u64 = 1073741824u64; // 1 GiB
+public const INSTALLED_STDOUT_LIMIT_BYTES: u64 = 4194304u64; // 4 MiB
+public const INSTALLED_STDERR_LIMIT_BYTES: u64 = 4194304u64; // 4 MiB
+public const INSTALLED_TIMEOUT_SECS: u64 = 60u64;
+public const INSTALLED_KILL_GRACE_SECS: u64 = 5u64;
+public const INSTALLED_POLL_MILLIS: u64 = 10u64;
+public const INSTALLED_COMBINED_OUTPUT_BYTES: u64 = 8388608u64; // 8 MiB
+
+public data ProcessExitObservation [copy] {
+    kind: u8;
+    value: i32;
+}
+
+public data OptExitObservation [copy] {
+    some: bool;
+    obs: ProcessExitObservation;
+}
+
+public data OptI32 [copy] {
+    some: bool;
+    value: i32;
+}
+
+public machine exit_obs_exited(
+    code: i32
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: EXIT_OBS_EXITED, value: code }
+}
+
+public machine exit_obs_signaled(
+    signal: i32
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: EXIT_OBS_SIGNALED, value: signal }
+}
+
+public machine exit_obs_terminated(
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: EXIT_OBS_TERMINATED, value: 0i32 }
+}
+
+public machine exit_obs_wasm_trap(
+) -> ProcessExitObservation {
+    ProcessExitObservation { kind: EXIT_OBS_WASM_TRAP, value: 0i32 }
+}
+
+public machine exit_obs_eq(
+    a: ProcessExitObservation,
+    b: ProcessExitObservation
+) -> bool {
+    a.kind == b.kind && (a.kind == EXIT_OBS_TERMINATED || a.kind == EXIT_OBS_WASM_TRAP || a.value == b.value)
+}
+
+public machine exit_obs_code(
+    obs: ProcessExitObservation
+) -> OptI32 {
+    match obs.kind == EXIT_OBS_EXITED {
+        true -> OptI32 { some: true, value: obs.value },
+        _ -> OptI32 { some: false, value: 0i32 }
+    }
+}
+
+// Mirrors `trap_presentation(profile)` in `observations.rs`.
+public machine trap_presentation(
+    profile: u8
+) -> OptExitObservation {
+    match profile {
+        1u8 -> OptExitObservation { some: true, obs: exit_obs_signaled(UNIX_SIGTRAP) }, // LinuxArm64
+        3u8 -> OptExitObservation { some: true, obs: exit_obs_signaled(UNIX_SIGTRAP) }, // MacosArm64
+        2u8 -> OptExitObservation { some: true, obs: exit_obs_signaled(UNIX_SIGILL) }, // LinuxX64
+        9u8 -> OptExitObservation { some: true, obs: exit_obs_signaled(UNIX_SIGILL) }, // MacosX64
+        4u8 -> OptExitObservation {
+                some: true,
+                obs: exit_obs_exited(WIN_STATUS_ILLEGAL_INSTRUCTION)
+            }, // WindowsX64
+        10u8 -> OptExitObservation { some: true, obs: exit_obs_exited(WIN_STATUS_BREAKPOINT) }, // WindowsArm64
+        11u8 -> OptExitObservation { some: true, obs: exit_obs_wasm_trap() }, // Wasm32Wasi
+        12u8 -> OptExitObservation { some: true, obs: exit_obs_wasm_trap() }, // Wasm32Freestanding
+        13u8 -> OptExitObservation { some: true, obs: exit_obs_wasm_trap() }, // Wasm32WasiP2
+        14u8 -> OptExitObservation { some: true, obs: exit_obs_wasm_trap() }, // Wasm64Wasi
+        15u8 -> OptExitObservation { some: true, obs: exit_obs_wasm_trap() }, // Wasm64Freestanding
+        _ -> OptExitObservation { some: false, obs: exit_obs_terminated() }
+    }
+}
+
+// Mirrors `ProcessExitObservation::matches_host_presentation`.
+// On Unix (`is_unix = true`), waitpid keeps only `semantic_status & 255`: if the visible
+// byte matches but `semantic_status` was outside `0..=255`, returns `MATCH_UNVERIFIED`.
+public machine matches_host_presentation(
+    obs: ProcessExitObservation,
+    semantic_status: i32,
+    is_unix: bool
+) -> u8 {
+    let presented: i32 = match is_unix {
+        true -> semantic_status & 255i32,
+        _ -> semantic_status
+    };
+    let c: OptI32 = exit_obs_code(obs);
+    transition !c.some || c.value != presented {
+        true -> MATCH_FALSE,
+        _ -> {
+            match presented == semantic_status {
+                true -> MATCH_TRUE,
+                _ -> MATCH_UNVERIFIED
+            }
+        }
+    }
+}
+
+// Mirrors `ProcessExitObservation::matches_crash_presentation_for_target`.
+public machine matches_crash_presentation_for_target(
+    obs: ProcessExitObservation,
+    target_profile: u8,
+    host_profile: u8,
+    cause: u8
+) -> u8 {
+    transition cause != CRASH_TRAP {
+        true -> MATCH_UNVERIFIED,
+        _ -> {
+            let effective_profile: u8 = match |tp|::profile_is_wasm(target_profile) {
+                true -> target_profile,
+                _ -> host_profile
+            };
+            let expected: OptExitObservation = trap_presentation(effective_profile);
+            transition !expected.some {
+                true -> MATCH_UNVERIFIED,
+                _ -> {
+                    match exit_obs_eq(obs, expected.obs) {
+                        true -> MATCH_TRUE,
+                        _ -> MATCH_FALSE
+                    }
+                }
+            }
+        }
+    }
+}
