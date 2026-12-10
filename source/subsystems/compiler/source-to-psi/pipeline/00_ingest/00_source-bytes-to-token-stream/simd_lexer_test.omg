@@ -1,5 +1,5 @@
 /*
-Positive and negative twin differential tests for Stage 00
+Differential and exact token tests for Stage 00
 (`00_source-bytes-to-token-stream`): verifies 1:1 token-for-token parity across
 `|lex|::lex_slice` (scalar oracle), `cursor_next`, `cursor_drain_count`, and
 `lex_compact_soa`, including all 34 keywords, all 1/2/3-byte operators, floats,
@@ -7,6 +7,7 @@ strings, nested block comments, 64-byte chunk boundary alignments, and lexical
 refusal positions.
 */
 
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_source}/lexer.omg as lex;
 use representations/ingest.omg as ing;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
@@ -18,19 +19,16 @@ public trait SimdLexerTests {
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512]
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
-public data SimdLexerTestFn = machine(
-    ts: @mutable |lex|::TokenStream,
-    kinds: @mutable [u8; 512],
-    starts: @mutable [u32; 512],
-    lens: @mutable [u32; 512]
-) crashes? Trap terminates?;
+public data SimdLexerTestFn = machine(ts: @mutable |lex|::TokenStream, kinds: @mutable [u8; 512], starts: @mutable [u32; 512], lens: @mutable [u32; 512]) crashes? Trap terminates?;
 
 public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable kinds: [u8; 512];
@@ -39,13 +37,24 @@ terminates?
     Test(@mutable ts, @mutable kinds, @mutable starts, @mutable lens);
 }
 
-machine require_true(cond: bool) crashes? Trap terminates? {
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
     transition cond {
         true -> ok(),
         _ -> fail()
     }
-    machine ok() terminates? {}
-    machine fail() crashes Trap terminates? {
+    machine ok()
+        terminates?
+    {
+    }
+    machine fail()
+        crashes Trap
+        terminates?
+    {
         crash Trap;
     }
 }
@@ -58,19 +67,14 @@ machine assert_all_four_agree(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let ok_oracle: bool = |lex|::lex_slice(src, ts);
     let drained: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
-    let soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
-        src, 0u64, src.length,
-        @mutable kinds[..], @mutable starts[..], @mutable lens[..]
-    );
+    let soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(src, 0u64, src.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     let n: u64 = ts.count;
-    transition ok_oracle && !drained.err && soa.ok
-        && (drained.tokens_yielded as u64) == n
-        && soa.count == n
-        && n <= 512u64
-    {
+    transition ok_oracle && !drained.err && soa.ok && (drained.tokens_yielded as u64) == n && soa.count == n && n <= 512u64 {
         true -> check_each(src, ts, kinds, starts, lens, n),
         _ -> false
     }
@@ -83,7 +87,9 @@ machine assert_all_four_agree(
         lens: @mutable [u32; 512],
         n: u64
     ) -> bool
-    requires n <= 512u64 && n < 4096u64 terminates? {
+        requires n <= 512u64 && n < 4096u64
+        terminates?
+    {
         mutable cur: |ing|::TokenCursor = |cur00|::cursor_init(src);
         walk(src, @mutable cur, ts, kinds, starts, lens, 0u64, n)
     }
@@ -98,7 +104,9 @@ machine assert_all_four_agree(
         i: u64,
         n: u64
     ) -> bool
-    requires i <= n && n <= 512u64 && n < 4096u64 terminates? {
+        requires i <= n && n <= 512u64 && n < 4096u64
+        terminates?
+    {
         transition i < n {
             true -> step_cmp(src, cur, ts, kinds, starts, lens, i, n),
             _ -> check_eof(src, cur)
@@ -115,23 +123,25 @@ machine assert_all_four_agree(
         i: u64,
         n: u64
     ) -> bool
-    requires i < n && n <= 512u64 && n < 4096u64 terminates? {
+        requires i < n && n <= 512u64 && n < 4096u64
+        terminates?
+    {
         let ctok: |lex|::Token = |cur00|::cursor_next(src, cur);
         let otok: |lex|::Token = ts.tokens[i + 1u64];
-        let k_ok: bool = !cur.err
-            && ctok.kind == otok.kind
-            && ctok.start == otok.start
-            && ctok.len == otok.len
-            && (kinds[i] as u16) == otok.kind
-            && (starts[i] as u64) == otok.start
-            && (lens[i] as u64) == otok.len;
+        let k_ok: bool = !cur.err && ctok.kind == otok.kind && ctok.start == otok.start && ctok.len == otok.len && (kinds[i] as u16) == otok.kind
+            && (starts[i] as u64) == otok.start && (lens[i] as u64) == otok.len;
         transition k_ok {
             true -> walk(src, cur, ts, kinds, starts, lens, i + 1u64, n),
             _ -> false
         }
     }
 
-    machine check_eof(src: @[u8], cur: @mutable |ing|::TokenCursor) -> bool terminates? {
+    machine check_eof(
+        src: @[u8],
+        cur: @mutable |ing|::TokenCursor
+    ) -> bool
+        terminates?
+    {
         let eof: |lex|::Token = |cur00|::cursor_next(src, cur);
         !cur.err && eof.kind == |lex|::TOK_EOF
     }
@@ -142,7 +152,9 @@ machine test_keywords_and_near_matches(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // All 34 keywords + near-miss identifiers across multiple 64-byte SIMD chunks.
     let src: [u8; 330] = "as in asm let use data true case move some false trait const crash match write block public blocks domain machine mutable ensures reaches crashes invokes suspend clobbers requires boundary suspends satisfies transition terminates transitions terminating as_ lett satisfie machine_x let1 const0 public2 true_ false_ domain_id x y z";
     assert_all_four_agree(@src[..], ts, kinds, starts, lens)
@@ -153,9 +165,11 @@ machine test_ops_literals_and_comments(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // All 1/2/3-byte ops, isolated :: / ::: / && / &&&, floats, strings, tick idents, comments.
-    let src: [u8; 303] = "a::b:::c && d&&&e || f == g != h <= i >= j -> k +% -% *% /% %% +| -| *| /| %| +! -! *! /! %! << >> <<% <<| <<! >>% >>| >>! .. ..= . { } ( ) [ ] ; , @ ~ ^ $ # ? 0 42u64 1.5 123.45 'a 'input \"hello\\nworld\" // line comment with :: and \"quotes\"\n/* outer /* nested */ comment */ let done: u64 = 99u64;       ";
+    let src: [u8; 303] = "a::b:::c && d&&&e || f == g != h <= i >= j -> k +% -% *% /% %% +| -| *| /| %| +! -! *! /! %! <<    <<% <<| <<!             .. ..= . { } ( ) [ ] ; , @ ~ ^ $ # ? 0 42u64 1.5 123.45 'a 'input \"hello\\nworld\" // line comment with :: and \"quotes\"\n/* outer /* nested */ comment */ let done: u64 = 99u64;       ";
     assert_all_four_agree(@src[..], ts, kinds, starts, lens)
 }
 
@@ -164,7 +178,9 @@ machine test_chunk_boundary_alignments(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
     sweep(@src[..], ts, kinds, starts, lens, 0u64)
 
@@ -176,7 +192,9 @@ machine test_chunk_boundary_alignments(
         lens: @mutable [u32; 512],
         off: u64
     ) -> bool
-    requires src.length == 199u64 && off <= 65u64 terminates? {
+        requires src.length == 199u64 && off <= 65u64
+        terminates?
+    {
         transition off < 65u64 {
             true -> check_off(src, ts, kinds, starts, lens, off),
             _ -> true
@@ -191,7 +209,9 @@ machine test_chunk_boundary_alignments(
         lens: @mutable [u32; 512],
         off: u64
     ) -> bool
-    requires src.length == 199u64 && off < 65u64 terminates? {
+        requires src.length == 199u64 && off < 65u64
+        terminates?
+    {
         let b: u8 = src[off];
         let is_safe_start: bool = b == 32u8 || off == 0u64;
         let ok: bool = match is_safe_start {
@@ -209,7 +229,9 @@ machine test_negative_twins(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // 1. Unterminated string across 64-byte SIMD chunk.
     let s1: [u8; 92] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64; \"unterminated\n  ";
     let d1: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s1[..], 0u64, 92u64);
@@ -229,10 +251,8 @@ machine test_negative_twins(
     let s4: [u8; 80] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64;     ";
     let r4: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s4[..], 0u64, 80u64, @mutable kinds[0..4], @mutable starts[0..4], @mutable lens[0..4]);
 
-    d1.err && !r1.ok && d1.err_pos == 76u64 && r1.err_pos == 76u64
-        && d2.err && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64
-        && d3.err && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64
-        && !r4.ok && r4.overflow
+    d1.err && !r1.ok && d1.err_pos == 76u64 && r1.err_pos == 76u64 && d2.err && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64 && d3.err
+        && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64 && !r4.ok && r4.overflow
 }
 
 machine simd_lexer_keywords(
@@ -293,26 +313,19 @@ machine test_packed_soa_and_fnv1a(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
     mutable copy_buf: [u8; 199];
     |par00|::copy_bytes_simd(@mutable copy_buf[..], 0u64, @src[..], 0u64, 199u64);
     let copy_ok: bool = bytes_eq(@src[..], @copy_buf[..], 0u64, 199u64);
 
-    let r_soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
-        @copy_buf[..], 0u64, 199u64,
-        @mutable kinds[..], @mutable starts[..], @mutable lens[..]
-    );
+    let r_soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@copy_buf[..], 0u64, 199u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     mutable p_kinds: [u8; 512];
     mutable p_spans: [u8; 4096];
-    let r_pk: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
-        @copy_buf[..], 0u64, 199u64,
-        @mutable p_kinds[..], @mutable p_spans[..]
-    );
-    let r_ovf: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
-        @copy_buf[..], 0u64, 199u64,
-        @mutable p_kinds[0..4], @mutable p_spans[0..32]
-    );
+    let r_pk: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@copy_buf[..], 0u64, 199u64, @mutable p_kinds[..], @mutable p_spans[..]);
+    let r_ovf: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@copy_buf[..], 0u64, 199u64, @mutable p_kinds[0..4], @mutable p_spans[0..32]);
     let n: u64 = r_soa.count;
     let h_soa: u64 = match r_soa.ok && n <= 512u64 {
         true -> |par00|::fnv1a_soa_range(@kinds[..], @starts[..], @lens[..], 0u64, n, |par00|::FNV1A_OFFSET_BASIS),
@@ -322,18 +335,24 @@ machine test_packed_soa_and_fnv1a(
         true -> |par00|::fnv1a_packed_range(@p_kinds[..], @p_spans[..], 0u64, r_pk.count, |par00|::FNV1A_OFFSET_BASIS),
         _ -> 1u64
     };
-    copy_ok && r_soa.ok && r_pk.ok && r_soa.count == r_pk.count
-        && h_soa == h_pk && h_soa != |par00|::FNV1A_OFFSET_BASIS
-        && !r_ovf.ok && r_ovf.overflow
+    copy_ok && r_soa.ok && r_pk.ok && r_soa.count == r_pk.count && h_soa == h_pk && h_soa != |par00|::FNV1A_OFFSET_BASIS && !r_ovf.ok && r_ovf.overflow
 
-    machine bytes_eq(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
-    requires n <= a.length, n <= b.length, i <= n
-    reaches none terminates? {
+    machine bytes_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64,
+        n: u64
+    ) -> bool
+        requires n <= a.length, n <= b.length, i <= n
+        reaches none
+        terminates?
+    {
         transition i < n {
-            true -> match a[i] == b[i] {
-                true -> bytes_eq(a, b, i + 1u64, n),
-                _ -> false
-            },
+            true ->
+                match a[i] == b[i] {
+                    true -> bytes_eq(a, b, i + 1u64, n),
+                    _ -> false
+                },
             _ -> true
         }
     }
@@ -350,4 +369,179 @@ machine simd_lexer_packed_soa_and_fnv1a(
     terminates?
 {
     require_true(test_packed_soa_and_fnv1a(kinds, starts, lens));
+}
+
+machine simd_lexer_wave6(
+    _ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+    terminates?
+{
+    let expected_0: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 4u64 },
+        |lex|::Token { kind: |lex|::TOK_INT, start: 4u64, len: 1u64 }
+    ];
+    let expected_1: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 3u64 },
+        |lex|::Token { kind: |lex|::TOK_FLOAT, start: 3u64, len: 4u64 }
+    ];
+    let expected_2: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 3u64 },
+        |lex|::Token { kind: |lex|::TOK_FLOAT, start: 3u64, len: 3u64 }
+    ];
+    let expected_3: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 4u64 },
+        |lex|::Token { kind: |lex|::TOK_INT, start: 4u64, len: 5u64 }
+    ];
+    let expected_4: [|lex|::Token; 1] = [|lex|::Token { kind: |lex|::TOK_IDENT, start: 0u64, len: 15u64 }];
+    let expected_5: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_EQ2, start: 0u64, len: 2u64 },
+        |lex|::Token { kind: |lex|::TOK_EQ, start: 2u64, len: 1u64 }
+    ];
+    let expected_6: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_SHL_PIPE, start: 0u64, len: 3u64 },
+        |lex|::Token { kind: |lex|::TOK_PIPE, start: 3u64, len: 1u64 }
+    ];
+    let expected_7: [|lex|::Token; 3] = [
+        |lex|::Token { kind: |lex|::TOK_DOT2, start: 0u64, len: 2u64 },
+        |lex|::Token { kind: |lex|::TOK_DOT, start: 2u64, len: 1u64 },
+        |lex|::Token { kind: |lex|::TOK_EQ, start: 3u64, len: 1u64 }
+    ];
+    let expected_8: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_GT, start: 0u64, len: 1u64 },
+        |lex|::Token { kind: |lex|::TOK_GT, start: 1u64, len: 1u64 }
+    ];
+    let expected_9: [|lex|::Token; 3] = [
+        |lex|::Token { kind: |lex|::TOK_GT, start: 0u64, len: 1u64 },
+        |lex|::Token { kind: |lex|::TOK_GT, start: 1u64, len: 1u64 },
+        |lex|::Token { kind: |lex|::TOK_GE, start: 2u64, len: 2u64 }
+    ];
+    let expected_10: [|lex|::Token; 5] = [
+        |lex|::Token { kind: |cur00|::TOK_PLUS_EQ, start: 0u64, len: 2u64 },
+        |lex|::Token { kind: |cur00|::TOK_MINUS_EQ, start: 2u64, len: 2u64 },
+        |lex|::Token { kind: |cur00|::TOK_STAR_EQ, start: 4u64, len: 2u64 },
+        |lex|::Token { kind: |cur00|::TOK_SLASH_EQ, start: 6u64, len: 2u64 },
+        |lex|::Token { kind: |cur00|::TOK_PERCENT_EQ, start: 8u64, len: 2u64 }
+    ];
+    let expected_11: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 142u64 },
+        |lex|::Token { kind: |lex|::TOK_INT, start: 142u64, len: 1u64 }
+    ];
+    require_true(check_wave6_lanes("0b102", @expected_0[..], 0u64, kinds, starts, lens) && check_wave6_lanes(
+        "0O_9e+2",
+        @expected_1[..],
+        0u64,
+        kinds,
+        starts,
+        lens
+    ) && check_wave6_lanes("0o78.5", @expected_2[..], 0u64, kinds, starts, lens) && check_wave6_lanes("0b1020b12", @expected_3[..], 0u64, kinds, starts, lens)
+        && check_wave6_lanes("identifier0b102", @expected_4[..], 0u64, kinds, starts, lens) && check_wave6_lanes(
+        "===",
+        @expected_5[..],
+        0u64,
+        kinds,
+        starts,
+        lens
+    ) && check_wave6_lanes("<<||", @expected_6[..], 0u64, kinds, starts, lens) && check_wave6_lanes("...=", @expected_7[..], 0u64, kinds, starts, lens)
+        && check_wave6_lanes(">>", @expected_8[..], 0u64, kinds, starts, lens) && check_wave6_lanes(">>>=", @expected_9[..], 0u64, kinds, starts, lens)
+        && check_wave6_lanes("+=-=*=/=%=", @expected_10[..], 0u64, kinds, starts, lens) && check_wave6_lanes(
+        "0b1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_2",
+        @expected_11[..],
+        0u64,
+        kinds,
+        starts,
+        lens
+    ));
+}
+
+machine check_wave6_lanes(
+    spelling: @[u8],
+    expected: @[|lex|::Token],
+    offset: u64,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+) -> bool
+    requires spelling.length <= 144u64 && expected.length <= 512u64 && offset <= 64u64
+    terminates?
+{
+    mutable input: [u8; 280] = "                                                                                                                                                                                                                                                                                        ";
+    |par00|::copy_bytes_simd(@mutable input[..], offset, spelling, 0u64, spelling.length);
+    let src: @[u8] = @input[..];
+    let count: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
+    let result: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(src, 0u64, src.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+    mutable packed_kinds: [u8; 512];
+    mutable packed_spans: [u8; 4096];
+    let packed: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(src, 0u64, src.length, @mutable packed_kinds[..], @mutable packed_spans[..]);
+    mutable cursor: |ing|::TokenCursor = |cur00|::cursor_init(src);
+    let good: bool = !count.err && result.ok && packed.ok && (count.tokens_yielded as u64) == expected.length && result.count == expected.length
+        && packed.count == expected.length && check_tokens(src, @mutable cursor, expected, offset, 0u64, kinds, starts, lens, @packed_kinds, @packed_spans);
+    transition {
+        !good -> false,
+        offset < 64u64 -> check_wave6_lanes(spelling, expected, offset + 1u64, kinds, starts, lens),
+        _ -> true
+    }
+
+    machine check_tokens(
+        src: @[u8],
+        cursor: @mutable |ing|::TokenCursor,
+        expected: @[|lex|::Token],
+        offset: u64,
+        i: u64,
+        kinds: @[u8; 512],
+        starts: @[u32; 512],
+        lens: @[u32; 512],
+        packed_kinds: @[u8; 512],
+        packed_spans: @[u8; 4096]
+    ) -> bool
+        requires i <= expected.length && expected.length <= 512u64
+        terminates?
+    {
+        transition i < expected.length {
+            true -> check_token(src, cursor, expected, offset, i, kinds, starts, lens, packed_kinds, packed_spans),
+            _ -> check_eof(src, cursor)
+        }
+    }
+
+    machine check_token(
+        src: @[u8],
+        cursor: @mutable |ing|::TokenCursor,
+        expected: @[|lex|::Token],
+        offset: u64,
+        i: u64,
+        kinds: @[u8; 512],
+        starts: @[u32; 512],
+        lens: @[u32; 512],
+        packed_kinds: @[u8; 512],
+        packed_spans: @[u8; 4096]
+    ) -> bool
+        requires i < expected.length && expected.length <= 512u64
+        terminates?
+    {
+        let want: |lex|::Token = expected[i];
+        let start: u64 = offset +% want.start;
+        let token: |lex|::Token = |cur00|::cursor_next(src, cursor);
+        let packed: u64 = |bytes|::load_u64_le(@packed_spans[..], i * 8u64);
+        let want_packed: u64 = start | (want.len <<% 32u64);
+        let same: bool = token.kind == want.kind && token.start == start && token.len == want.len && (kinds[i] as u16) == want.kind && (starts[i] as u64) == start
+            && (lens[i] as u64) == want.len && (packed_kinds[i] as u16) == want.kind && packed == want_packed;
+        transition same {
+            true -> check_tokens(src, cursor, expected, offset, i + 1u64, kinds, starts, lens, packed_kinds, packed_spans),
+            _ -> false
+        }
+    }
+
+    machine check_eof(
+        src: @[u8],
+        cursor: @mutable |ing|::TokenCursor
+    ) -> bool
+        terminates?
+    {
+        let eof: |lex|::Token = |cur00|::cursor_next(src, cursor);
+        eof.kind == |lex|::TOK_EOF && !cursor.err
+    }
 }

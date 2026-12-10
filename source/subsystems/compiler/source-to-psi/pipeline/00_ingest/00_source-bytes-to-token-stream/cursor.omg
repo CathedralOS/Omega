@@ -3,8 +3,8 @@ Stage 00_ingest/00_source-bytes-to-token-stream:
 Two-stage in-register SIMD + bitmask + perfect-hash lexer over raw source bytes
 in 100% pure, proof-checked Omega (0 Unsafe, 0 inline asm):
 - Pull-stream API (`TokenCursor`: `cursor_init`, `cursor_init_range`,
-  `cursor_peek`, `cursor_next`, `cursor_drain_count`) with 1:1 token parity
-  against `|lex|::lex_slice`.
+  `cursor_peek`, `cursor_next`, `cursor_drain_count`) using Wave 6
+  punctuation and numeric boundaries.
 - Compact SoA batch API (`lex_compact_soa`) writing flat `(kinds, starts, lens)`
   arrays via 64-byte SIMD chunk classification (`simd_scan.omg`) and unified
   128-entry multiplicative perfect-hash keyword/operator lookup (`fast_tables.omg`).
@@ -14,6 +14,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use {omega_source}/lexer.omg as lex;
 use representations/ingest.omg as ing;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/literals/numbers.omg;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/fast_tables.omg as ftab;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/simd_scan.omg as sscan;
 
@@ -24,7 +25,12 @@ public data CompactLexResult [copy] {
     overflow: bool;
 }
 
-public machine cursor_init_range(start: u64, end: u64) -> |ing|::TokenCursor terminates? {
+public machine cursor_init_range(
+    start: u64,
+    end: u64
+) -> |ing|::TokenCursor
+    terminates?
+{
     |ing|::TokenCursor {
         pos: start,
         end: end,
@@ -39,19 +45,35 @@ public machine cursor_init_range(start: u64, end: u64) -> |ing|::TokenCursor ter
     }
 }
 
-public machine cursor_init(src: @[u8]) -> |ing|::TokenCursor terminates? {
+public machine cursor_init(
+    src: @[u8]
+) -> |ing|::TokenCursor
+    terminates?
+{
     cursor_init_range(0, src.length)
 }
 
-machine is_ident_start(b: u8) -> bool terminates? {
+machine is_ident_start(
+    b: u8
+) -> bool
+    terminates?
+{
     |ftab|::BYTE_CLASS[b as u64] == 0u8
 }
 
-machine is_digit(b: u8) -> bool terminates? {
+machine is_digit(
+    b: u8
+) -> bool
+    terminates?
+{
     b >= 48u8 && b <= 57u8
 }
 
-machine is_ident_cont(b: u8) -> bool terminates? {
+machine is_ident_cont(
+    b: u8
+) -> bool
+    terminates?
+{
     |ftab|::BYTE_CLASS[b as u64] <= 1u8
 }
 
@@ -61,7 +83,11 @@ data RawStep [copy] {
     next_pos: u64;
 }
 
-machine fail_step(pos: u64) -> RawStep terminates? {
+machine fail_step(
+    pos: u64
+) -> RawStep
+    terminates?
+{
     RawStep {
         ok: false,
         tok: |lex|::Token { kind: |lex|::TOK_EOF, start: pos, len: 0 },
@@ -69,8 +95,14 @@ machine fail_step(pos: u64) -> RawStep terminates? {
     }
 }
 
-machine ok_step(kind: u16, start: u64, end_p: u64) -> RawStep
-requires end_p >= start terminates? {
+machine ok_step(
+    kind: u16,
+    start: u64,
+    end_p: u64
+) -> RawStep
+    requires end_p >= start
+    terminates?
+{
     RawStep {
         ok: true,
         tok: |lex|::Token { kind: kind, start: start, len: end_p - start },
@@ -78,28 +110,50 @@ requires end_p >= start terminates? {
     }
 }
 
-machine scan_one_raw(src: @[u8], pos: u64, end: u64) -> RawStep
-requires end <= src.length terminates? {
+machine scan_one_raw(
+    src: @[u8],
+    pos: u64,
+    end: u64
+) -> RawStep
+    requires end <= src.length
+    terminates?
+{
     skip_trivia(src, pos, end)
 
-    machine skip_trivia(src: @[u8], i: u64, end: u64) -> RawStep
-    requires end <= src.length terminates? {
+    machine skip_trivia(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> check_trivia(src, i, end),
-            _ -> RawStep { ok: true, tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 }, next_pos: end }
+            _ -> RawStep {
+                    ok: true,
+                    tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 },
+                    next_pos: end
+                }
         }
     }
 
-    machine check_trivia(src: @[u8], i: u64, end: u64) -> RawStep
-    requires i < end, end <= src.length terminates? {
+    machine check_trivia(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires i < end, end <= src.length
+        terminates?
+    {
         let b: u8 = src[i];
         let cls: u8 = |ftab|::BYTE_CLASS[b as u64];
         transition {
             cls == 2u8 -> skip_trivia(src, i + 1u64, end),
             cls == 0u8 -> scan_ident(src, i, i + 1u64, end),
             cls >= 40u8 -> ok_step(cls as u16, i, i + 1u64),
-            cls == 6u8 -> scan_multi_punct(src, i, end, b),
-            cls == 1u8 -> scan_num(src, i, i + 1u64, end, false),
+            cls == 6u8 -> scan_punctuation(src, i, end),
+            cls == 1u8 -> scan_number(src, i, end),
             cls == 5u8 -> check_slash(src, i, end),
             cls == 3u8 -> scan_str(src, i, i + 1u64, end),
             cls == 4u8 -> scan_tick(src, i, i + 1u64, end),
@@ -107,8 +161,14 @@ requires end <= src.length terminates? {
         }
     }
 
-    machine check_slash(src: @[u8], i: u64, end: u64) -> RawStep
-    requires i < end, end <= src.length terminates? {
+    machine check_slash(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires i < end, end <= src.length
+        terminates?
+    {
         let has2: bool = i + 1u64 < end;
         transition has2 {
             true -> check_slash2(src, i, end),
@@ -116,38 +176,67 @@ requires end <= src.length terminates? {
         }
     }
 
-    machine check_slash2(src: @[u8], i: u64, end: u64) -> RawStep
-    requires i < end, i + 1u64 < end, end <= src.length terminates? {
+    machine check_slash2(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires i < end, i + 1u64 < end, end <= src.length
+        terminates?
+    {
         let b1: u8 = src[i + 1u64];
         transition b1 {
             47u8 -> skip_line_cmt(src, i + 2u64, end),
             42u8 -> skip_blk_cmt(src, i, i + 2u64, end, 1u64),
-            37u8 -> ok_step(|lex|::TOK_SLASH_PCT, i, i + 2u64),
-            124u8 -> ok_step(|lex|::TOK_SLASH_PIPE, i, i + 2u64),
-            33u8 -> ok_step(|lex|::TOK_SLASH_BANG, i, i + 2u64),
-            _ -> ok_step(|lex|::TOK_SLASH, i, i + 1u64)
+            _ -> scan_punctuation(src, i, end)
         }
     }
 
-    machine skip_line_cmt(src: @[u8], i: u64, end: u64) -> RawStep
-    requires i <= end, end <= src.length terminates? {
+    machine skip_line_cmt(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires i <= end, end <= src.length
+        terminates?
+    {
         let hit: u64 = |sscan|::find_nl_simd(src, i, end);
         transition hit < end {
             true -> skip_trivia(src, hit + 1u64, end),
-            _ -> RawStep { ok: true, tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 }, next_pos: end }
+            _ -> RawStep {
+                    ok: true,
+                    tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 },
+                    next_pos: end
+                }
         }
     }
 
-    machine skip_blk_cmt(src: @[u8], start_pos: u64, i: u64, end: u64, depth: u64) -> RawStep
-    requires i <= end, end <= src.length terminates? {
+    machine skip_blk_cmt(
+        src: @[u8],
+        start_pos: u64,
+        i: u64,
+        end: u64,
+        depth: u64
+    ) -> RawStep
+        requires i <= end, end <= src.length
+        terminates?
+    {
         transition depth == 0u64 {
             true -> skip_trivia(src, i, end),
             _ -> seek_bc(src, start_pos, i, end, depth)
         }
     }
 
-    machine seek_bc(src: @[u8], start_pos: u64, i: u64, end: u64, depth: u64) -> RawStep
-    requires i <= end, end <= src.length, depth > 0u64 terminates? {
+    machine seek_bc(
+        src: @[u8],
+        start_pos: u64,
+        i: u64,
+        end: u64,
+        depth: u64
+    ) -> RawStep
+        requires i <= end, end <= src.length, depth > 0u64
+        terminates?
+    {
         let hit: u64 = |sscan|::find_blk_cmt_stop_simd(src, i, end);
         transition end >= 2u64 && hit <= end - 2u64 {
             true -> step_bc(src, start_pos, hit, end, depth),
@@ -155,8 +244,16 @@ requires end <= src.length terminates? {
         }
     }
 
-    machine step_bc(src: @[u8], start_pos: u64, i: u64, end: u64, depth: u64) -> RawStep
-    requires i < end, i + 1u64 < end, end <= src.length, depth > 0u64 terminates? {
+    machine step_bc(
+        src: @[u8],
+        start_pos: u64,
+        i: u64,
+        end: u64,
+        depth: u64
+    ) -> RawStep
+        requires i < end, i + 1u64 < end, end <= src.length, depth > 0u64
+        terminates?
+    {
         let a: u8 = src[i];
         let b: u8 = src[i + 1u64];
         transition {
@@ -166,47 +263,42 @@ requires end <= src.length terminates? {
         }
     }
 
-    machine scan_ident(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
-    requires start < end, i > start, i <= end, end <= src.length terminates? {
+    machine scan_ident(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i <= end, end <= src.length
+        terminates?
+    {
         transition i < end && is_ident_cont(src[i]) {
             true -> scan_ident(src, start, i + 1u64, end),
             _ -> finish_ident(src, start, i)
         }
     }
 
-    machine finish_ident(src: @[u8], start: u64, end_p: u64) -> RawStep
-    requires end_p > start, end_p <= src.length terminates? {
+    machine finish_ident(
+        src: @[u8],
+        start: u64,
+        end_p: u64
+    ) -> RawStep
+        requires end_p > start, end_p <= src.length
+        terminates?
+    {
         let k: u16 = |ftab|::classify_keyword_fast(src, start, end_p - start);
         ok_step(k, start, end_p)
     }
 
-    machine scan_num(src: @[u8], start: u64, i: u64, end: u64, is_flt: bool) -> RawStep
-    requires start < end, i >= start, i <= end, end <= src.length terminates? {
-        transition i < end {
-            true -> step_num(src, start, i, end, is_flt),
-            _ -> finish_num(start, i, is_flt)
-        }
-    }
-
-    machine step_num(src: @[u8], start: u64, i: u64, end: u64, is_flt: bool) -> RawStep
-    requires start < end, i >= start, i < end, end <= src.length terminates? {
-        let b: u8 = src[i];
-        let dot_flt: bool = !is_flt && b == 46u8 && i + 1u64 < end && is_digit(src[i + 1u64]);
-        transition {
-            is_ident_cont(b) -> scan_num(src, start, i + 1u64, end, is_flt),
-            dot_flt -> scan_num(src, start, i + 2u64, end, true),
-            _ -> finish_num(start, i, is_flt)
-        }
-    }
-
-    machine finish_num(start: u64, end_p: u64, is_flt: bool) -> RawStep
-    requires end_p >= start terminates? {
-        let k: u16 = match is_flt { true -> |lex|::TOK_FLOAT, _ -> |lex|::TOK_INT };
-        ok_step(k, start, end_p)
-    }
-
-    machine scan_str(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
-    requires start < end, i > start, i <= end, end <= src.length terminates? {
+    machine scan_str(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i <= end, end <= src.length
+        terminates?
+    {
         let hit: u64 = |sscan|::find_str_stop_simd(src, i, end);
         transition hit < end {
             true -> step_str(src, start, hit, end),
@@ -214,8 +306,15 @@ requires end <= src.length terminates? {
         }
     }
 
-    machine step_str(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
-    requires start < end, i > start, i < end, end <= src.length terminates? {
+    machine step_str(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i < end, end <= src.length
+        terminates?
+    {
         let b: u8 = src[i];
         transition {
             b == 34u8 -> ok_step(|lex|::TOK_STRING, start, i + 1u64),
@@ -225,259 +324,343 @@ requires end <= src.length terminates? {
         }
     }
 
-    machine scan_tick(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
-    requires start < end, i > start, i <= end, end <= src.length terminates? {
+    machine scan_tick(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i <= end, end <= src.length
+        terminates?
+    {
         transition i < end && is_ident_start(src[i]) {
             true -> scan_tick_rest(src, start, i + 1u64, end),
             _ -> fail_step(start)
         }
     }
 
-    machine scan_tick_rest(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
-    requires start < end, i > start, i <= end, end <= src.length terminates? {
+    machine scan_tick_rest(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i <= end, end <= src.length
+        terminates?
+    {
         transition i < end && is_ident_cont(src[i]) {
             true -> scan_tick_rest(src, start, i + 1u64, end),
             _ -> ok_step(|lex|::TOK_TICK_IDENT, start, i)
         }
     }
+}
 
-    machine scan_multi_punct(src: @[u8], i: u64, end: u64, b: u8) -> RawStep
-    requires i < end, end <= src.length terminates? {
-        let has2: bool = i + 1u64 < end;
-        transition has2 {
-            true -> check_multi2(src, i, end, b),
-            _ -> ok_step(|ftab|::SINGLE_TOK_KIND[b as u64] as u16, i, i + 1u64)
-        }
+machine scan_number(
+    src: @[u8],
+    i: u64,
+    end: u64
+) -> RawStep
+    requires i < end && end <= src.length
+    terminates?
+{
+    let bounded: @[u8] = @src[0u64..end];
+    let number: |numbers|::ScannedNumericLiteral = |numbers|::scan_number(bounded, i);
+    transition number.end_offset > i {
+        true ->
+            ok_step(
+                match number.kind == |numbers|::NUM_KIND_FLOAT {
+                    true -> |lex|::TOK_FLOAT,
+                    _ -> |lex|::TOK_INT
+                },
+                i,
+                number.end_offset
+            ),
+        _ -> fail_step(i)
     }
+}
 
-    machine check_multi2(src: @[u8], i: u64, end: u64, b: u8) -> RawStep
-    requires i < end, i + 1u64 < end, end <= src.length terminates? {
-        let b1: u8 = src[i + 1u64];
-        let w16: u16 = (b as u16) | ((b1 as u16) <<% 8u16);
-        let slot: u64 = |ftab|::fast_slot(w16, 2u64);
-        let is_op2: bool = |ftab|::KW_LEN[slot] == 2u8 && (((|ftab|::KW_WORD[slot] % 65536u64) as u16) == w16);
-        transition {
-            is_op2 -> ok_step(|ftab|::KW_KIND[slot] as u16, i, i + 2u64),
-            b == 60u8 && b1 == 60u8 -> check_shl3(src, i, end),
-            b == 62u8 && b1 == 62u8 -> check_shr3(src, i, end),
-            b == 46u8 && b1 == 46u8 -> check_dot3(src, i, end),
-            _ -> ok_step(|ftab|::SINGLE_TOK_KIND[b as u64] as u16, i, i + 1u64)
-        }
+machine pair_kind(
+    first: u8,
+    second: u8
+) -> u16
+    terminates?
+{
+    let word: u16 = (first as u16) | ((second as u16) <<% 8u16);
+    let slot: u64 = |ftab|::fast_slot(word, 2u64);
+    let hit: bool = |ftab|::KW_LEN[slot] == 2u8 && ((|ftab|::KW_WORD[slot] % 65536u64) as u16) == word;
+    transition {
+        hit -> |ftab|::KW_KIND[slot] as u16,
+        first == 60u8 && second == 60u8 -> |lex|::TOK_SHL,
+        first == 46u8 && second == 46u8 -> |lex|::TOK_DOT2,
+        second == 61u8 -> assignment_kind(first),
+        _ -> |lex|::TOK_EOF
     }
+}
 
-    machine check_shl3(src: @[u8], i: u64, end: u64) -> RawStep
-    requires i < end, i + 1u64 < end, end <= src.length terminates? {
-        transition i + 2u64 < end {
-            true -> match_shl3(src, i),
-            _ -> ok_step(|lex|::TOK_SHL, i, i + 2u64)
-        }
+// Local token kinds for compound assignments, alongside the source token vocabulary.
+public const TOK_PLUS_EQ: u16 = 107u16;
+public const TOK_MINUS_EQ: u16 = 108u16;
+public const TOK_STAR_EQ: u16 = 109u16;
+public const TOK_SLASH_EQ: u16 = 110u16;
+public const TOK_PERCENT_EQ: u16 = 111u16;
+
+machine assignment_kind(
+    first: u8
+) -> u16
+    terminates?
+{
+    match first {
+        43u8 -> TOK_PLUS_EQ,
+        45u8 -> TOK_MINUS_EQ,
+        42u8 -> TOK_STAR_EQ,
+        47u8 -> TOK_SLASH_EQ,
+        37u8 -> TOK_PERCENT_EQ,
+        _ -> |lex|::TOK_EOF
     }
+}
 
-    machine match_shl3(src: @[u8], i: u64) -> RawStep
-    requires src.length >= 3u64 && i <= src.length - 3u64 terminates? {
-        transition src[i + 2u64] {
-            37u8 -> ok_step(|lex|::TOK_SHL_PCT, i, i + 3u64),
-            124u8 -> ok_step(|lex|::TOK_SHL_PIPE, i, i + 3u64),
-            33u8 -> ok_step(|lex|::TOK_SHL_BANG, i, i + 3u64),
-            _ -> ok_step(|lex|::TOK_SHL, i, i + 2u64)
-        }
+machine triple_kind(
+    first: u8,
+    second: u8,
+    third: u8
+) -> u16
+    terminates?
+{
+    transition {
+        first == 46u8 && second == 46u8 && third == 61u8 -> |lex|::TOK_DOT2EQ,
+        first == 60u8 && second == 60u8 ->
+            match third {
+                37u8 -> |lex|::TOK_SHL_PCT,
+                124u8 -> |lex|::TOK_SHL_PIPE,
+                33u8 -> |lex|::TOK_SHL_BANG,
+                _ -> |lex|::TOK_EOF
+            },
+        _ -> |lex|::TOK_EOF
     }
+}
 
-    machine check_shr3(src: @[u8], i: u64, end: u64) -> RawStep
-    requires i < end, i + 1u64 < end, end <= src.length terminates? {
-        transition i + 2u64 < end {
-            true -> match_shr3(src, i),
-            _ -> ok_step(|lex|::TOK_SHR, i, i + 2u64)
-        }
-    }
-
-    machine match_shr3(src: @[u8], i: u64) -> RawStep
-    requires src.length >= 3u64 && i <= src.length - 3u64 terminates? {
-        transition src[i + 2u64] {
-            37u8 -> ok_step(|lex|::TOK_SHR_PCT, i, i + 3u64),
-            124u8 -> ok_step(|lex|::TOK_SHR_PIPE, i, i + 3u64),
-            33u8 -> ok_step(|lex|::TOK_SHR_BANG, i, i + 3u64),
-            _ -> ok_step(|lex|::TOK_SHR, i, i + 2u64)
-        }
-    }
-
-    machine check_dot3(src: @[u8], i: u64, end: u64) -> RawStep
-    requires i < end, i + 1u64 < end, end <= src.length terminates? {
-        transition i + 2u64 < end && src[i + 2u64] == 61u8 {
-            true -> ok_step(|lex|::TOK_DOT2EQ, i, i + 3u64),
-            _ -> ok_step(|lex|::TOK_DOT2, i, i + 2u64)
-        }
+machine scan_punctuation(
+    src: @[u8],
+    i: u64,
+    end: u64
+) -> RawStep
+    requires i < end && end <= src.length
+    terminates?
+{
+    let first: u8 = src[i];
+    let second: u8 = match i + 1u64 < end {
+        true -> src[i + 1u64],
+        _ -> 0u8
+    };
+    let third: u8 = match i + 1u64 < end && i + 2u64 < end {
+        true -> src[i + 2u64],
+        _ -> 0u8
+    };
+    let triple: u16 = triple_kind(first, second, third);
+    let pair: u16 = pair_kind(first, second);
+    transition {
+        first == 46u8 && is_digit(second) -> scan_number(src, i, end),
+        triple != |lex|::TOK_EOF && i + 1u64 < end && i + 2u64 < end -> ok_step(triple, i, i + 3u64),
+        pair != |lex|::TOK_EOF && i + 1u64 < end -> ok_step(pair, i, i + 2u64),
+        _ -> ok_step(|ftab|::SINGLE_TOK_KIND[first as u64] as u16, i, i + 1u64)
     }
 }
 
 // --- Stage 2: 64-byte Bitmask Chunk Preparation ---
 
-data PreparedChunk [copy] {
-    starts: u64;
-    ident_cont: u64;
-    digit: u64;
-    merged_op2: u64;
-    bad: u64;
-    last_bit: u64;
-}
-
-data MergePairState [copy] {
-    starts: u64;
-    merged_op2: u64;
-    bad: u64;
-}
-
-machine scan_bad_digits(win: @[u8], ident_cont: u64, ds: u64, acc: u64) -> u64
-requires win.length == 72u64 terminates? {
+machine scan_bad_digits(
+    win: @[u8],
+    ident_cont: u64,
+    exponents: u64,
+    ds: u64,
+    acc: u64
+) -> u64
+    requires win.length == 72u64
+    terminates?
+{
     transition ds != 0u64 {
-        true -> step_digit(win, ident_cont, ds, acc),
+        true -> step_digit(win, ident_cont, exponents, ds, acc),
         _ -> acc
     }
 
-    machine step_digit(win: @[u8], ident_cont: u64, ds: u64, acc: u64) -> u64
-    requires win.length == 72u64 && ds != 0u64 terminates? {
+    machine step_digit(
+        win: @[u8],
+        ident_cont: u64,
+        exponents: u64,
+        ds: u64,
+        acc: u64
+    ) -> u64
+        requires win.length == 72u64 && ds != 0u64
+        terminates?
+    {
         let d: u64 = |int_ops|::trailing_zeros_u64(ds) % 64u64;
         let next_ds: u64 = ds & (ds -% 1u64);
         let rem: u64 = (~ident_cont) >> d;
         transition rem == 0u64 {
-            true -> scan_bad_digits(win, ident_cont, next_ds, acc | (1u64 <<% d)),
-            _ -> check_dot(win, ident_cont, next_ds, d, rem, acc)
+            true -> scan_bad_digits(win, ident_cont, exponents, next_ds, acc | (1u64 <<% d)),
+            _ -> check_dot(win, ident_cont, exponents, next_ds, d, rem, acc)
         }
     }
 
-    machine check_dot(win: @[u8], ident_cont: u64, next_ds: u64, d: u64, rem: u64, acc: u64) -> u64
-    requires win.length == 72u64 && d < 64u64 terminates? {
+    machine check_dot(
+        win: @[u8],
+        ident_cont: u64,
+        exponents: u64,
+        next_ds: u64,
+        d: u64,
+        rem: u64,
+        acc: u64
+    ) -> u64
+        requires win.length == 72u64 && d < 64u64
+        terminates?
+    {
         let run: u64 = |int_ops|::trailing_zeros_u64(rem) % 64u64;
         let end_bit: u64 = d + run;
         let is_dot: bool = end_bit < 64u64 && win[end_bit] == 46u8;
-        let next_acc: u64 = match is_dot { true -> acc | (1u64 <<% d), _ -> acc };
-        scan_bad_digits(win, ident_cont, next_ds, next_acc)
+        let run_mask: u64 = (1u64 <<% run) -% 1u64;
+        let may_exponent: bool = ((exponents >> d) & run_mask) != 0u64;
+        let next_acc: u64 = match is_dot || may_exponent {
+            true -> acc | (1u64 <<% d),
+            _ -> acc
+        };
+        scan_bad_digits(win, ident_cont, exponents, next_ds, next_acc)
     }
 }
 
-machine merge_maybe_pairs(
-    win: @[u8],
-    pm: u64,
-    starts: u64,
-    merged_op2: u64,
-    bad: u64
-) -> MergePairState
-requires win.length == 72u64 terminates? {
-    transition pm != 0u64 {
-        true -> step_pm(win, pm, starts, merged_op2, bad),
-        _ -> MergePairState { starts: starts, merged_op2: merged_op2, bad: bad }
+data OperatorStarts [copy] {
+    pairs: u64;
+    triples: u64;
+}
+
+data PreparedChunk [copy] {
+    starts: u64;
+    ident_cont: u64;
+    digit: u64;
+    operators: OperatorStarts;
+    bad: u64;
+    radix: u64;
+    last_bit: u64;
+}
+
+// Check only radix prefixes that start an active token. Read through the
+// entire literal so a split beyond the current window still takes the bridge.
+machine has_split_radix(
+    src: @[u8],
+    pos: u64,
+    end: u64,
+    candidates: u64
+) -> bool
+    requires end >= 72u64 && pos <= end - 72u64 && end <= src.length
+    terminates?
+{
+    transition candidates != 0u64 {
+        true -> check_candidate(src, pos, end, candidates),
+        _ -> false
     }
 
-    machine step_pm(
-        win: @[u8],
-        pm: u64,
-        starts: u64,
-        merged_op2: u64,
-        bad: u64
-    ) -> MergePairState
-    requires win.length == 72u64 && pm != 0u64 terminates? {
-        let p: u64 = |int_ops|::trailing_zeros_u64(pm) % 64u64;
-        let b0: u8 = win[p];
-        let b1: u8 = win[p + 1u64];
-        let w16: u16 = (b0 as u16) | ((b1 as u16) <<% 8u16);
-        let slot: u64 = |ftab|::fast_slot(w16, 2u64);
-        let is_op2: bool = |ftab|::KW_LEN[slot] == 2u8 && (((|ftab|::KW_WORD[slot] % 65536u64) as u16) == w16);
-        let is_special2: bool =
-            (b0 == 47u8 && (b1 == 47u8 || b1 == 42u8))
-            || (b0 == 60u8 && b1 == 60u8)
-            || (b0 == 62u8 && b1 == 62u8)
-            || (b0 == 46u8 && b1 == 46u8);
-        let p_bit: u64 = 1u64 <<% p;
-        let p1_bit: u64 = match p < 63u64 { true -> 1u64 <<% (p + 1u64), _ -> 0u64 };
-        let pm_cleared: u64 = pm & (pm -% 1u64);
-        transition {
-            is_op2 -> merge_maybe_pairs(
-                win, pm_cleared & (~p1_bit),
-                starts & (~p1_bit), merged_op2 | p_bit, bad & (~(p_bit | p1_bit))
-            ),
-            is_special2 -> merge_maybe_pairs(
-                win, pm_cleared & (~p1_bit),
-                starts, merged_op2, bad
-            ),
-            _ -> merge_maybe_pairs(
-                win, pm_cleared,
-                starts, merged_op2, bad & (~p_bit)
-            )
+    machine check_candidate(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        candidates: u64
+    ) -> bool
+        requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && candidates != 0u64
+        terminates?
+    {
+        let lane: u64 = |int_ops|::trailing_zeros_u64(candidates) % 64u64;
+        let bounded: @[u8] = @src[0u64..end];
+        let number: |numbers|::ScannedNumericLiteral = |numbers|::scan_number(bounded, pos + lane);
+        let offset: u64 = number.end_offset;
+        transition offset < end && is_digit(src[offset]) {
+            true -> true,
+            _ -> has_split_radix(src, pos, end, candidates & (candidates -% 1u64))
         }
     }
 }
 
-machine prepare_chunk64(win: @[u8]) -> PreparedChunk
-requires win.length == 72u64
-ensures result.last_bit <= 64u64 terminates? {
+machine prepare_chunk64(
+    win: @[u8]
+) -> PreparedChunk
+    requires win.length == 72u64
+    ensures result.last_bit <= 64u64
+    terminates?
+{
     let m: |sscan|::ChunkMasks = |sscan|::classify_chunk64(win, 0u64);
     let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
     let other: u64 = ~(m.ws | m.ident_cont);
     let starts0: u64 = id_starts | other;
-    transition starts0 == 0u64 {
-        true -> PreparedChunk {
-            starts: 0u64,
-            ident_cont: m.ident_cont,
-            digit: m.digit,
-            merged_op2: 0u64,
-            bad: 0u64,
-            last_bit: 64u64
-        },
-        _ -> finish_prepare(win, m, id_starts, starts0)
+    let pairs: u64 = m.operators.pairs;
+    let triples: u64 = m.operators.triples;
+    let continuations: u64 = (pairs <<% 1u64) | (triples <<% 2u64);
+    let starts: u64 = starts0 & (~continuations);
+
+    // Enter the scalar bridge at the earliest operator whose continuation
+    // overlaps a later candidate or belongs to the next chunk.
+    let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
+    let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
+    let always_complex: u64 = ~(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
+    let digit_starts: u64 = id_starts & m.digit;
+    let bad_digits: u64 = match digit_starts != 0u64 && (m.maybe_multi | m.operators.exponents) != 0u64 {
+        true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
+        _ -> 0u64
+    };
+    let last_bit: u64 = match starts != 0u64 {
+        true -> 63u64 - (|int_ops|::leading_zeros_u64(starts) % 64u64),
+        _ -> 64u64
+    };
+    PreparedChunk {
+        starts: starts,
+        ident_cont: m.ident_cont,
+        digit: m.digit,
+        operators: OperatorStarts { pairs: pairs, triples: triples },
+        bad: starts & (always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits),
+        radix: digit_starts & m.operators.short_radix,
+        last_bit: last_bit
     }
+}
 
-    machine finish_prepare(
-        win: @[u8],
-        m: |sscan|::ChunkMasks,
-        id_starts: u64,
-        starts0: u64
-    ) -> PreparedChunk
-    requires win.length == 72u64 && starts0 != 0u64
-    ensures result.last_bit < 64u64 terminates? {
-        let always_complex: u64 = ~(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
-        let cc: u64 = m.colon & (m.colon >> 1u64);
-        let aa: u64 = m.amp & (m.amp >> 1u64);
-        let pair_iso: u64 = cc | aa;
-        let has_triple: bool = ((cc & (cc >> 1u64)) | (aa & (aa >> 1u64))) != 0u64;
-        let bad_iso: u64 = match has_triple { true -> pair_iso, _ -> 0u64 };
-        let merged_iso: u64 = match has_triple { true -> 0u64, _ -> pair_iso };
-        let starts1: u64 = match has_triple { true -> starts0, _ -> starts0 & (~(pair_iso <<% 1u64)) };
-
-        let digit_starts: u64 = id_starts & m.digit;
-        let bad_digit_trigger: u64 = m.ident_cont & (m.maybe_multi >> 1u64);
-        let bad_digits: u64 = match digit_starts != 0u64 && bad_digit_trigger != 0u64 {
-            true -> scan_bad_digits(win, m.ident_cont, digit_starts, 0u64),
-            _ -> 0u64
-        };
-
-        let maybe_pair: u64 = m.maybe_multi & (m.maybe_multi >> 1u64);
-        let bad0: u64 = always_complex | maybe_pair | bad_digits | bad_iso;
-        let merged: MergePairState = match maybe_pair != 0u64 {
-            true -> merge_maybe_pairs(win, maybe_pair, starts1, merged_iso, bad0),
-            _ -> MergePairState { starts: starts1, merged_op2: merged_iso, bad: bad0 }
-        };
-
-        let lz: u64 = |int_ops|::leading_zeros_u64(merged.starts) % 64u64;
-        let last_bit: u64 = 63u64 - lz;
-        PreparedChunk {
-            starts: merged.starts,
-            ident_cont: m.ident_cont,
-            digit: m.digit,
-            merged_op2: merged.merged_op2,
-            bad: merged.bad,
-            last_bit: last_bit
-        }
+machine operator_at(
+    win: @[u8],
+    lane: u64,
+    operators: OperatorStarts
+) -> |lex|::Token
+    requires win.length == 72u64 && lane < 64u64
+    terminates?
+{
+    let first: u8 = win[lane];
+    let second: u8 = win[lane + 1u64];
+    transition (operators.triples & (1u64 <<% lane)) != 0u64 {
+        true -> |lex|::Token {
+                kind: triple_kind(first, second, win[lane + 2u64]),
+                start: lane,
+                len: 3u64
+            },
+        _ -> |lex|::Token { kind: pair_kind(first, second), start: lane, len: 2u64 }
     }
 }
 
 // --- Public Pull-Stream API (`TokenCursor`) ---
 
-public machine cursor_peek(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex|::Token terminates? {
+public machine cursor_peek(
+    src: @[u8],
+    cur: @mutable |ing|::TokenCursor
+) -> |lex|::Token
+    terminates?
+{
     transition cur.has_peek {
-        true -> |lex|::Token { kind: cur.peek_kind, start: cur.peek_start, len: cur.peek_len },
+        true -> |lex|::Token {
+                kind: cur.peek_kind,
+                start: cur.peek_start,
+                len: cur.peek_len
+            },
         _ -> fill_peek(src, cur)
     }
-    machine fill_peek(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex|::Token terminates? {
+    machine fill_peek(
+        src: @[u8],
+        cur: @mutable |ing|::TokenCursor
+    ) -> |lex|::Token
+        terminates?
+    {
         let p: u64 = cur.pos;
         let e: u64 = cur.end;
         transition cur.err || e > src.length {
@@ -485,8 +668,15 @@ public machine cursor_peek(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex
             _ -> do_scan(src, cur, p, e)
         }
     }
-    machine do_scan(src: @[u8], cur: @mutable |ing|::TokenCursor, p: u64, e: u64) -> |lex|::Token
-    requires e <= src.length terminates? {
+    machine do_scan(
+        src: @[u8],
+        cur: @mutable |ing|::TokenCursor,
+        p: u64,
+        e: u64
+    ) -> |lex|::Token
+        requires e <= src.length
+        terminates?
+    {
         let st: RawStep = scan_one_raw(src, p, e);
         match st.ok {
             true -> {
@@ -506,23 +696,37 @@ public machine cursor_peek(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex
     }
 }
 
-public machine cursor_next(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex|::Token terminates? {
+public machine cursor_next(
+    src: @[u8],
+    cur: @mutable |ing|::TokenCursor
+) -> |lex|::Token
+    terminates?
+{
     let tok: |lex|::Token = cursor_peek(src, cur);
     match !cur.err && cur.has_peek {
         true -> {
             cur.pos = cur.peek_next_pos;
             cur.has_peek = false;
             match tok.kind != |lex|::TOK_EOF && cur.tokens_yielded < 4294967295u32 {
-                true -> { cur.tokens_yielded = cur.tokens_yielded + 1; },
-                _ -> {}
+                true -> {
+                    cur.tokens_yielded = cur.tokens_yielded + 1;
+                },
+                _ -> {
+                }
             };
         },
-        _ -> {}
+        _ -> {
+        }
     };
     tok
 }
 
-machine sat_add_u32_u64(cur: u32, delta: u64) -> u32 terminates? {
+machine sat_add_u32_u64(
+    cur: u32,
+    delta: u64
+) -> u32
+    terminates?
+{
     let cur64: u64 = cur as u64;
     let sum: u64 = cur64 +% delta;
     match sum < cur64 || sum > 4294967295u64 {
@@ -533,13 +737,25 @@ machine sat_add_u32_u64(cur: u32, delta: u64) -> u32 terminates? {
 
 // Pull-count every token in `src[start..end]` with zero token-array buffering,
 // accelerated by 64-byte in-register SIMD bitmask classification.
-public machine cursor_drain_count(src: @[u8], start: u64, end: u64) -> |ing|::TokenCursor terminates? {
+public machine cursor_drain_count(
+    src: @[u8],
+    start: u64,
+    end: u64
+) -> |ing|::TokenCursor
+    terminates?
+{
     transition end > src.length || start > end {
         true -> cursor_init_range(start, end),
         _ -> loop_count(src, start, end, 0u32)
     }
 
-    machine make_ok_cursor(pos: u64, end: u64, count: u32) -> |ing|::TokenCursor terminates? {
+    machine make_ok_cursor(
+        pos: u64,
+        end: u64,
+        count: u32
+    ) -> |ing|::TokenCursor
+        terminates?
+    {
         |ing|::TokenCursor {
             pos: pos,
             end: end,
@@ -554,7 +770,14 @@ public machine cursor_drain_count(src: @[u8], start: u64, end: u64) -> |ing|::To
         }
     }
 
-    machine make_err_cursor(pos: u64, end: u64, count: u32, err_pos: u64) -> |ing|::TokenCursor terminates? {
+    machine make_err_cursor(
+        pos: u64,
+        end: u64,
+        count: u32,
+        err_pos: u64
+    ) -> |ing|::TokenCursor
+        terminates?
+    {
         |ing|::TokenCursor {
             pos: pos,
             end: end,
@@ -569,31 +792,63 @@ public machine cursor_drain_count(src: @[u8], start: u64, end: u64) -> |ing|::To
         }
     }
 
-    machine loop_count(src: @[u8], pos: u64, end: u64, count: u32) -> |ing|::TokenCursor
-    requires pos <= end, end <= src.length terminates? {
+    machine loop_count(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        count: u32
+    ) -> |ing|::TokenCursor
+        requires pos <= end, end <= src.length
+        terminates?
+    {
         transition end >= 72u64 && pos <= end - 72u64 {
             true -> step_chunk64(src, pos, end, count),
             _ -> tail_count(src, pos, end, count)
         }
     }
 
-    machine step_chunk64(src: @[u8], pos: u64, end: u64, count: u32) -> |ing|::TokenCursor
-    requires end >= 72u64 && pos <= end - 72u64 && end <= src.length terminates? {
+    machine step_chunk64(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        count: u32
+    ) -> |ing|::TokenCursor
+        requires end >= 72u64 && pos <= end - 72u64 && end <= src.length
+        terminates?
+    {
         let win: @[u8] = @src[pos..(pos + 72u64)];
         let ch: PreparedChunk = prepare_chunk64(win);
-        transition ch.last_bit < 64u64 {
-            true -> process_chunk(src, pos, end, count, ch),
+        transition {
+            has_split_radix(src, pos, end, ch.radix) -> tail_count(src, pos, end, count),
+            ch.last_bit < 64u64 -> process_chunk(src, pos, end, count, ch),
             _ -> loop_count(src, pos + 64u64, end, count)
         }
     }
 
-    machine process_chunk(src: @[u8], pos: u64, end: u64, count: u32, ch: PreparedChunk) -> |ing|::TokenCursor
-    requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64 terminates? {
+    machine process_chunk(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        count: u32,
+        ch: PreparedChunk
+    ) -> |ing|::TokenCursor
+        requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64
+        terminates?
+    {
         let p_end: u64 = pos + 72u64;
         let has_bad: bool = ch.bad != 0u64;
-        let first_bad: u64 = match has_bad { true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64), _ -> 64u64 };
-        let stop_bit: u64 = match first_bad < ch.last_bit { true -> first_bad, _ -> ch.last_bit };
-        let prefix_mask: u64 = match stop_bit > 0u64 { true -> ((1u64 <<% stop_bit) -% 1u64), _ -> 0u64 };
+        let first_bad: u64 = match has_bad {
+            true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
+            _ -> 64u64
+        };
+        let stop_bit: u64 = match first_bad < ch.last_bit {
+            true -> first_bad,
+            _ -> ch.last_bit
+        };
+        let prefix_mask: u64 = match stop_bit > 0u64 {
+            true -> ((1u64 <<% stop_bit) -% 1u64),
+            _ -> 0u64
+        };
         let added: u64 = |sscan|::popcount_u64(ch.starts & prefix_mask);
         let next_count: u32 = sat_add_u32_u64(count, added);
         transition {
@@ -603,8 +858,15 @@ public machine cursor_drain_count(src: @[u8], start: u64, end: u64) -> |ing|::To
         }
     }
 
-    machine handle_scalar_step(src: @[u8], pos: u64, end: u64, count: u32) -> |ing|::TokenCursor
-    requires pos <= end, end <= src.length terminates? {
+    machine handle_scalar_step(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        count: u32
+    ) -> |ing|::TokenCursor
+        requires pos <= end, end <= src.length
+        terminates?
+    {
         let st: RawStep = scan_one_raw(src, pos, end);
         transition {
             !st.ok -> make_err_cursor(pos, end, count, st.next_pos),
@@ -614,8 +876,15 @@ public machine cursor_drain_count(src: @[u8], start: u64, end: u64) -> |ing|::To
         }
     }
 
-    machine tail_count(src: @[u8], pos: u64, end: u64, count: u32) -> |ing|::TokenCursor
-    requires pos <= end, end <= src.length terminates? {
+    machine tail_count(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        count: u32
+    ) -> |ing|::TokenCursor
+        requires pos <= end, end <= src.length
+        terminates?
+    {
         let st: RawStep = scan_one_raw(src, pos, end);
         transition {
             !st.ok -> make_err_cursor(pos, end, count, st.next_pos),
@@ -639,9 +908,17 @@ public machine lex_compact_soa(
     kinds: @mutable [u8],
     starts: @mutable [u32],
     lens: @mutable [u32]
-) -> CompactLexResult terminates? {
-    let cap0: u64 = match kinds.length < starts.length { true -> kinds.length, _ -> starts.length };
-    let cap: u64 = match cap0 < lens.length { true -> cap0, _ -> lens.length };
+) -> CompactLexResult
+    terminates?
+{
+    let cap0: u64 = match kinds.length < starts.length {
+        true -> kinds.length,
+        _ -> starts.length
+    };
+    let cap: u64 = match cap0 < lens.length {
+        true -> cap0,
+        _ -> lens.length
+    };
     transition end > src.length || start > end {
         true -> CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
         _ -> loop_soa(src, start, end, kinds, starts, lens, cap, 0u64)
@@ -657,7 +934,9 @@ public machine lex_compact_soa(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap terminates? {
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap
+        terminates?
+    {
         transition end >= 72u64 && pos <= end - 72u64 {
             true -> step_chunk64(src, pos, end, kinds, starts, lens, cap, out_len),
             _ -> tail_soa(src, pos, end, kinds, starts, lens, cap, out_len)
@@ -674,11 +953,14 @@ public machine lex_compact_soa(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && cap <= kinds.length && cap <= starts.length && cap <= lens.length && out_len <= cap terminates? {
+        requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && cap <= kinds.length && cap <= starts.length && cap <= lens.length && out_len <= cap
+        terminates?
+    {
         let win: @[u8] = @src[pos..(pos + 72u64)];
         let ch: PreparedChunk = prepare_chunk64(win);
-        transition ch.last_bit < 64u64 {
-            true -> dispatch_chunk(src, win, pos, end, kinds, starts, lens, cap, out_len, ch),
+        transition {
+            has_split_radix(src, pos, end, ch.radix) -> tail_soa(src, pos, end, kinds, starts, lens, cap, out_len),
+            ch.last_bit < 64u64 -> dispatch_chunk(src, win, pos, end, kinds, starts, lens, cap, out_len, ch),
             _ -> loop_soa(src, pos + 64u64, end, kinds, starts, lens, cap, out_len)
         }
     }
@@ -695,11 +977,30 @@ public machine lex_compact_soa(
         out_len: u64,
         ch: PreparedChunk
     ) -> CompactLexResult
-    requires win.length == 72u64 && end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && out_len <= cap terminates? {
+        requires win.length == 72u64
+            && end >= 72u64
+            && pos <= end - 72u64
+            && end <= src.length
+            && ch.last_bit < 64u64
+            && cap <= kinds.length
+            && cap <= starts.length
+            && cap <= lens.length
+            && out_len <= cap
+        terminates?
+    {
         let has_bad: bool = ch.bad != 0u64;
-        let first_bad: u64 = match has_bad { true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64), _ -> 64u64 };
-        let stop_bit: u64 = match first_bad < ch.last_bit { true -> first_bad, _ -> ch.last_bit };
-        let prefix_mask: u64 = match stop_bit > 0u64 { true -> ((1u64 <<% stop_bit) -% 1u64), _ -> 0u64 };
+        let first_bad: u64 = match has_bad {
+            true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
+            _ -> 64u64
+        };
+        let stop_bit: u64 = match first_bad < ch.last_bit {
+            true -> first_bad,
+            _ -> ch.last_bit
+        };
+        let prefix_mask: u64 = match stop_bit > 0u64 {
+            true -> ((1u64 <<% stop_bit) -% 1u64),
+            _ -> 0u64
+        };
         let valid: u64 = ch.starts & prefix_mask;
         let chunk_toks: u64 = |sscan|::popcount_u64(valid);
         transition chunk_toks <= cap - out_len {
@@ -722,9 +1023,19 @@ public machine lex_compact_soa(
         valid: u64,
         first_bad: u64
     ) -> CompactLexResult
-    requires win.length == 72u64 && end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && out_len <= cap terminates? {
+        requires win.length == 72u64
+            && end >= 72u64
+            && pos <= end - 72u64
+            && end <= src.length
+            && ch.last_bit < 64u64
+            && cap <= kinds.length
+            && cap <= starts.length
+            && cap <= lens.length
+            && out_len <= cap
+        terminates?
+    {
         let p_end: u64 = pos + 72u64;
-        let next_out: u64 = drain_bits(win, pos, valid, ch.ident_cont, ch.digit, ch.merged_op2, kinds, starts, lens, cap, out_len);
+        let next_out: u64 = drain_bits(win, pos, valid, ch.ident_cont, ch.digit, ch.operators, kinds, starts, lens, cap, out_len);
         transition {
             first_bad < ch.last_bit && first_bad < 64u64 -> handle_scalar_soa(src, p_end - (72u64 - first_bad), end, kinds, starts, lens, cap, next_out),
             ch.last_bit == 0u64 -> handle_scalar_soa(src, pos, end, kinds, starts, lens, cap, next_out),
@@ -738,17 +1049,19 @@ public machine lex_compact_soa(
         s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         starts: @mutable [u32],
         lens: @mutable [u32],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx <= cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx <= cap
+        ensures result <= cap
+        terminates?
+    {
         transition s != 0u64 && idx < cap {
-            true -> emit_one_bit(win, pos, s, ident_cont, digit, merged_op2, kinds, starts, lens, cap, idx),
+            true -> emit_one_bit(win, pos, s, ident_cont, digit, operators, kinds, starts, lens, cap, idx),
             _ -> idx
         }
     }
@@ -759,23 +1072,25 @@ public machine lex_compact_soa(
         s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         starts: @mutable [u32],
         lens: @mutable [u32],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && s != 0u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && s != 0u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
+        ensures result <= cap
+        terminates?
+    {
         let b: u64 = |int_ops|::trailing_zeros_u64(s) % 64u64;
         let next_s: u64 = s & (s -% 1u64);
         let is_id: bool = ((ident_cont >> b) & 1u64) != 0u64;
-        let is_op2: bool = ((merged_op2 >> b) & 1u64) != 0u64;
+        let is_operator: bool = ((operators.pairs >> b) & 1u64) != 0u64;
         transition {
-            is_id -> emit_ident_or_num(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, starts, lens, cap, idx),
-            is_op2 -> emit_op2(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, starts, lens, cap, idx),
-            _ -> emit_single(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, starts, lens, cap, idx)
+            is_id -> emit_ident_or_num(win, pos, b, next_s, ident_cont, digit, operators, kinds, starts, lens, cap, idx),
+            is_operator -> emit_operator(win, pos, b, next_s, ident_cont, digit, operators, kinds, starts, lens, cap, idx),
+            _ -> emit_single(win, pos, b, next_s, ident_cont, digit, operators, kinds, starts, lens, cap, idx)
         }
     }
 
@@ -786,68 +1101,77 @@ public machine lex_compact_soa(
         next_s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         starts: @mutable [u32],
         lens: @mutable [u32],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
+        ensures result <= cap
+        terminates?
+    {
         let raw_run: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> b) % 64u64;
         let max_run: u64 = 64u64 - b;
-        let tok_len: u64 = match raw_run >= 1u64 && raw_run <= max_run { true -> raw_run, _ -> 1u64 };
+        let tok_len: u64 = match raw_run >= 1u64 && raw_run <= max_run {
+            true -> raw_run,
+            _ -> 1u64
+        };
         let is_dig: bool = ((digit >> b) & 1u64) != 0u64;
         let kind: u8 = match is_dig {
             true -> (|lex|::TOK_INT as u8),
-            _ -> match tok_len >= 2u64 && tok_len <= 10u64 {
-                true -> {
-                    let word: u64 = |bytes|::load_u64_le(win, b);
-                    let w16: u16 = (word % 65536u64) as u16;
-                    let key: u32 = (w16 as u32) | (((tok_len % 256u64) as u32) <<% 16u32);
-                    let slot: u64 = (((key *% |ftab|::HASH_MULT) >> 25u32) as u64) % 128u64;
-                    let klen: u8 = |ftab|::KW_LEN[slot];
-                    let shift: u64 = (|ftab|::KW_SHIFT[slot] as u64) % 64u64;
-                    let matched: bool = (((word ^ |ftab|::KW_WORD[slot]) <<% shift) == 0u64);
-                    match matched && (klen as u64) == tok_len {
-                        true -> |ftab|::KW_KIND[slot],
-                        _ -> match matched && klen == 255u8 && tok_len <= 72u64 - b && |ftab|::verify_long_kw(win, b, tok_len) {
+            _ ->
+                match tok_len >= 2u64 && tok_len <= 10u64 {
+                    true -> {
+                        let word: u64 = |bytes|::load_u64_le(win, b);
+                        let w16: u16 = (word % 65536u64) as u16;
+                        let key: u32 = (w16 as u32) | (((tok_len % 256u64) as u32) <<% 16u32);
+                        let slot: u64 = (((key *% |ftab|::HASH_MULT) >> 25u32) as u64) % 128u64;
+                        let klen: u8 = |ftab|::KW_LEN[slot];
+                        let shift: u64 = (|ftab|::KW_SHIFT[slot] as u64) % 64u64;
+                        let matched: bool = (((word ^ |ftab|::KW_WORD[slot]) <<% shift) == 0u64);
+                        match matched && (klen as u64) == tok_len {
                             true -> |ftab|::KW_KIND[slot],
-                            _ -> (|lex|::TOK_IDENT as u8)
+                            _ ->
+                                match matched && klen == 255u8 && tok_len <= 72u64 - b && |ftab|::verify_long_kw(win, b, tok_len) {
+                                    true -> |ftab|::KW_KIND[slot],
+                                    _ -> (|lex|::TOK_IDENT as u8)
+                                }
                         }
-                    }
-                },
-                _ -> (|lex|::TOK_IDENT as u8)
-            }
+                    },
+                    _ -> (|lex|::TOK_IDENT as u8)
+                }
         };
         kinds[idx] = kind;
         starts[idx] = ((pos +% b) % 4294967296u64) as u32;
         lens[idx] = (tok_len % 4294967296u64) as u32;
-        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, starts, lens, cap, idx + 1u64)
+        drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, starts, lens, cap, idx + 1u64)
     }
 
-    machine emit_op2(
+    machine emit_operator(
         win: @[u8],
         pos: u64,
         b: u64,
         next_s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         starts: @mutable [u32],
         lens: @mutable [u32],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
-    ensures result <= cap terminates? {
-        let w16: u16 = (win[b] as u16) | ((win[b + 1u64] as u16) <<% 8u16);
-        kinds[idx] = |ftab|::KW_KIND[|ftab|::fast_slot(w16, 2u64)];
+        requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
+        ensures result <= cap
+        terminates?
+    {
+        let token: |lex|::Token = operator_at(win, b, operators);
+        kinds[idx] = (token.kind % 256u16) as u8;
         starts[idx] = ((pos +% b) % 4294967296u64) as u32;
-        lens[idx] = 2u32;
-        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, starts, lens, cap, idx + 1u64)
+        lens[idx] = (token.len % 4294967296u64) as u32;
+        drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, starts, lens, cap, idx + 1u64)
     }
 
     machine emit_single(
@@ -857,19 +1181,21 @@ public machine lex_compact_soa(
         next_s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         starts: @mutable [u32],
         lens: @mutable [u32],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx < cap
+        ensures result <= cap
+        terminates?
+    {
         kinds[idx] = |ftab|::SINGLE_TOK_KIND[win[b] as u64];
         starts[idx] = ((pos +% b) % 4294967296u64) as u32;
         lens[idx] = 1u32;
-        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, starts, lens, cap, idx + 1u64)
+        drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, starts, lens, cap, idx + 1u64)
     }
 
     machine handle_scalar_soa(
@@ -882,13 +1208,25 @@ public machine lex_compact_soa(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap terminates? {
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap
+        terminates?
+    {
         let st: RawStep = scan_one_raw(src, pos, end);
         transition {
-            !st.ok -> CompactLexResult { ok: false, count: out_len, err_pos: st.next_pos, overflow: false },
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
             st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
             out_len < cap -> store_and_loop(src, end, kinds, starts, lens, cap, out_len, st),
-            _ -> CompactLexResult { ok: false, count: out_len, err_pos: st.tok.start, overflow: true }
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
         }
     }
 
@@ -902,11 +1240,16 @@ public machine lex_compact_soa(
         out_len: u64,
         st: RawStep
     ) -> CompactLexResult
-    requires end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len < cap terminates? {
+        requires end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len < cap
+        terminates?
+    {
         kinds[out_len] = (st.tok.kind % 256u16) as u8;
         starts[out_len] = (st.tok.start % 4294967296u64) as u32;
         lens[out_len] = (st.tok.len % 4294967296u64) as u32;
-        let next_pos: u64 = match st.next_pos <= end { true -> st.next_pos, _ -> end };
+        let next_pos: u64 = match st.next_pos <= end {
+            true -> st.next_pos,
+            _ -> end
+        };
         loop_soa(src, next_pos, end, kinds, starts, lens, cap, out_len + 1u64)
     }
 
@@ -920,13 +1263,25 @@ public machine lex_compact_soa(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap terminates? {
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap
+        terminates?
+    {
         let st: RawStep = scan_one_raw(src, pos, end);
         transition {
-            !st.ok -> CompactLexResult { ok: false, count: out_len, err_pos: st.next_pos, overflow: false },
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
             st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
             out_len < cap -> store_and_tail(src, end, kinds, starts, lens, cap, out_len, st),
-            _ -> CompactLexResult { ok: false, count: out_len, err_pos: st.tok.start, overflow: true }
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
         }
     }
 
@@ -940,11 +1295,16 @@ public machine lex_compact_soa(
         out_len: u64,
         st: RawStep
     ) -> CompactLexResult
-    requires end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len < cap terminates? {
+        requires end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len < cap
+        terminates?
+    {
         kinds[out_len] = (st.tok.kind % 256u16) as u8;
         starts[out_len] = (st.tok.start % 4294967296u64) as u32;
         lens[out_len] = (st.tok.len % 4294967296u64) as u32;
-        let next_pos: u64 = match st.next_pos <= end { true -> st.next_pos, _ -> end };
+        let next_pos: u64 = match st.next_pos <= end {
+            true -> st.next_pos,
+            _ -> end
+        };
         tail_soa(src, next_pos, end, kinds, starts, lens, cap, out_len + 1u64)
     }
 }
@@ -961,21 +1321,37 @@ public machine lex_compact_soa_packed(
     kinds: @mutable [u8],
     packed_spans: @mutable [u8]
 ) -> CompactLexResult
-requires start <= end, end <= src.length terminates? {
+    requires start <= end, end <= src.length
+    terminates?
+{
     let raw_span_cap: u64 = packed_spans.length / 8u64;
-    let span_cap: u64 = match raw_span_cap > 1073741824u64 { true -> 1073741824u64, _ -> raw_span_cap };
-    let cap: u64 = match kinds.length < span_cap { true -> kinds.length, _ -> span_cap };
+    let span_cap: u64 = match raw_span_cap > 1073741824u64 {
+        true -> 1073741824u64,
+        _ -> raw_span_cap
+    };
+    let cap: u64 = match kinds.length < span_cap {
+        true -> kinds.length,
+        _ -> span_cap
+    };
     loop_packed(src, start, end, kinds, packed_spans, cap, 0u64)
 
-    machine write_packed_span(packed_spans: @mutable [u8], idx: u64, span: u64)
-    requires idx < 1073741824u64
-    reaches none {
+    machine write_packed_span(
+        packed_spans: @mutable [u8],
+        idx: u64,
+        span: u64
+    )
+        requires idx < 1073741824u64
+        reaches none
+    {
         let off: u64 = idx * 8u64;
         transition packed_spans.length >= 8u64 && off <= packed_spans.length - 8u64 {
             true -> |bytes|::store_u64_le(packed_spans, off, span),
             _ -> noop()
         }
-        machine noop() reaches none {}
+        machine noop()
+            reaches none
+        {
+        }
     }
 
     machine loop_packed(
@@ -987,7 +1363,9 @@ requires start <= end, end <= src.length terminates? {
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap terminates? {
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap
+        terminates?
+    {
         transition end >= 72u64 && pos <= end - 72u64 {
             true -> step_chunk64(src, pos, end, kinds, packed_spans, cap, out_len),
             _ -> tail_packed(src, pos, end, kinds, packed_spans, cap, out_len)
@@ -1003,11 +1381,14 @@ requires start <= end, end <= src.length terminates? {
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && cap <= kinds.length && cap <= 1073741824u64 && out_len <= cap terminates? {
+        requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && cap <= kinds.length && cap <= 1073741824u64 && out_len <= cap
+        terminates?
+    {
         let win: @[u8] = @src[pos..(pos + 72u64)];
         let ch: PreparedChunk = prepare_chunk64(win);
-        transition ch.last_bit < 64u64 {
-            true -> dispatch_chunk(src, win, pos, end, kinds, packed_spans, cap, out_len, ch),
+        transition {
+            has_split_radix(src, pos, end, ch.radix) -> tail_packed(src, pos, end, kinds, packed_spans, cap, out_len),
+            ch.last_bit < 64u64 -> dispatch_chunk(src, win, pos, end, kinds, packed_spans, cap, out_len, ch),
             _ -> loop_packed(src, pos + 64u64, end, kinds, packed_spans, cap, out_len)
         }
     }
@@ -1023,11 +1404,29 @@ requires start <= end, end <= src.length terminates? {
         out_len: u64,
         ch: PreparedChunk
     ) -> CompactLexResult
-    requires win.length == 72u64 && end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && out_len <= cap terminates? {
+        requires win.length == 72u64
+            && end >= 72u64
+            && pos <= end - 72u64
+            && end <= src.length
+            && ch.last_bit < 64u64
+            && cap <= kinds.length
+            && cap <= 1073741824u64
+            && out_len <= cap
+        terminates?
+    {
         let has_bad: bool = ch.bad != 0u64;
-        let first_bad: u64 = match has_bad { true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64), _ -> 64u64 };
-        let stop_bit: u64 = match first_bad < ch.last_bit { true -> first_bad, _ -> ch.last_bit };
-        let prefix_mask: u64 = match stop_bit > 0u64 { true -> ((1u64 <<% stop_bit) -% 1u64), _ -> 0u64 };
+        let first_bad: u64 = match has_bad {
+            true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
+            _ -> 64u64
+        };
+        let stop_bit: u64 = match first_bad < ch.last_bit {
+            true -> first_bad,
+            _ -> ch.last_bit
+        };
+        let prefix_mask: u64 = match stop_bit > 0u64 {
+            true -> ((1u64 <<% stop_bit) -% 1u64),
+            _ -> 0u64
+        };
         let valid: u64 = ch.starts & prefix_mask;
         let chunk_toks: u64 = |sscan|::popcount_u64(valid);
         transition chunk_toks <= cap - out_len {
@@ -1049,9 +1448,18 @@ requires start <= end, end <= src.length terminates? {
         valid: u64,
         first_bad: u64
     ) -> CompactLexResult
-    requires win.length == 72u64 && end >= 72u64 && pos <= end - 72u64 && end <= src.length && ch.last_bit < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && out_len <= cap terminates? {
+        requires win.length == 72u64
+            && end >= 72u64
+            && pos <= end - 72u64
+            && end <= src.length
+            && ch.last_bit < 64u64
+            && cap <= kinds.length
+            && cap <= 1073741824u64
+            && out_len <= cap
+        terminates?
+    {
         let p_end: u64 = pos + 72u64;
-        let next_out: u64 = drain_bits(win, pos, valid, ch.ident_cont, ch.digit, ch.merged_op2, kinds, packed_spans, cap, out_len);
+        let next_out: u64 = drain_bits(win, pos, valid, ch.ident_cont, ch.digit, ch.operators, kinds, packed_spans, cap, out_len);
         transition {
             first_bad < ch.last_bit && first_bad < 64u64 -> handle_scalar(src, p_end - (72u64 - first_bad), end, kinds, packed_spans, cap, next_out),
             ch.last_bit == 0u64 -> handle_scalar(src, pos, end, kinds, packed_spans, cap, next_out),
@@ -1065,16 +1473,18 @@ requires start <= end, end <= src.length terminates? {
         s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         packed_spans: @mutable [u8],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && idx <= cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && idx <= cap
+        ensures result <= cap
+        terminates?
+    {
         transition s != 0u64 && idx < cap {
-            true -> emit_one_bit(win, pos, s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx),
+            true -> emit_one_bit(win, pos, s, ident_cont, digit, operators, kinds, packed_spans, cap, idx),
             _ -> idx
         }
     }
@@ -1085,22 +1495,24 @@ requires start <= end, end <= src.length terminates? {
         s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         packed_spans: @mutable [u8],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && s != 0u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && s != 0u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+        ensures result <= cap
+        terminates?
+    {
         let b: u64 = |int_ops|::trailing_zeros_u64(s) % 64u64;
         let next_s: u64 = s & (s -% 1u64);
         let is_id: bool = ((ident_cont >> b) & 1u64) != 0u64;
-        let is_op2: bool = ((merged_op2 >> b) & 1u64) != 0u64;
+        let is_operator: bool = ((operators.pairs >> b) & 1u64) != 0u64;
         transition {
-            is_id -> emit_ident_or_num(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx),
-            is_op2 -> emit_op2(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx),
-            _ -> emit_single(win, pos, b, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx)
+            is_id -> emit_ident_or_num(win, pos, b, next_s, ident_cont, digit, operators, kinds, packed_spans, cap, idx),
+            is_operator -> emit_operator(win, pos, b, next_s, ident_cont, digit, operators, kinds, packed_spans, cap, idx),
+            _ -> emit_single(win, pos, b, next_s, ident_cont, digit, operators, kinds, packed_spans, cap, idx)
         }
     }
 
@@ -1111,67 +1523,76 @@ requires start <= end, end <= src.length terminates? {
         next_s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         packed_spans: @mutable [u8],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+        ensures result <= cap
+        terminates?
+    {
         let raw_run: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> b) % 64u64;
         let max_run: u64 = 64u64 - b;
-        let tok_len: u64 = match raw_run >= 1u64 && raw_run <= max_run { true -> raw_run, _ -> 1u64 };
+        let tok_len: u64 = match raw_run >= 1u64 && raw_run <= max_run {
+            true -> raw_run,
+            _ -> 1u64
+        };
         let is_dig: bool = ((digit >> b) & 1u64) != 0u64;
         let kind: u8 = match is_dig {
             true -> (|lex|::TOK_INT as u8),
-            _ -> match tok_len >= 2u64 && tok_len <= 10u64 {
-                true -> {
-                    let word: u64 = |bytes|::load_u64_le(win, b);
-                    let w16: u16 = (word % 65536u64) as u16;
-                    let key: u32 = (w16 as u32) | (((tok_len % 256u64) as u32) <<% 16u32);
-                    let slot: u64 = (((key *% |ftab|::HASH_MULT) >> 25u32) as u64) % 128u64;
-                    let klen: u8 = |ftab|::KW_LEN[slot];
-                    let shift: u64 = (|ftab|::KW_SHIFT[slot] as u64) % 64u64;
-                    let matched: bool = (((word ^ |ftab|::KW_WORD[slot]) <<% shift) == 0u64);
-                    match matched && (klen as u64) == tok_len {
-                        true -> |ftab|::KW_KIND[slot],
-                        _ -> match matched && klen == 255u8 && tok_len <= 72u64 - b && |ftab|::verify_long_kw(win, b, tok_len) {
+            _ ->
+                match tok_len >= 2u64 && tok_len <= 10u64 {
+                    true -> {
+                        let word: u64 = |bytes|::load_u64_le(win, b);
+                        let w16: u16 = (word % 65536u64) as u16;
+                        let key: u32 = (w16 as u32) | (((tok_len % 256u64) as u32) <<% 16u32);
+                        let slot: u64 = (((key *% |ftab|::HASH_MULT) >> 25u32) as u64) % 128u64;
+                        let klen: u8 = |ftab|::KW_LEN[slot];
+                        let shift: u64 = (|ftab|::KW_SHIFT[slot] as u64) % 64u64;
+                        let matched: bool = (((word ^ |ftab|::KW_WORD[slot]) <<% shift) == 0u64);
+                        match matched && (klen as u64) == tok_len {
                             true -> |ftab|::KW_KIND[slot],
-                            _ -> (|lex|::TOK_IDENT as u8)
+                            _ ->
+                                match matched && klen == 255u8 && tok_len <= 72u64 - b && |ftab|::verify_long_kw(win, b, tok_len) {
+                                    true -> |ftab|::KW_KIND[slot],
+                                    _ -> (|lex|::TOK_IDENT as u8)
+                                }
                         }
-                    }
-                },
-                _ -> (|lex|::TOK_IDENT as u8)
-            }
+                    },
+                    _ -> (|lex|::TOK_IDENT as u8)
+                }
         };
         kinds[idx] = kind;
         let st_u64: u64 = (pos +% b) % 4294967296u64;
         let ln_u64: u64 = tok_len % 4294967296u64;
         write_packed_span(packed_spans, idx, st_u64 | (ln_u64 <<% 32u64));
-        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx + 1u64)
+        drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, packed_spans, cap, idx + 1u64)
     }
 
-    machine emit_op2(
+    machine emit_operator(
         win: @[u8],
         pos: u64,
         b: u64,
         next_s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         packed_spans: @mutable [u8],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
-    ensures result <= cap terminates? {
-        let w16: u16 = (win[b] as u16) | ((win[b + 1u64] as u16) <<% 8u16);
-        kinds[idx] = |ftab|::KW_KIND[|ftab|::fast_slot(w16, 2u64)];
+        requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+        ensures result <= cap
+        terminates?
+    {
+        let token: |lex|::Token = operator_at(win, b, operators);
+        kinds[idx] = (token.kind % 256u16) as u8;
         let st_u64: u64 = (pos +% b) % 4294967296u64;
-        write_packed_span(packed_spans, idx, st_u64 | (2u64 <<% 32u64));
-        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx + 1u64)
+        write_packed_span(packed_spans, idx, st_u64 | (token.len <<% 32u64));
+        drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, packed_spans, cap, idx + 1u64)
     }
 
     machine emit_single(
@@ -1181,18 +1602,20 @@ requires start <= end, end <= src.length terminates? {
         next_s: u64,
         ident_cont: u64,
         digit: u64,
-        merged_op2: u64,
+        operators: OperatorStarts,
         kinds: @mutable [u8],
         packed_spans: @mutable [u8],
         cap: u64,
         idx: u64
     ) -> u64
-    requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
-    ensures result <= cap terminates? {
+        requires win.length == 72u64 && b < 64u64 && cap <= kinds.length && cap <= 1073741824u64 && idx < cap
+        ensures result <= cap
+        terminates?
+    {
         kinds[idx] = |ftab|::SINGLE_TOK_KIND[win[b] as u64];
         let st_u64: u64 = (pos +% b) % 4294967296u64;
         write_packed_span(packed_spans, idx, st_u64 | (1u64 <<% 32u64));
-        drain_bits(win, pos, next_s, ident_cont, digit, merged_op2, kinds, packed_spans, cap, idx + 1u64)
+        drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, packed_spans, cap, idx + 1u64)
     }
 
     machine handle_scalar(
@@ -1204,13 +1627,25 @@ requires start <= end, end <= src.length terminates? {
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap terminates? {
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap
+        terminates?
+    {
         let st: RawStep = scan_one_raw(src, pos, end);
         transition {
-            !st.ok -> CompactLexResult { ok: false, count: out_len, err_pos: st.next_pos, overflow: false },
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
             st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
             out_len < cap -> store_and_loop(src, end, kinds, packed_spans, cap, out_len, st),
-            _ -> CompactLexResult { ok: false, count: out_len, err_pos: st.tok.start, overflow: true }
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
         }
     }
 
@@ -1223,12 +1658,17 @@ requires start <= end, end <= src.length terminates? {
         out_len: u64,
         st: RawStep
     ) -> CompactLexResult
-    requires end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len < cap terminates? {
+        requires end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len < cap
+        terminates?
+    {
         kinds[out_len] = (st.tok.kind % 256u16) as u8;
         let st_u64: u64 = st.tok.start % 4294967296u64;
         let ln_u64: u64 = st.tok.len % 4294967296u64;
         write_packed_span(packed_spans, out_len, st_u64 | (ln_u64 <<% 32u64));
-        let next_pos: u64 = match st.next_pos <= end { true -> st.next_pos, _ -> end };
+        let next_pos: u64 = match st.next_pos <= end {
+            true -> st.next_pos,
+            _ -> end
+        };
         loop_packed(src, next_pos, end, kinds, packed_spans, cap, out_len + 1u64)
     }
 
@@ -1241,13 +1681,25 @@ requires start <= end, end <= src.length terminates? {
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap terminates? {
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap
+        terminates?
+    {
         let st: RawStep = scan_one_raw(src, pos, end);
         transition {
-            !st.ok -> CompactLexResult { ok: false, count: out_len, err_pos: st.next_pos, overflow: false },
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
             st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
             out_len < cap -> store_and_tail(src, end, kinds, packed_spans, cap, out_len, st),
-            _ -> CompactLexResult { ok: false, count: out_len, err_pos: st.tok.start, overflow: true }
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
         }
     }
 
@@ -1260,12 +1712,17 @@ requires start <= end, end <= src.length terminates? {
         out_len: u64,
         st: RawStep
     ) -> CompactLexResult
-    requires end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len < cap terminates? {
+        requires end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len < cap
+        terminates?
+    {
         kinds[out_len] = (st.tok.kind % 256u16) as u8;
         let st_u64: u64 = st.tok.start % 4294967296u64;
         let ln_u64: u64 = st.tok.len % 4294967296u64;
         write_packed_span(packed_spans, out_len, st_u64 | (ln_u64 <<% 32u64));
-        let next_pos: u64 = match st.next_pos <= end { true -> st.next_pos, _ -> end };
+        let next_pos: u64 = match st.next_pos <= end {
+            true -> st.next_pos,
+            _ -> end
+        };
         tail_packed(src, next_pos, end, kinds, packed_spans, cap, out_len + 1u64)
     }
 }
