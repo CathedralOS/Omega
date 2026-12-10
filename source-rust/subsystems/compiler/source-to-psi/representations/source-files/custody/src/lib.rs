@@ -9,18 +9,10 @@ use symbols::SymbolKind;
 
 pub use source_files::{LoadedSource, LoadedSources, SourceOrigin};
 
-/// Package-relative directory components in their declared order. The file name is not a module.
-pub fn directory_namespace<'a>(
-    path: &'a Path,
-    package_root: &Path,
+fn directory_namespace_from_relative<'a>(
+    relative: &'a Path,
+    path: &Path,
 ) -> Result<Vec<&'a str>, String> {
-    let relative = path.strip_prefix(package_root).map_err(|_| {
-        format!(
-            "source `{}` is outside its owning package root `{}`",
-            path.display(),
-            package_root.display()
-        )
-    })?;
     let mut namespace = Vec::new();
     for component in relative.parent().into_iter().flat_map(Path::components) {
         let Component::Normal(directory) = component else {
@@ -47,6 +39,21 @@ pub fn directory_namespace<'a>(
     Ok(namespace)
 }
 
+/// Package-relative directory components in their declared order. The file name is not a module.
+pub fn directory_namespace<'a>(
+    path: &'a Path,
+    package_root: &Path,
+) -> Result<Vec<&'a str>, String> {
+    let relative = path.strip_prefix(package_root).map_err(|_| {
+        format!(
+            "source `{}` is outside its owning package root `{}`",
+            path.display(),
+            package_root.display()
+        )
+    })?;
+    directory_namespace_from_relative(relative, path)
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
 pub enum SourceResolutionStratum {
     #[default]
@@ -65,12 +72,25 @@ impl SourceResolutionStratum {
         path: &'a Path,
         package_root: &Path,
     ) -> Result<Vec<&'a str>, String> {
-        match self {
-            Self::Base => directory_namespace(path, package_root),
-            Self::CurrentActivationExtension | Self::DependencyActivationExtension => {
-                directory_namespace(path, &package_root.join(GENERATED_SOURCE_DIRECTORY))
-            }
+        let mut relative = path.strip_prefix(package_root).map_err(|_| {
+            format!(
+                "source `{}` is outside its owning package root `{}`",
+                path.display(),
+                package_root.display()
+            )
+        })?;
+        if self != Self::Base {
+            relative = relative
+                .strip_prefix(GENERATED_SOURCE_DIRECTORY)
+                .map_err(|_| {
+                    format!(
+                        "source `{}` is outside its owning package root `{}`",
+                        path.display(),
+                        package_root.join(GENERATED_SOURCE_DIRECTORY).display()
+                    )
+                })?;
         }
+        directory_namespace_from_relative(relative, path)
     }
 }
 
@@ -328,30 +348,29 @@ pub mod source_identity {
         relative: &Path,
         diagnostic_path: &Path,
     ) -> Result<Vec<String>, String> {
-        let components = relative.components().collect::<Vec<_>>();
-        if components.is_empty() {
+        let mut out = Vec::new();
+        for component in relative.components() {
+            let Component::Normal(component) = component else {
+                return Err(format!(
+                    "compiler-consumed source `{}` has a non-canonical relative path",
+                    diagnostic_path.display()
+                ));
+            };
+            let text = component.to_str().ok_or_else(|| {
+                format!(
+                    "compiler-consumed source `{}` has a non-UTF-8 path component",
+                    diagnostic_path.display()
+                )
+            })?;
+            out.push(text.to_owned());
+        }
+        if out.is_empty() {
             return Err(format!(
                 "compiler-consumed source `{}` has an empty canonical path",
                 diagnostic_path.display()
             ));
         }
-        components
-            .into_iter()
-            .map(|component| {
-                let Component::Normal(component) = component else {
-                    return Err(format!(
-                        "compiler-consumed source `{}` has a non-canonical relative path",
-                        diagnostic_path.display()
-                    ));
-                };
-                component.to_str().map(str::to_owned).ok_or_else(|| {
-                    format!(
-                        "compiler-consumed source `{}` has a non-UTF-8 path component",
-                        diagnostic_path.display()
-                    )
-                })
-            })
-            .collect()
+        Ok(out)
     }
 
     #[doc(hidden)]
@@ -363,7 +382,7 @@ pub mod source_identity {
             .filter(|source| source.origin.is_toolchain())
             .map(|source| Ok((source.source_id, toolchain_source_identity_digest(source)?)))
             .collect::<Result<Vec<_>, String>>()?;
-        identities.sort_by_key(|(source_id, _)| source_id.0);
+        identities.sort_unstable_by_key(|(source_id, _)| source_id.0);
         Ok(identities)
     }
 
@@ -444,5 +463,50 @@ mod directory_tests {
             );
             assert!(directory_namespace(Path::new("/elsewhere/program.omg"), root).is_err());
         }
+    }
+
+    #[test]
+    fn build_prelude_paths_continues_capture_and_retained_declarations_validate_strictly() {
+        assert!(source_identity::is_build_prelude_path(Path::new(
+            "<build-prelude>"
+        )));
+        assert!(source_identity::is_build_prelude_path(Path::new(
+            "<build-prelude>/core_ops/mod.omg"
+        )));
+        assert!(!source_identity::is_build_prelude_path(Path::new(
+            "<build-prelude>/bad-name/mod.omg"
+        )));
+        assert!(!source_identity::is_build_prelude_path(Path::new(
+            "<build-prelude>/core_ops/other.omg"
+        )));
+
+        let earlier = SourceFile {
+            source_id: SourceId(3),
+            path: "/pkg/src/main.omg".into(),
+            package_root: "/pkg".into(),
+            package_identity: None,
+            dependency_scope: DependencyScope::Product,
+            origin: SourceOrigin::User,
+            resolution_stratum: SourceResolutionStratum::Base,
+            source: "machine main() {}".into(),
+        };
+        let mut later = earlier.clone();
+        later.package_identity = Some(PackageKeyIdentity::from_digest([7; 32]).unwrap());
+        assert!(later.continues_capture_of(&earlier));
+        assert!(!earlier.continues_capture_of(&later));
+        assert_eq!(later.logical_filename().unwrap(), "src/main.omg");
+
+        let retained = RetainedDeclaration::from_retained_parts(
+            later.clone(),
+            Span::new(0, 7),
+            SymbolKind::Machine,
+        )
+        .unwrap();
+        assert_eq!(retained.source().source_id, SourceId(0));
+        assert_eq!(retained.source().text_at(retained.span()), "machine");
+        assert!(
+            RetainedDeclaration::from_retained_parts(later, Span::new(5, 5), SymbolKind::Machine)
+                .is_err()
+        );
     }
 }

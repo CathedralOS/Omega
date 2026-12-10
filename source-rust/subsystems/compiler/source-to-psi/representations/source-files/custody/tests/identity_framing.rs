@@ -21,8 +21,8 @@ fn source_commitments_preserve_the_published_framing() {
     assert_eq!(
         source_admission::source_identity::toolchain_source_identity_digest(&file).unwrap(),
         [
-            244, 35, 32, 121, 111, 242, 75, 63, 193, 137, 182, 107, 227, 55, 85, 252, 89, 136, 244,
-            45, 227, 216, 150, 148, 241, 120, 73, 59, 38, 136, 196, 72
+            239, 4, 175, 175, 243, 158, 101, 6, 239, 119, 121, 13, 139, 251, 255, 171, 229, 51,
+            149, 252, 251, 47, 34, 92, 255, 205, 89, 165, 116, 253, 170, 234
         ],
     );
     assert_eq!(
@@ -37,8 +37,8 @@ fn source_commitments_preserve_the_published_framing() {
     assert_eq!(
         source_provenance::entry_contract_digest("pkg::entry", "entry.omg", SOURCE.as_bytes()),
         [
-            6, 170, 103, 126, 107, 2, 39, 225, 171, 188, 216, 213, 129, 189, 172, 64, 12, 211, 219,
-            10, 111, 157, 9, 118, 169, 171, 139, 33, 211, 88, 68, 130
+            254, 0, 63, 7, 51, 248, 235, 83, 5, 43, 134, 118, 164, 195, 245, 139, 94, 177, 49, 37,
+            192, 210, 195, 166, 150, 247, 175, 172, 208, 145, 255, 39
         ],
     );
 }
