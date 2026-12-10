@@ -1,0 +1,130 @@
+// Operation operands, reference storage views, and record field initializers.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/operations/{operands,record_field,scalar_case_field}.rs.
+
+public const STORE_VACANT: u8 = 0u8;
+public const STORE_REPLACE_DISCARDABLE: u8 = 1u8;
+
+public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 2u8;
+
+public const BYTE_SEQ_WHOLE: u8 = 0u8;
+public const BYTE_SEQ_FIELD: u8 = 1u8;
+
+public const VIEW_WHOLE_COLLECTION: u8 = 0u8;
+public const VIEW_WHOLE_REPRESENTATION: u8 = 1u8;
+public const VIEW_REPRESENTATION_BYTES: u8 = 2u8;
+
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 1u8;
+public const SHAPE_AGGREGATE: u8 = 2u8;
+
+public const FIELD_VAL_UNINITIALIZED: u8 = 0u8;
+public const FIELD_VAL_PENDING_SCALAR: u8 = 1u8;
+public const FIELD_VAL_SCALAR: u8 = 2u8;
+public const FIELD_VAL_STRUCTURAL: u8 = 3u8;
+
+public data ByteSequenceOperand [copy] {
+    kind: u8;
+    source_place: u32;
+    field_id: u32;
+    length_value: u64;
+}
+
+public data OperationProjection [copy] {
+    root_place: u32;
+    has_field: bool;
+    field_id: u32;
+}
+
+public data ReferenceStorageView [copy] {
+    byte_offset: u64;
+    has_window_end: bool;
+    window_end: u64;
+    window_obligation: u32;
+    has_stored_scalar: bool;
+    stored_scalar: u8;
+}
+
+public data OptionalScalar [copy] {
+    present: bool;
+    scalar: u8;
+}
+
+public data RecordFieldValue [copy] {
+    kind: u8;
+    value_id: u64;
+    has_range_obligation: bool;
+    range_obligation: u32;
+    structural_place: u32;
+}
+
+public data OptionalObligation [copy] {
+    present: bool;
+    obligation: u32;
+}
+
+public machine store_disposition_required_access(
+    disposition: u8
+) -> u8 {
+    transition disposition == STORE_VACANT {
+        true -> ACCESS_MUTABLE_BORROW,
+        false -> ACCESS_WRITE_ONLY_BORROW
+    }
+}
+
+public machine byte_seq_storage_projection(
+    op: ByteSequenceOperand
+) -> OperationProjection {
+    transition op.kind == BYTE_SEQ_FIELD {
+        true -> OperationProjection {
+                root_place: op.source_place,
+                has_field: true,
+                field_id: op.field_id
+            },
+        false -> OperationProjection {
+                root_place: op.source_place,
+                has_field: false,
+                field_id: 0u32
+            }
+    }
+}
+
+public machine byte_seq_remap_length_add(
+    op: @mutable ByteSequenceOperand,
+    delta: u64
+)
+    requires delta <= 1000000u64
+    requires op.length_value <= 1000000u64
+{
+    op.length_value = op.length_value + delta;
+}
+
+public machine ref_view_projection_scalar(
+    view: ReferenceStorageView,
+    referent_shape: u8,
+    referent_scalar: u8
+) -> OptionalScalar {
+    transition view.has_stored_scalar {
+        true -> OptionalScalar { present: true, scalar: view.stored_scalar },
+        false -> {
+            transition referent_shape == SHAPE_PRIMITIVE_SCALAR {
+                true -> OptionalScalar { present: true, scalar: referent_scalar },
+                false -> OptionalScalar { present: false, scalar: 0u8 }
+            }
+        }
+    }
+}
+
+public machine record_field_range_obligation(
+    val: RecordFieldValue
+) -> OptionalObligation {
+    transition val.kind == FIELD_VAL_SCALAR && val.has_range_obligation {
+        true -> OptionalObligation { present: true, obligation: val.range_obligation },
+        false -> OptionalObligation { present: false, obligation: 0u32 }
+    }
+}
+
+public machine record_field_is_structural(
+    val: RecordFieldValue
+) -> bool {
+    val.kind == FIELD_VAL_STRUCTURAL
+}

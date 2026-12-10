@@ -33,6 +33,8 @@ impl Psi {
     pub fn can_end_the_process_from(&self, entry: MachineId) -> bool {
         let mut visited = std::collections::BTreeSet::new();
         let mut pending = vec![entry];
+        let has_providers = !self.interfaces.provider_candidates.is_empty();
+        let has_structural_types = !self.types.structural_types.is_empty();
         while let Some(id) = pending.pop() {
             if !visited.insert(id) {
                 continue;
@@ -48,30 +50,41 @@ impl Psi {
             }) {
                 return true;
             }
-            for call in machine.module_invocations() {
-                pending.push(call.inputs.callee);
-            }
-            for call in machine.boundary_invocations() {
-                for candidate in &self.interfaces.provider_candidates {
-                    if candidate.boundary == call.boundary {
-                        pending.push(candidate.candidate);
-                    }
-                }
-            }
-            for place in &machine.structural_places {
-                if let Some(ty) = place.kind.produced_structural_type()
-                    && let Some(structural) =
-                        crate::find_by_identity(&self.types.structural_types, ty, |decl| decl.id)
-                    && let Some(cleanup) = &structural.nominal_cleanup
-                {
-                    pending.push(cleanup.cleanup_machine);
-                }
-            }
             if machine
                 .operations()
                 .any(|operation| matches!(operation.kind, crate::OperationKind::CallMachine { .. }))
             {
                 return self.can_end_the_process();
+            }
+            for call in machine.module_invocations() {
+                if !visited.contains(&call.inputs.callee) {
+                    pending.push(call.inputs.callee);
+                }
+            }
+            if has_providers {
+                for call in machine.boundary_invocations() {
+                    for candidate in &self.interfaces.provider_candidates {
+                        if candidate.boundary == call.boundary
+                            && !visited.contains(&candidate.candidate)
+                        {
+                            pending.push(candidate.candidate);
+                        }
+                    }
+                }
+            }
+            if has_structural_types {
+                for place in &machine.structural_places {
+                    if let Some(ty) = place.kind.produced_structural_type()
+                        && let Some(structural) =
+                            crate::find_by_identity(&self.types.structural_types, ty, |decl| {
+                                decl.id
+                            })
+                        && let Some(cleanup) = &structural.nominal_cleanup
+                        && !visited.contains(&cleanup.cleanup_machine)
+                    {
+                        pending.push(cleanup.cleanup_machine);
+                    }
+                }
             }
         }
         false
