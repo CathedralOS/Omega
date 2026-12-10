@@ -96,11 +96,30 @@ pub(super) fn load_retained_parses(
         .map(|(_, key, _)| core_store::format_hex_digest(key))
         .collect();
     let raw_entries = backend.read_entries("parses", &key_hexes, MAXIMUM_PARSE_ENTRY_BYTES);
+    let decoded_entries: Vec<(usize, [u8; 32], Option<RetainedSourceParse>)> =
+        if disk_needed.len() > 1 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            disk_needed
+                .into_par_iter()
+                .zip(raw_entries.into_par_iter())
+                .map(|((slot, key, source), raw)| {
+                    let decoded = raw.and_then(|bytes| decode_parse_entry(&bytes, source));
+                    (slot, key, decoded)
+                })
+                .collect()
+        } else {
+            disk_needed
+                .into_iter()
+                .zip(raw_entries)
+                .map(|((slot, key, source), raw)| {
+                    let decoded = raw.and_then(|bytes| decode_parse_entry(&bytes, source));
+                    (slot, key, decoded)
+                })
+                .collect()
+        };
     let mut newly_loaded = Vec::new();
-    for ((slot, key, source), raw) in disk_needed.into_iter().zip(raw_entries) {
-        if let Some(bytes) = raw
-            && let Some(decoded) = decode_parse_entry(&bytes, source)
-        {
+    for (slot, key, decoded) in decoded_entries {
+        if let Some(decoded) = decoded {
             let shared = Arc::new(decoded);
             units[slot] = Some(Arc::clone(&shared));
             newly_loaded.push((key, shared));
