@@ -66,15 +66,7 @@ pub fn encode_aarch64_selected_normalized_foreign_call_template(
     ValidatedAarch64SelectedNormalizedForeignCallTemplate,
     Aarch64NormalizedForeignCallTemplateError,
 > {
-    let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = kind else {
-        return Err(Aarch64NormalizedForeignCallTemplateError::InstructionKindMismatch);
-    };
-    let bytes = canonical_call_bytes(callback_destinations)
-        .ok_or(Aarch64NormalizedForeignCallTemplateError::AlternativeMismatch)?;
-    let fixed = record.call.binding.fixed_activation().is_some();
-    let fixup = callback_fixup(boundary, ordinal, fixed, callback_destinations)
-        .ok_or(Aarch64NormalizedForeignCallTemplateError::AlternativeMismatch)?;
-    validate_aarch64_selected_normalized_foreign_call_template(
+    let (boundary, ordinal) = admit_and_check_destinations(
         target,
         physical,
         kind,
@@ -82,11 +74,21 @@ pub fn encode_aarch64_selected_normalized_foreign_call_template(
         operand_views,
         operand_accesses,
         effects,
-        &bytes,
-        fixup,
         callback_destinations,
         record,
-    )
+    )?;
+    let fixed = record.call.binding.fixed_activation().is_some();
+    let (bytes, fixup) =
+        encode_call_bytes_and_fixup(boundary, ordinal, fixed, callback_destinations)
+            .ok_or(Aarch64NormalizedForeignCallTemplateError::AlternativeMismatch)?;
+    Ok(Template::new(
+        kind,
+        alternative,
+        operand_views,
+        effects,
+        &bytes,
+        fixup,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -106,7 +108,7 @@ pub fn validate_aarch64_selected_normalized_foreign_call_template(
     ValidatedAarch64SelectedNormalizedForeignCallTemplate,
     Aarch64NormalizedForeignCallTemplateError,
 > {
-    let (boundary, ordinal) = normalized_foreign_call_plan::admit(
+    let (boundary, ordinal) = admit_and_check_destinations(
         target,
         physical,
         kind,
@@ -114,47 +116,16 @@ pub fn validate_aarch64_selected_normalized_foreign_call_template(
         operand_views,
         operand_accesses,
         effects,
+        callback_destinations,
         record,
-        |native| aarch64_selected_abi(native).is_ok(),
-        crate::canonical_aarch64_physical_register_model_identity,
-        crate::machine_effects::normalized_foreign_constraint,
-        crate::aarch64_normalized_foreign_call_declaration,
     )?;
-    let expected_dests = record
-        .call
-        .callbacks
-        .iter()
-        .map(|cb| {
-            let [calling_conventions::ValueLocation::Register { register, .. }] =
-                cb.application.placement.locations.as_slice()
-            else {
-                return None;
-            };
-            match cb.destination {
-                calling_conventions::NativePlace::Parameter(_) => Some(
-                    Aarch64CallbackMaterializationDestination::Register(*register),
-                ),
-                calling_conventions::NativePlace::Field { .. } => {
-                    Some(Aarch64CallbackMaterializationDestination::RecordField {
-                        root_register: *register,
-                        placements: cb.field_placements.clone()?,
-                    })
-                }
-            }
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch)?;
-    if expected_dests != callback_destinations {
-        return Err(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch);
-    }
-    let expected_bytes = canonical_call_bytes(callback_destinations)
-        .ok_or(Aarch64NormalizedForeignCallTemplateError::MalformedTemplate)?;
+    let fixed = record.call.binding.fixed_activation().is_some();
+    let (expected_bytes, expected_fixup) =
+        encode_call_bytes_and_fixup(boundary, ordinal, fixed, callback_destinations)
+            .ok_or(Aarch64NormalizedForeignCallTemplateError::MalformedTemplate)?;
     if bytes != expected_bytes.as_slice() {
         return Err(Aarch64NormalizedForeignCallTemplateError::MalformedTemplate);
     }
-    let fixed = record.call.binding.fixed_activation().is_some();
-    let expected_fixup = callback_fixup(boundary, ordinal, fixed, callback_destinations)
-        .ok_or(Aarch64NormalizedForeignCallTemplateError::FixupMismatch)?;
     if fixup != expected_fixup {
         return Err(Aarch64NormalizedForeignCallTemplateError::FixupMismatch);
     }
@@ -168,20 +139,72 @@ pub fn validate_aarch64_selected_normalized_foreign_call_template(
     ))
 }
 
-fn canonical_call_bytes(
-    destinations: &[Aarch64CallbackMaterializationDestination],
-) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    for d in destinations {
-        bytes.extend(callback_group_bytes(d)?);
+#[allow(clippy::too_many_arguments)]
+fn admit_and_check_destinations(
+    target: NativeTarget,
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operand_views: &[RegisterViewId],
+    operand_accesses: &[RegisterOperandAccess],
+    effects: &MachineEncodedEffects,
+    callback_destinations: &[Aarch64CallbackMaterializationDestination],
+    record: &SelectedNormalizedForeignCall,
+) -> Result<(BoundaryMachineId, u32), Aarch64NormalizedForeignCallTemplateError> {
+    let admitted = normalized_foreign_call_plan::admit(
+        target,
+        physical,
+        kind,
+        alternative,
+        operand_views,
+        operand_accesses,
+        effects,
+        record,
+        |native| aarch64_selected_abi(native).is_ok(),
+        crate::canonical_aarch64_physical_register_model_identity,
+        crate::machine_effects::normalized_foreign_constraint,
+        crate::aarch64_normalized_foreign_call_declaration,
+    )?;
+    if record.call.callbacks.len() != callback_destinations.len() {
+        return Err(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch);
     }
-    push_encoded(&mut bytes, enc::BL_ZERO.to_le_bytes());
-    Some(bytes)
+    for (cb, actual) in record.call.callbacks.iter().zip(callback_destinations) {
+        let [calling_conventions::ValueLocation::Register { register, .. }] =
+            cb.application.placement.locations.as_slice()
+        else {
+            return Err(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch);
+        };
+        let matches = match (&cb.destination, actual) {
+            (
+                calling_conventions::NativePlace::Parameter(_),
+                Aarch64CallbackMaterializationDestination::Register(actual_reg),
+            ) => actual_reg == register,
+            (
+                calling_conventions::NativePlace::Field { .. },
+                Aarch64CallbackMaterializationDestination::RecordField {
+                    root_register,
+                    placements,
+                },
+            ) => {
+                root_register == register
+                    && cb
+                        .field_placements
+                        .as_ref()
+                        .is_some_and(|expected| expected == placements)
+            }
+            _ => false,
+        };
+        if !matches {
+            return Err(Aarch64NormalizedForeignCallTemplateError::OperandViewMismatch);
+        }
+    }
+    Ok(admitted)
 }
 
-pub(in crate::selected_form_encoding) fn callback_group_bytes(
+fn append_callback_group_bytes(
+    bytes: &mut Vec<u8>,
     destination: &Aarch64CallbackMaterializationDestination,
-) -> Option<Vec<u8>> {
+) -> Option<()> {
     let reg = match destination {
         Aarch64CallbackMaterializationDestination::Register(r) => *r,
         Aarch64CallbackMaterializationDestination::RecordField { .. } => {
@@ -194,12 +217,8 @@ pub(in crate::selected_form_encoding) fn callback_group_bytes(
     if idx > 30 {
         return None;
     }
-    let mut bytes = Vec::new();
-    push_encoded(&mut bytes, (0x9000_0000_u32 | u32::from(idx)).to_le_bytes());
-    push_encoded(
-        &mut bytes,
-        enc::rri12(0x9100_0000, idx, idx, 0).to_le_bytes(),
-    );
+    push_encoded(bytes, (0x9000_0000_u32 | u32::from(idx)).to_le_bytes());
+    push_encoded(bytes, enc::rri12(0x9100_0000, idx, idx, 0).to_le_bytes());
     if let Aarch64CallbackMaterializationDestination::RecordField {
         root_register,
         placements,
@@ -212,22 +231,34 @@ pub(in crate::selected_form_encoding) fn callback_group_bytes(
             return None;
         }
         for &p in placements.as_slice() {
-            callback_field::append_fragment(&mut bytes, 16, root, 15, 17, p)?;
+            callback_field::append_fragment(bytes, 16, root, 15, 17, p)?;
         }
     }
+    Some(())
+}
+
+#[cfg(test)]
+pub(in crate::selected_form_encoding) fn callback_group_bytes(
+    destination: &Aarch64CallbackMaterializationDestination,
+) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(16);
+    append_callback_group_bytes(&mut bytes, destination)?;
     Some(bytes)
 }
 
-fn callback_fixup(
+fn encode_call_bytes_and_fixup(
     boundary: BoundaryMachineId,
     ordinal: u32,
     fixed: bool,
     destinations: &[Aarch64CallbackMaterializationDestination],
-) -> Option<Aarch64NormalizedForeignCallFixup> {
+) -> Option<(Vec<u8>, Aarch64NormalizedForeignCallFixup)> {
+    let mut bytes = Vec::with_capacity(destinations.len() * 12 + 4);
     let mut mats = Vec::with_capacity(destinations.len());
     let mut offset = 0_u16;
     for d in destinations {
-        let count = u16::try_from(callback_group_bytes(d)?.len()).ok()?;
+        let before = bytes.len();
+        append_callback_group_bytes(&mut bytes, d)?;
+        let count = u16::try_from(bytes.len() - before).ok()?;
         mats.push(Aarch64CallbackAddressMaterialization {
             destination: d.clone(),
             materialization_byte_offset: offset,
@@ -237,7 +268,8 @@ fn callback_fixup(
         });
         offset = offset.checked_add(count)?;
     }
-    Some(Aarch64NormalizedForeignCallFixup {
+    push_encoded(&mut bytes, enc::BL_ZERO.to_le_bytes());
+    let fixup = Aarch64NormalizedForeignCallFixup {
         kind: Aarch64NormalizedForeignCallFixupKind::BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
         state: if fixed {
             Aarch64NormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
@@ -251,5 +283,6 @@ fn callback_fixup(
         reference_byte_offset: offset,
         patch_byte_width: PATCH_WIDTH,
         callbacks: mats,
-    })
+    };
+    Some((bytes, fixup))
 }

@@ -17,16 +17,10 @@ pub(in crate::selected_form_encoding) enum Step<Label> {
 pub(in crate::selected_form_encoding) fn assemble<Label: Copy + Eq>(
     plan: &[(Option<Label>, Step<Label>)],
 ) -> Result<Vec<u8>, Error> {
-    let labels: Vec<(Label, usize)> = plan
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (lbl, _))| lbl.map(|l| (l, i)))
-        .collect();
     let rel = |pos: usize, label: Label, bits: u32| -> Result<i32, Error> {
-        let target = labels
+        let target = plan
             .iter()
-            .find(|(l, _)| *l == label)
-            .map(|(_, i)| *i)
+            .position(|(lbl, _)| *lbl == Some(label))
             .expect("plan defines every branch label");
         let disp = target as i64 - pos as i64;
         let limit = 1_i64 << (bits - 1);

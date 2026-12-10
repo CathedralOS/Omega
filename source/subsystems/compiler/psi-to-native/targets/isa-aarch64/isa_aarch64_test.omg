@@ -13,6 +13,7 @@ use immediate_offset.omg as io;
 use floating_control.omg as fc;
 use hosted_sequences.omg as hs;
 use frame_protocol.omg as fp;
+use selected_form_encoding.omg as sfe;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -21,6 +22,7 @@ public data IsaAarch64Bufs {
     epilogue: [u8; 512];
     p_steps: [|fu|::FrameProtocolStep; 64];
     e_steps: [|fu|::FrameProtocolStep; 64];
+    cb_fixups: [|sfe|::CallbackMatFixup; 16];
 }
 
 public trait IsaAarch64Tests {
@@ -313,4 +315,194 @@ machine test_frame_protocol_and_memory_encoders(
         @mutable bufs.buf_a[..]
     );
     assert_true(ic4.error == |fp|::ISA_FRAME_OK && ic4.len == 16u64);
+}
+
+machine test_selected_form_encoding_branches_plan_memory_and_calls(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Conditional & zero branches: CanonicalWordV1 + WidenedPairV1 + misaligned/range refusal.
+    let cb1: |io|::AppendBytesResult = |sfe|::encode_conditional_branch(@mutable bufs.buf_a[..], 0u64, |sfe|::COND_NE, |sfe|::BRANCH_CANONICAL_WORD_V1, 16i64);
+    assert_true(cb1.ok && cb1.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 1409286273u32);
+    assert_true(!|sfe|::encode_conditional_branch(@mutable bufs.buf_a[..], 0u64, |sfe|::COND_NE, |sfe|::BRANCH_CANONICAL_WORD_V1, 2i64).ok);
+    assert_true(!|sfe|::encode_conditional_branch(@mutable bufs.buf_a[..], 0u64, |sfe|::COND_NE, |sfe|::BRANCH_CANONICAL_WORD_V1, 1048576i64).ok);
+
+    let cb2: |io|::AppendBytesResult = |sfe|::encode_conditional_branch(
+        @mutable bufs.buf_a[..],
+        0u64,
+        |sfe|::COND_NE,
+        |sfe|::BRANCH_WIDENED_PAIR_V1,
+        1048576i64
+    );
+    assert_true(cb2.ok && cb2.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 1409286208u32);
+
+    let bz2: |io|::AppendBytesResult = |sfe|::encode_branch_if_zero(@mutable bufs.buf_a[..], 0u64, true, 5u8, |sfe|::BRANCH_WIDENED_PAIR_V1, -2097152i64);
+    assert_true(bz2.ok && bz2.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |sfe|::word_cbnz(5u8, 2i64));
+
+    // Label-free plan assembly (cmp + b.eq forward + movz #1 + b done + label done: movz #0).
+    let steps: [|sfe|::PlanStep; 5] = [
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_CMP_IMM,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 0u16
+        },
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_B_COND,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: |sfe|::COND_EQ,
+            imm_or_target: 1u16
+        },
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_ONE,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 0u16
+        },
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_B,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 2u16
+        },
+        |sfe|::PlanStep {
+            has_label: true,
+            label: 1u8,
+            kind: |sfe|::STEP_ZERO,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 0u16
+        }
+    ];
+    // Label 2 missing -> refuses cleanly.
+    assert_true(!|sfe|::assemble_plan_words(@steps[..], @mutable bufs.buf_a[..]).ok);
+
+    let ok_steps: [|sfe|::PlanStep; 4] = [
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_CMP_IMM,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 0u16
+        },
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_B_COND,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: |sfe|::COND_EQ,
+            imm_or_target: 1u16
+        },
+        |sfe|::PlanStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_ONE,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 0u16
+        },
+        |sfe|::PlanStep {
+            has_label: true,
+            label: 1u8,
+            kind: |sfe|::STEP_ZERO,
+            r0: 0u8,
+            r1: 0u8,
+            r2_or_cond: 0u8,
+            imm_or_target: 0u16
+        }
+    ];
+    let ap: |io|::AppendBytesResult = |sfe|::assemble_plan_words(@ok_steps[..], @mutable bufs.buf_a[..]);
+    assert_true(ap.ok && ap.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 4u64) == |sfe|::word_b_cond(|sfe|::COND_EQ, 2i64));
+
+    // Direct-byte frame load/store emission across scaled, unscaled, page-stepped, and aligned paths.
+    let fl_direct: |io|::AppendBytesResult = |sfe|::encode_frame_ldst_bytes(
+        4181721088u32,
+        4164943872u32,
+        8u32,
+        0u8,
+        0u8,
+        24u32,
+        1u16,
+        0u32,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fl_direct.ok && fl_direct.next_len == 4u64);
+    let fl_unscaled: |io|::AppendBytesResult = |sfe|::encode_frame_ldst_bytes(
+        4181721088u32,
+        4164943872u32,
+        8u32,
+        0u8,
+        0u8,
+        12u32,
+        1u16,
+        0u32,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fl_unscaled.ok && fl_unscaled.next_len == 4u64);
+    let fl_paged: |io|::AppendBytesResult = |sfe|::encode_frame_ldst_bytes(
+        4181721088u32,
+        4164943872u32,
+        8u32,
+        0u8,
+        9u8,
+        65544u32,
+        1u16,
+        0u32,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fl_paged.ok && fl_paged.next_len == 8u64);
+    let fl_aligned: |io|::AppendBytesResult = |sfe|::encode_frame_ldst_bytes(
+        4181721088u32,
+        4164943872u32,
+        8u32,
+        0u8,
+        9u8,
+        32u32,
+        64u16,
+        16u32,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fl_aligned.ok && fl_aligned.next_len == 16u64);
+
+    // Single-pass normalized foreign-call callback encoding + fixup offsets.
+    let dests: [|sfe|::CallbackDest; 2] = [
+        |sfe|::CallbackDest {
+            is_record_field: false,
+            reg_idx: 2u8,
+            root_reg: 0u8,
+            extra_store_words: 0u8
+        },
+        |sfe|::CallbackDest {
+            is_record_field: true,
+            reg_idx: 0u8,
+            root_reg: 3u8,
+            extra_store_words: 2u8
+        }
+    ];
+    let fc_res: |sfe|::ForeignCallResult = |sfe|::encode_normalized_foreign_call_bytes_and_fixups(@dests[..], @mutable bufs.buf_a[..], @mutable bufs.cb_fixups);
+    // Callback 0: adrp+add (8B at off 0); Callback 1: adrp+add+2*str (16B at off 8); trailing bl #0 (4B at off 24) => 28B total.
+    assert_true(fc_res.ok && fc_res.next_len == 28u64 && fc_res.opcode_byte_offset == 24u16 && fc_res.callback_count == 2u64);
+    assert_true(bufs.cb_fixups[0u64].byte_offset == 0u16 && bufs.cb_fixups[0u64].byte_count == 8u16);
+    assert_true(bufs.cb_fixups[1u64].byte_offset == 8u16 && bufs.cb_fixups[1u64].byte_count == 16u16);
+    assert_true(word_at(@bufs.buf_a[0u64..28u64], 24u64) == |sfe|::BL_ZERO);
 }
