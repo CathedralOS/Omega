@@ -1,0 +1,320 @@
+// Canonical component description records, wire tags, and decode rejections.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/component-description/records.rs` 1:1.
+
+public const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3u32;
+public const MAX_COMPONENT_DESCRIPTION_BYTES: u64 = 67108864u64;
+public const MAX_DESCRIPTION_ROSTER: u64 = 4096u64;
+
+public const CAP_ROSTER: u64 = 16u64;
+public const CAP_TEXT_POOL: u64 = 2048u64;
+public const CAP_ARTIFACT_BYTES: u64 = 512u64;
+public const CAP_SERVICE_IDS: u64 = 64u64;
+public const CAP_REQ_SPANS: u64 = 64u64;
+
+// DescriptionFrontier wire tags.
+public const FRONTIER_AUTHORED_DECLARATION: u8 = 1u8;
+public const FRONTIER_SELECTED_PLAN: u8 = 2u8;
+public const FRONTIER_TERMINAL_ARTIFACT_CLOSURE: u8 = 3u8;
+
+// ComponentEntryKind wire tags.
+public const ENTRY_CANONICAL: u8 = 1u8;
+public const ENTRY_SUSPENSION_RESUMPTION: u8 = 2u8;
+public const ENTRY_STARTUP: u8 = 3u8;
+public const ENTRY_REGISTERED_CALLBACK: u8 = 4u8;
+public const ENTRY_TIMER: u8 = 5u8;
+public const ENTRY_CLEANUP: u8 = 6u8;
+public const ENTRY_RETAINED_PROVIDER: u8 = 7u8;
+
+// EntryEvidence / CustodyEvidence wire tags.
+public const EV_MODULE_DERIVED: u8 = 0u8;
+public const EV_ASSUMPTION_BOUND: u8 = 1u8;
+
+// OutgoingAuthorityClass wire tags.
+public const OUT_BOUNDARY_REQUIREMENT: u8 = 1u8;
+public const OUT_PORT_SPACE_WRITE: u8 = 2u8;
+public const OUT_SERVICE_CEILING: u8 = 3u8;
+public const OUT_REGISTER_ACCESS: u8 = 4u8;
+
+// OutgoingEvidence wire tags.
+public const OUT_EV_MODULE_DERIVED: u8 = 0u8;
+public const OUT_EV_PROVIDER_SEALED: u8 = 1u8;
+public const OUT_EV_PHYSICAL_MECHANISM: u8 = 2u8;
+public const OUT_EV_ASSUMPTION_BOUND: u8 = 3u8;
+
+// CustodyKind wire tags (intentionally non-contiguous: 2 and 7 are retired).
+public const CUSTODY_ACCESS_VIEW_INPUT: u8 = 1u8;
+public const CUSTODY_REBORROW_RESTORED_CALL: u8 = 3u8;
+public const CUSTODY_COMPLETION_RECEIPT: u8 = 4u8;
+public const CUSTODY_PROGRAM_LOCAL_ROOT_INTRO: u8 = 5u8;
+public const CUSTODY_BOUNDARY_CONTENT_GUARANTEE: u8 = 6u8;
+public const CUSTODY_SUSPENSION_FRONTIER: u8 = 8u8;
+public const CUSTODY_MAPPING: u8 = 9u8;
+public const CUSTODY_LEASE: u8 = 10u8;
+
+// ObligationKind wire tags (intentionally non-contiguous: 4 is retired).
+public const OBL_STACK_PROVISION: u8 = 1u8;
+public const OBL_PROVIDER_OCCURRENCE: u8 = 2u8;
+public const OBL_IMPORT_BINDING: u8 = 3u8;
+public const OBL_RESOURCE_ADMISSION: u8 = 5u8;
+public const OBL_MAPPING: u8 = 6u8;
+public const OBL_LEASE: u8 = 7u8;
+
+// DescriptionDecodeRejection codes.
+public const DEC_OK: u8 = 0u8;
+public const DEC_ERR_CORRUPT: u8 = 1u8;
+public const DEC_ERR_INVALID_MAGIC: u8 = 2u8;
+public const DEC_ERR_UNSUPPORTED_TAG: u8 = 3u8;
+public const DEC_ERR_ROSTER_BOUND: u8 = 4u8;
+public const DEC_ERR_IDENTITY_INVALID: u8 = 5u8;
+public const DEC_ERR_NON_CANONICAL_ORDER: u8 = 6u8;
+public const DEC_ERR_CAPACITY: u8 = 7u8;
+
+public data ByteSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public data ImportSlot [copy] {
+    slot: u32;
+    requirement_identity: ByteSpan;
+    contract_identity: [u8; 32];
+}
+
+public data ExportSurface [copy] {
+    identity: ByteSpan;
+}
+
+public data ComponentEntry [copy] {
+    kind: u8;
+    identity: ByteSpan;
+    evidence_kind: u8;
+    evidence_digest: [u8; 32];
+}
+
+public data OutgoingAuthority [copy] {
+    class_tag: u8;
+    identity: ByteSpan;
+    evidence_kind: u8;
+    evidence_digest: [u8; 32];
+}
+
+public data InstallationServiceBound [copy] {
+    requirement_identity: ByteSpan;
+    bound_start: u32;
+    bound_len: u32;
+}
+
+public data CustodyConstraint [copy] {
+    kind: u8;
+    identity: ByteSpan;
+    evidence_kind: u8;
+    evidence_digest: [u8; 32];
+}
+
+public data RetainedProvider [copy] {
+    report_identity: u64;
+    plan_digest: [u8; 32];
+    plan_input: ByteSpan;
+    req_start: u32;
+    req_len: u32;
+}
+
+public data InstallationObligation [copy] {
+    kind: u8;
+    identity: ByteSpan;
+    detail: ByteSpan;
+}
+
+public data ComponentDescription [copy] {
+    schema: u32;
+    frontier: u8;
+    artifact_bytes: [u8; 512];
+    artifact_len: u64;
+    text_pool: [u8; 2048];
+    text_len: u64;
+    service_ids: [u64; 64];
+    service_id_count: u64;
+    req_spans: [ByteSpan; 64];
+    req_span_count: u64;
+    imports: [ImportSlot; 16];
+    import_count: u64;
+    exports: [ExportSurface; 16];
+    export_count: u64;
+    entries: [ComponentEntry; 16];
+    entry_count: u64;
+    outgoing: [OutgoingAuthority; 16];
+    outgoing_count: u64;
+    service_bounds: [InstallationServiceBound; 16];
+    service_bound_count: u64;
+    custody: [CustodyConstraint; 16];
+    custody_count: u64;
+    providers: [RetainedProvider; 16];
+    provider_count: u64;
+    provider_closure_digest: [u8; 32];
+    obligations: [InstallationObligation; 16];
+    obligation_count: u64;
+    assumptions: [[u8; 32]; 16];
+    assumption_count: u64;
+    has_realization_identity: bool;
+    realization_identity: [u8; 32];
+}
+
+public machine frontier_tag_valid(
+    tag: u8
+) -> bool {
+    tag == FRONTIER_AUTHORED_DECLARATION || tag == FRONTIER_SELECTED_PLAN || tag == FRONTIER_TERMINAL_ARTIFACT_CLOSURE
+}
+
+public machine entry_kind_tag_valid(
+    tag: u8
+) -> bool {
+    tag >= 1u8 && tag <= 7u8
+}
+
+public machine outgoing_class_tag_valid(
+    tag: u8
+) -> bool {
+    tag >= 1u8 && tag <= 4u8
+}
+
+public machine custody_kind_tag_valid(
+    tag: u8
+) -> bool {
+    tag == 1u8 || tag == 3u8 || tag == 4u8 || tag == 5u8 || tag == 6u8 || tag == 8u8 || tag == 9u8 || tag == 10u8
+}
+
+public machine obligation_kind_tag_valid(
+    tag: u8
+) -> bool {
+    tag == 1u8 || tag == 2u8 || tag == 3u8 || tag == 5u8 || tag == 6u8 || tag == 7u8
+}
+
+public machine desc_intern_bytes(
+    desc: @mutable ComponentDescription,
+    src: @[u8]
+) -> ByteSpan
+    terminates?
+{
+    let start: u64 = desc.text_len;
+    let len: u64 = src.length;
+    match start <= CAP_TEXT_POOL && len <= CAP_TEXT_POOL - start {
+        true -> {
+            copy_loop(desc, start, src, len, 0u64);
+            desc.text_len = start + len;
+            ByteSpan { start: start as u32, len: len as u32 }
+        },
+        _ -> ByteSpan { start: 0u32, len: 0u32 }
+    }
+
+    machine copy_loop(
+        desc: @mutable ComponentDescription,
+        start: u64,
+        src: @[u8],
+        len: u64,
+        i: u64
+    )
+        requires start <= CAP_TEXT_POOL && len <= CAP_TEXT_POOL - start && len <= src.length && i <= len
+        terminates?
+    {
+        match i < len {
+            true -> {
+                desc.text_pool[start + i] = src[i];
+                copy_loop(desc, start, src, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine span_cmp(
+    pool: @[u8],
+    a: ByteSpan,
+    b: ByteSpan
+) -> i8
+    requires pool.length == CAP_TEXT_POOL
+    terminates?
+{
+    let a_s: u64 = a.start as u64;
+    let a_l: u64 = a.len as u64;
+    let b_s: u64 = b.start as u64;
+    let b_l: u64 = b.len as u64;
+    match a_s <= CAP_TEXT_POOL && a_l <= CAP_TEXT_POOL - a_s && b_s <= CAP_TEXT_POOL && b_l <= CAP_TEXT_POOL - b_s {
+        true -> cmp_loop(pool, a_s, a_l, b_s, b_l, 0u64),
+        _ -> 0i8
+    }
+
+    machine cmp_loop(
+        pool: @[u8],
+        a_s: u64,
+        a_l: u64,
+        b_s: u64,
+        b_l: u64,
+        i: u64
+    ) -> i8
+        requires pool.length == CAP_TEXT_POOL
+            && a_s <= CAP_TEXT_POOL
+            && a_l <= CAP_TEXT_POOL - a_s
+            && b_s <= CAP_TEXT_POOL
+            && b_l <= CAP_TEXT_POOL - b_s
+            && i <= a_l
+            && i <= b_l
+        terminates?
+    {
+        match i < a_l && i < b_l {
+            true -> {
+                let ca: u8 = pool[a_s + i];
+                let cb: u8 = pool[b_s + i];
+                match ca < cb {
+                    true -> -1i8,
+                    _ ->
+                        match ca > cb {
+                            true -> 1i8,
+                            _ -> cmp_loop(pool, a_s, a_l, b_s, b_l, i + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match a_l < b_l {
+                    true -> -1i8,
+                    _ ->
+                        match a_l > b_l {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+public machine digest32_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    requires a.length == 32u64 && b.length == 32u64
+    terminates?
+{
+    cmp_loop(a, b, 0u64)
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> i8
+        requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> cmp_loop(a, b, i + 1u64)
+                        }
+                },
+            _ -> 0i8
+        }
+    }
+}

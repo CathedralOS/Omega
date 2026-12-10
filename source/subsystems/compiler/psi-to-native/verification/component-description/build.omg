@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use component_description_test.omg as cdtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "component_description" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|cdtest|::ComponentDescriptionTests::run, |cdtest|::with_component_description_bufs>();
+}
