@@ -157,12 +157,12 @@ public machine runtime_indices_match(
 }
 
 // Mirrors `runtime_reach(elements: &[RuntimeElement]) -> Option<RuntimeReach>`.
-data MulU64Res [copy] {
+public data MulU64Res [copy] {
     ok: bool;
     value: u64;
 }
 
-machine checked_mul_u64(
+public machine checked_mul_u64(
     a: u64,
     b: u64
 ) -> MulU64Res

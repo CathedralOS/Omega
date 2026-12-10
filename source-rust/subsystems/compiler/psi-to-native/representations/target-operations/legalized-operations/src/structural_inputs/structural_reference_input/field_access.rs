@@ -93,8 +93,9 @@ pub(super) fn scalar_field_geometry(
     observes_byte_length: bool,
 ) -> Option<(u32, u32, Vec<RuntimeElement>)> {
     let (carrier, carrier_offset, elements) = runtime_projection(root, path, declarations)?;
+    let carrier_shape = &find_structural_type(declarations, carrier)?.shape;
     if matches!(
-        find_structural_type(declarations, carrier)?.shape,
+        carrier_shape,
         StructuralTypeShape::Mixed { .. } | StructuralTypeShape::TargetSum { .. }
     ) {
         if observes_byte_length {
@@ -105,9 +106,7 @@ pub(super) fn scalar_field_geometry(
         return scalar_access_within_storage(root, offset, bytes, &elements, declarations)
             .then_some((offset, bytes, elements));
     }
-    let StructuralTypeShape::Record { fields, .. } =
-        &find_structural_type(declarations, carrier)?.shape
-    else {
+    let StructuralTypeShape::Record { fields, .. } = carrier_shape else {
         return None;
     };
     let mut offset = 0;
@@ -175,32 +174,31 @@ pub(super) fn scalar_field_geometry(
                         if Ok(integer) == semantic_vocabulary::IntegerType::new(
                             semantic_vocabulary::IntegerSign::Unsigned, 64))
                 }
-                StructuralFieldType::Structural(child)
-                    if find_structural_type(declarations, child).is_some_and(|declaration| {
-                        matches!(
-                            declaration.shape,
-                            StructuralTypeShape::ElementView { .. }
-                                | StructuralTypeShape::ByteSequence(
-                                    terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                        access: Some(terminal_psi::StructuralAccess::SharedBorrow,),
-                                    },
-                                )
-                        )
-                    }) =>
-                {
-                    length_word = match &find_structural_type(declarations, child)?.shape {
-                        view @ StructuralTypeShape::ElementView { .. } => {
-                            calling_conventions::terminal_layout::element_view_length_offset(view)?
+                StructuralFieldType::Structural(child) => {
+                    match find_structural_type(declarations, child).map(|decl| &decl.shape) {
+                        Some(view @ StructuralTypeShape::ElementView { .. }) => {
+                            length_word =
+                                calling_conventions::terminal_layout::element_view_length_offset(
+                                    view,
+                                )?;
+                            observes_byte_length
+                                && matches!(scalar, ScalarType::Integer(integer)
+                                if Ok(integer) == semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned, 64))
                         }
-                        StructuralTypeShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
-                        ) => 8,
-                        _ => return None,
-                    };
-                    observes_byte_length
-                        && matches!(scalar, ScalarType::Integer(integer)
-                        if Ok(integer) == semantic_vocabulary::IntegerType::new(
-                            semantic_vocabulary::IntegerSign::Unsigned, 64))
+                        Some(StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                            },
+                        )) => {
+                            length_word = 8;
+                            observes_byte_length
+                                && matches!(scalar, ScalarType::Integer(integer)
+                                if Ok(integer) == semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned, 64))
+                        }
+                        _ => false,
+                    }
                 }
                 StructuralFieldType::Scalar(actual) | StructuralFieldType::Atomic(actual) => {
                     !observes_byte_length && actual == scalar

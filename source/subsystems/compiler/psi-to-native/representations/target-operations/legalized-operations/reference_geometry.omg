@@ -1,0 +1,578 @@
+// Reference projection geometry, pointer slot shifting, borrow crossing rules,
+// byte/collection view admissibility, window bounds, and representation length scaling.
+// Mirrors `reference_geometry.rs`, `projections.rs`, `byte_views.rs`,
+// `collection_views.rs`, `field_access.rs`, and `scalar_codecs.rs` 1:1.
+
+use {target_vocabulary}/operations.omg as ops;
+use structural_inputs.omg as si;
+
+// StructuralMultiplicity tags (matching `terminal_psi::StructuralMultiplicity`).
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+// CollectionExtent tags (matching `terminal_semantics::CollectionExtent`).
+public const EXTENT_FIXED: u8 = 0u8;
+public const EXTENT_LIVE_LENGTH: u8 = 1u8;
+public const EXTENT_STORED_LENGTH: u8 = 2u8;
+public const EXTENT_OTHER: u8 = 3u8;
+
+// CollectionStorage tags (matching `terminal_semantics::CollectionStorage`).
+public const STORAGE_INLINE: u8 = 0u8;
+public const STORAGE_BORROWED: u8 = 1u8;
+
+public data PointerSlot [copy] {
+    byte_offset: u32;
+    indices_start: u64;
+    indices_end: u64;
+    scalar_descriptor: bool;
+}
+
+public data ReferenceSourceGeometry [copy] {
+    region_root: u64;
+    uses_borrowed_backing: bool;
+    readable: bool;
+    selected: u64;
+    byte_offset: u32;
+    pointer_slot_count: u64;
+    element_count: u64;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data ApplyBorrowedResult [copy] {
+    ok: bool;
+    geometry: ReferenceSourceGeometry;
+}
+
+public data CollectionWindowResult [copy] {
+    ok: bool;
+    offset: u32;
+    element_count: u64;
+    extent_kind: u8;
+    extent_value: u64;
+    storage_size: u64;
+}
+
+// Mirrors `reference_projection` borrow-crossing admissibility in `projections.rs`.
+public machine borrow_crossing_admissible(
+    granted_access: u8,
+    requested_access: u8,
+    has_more_referents: bool
+) -> bool {
+    transition requested_access == |ops|::ACCESS_OWNED {
+        true -> false,
+        _ -> {
+            let access_ok: bool = granted_access == requested_access || (granted_access == |ops|::ACCESS_EXCLUSIVE && (requested_access == |ops|::ACCESS_SHARED
+                || requested_access == |si|::ACCESS_WRITE_ONLY_BORROW));
+            transition access_ok {
+                false -> false,
+                _ -> !(granted_access == |si|::ACCESS_WRITE_ONLY_BORROW && has_more_referents)
+            }
+        }
+    }
+}
+
+// Mirrors `bounded_byte_field_borrow` access/multiplicity/qualification guard in `byte_views.rs`.
+public machine bounded_byte_borrow_access_valid(
+    owned: bool,
+    source_access: u8,
+    arg_access: u8,
+    source_mult: u8,
+    has_quals: bool,
+    has_proj_quals: bool
+) -> bool {
+    let shared_owned_storage: bool = !owned && source_access == |ops|::ACCESS_OWNED && arg_access == |ops|::ACCESS_SHARED;
+    let pair_ok: bool = shared_owned_storage || (source_access == |ops|::ACCESS_EXCLUSIVE && (arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE
+        || arg_access == |si|::ACCESS_WRITE_ONLY_BORROW)) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED) || (source_access == |si|::ACCESS_WRITE_ONLY_BORROW
+        && arg_access == |si|::ACCESS_WRITE_ONLY_BORROW);
+    let quals_ok: bool = !has_proj_quals && !((owned || arg_access != |ops|::ACCESS_SHARED) && has_quals);
+    let write_only_ok: bool = owned || arg_access != |si|::ACCESS_WRITE_ONLY_BORROW;
+    pair_ok && source_mult == MULT_UNRESTRICTED && quals_ok && write_only_ok
+}
+
+// Mirrors `collection_view_region_geometry` access & multiplicity rules in `collection_views.rs`.
+public machine collection_view_access_valid(
+    source_access: u8,
+    arg_access: u8,
+    source_mult: u8,
+    activation_claim_bytes: bool
+) -> bool {
+    let reading_pair: bool = arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE;
+    let mutating_pair: bool = arg_access == |ops|::ACCESS_EXCLUSIVE || arg_access == |si|::ACCESS_WRITE_ONLY_BORROW;
+    let access_ok: bool = (source_access == |ops|::ACCESS_EXCLUSIVE && reading_pair) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED)
+        || (source_access == |ops|::ACCESS_OWNED && (arg_access == |ops|::ACCESS_SHARED || mutating_pair));
+    let mult_ok: bool = source_mult == MULT_UNRESTRICTED || (source_mult == MULT_AFFINE && source_access == |ops|::ACCESS_OWNED && reading_pair)
+        || (source_mult == MULT_AFFINE && (source_access == |ops|::ACCESS_EXCLUSIVE || source_access == |si|::ACCESS_WRITE_ONLY_BORROW)) || activation_claim_bytes;
+    access_ok && mult_ok
+}
+
+// Mirrors `scalar_access_within_storage` in `field_access.rs`.
+public machine scalar_access_within_storage(
+    root_is_descriptor_frame: bool,
+    root_byte_size: u32,
+    offset: u32,
+    bytes: u32,
+    elements: @[|si|::RuntimeElement]
+) -> bool
+    terminates?
+{
+    transition root_is_descriptor_frame {
+        true -> true,
+        _ -> |si|::runtime_span_within_storage(offset as u64, bytes as u64, elements, root_byte_size as u64)
+    }
+}
+
+// Mirrors `whole_representation_length_scale` in `collection_views.rs`.
+public machine whole_representation_length_scale(
+    source_size: u64,
+    source_align: u64,
+    target_size: u64,
+    target_align: u64,
+    layouts_match: bool
+) -> OptU64 {
+    transition source_size == 0u64 {
+        true -> OptU64 { some: false, value: 0u64 },
+        _ -> {
+            transition target_size == 0u64 {
+                true -> OptU64 { some: false, value: 0u64 },
+                _ -> {
+                    transition source_size % target_size != 0u64 {
+                        true -> OptU64 { some: false, value: 0u64 },
+                        _ -> {
+                            transition source_align < target_align || !layouts_match {
+                                true -> OptU64 { some: false, value: 0u64 },
+                                _ -> OptU64 { some: true, value: source_size / target_size }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `projection_at` slot/element prepend and offset adjustment in `reference_geometry.rs`.
+public machine apply_borrowed_element_index(
+    geom: ReferenceSourceGeometry,
+    slots: @mutable [PointerSlot],
+    elements: @mutable [|si|::RuntimeElement],
+    fixed_offset: u32,
+    has_selector: bool,
+    sel_el: |si|::RuntimeElement
+) -> ApplyBorrowedResult
+    requires geom.pointer_slot_count < slots.length
+    requires geom.element_count <= elements.length
+    requires !has_selector || geom.element_count < elements.length
+    terminates?
+{
+    let count: u64 = match has_selector {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    shift_slot_indices(slots, 0u64, geom.pointer_slot_count, count);
+    transition geom.pointer_slot_count > 0u64 {
+        true -> {
+            let first: PointerSlot = slots[0u64];
+            transition first.byte_offset > 4294967295u32 - fixed_offset {
+                true -> ApplyBorrowedResult { ok: false, geometry: geom },
+                _ -> {
+                    slots[0u64] = PointerSlot {
+                        byte_offset: first.byte_offset + fixed_offset,
+                        indices_start: 0u64,
+                        indices_end: first.indices_end,
+                        scalar_descriptor: first.scalar_descriptor
+                    };
+                    finish(geom, slots, elements, geom.byte_offset, has_selector, sel_el)
+                }
+            }
+        },
+        _ -> {
+            transition geom.byte_offset > 4294967295u32 - fixed_offset {
+                true -> ApplyBorrowedResult { ok: false, geometry: geom },
+                _ -> finish(geom, slots, elements, geom.byte_offset + fixed_offset, has_selector, sel_el)
+            }
+        }
+    }
+
+    machine shift_slot_indices(
+        slots: @mutable [PointerSlot],
+        i: u64,
+        len: u64,
+        delta: u64
+    )
+        requires i <= len && len < slots.length && delta <= 1u64
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let s: PointerSlot = slots[i];
+                let new_start: u64 = match s.indices_start < 18446744073709551615u64 {
+                    true -> s.indices_start + delta,
+                    _ -> s.indices_start
+                };
+                let new_end: u64 = match s.indices_end < 18446744073709551615u64 {
+                    true -> s.indices_end + delta,
+                    _ -> s.indices_end
+                };
+                slots[i] = PointerSlot {
+                    byte_offset: s.byte_offset,
+                    indices_start: new_start,
+                    indices_end: new_end,
+                    scalar_descriptor: s.scalar_descriptor
+                };
+                shift_slot_indices(slots, i + 1u64, len, delta)
+            },
+            _ -> done()
+        }
+    }
+
+    machine shift_slots_right(
+        slots: @mutable [PointerSlot],
+        idx: u64
+    )
+        requires idx < slots.length
+        terminates?
+    {
+        transition idx > 0u64 {
+            true -> {
+                slots[idx] = slots[idx - 1u64];
+                shift_slots_right(slots, idx - 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine shift_elements_right(
+        elements: @mutable [|si|::RuntimeElement],
+        idx: u64
+    )
+        requires idx < elements.length
+        terminates?
+    {
+        transition idx > 0u64 {
+            true -> {
+                elements[idx] = elements[idx - 1u64];
+                shift_elements_right(elements, idx - 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine finish(
+        geom: ReferenceSourceGeometry,
+        slots: @mutable [PointerSlot],
+        elements: @mutable [|si|::RuntimeElement],
+        new_byte_offset: u32,
+        has_selector: bool,
+        sel_el: |si|::RuntimeElement
+    ) -> ApplyBorrowedResult
+        requires geom.pointer_slot_count < slots.length
+        requires geom.element_count <= elements.length
+        requires !has_selector || geom.element_count < elements.length
+        terminates?
+    {
+        let next_el_count: u64 = prepend_element(elements, geom.element_count, has_selector, sel_el);
+        shift_slots_right(slots, geom.pointer_slot_count);
+        slots[0u64] = PointerSlot {
+            byte_offset: 0u32,
+            indices_start: 0u64,
+            indices_end: 0u64,
+            scalar_descriptor: false
+        };
+        ApplyBorrowedResult {
+            ok: true,
+            geometry: ReferenceSourceGeometry {
+                region_root: geom.region_root,
+                uses_borrowed_backing: true,
+                readable: geom.readable,
+                selected: geom.selected,
+                byte_offset: new_byte_offset,
+                pointer_slot_count: geom.pointer_slot_count + 1u64,
+                element_count: next_el_count
+            }
+        }
+    }
+
+    machine prepend_element(
+        elements: @mutable [|si|::RuntimeElement],
+        el_count: u64,
+        has_selector: bool,
+        sel_el: |si|::RuntimeElement
+    ) -> u64
+        requires el_count <= elements.length
+        requires !has_selector || el_count < elements.length
+        terminates?
+    {
+        transition has_selector {
+            true -> {
+                shift_elements_right(elements, el_count);
+                elements[0u64] = sel_el;
+                el_count + 1u64
+            },
+            _ -> el_count
+        }
+    }
+
+    machine done() {
+    }
+}
+
+// Mirrors `collection_view_region_geometry` window/extent/storage-size bounds in `collection_views.rs`.
+public machine compute_collection_window(
+    has_window: bool,
+    win_start: u64,
+    win_end: u64,
+    extent_kind: u8,
+    extent_val: u64,
+    live_length_header: u32,
+    element_stride: u32,
+    storage_kind: u8,
+    has_rep_source_stride: bool,
+    rep_source_stride: u64,
+    has_rep: bool,
+    base_offset: u32,
+    selected_size: u32
+) -> CollectionWindowResult
+    terminates?
+{
+    let fail_res: CollectionWindowResult = CollectionWindowResult {
+        ok: false,
+        offset: 0u32,
+        element_count: 0u64,
+        extent_kind: EXTENT_OTHER,
+        extent_value: 0u64,
+        storage_size: 0u64
+    };
+    transition has_window {
+        true -> {
+            transition extent_kind != EXTENT_FIXED {
+                true -> fail_res,
+                _ -> {
+                    transition win_start > win_end {
+                        true -> fail_res,
+                        _ -> {
+                            transition win_end > extent_val {
+                                true -> fail_res,
+                                _ -> {
+                                    let prod: |si|::MulU64Res = |si|::checked_mul_u64(win_start, element_stride as u64);
+                                    transition prod.ok {
+                                        false -> fail_res,
+                                        _ -> {
+                                            transition prod.value > 4294967295u64 {
+                                                true -> fail_res,
+                                                _ ->
+                                                    finish_window(
+                                                        prod.value as u32,
+                                                        win_end - win_start,
+                                                        EXTENT_FIXED,
+                                                        win_end - win_start,
+                                                        element_stride,
+                                                        storage_kind,
+                                                        has_rep_source_stride,
+                                                        rep_source_stride,
+                                                        has_rep,
+                                                        base_offset,
+                                                        selected_size
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition extent_kind == EXTENT_LIVE_LENGTH {
+                true ->
+                    finish_window(
+                        live_length_header,
+                        extent_val,
+                        EXTENT_LIVE_LENGTH,
+                        extent_val,
+                        element_stride,
+                        storage_kind,
+                        has_rep_source_stride,
+                        rep_source_stride,
+                        has_rep,
+                        base_offset,
+                        selected_size
+                    ),
+                _ -> {
+                    transition extent_kind == EXTENT_FIXED {
+                        true ->
+                            finish_window(
+                                0u32,
+                                extent_val,
+                                EXTENT_FIXED,
+                                extent_val,
+                                element_stride,
+                                storage_kind,
+                                has_rep_source_stride,
+                                rep_source_stride,
+                                has_rep,
+                                base_offset,
+                                selected_size
+                            ),
+                        _ -> {
+                            transition extent_kind == EXTENT_STORED_LENGTH {
+                                true ->
+                                    finish_window(
+                                        0u32,
+                                        0u64,
+                                        EXTENT_STORED_LENGTH,
+                                        0u64,
+                                        element_stride,
+                                        storage_kind,
+                                        has_rep_source_stride,
+                                        rep_source_stride,
+                                        has_rep,
+                                        base_offset,
+                                        selected_size
+                                    ),
+                                _ -> fail_res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_window(
+        window_offset: u32,
+        element_count: u64,
+        out_extent_kind: u8,
+        out_extent_val: u64,
+        element_stride: u32,
+        storage_kind: u8,
+        has_rep_source_stride: bool,
+        rep_source_stride: u64,
+        has_rep: bool,
+        base_offset: u32,
+        selected_size: u32
+    ) -> CollectionWindowResult
+        terminates?
+    {
+        let fail_res: CollectionWindowResult = CollectionWindowResult {
+            ok: false,
+            offset: 0u32,
+            element_count: 0u64,
+            extent_kind: EXTENT_OTHER,
+            extent_value: 0u64,
+            storage_size: 0u64
+        };
+        transition base_offset > 4294967295u32 - window_offset {
+            true -> fail_res,
+            _ -> {
+                let offset: u32 = base_offset + window_offset;
+                let size_res: |si|::MulU64Res = compute_storage_size(
+                    storage_kind,
+                    out_extent_kind,
+                    element_count,
+                    element_stride,
+                    has_rep_source_stride,
+                    rep_source_stride,
+                    has_rep
+                );
+                transition size_res.ok {
+                    false -> fail_res,
+                    _ -> {
+                        let win_off64: u64 = window_offset as u64;
+                        transition size_res.value > 18446744073709551615u64 - win_off64 {
+                            true -> fail_res,
+                            _ -> {
+                                let end: u64 = win_off64 + size_res.value;
+                                transition end > selected_size as u64 {
+                                    true -> fail_res,
+                                    _ ->
+                                        CollectionWindowResult {
+                                            ok: true,
+                                            offset: offset,
+                                            element_count: element_count,
+                                            extent_kind: out_extent_kind,
+                                            extent_value: out_extent_val,
+                                            storage_size: size_res.value
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_storage_size(
+        storage_kind: u8,
+        out_extent_kind: u8,
+        element_count: u64,
+        element_stride: u32,
+        has_rep_source_stride: bool,
+        rep_source_stride: u64,
+        has_rep: bool
+    ) -> |si|::MulU64Res
+        terminates?
+    {
+        transition storage_kind == STORAGE_BORROWED {
+            true -> {
+                let sz: u64 = match out_extent_kind == EXTENT_STORED_LENGTH {
+                    true -> 16u64,
+                    _ -> 8u64
+                };
+                |si|::MulU64Res { ok: true, value: sz }
+            },
+            _ -> {
+                transition has_rep_source_stride {
+                    true -> |si|::checked_mul_u64(element_count, rep_source_stride),
+                    _ -> {
+                        transition has_rep {
+                            true -> |si|::MulU64Res { ok: true, value: element_count },
+                            _ -> |si|::checked_mul_u64(element_count, element_stride as u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `case_projection` admissibility check in `scalar_codecs.rs`.
+public machine case_projection_admissible(
+    geom: ReferenceSourceGeometry,
+    endpoint: u64,
+    slots: @[PointerSlot]
+) -> bool
+    requires geom.pointer_slot_count <= slots.length
+    terminates?
+{
+    transition geom.selected != endpoint || !geom.readable || geom.element_count != 0u64 {
+        true -> false,
+        _ -> no_scalar_descriptor(slots, 0u64, geom.pointer_slot_count)
+    }
+
+    machine no_scalar_descriptor(
+        slots: @[PointerSlot],
+        i: u64,
+        len: u64
+    ) -> bool
+        requires i <= len && len <= slots.length
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                transition slots[i].scalar_descriptor {
+                    true -> false,
+                    _ -> no_scalar_descriptor(slots, i + 1u64, len)
+                }
+            },
+            _ -> true
+        }
+    }
+}

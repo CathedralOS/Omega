@@ -6,15 +6,14 @@ pub fn borrowed_byte_view_presentation(
     view_type: StructuralTypeId,
     declarations: &NativeGeometry<'_>,
 ) -> Option<(u32, Option<u64>, Option<u32>)> {
-    if !declarations.iter().any(|declaration| {
-        declaration.id == view_type
-            && matches!(
-                declaration.shape,
-                StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-                        | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
-                )
+    if !find_structural_type(declarations, view_type).is_some_and(|declaration| {
+        matches!(
+            declaration.shape,
+            StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
             )
+        )
     }) {
         return None;
     }
@@ -178,6 +177,7 @@ fn bounded_byte_field_borrow(
     let shared_owned_storage = !owned
         && source.access == StructuralAccess::Owned
         && argument.access == StructuralAccess::SharedBorrow;
+    let view_declaration = find_structural_type(declarations, view_type)?;
     if source.place != argument.place
         || !(shared_owned_storage
             || matches!(
@@ -199,14 +199,11 @@ fn bounded_byte_field_borrow(
         || (owned || argument.access != StructuralAccess::SharedBorrow)
             && !source.qualifications.is_empty()
         || !source.projected_qualifications.is_empty()
-        || !declarations.iter().any(|declaration| {
-            declaration.id == view_type
-                && if owned {
-                    declaration.shape.is_bounded_owned_byte_sequence()
-                } else {
-                    declaration.shape.is_borrowed_byte_carrier()
-                }
-        })
+        || !if owned {
+            view_declaration.shape.is_bounded_owned_byte_sequence()
+        } else {
+            view_declaration.shape.is_borrowed_byte_carrier()
+        }
     {
         return None;
     }
@@ -225,7 +222,7 @@ fn bounded_byte_field_borrow(
         || !storage_projection_regions(source.structural_type, &argument.path, declarations)?
             .pointer_slots
             .is_empty()
-        || (owned && find_structural_type(declarations, view_type)?.shape != *selected)
+        || (owned && view_declaration.shape != *selected)
     {
         return None;
     }
@@ -279,7 +276,8 @@ pub fn projected_byte_field(
             _ => return None,
         },
     };
-    let mut field_path = path.to_vec();
+    let mut field_path = Vec::with_capacity(path.len() + 1);
+    field_path.extend_from_slice(path);
     field_path.push(StructuralPathSegment::Field(selected.identity));
     let regions = storage_projection_regions(root, &field_path, declarations)?;
     let (_, offset, leaf_elements) = project_storage(

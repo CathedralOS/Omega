@@ -6,6 +6,7 @@ use legalized_plan.omg as lp;
 use native_geometry.omg as ng;
 use interrupt_geometry.omg as ig;
 use structural_inputs.omg as si;
+use reference_geometry.omg as rg;
 use {target_vocabulary}/operations.omg as ops;
 use {target_vocabulary}/calling.omg as callv;
 
@@ -443,4 +444,169 @@ public machine test_structural_inputs_and_reach()
     require_true(!|si|::owned_storage_shape_eligible(|si|::SHAPE_ELEMENT_VIEW_BORROWED));
     require_true(|si|::primitive_store_destination_admissible(|si|::STORE_DEST_PARAM, |si|::ACCESS_WRITE_ONLY_BORROW));
     require_true(!|si|::primitive_store_destination_admissible(|si|::STORE_DEST_PARAM, |ops|::ACCESS_SHARED));
+}
+
+public machine test_reference_geometry_and_views()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Borrow crossing admissibility (projections.rs).
+    require_true(|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_SHARED, true));
+    require_true(|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |si|::ACCESS_WRITE_ONLY_BORROW, true));
+    require_true(!|rg|::borrow_crossing_admissible(|ops|::ACCESS_SHARED, |ops|::ACCESS_EXCLUSIVE, false));
+    require_true(!|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_OWNED, false));
+    require_true(|rg|::borrow_crossing_admissible(|si|::ACCESS_WRITE_ONLY_BORROW, |si|::ACCESS_WRITE_ONLY_BORROW, false));
+    require_true(!|rg|::borrow_crossing_admissible(|si|::ACCESS_WRITE_ONLY_BORROW, |si|::ACCESS_WRITE_ONLY_BORROW, true));
+
+    // Bounded byte borrow access rules (byte_views.rs).
+    require_true(|rg|::bounded_byte_borrow_access_valid(false, |ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_UNRESTRICTED, true, false));
+    require_true(!|rg|::bounded_byte_borrow_access_valid(true, |ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_UNRESTRICTED, false, false));
+    require_true(!|rg|::bounded_byte_borrow_access_valid(false, |ops|::ACCESS_EXCLUSIVE, |si|::ACCESS_WRITE_ONLY_BORROW, |rg|::MULT_UNRESTRICTED, false, false));
+    require_true(|rg|::bounded_byte_borrow_access_valid(true, |ops|::ACCESS_EXCLUSIVE, |si|::ACCESS_WRITE_ONLY_BORROW, |rg|::MULT_UNRESTRICTED, false, false));
+
+    // Collection view access & multiplicity rules (collection_views.rs).
+    require_true(|rg|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_AFFINE, false));
+    require_true(!|rg|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_LINEAR, false));
+    require_true(|rg|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_LINEAR, true));
+
+    // Representation length scale (collection_views.rs).
+    let scale_ok: |rg|::OptU64 = |rg|::whole_representation_length_scale(16u64, 8u64, 4u64, 4u64, true);
+    require_true(scale_ok.some && scale_ok.value == 4u64);
+    require_true(!|rg|::whole_representation_length_scale(16u64, 4u64, 4u64, 8u64, true).some);
+    require_true(!|rg|::whole_representation_length_scale(15u64, 8u64, 4u64, 4u64, true).some);
+
+    // Borrowed element index prepend/shift (reference_geometry.rs).
+    let zero_slot: |rg|::PointerSlot = |rg|::PointerSlot {
+        byte_offset: 0u32,
+        indices_start: 0u64,
+        indices_end: 0u64,
+        scalar_descriptor: false
+    };
+    mutable slots: [|rg|::PointerSlot; 3] = [
+        |rg|::PointerSlot {
+            byte_offset: 8u32,
+            indices_start: 0u64,
+            indices_end: 1u64,
+            scalar_descriptor: false
+        },
+        zero_slot,
+        zero_slot
+    ];
+    let el0: |si|::RuntimeElement = |si|::RuntimeElement {
+        index: 1u64,
+        obligation: 10u64,
+        stride: 8u32,
+        has_extent: true,
+        extent: 4u64
+    };
+    let sel_el: |si|::RuntimeElement = |si|::RuntimeElement {
+        index: 99u64,
+        obligation: 20u64,
+        stride: 16u32,
+        has_extent: false,
+        extent: 0u64
+    };
+    mutable elems: [|si|::RuntimeElement; 3] = [el0, el0, el0];
+    let base_geom: |rg|::ReferenceSourceGeometry = |rg|::ReferenceSourceGeometry {
+        region_root: 5u64,
+        uses_borrowed_backing: false,
+        readable: true,
+        selected: 7u64,
+        byte_offset: 4u32,
+        pointer_slot_count: 1u64,
+        element_count: 1u64
+    };
+    let shifted: |rg|::ApplyBorrowedResult = |rg|::apply_borrowed_element_index(base_geom, @mutable slots[..], @mutable elems[..], 12u32, true, sel_el);
+    require_true(shifted.ok && shifted.geometry.uses_borrowed_backing);
+    require_true(shifted.geometry.pointer_slot_count == 2u64 && shifted.geometry.element_count == 2u64);
+    require_true(slots[0u64].byte_offset == 0u32 && slots[0u64].indices_end == 0u64);
+    require_true(slots[1u64].byte_offset == 20u32 && slots[1u64].indices_start == 0u64 && slots[1u64].indices_end == 2u64);
+    require_true(elems[0u64].index == 99u64 && elems[1u64].index == 1u64);
+
+    // Collection window calculation (fixed window, live length, borrowed stored length, overflow).
+    let win_ok: |rg|::CollectionWindowResult = |rg|::compute_collection_window(
+        true,
+        2u64,
+        5u64,
+        |rg|::EXTENT_FIXED,
+        8u64,
+        8u32,
+        4u32,
+        |rg|::STORAGE_INLINE,
+        false,
+        0u64,
+        false,
+        16u32,
+        32u32
+    );
+    require_true(win_ok.ok && win_ok.offset == 24u32 && win_ok.element_count == 3u64 && win_ok.storage_size == 12u64);
+    let win_oob: |rg|::CollectionWindowResult = |rg|::compute_collection_window(
+        true,
+        2u64,
+        9u64,
+        |rg|::EXTENT_FIXED,
+        8u64,
+        8u32,
+        4u32,
+        |rg|::STORAGE_INLINE,
+        false,
+        0u64,
+        false,
+        16u32,
+        64u32
+    );
+    require_true(!win_oob.ok);
+    let live_ok: |rg|::CollectionWindowResult = |rg|::compute_collection_window(
+        false,
+        0u64,
+        0u64,
+        |rg|::EXTENT_LIVE_LENGTH,
+        4u64,
+        8u32,
+        8u32,
+        |rg|::STORAGE_INLINE,
+        false,
+        0u64,
+        false,
+        0u32,
+        40u32
+    );
+    require_true(live_ok.ok && live_ok.offset == 8u32 && live_ok.storage_size == 32u64);
+    let borrowed_ok: |rg|::CollectionWindowResult = |rg|::compute_collection_window(
+        false,
+        0u64,
+        0u64,
+        |rg|::EXTENT_STORED_LENGTH,
+        0u64,
+        8u32,
+        4u32,
+        |rg|::STORAGE_BORROWED,
+        false,
+        0u64,
+        false,
+        4u32,
+        16u32
+    );
+    require_true(borrowed_ok.ok && borrowed_ok.offset == 4u32 && borrowed_ok.storage_size == 16u64);
+
+    // Scalar access within storage & case projection admissibility.
+    let one_el: [|si|::RuntimeElement; 1] = [el0];
+    require_true(|rg|::scalar_access_within_storage(true, 0u32, 100u32, 8u32, @one_el[..]));
+    require_true(|rg|::scalar_access_within_storage(false, 36u32, 4u32, 8u32, @one_el[..]));
+    require_true(!|rg|::scalar_access_within_storage(false, 35u32, 4u32, 8u32, @one_el[..]));
+
+    let case_geom: |rg|::ReferenceSourceGeometry = |rg|::ReferenceSourceGeometry {
+        region_root: 5u64,
+        uses_borrowed_backing: false,
+        readable: true,
+        selected: 7u64,
+        byte_offset: 0u32,
+        pointer_slot_count: 1u64,
+        element_count: 0u64
+    };
+    let good_slots: [|rg|::PointerSlot; 1] = [zero_slot];
+    let bad_slots: [|rg|::PointerSlot; 1] = [|rg|::PointerSlot { byte_offset: 0u32, indices_start: 0u64, indices_end: 0u64, scalar_descriptor: true }];
+    require_true(|rg|::case_projection_admissible(case_geom, 7u64, @good_slots[..]));
+    require_true(!|rg|::case_projection_admissible(case_geom, 7u64, @bad_slots[..]));
 }

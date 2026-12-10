@@ -162,7 +162,8 @@ pub fn collection_view_region_geometry(
         ),
         _ => (&argument.path[..], None),
     };
-    let view_element = match &find_structural_type(declarations, view_type)?.shape {
+    let view_shape = &find_structural_type(declarations, view_type)?.shape;
+    let view_element = match view_shape {
         StructuralTypeShape::ElementView {
             element: view_element,
             ..
@@ -305,16 +306,14 @@ pub fn collection_view_region_geometry(
     }
     let extent = backing.extent;
     terminal_semantics::collection_view_descriptor(
-        &find_structural_type(declarations, view_type)?.shape,
+        view_shape,
         Some(extent),
         region,
         &argument.path,
         find_structural_type(declarations, element),
     )?;
-    let element_stride = align(
-        shape(element, declarations)?.byte_size,
-        shape(element, declarations)?.alignment,
-    )?;
+    let element_shape = shape(element, declarations)?;
+    let element_stride = align(element_shape.byte_size, element_shape.alignment)?;
     if collection
         .owned_sequence
         .is_some_and(|owned| owned.stride != element_stride)
@@ -326,7 +325,7 @@ pub fn collection_view_region_geometry(
         .map_or(8, |owned| owned.elements_offset);
     if let Some(layout) = &representation
         && (layout.size != u64::from(element_stride)
-            || layout.alignment != u64::from(shape(element, declarations)?.alignment)
+            || layout.alignment != u64::from(element_shape.alignment)
             || layout.leaves.iter().any(|leaf| {
                 element_leaf_geometry(element, &leaf.path, leaf.scalar_type, declarations)
                     .is_none_or(|(offset, _)| u64::from(offset) != leaf.offset)
