@@ -1,0 +1,135 @@
+// Unit & parity tests for `package_openings.omg`, `symbol_rebinding.omg`, and `selection_exclusions.omg`.
+
+use package_openings.omg as po;
+use selection_exclusions.omg as se;
+use symbol_rebinding.omg as sr;
+
+public data TypedTreesTestBufs {
+    proj: |po|::PackageProjectionTable;
+    rebinding: |sr|::PreparedSymbolRebinding;
+    exclusions: |se|::AuthoredSelectionExclusions;
+}
+
+public trait TypedTreesTests {
+    machine run(
+        bufs: @mutable TypedTreesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TypedTreesTestFn = machine(bufs: @mutable TypedTreesTestBufs) crashes? Trap terminates?;
+
+public machine with_typed_trees_bufs<const Test: TypedTreesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TypedTreesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_package_projections_tail_fast_path_and_conflicts(
+    bufs: @mutable TypedTreesTestBufs
+)
+    satisfies TypedTreesTests::run
+    crashes? Trap
+    terminates?
+{
+    |po|::projection_table_init(@mutable bufs.proj);
+    let row_1: |po|::OpenedPackageField = |po|::OpenedPackageField {
+        expression: |po|::HandleKey { arena_index: 2u32, generation: 1u32 },
+        field: 10u64,
+        opening: 1u64,
+        result_type: 100u64
+    };
+    let row_3: |po|::OpenedPackageField = |po|::OpenedPackageField {
+        expression: |po|::HandleKey { arena_index: 5u32, generation: 1u32 },
+        field: 12u64,
+        opening: 2u64,
+        result_type: 102u64
+    };
+    let row_2: |po|::OpenedPackageField = |po|::OpenedPackageField {
+        expression: |po|::HandleKey { arena_index: 3u32, generation: 2u32 },
+        field: 11u64,
+        opening: 1u64,
+        result_type: 101u64
+    };
+    let conflict: |po|::OpenedPackageField = |po|::OpenedPackageField {
+        expression: |po|::HandleKey { arena_index: 5u32, generation: 1u32 },
+        field: 12u64,
+        opening: 9u64,
+        result_type: 102u64
+    };
+
+    // Monotonic append hits O(1) tail fast path; out-of-order insert preserves sorted keys.
+    require_true(|po|::retain_package_projection(@mutable bufs.proj, row_1) == |po|::RETAIN_OK);
+    require_true(|po|::retain_package_projection(@mutable bufs.proj, row_3) == |po|::RETAIN_OK);
+    require_true(|po|::retain_package_projection(@mutable bufs.proj, row_2) == |po|::RETAIN_OK);
+    require_true(bufs.proj.len == 3u64);
+
+    // Exact duplicate at tail is idempotent; conflicting opening scope is refused.
+    require_true(|po|::retain_package_projection(@mutable bufs.proj, row_3) == |po|::RETAIN_OK);
+    require_true(|po|::retain_package_projection(@mutable bufs.proj, conflict) == |po|::RETAIN_CONFLICT);
+    require_true(bufs.proj.len == 3u64);
+
+    // Lookup finds each row at its sorted position.
+    let f1: |po|::ProjectionLookup = |po|::find_package_projection(@bufs.proj, row_1.expression);
+    let f2: |po|::ProjectionLookup = |po|::find_package_projection(@bufs.proj, row_2.expression);
+    let f3: |po|::ProjectionLookup = |po|::find_package_projection(@bufs.proj, row_3.expression);
+    let missing: |po|::ProjectionLookup = |po|::find_package_projection(@bufs.proj, |po|::HandleKey { arena_index: 4u32, generation: 1u32 });
+    require_true(f1.found && f1.position == 0u64);
+    require_true(f2.found && f2.position == 1u64);
+    require_true(f3.found && f3.position == 2u64);
+    require_true(!missing.found && missing.position == 2u64);
+}
+
+public machine test_symbol_rebinding_and_selection_exclusions(
+    bufs: @mutable TypedTreesTestBufs
+)
+    satisfies TypedTreesTests::run
+    crashes? Trap
+    terminates?
+{
+    |sr|::rebinding_init(@mutable bufs.rebinding);
+    require_true(|sr|::rebinding_insert_execution(@mutable bufs.rebinding, 7u64, 17u64) == |sr|::REBIND_NONE);
+    require_true(|sr|::rebinding_insert_execution(@mutable bufs.rebinding, 9u64, 19u64) == |sr|::REBIND_NONE);
+    require_true(|sr|::rebinding_insert_authored(@mutable bufs.rebinding, 9u64, 19u64) == |sr|::REBIND_NONE);
+    // First-match-wins: re-inserting 7 returns previous 17 and leaves binding unchanged.
+    require_true(|sr|::rebinding_insert_execution(@mutable bufs.rebinding, 7u64, 19u64) == 17u64);
+    require_true(|sr|::rebinding_execution_symbol(@bufs.rebinding, 7u64) == 17u64);
+    require_true(|sr|::rebinding_remapped_execution(@bufs.rebinding, 7u64) == 17u64);
+    require_true(|sr|::rebinding_remapped_authored(@bufs.rebinding, 7u64) == 7u64);
+    require_true(|sr|::rebinding_remapped_authored(@bufs.rebinding, 9u64) == 19u64);
+    require_true(bufs.rebinding.execution.len == 2u64);
+    require_true(bufs.rebinding.execution.pairs[0u64].source == 7u64);
+    require_true(bufs.rebinding.execution.pairs[1u64].source == 9u64);
+
+    |se|::exclusions_init(@mutable bufs.exclusions);
+    require_true(|se|::exclusions_insert(@mutable bufs.exclusions, 30u64));
+    require_true(|se|::exclusions_insert(@mutable bufs.exclusions, 10u64));
+    require_true(|se|::exclusions_insert(@mutable bufs.exclusions, 30u64));
+    require_true(bufs.exclusions.len == 2u64);
+    require_true(bufs.exclusions.occurrences[0u64] == 10u64);
+    require_true(bufs.exclusions.occurrences[1u64] == 30u64);
+    require_true(|se|::exclusions_contains(@bufs.exclusions, 10u64));
+    require_true(|se|::exclusions_contains(@bufs.exclusions, 30u64));
+    require_true(!|se|::exclusions_contains(@bufs.exclusions, 20u64));
+}

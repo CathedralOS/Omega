@@ -74,11 +74,28 @@ impl crate::TypedTrees {
         &mut self,
         row: OpenedPackageField,
     ) -> Result<(), &'static str> {
-        match self
-            .package_projections
-            .binary_search_by_key(&expression_key(row.expression), |old| {
-                expression_key(old.expression)
-            }) {
+        let key = expression_key(row.expression);
+        if let Some(last) = self.package_projections.last() {
+            match expression_key(last.expression).cmp(&key) {
+                std::cmp::Ordering::Less => {
+                    self.package_projections.push(row);
+                    return Ok(());
+                }
+                std::cmp::Ordering::Equal => {
+                    return if *last == row {
+                        Ok(())
+                    } else {
+                        Err("a shared package projection has incompatible opening scopes")
+                    };
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.package_projections.push(row);
+            return Ok(());
+        }
+        let prefix = &self.package_projections[..self.package_projections.len() - 1];
+        match prefix.binary_search_by_key(&key, |old| expression_key(old.expression)) {
             Ok(i) if self.package_projections[i] == row => Ok(()),
             Ok(_) => Err("a shared package projection has incompatible opening scopes"),
             Err(i) => {
@@ -86,5 +103,43 @@ impl crate::TypedTrees {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(expr: u32, opening: u32) -> OpenedPackageField {
+        OpenedPackageField {
+            expression: ExpressionHandle::from_arena_index(expr),
+            field: SymbolHandle::from_arena_index(1),
+            opening: PackageOpeningHandle::from_arena_index(opening),
+            result_type: TypeReferenceHandle::from_arena_index(1),
+        }
+    }
+
+    #[test]
+    fn retain_package_projection_keeps_order_and_rejects_conflicts() {
+        let mut trees = crate::TypedTrees::default();
+        let r1 = row(2, 1);
+        let r2 = row(3, 1);
+        let r3 = row(5, 2);
+        let conflict = row(5, 9);
+
+        assert_eq!(trees.retain_package_projection(r1), Ok(()));
+        assert_eq!(trees.retain_package_projection(r3), Ok(()));
+        assert_eq!(trees.retain_package_projection(r2), Ok(()));
+        assert_eq!(trees.retain_package_projection(r3), Ok(()));
+        assert!(trees.retain_package_projection(conflict).is_err());
+
+        assert_eq!(trees.package_projections, vec![r1, r2, r3]);
+        assert_eq!(trees.package_projection(r1.expression), Some(&r1));
+        assert_eq!(trees.package_projection(r2.expression), Some(&r2));
+        assert_eq!(trees.package_projection(r3.expression), Some(&r3));
+        assert_eq!(
+            trees.package_projection(ExpressionHandle::from_arena_index(4)),
+            None
+        );
     }
 }
