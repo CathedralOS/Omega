@@ -257,7 +257,11 @@ pub(crate) fn foreign_export_directory_bytes(
     let names_at = functions_at + function_slots * 4;
     let ordinals_at = names_at + named_order.len() * 4;
     let strings_at = ordinals_at + named_order.len() * 2;
-    let mut bytes = Vec::with_capacity(strings_at + dll_name.len() + 1);
+    let total_name_bytes: usize = named_order
+        .iter()
+        .map(|&index| exports[index].name.len() + 1)
+        .sum();
+    let mut bytes = Vec::with_capacity(strings_at + total_name_bytes + dll_name.len() + 1);
     bytes.resize(strings_at, 0);
 
     let mut name_offsets = Vec::with_capacity(named_order.len());
@@ -369,9 +373,7 @@ pub(crate) fn export_directory_bytes(
         if export.name.is_empty()
             || export.name.contains(&0)
             || export.slot_commitment == [0; 32]
-            || order[..position]
-                .iter()
-                .any(|&prior| exports[prior].name == export.name)
+            || (position > 0 && exports[order[position - 1]].name == export.name)
             || exports
                 .iter()
                 .filter(|prior| prior.slot_commitment == export.slot_commitment)
@@ -408,7 +410,9 @@ pub(crate) fn export_directory_bytes(
     let names_at = functions_at + exports.len() * 4;
     let ordinals_at = names_at + exports.len() * 4;
     let strings_at = ordinals_at + exports.len() * 2;
-    let mut bytes = Vec::with_capacity(strings_at + COMPONENT_DIRECTORY_NAME.len());
+    let total_name_bytes: usize = exports.iter().map(|export| export.name.len() + 1).sum();
+    let mut bytes =
+        Vec::with_capacity(strings_at + total_name_bytes + COMPONENT_DIRECTORY_NAME.len());
     bytes.resize(strings_at, 0);
     let mut name_offsets = Vec::with_capacity(exports.len());
     for &index in &order {

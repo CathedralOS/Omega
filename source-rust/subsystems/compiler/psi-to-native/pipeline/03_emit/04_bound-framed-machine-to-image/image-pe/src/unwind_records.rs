@@ -140,7 +140,7 @@ fn sorted_rows(
 }
 
 fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>, String> {
-    let mut frames: Vec<PeFunctionFrame> = Vec::new();
+    let mut frames: Vec<PeFunctionFrame> = Vec::with_capacity((size / 12) as usize);
     let mut previous_end = 0;
     for (row, begin) in sorted_rows(pe, rva, size, 12)? {
         let end = pe.u32_at(row + 4)?;
@@ -300,7 +300,7 @@ fn x64_register(number: u8) -> Result<MachineRegister, String> {
 }
 
 fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>, String> {
-    let mut frames: Vec<PeFunctionFrame> = Vec::new();
+    let mut frames: Vec<PeFunctionFrame> = Vec::with_capacity((size / 8) as usize);
     for (row, begin) in sorted_rows(pe, rva, size, 8)? {
         let data = pe.u32_at(row + 4)?;
         if data & 3 != 0 {
@@ -352,6 +352,13 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
             return Err(format!("ARM64 row at {begin:#x} overlaps its neighbor"));
         }
         let prologue = arm64_codes(codes, 0)?;
+        let mut saved = prologue.saved;
+        saved.sort_unstable();
+        if saved.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(format!(
+                "ARM64 function at {begin:#x} restores one register twice"
+            ));
+        }
         let mut epilogue_offsets = Vec::with_capacity(scopes.len());
         for (offset, index) in scopes {
             if offset >= length {
@@ -360,25 +367,15 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
                 ));
             }
             // An epilogue undoes the same frame the prologue built.
-            let epilogue = arm64_codes(codes, index)?;
-            let mut restored = epilogue.saved.clone();
-            restored.sort_unstable();
-            let mut built = prologue.saved.clone();
-            built.sort_unstable();
-            if epilogue.frame_bytes != prologue.frame_bytes || restored != built {
+            let mut epilogue = arm64_codes(codes, index)?;
+            epilogue.saved.sort_unstable();
+            if epilogue.frame_bytes != prologue.frame_bytes || epilogue.saved != saved {
                 return Err(format!(
                     "ARM64 epilogue at {:#x} undoes a different frame than the prologue",
                     begin + offset
                 ));
             }
             epilogue_offsets.push(offset);
-        }
-        let mut saved = prologue.saved;
-        saved.sort_unstable();
-        if saved.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(format!(
-                "ARM64 function at {begin:#x} restores one register twice"
-            ));
         }
         frames.push(PeFunctionFrame {
             begin_rva: begin,

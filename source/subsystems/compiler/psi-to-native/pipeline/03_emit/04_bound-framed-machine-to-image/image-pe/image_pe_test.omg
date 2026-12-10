@@ -3,6 +3,8 @@ use headers.omg as hdr;
 use sections.omg as sec;
 use unwind.omg as unw;
 use imports.omg as imp;
+use shared_component.omg as sc;
+use unwind_records.omg as ur;
 
 public trait ImagePeTests {
     machine run()
@@ -289,4 +291,98 @@ public machine test_pe_unwind_and_imports()
     let libs2: [u64; 2] = [1u64, 2u64];
     let imp2: |imp|::PeImportLayoutSummary = |imp|::plan_pe_import_regions(@libs2[..], 8192u32);
     require_true(imp2.ok && imp2.import_directory_size == 60u64 && imp2.ilt_region_offset == 64u64 && imp2.iat_region_offset == 104u64 && imp2.iat_size == 40u64);
+}
+
+public machine test_pe_exports_provider_and_unwind_decode()
+    satisfies ImagePeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Deterministic ordinal assignment with explicit gap at ordinal 2:
+    // explicit=[0, 2, 0], named_order=[2, 0] -> index 2 gets 1, index 0 gets 3 (skipping 2).
+    let explicit: [u16; 3] = [0u16, 2u16, 0u16];
+    let named_order: [u64; 2] = [2u64, 0u64];
+    mutable assigned: [u16; 3];
+    let ord_res: |sc|::OrdinalAssignResult = |sc|::assign_export_ordinals(@explicit[..], @named_order[..], @mutable assigned[..]);
+    require_true(ord_res.ok && ord_res.ordinal_base == 1u16 && ord_res.max_ordinal == 3u16 && ord_res.function_slots == 3u64);
+    require_true(assigned[0u64] == 3u16 && assigned[1u64] == 2u16 && assigned[2u64] == 1u16);
+
+    // Export directory table layout.
+    let exp_lay: |sc|::ExportDirectoryLayout = |sc|::plan_export_directory_layout(3u64, 2u64, 8192u32);
+    require_true(exp_lay.ok && exp_lay.functions_at == 40u64 && exp_lay.names_at == 52u64 && exp_lay.ordinals_at == 60u64 && exp_lay.strings_at == 64u64);
+    require_true(exp_lay.functions_rva == 8232u32 && exp_lay.names_rva == 8244u32 && exp_lay.ordinals_rva == 8252u32);
+
+    // Windows internet provider minimal DLL emission.
+    let make_code: [u8; 4] = [144u8, 144u8, 144u8, 195u8];
+    let host_code: [u8; 2] = [144u8, 195u8];
+    mutable dll_buf: [u8; 2048];
+    let prov: |sc|::ProviderEmitResult = |sc|::emit_windows_internet_provider(@make_code[..], @host_code[..], @mutable dll_buf[..]);
+    require_true(prov.ok && prov.written == 1536u64 && prov.text_raw_len == 512u64 && prov.rdata_len == 100u64);
+    require_true(dll_buf[0u64] == 77u8 && dll_buf[1u64] == 90u8); // MZ
+    require_true(dll_buf[128u64] == 80u8 && dll_buf[129u64] == 69u8); // PE
+    require_true(read_u16_le(@dll_buf[..], 132u64) == |hdr|::IMAGE_FILE_MACHINE_AMD64);
+    require_true(dll_buf[512u64] == 144u8 && dll_buf[515u64] == 195u8 && dll_buf[517u64] == 195u8);
+    // Export directory starts at 512 + 512 = 1024; EAT[0]=text_rva_host (4100), EAT[1]=text_rva_make (4096).
+    require_true(read_u32_le(@dll_buf[..], 1064u64) == 4100u32);
+    require_true(read_u32_le(@dll_buf[..], 1068u64) == 4096u32);
+
+    // End-to-end round-trip: x64 unwind encoder -> x64 unwind decoder!
+    let x64_steps: [|unw|::FrameProtocolStep; 2] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 40u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 9u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 32u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 3u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    mutable xdata: [u8; 64];
+    let xr: |unw|::UnwindEmitResult = |unw|::x64_append_unwind_info(@x64_steps[..], 0u32, 9u32, true, 4096u32, 4300u32, 8192u32, @mutable xdata[..], 0u64);
+    require_true(xr.ok);
+    let xdec: |ur|::X64DecodeResult = |ur|::decode_x64_unwind_info(@xdata[..], 0u64);
+    require_true(xdec.ok && xdec.frame_bytes == 40u64 && xdec.saved_count == 1u64);
+    require_true(xdec.has_parent && xdec.parent_begin == 4096u32 && xdec.parent_end == 4300u32);
+
+    // End-to-end round-trip: ARM64 unwind encoder -> ARM64 unwind decoder!
+    let arm_pro: [|unw|::FrameProtocolStep; 2] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 64u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 8u32,
+            effect_kind: |unw|::EFFECT_REGISTER_PAIR,
+            bytes_or_offset: 16u32,
+            reg_class: |unw|::REG_ARM64_X,
+            reg_num: 29u8,
+            reg2_class: |unw|::REG_ARM64_X,
+            reg2_num: 30u8
+        }
+    ];
+    let arm_epi: [|unw|::FrameProtocolStep; 2] = [arm_pro[1u64], arm_pro[0u64]];
+    let epi_offs: [u32; 1] = [16u32];
+    mutable arm_buf: [u8; 64];
+    let ar: |unw|::UnwindEmitResult = |unw|::arm64_append_xdata(4096u32, 4128u32, @arm_pro[..], @arm_epi[..], @epi_offs[..], @mutable arm_buf[..], 0u64);
+    require_true(ar.ok && ar.written == 16u64);
+    // Codes start at byte 8 (after 4B header + 4B scope); prologue at 8, epilogue at 11.
+    let pro_dec: |ur|::Arm64DecodeResult = |ur|::decode_arm64_codes(@arm_buf[..], 8u64);
+    let epi_dec: |ur|::Arm64DecodeResult = |ur|::decode_arm64_codes(@arm_buf[..], 11u64);
+    require_true(pro_dec.ok && pro_dec.frame_bytes == 64u64 && pro_dec.saved_count == 2u64);
+    require_true(epi_dec.ok && epi_dec.frame_bytes == 64u64 && epi_dec.saved_count == 2u64);
 }
