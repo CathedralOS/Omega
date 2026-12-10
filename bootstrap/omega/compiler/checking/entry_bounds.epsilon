@@ -468,8 +468,30 @@ machine OmegaScalarCompiler::check_call_bounds(
     machine effectful() {
         transition self.stable_predicate(state_index, guard) {
             1 -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 1, site)
-            _ -> return self.prove_call_bounds(source, state_index, before, first_argument, count, target, -1, 0, 1, site)
+            _ -> effectful_stable()
         }
+    }
+    machine effectful_stable() {
+        let outer: OmegaBranchFact = self.value_guard;
+        let prev_first: i32 = self.first_operand_fact;
+        let prev_count: i32 = self.operand_fact_count;
+        transition (guard >= 0) && ((guard != outer.condition) || (truth != outer.truth)) {
+            true -> effectful_override(outer, prev_first, prev_count)
+            _ -> effectful_expire(outer, prev_first, prev_count)
+        }
+    }
+    machine effectful_override(outer: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        self.value_guard.condition = guard;
+        self.value_guard.truth = truth;
+        self.first_operand_fact = prev_count;
+        transition true { true -> effectful_expire(outer, prev_first, prev_count) }
+    }
+    machine effectful_expire(outer: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_call_bounds(source, state_index, before, first_argument, count, target,
+            self.value_guard.condition, self.value_guard.truth, 1, site);
+        self.restore_branch_scope(outer, prev_first, prev_count);
+        return ok;
     }
     machine condition() {
         return self.prove_call_bounds(source, state_index, before, first_argument, count, target, guard, truth, 0, site);
@@ -608,9 +630,12 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine sum(index: i32, bound: OmegaEntryBound, argument: i32) {
         let other: i32 = bound.right - self.state_first_parameter(target);
         transition (other >= 0) && (other < count) &&
-            ((stable_only == 0) || (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + other]) == 1)) {
-            true -> proved_order(index, self.prove_sum_ceiling_at(source, state_index, before, argument, bound.offset,
-                self.parser.call_arguments[first_argument + other], bound.right_offset, bound.maximum, guard, truth))
+            ((stable_only == 0) || ((bound.field < 0) && (bound.right_field < 0) &&
+                (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + other]) == 1))) {
+            true -> proved_order(index, self.prove_sum_ceiling_at(source, state_index, before,
+                argument, bound.offset, bound.field,
+                self.parser.call_arguments[first_argument + other], bound.right_offset, bound.right_field,
+                bound.maximum, guard, truth))
             _ -> unsupported()
         }
     }

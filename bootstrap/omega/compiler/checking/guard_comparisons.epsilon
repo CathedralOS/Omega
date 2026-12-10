@@ -7,7 +7,7 @@ data OmegaGuardGoal {
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
     case WordFloor(root: i32, offset: i32, low: i32, high: i32);
     case SumCeiling(left: i32, right: i32, low: i32, high: i32);
-    case SumCeilingAt(left: i32, left_offset: i32, right: i32, right_offset: i32, low: i32, high: i32);
+    case SumCeilingAt(left: i32, left_offset: i32, left_field: i32, right: i32, right_offset: i32, right_field: i32, low: i32, high: i32);
     case TermCeiling(state: i32, term: i32, bindings: OmegaEquationBindings, maximum: i32);
     case SliceTerm(state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings, width: i32, strength: i32);
     case VariableSum(state: i32, a: i32, b: i32, limit: i32, reverse: i32, strength: i32);
@@ -252,9 +252,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return (self.guard_place(other, root, offset) == 1) &&
                 (self.literal_above_word_floor(subject, low, high, strict) == 1)
         OmegaGuardGoal::SumCeiling{left, right, low, high} ->
-            return self.guard_sum_ceiling_at(left, 0, right, 0, low, high, subject, other, strict)
-        OmegaGuardGoal::SumCeilingAt{left, left_offset, right, right_offset, low, high} ->
-            return self.guard_sum_ceiling_at(left, left_offset, right, right_offset, low, high, subject, other, strict)
+            return self.guard_sum_ceiling_at(left, 0, -1, right, 0, -1, low, high, subject, other, strict)
+        OmegaGuardGoal::SumCeilingAt{left, left_offset, left_field, right, right_offset, right_field, low, high} ->
+            return self.guard_sum_ceiling_at(left, left_offset, left_field, right, right_offset, right_field, low, high, subject, other, strict)
         OmegaGuardGoal::TermCeiling{state, term, bindings, maximum} ->
             return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
@@ -612,22 +612,51 @@ machine OmegaScalarCompiler::prove_sum_from_difference(
 }
 
 machine OmegaScalarCompiler::same_sum_places(@mutable self, left: i32, right: i32, first: i32, second: i32) -> i32 {
-    return self.same_sum_places_at(left, 0, right, 0, first, second);
+    return self.same_sum_places_at(left, 0, -1, right, 0, -1, first, second);
 }
 
 machine OmegaScalarCompiler::same_sum_places_at(
-    @mutable self, left: i32, left_offset: i32, right: i32, right_offset: i32, first: i32, second: i32
+    @mutable self, left: i32, left_offset: i32, left_field: i32,
+    right: i32, right_offset: i32, right_field: i32, first: i32, second: i32
 ) -> i32 {
-    return ((self.same_sum_place_at(first, left, left_offset) == 1) && (self.same_sum_place_at(second, right, right_offset) == 1)) ||
-        ((self.same_sum_place_at(first, right, right_offset) == 1) && (self.same_sum_place_at(second, left, left_offset) == 1));
+    return ((self.same_sum_place_at(first, left, left_offset, left_field) == 1) && (self.same_sum_place_at(second, right, right_offset, right_field) == 1)) ||
+        ((self.same_sum_place_at(first, right, right_offset, right_field) == 1) && (self.same_sum_place_at(second, left, left_offset, left_field) == 1));
 }
 
-machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expected: i32, offset: i32) -> i32 {
-    transition offset {
-        0 -> return (self.same_scalar_place(expr, expected) == 1) ||
-            ((self.interval_literal(expr) >= 0) && (self.interval_literal(expr) == self.interval_literal(expected)))
-        8 -> slice_operand()
-        _ -> return 0
+machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expected: i32, offset: i32, field: i32) -> i32 {
+    transition field >= 0 {
+        true -> field_operand()
+        _ -> non_field()
+    }
+    machine field_operand() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> field_match()
+            _ -> return 0
+        }
+    }
+    machine field_match() {
+        transition self.place_fields[expr] == field {
+            true -> field_expected()
+            _ -> return 0
+        }
+    }
+    machine field_expected() {
+        transition self.value_kinds[expected] {
+            OmegaCheckedValueKind::ForwardedReference -> return self.guard_place(expr, self.value_payloads[expected], offset)
+            OmegaCheckedValueKind::Borrow -> field_borrow(self.value_payloads[expected])
+            _ -> return 0
+        }
+    }
+    machine field_borrow(place: i32) {
+        return self.guard_place(expr, self.place_roots[place], self.place_offsets[place] + offset);
+    }
+    machine non_field() {
+        transition offset {
+            0 -> return (self.same_scalar_place(expr, expected) == 1) ||
+                ((self.interval_literal(expr) >= 0) && (self.interval_literal(expr) == self.interval_literal(expected)))
+            8 -> slice_operand()
+            _ -> return 0
+        }
     }
     machine slice_operand() {
         transition self.value_kinds[expected] {

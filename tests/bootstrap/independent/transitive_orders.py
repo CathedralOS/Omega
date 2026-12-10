@@ -4530,6 +4530,258 @@ machine main() -> u8 { let _: i32 = bad(-2147483648i32); 0 }
     )
 
 
+def effectful_stable_guard_entry_ceiling_and_field_sum_cases():
+    pos_src = rb"""
+data OptWord [copy] {
+    some: bool;
+    val: u64;
+}
+
+data Pool {
+    buf: [u32; 512];
+    len: u64;
+}
+
+machine peek8(bytes: @[u8], pos: u64) -> OptWord
+    requires pos <= bytes.length
+{
+    match pos < bytes.length && bytes.length - pos >= 8u64 {
+        true -> OptWord { some: true, val: (bytes[pos] as u64) + 1u64 },
+        _ -> OptWord { some: false, val: 0u64 }
+    }
+}
+
+machine mix_word(h: u64, v: u64) -> u64 {
+    (h ^ v) & 65535u64
+}
+
+machine hash_chunks(h: u64, bytes: @[u8], pos: u64) -> u64
+    requires pos <= bytes.length
+    terminates?
+{
+    let w: OptWord = peek8(bytes, pos);
+    transition w.some && bytes.length - pos >= 8u64 {
+        true -> hash_chunks(mix_word(h, w.val), bytes, pos + 8u64),
+        _ -> h
+    }
+}
+
+machine dedup_step(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, write_i: u64) -> u64
+    requires start < write_i && write_i <= read_i && read_i <= end && end <= 256u64
+    terminates?
+{
+    transition read_i < end {
+        true -> {
+            let cur: u32 = arr[read_i];
+            let prev: u32 = arr[write_i - 1u64];
+            match cur == prev {
+                true -> dedup_step(arr, start, end, read_i + 1u64, write_i),
+                _ -> {
+                    arr[write_i] = cur;
+                    dedup_step(arr, start, end, read_i + 1u64, write_i + 1u64)
+                }
+            }
+        },
+        _ -> write_i
+    }
+}
+
+machine append_pool(ws: @mutable Pool, src: @[u32]) -> u32
+    terminates?
+{
+    transition ws.len <= 512u64 && src.length <= 512u64 - ws.len {
+        true -> do_append(ws, src),
+        _ -> 0u32
+    }
+
+    machine do_append(ws: @mutable Pool, src: @[u32]) -> u32
+        requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+        terminates?
+    {
+        let start: u64 = ws.len;
+        copy_items(ws, src, start, 0u64);
+        let end: u64 = start + src.length;
+        ws.len = end;
+        end as u32
+    }
+
+    machine copy_items(ws: @mutable Pool, src: @[u32], base: u64, i: u64)
+        requires base <= 512u64 && src.length <= 512u64 - base && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                ws.buf[base + i] = src[i];
+                copy_items(ws, src, base, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine main() -> u8
+    terminates?
+{
+    mutable raw: [u8; 16];
+    raw[0] = 3u8; raw[7] = 4u8; raw[8] = 5u8; raw[15] = 6u8;
+    let h: u64 = hash_chunks(0u64, @raw[0..16], 0u64);
+
+    mutable arr: [u32; 256];
+    arr[0] = 10u32; arr[1] = 10u32; arr[2] = 20u32; arr[3] = 20u32; arr[4] = 30u32;
+    let unique: u64 = dedup_step(@mutable arr, 0u64, 5u64, 1u64, 1u64);
+
+    mutable pool: Pool;
+    pool.len = 2u64;
+    mutable items: [u32; 3];
+    items[0] = 7u32; items[1] = 8u32; items[2] = 9u32;
+    let new_len: u32 = append_pool(@mutable pool, @items[0..3]);
+
+    match h == (4u64 ^ 6u64) && unique == 3u64 && arr[1] == 20u32 && arr[2] == 30u32 &&
+        new_len == 5u32 && pool.len == 5u64 && pool.buf[4] == 9u32 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+
+    neg_effectful_volatile = rb"""
+machine bump(x: @mutable u64) -> u64 {
+    x = 20u64;
+    1u64
+}
+machine take_small(v: u64, x: u64) -> u64
+    requires x < 10u64
+{
+    v + x
+}
+machine bad(x: @mutable u64) -> u64
+    terminates?
+{
+    transition x < 10u64 && true {
+        true -> take_small(bump(x), x),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable x: u64 = 3u64; let _: u64 = bad(@mutable x); 0 }
+"""
+
+    neg_effectful_disjunction = rb"""
+data OptWord [copy] { some: bool; val: u64; }
+machine mix(h: u64, v: u64) -> u64 { (h ^ v) & 255u64 }
+machine bad(h: u64, bytes: @[u8], pos: u64, w: OptWord) -> u64
+    requires pos <= bytes.length
+    terminates?
+{
+    transition w.some || bytes.length - pos >= 8u64 {
+        true -> bad(mix(h, w.val), bytes, pos + 8u64, OptWord { some: false, val: 0u64 }),
+        _ -> h
+    }
+}
+machine main() -> u8 terminates? { mutable raw: [u8; 4]; let _: u64 = bad(0u64, @raw[0..4], 0u64, OptWord { some: true, val: 1u64 }); 0 }
+"""
+
+    neg_entry_guard_oob = rb"""
+machine bad(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, write_i: u64) -> u32
+    requires start < write_i && write_i <= read_i && read_i <= end && end <= 256u64
+{
+    match read_i <= end {
+        true -> arr[write_i],
+        _ -> 0u32
+    }
+}
+machine main() -> u8 { mutable arr: [u32; 256]; let _: u32 = bad(@mutable arr, 0u64, 256u64, 256u64, 256u64); 0 }
+"""
+
+    neg_field_sum_oob = rb"""
+data Pool { buf: [u32; 512]; len: u64; }
+machine need(ws: @mutable Pool, src: @[u32]) -> u32
+    requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+{
+    let end: u64 = ws.len + src.length;
+    end as u32
+}
+machine bad(ws: @mutable Pool, src: @[u32]) -> u32
+    terminates?
+{
+    transition ws.len <= 512u64 && src.length <= 513u64 - ws.len {
+        true -> need(ws, src),
+        _ -> 0u32
+    }
+}
+machine main() -> u8 terminates? { mutable p: Pool; mutable s: [u32; 1]; let _: u32 = bad(@mutable p, @s[0..1]); 0 }
+"""
+
+    neg_field_sum_mutated = rb"""
+data Pool { buf: [u32; 512]; len: u64; }
+machine bad(ws: @mutable Pool, src: @[u32]) -> u32
+    requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+{
+    ws.len = ws.len + 1u64;
+    let start: u64 = ws.len;
+    let end: u64 = start + src.length;
+    end as u32
+}
+machine main() -> u8 { mutable p: Pool; mutable s: [u32; 1]; let _: u32 = bad(@mutable p, @s[0..1]); 0 }
+"""
+
+    neg_field_sum_mutable_snap = rb"""
+data Pool { buf: [u32; 512]; len: u64; }
+machine touch(ws: @mutable Pool) { ws.len = 0u64; }
+machine bad(ws: @mutable Pool, src: @[u32]) -> u32
+    requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+{
+    mutable start: u64 = ws.len;
+    start = 512u64;
+    touch(ws);
+    let end: u64 = start + src.length;
+    end as u32
+}
+machine main() -> u8 { mutable p: Pool; mutable s: [u32; 1]; let _: u32 = bad(@mutable p, @s[0..1]); 0 }
+"""
+
+    neg_field_sum_effectful = rb"""
+data Pool { buf: [u32; 512]; len: u64; }
+machine bump(x: u64) -> u64 { x }
+machine need(ws: @mutable Pool, src: @[u32], tag: u64) -> u64
+    requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+{
+    tag
+}
+machine bad(ws: @mutable Pool, src: @[u32]) -> u64
+    terminates?
+{
+    transition ws.len <= 512u64 && src.length <= 512u64 - ws.len {
+        true -> need(ws, src, bump(1u64)),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable p: Pool; mutable s: [u32; 1]; let _: u64 = bad(@mutable p, @s[0..1]); 0 }
+"""
+
+    return (
+        [
+            ("effectful-stable-guard-entry-ceiling-and-field-sum",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("effectful-volatile-guard-conjunct-refused",
+             encode([("app", 0)], [], [(0, neg_effectful_volatile)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("effectful-disjunction-guard-refused",
+             encode([("app", 0)], [], [(0, neg_effectful_disjunction)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("entry-guard-ceiling-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_entry_guard_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("field-sum-ceiling-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_field_sum_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("field-sum-mutated-before-snapshot-refused",
+             encode([("app", 0)], [], [(0, neg_field_sum_mutated)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("field-sum-mutable-snapshot-refused",
+             encode([("app", 0)], [], [(0, neg_field_sum_mutable_snap)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("field-sum-effectful-sibling-refused",
+             encode([("app", 0)], [], [(0, neg_field_sum_effectful)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -4659,4 +4911,7 @@ if __name__ == "__main__":
     wf_pos, wf_neg = word_floor_and_wide_signed_i32_i64_cases()
     programs.extend(wf_pos)
     refusals.extend(wf_neg)
+    ef_pos, ef_neg = effectful_stable_guard_entry_ceiling_and_field_sum_cases()
+    programs.extend(ef_pos)
+    refusals.extend(ef_neg)
     run_cases(__doc__, programs, refusals)
