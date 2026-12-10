@@ -28,10 +28,11 @@ pub(crate) fn match_declared_guarantees<'m>(
     let boundary = module
         .boundary_machine(candidate.boundary)
         .ok_or("content provider requirement is missing")?;
-    if !boundary
-        .content_guarantees
-        .iter()
-        .any(|row| matches!(row, BoundaryContentGuarantee::Conservation(_)))
+    if boundary.content_guarantees.is_empty()
+        || !boundary
+            .content_guarantees
+            .iter()
+            .any(|row| matches!(row, BoundaryContentGuarantee::Conservation(_)))
     {
         return Ok(None);
     }
@@ -106,9 +107,11 @@ fn formal_places(
         .filter(|result| result.structural_type == carrier)
         .ok_or("content provider result has a different carrier")?;
     places.push((formal, (actual.place, Vec::new())));
-    places.sort_unstable_by_key(|(formal, _)| *formal);
-    if places.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("content provider repeats a declared structural place");
+    if places.len() > 1 {
+        places.sort_unstable_by_key(|(formal, _)| *formal);
+        if places.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("content provider repeats a declared structural place");
+        }
     }
     Ok(places)
 }

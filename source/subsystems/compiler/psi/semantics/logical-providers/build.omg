@@ -1,0 +1,8 @@
+use logical_providers_test.omg as lptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_logical_providers" };
+    _ = builder.tests.group::<|lptest|::PsiSemanticsLogicalProvidersTests::run>();
+}

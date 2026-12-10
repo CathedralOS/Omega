@@ -54,14 +54,16 @@ fn candidates(module: &TerminalModule) -> Result<Vec<Candidate<'_>>, String> {
             row,
         });
     }
-    rows.sort_by_key(|row| {
-        (
-            row.provider,
-            row.owner,
-            row.requirement,
-            row.source_callable,
-        )
-    });
+    if rows.len() > 1 {
+        rows.sort_by_key(|row| {
+            (
+                row.provider,
+                row.owner,
+                row.requirement,
+                row.source_callable,
+            )
+        });
+    }
     Ok(rows)
 }
 
@@ -75,28 +77,66 @@ fn chosen_candidates<'a, 'rows>(
     &candidates[begin..end]
 }
 
+fn schema_has_requirement(schema: &TerminalServiceSchema, requirement: &str) -> bool {
+    schema
+        .surface
+        .methods
+        .iter()
+        .any(|method| schema.surface.identity_text(method.requirement_identity) == requirement)
+}
+
+fn boundary_belongs_to_schema(
+    module: &TerminalModule,
+    schema: &TerminalServiceSchema,
+    boundary: BoundaryMachineId,
+) -> bool {
+    if schema.surface.receiver_applications.is_empty() {
+        return true;
+    }
+    let Some(service_id) = module
+        .boundary_machine(boundary)
+        .and_then(|declaration| declaration.owning_service)
+    else {
+        return true;
+    };
+    let Some(service_identity) = module
+        .interfaces
+        .services
+        .iter()
+        .find(|service| service.id == service_id)
+        .and_then(|service| module.identities.text(service.identity))
+    else {
+        return true;
+    };
+    schema
+        .surface
+        .receiver_applications
+        .iter()
+        .any(|application| {
+            let app = schema.surface.identity_text(application.application);
+            let name = schema.surface.identity_text(application.trait_name);
+            app == service_identity || name == service_identity
+        })
+}
+
 fn schema_is_demanded(
     module: &TerminalModule,
     schema: &TerminalServiceSchema,
     candidates: &[Candidate<'_>],
     reached: &[BoundaryMachineId],
 ) -> Result<bool, String> {
+    if reached.is_empty() {
+        return Ok(false);
+    }
     for &boundary in reached {
         let declaration = module
             .boundary_machine(boundary)
             .ok_or("provider demand names an absent boundary")?;
         let requirement = text(module, declaration.identity)?;
-        if schema
-            .surface
-            .methods
-            .iter()
-            .any(|method| schema.surface.identity_text(method.requirement_identity) == requirement)
+        if schema_has_requirement(schema, requirement)
             || candidates.iter().any(|candidate| {
                 candidate.row.boundary == boundary
-                    && schema.surface.methods.iter().any(|method| {
-                        schema.surface.identity_text(method.requirement_identity)
-                            == candidate.requirement
-                    })
+                    && schema_has_requirement(schema, candidate.requirement)
             })
         {
             return Ok(true);
@@ -206,8 +246,10 @@ fn selected_logical_providers(
         .filter(|schema| schema.lifetime_parameter_count != 0)
         .map(|schema| text(module, schema.public_requirement_identity))
         .collect::<Result<Vec<_>, _>>()?;
-    lifetime_families.sort_unstable();
-    lifetime_families.dedup();
+    if lifetime_families.len() > 1 {
+        lifetime_families.sort_unstable();
+        lifetime_families.dedup();
+    }
     let mut selections = Vec::new();
     for choice in module
         .interfaces
@@ -254,39 +296,9 @@ fn selected_logical_providers(
                 });
                 continue;
             }
-            let chosen_for_schema = |candidate: &Candidate<'_>| {
-                if schema.surface.receiver_applications.is_empty() {
-                    return true;
-                }
-                let Some(service_id) = module
-                    .boundary_machine(candidate.row.boundary)
-                    .and_then(|declaration| declaration.owning_service)
-                else {
-                    return true;
-                };
-                let Some(service_identity) = module
-                    .interfaces
-                    .services
-                    .iter()
-                    .find(|service| service.id == service_id)
-                    .and_then(|service| module.identities.text(service.identity))
-                else {
-                    return true;
-                };
-                schema
-                    .surface
-                    .receiver_applications
-                    .iter()
-                    .any(|application| {
-                        let app = schema.surface.identity_text(application.application);
-                        let name = schema.surface.identity_text(application.trait_name);
-                        app == service_identity || name == service_identity
-                    })
-            };
-            let first = match selected
-                .iter()
-                .find(|candidate| chosen_for_schema(candidate))
-            {
+            let first = match selected.iter().find(|candidate| {
+                boundary_belongs_to_schema(module, schema, candidate.row.boundary)
+            }) {
                 Some(first) => first,
                 None => {
                     let is_generic_template = requirement.contains("$T");
@@ -319,7 +331,9 @@ fn selected_logical_providers(
             };
             if selected
                 .iter()
-                .filter(|candidate| chosen_for_schema(candidate))
+                .filter(|candidate| {
+                    boundary_belongs_to_schema(module, schema, candidate.row.boundary)
+                })
                 .any(|row| {
                     row.source_callable != first.source_callable
                         || row.row.source_candidate_package_identity
@@ -365,38 +379,9 @@ fn selected_logical_providers(
                 realization: LogicalRealization::Checked(positions),
             });
         }
-        let boundary_belongs_to_schema = |boundary: BoundaryMachineId| {
-            if schema.surface.receiver_applications.is_empty() {
-                return true;
-            }
-            let Some(service_id) = module
-                .boundary_machine(boundary)
-                .and_then(|declaration| declaration.owning_service)
-            else {
-                return true;
-            };
-            let Some(service_identity) = module
-                .interfaces
-                .services
-                .iter()
-                .find(|service| service.id == service_id)
-                .and_then(|service| module.identities.text(service.identity))
-            else {
-                return true;
-            };
-            schema
-                .surface
-                .receiver_applications
-                .iter()
-                .any(|application| {
-                    let app = schema.surface.identity_text(application.application);
-                    let name = schema.surface.identity_text(application.trait_name);
-                    app == service_identity || name == service_identity
-                })
-        };
         let mut covered = Vec::new();
         for &boundary in reached {
-            if !boundary_belongs_to_schema(boundary) {
+            if !boundary_belongs_to_schema(module, schema, boundary) {
                 continue;
             }
             let declaration = module
@@ -406,9 +391,7 @@ fn selected_logical_providers(
             if chosen
                 .iter()
                 .any(|candidate| candidate.row.boundary == boundary)
-                || schema.surface.methods.iter().any(|method| {
-                    schema.surface.identity_text(method.requirement_identity) == identity
-                })
+                || schema_has_requirement(schema, identity)
             {
                 covered.push(boundary);
             }
