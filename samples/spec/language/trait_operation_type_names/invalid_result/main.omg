@@ -1,0 +1,8 @@
+public data Known {}
+public boundary trait Reader {
+    machine read(
+    ) -> Missing
+        reaches none;
+}
+machine main() {
+}
