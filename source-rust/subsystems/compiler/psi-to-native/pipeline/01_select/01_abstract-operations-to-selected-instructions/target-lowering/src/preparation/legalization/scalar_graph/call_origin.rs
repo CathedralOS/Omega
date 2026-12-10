@@ -2,7 +2,6 @@ use super::{TargetOperationPlan, TargetUnitOperation};
 use crate::preparation::LegalizationError;
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
-use std::collections::BTreeMap;
 use target_operations::{ExternalCompletionBinding, NativeCallOrigin, TargetControlTerminator};
 
 pub(crate) fn validate_boundary_origins(
@@ -22,19 +21,24 @@ pub(crate) fn validate_boundary_origins(
     {
         return Err(LegalizationError::custody());
     }
-    let mut installed_calls: BTreeMap<
+    let mut installed_calls: Vec<(
         (MachineId, InvocationSite, BoundaryMachineId),
         InstalledProviderCallEvidence,
-    > = BTreeMap::new();
+    )> = Vec::new();
     if let Some(installation) = input.installation {
         if installation.psi() != native.psi {
             return Err(LegalizationError::custody());
         }
         for call in installation.installed_provider_calls() {
             let key = (call.caller, call.invocation_site, call.boundary);
-            if installed_calls.insert(key, call).is_some() {
-                return Err(LegalizationError::custody());
-            }
+            installed_calls.push((key, call));
+        }
+        installed_calls.sort_by_key(|(key, _)| *key);
+        if installed_calls
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0)
+        {
+            return Err(LegalizationError::custody());
         }
     }
     validate_qualified_numeric_executions(
@@ -83,10 +87,14 @@ pub(crate) fn validate_boundary_origins(
                             InvocationSite::Operation(*psi_operation),
                             *boundary,
                         );
-                        let expected = installed_calls.get(&key).ok_or_else(|| {
-                            LegalizationError::custody()
-                                .attributed(function.machine, Some(*psi_operation))
-                        })?;
+                        let expected = installed_calls
+                            .binary_search_by_key(&key, |(existing, _)| *existing)
+                            .ok()
+                            .map(|idx| &installed_calls[idx].1)
+                            .ok_or_else(|| {
+                                LegalizationError::custody()
+                                    .attributed(function.machine, Some(*psi_operation))
+                            })?;
                         if expected.provider != *provider
                             || provider.boundary != *boundary
                             || *target
@@ -146,9 +154,13 @@ pub(crate) fn validate_boundary_origins(
                             InvocationSite::ExternalCompletion(*psi_edge),
                             *boundary,
                         );
-                        let expected = installed_calls.get(&key).ok_or_else(|| {
-                            LegalizationError::custody().attributed(function.machine, None)
-                        })?;
+                        let expected = installed_calls
+                            .binary_search_by_key(&key, |(existing, _)| *existing)
+                            .ok()
+                            .map(|idx| &installed_calls[idx].1)
+                            .ok_or_else(|| {
+                                LegalizationError::custody().attributed(function.machine, None)
+                            })?;
                         if *origin_boundary != *boundary
                             || expected.provider != *provider
                             || provider.boundary != *boundary

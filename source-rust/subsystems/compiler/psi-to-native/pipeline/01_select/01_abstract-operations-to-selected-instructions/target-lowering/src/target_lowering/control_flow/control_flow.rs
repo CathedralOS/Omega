@@ -257,10 +257,7 @@ pub(crate) fn lower(
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
-    native_callbacks: &BTreeMap<
-        (semantic_vocabulary::MachineId, OperationId),
-        Vec<target_operations::TargetNativeCallbackArgument>,
-    >,
+    native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
 ) -> Result<TargetFunction, LoweringError> {
     if function.blocks.is_empty() {

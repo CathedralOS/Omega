@@ -3,7 +3,6 @@ use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractBlock, AbstractFunction, AbstractOperation, ValueBinding};
 use semantic_vocabulary::{BlockId, ScalarType, ValueId};
-use std::collections::BTreeSet;
 use structural_storage_queries::address_joins::is_static_projection;
 use target_operations::TargetScalarBlockValue;
 use terminal_semantics::descriptor_results::result_access;
@@ -43,8 +42,8 @@ pub(crate) fn re_home_bound_references(
     let borrowed_sources =
         references::capture_borrowed_arrivals(function, live, types, bindings, parameters)?;
     let mut captured = Vec::new();
-    let mut selected_sources = BTreeSet::new();
-    let mut destinations = BTreeSet::new();
+    let mut selected_sources = Vec::new();
+    let mut destinations = Vec::new();
     for (binding, parameter) in bindings.iter().zip(parameters) {
         if binding.parameter != parameter.place {
             return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -76,10 +75,12 @@ pub(crate) fn re_home_bound_references(
                 continue;
             }
             let destination = (parameter.place, relative.to_vec());
+            let duplicate_source = !copies && selected_sources.contains(source);
+            let duplicate_destination = destinations.contains(&destination);
             if references::leaf_referent(types, parameter.structural_type, relative)
                 != Some(descriptor.referent)
-                || (!copies && !selected_sources.insert(source.clone()))
-                || !destinations.insert(destination.clone())
+                || duplicate_source
+                || duplicate_destination
                 || (copies
                     && !types
                         .get(descriptor.carrier_type)
@@ -95,6 +96,10 @@ pub(crate) fn re_home_bound_references(
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
+            if !copies {
+                selected_sources.push(source.clone());
+            }
+            destinations.push(destination.clone());
             captured.push((
                 source.clone(),
                 destination,

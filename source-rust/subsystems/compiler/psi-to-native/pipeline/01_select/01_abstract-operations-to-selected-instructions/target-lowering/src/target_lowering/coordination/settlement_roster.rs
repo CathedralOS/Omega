@@ -4,7 +4,6 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::selected_boundary_calls::SelectedCallsByCall;
 use abstract_operations::AbstractOperationPlan;
 use semantic_vocabulary::BoundaryMachineId;
-use std::collections::BTreeSet;
 use target_operations::BoundarySettlementBinding;
 
 pub(crate) type SettlementsByBoundary = DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>;
@@ -37,13 +36,15 @@ pub(crate) fn validate_settlement_roster(
     installed_by_call: &SelectedCallsByCall,
     boundary_calls: &BoundaryCallsByKey<'_>,
 ) -> Result<(), LoweringError> {
-    let installed_boundaries = installed_by_call
+    let mut installed_boundaries: Vec<BoundaryMachineId> = installed_by_call
         .keys()
         .map(|(_, _, boundary)| *boundary)
-        .collect::<BTreeSet<_>>();
+        .collect();
+    installed_boundaries.sort_unstable();
+    installed_boundaries.dedup();
     if let Some(boundary) = settlements_by_boundary
         .keys()
-        .find(|boundary| installed_boundaries.contains(boundary))
+        .find(|boundary| installed_boundaries.binary_search(boundary).is_ok())
     {
         return Err(LoweringError::BoundarySettlementOverlapsInstalledProvider(
             boundary,
@@ -51,7 +52,10 @@ pub(crate) fn validate_settlement_roster(
     }
     if let Some((machine, operation, boundary)) = boundary_calls
         .keys()
-        .find(|key| installed_boundaries.contains(&key.2) && !installed_by_call.contains_key(key))
+        .find(|key| {
+            installed_boundaries.binary_search(&key.2).is_ok()
+                && !installed_by_call.contains_key(key)
+        })
         .copied()
     {
         return Err(LoweringError::PartialInstalledProviderBoundary {
@@ -60,18 +64,20 @@ pub(crate) fn validate_settlement_roster(
             boundary,
         });
     }
-    let required_settlements = boundary_calls
+    let mut required_settlements: Vec<BoundaryMachineId> = boundary_calls
         .keys()
         .filter_map(|key| (!installed_by_call.contains_key(key)).then_some(key.2))
-        .collect::<BTreeSet<_>>();
-    for boundary in &required_settlements {
-        if !settlements_by_boundary.contains_key(boundary) {
-            return Err(LoweringError::MissingBoundarySettlement(*boundary));
+        .collect();
+    required_settlements.sort_unstable();
+    required_settlements.dedup();
+    for &boundary in &required_settlements {
+        if !settlements_by_boundary.contains_key(&boundary) {
+            return Err(LoweringError::MissingBoundarySettlement(boundary));
         }
     }
     if let Some(extra) = settlements_by_boundary
         .keys()
-        .find(|boundary| !required_settlements.contains(boundary))
+        .find(|boundary| required_settlements.binary_search(boundary).is_err())
     {
         return Err(LoweringError::UnusedBoundarySettlement(extra));
     }

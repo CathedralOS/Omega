@@ -126,7 +126,7 @@ pub(crate) fn establish(
     if declarations.len() != fields.len() || live.structural_homes.contains_key(&result.place) {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let mut consumed = BTreeSet::new();
+    let mut consumed = Vec::new();
     let mut relocations = Vec::new();
     let mut moved_leaves = BTreeSet::new();
     let element_type = match shape {
@@ -280,7 +280,7 @@ pub(crate) fn establish(
                     || (byte_carrier.is_some()
                         && multiplicity != StructuralMultiplicity::Unrestricted)
                     || (multiplicity != StructuralMultiplicity::Unrestricted
-                        && (consumed.iter().any(
+                        && consumed.iter().any(
                             |(place, path): &(
                                 semantic_vocabulary::PlaceId,
                                 Vec<terminal_psi::StructuralPathSegment>,
@@ -289,9 +289,12 @@ pub(crate) fn establish(
                                     && (path.starts_with(&argument.path)
                                         || argument.path.starts_with(path))
                             },
-                        ) || !consumed.insert((argument.place, argument.path.clone()))))
+                        ))
                 {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
+                }
+                if multiplicity != StructuralMultiplicity::Unrestricted {
+                    consumed.push((argument.place, argument.path.clone()));
                 }
                 if reference_bearing && !descriptor_member {
                     super::references::subtree_leaves(

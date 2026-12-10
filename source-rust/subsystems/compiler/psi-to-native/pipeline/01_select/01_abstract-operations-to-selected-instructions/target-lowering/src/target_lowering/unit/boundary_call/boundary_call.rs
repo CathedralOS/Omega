@@ -13,7 +13,6 @@ use calling_conventions::{
 use semantic_vocabulary::{
     BoundaryMachineId, IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, ValueId,
 };
-use std::collections::BTreeMap;
 use target::{Architecture, NativeTarget, ObjectFormat};
 use target_operations::{
     BoundaryByteSequenceArgument, BoundaryRealization, BoundarySettlementBinding,
@@ -37,10 +36,7 @@ pub(crate) fn lower_boundary_call(
     structural_types: &StructuralTypeLookup<'_>,
     boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
-    native_callbacks: &BTreeMap<
-        (semantic_vocabulary::MachineId, OperationId),
-        Vec<target_operations::TargetNativeCallbackArgument>,
-    >,
+    native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &mut crate::target_lowering::control_flow::LiveDefinitions,

@@ -182,7 +182,6 @@ fn product_obligation_census(
     seals: usize,
 ) -> String {
     use semantic_vocabulary::{MachineId, OperationId};
-    use std::collections::BTreeMap;
     let mut owners: Vec<((MachineId, OperationId), &'static str)> = Vec::new();
     let mut carried_requires = 0usize;
     let mut source_checked_requires = 0usize;
@@ -207,7 +206,7 @@ fn product_obligation_census(
     }
     owners.sort_unstable();
     // Measurement output only; never feeds a compiler decision.
-    let mut kinds: BTreeMap<&'static str, [usize; 3]> = BTreeMap::new();
+    let mut kinds: Vec<(&'static str, [usize; 3])> = Vec::new();
     for fact in facts {
         let kind = match fact.owner {
             optimization_unit::AcceptedObligationOwner::Operation(operation) => owners
@@ -216,7 +215,13 @@ fn product_obligation_census(
             optimization_unit::AcceptedObligationOwner::Edge(_) => "EdgeRuntimeIndex",
             optimization_unit::AcceptedObligationOwner::Terminator(_) => "TerminatorRuntimeIndex",
         };
-        let row = kinds.entry(kind).or_default();
+        let row = match kinds.binary_search_by_key(&kind, |(existing, _)| *existing) {
+            Ok(idx) => &mut kinds[idx].1,
+            Err(insert_at) => {
+                kinds.insert(insert_at, (kind, [0; 3]));
+                &mut kinds[insert_at].1
+            }
+        };
         row[0] += 1;
         row[1] += usize::from(fact.proof_bundle_fingerprint != [0; 32]);
         row[2] += usize::from(!fact.proposition.is_empty());

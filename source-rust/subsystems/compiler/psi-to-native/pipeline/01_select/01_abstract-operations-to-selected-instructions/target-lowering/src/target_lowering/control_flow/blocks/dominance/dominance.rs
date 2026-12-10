@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use terminal_semantics::control_graph::immediate_dominators;
 
 pub(crate) fn schedule(
@@ -28,13 +28,13 @@ pub(crate) fn schedule(
 // Block numbers can run opposite to control flow. Use graph order for
 // convergence while keeping the returned lowering schedule breadth-first.
 fn reverse_postorder(outgoing: &[Vec<usize>], entry: usize) -> Option<Vec<usize>> {
-    let mut reached = BTreeSet::new();
+    let mut reached = vec![false; outgoing.len()];
     let mut pending = vec![(entry, false)];
-    let mut postorder = Vec::new();
+    let mut postorder = Vec::with_capacity(outgoing.len());
     while let Some((position, finished)) = pending.pop() {
         if finished {
             postorder.push(position);
-        } else if reached.insert(position) {
+        } else if !std::mem::replace(reached.get_mut(position)?, true) {
             let successors = outgoing.get(position)?;
             pending.push((position, true));
             pending.extend(successors.iter().rev().map(|target| (*target, false)));
