@@ -808,15 +808,21 @@ impl<'a> Printer<'a> {
             )
     }
 
-    fn format_transition_statement(&mut self, start: usize, end: usize, indent: usize) -> usize {
+    fn format_transition_statement(
+        &mut self,
+        transition_start_index: usize,
+        transition_end_index: usize,
+        indent: usize,
+    ) -> usize {
         self.start_line(indent);
-        let after_expression_index = self.format_transition_expr(start, end, indent);
-        if after_expression_index < end
+        let after_expression_index =
+            self.format_transition_expression(transition_start_index, transition_end_index, indent);
+        if after_expression_index < transition_end_index
             && self.tokens[after_expression_index].kind
                 == TokenKind::Punctuation(PunctuationKind::Semicolon)
         {
             let mut needs_line_break = false;
-            if after_expression_index > start
+            if after_expression_index > transition_start_index
                 && self.tokens[after_expression_index - 1].has_trailing_comment()
             {
                 self.emit_trailing_comment(after_expression_index - 1);
@@ -834,7 +840,7 @@ impl<'a> Printer<'a> {
             self.push_newline();
             after_expression_index + 1
         } else {
-            if after_expression_index > start {
+            if after_expression_index > transition_start_index {
                 self.emit_trailing_comment(after_expression_index - 1);
             }
             self.push_newline();
@@ -842,28 +848,35 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn format_transition_expr(&mut self, start: usize, end: usize, indent: usize) -> usize {
-        let Some(open_brace_index) =
-            self.find_top_level(start + 1, end, PunctuationKind::LeftBrace)
-        else {
-            self.format_inline_tokens(start, end, indent);
-            return end;
+    fn format_transition_expression(
+        &mut self,
+        transition_start_index: usize,
+        transition_end_index: usize,
+        indent: usize,
+    ) -> usize {
+        let Some(open_brace_index) = self.find_top_level(
+            transition_start_index + 1,
+            transition_end_index,
+            PunctuationKind::LeftBrace,
+        ) else {
+            self.format_inline_tokens(transition_start_index, transition_end_index, indent);
+            return transition_end_index;
         };
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, end)
-            .unwrap_or(end - 1);
+            .find_matching_delimiter(open_brace_index, transition_end_index)
+            .unwrap_or(transition_end_index - 1);
 
         // Emit `transition` / `match` + optional scrutinee.
-        self.emit_token_text(start);
-        if start + 1 < open_brace_index {
+        self.emit_token_text(transition_start_index);
+        if transition_start_index + 1 < open_brace_index {
             self.emit_token_gap(
-                Some(start),
-                start + 1,
+                Some(transition_start_index),
+                transition_start_index + 1,
                 indent + self.rules.indent_width,
                 false,
             );
             self.format_expr_range(
-                start + 1,
+                transition_start_index + 1,
                 open_brace_index,
                 indent + self.rules.indent_width,
             );
@@ -912,13 +925,18 @@ impl<'a> Printer<'a> {
         close_brace_index + 1
     }
 
-    fn format_transition_arms(&mut self, start: usize, end: usize, indent: usize) {
+    fn format_transition_arms(
+        &mut self,
+        first_arm_token_index: usize,
+        arm_tokens_end_index: usize,
+        indent: usize,
+    ) {
         let first_arm_index = self.scratch_items.len();
-        self.split_transition_arms_into(start, end);
+        self.split_transition_arms_into(first_arm_token_index, arm_tokens_end_index);
         let end_arm_index = self.scratch_items.len();
         for arm_index in first_arm_index..end_arm_index {
-            let (arm_start_index, arm_end_index, comma) = self.scratch_items[arm_index];
-            let is_last = arm_index + 1 == end_arm_index;
+            let (arm_start_index, arm_end_index, comma_token_index) = self.scratch_items[arm_index];
+            let is_last_arm = arm_index + 1 == end_arm_index;
             self.emit_leading_comments_and_blank_lines(
                 arm_start_index,
                 indent,
@@ -950,15 +968,19 @@ impl<'a> Printer<'a> {
                         == TokenKind::Punctuation(PunctuationKind::LeftBrace);
                     let arm_body_is_multiline =
                         self.expr_wants_multiline(arm_body_start_index, arm_end_index);
-                    let arrow_has_trailing = self.tokens[arrow_index].has_trailing_comment();
+                    let arrow_has_trailing_comment =
+                        self.tokens[arrow_index].has_trailing_comment();
                     let arm_body_has_leading_comments =
                         self.tokens[arm_body_start_index].has_leading_comments();
-                    if arm_body_is_block && !arrow_has_trailing && !arm_body_has_leading_comments {
+                    if arm_body_is_block
+                        && !arrow_has_trailing_comment
+                        && !arm_body_has_leading_comments
+                    {
                         self.output.push(' ');
                         self.format_inline_brace_block(arm_body_start_index, arm_end_index, indent);
                     } else if !arm_body_is_block
                         && !arm_body_is_multiline
-                        && !arrow_has_trailing
+                        && !arrow_has_trailing_comment
                         && !arm_body_has_leading_comments
                         && self.output_byte_column() + 1 + inline_arm_body_width
                             <= self.rules.max_width
@@ -1001,8 +1023,8 @@ impl<'a> Printer<'a> {
             self.emit_list_item_comma_and_trailing(
                 arm_start_index,
                 arm_end_index,
-                comma,
-                is_last,
+                comma_token_index,
+                is_last_arm,
                 indent,
             );
             self.push_newline();
@@ -1010,10 +1032,15 @@ impl<'a> Printer<'a> {
         self.scratch_items.truncate(first_arm_index);
     }
 
-    fn format_inline_brace_block(&mut self, open_brace_index: usize, end: usize, indent: usize) {
+    fn format_inline_brace_block(
+        &mut self,
+        open_brace_index: usize,
+        block_end_index: usize,
+        indent: usize,
+    ) {
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, end)
-            .unwrap_or(end - 1);
+            .find_matching_delimiter(open_brace_index, block_end_index)
+            .unwrap_or(block_end_index - 1);
         self.emit_token_text(open_brace_index);
         self.emit_trailing_comment(open_brace_index);
         self.push_newline();
@@ -1456,7 +1483,7 @@ impl<'a> Printer<'a> {
                     token_index == start_token_index,
                 );
                 let after_transition_index =
-                    self.format_transition_expr(token_index, end_token_index, indent);
+                    self.format_transition_expression(token_index, end_token_index, indent);
                 previous_token_index = Some(after_transition_index - 1);
                 token_index = after_transition_index;
                 continue;
