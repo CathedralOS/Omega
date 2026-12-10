@@ -19,14 +19,14 @@ pub fn byte_predicate_equation(
     };
     let (root, path) = match operand {
         ByteSequenceOperand::Whole { source, .. } => {
-            let (path, declaration) = crate::canonical_static_projection(
-                structural_types.iter(),
-                root_type,
-                &source.path,
-            )?;
+            let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+                structural_types,
+            );
+            let (path, declaration) =
+                crate::canonical_static_projection(&type_index, root_type, &source.path)?;
             if !matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
                 && !(matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })
-                    && crate::fixed_byte_extent(structural_types.iter(), declaration.id).is_some())
+                    && crate::fixed_byte_extent(&type_index, declaration.id).is_some())
             {
                 return None;
             }

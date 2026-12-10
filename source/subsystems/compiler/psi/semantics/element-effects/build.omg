@@ -1,0 +1,8 @@
+use element_effects_test.omg as eetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_element_effects" };
+    _ = builder.tests.group::<|eetest|::PsiSemanticsElementEffectsTests::run>();
+}

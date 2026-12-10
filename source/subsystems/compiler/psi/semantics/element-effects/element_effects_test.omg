@@ -1,0 +1,281 @@
+use element_extent.omg as ee;
+use access_policies.omg as ap;
+
+public trait PsiSemanticsElementEffectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine element_view_leaf_and_read_scalar_test()
+    satisfies PsiSemanticsElementEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1: Record with field 10 (BoundedInt) and field 11 (Structural -> 2)
+    // 2: FixedArray[4] of 3 (PrimitiveScalar Int, plain)
+    // 3: PrimitiveScalar Int (plain)
+    mutable types: [|ee|::ElemTypeRow; 3];
+    types[0u64] = |ee|::ElemTypeRow {
+        type_id: 1u32,
+        shape: |ee|::EE_SHAPE_RECORD,
+        scalar_kind: |ee|::EE_SCALAR_NONE,
+        restriction: |ee|::EE_RESTR_NONE,
+        child_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        is_fixed_byte_array: false,
+        fields_start: 0u64,
+        fields_len: 2u64
+    };
+    types[1u64] = |ee|::ElemTypeRow {
+        type_id: 2u32,
+        shape: |ee|::EE_SHAPE_FIXED_ARRAY,
+        scalar_kind: |ee|::EE_SCALAR_NONE,
+        restriction: |ee|::EE_RESTR_NONE,
+        child_type: 3u32,
+        has_literal_len: true,
+        literal_len: 4u64,
+        is_fixed_byte_array: true,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[2u64] = |ee|::ElemTypeRow {
+        type_id: 3u32,
+        shape: |ee|::EE_SHAPE_PRIMITIVE,
+        scalar_kind: |ee|::EE_SCALAR_INT,
+        restriction: |ee|::EE_RESTR_NONE,
+        child_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        is_fixed_byte_array: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    mutable fields: [|ee|::ElemFieldRow; 2];
+    fields[0u64] = |ee|::ElemFieldRow {
+        identity: 10u32,
+        erased: false,
+        field_kind: |ee|::EE_FIELD_BOUNDED,
+        scalar_kind: |ee|::EE_SCALAR_INT,
+        child_type: 0u32
+    };
+    fields[1u64] = |ee|::ElemFieldRow {
+        identity: 11u32,
+        erased: false,
+        field_kind: |ee|::EE_FIELD_STRUCTURAL,
+        scalar_kind: |ee|::EE_SCALAR_NONE,
+        child_type: 2u32
+    };
+
+    mutable path: [|ee|::ElemPathSeg; 2];
+    path[0u64] = |ee|::ElemPathSeg { kind: |ee|::EE_SEG_FIELD, id_or_index: 10u64 };
+    path[1u64] = |ee|::ElemPathSeg { kind: |ee|::EE_SEG_FIXED_INDEX, id_or_index: 3u64 };
+
+    // Single-segment fast-path: Record.field(10) -> bounded Int leaf.
+    let f_leaf: |ee|::ElemLeafResult = |ee|::element_view_leaf(@types[..], @fields[..], 1u32, @path[..], 1u64);
+    expect(f_leaf.valid && f_leaf.scalar_kind == |ee|::EE_SCALAR_INT && f_leaf.has_restriction);
+
+    // Multi-segment: Record.field(11)[3] -> plain Int leaf.
+    path[0u64] = |ee|::ElemPathSeg { kind: |ee|::EE_SEG_FIELD, id_or_index: 11u64 };
+    let arr_leaf: |ee|::ElemLeafResult = |ee|::element_view_read_scalar(@types[..], @fields[..], 1u32, @path[..], 2u64);
+    expect(arr_leaf.valid && arr_leaf.scalar_kind == |ee|::EE_SCALAR_INT && !arr_leaf.has_restriction);
+
+    // RuntimeIndex admitted by element_view_leaf, rejected by static element_view_read_scalar.
+    path[1u64] = |ee|::ElemPathSeg { kind: |ee|::EE_SEG_RUNTIME_INDEX, id_or_index: 0u64 };
+    expect(|ee|::element_view_leaf(@types[..], @fields[..], 1u32, @path[..], 2u64).valid);
+    expect(!|ee|::element_view_read_scalar(@types[..], @fields[..], 1u32, @path[..], 2u64).valid);
+
+    // Out-of-bounds FixedIndex(4) rejected.
+    path[1u64] = |ee|::ElemPathSeg { kind: |ee|::EE_SEG_FIXED_INDEX, id_or_index: 4u64 };
+    expect(!|ee|::element_view_leaf(@types[..], @fields[..], 1u32, @path[..], 2u64).valid);
+}
+
+machine byte_predicate_operand_and_scalar_atom_test()
+    satisfies PsiSemanticsElementEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable types: [|ee|::ElemTypeRow; 3];
+    types[0u64] = |ee|::ElemTypeRow {
+        type_id: 1u32,
+        shape: |ee|::EE_SHAPE_BYTE_SEQUENCE,
+        scalar_kind: |ee|::EE_SCALAR_NONE,
+        restriction: |ee|::EE_RESTR_NONE,
+        child_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        is_fixed_byte_array: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[1u64] = |ee|::ElemTypeRow {
+        type_id: 2u32,
+        shape: |ee|::EE_SHAPE_FIXED_ARRAY,
+        scalar_kind: |ee|::EE_SCALAR_NONE,
+        restriction: |ee|::EE_RESTR_NONE,
+        child_type: 0u32,
+        has_literal_len: true,
+        literal_len: 16u64,
+        is_fixed_byte_array: true,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[2u64] = |ee|::ElemTypeRow {
+        type_id: 3u32,
+        shape: |ee|::EE_SHAPE_FIXED_ARRAY,
+        scalar_kind: |ee|::EE_SCALAR_NONE,
+        restriction: |ee|::EE_RESTR_NONE,
+        child_type: 0u32,
+        has_literal_len: true,
+        literal_len: 16u64,
+        is_fixed_byte_array: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    expect(|ee|::byte_predicate_whole_admitted(@types[..], 1u32));
+    expect(|ee|::byte_predicate_whole_admitted(@types[..], 2u32));
+    expect(!|ee|::byte_predicate_whole_admitted(@types[..], 3u32));
+
+    // Scalar type atoms.
+    expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_BOOL, false, false, false) == |ap|::ATOM_BOOL);
+    expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_INT, true, false, false) == |ap|::ATOM_ADDRESS);
+    expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_INT, true, true, false) == |ap|::ATOM_UNSUPPORTED);
+    expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_INT, false, true, true) == |ap|::ATOM_FIXED_INT);
+    expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_INT, false, true, false) == |ap|::ATOM_UNSUPPORTED);
+    expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_F64, false, false, false) == |ap|::ATOM_F64);
+    expect(|ap|::classify_scalar_type_atom(|ap|::CARRIER_CALLABLE, false, false, false) == |ap|::ATOM_UNSUPPORTED);
+}
+
+machine access_policy_members_paths_and_routes_test()
+    satisfies PsiSemanticsElementEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted carrier fields: 10 (record live), 20 (case 5 live), 30 (erased).
+    mutable carrier_fields: [|ap|::PolicyFieldRow; 3];
+    carrier_fields[0u64] = |ap|::PolicyFieldRow {
+        member_id: 10u32,
+        owner_case: |ap|::NO_CASE,
+        erased: false,
+        storage_field_id: 100u32
+    };
+    carrier_fields[1u64] = |ap|::PolicyFieldRow {
+        member_id: 20u32,
+        owner_case: 5u32,
+        erased: false,
+        storage_field_id: 200u32
+    };
+    carrier_fields[2u64] = |ap|::PolicyFieldRow {
+        member_id: 30u32,
+        owner_case: |ap|::NO_CASE,
+        erased: true,
+        storage_field_id: 0u32
+    };
+
+    mutable governed: [|ap|::PolicyFieldRow; 3];
+    governed[0u64] = carrier_fields[0u64];
+    governed[1u64] = carrier_fields[1u64];
+    governed[2u64] = carrier_fields[2u64];
+
+    mutable coords: [|ap|::RegionCoordRow; 4];
+    coords[0u64] = |ap|::RegionCoordRow {
+        is_root: true,
+        member_id: 0u32,
+        has_path: true,
+        path_len: 0u8,
+        seg0_case: 0u32,
+        seg_field: 0u32
+    };
+    coords[1u64] = |ap|::RegionCoordRow {
+        is_root: false,
+        member_id: 10u32,
+        has_path: true,
+        path_len: 1u8,
+        seg0_case: 0u32,
+        seg_field: 100u32
+    };
+    coords[2u64] = |ap|::RegionCoordRow {
+        is_root: false,
+        member_id: 20u32,
+        has_path: true,
+        path_len: 2u8,
+        seg0_case: 5u32,
+        seg_field: 200u32
+    };
+    coords[3u64] = |ap|::RegionCoordRow {
+        is_root: false,
+        member_id: 30u32,
+        has_path: false,
+        path_len: 0u8,
+        seg0_case: 0u32,
+        seg_field: 0u32
+    };
+
+    expect(|ap|::validate_access_policy_members(@carrier_fields[..], 3u64, @governed[..], 3u64, @coords[..], 4u64) == |ap|::POLICY_OK);
+
+    // Fabricated storage path on erased field is rejected.
+    coords[3u64] = |ap|::RegionCoordRow {
+        is_root: false,
+        member_id: 30u32,
+        has_path: true,
+        path_len: 1u8,
+        seg0_case: 0u32,
+        seg_field: 0u32
+    };
+    expect(|ap|::validate_access_policy_members(@carrier_fields[..], 3u64, @governed[..], 3u64, @coords[..], 4u64) == |ap|::POLICY_BAD_REGION_PATH);
+
+    // Relevance mismatch detected in single pass.
+    coords[3u64] = |ap|::RegionCoordRow {
+        is_root: false,
+        member_id: 30u32,
+        has_path: false,
+        path_len: 0u8,
+        seg0_case: 0u32,
+        seg_field: 0u32
+    };
+    governed[2u64] = |ap|::PolicyFieldRow {
+        member_id: 30u32,
+        owner_case: |ap|::NO_CASE,
+        erased: false,
+        storage_field_id: 0u32
+    };
+    expect(|ap|::validate_access_policy_members(@carrier_fields[..], 3u64, @governed[..], 3u64, @coords[..], 4u64) == |ap|::POLICY_RELEVANCE_MISMATCH);
+
+    // Caller routes validation.
+    mutable routes: [|ap|::CallerRouteRow; 2];
+    routes[0u64] = |ap|::CallerRouteRow {
+        desc_is_boundary: false,
+        is_exact_machine: true,
+        has_nonempty_identities: true
+    };
+    routes[1u64] = |ap|::CallerRouteRow {
+        desc_is_boundary: true,
+        is_exact_machine: false,
+        has_nonempty_identities: true
+    };
+    expect(|ap|::validate_access_caller_routes(@routes[..], 2u64) == |ap|::POLICY_OK);
+
+    routes[1u64] = |ap|::CallerRouteRow {
+        desc_is_boundary: false,
+        is_exact_machine: false,
+        has_nonempty_identities: true
+    };
+    expect(|ap|::validate_access_caller_routes(@routes[..], 2u64) == |ap|::POLICY_BAD_CALLER_ROUTE);
+}

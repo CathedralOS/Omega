@@ -1,14 +1,6 @@
 use super::*;
 
-/// Validate each rule against the source declarations retained by this module.
-/// A lookalike record, case or field cannot satisfy a policy for another one.
-pub fn validate_access_policy(
-    module: &TerminalModule,
-    domain: &StructuralDomainDeclaration,
-) -> Judged<()> {
-    let Some(plan) = &domain.access_policy else {
-        return Ok(());
-    };
+fn validate_normalized_access_plan(plan: &terminal_psi::StructuralDomainAccessPlan) -> Judged<()> {
     let error = |detail| StructuralQualificationError {
         violation: None,
         machine: None,
@@ -24,11 +16,29 @@ pub fn validate_access_policy(
     if normalized != projected {
         return Err(error("domain access rules are not in normalized order"));
     }
+    Ok(())
+}
+
+/// Validate each rule against the source declarations retained by this module.
+/// A lookalike record, case or field cannot satisfy a policy for another one.
+pub fn validate_access_policy(
+    module: &TerminalModule,
+    domain: &StructuralDomainDeclaration,
+) -> Judged<()> {
+    let Some(plan) = &domain.access_policy else {
+        return Ok(());
+    };
+    let error = |detail| StructuralQualificationError {
+        violation: None,
+        machine: None,
+        detail,
+    };
+    validate_normalized_access_plan(plan)?;
     let carrier = module
         .structural_type(domain.carrier)
         .ok_or_else(|| error("domain access rules have no carrier declaration"))?;
     if let StructuralTypeShape::PrimitiveScalar(scalar_carrier) = carrier.shape {
-        return validate_scalar_access_plan(module, scalar_carrier, plan);
+        return validate_scalar_access_plan_normalized(module, scalar_carrier, plan);
     }
     // Placed `AccessView` carriers are synthesized from a `LayoutStorage`
     // record and an observation-backed policy; validate additional access
@@ -98,11 +108,13 @@ pub fn validate_access_policy(
             Ok((identity, case))
         })
         .collect::<Judged<Vec<_>>>()?;
-    cases.sort_unstable_by(|left, right| left.0.cmp(right.0));
-    if cases.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(error(
-            "domain access carrier repeats a source case declaration",
-        ));
+    if cases.len() > 1 {
+        cases.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        if cases.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(error(
+                "domain access carrier repeats a source case declaration",
+            ));
+        }
     }
     let described_cases = plan
         .schema
@@ -140,23 +152,19 @@ pub fn validate_access_policy(
             Ok((name, case, field))
         })
         .collect::<Judged<Vec<_>>>()?;
-    fields.sort_unstable_by(|left, right| left.0.cmp(right.0));
-    if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(error(
-            "domain access carrier repeats a source field declaration",
-        ));
+    if fields.len() > 1 {
+        fields.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(error(
+                "domain access carrier repeats a source field declaration",
+            ));
+        }
     }
     let governed = plan
         .schema
         .governed_fields()
         .map_err(|_| error("domain access schema lost its complete subject field roster"))?;
-    if governed.len() != fields.len()
-        || governed.iter().any(|(_, field)| {
-            fields
-                .binary_search_by(|(name, _, _)| name.cmp(&field.member_identity.as_str()))
-                .is_err()
-        })
-    {
+    if governed.len() != fields.len() {
         return Err(error(
             "domain access schema differs from its carrier's source fields",
         ));
@@ -166,7 +174,7 @@ pub fn validate_access_policy(
     for (_, description) in &governed {
         let index = fields
             .binary_search_by(|(name, _, _)| name.cmp(&description.member_identity.as_str()))
-            .map_err(|_| error("domain access schema lost its source field"))?;
+            .map_err(|_| error("domain access schema differs from its carrier's source fields"))?;
         let (_, case, field) = fields[index];
         let described_case = match plan.schema.node(description.owner_case) {
             schema_reflection::SchemaNode::Case(case) if description.owner_case.is_valid() => {
@@ -332,21 +340,20 @@ fn validate_scalar_access_plan(
     carrier: ScalarType,
     plan: &terminal_psi::StructuralDomainAccessPlan,
 ) -> Judged<()> {
+    validate_normalized_access_plan(plan)?;
+    validate_scalar_access_plan_normalized(module, carrier, plan)
+}
+
+fn validate_scalar_access_plan_normalized(
+    module: &TerminalModule,
+    carrier: ScalarType,
+    plan: &terminal_psi::StructuralDomainAccessPlan,
+) -> Judged<()> {
     let error = |detail| StructuralQualificationError {
         violation: None,
         machine: None,
         detail,
     };
-    let projected = plan.clone().try_bind(
-        |(node, _)| Ok::<_, StructuralQualificationError>(node),
-        |(description, _)| Ok(description),
-    )?;
-    let normalized = access_admission::normalize_access_plan(projected.clone()).map_err(|_| {
-        error("domain access rules have invalid semantic coordinates or descriptions")
-    })?;
-    if normalized != projected {
-        return Err(error("domain access rules are not in normalized order"));
-    }
     let expected = scalar_type_atom(carrier)
         .ok_or_else(|| error("scalar domain access rules have an unsupported carrier"))?;
     if plan.schema.declaration().shape != schema_reflection::SchemaShape::Primitive(expected) {
@@ -397,13 +404,16 @@ pub fn same_access_policy(
     right: &TerminalModule,
     target: &StructuralDomainDeclaration,
 ) -> bool {
-    fn semantic_plan(
-        module: &TerminalModule,
+    fn semantic_plan<'m>(
+        module: &'m TerminalModule,
         domain: &StructuralDomainDeclaration,
     ) -> Option<
         access_admission::AccessPlan<
             schema_reflection::SchemaNodeHandle,
-            (schema_reflection::CallableDescription, (u8, String, String)),
+            (
+                schema_reflection::CallableDescription,
+                (u8, &'m str, &'m str),
+            ),
         >,
     > {
         validate_access_policy(module, domain).ok()?;
@@ -435,7 +445,7 @@ pub fn same_access_policy(
                         .text(callable)
                         .filter(|name| !name.is_empty())
                         .ok_or(())?;
-                    Ok((description, (kind, owner.to_owned(), callable.to_owned())))
+                    Ok((description, (kind, owner, callable)))
                 },
             )
             .ok()
