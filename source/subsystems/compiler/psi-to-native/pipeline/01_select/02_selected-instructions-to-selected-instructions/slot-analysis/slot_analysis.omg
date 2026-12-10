@@ -1,0 +1,227 @@
+// 1:1 Omega port of multi-def vreg detection, local storage slot candidacy,
+// pointer propagation, and escape predicates from
+// `selected_rewrites/vector_promotion/slot_analysis.rs`.
+
+public const MAX_TRACKED_SLOT_BYTES: u64 = 256u64;
+
+public const SLOT_STRUCTURAL: u32 = 1u32;
+public const SLOT_STRUCTURAL_PARAM: u32 = 2u32;
+public const SLOT_INLINED: u32 = 3u32;
+public const SLOT_STRUCTURAL_BLOCK_PARAM: u32 = 4u32;
+public const SLOT_EDGE_SNAPSHOT: u32 = 5u32;
+public const SLOT_OTHER: u32 = 6u32;
+
+public const USE_COPY_OR_OFFSET: u32 = 1u32;
+public const USE_ZERO_BYTES: u32 = 2u32;
+public const USE_ENCODED_SCALAR: u32 = 3u32;
+public const USE_POINTER_ACCESS: u32 = 4u32;
+public const USE_PACKED_OP: u32 = 5u32;
+public const USE_OTHER: u32 = 6u32;
+
+public const EDGE_ARGUMENT: u32 = 1u32;
+public const EDGE_STRUCTURAL: u32 = 2u32;
+public const EDGE_PARAMETER: u32 = 3u32;
+public const EDGE_CASE: u32 = 4u32;
+public const EDGE_CASE_PARAMETER: u32 = 5u32;
+
+public const NO_SLOT: u64 = 18446744073709551615u64;
+
+public data PtrDeriveInst [copy] {
+    src_vreg: u64;
+    dst_vreg: u64;
+    add_offset: u64;
+}
+
+public data PtrOriginEntry [copy] {
+    slot: u64;
+    offset: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64
+    requires idx < 64u64
+{
+    1u64 << idx
+}
+
+// Mirrors `slot_analysis.rs::collect_multi_def_vregs` for up to 64 vregs:
+// returns a bitmask with bit `v` set iff vreg `v` is defined more than once.
+public machine collect_multi_def_mask(
+    def_vregs: @[u64],
+    count: u64
+) -> u64
+    requires count <= def_vregs.length
+{
+    scan(def_vregs, count, 0u64, 0u64, 0u64)
+
+    machine scan(
+        def_vregs: @[u64],
+        count: u64,
+        i: u64,
+        seen: u64,
+        multi: u64
+    ) -> u64
+        requires count <= def_vregs.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let v: u64 = def_vregs[i];
+                match v < 64u64 {
+                    true -> {
+                        let b: u64 = bit_u64(v);
+                        let next_multi: u64 = match (seen & b) != 0u64 {
+                            true -> multi | b,
+                            _ -> multi
+                        };
+                        scan(def_vregs, count, i + 1u64, seen | b, next_multi)
+                    },
+                    _ -> scan(def_vregs, count, i + 1u64, seen, multi)
+                }
+            },
+            _ -> multi
+        }
+    }
+}
+
+// Mirrors `slot_analysis.rs::analyze_non_escaping_slots` candidate check (lines 58-68).
+public machine is_candidate_local_slot(
+    slot_kind: u32,
+    byte_size: u64
+) -> bool {
+    let kind_ok: bool = slot_kind == SLOT_STRUCTURAL || slot_kind == SLOT_STRUCTURAL_PARAM || slot_kind == SLOT_INLINED || slot_kind == SLOT_STRUCTURAL_BLOCK_PARAM
+        || slot_kind == SLOT_EDGE_SNAPSHOT;
+    kind_ok && byte_size > 0u64 && byte_size <= MAX_TRACKED_SLOT_BYTES
+}
+
+// Mirrors `slot_analysis.rs::analyze_non_escaping_slots` pointer-use escape check (lines 295-347).
+public machine is_local_ptr_use_non_escaping(
+    use_kind: u32,
+    op_pos: u64,
+    ptr_off: u64,
+    slot_size: u64,
+    extra_off_or_codec: u64,
+    width_or_len: u64
+) -> bool
+    requires ptr_off <= 1048576u64 && slot_size <= 1048576u64 && extra_off_or_codec <= 1048576u64 && width_or_len <= 1048576u64
+{
+    match use_kind {
+        1u32 -> op_pos == 0u64,
+        2u32 -> op_pos == 0u64 && width_or_len > 0u64 && ptr_off + width_or_len <= slot_size,
+        3u32 -> {
+            let w: u64 = extra_off_or_codec & 255u64;
+            let w_ok: bool = w == 1u64 || w == 2u64 || w == 4u64 || w == 8u64;
+            op_pos == 0u64 && w_ok && ptr_off + w <= slot_size
+        },
+        4u32 -> op_pos == 0u64 && width_or_len > 0u64 && ptr_off + extra_off_or_codec + width_or_len <= slot_size,
+        5u32 -> width_or_len > 0u64 && ptr_off + width_or_len <= slot_size,
+        _ -> false
+    }
+}
+
+// Mirrors `slot_analysis.rs::analyze_non_escaping_slots` successor edge escape check (lines 363-369).
+public machine edge_register_escapes(
+    edge_role: u32,
+    is_edge_transfer_continuation: bool
+) -> bool {
+    match edge_role {
+        1u32 -> true,
+        2u32 -> !is_edge_transfer_continuation,
+        _ -> false
+    }
+}
+
+// Mirrors the 8-round `FrameAddress -> CopyI64 / AddressOffset` fixpoint propagation
+// (lines 217-259 of `slot_analysis.rs`). Returns the updated bitmask of escaped slots.
+public machine propagate_local_ptrs(
+    derives: @[PtrDeriveInst],
+    derive_count: u64,
+    slot_sizes: @[u64],
+    num_slots: u64,
+    multi_def_mask: u64,
+    origins: @mutable [PtrOriginEntry],
+    num_vregs: u64,
+    escaped_mask: u64
+) -> u64
+    requires derive_count <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64
+{
+    rounds(derives, derive_count, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, escaped_mask, 8u64)
+
+    machine sweep(
+        derives: @[PtrDeriveInst],
+        n: u64,
+        slot_sizes: @[u64],
+        num_slots: u64,
+        multi_def_mask: u64,
+        origins: @mutable [PtrOriginEntry],
+        num_vregs: u64,
+        i: u64,
+        escaped: u64,
+        changed: bool
+    ) -> u64
+        requires n <= derives.length && i <= n && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let d: PtrDeriveInst = derives[i];
+                let valid_idx: bool = d.src_vreg < num_vregs && d.dst_vreg < num_vregs;
+                match valid_idx {
+                    false -> sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, escaped, changed),
+                    _ -> {
+                        let src_o: PtrOriginEntry = origins[d.src_vreg];
+                        match src_o.slot < num_slots {
+                            false -> sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, escaped, changed),
+                            _ -> {
+                                let dst_multi: bool = (multi_def_mask & bit_u64(d.dst_vreg)) != 0u64;
+                                let sz: u64 = slot_sizes[src_o.slot];
+                                match !dst_multi && src_o.offset <= MAX_TRACKED_SLOT_BYTES && d.add_offset <= MAX_TRACKED_SLOT_BYTES && src_o.offset + d.add_offset <= sz {
+                                    true -> {
+                                        let existing: PtrOriginEntry = origins[d.dst_vreg];
+                                        let did_insert: bool = match existing.slot == NO_SLOT {
+                                            true -> {
+                                                origins[d.dst_vreg] = PtrOriginEntry { slot: src_o.slot, offset: src_o.offset + d.add_offset };
+                                                true
+                                            },
+                                            _ -> false
+                                        };
+                                        sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, escaped, changed || did_insert)
+                                    },
+                                    _ -> {
+                                        let next_esc: u64 = escaped | bit_u64(src_o.slot);
+                                        sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, next_esc, changed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> escaped
+        }
+    }
+
+    machine rounds(
+        derives: @[PtrDeriveInst],
+        n: u64,
+        slot_sizes: @[u64],
+        num_slots: u64,
+        multi_def_mask: u64,
+        origins: @mutable [PtrOriginEntry],
+        num_vregs: u64,
+        escaped: u64,
+        rem: u64
+    ) -> u64
+        requires n <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next_esc: u64 = sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, 0u64, escaped, false);
+                rounds(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, next_esc, rem - 1u64)
+            },
+            _ -> escaped
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use slot_analysis_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "slot_analysis" };
+    _ = builder.tests.group::<|test|::SlotAnalysisTests::run>();
+}

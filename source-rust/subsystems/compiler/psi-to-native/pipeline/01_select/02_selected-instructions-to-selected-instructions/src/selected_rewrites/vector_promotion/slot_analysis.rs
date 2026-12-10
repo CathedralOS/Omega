@@ -1,8 +1,16 @@
 use super::*;
 use selected_instructions::scratch::StampMap;
 
-pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> HashSet<VirtualRegisterId> {
-    let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
+    let mut def_counts: StampMap<usize> = StampMap::new();
+    let mut multi = VregSet::new();
+    let mut record = |id: VirtualRegisterId| {
+        let count = def_counts.get_or_insert_with(id.0, || 0);
+        *count += 1;
+        if *count > 1 {
+            multi.insert(id);
+        }
+    };
     for reg in &function.virtual_registers {
         if matches!(
             reg.origin,
@@ -10,7 +18,7 @@ pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> HashSet<Vi
                 | VirtualRegisterOrigin::StructuralParameter { .. }
                 | VirtualRegisterOrigin::BlockParameter { .. }
         ) {
-            *def_counts.entry(reg.id).or_default() += 1;
+            record(reg.id);
         }
     }
     for inst in function.blocks.iter().flat_map(block_instructions) {
@@ -19,19 +27,16 @@ pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> HashSet<Vi
                 op.access,
                 RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
             ) {
-                *def_counts.entry(op.virtual_register).or_default() += 1;
+                record(op.virtual_register);
             }
         }
     }
-    def_counts
-        .into_iter()
-        .filter_map(|(id, count)| (count > 1).then_some(id))
-        .collect()
+    multi
 }
 
 pub(super) struct SlotAnalysis {
     pub(super) non_escaping_slots: HashSet<LocalStorageSlotId>,
-    pub(super) ptr_to_slot_global: HashMap<VirtualRegisterId, (usize, LocalStorageSlotId, u32)>,
+    pub(super) ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
     pub(super) structural_edge_read_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
     pub(super) structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
 }
@@ -39,7 +44,7 @@ pub(super) struct SlotAnalysis {
 pub(super) fn analyze_non_escaping_slots(
     function: &SelectedFunction,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    multi_def_vregs: &VregSet,
 ) -> SlotAnalysis {
     let mut touched_slots: HashSet<LocalStorageSlotId> = HashSet::new();
     let mut escaped: HashSet<LocalStorageSlotId> = HashSet::new();
@@ -47,12 +52,10 @@ pub(super) fn analyze_non_escaping_slots(
         HashMap::new();
     let mut structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>> =
         HashMap::new();
-    let block_id_to_idx: HashMap<SelectedBlockId, usize> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.id, i))
-        .collect();
+    let mut block_id_to_idx: StampMap<usize> = StampMap::new();
+    for (i, b) in function.blocks.iter().enumerate() {
+        block_id_to_idx.insert(b.id.0, i);
+    }
 
     for (slot, &size) in slot_sizes {
         let candidate = matches!(
@@ -140,7 +143,7 @@ pub(super) fn analyze_non_escaping_slots(
                 // as explicit Load/Store instructions in the block body.
                 continue;
             }
-            let target_idx = block_id_to_idx.get(&succ.block).copied();
+            let target_idx = block_id_to_idx.get(succ.block.0).copied();
             for sb in &succ.structural_bindings {
                 match sb.transport {
                     selected_instructions::SelectedStructuralTransport::Address {
@@ -195,8 +198,7 @@ pub(super) fn analyze_non_escaping_slots(
 
     // Track local pointers across all blocks (single-def SSA FrameAddress -> CopyI64 / AddressOffset)
     // and ensure no pointer escapes to a terminator, stored value, call, or unsupported op.
-    let mut ptr_to_slot_global: HashMap<VirtualRegisterId, (usize, LocalStorageSlotId, u32)> =
-        HashMap::new();
+    let mut ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)> = VregMap::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             if let SelectedInstructionKind::FrameAddress {
@@ -226,7 +228,7 @@ pub(super) fn analyze_non_escaping_slots(
                         let dst = inst.operands[1].virtual_register;
                         if let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) {
                             if !multi_def_vregs.contains(&dst) {
-                                ptr_to_slot_global.entry(dst).or_insert((block_idx, s, off));
+                                ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, off));
                             } else {
                                 escaped.insert(s);
                             }
@@ -243,7 +245,7 @@ pub(super) fn analyze_non_escaping_slots(
                                 && let Some(sum) = off.checked_add(*byte_offset)
                                 && (sum as usize) <= size
                             {
-                                ptr_to_slot_global.entry(dst).or_insert((block_idx, s, sum));
+                                ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, sum));
                             } else {
                                 escaped.insert(s);
                             }

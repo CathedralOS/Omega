@@ -1703,7 +1703,7 @@ fn promote_function(
             ctx.restore_state(saved);
             ctx.ext_store_info.clear();
         } else {
-            for (&vreg, &(def_b, slot, offset)) in &slot_analysis.ptr_to_slot_global {
+            for (vreg, &(def_b, slot, offset)) in slot_analysis.ptr_to_slot_global.iter() {
                 if def_b != block_idx && cfg.dom[block_idx][def_b] {
                     ctx.ptr_origin
                         .insert(vreg, PtrOrigin::Local { slot, offset });
@@ -2105,12 +2105,13 @@ fn promote_function(
         &mut folded_ext_load_groups,
     );
 
+    let multi_def_for_vec256 = multi_def_vregs.iter().copied().collect();
     let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_vec256(
         function,
         environment,
         keys,
         &slot_sizes,
-        &multi_def_vregs,
+        &multi_def_for_vec256,
         &mut next_inst_id,
         &mut next_vreg_id,
         &mut next_value_id,
@@ -2845,7 +2846,7 @@ fn fuse_movemask_bitwise_ops(
     environment: &ValidatedTargetRegisterEnvironment,
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    multi_def_vregs: &VregSet,
 ) -> bool {
     let Some(mm_key) = packed_keys.movemask_u8x16_reg else {
         return false;
@@ -3076,7 +3077,7 @@ mod strength_reduce;
 mod vec256_promotion;
 
 use block_promotion::is_call_like_inst;
-use block_state::{BlockCtx, SavedBlockCtxState};
+use block_state::{BlockCtx, SavedBlockCtxState, VregMap, VregSet};
 use cleanup::{
     const_bytes_u64, dce_and_copy_prop, extract_const_pair, integer_value_to_u64,
     is_pure_provenance, make_operands, match_gpr_bytes, match_vec_half_bytes, match_vec_lanes,
