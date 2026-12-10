@@ -21,6 +21,7 @@ public const VF_FOLDED_ALL: u8 = 4;
 public const VF_FLOAT: u8 = 8;
 public const VF_PIN_STACK: u8 = 16;
 public const VF_SIMD_2SLOT: u8 = 32;
+public const VF_COLD_SPLIT: u8 = 64;
 
 public machine bit_u32(
     r: u8
@@ -201,6 +202,32 @@ public machine abi_max_reg_args(
         1 -> 4,
         2 -> 6,
         _ -> 8
+    }
+}
+
+// Target ABI argument GPR bitmask (`x0..x7` on AArch64; `rdi,rsi,rdx,rcx,r8,r9` on SysV; `rcx,rdx,r8,r9` on Win64).
+public machine abi_arg_gpr_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 774u32,
+        2 -> 966u32,
+        _ -> 255u32
+    }
+}
+
+// Target ABI argument FP/SIMD bitmask (`v0..v7` on AArch64; `xmm0..xmm7` on SysV; `xmm0..xmm3` on Win64).
+public machine abi_arg_fp_mask(
+    arch: u8
+) -> u32
+    terminates?
+{
+    transition arch {
+        1 -> 15u32,
+        2 -> 255u32,
+        _ -> 255u32
     }
 }
 
@@ -1702,7 +1729,7 @@ public machine assign_val_spill_slots(
         terminates?
     {
         let f: u8 = val_flags[v];
-        let needs: bool = val_def[v] > 0 && val_reg[v] == REG_NONE && (f & (VF_FUSED_CMP | VF_FOLDED_ALL)) == 0;
+        let needs: bool = val_def[v] > 0 && (val_reg[v] == REG_NONE || (f & VF_COLD_SPLIT) != 0) && (f & (VF_FUSED_CMP | VF_FOLDED_ALL)) == 0;
         let bty: u16 = |fir|::strip_domains(prog, ir.vals[v].type_id);
         let di: u64 = ir.vals[v].def_inst;
         let is_pk_v: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_SIMD_PACKED && (ir.insts[di].imm & 255) != 59;
@@ -2051,6 +2078,184 @@ public machine pick_free_gpr(
         transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
             true -> r,
             _ -> scan_cs(arch, i + 1, busy_mask)
+        }
+    }
+}
+
+// Closed-world internal callee GPR picker: when `preserve_arg_regs` is true,
+// steer non-pinned temporaries into non-argument caller-saved scratch registers
+// (`x9..x15` on AArch64; `r10, r11` on x86-64) first, falling back to high
+// argument registers (`x7..x0` / `r9..rdi` / `r9..rcx`) before touching any
+// callee-saved register.
+public machine pick_free_gpr_opts(
+    arch: u8,
+    need_cs: bool,
+    preserve_arg_regs: bool,
+    busy_mask: u32
+) -> u8
+    terminates?
+{
+    transition need_cs || !preserve_arg_regs {
+        true -> pick_free_gpr(arch, need_cs, busy_mask),
+        _ -> pick_preserving(arch, busy_mask)
+    }
+    machine pick_preserving(
+        arch: u8,
+        busy_mask: u32
+    ) -> u8
+        terminates?
+    {
+        let r_scratch: u8 = scan_non_arg_caller(arch, 0, busy_mask, abi_arg_gpr_mask(arch));
+        let r_hi_arg: u8 = match r_scratch != REG_NONE {
+            true -> r_scratch,
+            _ -> scan_high_arg_gpr(arch, abi_max_reg_args(arch), busy_mask)
+        };
+        transition r_hi_arg != REG_NONE {
+            true -> r_hi_arg,
+            _ -> pick_free_gpr(arch, true, busy_mask)
+        }
+    }
+    machine scan_non_arg_caller(
+        arch: u8,
+        i: u64,
+        busy_mask: u32,
+        arg_mask: u32
+    ) -> u8
+        terminates?
+    {
+        transition i < 16 && i < caller_pool_len(arch) {
+            true -> step_snac(arch, i, busy_mask, arg_mask),
+            _ -> REG_NONE
+        }
+    }
+    machine step_snac(
+        arch: u8,
+        i: u64,
+        busy_mask: u32,
+        arg_mask: u32
+    ) -> u8
+        requires i < 16
+        terminates?
+    {
+        let r: u8 = caller_pool_reg(arch, i);
+        let b: u32 = bit_u32(r);
+        transition r != REG_NONE && (arg_mask & b) == 0 && (busy_mask & b) == 0 {
+            true -> r,
+            _ -> scan_non_arg_caller(arch, i + 1, busy_mask, arg_mask)
+        }
+    }
+    machine scan_high_arg_gpr(
+        arch: u8,
+        rem: u64,
+        busy_mask: u32
+    ) -> u8
+        terminates?
+    {
+        transition rem > 0 && rem <= 8 {
+            true -> step_hag(arch, rem - 1, busy_mask),
+            _ -> REG_NONE
+        }
+    }
+    machine step_hag(
+        arch: u8,
+        k: u64,
+        busy_mask: u32
+    ) -> u8
+        requires k < 8
+        terminates?
+    {
+        let r: u8 = abi_arg_reg(arch, k);
+        transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
+            true -> r,
+            _ -> scan_high_arg_gpr(arch, k, busy_mask)
+        }
+    }
+}
+
+// Closed-world internal callee FP/SIMD picker: when `preserve_arg_regs` is true,
+// prefer non-argument caller-saved FP scratch registers (`v16..v29` on AArch64)
+// first, then fall back to high argument FP registers (`v6..v0` / `xmm6..xmm0`
+// / `xmm3..xmm0`) so low argument registers remain preserved for direct callers.
+public machine scan_fp_reg_opts(
+    arch: u8,
+    preserve_arg_regs: bool,
+    busy: u32
+) -> u8
+    terminates?
+{
+    transition !preserve_arg_regs {
+        true -> scan_fp_reg(arch, busy),
+        _ -> scan_fp_preserving(arch, busy)
+    }
+    machine scan_fp_preserving(
+        arch: u8,
+        busy: u32
+    ) -> u8
+        terminates?
+    {
+        let arg_mask: u32 = abi_arg_fp_mask(arch);
+        let r_scratch: u8 = walk_non_arg_fp(arch, 0, busy, arg_mask);
+        transition r_scratch != REG_NONE {
+            true -> r_scratch,
+            _ -> walk_rev_arg_fp(arch, fp_pool_len(arch), busy, arg_mask)
+        }
+    }
+    machine walk_non_arg_fp(
+        arch: u8,
+        i: u64,
+        busy: u32,
+        arg_mask: u32
+    ) -> u8
+        terminates?
+    {
+        transition i < fp_pool_len(arch) && i < 24 {
+            true -> chk_naf(arch, i, busy, arg_mask),
+            _ -> REG_NONE
+        }
+    }
+    machine chk_naf(
+        arch: u8,
+        i: u64,
+        busy: u32,
+        arg_mask: u32
+    ) -> u8
+        requires i < 24
+        terminates?
+    {
+        let r: u8 = fp_pool_reg(arch, i);
+        let b: u32 = bit_u32(r);
+        transition r != REG_NONE && (arg_mask & b) == 0 && (busy & b) == 0 {
+            true -> r,
+            _ -> walk_non_arg_fp(arch, i + 1, busy, arg_mask)
+        }
+    }
+    machine walk_rev_arg_fp(
+        arch: u8,
+        rem: u64,
+        busy: u32,
+        arg_mask: u32
+    ) -> u8
+        terminates?
+    {
+        transition rem > 0 && rem <= 24 {
+            true -> chk_raf(arch, rem - 1, busy, arg_mask),
+            _ -> REG_NONE
+        }
+    }
+    machine chk_raf(
+        arch: u8,
+        idx: u64,
+        busy: u32,
+        arg_mask: u32
+    ) -> u8
+        requires idx < 24
+        terminates?
+    {
+        let r: u8 = fp_pool_reg(arch, idx);
+        let b: u32 = bit_u32(r);
+        transition r != REG_NONE && (arg_mask & b) != 0 && (busy & b) == 0 {
+            true -> r,
+            _ -> walk_rev_arg_fp(arch, idx, busy, arg_mask)
         }
     }
 }
