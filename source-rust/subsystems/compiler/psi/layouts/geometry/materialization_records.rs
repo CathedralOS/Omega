@@ -2,7 +2,8 @@ pub mod field_identities {
     use crate::layout_reports::{LayoutFieldEntryReport, LayoutPlanReport};
     use crate::materialization_records::MaterializationDiagnostic;
 
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::cmp::Ordering;
+    use std::collections::BTreeMap;
 
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
     pub enum MaterializationFieldKey {
@@ -17,6 +18,19 @@ pub mod field_identities {
         match member_identity {
             Some(identity) => MaterializationFieldKey::Numbered(identity),
             None => MaterializationFieldKey::Positional(field.to_owned()),
+        }
+    }
+
+    fn cmp_field_key_parts(
+        key: &MaterializationFieldKey,
+        field: &str,
+        member_identity: Option<u64>,
+    ) -> Ordering {
+        match (key, member_identity) {
+            (MaterializationFieldKey::Numbered(lhs), Some(rhs)) => lhs.cmp(&rhs),
+            (MaterializationFieldKey::Numbered(_), None) => Ordering::Less,
+            (MaterializationFieldKey::Positional(_), Some(_)) => Ordering::Greater,
+            (MaterializationFieldKey::Positional(lhs), None) => lhs.as_str().cmp(field),
         }
     }
 
@@ -44,17 +58,23 @@ pub mod field_identities {
     }
 
     pub struct SuppliedFields<'fields, Field> {
-        by_key: BTreeMap<MaterializationFieldKey, SuppliedField<'fields, Field>>,
-        by_name: BTreeMap<&'fields str, &'fields Field>,
+        by_key: Vec<(MaterializationFieldKey, SuppliedField<'fields, Field>)>,
+        by_name: Vec<(&'fields str, &'fields Field)>,
     }
 
     impl<'fields, Field> SuppliedFields<'fields, Field> {
         pub fn value(&self, key: &MaterializationFieldKey) -> Option<&'fields Field> {
-            self.by_key.get(key).map(|supplied| supplied.value)
+            self.by_key
+                .binary_search_by(|(existing, _)| existing.cmp(key))
+                .ok()
+                .map(|index| self.by_key[index].1.value)
         }
 
         pub fn named(&self, name: &str) -> Option<&'fields Field> {
-            self.by_name.get(name).copied()
+            self.by_name
+                .binary_search_by_key(&name, |&(existing, _)| existing)
+                .ok()
+                .map(|index| self.by_name[index].1)
         }
 
         pub fn fields_by_key(
@@ -66,7 +86,7 @@ pub mod field_identities {
         }
 
         pub fn names(&self) -> impl Iterator<Item = &'fields str> {
-            self.by_name.keys().copied()
+            self.by_name.iter().map(|&(name, _)| name)
         }
     }
 
@@ -77,15 +97,21 @@ pub mod field_identities {
         supplied: impl Fn(&'fields Field) -> (&'fields str, Option<u64>),
     ) -> Result<SuppliedFields<'fields, Field>, MaterializationDiagnostic> {
         let mut indexed = SuppliedFields {
-            by_key: BTreeMap::new(),
-            by_name: BTreeMap::new(),
+            by_key: Vec::with_capacity(fields.len()),
+            by_name: Vec::with_capacity(fields.len()),
         };
         for field in fields {
             let (name, member_identity) = supplied(field);
-            if indexed.by_name.insert(name, field).is_some() {
-                return Err(MaterializationDiagnostic(format!(
-                    "{kind} field `{name}` is {duplicate_verb} more than once"
-                )));
+            match indexed
+                .by_name
+                .binary_search_by_key(&name, |&(existing, _)| existing)
+            {
+                Ok(_) => {
+                    return Err(MaterializationDiagnostic(format!(
+                        "{kind} field `{name}` is {duplicate_verb} more than once"
+                    )));
+                }
+                Err(slot) => indexed.by_name.insert(slot, (name, field)),
             }
             let key = materialization_field_key(name, member_identity);
             let indexed_field = SuppliedField {
@@ -93,12 +119,18 @@ pub mod field_identities {
                 name,
                 member_identity,
             };
-            if indexed.by_key.insert(key, indexed_field).is_some() {
-                return Err(MaterializationDiagnostic(format!(
-                    "{kind} field `{name}` repeats stable member identity #{}",
-                    member_identity
-                        .expect("only numbered fields can collide after name validation")
-                )));
+            match indexed
+                .by_key
+                .binary_search_by(|(existing, _)| existing.cmp(&key))
+            {
+                Ok(_) => {
+                    return Err(MaterializationDiagnostic(format!(
+                        "{kind} field `{name}` repeats stable member identity #{}",
+                        member_identity
+                            .expect("only numbered fields can collide after name validation")
+                    )));
+                }
+                Err(slot) => indexed.by_key.insert(slot, (key, indexed_field)),
             }
         }
         Ok(indexed)
@@ -110,27 +142,23 @@ pub mod field_identities {
         missing_noun: &str,
         extra_noun: &str,
     ) -> Result<(), MaterializationDiagnostic> {
-        if let Some(entry) = layout.entries.iter().find(|entry| {
-            !supplied.by_key.contains_key(&materialization_field_key(
-                &entry.field,
-                entry.member_identity,
-            ))
-        }) {
-            let suffix = stable_identity_suffix(entry.member_identity);
-            return Err(MaterializationDiagnostic(format!(
-                "layout field `{}` has no {missing_noun}{suffix}",
-                entry.field
-            )));
+        let mut covered = vec![false; supplied.by_key.len()];
+        for entry in &layout.entries {
+            let Ok(index) = supplied.by_key.binary_search_by(|(existing, _)| {
+                cmp_field_key_parts(existing, &entry.field, entry.member_identity)
+            }) else {
+                let suffix = stable_identity_suffix(entry.member_identity);
+                return Err(MaterializationDiagnostic(format!(
+                    "layout field `{}` has no {missing_noun}{suffix}",
+                    entry.field
+                )));
+            };
+            covered[index] = true;
         }
-        let planned = layout
-            .entries
+        if let Some((_, (_, field))) = covered
             .iter()
-            .map(|entry| materialization_field_key(&entry.field, entry.member_identity))
-            .collect::<BTreeSet<_>>();
-        if let Some(field) = supplied
-            .by_key
-            .iter()
-            .find_map(|(key, field)| (!planned.contains(key)).then_some(field))
+            .zip(supplied.by_key.iter())
+            .find(|&(&is_covered, _)| !is_covered)
         {
             let suffix = stable_identity_suffix(field.member_identity);
             return Err(MaterializationDiagnostic(format!(
@@ -163,20 +191,27 @@ pub mod field_identities {
         renamed: impl Fn(&str, &str) -> String,
         refragmented: impl Fn(&str) -> String,
     ) -> Result<(), MaterializationDiagnostic> {
-        let mut identity_names: BTreeMap<(Option<u64>, Option<&'a str>), &'a str> = BTreeMap::new();
-        let mut name_identities: BTreeMap<&'a str, (Option<u64>, Option<&'a str>)> =
-            BTreeMap::new();
+        let mut identity_names: Vec<((Option<u64>, Option<&'a str>), &'a str)> = Vec::new();
+        let mut name_identities: Vec<(&'a str, (Option<u64>, Option<&'a str>))> = Vec::new();
         for (field, member_identity) in members {
             let key = (member_identity, member_identity.is_none().then_some(field));
-            if let Some(prior_name) = identity_names.insert(key, field)
-                && prior_name != field
-            {
-                return Err(MaterializationDiagnostic(renamed(prior_name, field)));
+            match identity_names.binary_search_by_key(&key, |&(existing, _)| existing) {
+                Ok(slot) => {
+                    let prior_name = identity_names[slot].1;
+                    if prior_name != field {
+                        return Err(MaterializationDiagnostic(renamed(prior_name, field)));
+                    }
+                }
+                Err(slot) => identity_names.insert(slot, (key, field)),
             }
-            if let Some(prior_identity) = name_identities.insert(field, key)
-                && prior_identity != key
-            {
-                return Err(MaterializationDiagnostic(refragmented(field)));
+            match name_identities.binary_search_by_key(&field, |&(existing, _)| existing) {
+                Ok(slot) => {
+                    let prior_identity = name_identities[slot].1;
+                    if prior_identity != key {
+                        return Err(MaterializationDiagnostic(refragmented(field)));
+                    }
+                }
+                Err(slot) => name_identities.insert(slot, (field, key)),
             }
         }
         Ok(())
@@ -532,3 +567,81 @@ impl std::fmt::Display for MaterializationDiagnostic {
 }
 
 impl std::error::Error for MaterializationDiagnostic {}
+
+#[cfg(test)]
+mod tests {
+    use super::field_identities::{
+        MaterializationFieldKey, index_supplied_fields, validate_materialization_field_identities,
+        validate_supplied_field_coverage,
+    };
+    use crate::layout_reports::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
+
+    fn entry(field: &str, member_identity: Option<u64>) -> LayoutFieldEntryReport {
+        LayoutFieldEntryReport {
+            field: field.to_owned(),
+            member_identity,
+            placement: LayoutPlacementReport::At { offset: 0 },
+        }
+    }
+
+    fn report(entries: Vec<LayoutFieldEntryReport>) -> LayoutPlanReport {
+        LayoutPlanReport {
+            schema_report_fingerprint: 0,
+            offsets: None,
+            entries,
+            size: Some(16),
+            align: 8,
+        }
+    }
+
+    #[test]
+    fn supplied_field_indexing_coverage_and_identity_checks() {
+        let fields = [("b", Some(2u64)), ("pos", None), ("a", Some(1u64))];
+        let indexed = index_supplied_fields(&fields, "scalar", "supplied", |&(n, id)| (n, id))
+            .expect("unique fields index cleanly");
+        assert_eq!(
+            indexed.value(&MaterializationFieldKey::Numbered(1)),
+            Some(&("a", Some(1)))
+        );
+        assert_eq!(indexed.named("pos"), Some(&("pos", None)));
+        let keys: Vec<_> = indexed.fields_by_key().map(|(k, _)| k.clone()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                MaterializationFieldKey::Numbered(1),
+                MaterializationFieldKey::Numbered(2),
+                MaterializationFieldKey::Positional("pos".to_owned()),
+            ]
+        );
+
+        let full = report(vec![
+            entry("a", Some(1)),
+            entry("a", Some(1)),
+            entry("b", Some(2)),
+            entry("pos", None),
+        ]);
+        validate_supplied_field_coverage(&full, &indexed, "value", "extra").unwrap();
+        validate_materialization_field_identities(&full).unwrap();
+
+        let missing_supplied = report(vec![entry("a", Some(1)), entry("b", Some(2))]);
+        let err = validate_supplied_field_coverage(&missing_supplied, &indexed, "value", "extra")
+            .unwrap_err();
+        assert!(err.0.contains("pos"));
+
+        let missing_layout = report(vec![
+            entry("a", Some(1)),
+            entry("b", Some(2)),
+            entry("pos", None),
+            entry("z", Some(9)),
+        ]);
+        let err = validate_supplied_field_coverage(&missing_layout, &indexed, "value", "extra")
+            .unwrap_err();
+        assert!(err.0.contains("z"));
+
+        let renamed = report(vec![entry("a", Some(1)), entry("a_alt", Some(1))]);
+        assert!(validate_materialization_field_identities(&renamed).is_err());
+
+        let refragmented = report(vec![entry("a", Some(1)), entry("a", Some(2))]);
+        assert!(validate_materialization_field_identities(&refragmented).is_err());
+    }
+}

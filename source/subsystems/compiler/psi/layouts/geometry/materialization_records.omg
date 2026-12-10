@@ -1,0 +1,663 @@
+/*
+Psi/layouts/geometry/materialization_records.omg:
+1:1 Omega port of `field_identities`, `field_values`, and `scalar_fragments`
+from `source-rust/subsystems/compiler/psi/layouts/geometry/materialization_records.rs`.
+Uses flat sorted arrays and single-pass coverage bit/bool vectors (zero BTreeMap/BTreeSet).
+*/
+
+public const MR_OK: u8 = 0u8;
+public const MR_ERR_DUPLICATE_NAME: u8 = 1u8;
+public const MR_ERR_DUPLICATE_IDENTITY: u8 = 2u8;
+public const MR_ERR_MISSING_FIELD: u8 = 3u8;
+public const MR_ERR_EXTRA_FIELD: u8 = 4u8;
+public const MR_ERR_RENAMED_IDENTITY: u8 = 5u8;
+public const MR_ERR_REFRAGMENTED_NAME: u8 = 6u8;
+public const MR_ERR_INVALID_WIDTH: u8 = 7u8;
+public const MR_ERR_VALUE_OUT_OF_RANGE: u8 = 8u8;
+public const MR_ERR_ZERO_EXTENT: u8 = 9u8;
+public const MR_ERR_INVALID_ALIGN: u8 = 10u8;
+public const MR_ERR_EXTENT_OVERFLOW: u8 = 11u8;
+public const MR_ERR_INVALID_CONTAINER: u8 = 12u8;
+public const MR_ERR_SOURCE_RANGE: u8 = 13u8;
+public const MR_ERR_DEST_RANGE: u8 = 14u8;
+public const MR_ERR_OUTSIDE_BUFFER: u8 = 15u8;
+public const MR_ERR_OVERFLOW: u8 = 16u8;
+
+public const MR_PLACE_AT: u8 = 0u8;
+public const MR_PLACE_BITS: u8 = 1u8;
+
+public const MR_MAX_FIELDS: u64 = 32u64;
+
+public data FieldIdentityKey [copy] {
+    is_numbered: bool;
+    number: u64;
+    name_id: u32;
+}
+
+public data SuppliedFieldEntry [copy] {
+    key: FieldIdentityKey;
+    name_id: u32;
+    has_identity: bool;
+    member_identity: u64;
+    payload_index: u32;
+}
+
+public data LayoutMemberSpec [copy] {
+    name_id: u32;
+    has_identity: bool;
+    member_identity: u64;
+}
+
+public data SuppliedFieldsTable [copy] {
+    by_key: [SuppliedFieldEntry; 32];
+    len: u64;
+    by_name_id: [u32; 32];
+    by_name_payload: [u32; 32];
+    covered: [bool; 32];
+}
+
+public data MemberIdentityScratch [copy] {
+    keys: [FieldIdentityKey; 32];
+    key_names: [u32; 32];
+    keys_len: u64;
+    names: [u32; 32];
+    name_keys: [FieldIdentityKey; 32];
+    names_len: u64;
+}
+
+public data ScalarWindowResult [copy] {
+    status: u8;
+    container_byte_offset: u64;
+    container_width_bits: u16;
+    destination_lsb: u16;
+    source_lsb: u16;
+    width: u16;
+}
+
+public data AggregateExtentResult [copy] {
+    status: u8;
+    byte_size: u64;
+}
+
+public machine mr_field_key(
+    name_id: u32,
+    has_identity: bool,
+    member_identity: u64
+) -> FieldIdentityKey
+    reaches none
+    terminates?
+{
+    match has_identity {
+        true -> FieldIdentityKey { is_numbered: true, number: member_identity, name_id: 0u32 },
+        _ -> FieldIdentityKey { is_numbered: false, number: 0u64, name_id: name_id }
+    }
+}
+
+public machine mr_key_eq(
+    a: FieldIdentityKey,
+    b: FieldIdentityKey
+) -> bool
+    reaches none
+    terminates?
+{
+    a.is_numbered == b.is_numbered && a.number == b.number && a.name_id == b.name_id
+}
+
+// Canonical order matching Rust `MaterializationFieldKey` (Numbered before Positional).
+machine mr_key_lt(
+    a: FieldIdentityKey,
+    b: FieldIdentityKey
+) -> bool
+    reaches none
+    terminates?
+{
+    transition a.is_numbered != b.is_numbered {
+        true -> a.is_numbered,
+        _ -> {
+            transition a.is_numbered {
+                true -> {
+                    a.number < b.number
+                },
+                _ -> {
+                    a.name_id < b.name_id
+                }
+            }
+        }
+    }
+}
+
+machine mr_by_key_lower_bound(
+    tbl: @SuppliedFieldsTable,
+    lo: u64,
+    hi: u64,
+    key: FieldIdentityKey
+) -> u64
+    requires lo <= hi && hi <= MR_MAX_FIELDS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition mr_key_lt(tbl.by_key[mid].key, key) {
+                true -> mr_by_key_lower_bound(tbl, mid + 1u64, hi, key),
+                _ -> mr_by_key_lower_bound(tbl, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine mr_by_name_lower_bound(
+    tbl: @SuppliedFieldsTable,
+    lo: u64,
+    hi: u64,
+    name_id: u32
+) -> u64
+    requires lo <= hi && hi <= MR_MAX_FIELDS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition tbl.by_name_id[mid] < name_id {
+                true -> mr_by_name_lower_bound(tbl, mid + 1u64, hi, name_id),
+                _ -> mr_by_name_lower_bound(tbl, lo, mid, name_id)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine mr_shift_by_key(
+    tbl: @mutable SuppliedFieldsTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < MR_MAX_FIELDS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.by_key[cur] = tbl.by_key[cur - 1u64];
+            mr_shift_by_key(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mr_shift_by_name(
+    tbl: @mutable SuppliedFieldsTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < MR_MAX_FIELDS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.by_name_id[cur] = tbl.by_name_id[cur - 1u64];
+            tbl.by_name_payload[cur] = tbl.by_name_payload[cur - 1u64];
+            mr_shift_by_name(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mr_index_loop(
+    specs: @[LayoutMemberSpec],
+    tbl: @mutable SuppliedFieldsTable,
+    i: u64
+) -> u8
+    requires i <= specs.length
+    reaches none
+    terminates?
+{
+    transition i < specs.length {
+        true -> {
+            let sp: LayoutMemberSpec = specs[i];
+            let len: u64 = tbl.len;
+            transition len < MR_MAX_FIELDS && i < 4294967295u64 {
+                true -> {
+                    let npos: u64 = mr_by_name_lower_bound(tbl, 0u64, len, sp.name_id);
+                    let dup_name: bool = match npos < len {
+                        true -> tbl.by_name_id[npos] == sp.name_id,
+                        _ -> false
+                    };
+                    transition dup_name {
+                        true -> MR_ERR_DUPLICATE_NAME,
+                        _ -> {
+                            let key: FieldIdentityKey = mr_field_key(sp.name_id, sp.has_identity, sp.member_identity);
+                            let kpos: u64 = mr_by_key_lower_bound(tbl, 0u64, len, key);
+                            let dup_key: bool = match kpos < len {
+                                true -> mr_key_eq(tbl.by_key[kpos].key, key),
+                                _ -> false
+                            };
+                            transition dup_key {
+                                true -> MR_ERR_DUPLICATE_IDENTITY,
+                                _ -> {
+                                    mr_shift_by_name(tbl, npos, len);
+                                    tbl.by_name_id[npos] = sp.name_id;
+                                    tbl.by_name_payload[npos] = i as u32;
+                                    mr_shift_by_key(tbl, kpos, len);
+                                    tbl.by_key[kpos] = SuppliedFieldEntry {
+                                        key: key,
+                                        name_id: sp.name_id,
+                                        has_identity: sp.has_identity,
+                                        member_identity: sp.member_identity,
+                                        payload_index: i as u32
+                                    };
+                                    tbl.len = len + 1u64;
+                                    mr_index_loop(specs, tbl, i + 1u64)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> MR_ERR_OVERFLOW
+            }
+        },
+        _ -> MR_OK
+    }
+}
+
+public machine mr_index_supplied_fields(
+    specs: @[LayoutMemberSpec],
+    tbl: @mutable SuppliedFieldsTable
+) -> u8
+    reaches none
+    terminates?
+{
+    tbl.len = 0u64;
+    mr_index_loop(specs, tbl, 0u64)
+}
+
+machine mr_clear_covered(
+    tbl: @mutable SuppliedFieldsTable,
+    i: u64,
+    n: u64
+)
+    requires n <= MR_MAX_FIELDS && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            tbl.covered[i] = false;
+            mr_clear_covered(tbl, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mr_mark_layout_coverage(
+    layout_entries: @[LayoutMemberSpec],
+    tbl: @mutable SuppliedFieldsTable,
+    i: u64,
+    n: u64
+) -> u8
+    requires i <= layout_entries.length && n <= MR_MAX_FIELDS
+    reaches none
+    terminates?
+{
+    transition i < layout_entries.length {
+        true -> {
+            let entry: LayoutMemberSpec = layout_entries[i];
+            let key: FieldIdentityKey = mr_field_key(entry.name_id, entry.has_identity, entry.member_identity);
+            let pos: u64 = mr_by_key_lower_bound(tbl, 0u64, n, key);
+            transition pos < n {
+                true -> {
+                    transition mr_key_eq(tbl.by_key[pos].key, key) {
+                        true -> {
+                            tbl.covered[pos] = true;
+                            mr_mark_layout_coverage(layout_entries, tbl, i + 1u64, n)
+                        },
+                        _ -> MR_ERR_MISSING_FIELD
+                    }
+                },
+                _ -> MR_ERR_MISSING_FIELD
+            }
+        },
+        _ -> MR_OK
+    }
+}
+
+machine mr_check_all_covered(
+    tbl: @SuppliedFieldsTable,
+    i: u64,
+    n: u64
+) -> u8
+    requires n <= MR_MAX_FIELDS && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition !tbl.covered[i] {
+                true -> MR_ERR_EXTRA_FIELD,
+                _ -> mr_check_all_covered(tbl, i + 1u64, n)
+            }
+        },
+        _ -> MR_OK
+    }
+}
+
+// Single-pass zero-BTreeSet field coverage check matching Rust `validate_supplied_field_coverage`.
+public machine mr_validate_supplied_coverage(
+    layout_entries: @[LayoutMemberSpec],
+    tbl: @mutable SuppliedFieldsTable
+) -> u8
+    reaches none
+    terminates?
+{
+    let n: u64 = tbl.len;
+    transition n <= MR_MAX_FIELDS {
+        true -> {
+            mr_clear_covered(tbl, 0u64, n);
+            let st: u8 = mr_mark_layout_coverage(layout_entries, tbl, 0u64, n);
+            transition st != MR_OK {
+                true -> st,
+                _ -> mr_check_all_covered(tbl, 0u64, n)
+            }
+        },
+        _ -> MR_ERR_OVERFLOW
+    }
+}
+
+machine mr_mi_key_lb(
+    scratch: @MemberIdentityScratch,
+    lo: u64,
+    hi: u64,
+    key: FieldIdentityKey
+) -> u64
+    requires lo <= hi && hi <= MR_MAX_FIELDS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition mr_key_lt(scratch.keys[mid], key) {
+                true -> mr_mi_key_lb(scratch, mid + 1u64, hi, key),
+                _ -> mr_mi_key_lb(scratch, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine mr_mi_name_lb(
+    scratch: @MemberIdentityScratch,
+    lo: u64,
+    hi: u64,
+    name_id: u32
+) -> u64
+    requires lo <= hi && hi <= MR_MAX_FIELDS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition scratch.names[mid] < name_id {
+                true -> mr_mi_name_lb(scratch, mid + 1u64, hi, name_id),
+                _ -> mr_mi_name_lb(scratch, lo, mid, name_id)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine mr_mi_shift_keys(
+    scratch: @mutable MemberIdentityScratch,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < MR_MAX_FIELDS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            scratch.keys[cur] = scratch.keys[cur - 1u64];
+            scratch.key_names[cur] = scratch.key_names[cur - 1u64];
+            mr_mi_shift_keys(scratch, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mr_mi_shift_names(
+    scratch: @mutable MemberIdentityScratch,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < MR_MAX_FIELDS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            scratch.names[cur] = scratch.names[cur - 1u64];
+            scratch.name_keys[cur] = scratch.name_keys[cur - 1u64];
+            mr_mi_shift_names(scratch, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mr_validate_identities_loop(
+    entries: @[LayoutMemberSpec],
+    scratch: @mutable MemberIdentityScratch,
+    i: u64
+) -> u8
+    requires i <= entries.length
+    reaches none
+    terminates?
+{
+    transition i < entries.length {
+        true -> {
+            let e: LayoutMemberSpec = entries[i];
+            let key: FieldIdentityKey = mr_field_key(e.name_id, e.has_identity, e.member_identity);
+            let klen: u64 = scratch.keys_len;
+            transition klen <= MR_MAX_FIELDS {
+                true -> {
+                    let kpos: u64 = mr_mi_key_lb(scratch, 0u64, klen, key);
+                    let k_exists: bool = match kpos < klen {
+                        true -> mr_key_eq(scratch.keys[kpos], key),
+                        _ -> false
+                    };
+                    let key_status: u8 = match k_exists {
+                        true -> {
+                            match kpos < MR_MAX_FIELDS && scratch.key_names[kpos] != e.name_id {
+                                true -> MR_ERR_RENAMED_IDENTITY,
+                                _ -> MR_OK
+                            }
+                        },
+                        _ -> {
+                            match klen < MR_MAX_FIELDS && kpos <= klen {
+                                true -> {
+                                    mr_mi_shift_keys(scratch, kpos, klen);
+                                    scratch.keys[kpos] = key;
+                                    scratch.key_names[kpos] = e.name_id;
+                                    scratch.keys_len = klen + 1u64;
+                                    MR_OK
+                                },
+                                _ -> MR_ERR_OVERFLOW
+                            }
+                        }
+                    };
+                    transition key_status != MR_OK {
+                        true -> key_status,
+                        _ -> {
+                            let nlen: u64 = scratch.names_len;
+                            transition nlen <= MR_MAX_FIELDS {
+                                true -> {
+                                    let npos: u64 = mr_mi_name_lb(scratch, 0u64, nlen, e.name_id);
+                                    let n_exists: bool = match npos < nlen {
+                                        true -> scratch.names[npos] == e.name_id,
+                                        _ -> false
+                                    };
+                                    let name_status: u8 = match n_exists {
+                                        true -> {
+                                            match npos < MR_MAX_FIELDS && !mr_key_eq(scratch.name_keys[npos], key) {
+                                                true -> MR_ERR_REFRAGMENTED_NAME,
+                                                _ -> MR_OK
+                                            }
+                                        },
+                                        _ -> {
+                                            match nlen < MR_MAX_FIELDS && npos <= nlen {
+                                                true -> {
+                                                    mr_mi_shift_names(scratch, npos, nlen);
+                                                    scratch.names[npos] = e.name_id;
+                                                    scratch.name_keys[npos] = key;
+                                                    scratch.names_len = nlen + 1u64;
+                                                    MR_OK
+                                                },
+                                                _ -> MR_ERR_OVERFLOW
+                                            }
+                                        }
+                                    };
+                                    transition name_status != MR_OK {
+                                        true -> name_status,
+                                        _ -> mr_validate_identities_loop(entries, scratch, i + 1u64)
+                                    }
+                                },
+                                _ -> MR_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> MR_ERR_OVERFLOW
+            }
+        },
+        _ -> MR_OK
+    }
+}
+
+public machine mr_validate_member_identities(
+    entries: @[LayoutMemberSpec],
+    scratch: @mutable MemberIdentityScratch
+) -> u8
+    reaches none
+    terminates?
+{
+    scratch.keys_len = 0u64;
+    scratch.names_len = 0u64;
+    mr_validate_identities_loop(entries, scratch, 0u64)
+}
+
+public machine mr_low_mask(
+    width: u16
+) -> u64
+    requires width <= 64u16
+    reaches none
+    terminates?
+{
+    transition width == 64u16 {
+        true -> 18446744073709551615u64,
+        _ -> {
+            (1u64 <<% (width as u64)) -% 1u64
+        }
+    }
+}
+
+public machine mr_validate_scalar_value(
+    width_bits: u16,
+    value: u64
+) -> u8
+    reaches none
+    terminates?
+{
+    transition width_bits == 0u16 || width_bits > 64u16 {
+        true -> MR_ERR_INVALID_WIDTH,
+        _ -> {
+            transition width_bits < 64u16 && value > mr_low_mask(width_bits) {
+                true -> MR_ERR_VALUE_OUT_OF_RANGE,
+                _ -> MR_OK
+            }
+        }
+    }
+}
+
+public machine mr_validate_repeated_aggregate(
+    element_byte_size: u64,
+    element_align: u64,
+    element_count: u64
+) -> AggregateExtentResult
+    reaches none
+    terminates?
+{
+    transition element_byte_size == 0u64 || element_count == 0u64 {
+        true -> AggregateExtentResult { status: MR_ERR_ZERO_EXTENT, byte_size: 0u64 },
+        _ -> {
+            transition element_align == 0u64 {
+                true -> AggregateExtentResult { status: MR_ERR_INVALID_ALIGN, byte_size: 0u64 },
+                _ -> {
+                    let pow2: bool = (element_align & (element_align - 1u64)) == 0u64;
+                    transition !pow2 {
+                        true -> AggregateExtentResult { status: MR_ERR_INVALID_ALIGN, byte_size: 0u64 },
+                        _ -> {
+                            let max_count: u64 = 18446744073709551615u64 / element_byte_size;
+                            transition element_count > max_count {
+                                true -> AggregateExtentResult { status: MR_ERR_EXTENT_OVERFLOW, byte_size: 0u64 },
+                                _ -> AggregateExtentResult { status: MR_OK, byte_size: element_byte_size *% element_count }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine mr_validate_fragment(
+    materialization_len: u64,
+    container_byte_offset: u64,
+    container_width_bits: u16,
+    destination_lsb: u16,
+    source_lsb: u16,
+    width: u16
+) -> u8
+    reaches none
+    terminates?
+{
+    transition container_width_bits == 0u16 || container_width_bits > 64u16 || (container_width_bits % 8u16) != 0u16 {
+        true -> MR_ERR_INVALID_CONTAINER,
+        _ -> {
+            transition width == 0u16 || width > 64u16 || source_lsb > 64u16 - width {
+                true -> MR_ERR_SOURCE_RANGE,
+                _ -> {
+                    transition width > container_width_bits || destination_lsb > container_width_bits - width {
+                        true -> MR_ERR_DEST_RANGE,
+                        _ -> {
+                            let container_bytes: u64 = (container_width_bits / 8u16) as u64;
+                            transition container_byte_offset > 18446744073709551615u64 - container_bytes {
+                                true -> MR_ERR_EXTENT_OVERFLOW,
+                                _ -> {
+                                    let end: u64 = container_byte_offset + container_bytes;
+                                    transition end > materialization_len {
+                                        true -> MR_ERR_OUTSIDE_BUFFER,
+                                        _ -> MR_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
