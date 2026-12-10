@@ -1,0 +1,119 @@
+use cold_call_split.omg as ccs;
+
+public trait ColdCallSplitTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_find_conditional_cold_call_blocks_loop_fast_vs_cold_path()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG:
+    // 0: entry -> 1 (header)
+    // 1: header -> 2 (cold refill block, has call), 3 (latch, also has call? no; 4 is outside loop)
+    // 2: cold refill (has call) -> 3 (latch)
+    // 3: latch (has call) -> 1 (back-edge), 4 (exit)
+    // 4: exit (outside loop, has call)
+    // Dominators:
+    // 0 dominates {0,1,2,3,4} = 0b11111 = 31
+    // 1 dominates {1,2,3,4} = 0b11110 = 30
+    // 2 dominates {2} = 0b00100 = 4 (does NOT dominate latch 3!)
+    // 3 dominates {3,4} = 0b11000 = 24 (dominates latch 3!)
+    // 4 dominates {4} = 0b10000 = 16
+    let edges: [|ccs|::CfgEdge; 6] = [
+        |ccs|::CfgEdge { src: 0u32, dst: 1u32 },
+        |ccs|::CfgEdge { src: 1u32, dst: 2u32 },
+        |ccs|::CfgEdge { src: 1u32, dst: 3u32 },
+        |ccs|::CfgEdge { src: 2u32, dst: 3u32 },
+        |ccs|::CfgEdge { src: 3u32, dst: 1u32 },
+        |ccs|::CfgEdge { src: 3u32, dst: 4u32 }
+    ];
+    let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
+    let has_call: [bool; 5] = [false, true, true, true, true];
+    mutable cold: [bool; 5] = [false, false, false, false, false];
+    |ccs|::find_conditional_cold_call_blocks(5u64, @edges[..], @dom[..], @has_call[..], @mutable cold[..]);
+    // Only block 2 is inside the natural loop, has a clobbering call, and does NOT dominate latch 3.
+    require_ok(!cold[0u64] && !cold[1u64] && cold[2u64] && !cold[3u64] && !cold[4u64]);
+}
+
+public machine test_build_block_call_intervals_merges_adjacent_and_rejects_def_pin()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    // 6 instructions: calls at 1, 3, 5. Inst 4 touches reg, inst 2 does not.
+    // Expect merged [1..3] and separate [5..5].
+    let touches: [bool; 6] = [false, false, false, false, true, false];
+    let defs_ok: [bool; 6] = [false, false, false, false, false, false];
+    let defs_bad: [bool; 6] = [false, false, false, true, false, false];
+    let calls: [u64; 3] = [1u64, 3u64, 5u64];
+    let zero_iv: |ccs|::CallInterval = |ccs|::CallInterval { start_inst: 0u64, end_inst: 0u64 };
+    mutable out_ok: [|ccs|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
+    mutable out_bad: [|ccs|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
+    let r1: |ccs|::IntervalResult = |ccs|::build_block_call_intervals(@touches[..], @defs_ok[..], @calls[..], @mutable out_ok[..]);
+    let r2: |ccs|::IntervalResult = |ccs|::build_block_call_intervals(@touches[..], @defs_bad[..], @calls[..], @mutable out_bad[..]);
+    require_ok(r1.status == |ccs|::INTERVAL_OK && r1.count == 2u64 && out_ok[0u64].start_inst == 1u64 && out_ok[0u64].end_inst == 3u64 && out_ok[1u64].start_inst == 5u64
+        && out_ok[1u64].end_inst == 5u64 && r2.status == |ccs|::INTERVAL_REJECTED);
+}
+
+public machine test_candidate_eligibility_rejects_hot_call_and_accepts_cold_only()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    let gpr_class: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 15u64, hi: 0u64 };
+    let fp_only_clobber: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 0u64, hi: 1u64 };
+    let gpr_clobber: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 4u64, hi: 0u64 };
+
+    // Case 1: hot call only clobbers FP (disjoint from GPR), cold call clobbers GPR => eligible!
+    let sites_ok: [|ccs|::CallSiteSummary; 2] = [
+        |ccs|::CallSiteSummary {
+            is_cold: false,
+            component_live_across: true,
+            candidate_live_across: true,
+            clobbers: fp_only_clobber
+        },
+        |ccs|::CallSiteSummary {
+            is_cold: true,
+            component_live_across: true,
+            candidate_live_across: true,
+            clobbers: gpr_clobber
+        }
+    ];
+    // Case 2: hot call clobbers GPR and component is live across it => ineligible!
+    let sites_hot_conflict: [|ccs|::CallSiteSummary; 2] = [
+        |ccs|::CallSiteSummary {
+            is_cold: false,
+            component_live_across: true,
+            candidate_live_across: false,
+            clobbers: gpr_clobber
+        },
+        |ccs|::CallSiteSummary {
+            is_cold: true,
+            component_live_across: true,
+            candidate_live_across: true,
+            clobbers: gpr_clobber
+        }
+    ];
+    require_ok(|ccs|::candidate_eligible_for_cold_split(@sites_ok[..], gpr_class) && !|ccs|::candidate_eligible_for_cold_split(
+        @sites_hot_conflict[..],
+        gpr_class
+    ));
+}
