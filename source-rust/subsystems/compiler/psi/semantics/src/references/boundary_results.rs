@@ -8,6 +8,7 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
 };
 
+use crate::descriptor_lifetimes::StructuralTypeIndex;
 use crate::descriptor_results::{
     DescriptorLifetimeDebt, DescriptorProviderOrigin, DescriptorProviderOutput,
     DescriptorResultSlot, DescriptorSlotKind, DescriptorStoredOrigin,
@@ -22,25 +23,32 @@ pub fn boundary_lifetime_slots(
     parameter: &StructuralParameterDeclaration,
     path: &[StructuralPathSegment],
 ) -> Result<Vec<crate::descriptor_lifetimes::DescriptorLocation>, &'static str> {
-    use crate::descriptor_lifetimes::{descriptor_location, descriptor_path};
+    let type_index = StructuralTypeIndex::new(types);
+    boundary_lifetime_slots_indexed(&type_index, parameter, path)
+}
 
+fn boundary_lifetime_slots_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    parameter: &StructuralParameterDeclaration,
+    path: &[StructuralPathSegment],
+) -> Result<Vec<crate::descriptor_lifetimes::DescriptorLocation>, &'static str> {
     if !path.contains(&StructuralPathSegment::AllElements) {
-        let slot = descriptor_location(
-            types,
-            parameter.place,
-            parameter.structural_type,
-            path,
-            None,
-        )
-        .ok_or("provider lifetime input has no exact descriptor path")?;
+        let slot = type_index
+            .descriptor_location(parameter.place, parameter.structural_type, path, None)
+            .ok_or("provider lifetime input has no exact descriptor path")?;
         return Ok(vec![slot]);
     }
     let slots = DescriptorSlotKind::BorrowedStorage
-        .slots(types, parameter.place, parameter.structural_type)
+        .slots(
+            type_index.types(),
+            parameter.place,
+            parameter.structural_type,
+        )
         .ok_or("provider lifetime family has no complete descriptor inventory")?;
     let mut matching = Vec::new();
     for slot in slots {
-        let actual = descriptor_path(types, parameter.structural_type, &slot.path)
+        let actual = type_index
+            .descriptor_path(parameter.structural_type, &slot.path)
             .ok_or("provider lifetime family has no exact descriptor path")?;
         if family_path_covers(path, &actual) {
             matching.push(slot);
@@ -75,7 +83,7 @@ const RESULT_FAMILY_LEAF_LIMIT: usize = 4096;
 /// The exact borrowed leaves of a boundary result, each covered by exactly one
 /// declared lifetime path. A family path covers each element it names.
 fn declared_result_leaves(
-    types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     result: &terminal_psi::BoundaryStructuralResultDeclaration,
     groups: &[DeclaredResultLifetime],
     count: usize,
@@ -88,7 +96,7 @@ fn declared_result_leaves(
         .iter()
         .any(|path| path.contains(&StructuralPathSegment::AllElements));
     let leaves = crate::borrowed_result_leaves(
-        types.iter(),
+        type_index,
         result.structural_type,
         result.multiplicity,
         if family {
@@ -124,6 +132,15 @@ pub(crate) fn provider_lifetime_debts(
     parameters: &[StructuralParameterDeclaration],
     dependencies: &[BoundaryLifetimeDependency],
 ) -> Result<Vec<DescriptorLifetimeDebt<DescriptorStoredOrigin>>, &'static str> {
+    let type_index = StructuralTypeIndex::new(types);
+    provider_lifetime_debts_indexed(&type_index, parameters, dependencies)
+}
+
+fn provider_lifetime_debts_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    parameters: &[StructuralParameterDeclaration],
+    dependencies: &[BoundaryLifetimeDependency],
+) -> Result<Vec<DescriptorLifetimeDebt<DescriptorStoredOrigin>>, &'static str> {
     let mut debts = Vec::with_capacity(dependencies.len());
     for dependency in dependencies {
         match dependency {
@@ -152,7 +169,7 @@ pub(crate) fn provider_lifetime_debts(
                     .get(position)
                     .filter(|formal| formal.position == *argument_index)
                     .ok_or("provider lifetime input names no structural formal")?;
-                for slot in boundary_lifetime_slots(types, formal, path)? {
+                for slot in boundary_lifetime_slots_indexed(type_index, formal, path)? {
                     debts.push(DescriptorLifetimeDebt {
                         origin: DescriptorStoredOrigin::IncomingSlot {
                             position,
@@ -183,7 +200,6 @@ pub fn validate_provider_reference_outputs_in(
 }
 
 fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'static str> {
-    use crate::descriptor_lifetimes::descriptor_location;
     use crate::descriptor_results::DescriptorAnalysis;
     use terminal_psi::{BoundaryReferenceDestination, StructuralAccess};
 
@@ -201,6 +217,7 @@ fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), 
         return Ok(());
     }
     let types = &module.types.structural_types;
+    let type_index = rows.type_index();
     let graph = rows
         .closure(
             DescriptorSlotKind::BorrowedStorage,
@@ -227,7 +244,8 @@ fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), 
                 .get(ordinal)
                 .filter(|formal| formal.position == position)
                 .ok_or("checked provider output names no exact formal")?;
-            if boundary_descriptor_access(types, formal, &output.path) != Some(output.access)
+            if boundary_descriptor_access_indexed(type_index, formal, &output.path)
+                != Some(output.access)
                 || !matches!(
                     formal.access,
                     StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
@@ -235,16 +253,11 @@ fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), 
             {
                 return Err("checked provider output changes its exact formal access");
             }
-            let location = descriptor_location(
-                types,
-                formal.place,
-                formal.structural_type,
-                &output.path,
-                None,
-            )
-            .ok_or("checked provider output has no exact descriptor path")?;
-            let anchors = provider_lifetime_debts(
-                types,
+            let location = type_index
+                .descriptor_location(formal.place, formal.structural_type, &output.path, None)
+                .ok_or("checked provider output has no exact descriptor path")?;
+            let anchors = provider_lifetime_debts_indexed(
+                type_index,
                 &boundary.structural_parameters,
                 &output.dependencies,
             )?;
@@ -317,6 +330,7 @@ pub fn validate_declared_boundary_reference_outputs(
     if boundary.reference_outputs.is_empty() {
         return Ok(());
     }
+    let type_index = StructuralTypeIndex::new(types);
     let parameter = |position: u32| {
         boundary
             .structural_parameters
@@ -325,12 +339,19 @@ pub fn validate_declared_boundary_reference_outputs(
             .ok_or("boundary reference contract names an absent parameter")
     };
     let check_duplicate_destinations = boundary.reference_outputs.len() > 1;
-    let mut destinations = std::collections::BTreeSet::new();
+    let mut destinations = Vec::with_capacity(if check_duplicate_destinations {
+        boundary.reference_outputs.len()
+    } else {
+        0
+    });
+    let mut dependencies = Vec::new();
     for output in &boundary.reference_outputs {
-        if check_duplicate_destinations
-            && !destinations.insert((output.destination, output.path.as_slice()))
-        {
-            return Err("boundary reference contract repeats an output destination");
+        if check_duplicate_destinations {
+            let key = (output.destination, output.path.as_slice());
+            if destinations.contains(&key) {
+                return Err("boundary reference contract repeats an output destination");
+            }
+            destinations.push(key);
         }
         let destination = match output.destination {
             terminal_psi::BoundaryReferenceDestination::Parameter(position) => {
@@ -344,15 +365,18 @@ pub fn validate_declared_boundary_reference_outputs(
                 parameter
             }
         };
-        validate_leaf(types, destination, &output.path, output.access)?;
+        validate_leaf(&type_index, destination, &output.path, output.access)?;
         if output.dependencies.is_empty() {
             return Err("boundary reference output has no lifetime anchor");
         }
         let check_duplicate_dependencies = output.dependencies.len() > 1;
-        let mut dependencies = std::collections::BTreeSet::new();
+        dependencies.clear();
         for dependency in &output.dependencies {
-            if check_duplicate_dependencies && !dependencies.insert(dependency) {
-                return Err("boundary reference output repeats a lifetime anchor");
+            if check_duplicate_dependencies {
+                if dependencies.contains(&dependency) {
+                    return Err("boundary reference output repeats a lifetime anchor");
+                }
+                dependencies.push(dependency);
             }
             match dependency {
                 BoundaryLifetimeDependency::Referent {
@@ -375,7 +399,7 @@ pub fn validate_declared_boundary_reference_outputs(
                     if parameter.access == StructuralAccess::WriteOnlyBorrow {
                         return Err("boundary reference lifetime anchor reads write-only storage");
                     }
-                    validate_leaf(types, parameter, path, *access)?;
+                    validate_leaf(&type_index, parameter, path, *access)?;
                 }
             }
         }
@@ -384,7 +408,7 @@ pub fn validate_declared_boundary_reference_outputs(
 }
 
 fn validate_leaf(
-    types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     parameter: &StructuralParameterDeclaration,
     path: &[StructuralPathSegment],
     access: StructuralAccess,
@@ -399,7 +423,7 @@ fn validate_leaf(
     }) {
         return Err("boundary reference contract has a nonstorage projection");
     }
-    let declared = boundary_descriptor_access(types, parameter, path);
+    let declared = boundary_descriptor_access_indexed(type_index, parameter, path);
     if access == StructuralAccess::Owned || declared != Some(access) {
         return Err(
             "boundary reference contract endpoint has different access or is not a descriptor",
@@ -417,7 +441,8 @@ pub fn boundary_result_slots(
     kind: DescriptorSlotKind,
     result: &terminal_psi::StructuralOperationResult,
 ) -> Result<Vec<DescriptorResultSlot>, &'static str> {
-    let (groups, leaves) = boundary_result_lifetimes_and_leaves(types, boundary)?;
+    let type_index = StructuralTypeIndex::new(types);
+    let (groups, leaves) = boundary_result_lifetimes_and_leaves_indexed(&type_index, boundary)?;
     let BoundaryMachineResult::Structural(declared) = &boundary.result else {
         return Err("boundary descriptor result has no structural declaration");
     };
@@ -441,8 +466,11 @@ pub fn boundary_result_slots(
         )
     });
     for group in groups {
-        let dependencies =
-            provider_lifetime_debts(types, &boundary.structural_parameters, &group.inputs)?;
+        let dependencies = provider_lifetime_debts_indexed(
+            &type_index,
+            &boundary.structural_parameters,
+            &group.inputs,
+        )?;
         // A family path stands for each element leaf it covers.
         for path in leaves.iter().filter(|leaf| {
             group
@@ -450,14 +478,9 @@ pub fn boundary_result_slots(
                 .iter()
                 .any(|path| family_path_covers(path, leaf))
         }) {
-            let descriptor = crate::descriptor_lifetimes::descriptor_location(
-                types,
-                result.place,
-                result.structural_type,
-                path,
-                None,
-            )
-            .ok_or("boundary result lifetime has no exact descriptor path")?;
+            let descriptor = type_index
+                .descriptor_location(result.place, result.structural_type, path, None)
+                .ok_or("boundary result lifetime has no exact descriptor path")?;
             if inventory.binary_search(&descriptor).is_err() {
                 continue;
             }
@@ -487,15 +510,24 @@ pub fn boundary_descriptor_access(
     parameter: &StructuralParameterDeclaration,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralAccess> {
-    let carrier = crate::qualification_path_carrier(types.iter(), parameter.structural_type, path)?;
-    let selected = terminal_psi::find_structural_type(types, carrier)?;
-    let stored = !path.is_empty() || crate::borrowed_storage_parameter(parameter, types.iter());
+    let type_index = StructuralTypeIndex::new(types);
+    boundary_descriptor_access_indexed(&type_index, parameter, path)
+}
+
+fn boundary_descriptor_access_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    parameter: &StructuralParameterDeclaration,
+    path: &[StructuralPathSegment],
+) -> Option<StructuralAccess> {
+    let carrier = crate::qualification_path_carrier(type_index, parameter.structural_type, path)?;
+    let selected = type_index.find(carrier)?;
+    let stored = !path.is_empty() || crate::borrowed_storage_parameter(parameter, type_index);
     let declared = match selected.shape {
         StructuralTypeShape::Reference { access, .. } => Some(access),
         _ if selected.has_erased_lifetimes => Some(StructuralAccess::SharedBorrow),
         _ if stored => crate::stored_reference_access(&selected.shape),
         _ => crate::descriptor_results::descriptor_value_access(
-            types.iter(),
+            type_index.types().iter(),
             selected.id,
             parameter.multiplicity,
         ),
@@ -516,11 +548,12 @@ pub fn boundary_result_lifetimes<'boundary>(
     types: &[StructuralTypeDeclaration],
     boundary: &'boundary BoundaryMachineDeclaration,
 ) -> Result<&'boundary [DeclaredResultLifetime], &'static str> {
-    boundary_result_lifetimes_and_leaves(types, boundary).map(|(groups, _)| groups)
+    let type_index = StructuralTypeIndex::new(types);
+    boundary_result_lifetimes_and_leaves_indexed(&type_index, boundary).map(|(groups, _)| groups)
 }
 
-fn boundary_result_lifetimes_and_leaves<'boundary>(
-    types: &[StructuralTypeDeclaration],
+fn boundary_result_lifetimes_and_leaves_indexed<'boundary>(
+    type_index: &StructuralTypeIndex<'_>,
     boundary: &'boundary BoundaryMachineDeclaration,
 ) -> Result<
     (
@@ -537,10 +570,11 @@ fn boundary_result_lifetimes_and_leaves<'boundary>(
     let groups = match boundary.result_lifetimes.as_deref() {
         Some(groups) => groups,
         None => {
-            return if matches!(&boundary.result, BoundaryMachineResult::Structural(result)
-                if terminal_psi::structural_type_has_borrowed_storage_by(
-                    |id| terminal_psi::find_structural_type(types, id), result.structural_type))
-            {
+            return if matches!(
+                &boundary.result,
+                BoundaryMachineResult::Structural(result)
+                    if type_index.has_borrowed_storage(result.structural_type)
+            ) {
                 Err("boundary result has an unresolved declared lifetime frontier")
             } else {
                 Ok((&[], Vec::new()))
@@ -555,7 +589,7 @@ fn boundary_result_lifetimes_and_leaves<'boundary>(
             Err("nonstructural boundary result advertises borrowed lifetime leaves")
         };
     };
-    let leaves = declared_result_leaves(types, result, groups, count)?;
+    let leaves = declared_result_leaves(type_index, result, groups, count)?;
     for input in groups.iter().flat_map(|group| &group.inputs) {
         let (position, access) = match input {
             BoundaryLifetimeDependency::Referent {
@@ -586,7 +620,7 @@ fn boundary_result_lifetimes_and_leaves<'boundary>(
                 if parameter.access == StructuralAccess::WriteOnlyBorrow {
                     return Err("boundary lifetime anchor reads write-only storage");
                 }
-                let declared = boundary_descriptor_access(types, parameter, path);
+                let declared = boundary_descriptor_access_indexed(type_index, parameter, path);
                 if declared != Some(access) {
                     return Err("boundary stored lifetime anchor changes descriptor access");
                 }
@@ -657,15 +691,12 @@ pub fn boundary_result_lifetimes_match(
         Ok(normalized)
     }
 
-    fn groups<'a>(
+    fn normalize_groups<'a>(
         module: &'a terminal_psi::TerminalModule,
         boundary: &BoundaryMachineDeclaration,
+        declared: &[DeclaredResultLifetime],
+        types: &std::cell::OnceCell<StructuralTypeIndex<'a>>,
     ) -> Result<Vec<Group<'a>>, &'static str> {
-        let declared = boundary_result_lifetimes(&module.types.structural_types, boundary)?;
-        if declared.is_empty() {
-            return Ok(Vec::new());
-        }
-        let types = std::cell::OnceCell::new();
         let mut groups = Vec::with_capacity(declared.len());
         for group in declared {
             let mut inputs = Vec::with_capacity(group.inputs.len());
@@ -688,7 +719,7 @@ pub fn boundary_result_lifetimes_match(
                             1,
                             *argument_index,
                             *access,
-                            path(module, &types, parameter.structural_type, stored)?,
+                            path(module, types, parameter.structural_type, stored)?,
                         )
                     }
                 });
@@ -698,7 +729,7 @@ pub fn boundary_result_lifetimes_match(
                 let BoundaryMachineResult::Structural(root) = &boundary.result else {
                     return Err("boundary lifetime comparison lost its structural result");
                 };
-                results.push(path(module, &types, root.structural_type, result)?);
+                results.push(path(module, types, root.structural_type, result)?);
             }
             if inputs.len() > 1 {
                 inputs.sort_unstable();
@@ -713,5 +744,26 @@ pub fn boundary_result_lifetimes_match(
         }
         Ok(groups)
     }
-    Ok(groups(left, left_boundary)? == groups(right, right_boundary)?)
+    let left_types = std::cell::OnceCell::new();
+    let right_types = std::cell::OnceCell::new();
+    let left_declared = boundary_result_lifetimes_and_leaves_indexed(
+        left_types.get_or_init(|| StructuralTypeIndex::new(&left.types.structural_types)),
+        left_boundary,
+    )?
+    .0;
+    let right_declared = boundary_result_lifetimes_and_leaves_indexed(
+        right_types.get_or_init(|| StructuralTypeIndex::new(&right.types.structural_types)),
+        right_boundary,
+    )?
+    .0;
+    if left_declared.is_empty() && right_declared.is_empty() {
+        return Ok(true);
+    }
+    if left_declared.len() != right_declared.len() {
+        return Ok(false);
+    }
+    Ok(
+        normalize_groups(left, left_boundary, left_declared, &left_types)?
+            == normalize_groups(right, right_boundary, right_declared, &right_types)?,
+    )
 }

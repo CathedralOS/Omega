@@ -1,0 +1,156 @@
+use boundary_results.omg as br;
+
+public trait BoundaryResultsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_family_coverage_and_descriptor_access()
+    satisfies BoundaryResultsTests::run
+    crashes? Trap
+{
+    // Family pattern [Field(1), AllElements] covers leaves [Field(1), FixedIndex(0)] & [Field(1), FixedIndex(1)].
+    let segs: [|br|::PathSegmentRow; 6] = [
+        |br|::PathSegmentRow { kind: |br|::SEG_FIELD, value: 1u64 },
+        |br|::PathSegmentRow { kind: |br|::SEG_ALL_ELEMENTS, value: 0u64 },
+        |br|::PathSegmentRow { kind: |br|::SEG_FIELD, value: 1u64 },
+        |br|::PathSegmentRow { kind: |br|::SEG_FIXED_INDEX, value: 0u64 },
+        |br|::PathSegmentRow { kind: |br|::SEG_FIELD, value: 1u64 },
+        |br|::PathSegmentRow { kind: |br|::SEG_FIXED_INDEX, value: 1u64 }
+    ];
+    let declared_ok: [|br|::PathSliceRow; 1] = [|br|::PathSliceRow { start: 0u64, len: 2u64 }];
+    let declared_overlap: [|br|::PathSliceRow; 2] = [
+        |br|::PathSliceRow { start: 0u64, len: 2u64 },
+        |br|::PathSliceRow { start: 2u64, len: 2u64 }
+    ];
+    let leaves: [|br|::PathSliceRow; 2] = [
+        |br|::PathSliceRow { start: 2u64, len: 2u64 },
+        |br|::PathSliceRow { start: 4u64, len: 2u64 }
+    ];
+    require_true(|br|::check_declared_result_leaf_coverage(@segs[..], @declared_ok[..], @leaves[..], true, 1u64) == |br|::ERR_OK);
+    require_true(|br|::check_declared_result_leaf_coverage(@segs[..], @declared_overlap[..], @leaves[..], true, 2u64) == |br|::ERR_NONUNIQUE_LEAF_LIFETIME);
+
+    // boundary_descriptor_access: SharedBorrow parameter clamps MutableBorrow -> SharedBorrow.
+    let clamped: |br|::DescriptorAccessInput = |br|::DescriptorAccessInput {
+        param_access: |br|::ACCESS_SHARED_BORROW,
+        is_ref_shape: true,
+        ref_access: |br|::ACCESS_MUTABLE_BORROW,
+        has_erased_lifetimes: false,
+        is_stored: true,
+        stored_access: |br|::ACCESS_NONE,
+        value_access: |br|::ACCESS_NONE
+    };
+    require_true(|br|::boundary_descriptor_access(clamped) == |br|::ACCESS_SHARED_BORROW);
+
+    let erased: |br|::DescriptorAccessInput = |br|::DescriptorAccessInput {
+        param_access: |br|::ACCESS_MUTABLE_BORROW,
+        is_ref_shape: false,
+        ref_access: |br|::ACCESS_NONE,
+        has_erased_lifetimes: true,
+        is_stored: false,
+        stored_access: |br|::ACCESS_NONE,
+        value_access: |br|::ACCESS_NONE
+    };
+    require_true(|br|::boundary_descriptor_access(erased) == |br|::ACCESS_SHARED_BORROW);
+}
+
+public machine test_reference_outputs_frontier_and_provider_origins()
+    satisfies BoundaryResultsTests::run
+    crashes? Trap
+{
+    let params: [u64; 2] = [|br|::ACCESS_MUTABLE_BORROW, |br|::ACCESS_WRITE_ONLY_BORROW];
+    let deps_ok: [|br|::BoundaryDepRow; 2] = [
+        |br|::BoundaryDepRow {
+            kind: |br|::DEP_REFERENT,
+            argument_index: 0u64,
+            path_hash: 0u64,
+            access: |br|::ACCESS_MUTABLE_BORROW,
+            leaf_valid: true
+        },
+        |br|::BoundaryDepRow {
+            kind: |br|::DEP_STORED,
+            argument_index: 0u64,
+            path_hash: 7u64,
+            access: |br|::ACCESS_SHARED_BORROW,
+            leaf_valid: true
+        }
+    ];
+    let deps_wo: [|br|::BoundaryDepRow; 1] = [|br|::BoundaryDepRow { kind: |br|::DEP_STORED, argument_index: 1u64, path_hash: 7u64, access: |br|::ACCESS_SHARED_BORROW, leaf_valid: true }];
+    let outputs_ok: [|br|::BoundaryRefOutputRow; 1] = [|br|::BoundaryRefOutputRow { dest_param: 1u64, path_hash: 9u64, access: |br|::ACCESS_MUTABLE_BORROW, leaf_valid: true, dep_start: 0u64, dep_len: 2u64 }];
+    let outputs_dup: [|br|::BoundaryRefOutputRow; 2] = [
+        |br|::BoundaryRefOutputRow {
+            dest_param: 1u64,
+            path_hash: 9u64,
+            access: |br|::ACCESS_MUTABLE_BORROW,
+            leaf_valid: true,
+            dep_start: 0u64,
+            dep_len: 1u64
+        },
+        |br|::BoundaryRefOutputRow {
+            dest_param: 1u64,
+            path_hash: 9u64,
+            access: |br|::ACCESS_MUTABLE_BORROW,
+            leaf_valid: true,
+            dep_start: 0u64,
+            dep_len: 1u64
+        }
+    ];
+    require_true(|br|::validate_declared_reference_outputs(false, true, @params[..], @outputs_ok[..], @deps_ok[..]) == |br|::ERR_OK);
+    require_true(|br|::validate_declared_reference_outputs(true, true, @params[..], @outputs_ok[..], @deps_ok[..]) == |br|::ERR_LEASE_GET_MUT_OUTPUTS);
+    require_true(|br|::validate_declared_reference_outputs(false, true, @params[..], @outputs_dup[..], @deps_ok[..]) == |br|::ERR_DUP_DESTINATION);
+
+    let outputs_wo: [|br|::BoundaryRefOutputRow; 1] = [|br|::BoundaryRefOutputRow { dest_param: 0u64, path_hash: 9u64, access: |br|::ACCESS_MUTABLE_BORROW, leaf_valid: true, dep_start: 0u64, dep_len: 1u64 }];
+    require_true(|br|::validate_declared_reference_outputs(false, true, @params[..], @outputs_wo[..], @deps_wo[..]) == |br|::ERR_DEP_WRITE_ONLY_READ);
+
+    // Result lifetime frontier validation.
+    require_true(|br|::validate_result_lifetime_frontier(false, false, true, true, 0u64, @params[..], @deps_ok[..]) == |br|::ERR_UNRESOLVED_FRONTIER);
+    require_true(|br|::validate_result_lifetime_frontier(true, true, true, true, 1u64, @params[..], @deps_ok[..]) == |br|::ERR_JOINT_SPATIAL_LOGICAL);
+    require_true(|br|::validate_result_lifetime_frontier(false, true, true, true, 1u64, @params[..], @deps_ok[..]) == |br|::ERR_OK);
+
+    // Provider output origins check.
+    let anchors: [|br|::ProviderAnchorRow; 2] = [
+        |br|::ProviderAnchorRow {
+            kind: |br|::ORIGIN_PARAM,
+            position: 0u64,
+            path_hash: 0u64,
+            access: |br|::ACCESS_MUTABLE_BORROW
+        },
+        |br|::ProviderAnchorRow {
+            kind: |br|::ORIGIN_INCOMING_SLOT,
+            position: 0u64,
+            path_hash: 42u64,
+            access: |br|::ACCESS_SHARED_BORROW
+        }
+    ];
+    let origins_ok: [|br|::ProviderOriginRow; 2] = [
+        |br|::ProviderOriginRow { kind: |br|::ORIGIN_PARAM, position: 0u64, path_hash: 0u64 },
+        |br|::ProviderOriginRow {
+            kind: |br|::ORIGIN_INCOMING_SLOT,
+            position: 0u64,
+            path_hash: 42u64
+        }
+    ];
+    let origins_bad: [|br|::ProviderOriginRow; 1] = [|br|::ProviderOriginRow { kind: |br|::ORIGIN_INCOMING_SLOT, position: 0u64, path_hash: 99u64 }];
+    require_true(|br|::validate_provider_output_origins(false, false, @anchors[..], @origins_ok[..], |br|::ACCESS_SHARED_BORROW) == |br|::ERR_OK);
+    require_true(|br|::validate_provider_output_origins(false, false, @anchors[..], @origins_bad[..], |br|::ACCESS_SHARED_BORROW) == |br|::ERR_OUTPUT_EXCEEDS_ANCHORS);
+    require_true(|br|::validate_provider_output_origins(true, true, @anchors[..], @origins_bad[..], |br|::ACCESS_SHARED_BORROW) == |br|::ERR_OK);
+}

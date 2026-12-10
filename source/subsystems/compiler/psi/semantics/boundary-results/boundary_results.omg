@@ -1,0 +1,593 @@
+// 1:1 port of `references/boundary_results.rs`:
+// family path covering (`AllElements` -> `FixedIndex`), declared result leaf
+// coverage, boundary descriptor access clamping, declared boundary reference
+// output contract validation, result lifetime anchor validation, and provider
+// output origin checking.
+
+public const SEG_FIELD: u64 = 1u64;
+public const SEG_CASE: u64 = 2u64;
+public const SEG_FIXED_INDEX: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+public const SEG_ALL_ELEMENTS: u64 = 5u64;
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED_BORROW: u64 = 2u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 3u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 4u64;
+
+public const DEP_REFERENT: u64 = 1u64;
+public const DEP_STORED: u64 = 2u64;
+
+public const ORIGIN_PARAM: u64 = 1u64;
+public const ORIGIN_INCOMING_SLOT: u64 = 2u64;
+public const ORIGIN_OTHER: u64 = 3u64;
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_INCOMPLETE_FRONTIER: u64 = 1u64;
+public const ERR_NONUNIQUE_LEAF_LIFETIME: u64 = 2u64;
+public const ERR_LEASE_GET_MUT_OUTPUTS: u64 = 3u64;
+public const ERR_WRITABLE_COVERAGE: u64 = 4u64;
+public const ERR_DUP_DESTINATION: u64 = 5u64;
+public const ERR_NONWRITABLE_DEST: u64 = 6u64;
+public const ERR_BAD_LEAF: u64 = 7u64;
+public const ERR_EMPTY_DEPS: u64 = 8u64;
+public const ERR_DUP_DEP: u64 = 9u64;
+public const ERR_BAD_DEP_PARAM: u64 = 10u64;
+public const ERR_DEP_ACCESS_MISMATCH: u64 = 11u64;
+public const ERR_DEP_WRITE_ONLY_READ: u64 = 12u64;
+public const ERR_JOINT_SPATIAL_LOGICAL: u64 = 13u64;
+public const ERR_UNRESOLVED_FRONTIER: u64 = 14u64;
+public const ERR_NONSTRUCTURAL_GROUPS: u64 = 15u64;
+public const ERR_OUTPUT_EXCEEDS_ANCHORS: u64 = 16u64;
+
+public data PathSegmentRow [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data PathSliceRow [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data DescriptorAccessInput [copy] {
+    param_access: u64;
+    is_ref_shape: bool;
+    ref_access: u64;
+    has_erased_lifetimes: bool;
+    is_stored: bool;
+    stored_access: u64;
+    value_access: u64;
+}
+
+public data BoundaryDepRow [copy] {
+    kind: u64;
+    argument_index: u64;
+    path_hash: u64;
+    access: u64;
+    leaf_valid: bool;
+}
+
+public data BoundaryRefOutputRow [copy] {
+    dest_param: u64;
+    path_hash: u64;
+    access: u64;
+    leaf_valid: bool;
+    dep_start: u64;
+    dep_len: u64;
+}
+
+public data ProviderAnchorRow [copy] {
+    kind: u64;
+    position: u64;
+    path_hash: u64;
+    access: u64;
+}
+
+public data ProviderOriginRow [copy] {
+    kind: u64;
+    position: u64;
+    path_hash: u64;
+}
+
+// =========================================================================
+// 1:1 port of `family_path_covers` and `declared_result_leaves` coverage
+// =========================================================================
+
+machine family_path_covers_loop(
+    segs: @[PathSegmentRow],
+    pat_start: u64,
+    act_start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> true,
+        false -> {
+            let pi: u64 = pat_start +% off;
+            let ai: u64 = act_start +% off;
+            match pi < segs.length && ai < segs.length {
+                false -> false,
+                true -> {
+                    let p: PathSegmentRow = segs[pi];
+                    let a: PathSegmentRow = segs[ai];
+                    let same: bool = (p.kind == a.kind && p.value == a.value) || (p.kind == SEG_ALL_ELEMENTS && a.kind == SEG_FIXED_INDEX);
+                    match same {
+                        false -> false,
+                        true -> family_path_covers_loop(segs, pat_start, act_start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine family_path_covers(
+    segs: @[PathSegmentRow],
+    pattern: PathSliceRow,
+    actual: PathSliceRow
+) -> bool {
+    match pattern.len == actual.len {
+        false -> false,
+        true -> family_path_covers_loop(segs, pattern.start, actual.start, pattern.len, 0u64)
+    }
+}
+
+machine count_covering_declared_loop(
+    segs: @[PathSegmentRow],
+    declared: @[PathSliceRow],
+    leaf: PathSliceRow,
+    idx: u64,
+    hits: u64
+) -> u64
+    requires idx <= declared.length
+    terminates by declared.length - idx
+{
+    match idx == declared.length {
+        true -> hits,
+        false -> {
+            let next_hits: u64 = match family_path_covers(segs, declared[idx], leaf) {
+                true -> hits +% 1u64,
+                false -> hits
+            };
+            count_covering_declared_loop(segs, declared, leaf, idx + 1u64, next_hits)
+        }
+    }
+}
+
+machine check_each_leaf_unique_loop(
+    segs: @[PathSegmentRow],
+    declared: @[PathSliceRow],
+    leaves: @[PathSliceRow],
+    idx: u64
+) -> bool
+    requires idx <= leaves.length
+    terminates by leaves.length - idx
+{
+    match idx == leaves.length {
+        true -> true,
+        false ->
+            match count_covering_declared_loop(segs, declared, leaves[idx], 0u64, 0u64) == 1u64 {
+                false -> false,
+                true -> check_each_leaf_unique_loop(segs, declared, leaves, idx + 1u64)
+            }
+    }
+}
+
+machine any_leaf_covered_by_loop(
+    segs: @[PathSegmentRow],
+    pattern: PathSliceRow,
+    leaves: @[PathSliceRow],
+    idx: u64
+) -> bool
+    requires idx <= leaves.length
+    terminates by leaves.length - idx
+{
+    match idx == leaves.length {
+        true -> false,
+        false ->
+            match family_path_covers(segs, pattern, leaves[idx]) {
+                true -> true,
+                false -> any_leaf_covered_by_loop(segs, pattern, leaves, idx + 1u64)
+            }
+    }
+}
+
+machine check_each_declared_used_loop(
+    segs: @[PathSegmentRow],
+    declared: @[PathSliceRow],
+    leaves: @[PathSliceRow],
+    idx: u64
+) -> bool
+    requires idx <= declared.length
+    terminates by declared.length - idx
+{
+    match idx == declared.length {
+        true -> true,
+        false ->
+            match any_leaf_covered_by_loop(segs, declared[idx], leaves, 0u64) {
+                false -> false,
+                true -> check_each_declared_used_loop(segs, declared, leaves, idx + 1u64)
+            }
+    }
+}
+
+public machine check_declared_result_leaf_coverage(
+    segs: @[PathSegmentRow],
+    declared: @[PathSliceRow],
+    leaves: @[PathSliceRow],
+    has_family: bool,
+    expected_count: u64
+) -> u64 {
+    match !has_family && leaves.length != expected_count {
+        true -> ERR_INCOMPLETE_FRONTIER,
+        false ->
+            match check_each_leaf_unique_loop(segs, declared, leaves, 0u64) {
+                false -> ERR_NONUNIQUE_LEAF_LIFETIME,
+                true ->
+                    match check_each_declared_used_loop(segs, declared, leaves, 0u64) {
+                        false -> ERR_INCOMPLETE_FRONTIER,
+                        true -> ERR_OK
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `boundary_descriptor_access`
+// =========================================================================
+
+public machine boundary_descriptor_access(
+    inp: DescriptorAccessInput
+) -> u64 {
+    let declared: u64 = match inp.is_ref_shape {
+        true -> inp.ref_access,
+        false ->
+            match inp.has_erased_lifetimes {
+                true -> ACCESS_SHARED_BORROW,
+                false ->
+                    match inp.is_stored {
+                        true -> inp.stored_access,
+                        false -> inp.value_access
+                    }
+            }
+    };
+    match declared == ACCESS_NONE {
+        true -> ACCESS_NONE,
+        false ->
+            match inp.param_access == ACCESS_SHARED_BORROW {
+                false -> declared,
+                true ->
+                    match declared == ACCESS_SHARED_BORROW || declared == ACCESS_MUTABLE_BORROW {
+                        true -> ACCESS_SHARED_BORROW,
+                        false -> ACCESS_NONE
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `validate_declared_boundary_reference_outputs`
+// =========================================================================
+
+machine has_dup_dest_before_loop(
+    outputs: @[BoundaryRefOutputRow],
+    dest_param: u64,
+    path_hash: u64,
+    limit: u64,
+    idx: u64
+) -> bool
+    requires idx <= limit && limit <= outputs.length
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> false,
+        false -> {
+            let o: BoundaryRefOutputRow = outputs[idx];
+            match o.dest_param == dest_param && o.path_hash == path_hash {
+                true -> true,
+                false -> has_dup_dest_before_loop(outputs, dest_param, path_hash, limit, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_dup_dep_before_loop(
+    deps: @[BoundaryDepRow],
+    start: u64,
+    limit: u64,
+    off: u64,
+    target: BoundaryDepRow
+) -> bool
+    requires off <= limit
+    terminates by limit - off
+{
+    match off == limit {
+        true -> false,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < deps.length {
+                false -> false,
+                true -> {
+                    let d: BoundaryDepRow = deps[idx];
+                    match d.kind == target.kind && d.argument_index == target.argument_index && d.path_hash == target.path_hash && d.access == target.access {
+                        true -> true,
+                        false -> has_dup_dep_before_loop(deps, start, limit, off + 1u64, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_output_deps_loop(
+    param_accesses: @[u64],
+    deps: @[BoundaryDepRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> ERR_OK,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < deps.length {
+                false -> ERR_BAD_DEP_PARAM,
+                true -> {
+                    let d: BoundaryDepRow = deps[idx];
+                    match has_dup_dep_before_loop(deps, start, off, 0u64, d) {
+                        true -> ERR_DUP_DEP,
+                        false ->
+                            match d.argument_index < param_accesses.length {
+                                false -> ERR_BAD_DEP_PARAM,
+                                true -> {
+                                    let p_acc: u64 = param_accesses[d.argument_index];
+                                    match d.kind == DEP_REFERENT {
+                                        true ->
+                                            match d.access == ACCESS_OWNED || p_acc != d.access {
+                                                true -> ERR_DEP_ACCESS_MISMATCH,
+                                                false -> check_output_deps_loop(param_accesses, deps, start, len, off + 1u64)
+                                            },
+                                        false ->
+                                            match p_acc == ACCESS_WRITE_ONLY_BORROW {
+                                                true -> ERR_DEP_WRITE_ONLY_READ,
+                                                false ->
+                                                    match d.leaf_valid {
+                                                        false -> ERR_BAD_LEAF,
+                                                        true -> check_output_deps_loop(param_accesses, deps, start, len, off + 1u64)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_ref_outputs_loop(
+    param_accesses: @[u64],
+    outputs: @[BoundaryRefOutputRow],
+    deps: @[BoundaryDepRow],
+    idx: u64
+) -> u64
+    requires idx <= outputs.length
+    terminates by outputs.length - idx
+{
+    match idx == outputs.length {
+        true -> ERR_OK,
+        false -> {
+            let o: BoundaryRefOutputRow = outputs[idx];
+            match has_dup_dest_before_loop(outputs, o.dest_param, o.path_hash, idx, 0u64) {
+                true -> ERR_DUP_DESTINATION,
+                false ->
+                    match o.dest_param < param_accesses.length {
+                        false -> ERR_BAD_DEP_PARAM,
+                        true -> {
+                            let dest_acc: u64 = param_accesses[o.dest_param];
+                            match dest_acc == ACCESS_MUTABLE_BORROW || dest_acc == ACCESS_WRITE_ONLY_BORROW {
+                                false -> ERR_NONWRITABLE_DEST,
+                                true ->
+                                    match o.leaf_valid {
+                                        false -> ERR_BAD_LEAF,
+                                        true ->
+                                            match o.dep_len == 0u64 {
+                                                true -> ERR_EMPTY_DEPS,
+                                                false -> {
+                                                    let ds: u64 = check_output_deps_loop(param_accesses, deps, o.dep_start, o.dep_len, 0u64);
+                                                    match ds != ERR_OK {
+                                                        true -> ds,
+                                                        false -> check_ref_outputs_loop(param_accesses, outputs, deps, idx + 1u64)
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_declared_reference_outputs(
+    is_lease_get_mut: bool,
+    covers_writable: bool,
+    param_accesses: @[u64],
+    outputs: @[BoundaryRefOutputRow],
+    deps: @[BoundaryDepRow]
+) -> u64 {
+    match is_lease_get_mut {
+        true ->
+            match outputs.length == 0u64 {
+                true -> ERR_OK,
+                false -> ERR_LEASE_GET_MUT_OUTPUTS
+            },
+        false ->
+            match covers_writable {
+                false -> ERR_WRITABLE_COVERAGE,
+                true -> check_ref_outputs_loop(param_accesses, outputs, deps, 0u64)
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `boundary_result_lifetimes_and_leaves` & `provider_reference_outputs` origin check
+// =========================================================================
+
+machine check_lifetime_inputs_loop(
+    param_accesses: @[u64],
+    inputs: @[BoundaryDepRow],
+    idx: u64
+) -> u64
+    requires idx <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> ERR_OK,
+        false -> {
+            let inp: BoundaryDepRow = inputs[idx];
+            match inp.argument_index < param_accesses.length {
+                false -> ERR_BAD_DEP_PARAM,
+                true -> {
+                    let p_acc: u64 = param_accesses[inp.argument_index];
+                    match inp.kind == DEP_REFERENT {
+                        true ->
+                            match inp.access == ACCESS_OWNED || p_acc != inp.access {
+                                true -> ERR_DEP_ACCESS_MISMATCH,
+                                false -> check_lifetime_inputs_loop(param_accesses, inputs, idx + 1u64)
+                            },
+                        false ->
+                            match p_acc == ACCESS_WRITE_ONLY_BORROW {
+                                true -> ERR_DEP_WRITE_ONLY_READ,
+                                false ->
+                                    match inp.leaf_valid {
+                                        false -> ERR_DEP_ACCESS_MISMATCH,
+                                        true -> check_lifetime_inputs_loop(param_accesses, inputs, idx + 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_result_lifetime_frontier(
+    has_result_regions: bool,
+    has_declared_lifetimes: bool,
+    result_is_structural: bool,
+    result_has_borrowed_storage: bool,
+    group_count: u64,
+    param_accesses: @[u64],
+    inputs: @[BoundaryDepRow]
+) -> u64 {
+    match has_result_regions {
+        true -> ERR_JOINT_SPATIAL_LOGICAL,
+        false ->
+            match !has_declared_lifetimes {
+                true ->
+                    match result_is_structural && result_has_borrowed_storage {
+                        true -> ERR_UNRESOLVED_FRONTIER,
+                        false -> ERR_OK
+                    },
+                false ->
+                    match !result_is_structural {
+                        true ->
+                            match group_count == 0u64 {
+                                true -> ERR_OK,
+                                false -> ERR_NONSTRUCTURAL_GROUPS
+                            },
+                        false -> check_lifetime_inputs_loop(param_accesses, inputs, 0u64)
+                    }
+            }
+    }
+}
+
+machine access_admits_referent(
+    requested: u64,
+    ceiling: u64
+) -> bool {
+    match requested == ACCESS_SHARED_BORROW {
+        true -> ceiling == ACCESS_SHARED_BORROW || ceiling == ACCESS_MUTABLE_BORROW,
+        false -> ceiling == ACCESS_MUTABLE_BORROW
+    }
+}
+
+machine anchor_admits_origin_loop(
+    anchors: @[ProviderAnchorRow],
+    origin: ProviderOriginRow,
+    output_access: u64,
+    idx: u64
+) -> bool
+    requires idx <= anchors.length
+    terminates by anchors.length - idx
+{
+    match idx == anchors.length {
+        true -> false,
+        false -> {
+            let a: ProviderAnchorRow = anchors[idx];
+            let ok: bool = match origin.kind == ORIGIN_PARAM {
+                true ->
+                    a.kind == ORIGIN_PARAM && a.position == origin.position && a.path_hash == origin.path_hash && access_admits_referent(
+                        output_access,
+                        a.access
+                    ),
+                false ->
+                    match origin.kind == ORIGIN_INCOMING_SLOT {
+                        true -> a.kind == ORIGIN_INCOMING_SLOT && a.position == origin.position && a.path_hash == origin.path_hash,
+                        false -> false
+                    }
+            };
+            match ok {
+                true -> true,
+                false -> anchor_admits_origin_loop(anchors, origin, output_access, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_provider_origins_loop(
+    anchors: @[ProviderAnchorRow],
+    origins: @[ProviderOriginRow],
+    output_access: u64,
+    idx: u64
+) -> u64
+    requires idx <= origins.length
+    terminates by origins.length - idx
+{
+    match idx == origins.length {
+        true -> ERR_OK,
+        false ->
+            match anchor_admits_origin_loop(anchors, origins[idx], output_access, 0u64) {
+                false -> ERR_OUTPUT_EXCEEDS_ANCHORS,
+                true -> check_provider_origins_loop(anchors, origins, output_access, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_provider_output_origins(
+    keeps_its_input: bool,
+    preserves_storage: bool,
+    anchors: @[ProviderAnchorRow],
+    origins: @[ProviderOriginRow],
+    output_access: u64
+) -> u64 {
+    match keeps_its_input && preserves_storage {
+        true -> ERR_OK,
+        false ->
+            match origins.length == 0u64 {
+                true -> ERR_OUTPUT_EXCEEDS_ANCHORS,
+                false -> check_provider_origins_loop(anchors, origins, output_access, 0u64)
+            }
+    }
+}
