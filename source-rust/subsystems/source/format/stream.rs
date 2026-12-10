@@ -114,29 +114,29 @@ impl<'a> TokenModel<'a> {
     pub(crate) fn from_stream(source: &'a str, stream: &TokenStream<'a>) -> Self {
         let mut tokens: Vec<CodeToken<'a>> = Vec::with_capacity(stream.len() / 2 + 1);
         let mut comments: Vec<Comment<'a>> = Vec::new();
-        let mut pending_leading_start: u32 = 0;
-        let mut pending_leading_len: u32 = 0;
-        let mut pending_inline_start: u32 = 0;
-        let mut pending_inline_len: u32 = 0;
-        let mut newlines_since_prev_code: usize = 0;
+        let mut pending_leading_comment_start: u32 = 0;
+        let mut pending_leading_comment_count: u32 = 0;
+        let mut pending_inline_comment_start: u32 = 0;
+        let mut pending_inline_comment_count: u32 = 0;
+        let mut newlines_since_previous_code_token: usize = 0;
         let mut newlines_since_last_trivia: usize = 0;
-        let mut saw_any_trivia_since_prev_code = false;
+        let mut has_trivia_since_previous_code_token = false;
 
         for source_token in stream.iter() {
             let text = &source[source_token.span.start..source_token.span.end];
             match source_token.kind {
                 TokenKind::Whitespace => {
-                    let newline_count = text.bytes().filter(|&b| b == b'\n').count();
-                    newlines_since_prev_code += newline_count;
+                    let newline_count = text.bytes().filter(|&byte| byte == b'\n').count();
+                    newlines_since_previous_code_token += newline_count;
                     newlines_since_last_trivia += newline_count;
-                    saw_any_trivia_since_prev_code = true;
+                    has_trivia_since_previous_code_token = true;
                 }
                 TokenKind::Comment(kind) => {
-                    saw_any_trivia_since_prev_code = true;
+                    has_trivia_since_previous_code_token = true;
                     // Attach as trailing comment to the previous code token if it
                     // sits on the same line and the previous token does not yet
                     // have a trailing comment (for line comments).
-                    if newlines_since_prev_code == 0
+                    if newlines_since_previous_code_token == 0
                         && let Some(previous_token) = tokens.last_mut()
                         && previous_token.trailing_comment_index == 0
                         && kind == CommentKind::Line
@@ -151,62 +151,64 @@ impl<'a> TokenModel<'a> {
                         newlines_since_last_trivia = 0;
                         continue;
                     }
-                    if newlines_since_prev_code == 0 && !tokens.is_empty() {
-                        if pending_inline_len == 0 {
-                            pending_inline_start = comments.len() as u32;
+                    if newlines_since_previous_code_token == 0 && !tokens.is_empty() {
+                        if pending_inline_comment_count == 0 {
+                            pending_inline_comment_start = comments.len() as u32;
                         }
                         comments.push(Comment {
                             kind,
                             text,
                             blank_line_before: false,
                         });
-                        pending_inline_len += 1;
+                        pending_inline_comment_count += 1;
                     } else {
-                        if pending_leading_len == 0 {
-                            pending_leading_start = comments.len() as u32;
+                        if pending_leading_comment_count == 0 {
+                            pending_leading_comment_start = comments.len() as u32;
                         }
-                        let blank_before = !tokens.is_empty() && newlines_since_last_trivia >= 2;
+                        let has_blank_line_before_comment =
+                            !tokens.is_empty() && newlines_since_last_trivia >= 2;
                         comments.push(Comment {
                             kind,
                             text,
-                            blank_line_before: blank_before,
+                            blank_line_before: has_blank_line_before_comment,
                         });
-                        pending_leading_len += 1;
+                        pending_leading_comment_count += 1;
                     }
                     newlines_since_last_trivia = 0;
                 }
-                other => {
-                    let touched_prev = !tokens.is_empty() && !saw_any_trivia_since_prev_code;
-                    let blank_line_before = if pending_leading_len == 0 {
-                        !tokens.is_empty() && newlines_since_prev_code >= 2
+                code_token_kind => {
+                    let touches_previous_token =
+                        !tokens.is_empty() && !has_trivia_since_previous_code_token;
+                    let blank_line_before = if pending_leading_comment_count == 0 {
+                        !tokens.is_empty() && newlines_since_previous_code_token >= 2
                     } else {
                         newlines_since_last_trivia >= 2
                     };
                     let mut flags = 0u8;
-                    if touched_prev {
+                    if touches_previous_token {
                         flags |= FLAG_TOUCHED_PREV;
                     }
                     if blank_line_before {
                         flags |= FLAG_BLANK_BEFORE;
                     }
                     tokens.push(CodeToken {
-                        kind: other,
+                        kind: code_token_kind,
                         text,
                         span: source_token.span,
                         flags,
-                        leading_start: pending_leading_start,
-                        leading_len: pending_leading_len,
-                        inline_start: pending_inline_start,
-                        inline_len: pending_inline_len,
+                        leading_start: pending_leading_comment_start,
+                        leading_len: pending_leading_comment_count,
+                        inline_start: pending_inline_comment_start,
+                        inline_len: pending_inline_comment_count,
                         trailing_comment_index: 0,
                     });
-                    pending_leading_start = 0;
-                    pending_leading_len = 0;
-                    pending_inline_start = 0;
-                    pending_inline_len = 0;
-                    newlines_since_prev_code = 0;
+                    pending_leading_comment_start = 0;
+                    pending_leading_comment_count = 0;
+                    pending_inline_comment_start = 0;
+                    pending_inline_comment_count = 0;
+                    newlines_since_previous_code_token = 0;
                     newlines_since_last_trivia = 0;
-                    saw_any_trivia_since_prev_code = false;
+                    has_trivia_since_previous_code_token = false;
                 }
             }
         }
@@ -217,10 +219,10 @@ impl<'a> TokenModel<'a> {
         Self {
             tokens,
             comments,
-            eof_leading_start: pending_leading_start,
-            eof_leading_len: pending_leading_len,
-            eof_inline_start: pending_inline_start,
-            eof_inline_len: pending_inline_len,
+            eof_leading_start: pending_leading_comment_start,
+            eof_leading_len: pending_leading_comment_count,
+            eof_inline_start: pending_inline_comment_start,
+            eof_inline_len: pending_inline_comment_count,
             source_len: source.len(),
         }
     }
