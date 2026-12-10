@@ -17,7 +17,7 @@ pub struct EmissionAdmission {
 }
 
 impl EmissionAdmission {
-    pub fn from_parts(
+    pub const fn from_parts(
         entry: NativeEntryFacts,
         native_callbacks: AdmittedNativeCallbackCohort,
         installed_interrupts: AdmittedInstalledInterruptCohort,
@@ -29,15 +29,15 @@ impl EmissionAdmission {
         }
     }
 
-    pub fn entry_facts(&self) -> &NativeEntryFacts {
+    pub const fn entry_facts(&self) -> &NativeEntryFacts {
         &self.entry
     }
 
-    pub fn native_callbacks(&self) -> &AdmittedNativeCallbackCohort {
+    pub const fn native_callbacks(&self) -> &AdmittedNativeCallbackCohort {
         &self.native_callbacks
     }
 
-    pub fn installed_interrupts(&self) -> &AdmittedInstalledInterruptCohort {
+    pub const fn installed_interrupts(&self) -> &AdmittedInstalledInterruptCohort {
         &self.installed_interrupts
     }
 }

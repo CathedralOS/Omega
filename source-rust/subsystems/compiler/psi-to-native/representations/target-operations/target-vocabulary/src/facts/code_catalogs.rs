@@ -35,6 +35,10 @@ impl NativeCodeCatalogs {
         &self.0.callables
     }
 
+    pub(crate) fn encoded_len(&self) -> usize {
+        8 + self.0.callable_bytes.len()
+    }
+
     pub(crate) fn encode(&self, mut write: impl FnMut(&[u8])) {
         write(&(self.0.callable_bytes.len() as u64).to_le_bytes());
         write(&self.0.callable_bytes);

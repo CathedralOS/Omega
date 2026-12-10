@@ -1,0 +1,873 @@
+// Source identities, quoted bytes, entry custody, emission admission,
+// and v3 BLAKE3 publication sealing.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/publication/` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+use {backend_target}/target_profile.omg as tp;
+use {function_identity}/function_identity.omg as fi;
+
+// Domain tag: "omega.native-publication-facts.v3\0" (34 bytes including trailing NUL).
+public const NATIVE_PUBLICATION_DOMAIN: [u8; 34] = [
+    111u8,
+    109u8,
+    101u8,
+    103u8,
+    97u8,
+    46u8,
+    110u8,
+    97u8,
+    116u8,
+    105u8,
+    118u8,
+    101u8,
+    45u8,
+    112u8,
+    117u8,
+    98u8,
+    108u8,
+    105u8,
+    99u8,
+    97u8,
+    116u8,
+    105u8,
+    111u8,
+    110u8,
+    45u8,
+    102u8,
+    97u8,
+    99u8,
+    116u8,
+    115u8,
+    46u8,
+    118u8,
+    51u8,
+    0u8
+];
+
+// Entry custody error codes.
+public const ENTRY_OK: u8 = 0u8;
+public const ENTRY_ERR_DIFFERENT_INPUT: u8 = 1u8;
+public const ENTRY_ERR_UNKNOWN_PROFILE: u8 = 2u8;
+public const ENTRY_ERR_TARGET_MISMATCH: u8 = 3u8;
+public const ENTRY_ERR_MISSING_MACHINE: u8 = 4u8;
+public const ENTRY_ERR_NO_SCOPE_CUSTODY: u8 = 5u8;
+public const ENTRY_ERR_SCOPE_MISMATCH: u8 = 6u8;
+
+// Publication seal error codes.
+public const PUB_OK: u8 = 0u8;
+public const PUB_ERR_FUNCTIONS_UNORDERED: u8 = 1u8;
+public const PUB_ERR_SITES_UNORDERED: u8 = 2u8;
+public const PUB_ERR_ORDINAL_OOB: u8 = 3u8;
+public const PUB_ERR_CALLS_INVALID: u8 = 4u8;
+public const PUB_ERR_LITERALS_UNORDERED: u8 = 5u8;
+public const PUB_ERR_LITERAL_NO_SITE: u8 = 6u8;
+public const PUB_ERR_LITERAL_ALIGNMENT: u8 = 7u8;
+public const PUB_ERR_BOUNDS: u8 = 8u8;
+
+// PsiProvenance tags (matching `publication.rs` wire encoding).
+public const PROV_OPERATION: u8 = 0u8;
+public const PROV_EDGE: u8 = 1u8;
+
+// NativeCallTarget tags (matching `AbstractCallTarget::visit_canonical_bytes`).
+public const CALL_TARGET_MACHINE: u8 = 0u8;
+public const CALL_TARGET_CALLABLE: u8 = 2u8;
+
+// RamSource tags.
+public const RAM_SOURCE_PLACED_BACKING: u8 = 0u8;
+public const RAM_SOURCE_BOUNDARY: u8 = 1u8;
+public const RAM_SOURCE_EXTERNAL_COMPLETION: u8 = 2u8;
+
+public data DeploymentEntryFacts [copy] {
+    terminal: |fi|::TerminalPsiIdentity;
+    profile_ok: bool;
+    profile: u8;
+    machine_ok: bool;
+    machine_id: u64;
+}
+
+public data NativeEntryFacts [copy] {
+    terminal: |fi|::TerminalPsiIdentity;
+    entry: u64;
+    has_original_machine: bool;
+    original_machine: u64;
+    entry_has_body: bool;
+    has_deployment: bool;
+    deployment: DeploymentEntryFacts;
+    has_execution_scope: bool;
+    has_provider_closure: bool;
+    selected_provider_closure: [u8; 32];
+}
+
+public data SelectedEntryResult [copy] {
+    error: u8;
+    has_machine: bool;
+    machine_id: u64;
+}
+
+public data ScopeCustodyResult [copy] {
+    error: u8;
+    has_scope: bool;
+}
+
+public data SemanticEmissionFacts [copy] {
+    admission_hash: [u8; 32];
+    program_hash: [u8; 32];
+    projection_hash: [u8; 32];
+    has_target_audit: bool;
+    target_audit_token: u64;
+}
+
+public data PrimitiveLocalRow [copy] {
+    operation_id: u64;
+    place_id: u64;
+    result_tag: u8;
+}
+
+public data PrimitiveLocalLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data PublicationSiteRow [copy] {
+    kind: u8;
+    id: u64;
+    ordinal: u32;
+}
+
+public data PublicationLiteralRow [copy] {
+    operation_id: u64;
+    place_id: u64;
+    alignment: u8;
+    bytes_start: u64;
+    bytes_len: u64;
+}
+
+public data PublicationCallTargetRow [copy] {
+    operation_id: u64;
+    target_kind: u8;
+    primary_id: u64;
+    contract_id: u64;
+}
+
+public data PublicationFunctionSpan [copy] {
+    machine_id: u64;
+    operation_count: u32;
+    sites_start: u64;
+    sites_len: u64;
+    literals_start: u64;
+    literals_len: u64;
+    calls_start: u64;
+    calls_len: u64;
+}
+
+public data PublicationSealResult [copy] {
+    error: u8;
+    identity: [u8; 32];
+}
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition a[i] != b[i] {
+                    true -> false,
+                    _ -> scan(a, b, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine terminal_id_eq(
+    a: |fi|::TerminalPsiIdentity,
+    b: |fi|::TerminalPsiIdentity
+) -> bool
+    terminates?
+{
+    a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
+}
+
+// Mirrors `NativeEntryFacts::selected_terminal_entry`.
+public machine entry_facts_selected_terminal_entry(
+    facts: NativeEntryFacts,
+    identity: |fi|::TerminalPsiIdentity,
+    entry: u64,
+    native_target: |tp|::NativeTarget
+) -> SelectedEntryResult
+    terminates?
+{
+    transition !terminal_id_eq(facts.terminal, identity) || facts.entry != entry {
+        true -> SelectedEntryResult {
+                error: ENTRY_ERR_DIFFERENT_INPUT,
+                has_machine: false,
+                machine_id: 0u64
+            },
+        _ -> {
+            transition !facts.has_deployment {
+                true -> SelectedEntryResult { error: ENTRY_OK, has_machine: false, machine_id: 0u64 },
+                _ -> {
+                    transition !facts.deployment.profile_ok {
+                        true -> SelectedEntryResult {
+                                error: ENTRY_ERR_UNKNOWN_PROFILE,
+                                has_machine: false,
+                                machine_id: 0u64
+                            },
+                        _ -> {
+                            let has_real: bool = |tp|::profile_has_native_realization(facts.deployment.profile);
+                            let real_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, native_target);
+                            transition !has_real || !|tp|::native_target_eq(real_target, native_target) {
+                                true -> SelectedEntryResult {
+                                        error: ENTRY_ERR_TARGET_MISMATCH,
+                                        has_machine: false,
+                                        machine_id: 0u64
+                                    },
+                                _ -> {
+                                    transition !facts.deployment.machine_ok {
+                                        true -> SelectedEntryResult {
+                                                error: ENTRY_ERR_MISSING_MACHINE,
+                                                has_machine: false,
+                                                machine_id: 0u64
+                                            },
+                                        _ -> SelectedEntryResult {
+                                                error: ENTRY_OK,
+                                                has_machine: true,
+                                                machine_id: facts.deployment.machine_id
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `NativeEntryFacts::admits_hosted_entry`.
+public machine entry_facts_admits_hosted_entry(
+    facts: NativeEntryFacts,
+    identity: |fi|::TerminalPsiIdentity,
+    entry: u64,
+    profile: u8
+) -> bool
+    terminates?
+{
+    transition facts.has_deployment {
+        true -> {
+            let same_term: bool = terminal_id_eq(facts.deployment.terminal, identity);
+            same_term && facts.deployment.profile_ok && facts.deployment.profile == profile && facts.deployment.machine_ok && facts.deployment.machine_id == entry
+        },
+        _ -> {
+            facts.has_original_machine && facts.original_machine == entry
+        }
+    }
+}
+
+public machine entry_facts_has_entry_body(
+    facts: NativeEntryFacts,
+    entry: u64
+) -> bool {
+    facts.entry == entry && facts.entry_has_body
+}
+
+// Mirrors `NativeEntryFacts::native_execution_scope_for`.
+public machine entry_facts_native_execution_scope_for(
+    facts: NativeEntryFacts,
+    terminal: |fi|::TerminalPsiIdentity,
+    target: |tp|::NativeTarget,
+    entry: u64,
+    selected_provider_closure: [u8; 32]
+) -> ScopeCustodyResult
+    terminates?
+{
+    transition !facts.has_execution_scope {
+        true -> ScopeCustodyResult { error: ENTRY_OK, has_scope: false },
+        _ -> {
+            transition !facts.has_deployment {
+                true -> ScopeCustodyResult { error: ENTRY_ERR_NO_SCOPE_CUSTODY, has_scope: false },
+                _ -> {
+                    transition !facts.deployment.profile_ok {
+                        true -> ScopeCustodyResult { error: ENTRY_ERR_UNKNOWN_PROFILE, has_scope: false },
+                        _ -> {
+                            let prof_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, target);
+                            let same_self_term: bool = terminal_id_eq(facts.terminal, terminal);
+                            let same_dep_term: bool = terminal_id_eq(facts.deployment.terminal, terminal);
+                            let same_closure: bool = facts.has_provider_closure && digest32_eq(@facts.selected_provider_closure, @selected_provider_closure);
+                            let all_match: bool = same_self_term && same_dep_term && |tp|::native_target_eq(prof_target, target) && facts.entry == entry
+                                && same_closure;
+                            transition !all_match {
+                                true -> ScopeCustodyResult { error: ENTRY_ERR_SCOPE_MISMATCH, has_scope: false },
+                                _ -> ScopeCustodyResult { error: ENTRY_OK, has_scope: true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SemanticEmissionFacts` target-audit custody & semantic equality.
+public machine emission_facts_issue_target_audit(
+    facts: @mutable SemanticEmissionFacts,
+    fresh_token: u64
+) -> bool {
+    transition facts.has_target_audit {
+        true -> false,
+        _ -> {
+            facts.has_target_audit = true;
+            facts.target_audit_token = fresh_token;
+            true
+        }
+    }
+}
+
+public machine emission_facts_release_target_audit(
+    facts: @mutable SemanticEmissionFacts
+) {
+    facts.has_target_audit = false;
+    facts.target_audit_token = 0u64;
+}
+
+public machine emission_facts_same_target_audit(
+    a: SemanticEmissionFacts,
+    b: SemanticEmissionFacts
+) -> bool {
+    a.has_target_audit && b.has_target_audit && a.target_audit_token == b.target_audit_token
+}
+
+public machine emission_facts_semantic_eq(
+    a: SemanticEmissionFacts,
+    b: SemanticEmissionFacts
+) -> bool
+    terminates?
+{
+    let same_adm: bool = digest32_eq(@a.admission_hash, @b.admission_hash);
+    let same_prog: bool = digest32_eq(@a.program_hash, @b.program_hash);
+    let same_proj: bool = digest32_eq(@a.projection_hash, @b.projection_hash);
+    same_adm && same_prog && same_proj
+}
+
+// Mirrors `EmissionFunctionFacts::primitive_local`: returns the unique matching row, or not found if 0 or >= 2 match.
+public machine find_unique_primitive_local(
+    rows: @[PrimitiveLocalRow],
+    place_id: u64
+) -> PrimitiveLocalLookup
+    terminates?
+{
+    scan(rows, place_id, 0u64, false, 0u64)
+
+    machine scan(
+        rows: @[PrimitiveLocalRow],
+        place_id: u64,
+        i: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> PrimitiveLocalLookup
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i].place_id == place_id {
+                    true -> {
+                        transition seen {
+                            true -> PrimitiveLocalLookup { found: false, index: 0u64 },
+                            _ -> scan(rows, place_id, i + 1u64, true, i)
+                        }
+                    },
+                    _ -> scan(rows, place_id, i + 1u64, seen, found_idx)
+                }
+            },
+            _ -> PrimitiveLocalLookup { found: seen, index: found_idx }
+        }
+    }
+}
+
+public machine site_lt(
+    a_kind: u8,
+    a_id: u64,
+    b_kind: u8,
+    b_id: u64
+) -> bool {
+    match a_kind != b_kind {
+        true -> a_kind < b_kind,
+        _ -> a_id < b_id
+    }
+}
+
+// Binary search for `(kind, id)` in a strictly sorted `PublicationSiteRow` slice.
+public machine publication_site_ordinal(
+    sites: @[PublicationSiteRow],
+    kind: u8,
+    id: u64
+) -> OptU32
+    terminates?
+{
+    search(sites, 0u64, sites.length, kind, id)
+
+    machine search(
+        sites: @[PublicationSiteRow],
+        lo: u64,
+        hi: u64,
+        kind: u8,
+        id: u64
+    ) -> OptU32
+        requires lo <= hi && hi <= sites.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let row: PublicationSiteRow = sites[mid];
+                transition row.kind == kind && row.id == id {
+                    true -> OptU32 { some: true, value: row.ordinal },
+                    _ -> {
+                        transition site_lt(row.kind, row.id, kind, id) {
+                            true -> search(sites, mid + 1u64, hi, kind, id),
+                            _ -> search(sites, lo, mid, kind, id)
+                        }
+                    }
+                }
+            },
+            _ -> OptU32 { some: false, value: 0u32 }
+        }
+    }
+}
+
+public machine is_valid_literal_alignment(
+    alignment: u8
+) -> bool {
+    alignment == 1u8 || alignment == 2u8 || alignment == 4u8 || alignment == 8u8 || alignment == 16u8
+}
+
+// Validate all publication roster invariants (strict ordering of functions, sites before lookups,
+// ordinal bounds, call targets & literals in sites, literal alignments) and compute exact v3 BLAKE3 identity.
+public machine seal_publication_facts(
+    enc: @mutable |de|::DomainDigestEncoder,
+    functions: @[PublicationFunctionSpan],
+    sites_pool: @[PublicationSiteRow],
+    literals_pool: @[PublicationLiteralRow],
+    literal_bytes_pool: @[u8],
+    calls_pool: @[PublicationCallTargetRow],
+    callable_catalog_bytes: @[u8]
+) -> PublicationSealResult
+    terminates?
+{
+    mutable zero: [u8; 32];
+    let val_err: u8 = validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
+    transition val_err != PUB_OK {
+        true -> PublicationSealResult { error: val_err, identity: zero },
+        _ -> {
+            let dig: [u8; 32] = hash_publication(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, callable_catalog_bytes);
+            PublicationSealResult { error: PUB_OK, identity: dig }
+        }
+    }
+
+    machine validate_functions(
+        functions: @[PublicationFunctionSpan],
+        sites_pool: @[PublicationSiteRow],
+        literals_pool: @[PublicationLiteralRow],
+        literal_bytes_pool: @[u8],
+        calls_pool: @[PublicationCallTargetRow],
+        i: u64
+    ) -> u8
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true -> {
+                let f: PublicationFunctionSpan = functions[i];
+                let ordered_ok: bool = match i > 0u64 {
+                    true -> functions[i - 1u64].machine_id < f.machine_id,
+                    _ -> true
+                };
+                transition !ordered_ok {
+                    true -> PUB_ERR_FUNCTIONS_UNORDERED,
+                    _ -> {
+                        let bounds_ok: bool = f.sites_start <= sites_pool.length && f.sites_len <= sites_pool.length - f.sites_start && f.literals_start <= literals_pool.length
+                            && f.literals_len <= literals_pool.length - f.literals_start && f.calls_start <= calls_pool.length && f.calls_len <= calls_pool.length - f.calls_start;
+                        transition !bounds_ok {
+                            true -> PUB_ERR_BOUNDS,
+                            _ -> {
+                                let sites: @[PublicationSiteRow] = sites_pool[f.sites_start..f.sites_start + f.sites_len];
+                                let s_err: u8 = validate_sites(sites, f.operation_count, 0u64);
+                                transition s_err != PUB_OK {
+                                    true -> s_err,
+                                    _ -> {
+                                        let calls: @[PublicationCallTargetRow] = calls_pool[f.calls_start..f.calls_start + f.calls_len];
+                                        let c_err: u8 = validate_calls(calls, sites, 0u64);
+                                        transition c_err != PUB_OK {
+                                            true -> c_err,
+                                            _ -> {
+                                                let lits: @[PublicationLiteralRow] = literals_pool[f.literals_start..f.literals_start + f.literals_len];
+                                                let l_err: u8 = validate_literals(lits, literal_bytes_pool, sites, 0u64);
+                                                transition l_err != PUB_OK {
+                                                    true -> l_err,
+                                                    _ -> validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, i + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> PUB_OK
+        }
+    }
+
+    machine validate_sites(
+        sites: @[PublicationSiteRow],
+        op_count: u32,
+        i: u64
+    ) -> u8
+        requires i <= sites.length
+        terminates?
+    {
+        transition i < sites.length {
+            true -> {
+                let row: PublicationSiteRow = sites[i];
+                let ord_ok: bool = match i > 0u64 {
+                    true -> site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, row.kind, row.id),
+                    _ -> true
+                };
+                transition !ord_ok {
+                    true -> PUB_ERR_SITES_UNORDERED,
+                    _ -> {
+                        transition row.ordinal >= op_count {
+                            true -> PUB_ERR_ORDINAL_OOB,
+                            _ -> validate_sites(sites, op_count, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> PUB_OK
+        }
+    }
+
+    machine validate_calls(
+        calls: @[PublicationCallTargetRow],
+        sites: @[PublicationSiteRow],
+        i: u64
+    ) -> u8
+        requires i <= calls.length
+        terminates?
+    {
+        transition i < calls.length {
+            true -> {
+                let row: PublicationCallTargetRow = calls[i];
+                let ord_ok: bool = match i > 0u64 {
+                    true -> calls[i - 1u64].operation_id < row.operation_id,
+                    _ -> true
+                };
+                transition !ord_ok || !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
+                    true -> PUB_ERR_CALLS_INVALID,
+                    _ -> validate_calls(calls, sites, i + 1u64)
+                }
+            },
+            _ -> PUB_OK
+        }
+    }
+
+    machine validate_literals(
+        lits: @[PublicationLiteralRow],
+        bytes_pool: @[u8],
+        sites: @[PublicationSiteRow],
+        i: u64
+    ) -> u8
+        requires i <= lits.length
+        terminates?
+    {
+        transition i < lits.length {
+            true -> {
+                let row: PublicationLiteralRow = lits[i];
+                let ord_ok: bool = match i > 0u64 {
+                    true -> lits[i - 1u64].operation_id < row.operation_id,
+                    _ -> true
+                };
+                transition !ord_ok {
+                    true -> PUB_ERR_LITERALS_UNORDERED,
+                    _ -> {
+                        transition !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
+                            true -> PUB_ERR_LITERAL_NO_SITE,
+                            _ -> {
+                                transition !is_valid_literal_alignment(row.alignment) {
+                                    true -> PUB_ERR_LITERAL_ALIGNMENT,
+                                    _ -> {
+                                        transition row.bytes_start > bytes_pool.length || row.bytes_len > bytes_pool.length - row.bytes_start {
+                                            true -> PUB_ERR_BOUNDS,
+                                            _ -> validate_literals(lits, bytes_pool, sites, i + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> PUB_OK
+        }
+    }
+
+    machine hash_publication(
+        enc: @mutable |de|::DomainDigestEncoder,
+        functions: @[PublicationFunctionSpan],
+        sites_pool: @[PublicationSiteRow],
+        literals_pool: @[PublicationLiteralRow],
+        literal_bytes_pool: @[u8],
+        calls_pool: @[PublicationCallTargetRow],
+        callable_catalog_bytes: @[u8]
+    ) -> [u8; 32]
+        terminates?
+    {
+        let dom: [u8; 34] = NATIVE_PUBLICATION_DOMAIN;
+        |de|::dde_init(enc, @dom[..]);
+        |de|::dde_u64(enc, functions.length);
+        hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
+        |de|::dde_bytes(enc, callable_catalog_bytes);
+        |de|::dde_finish(enc)
+    }
+
+    machine hash_funcs(
+        enc: @mutable |de|::DomainDigestEncoder,
+        functions: @[PublicationFunctionSpan],
+        sites_pool: @[PublicationSiteRow],
+        literals_pool: @[PublicationLiteralRow],
+        literal_bytes_pool: @[u8],
+        calls_pool: @[PublicationCallTargetRow],
+        i: u64
+    )
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true -> {
+                let f: PublicationFunctionSpan = functions[i];
+                |de|::dde_u64(enc, f.machine_id);
+                |de|::dde_u32(enc, f.operation_count);
+                hash_func_sites(enc, sites_pool, f.sites_start, f.sites_len);
+                hash_func_literals(enc, literals_pool, literal_bytes_pool, f.literals_start, f.literals_len);
+                hash_func_calls(enc, calls_pool, f.calls_start, f.calls_len);
+                hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, i + 1u64)
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_func_sites(
+        enc: @mutable |de|::DomainDigestEncoder,
+        sites_pool: @[PublicationSiteRow],
+        start: u64,
+        len: u64
+    )
+        terminates?
+    {
+        transition start <= sites_pool.length {
+            true -> {
+                transition len <= sites_pool.length - start {
+                    true -> {
+                        |de|::dde_u64(enc, len);
+                        hash_sites(enc, sites_pool[start..start + len], 0u64)
+                    },
+                    _ -> done()
+                }
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_func_literals(
+        enc: @mutable |de|::DomainDigestEncoder,
+        literals_pool: @[PublicationLiteralRow],
+        literal_bytes_pool: @[u8],
+        start: u64,
+        len: u64
+    )
+        terminates?
+    {
+        transition start <= literals_pool.length {
+            true -> {
+                transition len <= literals_pool.length - start {
+                    true -> {
+                        |de|::dde_u64(enc, len);
+                        hash_literals(enc, literals_pool[start..start + len], literal_bytes_pool, 0u64)
+                    },
+                    _ -> done()
+                }
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_func_calls(
+        enc: @mutable |de|::DomainDigestEncoder,
+        calls_pool: @[PublicationCallTargetRow],
+        start: u64,
+        len: u64
+    )
+        terminates?
+    {
+        transition start <= calls_pool.length {
+            true -> {
+                transition len <= calls_pool.length - start {
+                    true -> {
+                        |de|::dde_u64(enc, len);
+                        hash_calls(enc, calls_pool[start..start + len], 0u64)
+                    },
+                    _ -> done()
+                }
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_sites(
+        enc: @mutable |de|::DomainDigestEncoder,
+        sites: @[PublicationSiteRow],
+        i: u64
+    )
+        requires i <= sites.length
+        terminates?
+    {
+        transition i < sites.length {
+            true -> {
+                let row: PublicationSiteRow = sites[i];
+                |de|::dde_byte(enc, row.kind);
+                |de|::dde_u64(enc, row.id);
+                |de|::dde_u32(enc, row.ordinal);
+                hash_sites(enc, sites, i + 1u64)
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_lit_bytes(
+        enc: @mutable |de|::DomainDigestEncoder,
+        bytes_pool: @[u8],
+        start: u64,
+        len: u64
+    )
+        terminates?
+    {
+        transition start <= bytes_pool.length {
+            true -> {
+                transition len <= bytes_pool.length - start {
+                    true -> {
+                        |de|::dde_bytes(enc, bytes_pool[start..start + len]);
+                    },
+                    _ -> done()
+                }
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_literals(
+        enc: @mutable |de|::DomainDigestEncoder,
+        lits: @[PublicationLiteralRow],
+        bytes_pool: @[u8],
+        i: u64
+    )
+        requires i <= lits.length
+        terminates?
+    {
+        transition i < lits.length {
+            true -> {
+                let row: PublicationLiteralRow = lits[i];
+                |de|::dde_u64(enc, row.operation_id);
+                |de|::dde_u64(enc, row.place_id);
+                |de|::dde_byte(enc, row.alignment);
+                hash_lit_bytes(enc, bytes_pool, row.bytes_start, row.bytes_len);
+                hash_literals(enc, lits, bytes_pool, i + 1u64)
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_call_contract(
+        enc: @mutable |de|::DomainDigestEncoder,
+        kind: u8,
+        contract_id: u64
+    )
+        terminates?
+    {
+        transition kind == CALL_TARGET_CALLABLE {
+            true -> {
+                |de|::dde_u64(enc, contract_id);
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine hash_calls(
+        enc: @mutable |de|::DomainDigestEncoder,
+        calls: @[PublicationCallTargetRow],
+        i: u64
+    )
+        requires i <= calls.length
+        terminates?
+    {
+        transition i < calls.length {
+            true -> {
+                let row: PublicationCallTargetRow = calls[i];
+                |de|::dde_u64(enc, row.operation_id);
+                |de|::dde_byte(enc, row.target_kind);
+                |de|::dde_u64(enc, row.primary_id);
+                hash_call_contract(enc, row.target_kind, row.contract_id);
+                hash_calls(enc, calls, i + 1u64)
+            },
+            _ -> done()
+        }
+
+        machine done() {
+        }
+    }
+}

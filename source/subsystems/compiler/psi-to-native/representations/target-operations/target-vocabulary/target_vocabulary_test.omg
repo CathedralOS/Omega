@@ -1,0 +1,297 @@
+use {wire}/digest_encoder.omg as de;
+use {backend_target}/target_profile.omg as tp;
+use {function_identity}/function_identity.omg as fi;
+use provenance.omg as prov;
+use execution_facts.omg as ef;
+use publication.omg as pubf;
+
+public trait TargetVocabularyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sample_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+public machine test_provenance_and_execution_facts()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+    terminates?
+{
+    // CallSiteOwner accessors and InvocationSite conversion.
+    let op_owner: |prov|::CallSiteOwner = |prov|::owner_operation(7u64);
+    require_true(|prov|::call_site_owner_operation(op_owner).some && |prov|::call_site_owner_operation(op_owner).value == 7u64);
+    require_true(!|prov|::call_site_owner_edge(op_owner).some);
+
+    let inst_owner: |prov|::CallSiteOwner = |prov|::owner_installation(9u64, |prov|::INSTALL_ROLE_VALIDATE);
+    require_true(|prov|::call_site_owner_operation(inst_owner).some && |prov|::call_site_owner_operation(inst_owner).value == 9u64);
+
+    let cleanup: |prov|::CallSiteOwner = |prov|::call_site_owner_from_invocation(|prov|::InvocationSite {
+        kind: |prov|::INVOCATION_SITE_CLEANUP,
+        id: 14u64,
+        action_ordinal: 2u32
+    });
+    require_true(|prov|::call_site_owner_edge(cleanup).some && |prov|::call_site_owner_edge(cleanup).value == 14u64);
+    require_true(|prov|::call_site_owner_cleanup_ordinal(cleanup).some && |prov|::call_site_owner_cleanup_ordinal(cleanup).value == 2u32);
+
+    // NativeExecutionFacts sealing & validation.
+    let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity {
+        vocabulary_marker: 1u16,
+        program_fingerprint: sample_digest(0x10u8)
+    };
+    let roots: |ef|::NativeExecutionRoots = |ef|::NativeExecutionRoots {
+        psi: psi_id,
+        optimization_unit: sample_digest(0x20u8),
+        work_schedule_marker: 1u64,
+        selection: sample_digest(0x30u8),
+        budget_per_pass: [10u64, 20u64, 30u64, 40u64, 50u64],
+        entry: 1u64
+    };
+    let main_roots: [u64; 2] = [1u64, 5u64];
+    let main_reached: [u64; 3] = [1u64, 2u64, 5u64];
+    let main_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let entry_roots_pool: [u64; 1] = [5u64];
+    let entry_reached_pool: [u64; 2] = [5u64, 6u64];
+    let entry_bytes_pool: [u8; 3] = [7u8, 8u8, 9u8];
+    let entries: [|ef|::EntrySummarySpan; 1] = [|ef|::EntrySummarySpan { entry: 5u64, roots_start: 0u64, roots_len: 1u64, reached_start: 0u64, reached_len: 2u64, bytes_start: 0u64, bytes_len: 3u64 }];
+    mutable enc: |de|::DomainDigestEncoder;
+    let ok_res: |ef|::ExecutionFactsSealResult = |ef|::seal_execution_facts(
+        @mutable enc,
+        roots,
+        @main_roots[..],
+        @main_reached[..],
+        @main_bytes[..],
+        @entries[..],
+        @entry_roots_pool[..],
+        @entry_reached_pool[..],
+        @entry_bytes_pool[..]
+    );
+    require_true(ok_res.error == |ef|::EXEC_FACTS_OK);
+    require_true(|ef|::find_entry_summary(@entries[..], 5u64) == 0u64);
+    require_true(|ef|::find_entry_summary(@entries[..], 9u64) == 1u64);
+
+    // Deterministic BLAKE3 identity: sealing twice produces identical digest.
+    let ok_res2: |ef|::ExecutionFactsSealResult = |ef|::seal_execution_facts(
+        @mutable enc,
+        roots,
+        @main_roots[..],
+        @main_reached[..],
+        @main_bytes[..],
+        @entries[..],
+        @entry_roots_pool[..],
+        @entry_reached_pool[..],
+        @entry_bytes_pool[..]
+    );
+    require_true(|pubf|::digest32_eq(@ok_res.identity, @ok_res2.identity));
+
+    // Omitting main entry fails.
+    let bad_main_roots: [u64; 1] = [5u64];
+    let omit_res: |ef|::ExecutionFactsSealResult = |ef|::seal_execution_facts(
+        @mutable enc,
+        roots,
+        @bad_main_roots[..],
+        @main_reached[..],
+        @main_bytes[..],
+        @entries[..],
+        @entry_roots_pool[..],
+        @entry_reached_pool[..],
+        @entry_bytes_pool[..]
+    );
+    require_true(omit_res.error == |ef|::EXEC_FACTS_ERR_MAIN_OMITS_ENTRY);
+
+    // Mismatched entry roster fails.
+    let empty_entries: [|ef|::EntrySummarySpan; 1] = [entries[0u64]];
+    let roster_res: |ef|::ExecutionFactsSealResult = |ef|::seal_execution_facts(
+        @mutable enc,
+        roots,
+        @main_roots[..],
+        @main_reached[..],
+        @main_bytes[..],
+        @empty_entries[0..0],
+        @entry_roots_pool[..],
+        @entry_reached_pool[..],
+        @entry_bytes_pool[..]
+    );
+    require_true(roster_res.error == |ef|::EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH);
+}
+
+public machine test_entry_emission_and_publication_facts()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+    terminates?
+{
+    let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity {
+        vocabulary_marker: 1u16,
+        program_fingerprint: sample_digest(0x44u8)
+    };
+    let closure: [u8; 32] = sample_digest(0x55u8);
+    let other_closure: [u8; 32] = sample_digest(0x66u8);
+    let entry_facts: |pubf|::NativeEntryFacts = |pubf|::NativeEntryFacts {
+        terminal: psi_id,
+        entry: 1u64,
+        has_original_machine: true,
+        original_machine: 1u64,
+        entry_has_body: true,
+        has_deployment: true,
+        deployment: |pubf|::DeploymentEntryFacts {
+            terminal: psi_id,
+            profile_ok: true,
+            profile: |tp|::PROFILE_MACOS_ARM64,
+            machine_ok: true,
+            machine_id: 1u64
+        },
+        has_execution_scope: true,
+        has_provider_closure: true,
+        selected_provider_closure: closure
+    };
+    let mac_target: |tp|::NativeTarget = |tp|::target_macos_arm64();
+    let lin_target: |tp|::NativeTarget = |tp|::target_linux_x64();
+
+    let sel_ok: |pubf|::SelectedEntryResult = |pubf|::entry_facts_selected_terminal_entry(entry_facts, psi_id, 1u64, mac_target);
+    require_true(sel_ok.error == |pubf|::ENTRY_OK && sel_ok.has_machine && sel_ok.machine_id == 1u64);
+    let sel_bad: |pubf|::SelectedEntryResult = |pubf|::entry_facts_selected_terminal_entry(entry_facts, psi_id, 1u64, lin_target);
+    require_true(sel_bad.error == |pubf|::ENTRY_ERR_TARGET_MISMATCH);
+    require_true(|pubf|::entry_facts_admits_hosted_entry(entry_facts, psi_id, 1u64, |tp|::PROFILE_MACOS_ARM64));
+    require_true(!|pubf|::entry_facts_admits_hosted_entry(entry_facts, psi_id, 1u64, |tp|::PROFILE_LINUX_X64));
+    require_true(|pubf|::entry_facts_has_entry_body(entry_facts, 1u64));
+
+    let sc_ok: |pubf|::ScopeCustodyResult = |pubf|::entry_facts_native_execution_scope_for(entry_facts, psi_id, mac_target, 1u64, closure);
+    require_true(sc_ok.error == |pubf|::ENTRY_OK && sc_ok.has_scope);
+    let sc_bad: |pubf|::ScopeCustodyResult = |pubf|::entry_facts_native_execution_scope_for(entry_facts, psi_id, mac_target, 1u64, other_closure);
+    require_true(sc_bad.error == |pubf|::ENTRY_ERR_SCOPE_MISMATCH);
+
+    // SemanticEmissionFacts target audit token lifecycle & semantic equality ignoring custody token.
+    mutable ef1: |pubf|::SemanticEmissionFacts = |pubf|::SemanticEmissionFacts {
+        admission_hash: sample_digest(0x01u8),
+        program_hash: sample_digest(0x02u8),
+        projection_hash: sample_digest(0x03u8),
+        has_target_audit: false,
+        target_audit_token: 0u64
+    };
+    mutable ef2: |pubf|::SemanticEmissionFacts = ef1;
+    require_true(|pubf|::emission_facts_issue_target_audit(@mutable ef1, 100u64));
+    require_true(!|pubf|::emission_facts_issue_target_audit(@mutable ef1, 101u64));
+    require_true(!|pubf|::emission_facts_same_target_audit(ef1, ef2));
+    require_true(|pubf|::emission_facts_semantic_eq(ef1, ef2));
+    |pubf|::emission_facts_release_target_audit(@mutable ef1);
+    require_true(!ef1.has_target_audit);
+
+    // Unique primitive_local lookup rejects duplicates.
+    let locals: [|pubf|::PrimitiveLocalRow; 3] = [
+        |pubf|::PrimitiveLocalRow { operation_id: 1u64, place_id: 10u64, result_tag: 1u8 },
+        |pubf|::PrimitiveLocalRow { operation_id: 2u64, place_id: 20u64, result_tag: 1u8 },
+        |pubf|::PrimitiveLocalRow { operation_id: 3u64, place_id: 20u64, result_tag: 1u8 }
+    ];
+    let uniq: |pubf|::PrimitiveLocalLookup = |pubf|::find_unique_primitive_local(@locals[..], 10u64);
+    require_true(uniq.found && uniq.index == 0u64);
+    require_true(!|pubf|::find_unique_primitive_local(@locals[..], 20u64).found);
+
+    // Publication sealing: valid sites, literals, calls, and BLAKE3 identity.
+    let sites: [|pubf|::PublicationSiteRow; 3] = [
+        |pubf|::PublicationSiteRow { kind: |pubf|::PROV_OPERATION, id: 1u64, ordinal: 0u32 },
+        |pubf|::PublicationSiteRow { kind: |pubf|::PROV_OPERATION, id: 2u64, ordinal: 1u32 },
+        |pubf|::PublicationSiteRow { kind: |pubf|::PROV_EDGE, id: 1u64, ordinal: 2u32 }
+    ];
+    let lits: [|pubf|::PublicationLiteralRow; 1] = [|pubf|::PublicationLiteralRow { operation_id: 1u64, place_id: 5u64, alignment: 8u8, bytes_start: 0u64, bytes_len: 3u64 }];
+    let lit_bytes: [u8; 3] = [65u8, 66u8, 67u8];
+    let calls: [|pubf|::PublicationCallTargetRow; 1] = [|pubf|::PublicationCallTargetRow { operation_id: 2u64, target_kind: |pubf|::CALL_TARGET_MACHINE, primary_id: 9u64, contract_id: 0u64 }];
+    let funcs: [|pubf|::PublicationFunctionSpan; 1] = [|pubf|::PublicationFunctionSpan { machine_id: 1u64, operation_count: 3u32, sites_start: 0u64, sites_len: 3u64, literals_start: 0u64, literals_len: 1u64, calls_start: 0u64, calls_len: 1u64 }];
+    let catalog: [u8; 1] = [0u8];
+    mutable enc: |de|::DomainDigestEncoder;
+    let pub_ok: |pubf|::PublicationSealResult = |pubf|::seal_publication_facts(
+        @mutable enc,
+        @funcs[..],
+        @sites[..],
+        @lits[..],
+        @lit_bytes[..],
+        @calls[..],
+        @catalog[0..0]
+    );
+    require_true(pub_ok.error == |pubf|::PUB_OK);
+
+    let ord1: |pubf|::OptU32 = |pubf|::publication_site_ordinal(@sites[..], |pubf|::PROV_OPERATION, 2u64);
+    require_true(ord1.some && ord1.value == 1u32);
+
+    // Unsupported alignment (3) fails.
+    let bad_lits: [|pubf|::PublicationLiteralRow; 1] = [|pubf|::PublicationLiteralRow { operation_id: 1u64, place_id: 5u64, alignment: 3u8, bytes_start: 0u64, bytes_len: 3u64 }];
+    let bad_align: |pubf|::PublicationSealResult = |pubf|::seal_publication_facts(
+        @mutable enc,
+        @funcs[..],
+        @sites[..],
+        @bad_lits[..],
+        @lit_bytes[..],
+        @calls[..],
+        @catalog[0..0]
+    );
+    require_true(bad_align.error == |pubf|::PUB_ERR_LITERAL_ALIGNMENT);
+
+    // Unordered sites fail before call-target lookup.
+    let bad_sites: [|pubf|::PublicationSiteRow; 3] = [sites[1u64], sites[0u64], sites[2u64]];
+    let bad_ord: |pubf|::PublicationSealResult = |pubf|::seal_publication_facts(
+        @mutable enc,
+        @funcs[..],
+        @bad_sites[..],
+        @lits[..],
+        @lit_bytes[..],
+        @calls[..],
+        @catalog[0..0]
+    );
+    require_true(bad_ord.error == |pubf|::PUB_ERR_SITES_UNORDERED);
+}

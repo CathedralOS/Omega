@@ -148,12 +148,27 @@ impl NativeExecutionFacts {
     }
 
     pub fn encode(&self, bytes: &mut Vec<u8>) {
+        bytes.reserve(encoded_len(&self.rows));
         encode(&self.rows, |part| bytes.extend_from_slice(part));
     }
 }
 
 fn ordered<T: Ord>(rows: &[T]) -> bool {
     rows.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+fn is_sorted_subset<T: Ord>(subset: &[T], superset: &[T]) -> bool {
+    let mut sup_idx = 0usize;
+    for item in subset {
+        while sup_idx < superset.len() && &superset[sup_idx] < item {
+            sup_idx += 1;
+        }
+        if sup_idx >= superset.len() || &superset[sup_idx] != item {
+            return false;
+        }
+        sup_idx += 1;
+    }
+    true
 }
 
 fn validate_values(values: &CallableValuePossibilities) -> Result<(), NativeExecutionFactsError> {
@@ -173,10 +188,7 @@ fn validate_summary(
 ) -> Result<(), NativeExecutionFactsError> {
     if !ordered(&summary.roots)
         || !ordered(&summary.reached_machines)
-        || summary
-            .roots
-            .iter()
-            .any(|root| summary.reached_machines.binary_search(root).is_err())
+        || !is_sorted_subset(&summary.roots, &summary.reached_machines)
         || summary.invocations.windows(2).any(|rows| {
             (rows[0].caller, rows[0].invocation.site) >= (rows[1].caller, rows[1].invocation.site)
         })
@@ -202,6 +214,26 @@ fn validate_summary(
         validate_values(values)?;
     }
     Ok(())
+}
+
+fn encoded_len(rows: &ExecutionRows) -> usize {
+    let entries_bytes: usize = rows
+        .entry_bytes
+        .iter()
+        .map(|bytes| 8 + 8 + bytes.len())
+        .sum();
+    NATIVE_EXECUTION_FACTS_DOMAIN.len()
+        + 32
+        + 2
+        + 32
+        + 8
+        + 32
+        + 40
+        + 8
+        + 8
+        + rows.main_bytes.len()
+        + 8
+        + entries_bytes
 }
 
 fn encode(rows: &ExecutionRows, mut write: impl FnMut(&[u8])) {

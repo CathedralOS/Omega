@@ -202,49 +202,46 @@ impl NativePublicationFacts {
             return Err("publication functions are unordered or repeated");
         }
         for function in &functions {
-            if function
-                .call_targets
-                .windows(2)
-                .any(|rows| rows[0].0 >= rows[1].0)
-                || function
-                    .call_targets
-                    .iter()
-                    .any(|row| function.ordinal(PsiProvenance::Operation(row.0)).is_none())
-            {
-                return Err(
-                    "publication calls are repeated, unordered or have no source occurrence",
-                );
+            let mut prev_site: Option<PsiProvenance> = None;
+            for &(site, ordinal) in &function.sites {
+                if let Some(prev) = prev_site
+                    && prev >= site
+                {
+                    return Err("publication source sites are unordered or repeated");
+                }
+                if ordinal >= function.operation_count {
+                    return Err("publication source ordinal exceeds its function");
+                }
+                prev_site = Some(site);
             }
-            if function.sites.windows(2).any(|rows| rows[0].0 >= rows[1].0) {
-                return Err("publication source sites are unordered or repeated");
+            let mut prev_call: Option<OperationId> = None;
+            for &(operation, _) in &function.call_targets {
+                if prev_call.is_some_and(|prev| prev >= operation)
+                    || function
+                        .ordinal(PsiProvenance::Operation(operation))
+                        .is_none()
+                {
+                    return Err(
+                        "publication calls are repeated, unordered or have no source occurrence",
+                    );
+                }
+                prev_call = Some(operation);
             }
-            if function
-                .sites
-                .iter()
-                .any(|row| row.1 >= function.operation_count)
-            {
-                return Err("publication source ordinal exceeds its function");
-            }
-            if function
-                .byte_literals
-                .windows(2)
-                .any(|rows| rows[0].operation >= rows[1].operation)
-            {
-                return Err("publication literals are unordered or repeated");
-            }
-            if function.byte_literals.iter().any(|row| {
-                function
-                    .ordinal(PsiProvenance::Operation(row.operation))
+            let mut prev_literal: Option<OperationId> = None;
+            for literal in &function.byte_literals {
+                if prev_literal.is_some_and(|prev| prev >= literal.operation) {
+                    return Err("publication literals are unordered or repeated");
+                }
+                if function
+                    .ordinal(PsiProvenance::Operation(literal.operation))
                     .is_none()
-            }) {
-                return Err("publication literal has no source occurrence");
-            }
-            if function
-                .byte_literals
-                .iter()
-                .any(|row| !row.alignment.is_power_of_two() || row.alignment > 16)
-            {
-                return Err("publication literal has unsupported alignment");
+                {
+                    return Err("publication literal has no source occurrence");
+                }
+                if !literal.alignment.is_power_of_two() || literal.alignment > 16 {
+                    return Err("publication literal has unsupported alignment");
+                }
+                prev_literal = Some(literal.operation);
             }
         }
         let mut digest = DomainDigestEncoder::new(b"");
@@ -276,6 +273,7 @@ impl NativePublicationFacts {
     }
 
     pub fn encode(&self, bytes: &mut Vec<u8>) {
+        bytes.reserve(encoded_len(&self.functions, &self.code_catalogs));
         encode(&self.functions, &self.code_catalogs, |part| {
             bytes.extend_from_slice(part)
         });
@@ -286,6 +284,26 @@ impl Default for NativePublicationFacts {
     fn default() -> Self {
         Self::seal(Vec::new(), Default::default()).expect("the empty publication roster is ordered")
     }
+}
+
+fn encoded_len(
+    functions: &[NativeFunctionPublication],
+    code_catalogs: &crate::code_catalogs::NativeCodeCatalogs,
+) -> usize {
+    let mut total = NATIVE_PUBLICATION_DOMAIN.len() + 8 + code_catalogs.encoded_len();
+    for function in functions {
+        total += 8 + 4 + 8 + function.sites.len() * (1 + 8 + 4) + 8 + 8;
+        for literal in &function.byte_literals {
+            total += 8 + 8 + 1 + 8 + literal.bytes.len();
+        }
+        for (_, target) in &function.call_targets {
+            total += 8 + match target {
+                crate::NativeCallTarget::Machine(_) => 9,
+                crate::NativeCallTarget::Callable { .. } => 17,
+            };
+        }
+    }
+    total
 }
 
 fn encode(

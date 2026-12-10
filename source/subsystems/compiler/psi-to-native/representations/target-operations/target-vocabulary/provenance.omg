@@ -1,0 +1,142 @@
+// Terminal Psi provenance, call-site ownership, and program entry origin.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/facts/provenance.rs` 1:1.
+// InstallationCallRole tags.
+public const INSTALL_ROLE_VALIDATE: u8 = 0u8;
+public const INSTALL_ROLE_WORK: u8 = 1u8;
+
+// CallSiteOwner variant tags.
+public const OWNER_OPERATION: u8 = 0u8;
+public const OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
+public const OWNER_EXTERNAL_COMPLETION: u8 = 2u8;
+public const OWNER_CLEANUP_ACTION: u8 = 3u8;
+public const OWNER_INSTALLATION: u8 = 4u8;
+
+// InvocationSite variant tags (for `From<InvocationSite>` conversion).
+public const INVOCATION_SITE_OPERATION: u8 = 0u8;
+public const INVOCATION_SITE_INVOKE_NO_NORMAL: u8 = 1u8;
+public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 2u8;
+public const INVOCATION_SITE_CLEANUP: u8 = 3u8;
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data CallSiteOwner [copy] {
+    kind: u8;
+    id: u64;
+    action_ordinal: u32;
+    install_role: u8;
+}
+
+public data InvocationSite [copy] {
+    kind: u8;
+    id: u64;
+    action_ordinal: u32;
+}
+
+public data ProgramEntryOrigin [copy] {
+    boundary: u64;
+    entry: u64;
+    source_signature: [u8; 32];
+}
+
+public machine owner_operation(
+    op_id: u64
+) -> CallSiteOwner {
+    CallSiteOwner {
+        kind: OWNER_OPERATION,
+        id: op_id,
+        action_ordinal: 0u32,
+        install_role: 0u8
+    }
+}
+
+public machine owner_invoke_no_normal(
+    edge_id: u64
+) -> CallSiteOwner {
+    CallSiteOwner {
+        kind: OWNER_INVOKE_NO_NORMAL,
+        id: edge_id,
+        action_ordinal: 0u32,
+        install_role: 0u8
+    }
+}
+
+public machine owner_external_completion(
+    edge_id: u64
+) -> CallSiteOwner {
+    CallSiteOwner {
+        kind: OWNER_EXTERNAL_COMPLETION,
+        id: edge_id,
+        action_ordinal: 0u32,
+        install_role: 0u8
+    }
+}
+
+public machine owner_cleanup_action(
+    edge_id: u64,
+    action_ordinal: u32
+) -> CallSiteOwner {
+    CallSiteOwner {
+        kind: OWNER_CLEANUP_ACTION,
+        id: edge_id,
+        action_ordinal: action_ordinal,
+        install_role: 0u8
+    }
+}
+
+public machine owner_installation(
+    op_id: u64,
+    role: u8
+) -> CallSiteOwner {
+    CallSiteOwner {
+        kind: OWNER_INSTALLATION,
+        id: op_id,
+        action_ordinal: 0u32,
+        install_role: role
+    }
+}
+
+public machine call_site_owner_operation(
+    owner: CallSiteOwner
+) -> OptU64 {
+    match owner.kind == OWNER_OPERATION || owner.kind == OWNER_INSTALLATION {
+        true -> OptU64 { some: true, value: owner.id },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine call_site_owner_edge(
+    owner: CallSiteOwner
+) -> OptU64 {
+    match owner.kind == OWNER_INVOKE_NO_NORMAL || owner.kind == OWNER_EXTERNAL_COMPLETION || owner.kind == OWNER_CLEANUP_ACTION {
+        true -> OptU64 { some: true, value: owner.id },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine call_site_owner_cleanup_ordinal(
+    owner: CallSiteOwner
+) -> OptU32 {
+    match owner.kind == OWNER_CLEANUP_ACTION {
+        true -> OptU32 { some: true, value: owner.action_ordinal },
+        _ -> OptU32 { some: false, value: 0u32 }
+    }
+}
+
+public machine call_site_owner_from_invocation(
+    site: InvocationSite
+) -> CallSiteOwner {
+    match site.kind {
+        0u8 -> owner_operation(site.id),
+        1u8 -> owner_invoke_no_normal(site.id),
+        2u8 -> owner_external_completion(site.id),
+        _ -> owner_cleanup_action(site.id, site.action_ordinal)
+    }
+}
