@@ -86,19 +86,33 @@ impl Scope {
     }
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
+enum RewriteWork {
+    Visit(TermHandle, Scope),
+    Finish {
+        original: TermHandle,
+        scope: Scope,
+        first: usize,
+    },
+    Alias(TermHandle, Scope),
+}
+
 struct Rewriter<'a> {
     arena: &'a mut TermArena,
     bindings: &'a [Binding],
     budget: &'a mut Budget,
     // Scratch belongs to the frozen input arena, before checking appends terms.
-    by_slot: Vec<Option<usize>>,
+    by_slot: Vec<u32>,
     rewritten: Vec<Rewritten>,
+    pending: Vec<RewriteWork>,
+    values: Vec<TermHandle>,
 }
 
 struct Rewritten {
     scope: Scope,
     result: TermHandle,
-    next: Option<usize>,
+    next: u32,
 }
 
 fn depends_on_selected(
@@ -106,16 +120,18 @@ fn depends_on_selected(
     root: TermHandle,
     declarations: &[bool],
     memo: &mut [Option<bool>],
+    pending: &mut Vec<(TermHandle, bool)>,
     budget: &mut Budget,
 ) -> Result<bool, CertificateAbstractionError> {
-    let mut pending = vec![(root, false)];
+    pending.clear();
+    pending.push((root, false));
     while let Some((handle, finish)) = pending.pop() {
         budget.consume()?;
-        let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
         let slot = handle.arena_index() as usize;
         if memo.get(slot).ok_or(CoreError::DummyTerm)?.is_some() {
             continue;
         }
+        let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
         if !finish {
             pending.push((handle, true));
             pending.extend(node.children().map(|child| (child, false)));
@@ -139,14 +155,32 @@ fn depends_on_selected(
     Ok(memo[root.arena_index() as usize].expect("the root was visited"))
 }
 
-impl Rewriter<'_> {
+impl<'a> Rewriter<'a> {
+    fn new(
+        arena: &'a mut TermArena,
+        bindings: &'a [Binding],
+        budget: &'a mut Budget,
+        slots: usize,
+        rewritten_cap: usize,
+    ) -> Self {
+        Self {
+            arena,
+            bindings,
+            budget,
+            by_slot: vec![EMPTY_SLOT; slots],
+            rewritten: Vec::with_capacity(rewritten_cap),
+            pending: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+
     fn find(&self, handle: TermHandle, scope: Scope) -> Result<Option<TermHandle>, CoreError> {
         let mut row = *self
             .by_slot
             .get(handle.arena_index() as usize)
             .ok_or(CoreError::DummyTerm)?;
-        while let Some(index) = row {
-            let saved = &self.rewritten[index];
+        while row != EMPTY_SLOT {
+            let saved = &self.rewritten[row as usize];
             if saved.scope == scope {
                 return Ok(Some(saved.result));
             }
@@ -157,13 +191,13 @@ impl Rewriter<'_> {
 
     fn remember(&mut self, handle: TermHandle, scope: Scope, result: TermHandle) {
         let slot = &mut self.by_slot[handle.arena_index() as usize];
-        let index = self.rewritten.len();
+        let index = self.rewritten.len() as u32;
         self.rewritten.push(Rewritten {
             scope,
             result,
             next: *slot,
         });
-        *slot = Some(index);
+        *slot = index;
     }
 
     fn term(
@@ -171,51 +205,47 @@ impl Rewriter<'_> {
         root: TermHandle,
         scope: Scope,
     ) -> Result<TermHandle, CertificateAbstractionError> {
-        enum Work {
-            Visit(TermHandle, Scope),
-            Finish {
-                original: TermHandle,
-                scope: Scope,
-                node: Term,
-                first: usize,
-            },
-            Alias(TermHandle, Scope),
-        }
-        let mut pending = vec![Work::Visit(root, scope)];
-        let mut values = Vec::new();
-        while let Some(work) = pending.pop() {
+        self.pending.clear();
+        self.values.clear();
+        self.pending.push(RewriteWork::Visit(root, scope));
+        while let Some(work) = self.pending.pop() {
             self.budget.consume()?;
             match work {
-                Work::Visit(handle, scope) => {
-                    let node = self
-                        .arena
-                        .try_node(handle)
-                        .ok_or(CoreError::DummyTerm)?
-                        .clone();
+                RewriteWork::Visit(handle, scope) => {
                     if let Some(result) = self.find(handle, scope)? {
-                        values.push(result);
+                        self.values.push(result);
                         continue;
                     }
+                    let node = self.arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
                     if let Term::Constant {
                         declaration,
                         levels,
-                    } = &node
+                    } = node
                     {
-                        let binding = self.bindings.get(*declaration as usize).ok_or(
+                        let declaration = *declaration;
+                        let binding = self.bindings.get(declaration as usize).ok_or(
                             CoreError::UnknownDeclaration {
-                                declaration: *declaration,
+                                declaration,
                                 signature_len: self.bindings.len(),
                             },
                         )?;
                         let replacement = match *binding {
-                            Binding::Global(mapped) => Term::Constant {
-                                declaration: mapped,
-                                levels: levels.clone(),
-                            },
+                            Binding::Global(mapped) => {
+                                if mapped == declaration {
+                                    self.remember(handle, scope, handle);
+                                    self.values.push(handle);
+                                    continue;
+                                }
+                                Term::Constant {
+                                    declaration: mapped,
+                                    levels: levels.clone(),
+                                }
+                            }
                             Binding::Bound(ordinal) => {
-                                let relative = scope.available.checked_sub(ordinal + 1).ok_or(
-                                    CertificateAbstractionError::LaterBinder(*declaration),
-                                )?;
+                                let relative = scope
+                                    .available
+                                    .checked_sub(ordinal + 1)
+                                    .ok_or(CertificateAbstractionError::LaterBinder(declaration))?;
                                 Term::Variable(
                                     scope
                                         .depth
@@ -229,59 +259,78 @@ impl Rewriter<'_> {
                                 // exact context; it adds no hypothesis or grant.
                                 if levels.len() != level_arity as usize {
                                     return Err(CoreError::DeclarationArityMismatch {
-                                        declaration: *declaration,
+                                        declaration,
                                         expected: level_arity,
                                         supplied: levels.len(),
                                     }
                                     .into());
                                 }
-                                let body = crate::instantiate_levels(self.arena, body, levels)
+                                let levels = levels.clone();
+                                let body = crate::instantiate_levels(self.arena, body, &levels)
                                     .map_err(|index| CoreError::UnboundLevelParameter {
                                         index,
                                         arity: level_arity,
                                     })?;
                                 // Universe instantiation can append fresh terms;
                                 // they share the same scoped rewriting table.
-                                self.by_slot.resize(self.arena.len() + 1, None);
-                                pending.push(Work::Alias(handle, scope));
-                                pending.push(Work::Visit(body, scope));
+                                self.by_slot.resize(self.arena.len() + 1, EMPTY_SLOT);
+                                self.pending.push(RewriteWork::Alias(handle, scope));
+                                self.pending.push(RewriteWork::Visit(body, scope));
                                 continue;
                             }
                         };
                         let result = self.arena.insert(replacement);
                         self.remember(handle, scope, result);
-                        values.push(result);
+                        self.values.push(result);
                         continue;
                     }
                     let children = node.subterms();
-                    pending.push(Work::Finish {
+                    if children.is_empty() {
+                        self.values.push(handle);
+                        continue;
+                    }
+                    self.pending.push(RewriteWork::Finish {
                         original: handle,
                         scope,
-                        node,
-                        first: values.len(),
+                        first: self.values.len(),
                     });
                     for (child, binders) in children.iter().rev() {
-                        pending.push(Work::Visit(child, scope.nested(binders)?));
+                        self.pending
+                            .push(RewriteWork::Visit(child, scope.nested(binders)?));
                     }
                 }
-                Work::Finish {
+                RewriteWork::Finish {
                     original,
                     scope,
-                    node,
                     first,
                 } => {
-                    let result = self.arena.insert(node.with_children(&values[first..]));
-                    values.truncate(first);
-                    values.push(result);
+                    let node = self.arena.node(original);
+                    let slots = node.subterms();
+                    let rewritten = &self.values[first..];
+                    let changed = slots
+                        .iter()
+                        .zip(rewritten.iter())
+                        .any(|((child, _), &new_child)| child != new_child);
+                    let result = if changed {
+                        let rebuilt = node.with_children(rewritten);
+                        self.arena.insert(rebuilt)
+                    } else {
+                        original
+                    };
+                    self.values.truncate(first);
+                    self.values.push(result);
                     self.remember(original, scope, result);
                 }
-                Work::Alias(original, scope) => {
-                    let result = *values.last().expect("an inlined definition has one result");
+                RewriteWork::Alias(original, scope) => {
+                    let result = *self
+                        .values
+                        .last()
+                        .expect("an inlined definition has one result");
                     self.remember(original, scope, result);
                 }
             }
         }
-        Ok(values.pop().expect("a root has one rewritten term"))
+        Ok(self.values.pop().expect("a root has one rewritten term"))
     }
 }
 
@@ -327,13 +376,8 @@ pub fn quantify_declaration_parameters(
     let count =
         u32::try_from(selected.len()).map_err(|_| CertificateAbstractionError::DepthOverflow)?;
     let bindings = parameter_bindings(declarations, selected)?;
-    let mut rewrite = Rewriter {
-        by_slot: vec![None; arena.len() + 1],
-        rewritten: Vec::new(),
-        arena,
-        bindings: &bindings,
-        budget,
-    };
+    let slots = arena.len() + 1;
+    let mut rewrite = Rewriter::new(arena, &bindings, budget, slots, 0);
     let empty = Scope {
         available: count,
         context: 0,
@@ -379,10 +423,18 @@ pub fn abstract_definition_parameters(
     let slots = arena.len() + 1;
     let mut dependent = Vec::with_capacity(declarations.len());
     let mut dependencies = vec![None; slots];
+    let mut dep_pending = Vec::new();
     for (index, declaration) in declarations.iter().enumerate() {
         let mut depends = matches!(bindings[index], Binding::Bound(_));
         for root in std::iter::once(declaration.ty).chain(declaration.body) {
-            depends |= depends_on_selected(arena, root, &dependent, &mut dependencies, budget)?;
+            depends |= depends_on_selected(
+                arena,
+                root,
+                &dependent,
+                &mut dependencies,
+                &mut dep_pending,
+                budget,
+            )?;
         }
         dependent.push(depends);
         if depends && !matches!(bindings[index], Binding::Bound(_)) {
@@ -394,13 +446,7 @@ pub fn abstract_definition_parameters(
             bindings[index] = Binding::Definition(body, declaration.level_arity);
         }
     }
-    let mut rewrite = Rewriter {
-        arena,
-        bindings: &bindings,
-        budget,
-        by_slot: vec![None; slots],
-        rewritten: Vec::new(),
-    };
+    let mut rewrite = Rewriter::new(arena, &bindings, budget, slots, 0);
     let scope = Scope {
         available: count,
         context: 0,
@@ -472,10 +518,18 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
     let mut retained_declarations = Vec::with_capacity(certificate.signature.len());
     let mut global_count = 0u32;
     let mut dependencies = vec![None; source_slots];
+    let mut dep_pending = Vec::new();
     for (index, declaration) in certificate.signature.iter().enumerate() {
         let mut depends = matches!(selection[index], Binding::Bound(_));
         for root in std::iter::once(declaration.ty).chain(declaration.body) {
-            depends |= depends_on_selected(arena, root, &dependent, &mut dependencies, budget)?;
+            depends |= depends_on_selected(
+                arena,
+                root,
+                &dependent,
+                &mut dependencies,
+                &mut dep_pending,
+                budget,
+            )?;
         }
         dependent.push(depends);
         if let Binding::Bound(ordinal) = selection[index] {
@@ -502,13 +556,7 @@ pub(crate) fn abstract_certificate_assumptions_with_signature(
                 .ok_or(CertificateAbstractionError::DepthOverflow)?;
         }
     }
-    let mut rewrite = Rewriter {
-        arena,
-        bindings: &bindings,
-        budget,
-        by_slot: vec![None; source_slots],
-        rewritten: Vec::with_capacity(source_slots),
-    };
+    let mut rewrite = Rewriter::new(arena, &bindings, budget, source_slots, source_slots);
     let empty = Scope {
         available: 0,
         context: 0,
@@ -670,7 +718,7 @@ pub fn abstract_judgment_type(
     let mut ty = abstracted.certificate.term;
     let mut domains = Vec::with_capacity(count);
     for _ in 0..count {
-        let Term::Lambda { domain, body } = arena.get(ty) else {
+        let Term::Lambda { domain, body } = *arena.node(ty) else {
             return Err(CertificateAbstractionError::Kernel(CoreError::DummyTerm));
         };
         domains.push(domain);

@@ -130,12 +130,18 @@ pub(super) fn share_certificate_in_place(
 struct ImportedTerms<'arena> {
     arena: &'arena mut TermArena,
     by_syntax: FastHashMap<Term, TermHandle>,
+    visited: Vec<u8>,
+    mapped: Vec<TermHandle>,
+    pending: Vec<(TermHandle, bool)>,
 }
 impl<'arena> ImportedTerms<'arena> {
     fn new(arena: &'arena mut TermArena) -> Self {
         Self {
             arena,
             by_syntax: FastHashMap::default(),
+            visited: Vec::new(),
+            mapped: Vec::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -144,7 +150,12 @@ impl<'arena> ImportedTerms<'arena> {
         source: &TermArena,
         certificate: &MathematicalCertificate,
     ) -> Result<MathematicalCertificate, CoreError> {
-        let mut local = FastHashMap::default();
+        let slots = source.len() + 1;
+        self.visited.clear();
+        self.visited.resize(slots, 0);
+        if self.mapped.len() < slots {
+            self.mapped.resize(slots, TermHandle::invalid());
+        }
         Ok(MathematicalCertificate {
             signature: certificate
                 .signature
@@ -152,10 +163,10 @@ impl<'arena> ImportedTerms<'arena> {
                 .map(|declaration| {
                     Ok(Declaration {
                         level_arity: declaration.level_arity,
-                        ty: self.term(source, declaration.ty, &mut local)?,
+                        ty: self.term(source, declaration.ty)?,
                         body: declaration
                             .body
-                            .map(|body| self.term(source, body, &mut local))
+                            .map(|body| self.term(source, body))
                             .transpose()?,
                         kind: declaration.kind.clone(),
                     })
@@ -165,65 +176,53 @@ impl<'arena> ImportedTerms<'arena> {
             context: certificate
                 .context
                 .iter()
-                .map(|&term| self.term(source, term, &mut local))
+                .map(|&term| self.term(source, term))
                 .collect::<Result<_, CoreError>>()?,
-            term: self.term(source, certificate.term, &mut local)?,
-            expected: self.term(source, certificate.expected, &mut local)?,
+            term: self.term(source, certificate.term)?,
+            expected: self.term(source, certificate.expected)?,
         })
     }
-    fn term(
-        &mut self,
-        source: &TermArena,
-        handle: TermHandle,
-        local: &mut FastHashMap<TermHandle, Option<TermHandle>>,
-    ) -> Result<TermHandle, CoreError> {
-        enum Pending {
-            Enter(TermHandle),
-            Finish { original: TermHandle, node: Term },
-        }
-        let mut pending = vec![Pending::Enter(handle)];
-        while let Some(work) = pending.pop() {
-            match work {
-                Pending::Enter(original) => {
-                    if let Some(term) = local.get(&original) {
-                        term.ok_or(CoreError::DummyTerm)?;
-                        continue;
-                    }
-                    local.insert(original, None);
-                    let node = source
-                        .try_node(original)
-                        .cloned()
-                        .ok_or(CoreError::DummyTerm)?;
-                    let slots = node.subterms();
-                    pending.push(Pending::Finish { original, node });
-                    for (child, _) in slots.iter().rev() {
-                        pending.push(Pending::Enter(child));
-                    }
+
+    fn term(&mut self, source: &TermArena, handle: TermHandle) -> Result<TermHandle, CoreError> {
+        self.pending.clear();
+        self.pending.push((handle, false));
+        while let Some((original, leaving)) = self.pending.pop() {
+            let node = source.try_node(original).ok_or(CoreError::DummyTerm)?;
+            let slot = original.arena_index() as usize;
+            if slot >= self.visited.len() {
+                self.visited.resize(slot + 1, 0);
+                self.mapped.resize(slot + 1, TermHandle::invalid());
+            }
+            if leaving {
+                let slots = node.subterms();
+                let mut children = [original; MAX_SUBTERMS];
+                for (index, (child, _)) in slots.iter().enumerate() {
+                    children[index] = self.mapped[child.arena_index() as usize];
                 }
-                Pending::Finish { original, node } => {
-                    let slots = node.subterms();
-                    let mut children = [original; MAX_SUBTERMS];
-                    for (index, (child, _)) in slots.iter().enumerate() {
-                        children[index] = local
-                            .get(&child)
-                            .copied()
-                            .flatten()
-                            .expect("each preceding child import completed");
-                    }
-                    let term = node.with_children(&children[..slots.len()]);
-                    let term = *self
-                        .by_syntax
-                        .entry(term.clone())
-                        .or_insert_with(|| self.arena.insert(term));
-                    local.insert(original, Some(term));
-                }
+                let term = node.with_children(&children[..slots.len()]);
+                let imported = if let Some(&existing) = self.by_syntax.get(&term) {
+                    existing
+                } else {
+                    let inserted = self.arena.insert(term.clone());
+                    self.by_syntax.insert(term, inserted);
+                    inserted
+                };
+                self.visited[slot] = 2;
+                self.mapped[slot] = imported;
+                continue;
+            }
+            match self.visited[slot] {
+                2 => continue,
+                1 => return Err(CoreError::DummyTerm),
+                _ => (),
+            }
+            self.visited[slot] = 1;
+            self.pending.push((original, true));
+            for (child, _) in node.subterms().iter().rev() {
+                self.pending.push((child, false));
             }
         }
-        Ok(local
-            .get(&handle)
-            .copied()
-            .flatten()
-            .expect("the finite root import completed"))
+        Ok(self.mapped[handle.arena_index() as usize])
     }
 }
 
