@@ -1,0 +1,307 @@
+use callback_stack.omg as cs;
+use attribution_and_receipts.omg as ar;
+
+public data IeTestBufs {
+    ws: |cs|::CallbackStackWorkspace;
+    dedup_out: [u64; 8];
+    attr_rows: [|ar|::SemanticAttributionRow; 4];
+    bad_rows: [|ar|::SemanticAttributionRow; 2];
+}
+
+public data IeTestFn = machine(bufs: @mutable IeTestBufs) crashes? Trap terminates?;
+
+public machine with_ie_bufs<const Test: IeTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IeTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait ImageEmissionTests {
+    machine run(
+        bufs: @mutable IeTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callback_stack_composition_diamond_and_cycle(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let raw_edges: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
+    let dedup_len: u64 = |cs|::dedup_callbacks(@raw_edges[..], @mutable bufs.dedup_out[..]);
+    require_ok(dedup_len == 3u64);
+    require_ok(bufs.dedup_out[0u64] == 10u64);
+    require_ok(bufs.dedup_out[1u64] == 20u64);
+    require_ok(bufs.dedup_out[2u64] == 30u64);
+
+    // Diamond DAG:
+    //   leaf (id 30): 16 + 8 = 24 -> align(16) = 32
+    //   cbA  (id 10): 24 + 32 + 8 = 64 -> align(16) = 64
+    //   cbB  (id 20): 48 + 32 + 16 = 96 -> align(32) = 96
+    //   root (id 1):  32 + max(64, 96) = 128 -> align(32) = 128
+    let roster: [|cs|::CallbackBody; 4] = [
+        |cs|::CallbackBody {
+            identity: 1u64,
+            entry_machine: 0u32,
+            local_peak_bytes: 32u64,
+            stack_alignment: 16u64,
+            entry_cost: 99u64,
+            callback_start: 0u64,
+            callback_count: 3u64
+        },
+        |cs|::CallbackBody {
+            identity: 10u64,
+            entry_machine: 1u32,
+            local_peak_bytes: 24u64,
+            stack_alignment: 16u64,
+            entry_cost: 8u64,
+            callback_start: 3u64,
+            callback_count: 1u64
+        },
+        |cs|::CallbackBody {
+            identity: 20u64,
+            entry_machine: 2u32,
+            local_peak_bytes: 48u64,
+            stack_alignment: 32u64,
+            entry_cost: 16u64,
+            callback_start: 4u64,
+            callback_count: 1u64
+        },
+        |cs|::CallbackBody {
+            identity: 30u64,
+            entry_machine: 3u32,
+            local_peak_bytes: 16u64,
+            stack_alignment: 16u64,
+            entry_cost: 8u64,
+            callback_start: 5u64,
+            callback_count: 0u64
+        }
+    ];
+    let dag_edges: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 30u64];
+    let res: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@roster[..], @dag_edges[..], 0u64, @mutable bufs.ws);
+    require_ok(res.status == |cs|::STATUS_OK);
+    require_ok(res.total_bytes == 128u64);
+    require_ok(res.stack_alignment == 32u64);
+
+    // Cycle detection: node 0 -> id 2 -> id 1 (node 0) reports entry_machine 7.
+    let cycle_roster: [|cs|::CallbackBody; 2] = [
+        |cs|::CallbackBody {
+            identity: 1u64,
+            entry_machine: 7u32,
+            local_peak_bytes: 16u64,
+            stack_alignment: 16u64,
+            entry_cost: 0u64,
+            callback_start: 0u64,
+            callback_count: 1u64
+        },
+        |cs|::CallbackBody {
+            identity: 2u64,
+            entry_machine: 8u32,
+            local_peak_bytes: 16u64,
+            stack_alignment: 16u64,
+            entry_cost: 8u64,
+            callback_start: 1u64,
+            callback_count: 1u64
+        }
+    ];
+    let cycle_edges: [u64; 2] = [2u64, 1u64];
+    let cyc: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@cycle_roster[..], @cycle_edges[..], 0u64, @mutable bufs.ws);
+    require_ok(cyc.status == |cs|::STATUS_CYCLE);
+    require_ok(cyc.cycle_machine == 7u32);
+
+    // Missing body detection.
+    let missing_edges: [u64; 2] = [999u64, 1u64];
+    let miss: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@cycle_roster[..], @missing_edges[..], 0u64, @mutable bufs.ws);
+    require_ok(miss.status == |cs|::STATUS_MISSING_BODY);
+}
+
+public machine test_semantic_attribution_coalescing_and_overlap_rejection(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.attr_rows[0u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 2u32,
+        operation_ordinal: 2u32,
+        code_offset: 16u64,
+        byte_count: 4u64
+    };
+    bufs.attr_rows[1u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 1u32,
+        operation_ordinal: 1u32,
+        code_offset: 4u64,
+        byte_count: 8u64
+    };
+    bufs.attr_rows[2u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 1u32,
+        operation_ordinal: 1u32,
+        code_offset: 0u64,
+        byte_count: 4u64
+    };
+    bufs.attr_rows[3u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 1u32,
+        operation_ordinal: 1u32,
+        code_offset: 0u64,
+        byte_count: 4u64
+    };
+    let res: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 4u64);
+    require_ok(res.status == 0u32);
+    require_ok(res.count == 2u64);
+    require_ok(bufs.attr_rows[0u64].code_offset == 0u64);
+    require_ok(bufs.attr_rows[0u64].byte_count == 12u64);
+    require_ok(bufs.attr_rows[1u64].code_offset == 16u64);
+    require_ok(bufs.attr_rows[1u64].byte_count == 4u64);
+    require_ok(|ar|::validate_attributions_canonical(@bufs.attr_rows[..], 2u64));
+
+    bufs.bad_rows[0u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 1u32,
+        operation_ordinal: 1u32,
+        code_offset: 0u64,
+        byte_count: 6u64
+    };
+    bufs.bad_rows[1u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 1u32,
+        operation_ordinal: 1u32,
+        code_offset: 4u64,
+        byte_count: 4u64
+    };
+    let bad_res: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 2u64);
+    require_ok(bad_res.status == 1u32);
+    require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
+}
+
+public machine test_completion_receipts_and_published_entry_bytes(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.ws.states[0u64] <= 255u8);
+    let args: [|ar|::StructuralArg; 2] = [
+        |ar|::StructuralArg { place_id: 10u32, has_path: true, path_hash: 100u64 },
+        |ar|::StructuralArg { place_id: 20u32, has_path: false, path_hash: 0u64 }
+    ];
+    let sources: [|ar|::ClaimSource; 2] = [
+        |ar|::ClaimSource {
+            claim_id: 1u32,
+            input_place: 10u32,
+            has_entry: true,
+            entry_path_hash: 100u64,
+            canonical: true
+        },
+        |ar|::ClaimSource {
+            claim_id: 2u32,
+            input_place: 20u32,
+            has_entry: false,
+            entry_path_hash: 0u64,
+            canonical: true
+        }
+    ];
+    let receipts_ok: [|ar|::CompletionReceiptRow; 2] = [
+        |ar|::CompletionReceiptRow { argument_index: 0u32, claim_id: 1u32 },
+        |ar|::CompletionReceiptRow { argument_index: 1u32, claim_id: 2u32 }
+    ];
+    require_ok(|ar|::completion_receipts_have_exact_custody(@args[..], @sources[..], @receipts_ok[..]));
+
+    let receipts_short: [|ar|::CompletionReceiptRow; 1] = [|ar|::CompletionReceiptRow { argument_index: 0u32, claim_id: 1u32 }];
+    require_ok(!|ar|::completion_receipts_have_exact_custody(@args[..], @sources[..], @receipts_short[..]));
+
+    // Entry bridge bytes on AArch64: BL (0x9400_0005 -> 0x9400_0042) accepted,
+    // non-BL (0x1400_0042) rejected, outside-field mutation rejected.
+    let expected_bridge: [u8; 12] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        0u8,
+        0u8,
+        148u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8
+    ];
+    let relocated_bl: [u8; 12] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        66u8,
+        0u8,
+        0u8,
+        148u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8
+    ];
+    let relocated_not_bl: [u8; 12] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        66u8,
+        0u8,
+        0u8,
+        20u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8
+    ];
+    let mutated_prefix: [u8; 12] = [
+        99u8,
+        2u8,
+        3u8,
+        4u8,
+        66u8,
+        0u8,
+        0u8,
+        148u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8
+    ];
+    require_ok(|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_bl[..], 4u64, true));
+    require_ok(!|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_not_bl[..], 4u64, true));
+    require_ok(!|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @mutated_prefix[..], 4u64, true));
+
+    // Stack-switch multi-fixup byte custody.
+    let expected_sw: [u8; 12] = [10u8, 0u8, 0u8, 0u8, 0u8, 20u8, 0u8, 0u8, 0u8, 0u8, 30u8, 40u8];
+    let relocated_sw: [u8; 12] = [10u8, 1u8, 2u8, 3u8, 4u8, 20u8, 5u8, 6u8, 7u8, 8u8, 30u8, 40u8];
+    let tampered_sw: [u8; 12] = [10u8, 1u8, 2u8, 3u8, 4u8, 99u8, 5u8, 6u8, 7u8, 8u8, 30u8, 40u8];
+    let fixups: [u64; 2] = [1u64, 6u64];
+    require_ok(|ar|::verify_stack_switch_bytes_raw(@expected_sw[..], @relocated_sw[..], @fixups[..]));
+    require_ok(!|ar|::verify_stack_switch_bytes_raw(@expected_sw[..], @tampered_sw[..], @fixups[..]));
+}

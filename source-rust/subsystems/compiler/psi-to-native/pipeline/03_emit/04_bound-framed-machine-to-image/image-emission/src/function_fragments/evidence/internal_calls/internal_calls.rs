@@ -69,12 +69,13 @@ fn argument_extent(
     };
     let invalid =
         || Error::Mismatch("owned argument copy differs from physical memory obligations");
-    let mut spans = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut spans = Vec::with_capacity(extent.len());
+    let mut seen = Vec::with_capacity(extent.len().max(transfers.len()));
     for id in extent {
-        if !seen.insert(*id) {
+        if seen.contains(id) {
             return Err(invalid());
         }
+        seen.push(*id);
         let span = instruction(fragment, *id)?;
         spans.push((host(span.offset)?, span.bytes.len()));
     }
@@ -88,7 +89,7 @@ fn argument_extent(
         end = offset.checked_add(size).ok_or(Error::Overflow)?;
     }
     // Read/write transports independently delimit the publication interval.
-    let mut seen = std::collections::BTreeSet::new();
+    seen.clear();
     let mut first = None;
     let mut transfer_end = 0;
     for span in fragment.instructions() {
@@ -99,9 +100,10 @@ fn argument_extent(
         if count == 0 {
             continue;
         }
-        if count != 1 || !seen.insert(span.instruction) || span.bytes.is_empty() {
+        if count != 1 || seen.contains(&span.instruction) || span.bytes.is_empty() {
             return Err(invalid());
         }
+        seen.push(span.instruction);
         let offset = host(span.offset)?;
         if first.is_some() && offset < transfer_end {
             return Err(invalid());

@@ -1,0 +1,8 @@
+use image_emission_test.omg as ietest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_image_emission" };
+    _ = builder.tests.group::<|ietest|::ImageEmissionTests::run, |ietest|::with_ie_bufs>();
+}

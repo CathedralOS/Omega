@@ -37,16 +37,42 @@ struct Frame<'a> {
 
 impl<'a> Frame<'a> {
     fn new(mut body: CallbackStackBody<'a>, row: Option<usize>) -> Self {
-        if body.callbacks.len() > 1 {
-            let mut seen = std::collections::HashSet::with_capacity(body.callbacks.len());
-            body.callbacks.retain(|identity| seen.insert(*identity));
-        }
+        dedup_preserve_order(&mut body.callbacks);
         Self {
             body,
             row,
             children: Vec::new(),
         }
     }
+}
+
+fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>) {
+    if values.len() <= 1 {
+        return;
+    }
+    if values.len() <= 16 {
+        let mut write = 0;
+        for read in 0..values.len() {
+            let candidate = values[read];
+            if !values[..write].contains(&candidate) {
+                values[write] = candidate;
+                write += 1;
+            }
+        }
+        values.truncate(write);
+        return;
+    }
+    let mut seen = Vec::with_capacity(values.len());
+    values.retain(|&candidate| {
+        let key = candidate.to_bytes();
+        match seen.binary_search(&key) {
+            Ok(_) => false,
+            Err(index) => {
+                seen.insert(index, key);
+                true
+            }
+        }
+    });
 }
 
 type ChildDemands = Vec<(MachineFunctionIdentity, StackDemand)>;

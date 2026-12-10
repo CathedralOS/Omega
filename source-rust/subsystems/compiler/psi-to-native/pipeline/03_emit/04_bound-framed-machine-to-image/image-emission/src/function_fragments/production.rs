@@ -145,7 +145,7 @@ pub fn prepare_object_for_image(
         let mut rows =
             attribution::produce_current(fragment, source::publication_function(source, machine)?)?;
         rows.extend(super::structural::settlement_attributions(source, machine)?);
-        rows.sort_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+        rows.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
         super::structural::populate(
             source,
             functions
