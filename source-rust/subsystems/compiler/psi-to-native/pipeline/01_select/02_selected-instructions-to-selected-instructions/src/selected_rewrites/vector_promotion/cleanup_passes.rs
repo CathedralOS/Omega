@@ -2,7 +2,13 @@ use super::cleanup::*;
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
-/// AArch64 post-promotion NEON register-level fusion:
+/// Post-promotion packed register fusions.
+///
+/// AArch64 matches the arithmetic and narrowing forms below. x86-64
+/// rounds and narrows i32 pairs with shifts of 18 through 31. That
+/// range permits packing before the rounding addition.
+///
+/// The AArch64 forms include:
 /// - `PackedMulI32x4Reg(a, b) + PackedAddU32x4Reg(c, prod)` -> `PackedMulAddI32x4Reg(a, b, c)` (`mla.4s`)
 /// - `PackedMulI16x8Reg(a, b) + PackedAddI16x8Reg(c, prod)` -> `PackedMulAddI16x8Reg(a, b, c)` (`mla.8h`)
 /// - `PackedMulI16x8Reg(a, b) + PackedSubI16x8Reg(c, prod)` -> `PackedMulSubI16x8Reg(a, b, c)` (`mls.8h`)
@@ -16,33 +22,55 @@ use selected_instructions::scratch::{StampMap, StampSet};
 ///   -> `PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count }` (`sqshrun.8b` + `sqshrun2.16b`)
 /// - `PackedShiftRightArithmeticI16x8Reg { count } + PackedNarrowI16x8ToU8x8SaturatingReg`
 ///   -> `PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count }` (`sqshrun.8b`)
-pub(super) fn fuse_neon_reg_ops(
+pub(super) fn fuse_packed_reg_ops(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     packed_keys: &PackedRegKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    if environment.physical().model().architecture != target::Architecture::Aarch64 {
+    let architecture = environment.physical().model().architecture;
+    let is_aarch64 = architecture == target::Architecture::Aarch64;
+    if !is_aarch64 && architecture != target::Architecture::X86_64 {
         return false;
     }
+    let rounding_pack_counts = if is_aarch64 { 1..=16 } else { 18..=31 };
+    let neon_constraint = |key: Option<RegisterConstraintKey>| {
+        key.filter(|_| is_aarch64)
+            .and_then(|k| environment.constraint(k))
+    };
     let fma_key = packed_keys.fma_f32x4_reg;
-    let fma_row = fma_key.and_then(|k| environment.constraint(k));
+    let fma_row = neon_constraint(fma_key);
     let mla16_key = packed_keys.mul_add_i16x8_reg;
-    let mla16_row = mla16_key.and_then(|k| environment.constraint(k));
+    let mla16_row = neon_constraint(mla16_key);
     let uaddl_key = packed_keys.abs_diff_i16x8_reg;
-    let uaddl_row = uaddl_key.and_then(|k| environment.constraint(k));
-    let pack_key = packed_keys.pack_i32x4_pair_to_i16x8_reg;
+    let uaddl_row = neon_constraint(uaddl_key);
+    let pack_key = packed_keys.round_pack_i32x4_pair_to_i16x8_reg;
     let pack_row = pack_key.and_then(|k| environment.constraint(k));
     let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg;
-    let narrow_pair_row = narrow_pair_key.and_then(|k| environment.constraint(k));
+    let narrow_pair_row = neon_constraint(narrow_pair_key);
     let narrow_u8x8_key = packed_keys.narrow_u8x8_reg;
-    let narrow_u8x8_row = environment.constraint(narrow_u8x8_key);
+    let narrow_u8x8_row = neon_constraint(Some(narrow_u8x8_key));
     if fma_row.is_none()
         && mla16_row.is_none()
         && uaddl_row.is_none()
         && pack_row.is_none()
         && narrow_pair_row.is_none()
         && narrow_u8x8_row.is_none()
+    {
+        return false;
+    }
+
+    if !is_aarch64
+        && !function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg {
+                        count: 18..=31
+                    }
+                )
+            })
+        })
     {
         return false;
     }
@@ -54,13 +82,14 @@ pub(super) fn fuse_neon_reg_ops(
         .map(|v| v.id.0 as usize)
         .max()
         .map_or(0, |m| m + 1);
+    let neon_vregs = if is_aarch64 { max_vreg } else { 0 };
     let mut fused_transfers: Vec<(usize, usize, usize)> = Vec::new();
     let mut mul_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
     let mut mul16_defs: Vec<Option<(usize, VirtualRegisterId, VirtualRegisterId)>> =
-        vec![None; max_vreg];
+        vec![None; neon_vregs];
     let mut umull_defs: Vec<Option<(usize, VirtualRegisterId, VirtualRegisterId)>> =
-        vec![None; max_vreg];
-    let mut widen_u8x8_defs: Vec<Option<(usize, VirtualRegisterId)>> = vec![None; max_vreg];
+        vec![None; neon_vregs];
+    let mut widen_u8x8_defs: Vec<Option<(usize, VirtualRegisterId)>> = vec![None; neon_vregs];
     let mut srshr_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
     let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
 
@@ -76,7 +105,9 @@ pub(super) fn fuse_neon_reg_ops(
             #[allow(clippy::wildcard_enum_match_arm)]
             // Targeted fused-shift/mask peephole match; unmatched instructions are left unchanged.
             match inst.kind {
-                SelectedInstructionKind::PackedMulI32x4Reg if inst.operands.len() == 3 => {
+                SelectedInstructionKind::PackedMulI32x4Reg
+                    if is_aarch64 && inst.operands.len() == 3 =>
+                {
                     let a = inst.operands[0].virtual_register;
                     let b = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
@@ -178,7 +209,7 @@ pub(super) fn fuse_neon_reg_ops(
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
-                    if (1..=16).contains(&count) && inst.operands.len() == 2 =>
+                    if rounding_pack_counts.contains(&count) && inst.operands.len() == 2 =>
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -191,7 +222,7 @@ pub(super) fn fuse_neon_reg_ops(
                     }
                 }
                 SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
-                    if (1..=8).contains(&count) && inst.operands.len() == 2 =>
+                    if is_aarch64 && (1..=8).contains(&count) && inst.operands.len() == 2 =>
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -325,6 +356,9 @@ pub(super) fn fuse_neon_reg_ops(
                                 };
                             inst.constraint = key;
                             inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                            inst.implicit_uses = row.implicit_uses.clone();
+                            inst.implicit_defs = row.implicit_defs.clone();
+                            inst.clobbers = row.clobbers.clone();
                             fused_transfers.push((b_idx, l_idx, i_idx));
                             fused_transfers.push((b_idx, r_idx, i_idx));
                         }

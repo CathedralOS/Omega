@@ -166,6 +166,7 @@ pub(super) fn spec(
         | Kind::PackedWidenDupU8x4ToI16x8Reg
         | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
         | Kind::PackedPackI32x4PairToI16x8SaturatingReg
+        | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
         | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
         | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
             width_changes::register(physical, kind, alternative, operands)

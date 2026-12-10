@@ -352,6 +352,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_narrow_i32x4_to_i16x4_saturating_reg: Option<RegisterConstraintKey>,
     pub packed_sub_i32x4_reg: Option<RegisterConstraintKey>,
     pub packed_pack_i32x4_pair_to_i16x8_saturating_reg: Option<RegisterConstraintKey>,
+    pub packed_rounding_shift_right_narrow_i32x4_pair_to_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_narrow_pair_i16x8_to_u8x16_saturating_reg: Option<RegisterConstraintKey>,
     pub packed_widen_dup_u8x4_to_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_rounding_shift_right_i32x4_reg: Option<RegisterConstraintKey>,

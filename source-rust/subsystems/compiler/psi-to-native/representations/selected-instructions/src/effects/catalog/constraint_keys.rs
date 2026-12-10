@@ -836,7 +836,9 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_mul_add_i16x8_reg;
             }
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
-                return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
+                return self
+                    .rows
+                    .packed_rounding_shift_right_narrow_i32x4_pair_to_i16x8_reg;
             }
             MachineSemanticKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg => {
                 return self.rows.packed_narrow_pair_i16x8_to_u8x16_saturating_reg;

@@ -760,7 +760,6 @@ fn encoded_effects(
         | Semantic::PackedMulI32x4Reg
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
-        | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         | Semantic::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => plain(vec![0, 1], vec![2]),
         Semantic::PackedShiftRightArithmeticI32x4Reg
@@ -779,6 +778,11 @@ fn encoded_effects(
         | Semantic::PackedWidenI16x4ToI32x4Reg
         | Semantic::PackedWidenDupU8x4ToI16x8Reg
         | Semantic::PackedNarrowI32x4ToI16x4SaturatingReg => plain(vec![0], vec![1]),
+        Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects
+        }
         Semantic::PackedRoundingShiftRightArithmeticI32x4Reg | Semantic::PackedNegF32x4Reg => {
             let mut e = plain(vec![0], vec![1]);
             e.implicit_unit_clobbers = cached.xmm0_1.clone();
@@ -1150,7 +1154,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMovemaskU64x2Reg
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
-        | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         | Semantic::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
             crate::encoder_resolved(4, Some(5))
@@ -1182,6 +1185,9 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedNarrowI32x4ToI16x4SaturatingReg => crate::encoder_resolved(8, Some(10)),
         Semantic::PackedRoundingShiftRightArithmeticI32x4Reg => {
             crate::encoder_resolved(4, Some(23))
+        }
+        Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+            crate::encoder_resolved(22, Some(33))
         }
         Semantic::PackedClmulStepU64x2Reg => crate::encoder_resolved(16, Some(17)),
         Semantic::PackedUdotU8x16ToU32x4Reg => crate::encoder_resolved(41, Some(45)),

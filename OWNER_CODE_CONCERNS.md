@@ -75,4 +75,11 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Register-environment ABI tests use stale form inventories
+
+- Category: One idea, several implementations.
+- Where: [memory effects](source-rust/subsystems/compiler/psi-to-native/targets/register-environment/src/tests/abi_call_clobbers/memory_effects.rs#L744), [register calls](source-rust/subsystems/compiler/psi-to-native/targets/register-environment/src/tests/abi_call_clobbers/register_calls.rs#L28), and [return effects](source-rust/subsystems/compiler/psi-to-native/targets/register-environment/src/tests/abi_call_clobbers/return_effects.rs#L59).
+- Saw: The memory tests expect 37 SysV forms and omit `LoadFloat64Frame`. The call test expects only floating scalar calls after the integer prefix. The aggregate return test indexes a two-view integer list with a later return form.
+- Cost: Four contract tests fail before checking the new forms, obscuring changes to the target register and machine-effect catalogs.
+- Reported: 2026-12-10, Codex, while checking the x86-64 packed round-and-narrow change against Omega main `a2d9e04fee6`.
 

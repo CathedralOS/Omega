@@ -178,6 +178,24 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xe9, 0x6d, 0xca, 0xc4, 0xe2, 0x79, 0x23, 0xc9],
         ),
         (
+            Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count: 18 },
+            Family::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+            &["xmm0", "xmm2", "xmm1"],
+            &[
+                0xc5, 0xf9, 0x72, 0xe0, 0x11, 0xc5, 0xf1, 0x72, 0xe2, 0x11, 0xc5, 0xf9, 0x6b, 0xc9,
+                0xc5, 0xf9, 0x75, 0xc0, 0xc5, 0xf1, 0xf9, 0xc8, 0xc5, 0xf1, 0x71, 0xe1, 0x01,
+            ],
+        ),
+        (
+            Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count: 31 },
+            Family::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+            &["xmm1", "xmm1", "xmm0"],
+            &[
+                0xc5, 0xf1, 0x72, 0xe1, 0x1e, 0xc5, 0xf1, 0x6b, 0xc1, 0xc5, 0xf1, 0x75, 0xc9, 0xc5,
+                0xf9, 0xf9, 0xc1, 0xc5, 0xf9, 0x71, 0xe0, 0x01,
+            ],
+        ),
+        (
             Kind::PackedRoundingShiftRightArithmeticI32x4Reg { count: 31 },
             Family::PackedRoundingShiftRightArithmeticI32x4Reg,
             &["xmm0", "xmm1"],
@@ -1476,6 +1494,21 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             )
             .is_err(),
             "{kind:?}"
+        );
+    }
+    for count in [17, 32] {
+        assert!(
+            encode_x86_64_selected_form(
+                physical,
+                Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count },
+                MachineAlternativeKey {
+                    family: Family::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+                    variant: 0,
+                },
+                &[v("xmm0"), v("xmm2"), v("xmm1")],
+            )
+            .is_err(),
+            "shift count {count}"
         );
     }
     assert!(

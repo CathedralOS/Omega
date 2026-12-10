@@ -310,6 +310,56 @@ pub(super) fn memory(
     ))
 }
 
+fn round_and_pack(left: u8, right: u8, dst: u8, count: u8) -> Vec<Insn> {
+    // At count >= 18 the first shift puts every lane in [-16384, 16383].
+    // Packing is exact, and adding one in i16 cannot overflow. Dividing
+    // the biased intermediate by two gives the original rounded quotient.
+    let scratch = u8::from(dst == 0);
+    let (first, second, packed_left, packed_right) = if left == right {
+        (left, None, scratch, scratch)
+    } else if scratch == left {
+        (left, Some(right), scratch, dst)
+    } else {
+        (right, Some(left), dst, scratch)
+    };
+    // Read a source that aliases scratch before the first shift overwrites it.
+    let mut ops = vec![Insn::VpsradImm {
+        destination_xmm: scratch,
+        source_xmm: first,
+        count: count - 1,
+    }];
+    if let Some(second) = second {
+        ops.push(Insn::VpsradImm {
+            destination_xmm: dst,
+            source_xmm: second,
+            count: count - 1,
+        });
+    }
+    ops.extend([
+        Insn::Vpackssdw {
+            destination_xmm: dst,
+            left_xmm: packed_left,
+            right_xmm: packed_right,
+        },
+        Insn::Vpcmpeqw {
+            destination_xmm: scratch,
+            left_xmm: scratch,
+            right_xmm: scratch,
+        },
+        Insn::Vpsubw {
+            destination_xmm: dst,
+            left_xmm: dst,
+            right_xmm: scratch,
+        },
+        Insn::VpsrawImm {
+            destination_xmm: dst,
+            source_xmm: dst,
+            count: 1,
+        },
+    ]);
+    ops
+}
+
 pub(super) fn register(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -326,6 +376,27 @@ pub(super) fn register(
         }
         Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
             Family::PackedRoundingShiftRightArithmeticI32x4Reg
+        }
+        Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+            count: count @ 18..=31,
+        } => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+            )?;
+            let &[left, right, dst] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let ops = round_and_pack(
+                resolve_xmm(physical, left)?,
+                resolve_xmm(physical, right)?,
+                resolve_xmm(physical, dst)?,
+                count,
+            );
+            let mut spec = pure_spec(ops, operands, 2);
+            spec.clobbers = &["xmm0", "xmm1"];
+            return Ok(spec);
         }
         Kind::PackedPackI32x4PairToI16x8SaturatingReg
         | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
