@@ -451,6 +451,40 @@ completed first generation, add `--reuse-tape PATH` and supply the matching
 `product.result.json` from `construct.py --epsilon-compiler` beside the input.
 A refusal leaves the recorded stages available for inspection.
 
+### Interpret Epsilon for the first generation
+
+The self-rebuild verifier can start from the Delta-written Epsilon
+evaluator. It reconstructs the Epsilon constructor from the repository
+manifest and the exact Product packet. For v2 it embeds the package roots
+and approved packet from the selected Git revision. The evaluator receives
+the authenticated EEREQ. A direct Delta interpreter additionally receives
+the complete checked evaluator program before that EEREQ.
+
+On Linux, the following selection builds the evaluator natively with the
+same seed-built Delta and Gamma stages as the compiled constructor. It
+regenerates the ordinary evaluator Gamma from the checked evaluator source
+and support bundle. It then selects the application's input limit from the
+[64 MiB Epsilon deployment profile](../../../bootstrap/delta/interpreter/epsilon_deployment.gamma).
+The original and selected Gamma and executable hashes are in
+`evaluator-profile/result.json`. Both executables run the deployment
+input/identity controls when supplied a prepared v2 packet.
+
+```sh
+python3 tests/bootstrap/independent/epsilon/deployment_evaluator.py \
+  "$work/compiled" "$work/evaluator-profile" --deployment-controls "$work"
+python3 tests/bootstrap/independent/whole_rebuild.py \
+  "$work/product.bin" "$work/evaluator-profile/deployed-evaluator" "$work/interpreted-rebuild" \
+  --deployment-revision "$revision" --first-route epsilon-evaluator
+```
+
+With a [direct Delta interpreter](../../interpreted/delta/interpreter.md#pass-the-complete-deployment-to-the-epsilon-evaluator),
+pass its executable and select `--first-route direct-delta`. The verifier
+records the exact runner, Epsilon constructor, checked Delta evaluator,
+EEREQ and outer process input hashes for the first generation. A successful
+Epsilon exit hands its tape to the same Alpha stamping, runtime controls
+and self-rebuild as the compiled constructor. The later Omega generations
+always receive `product.bin` itself.
+
 On macOS ARM64 (`Darwin arm64`, `alpha_arm64_macos` seed) at product revision
 `2e7be68b84d7bbcb42fd0db6b4cbc0078fb7dfb4`, `whole_rebuild.py --deployment-revision`
 verified the complete `D -> omega-1 -> omega-2 == omega-3` self-rebuild

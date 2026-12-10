@@ -141,9 +141,8 @@ def epsilon_cases(work):
         yield name, frame(evaluator, payload), expected
 
 
-def deployment_observations(work, prepared):
+def evaluator_deployment_cases(closure, prepared):
     # Bind the controls to the checked interpreter and a whole_request.py deployment.
-    closure, evaluator = checked_evaluator(work)
     if (prepared / "evaluator.delta").read_bytes() != closure:
         raise ValueError("prepared deployment and repository evaluator closures differ")
     product = (prepared / "product.bin").read_bytes()
@@ -153,12 +152,18 @@ def deployment_observations(work, prepared):
         raise ValueError("expected a matching version-two deployment and Epsilon evaluator request")
     probe = (HERE / "deployment_input.epsilon").read_bytes()
     expected = struct.pack("<BiI", 0, 42, len(product)) + bytes([product[4], product[0], product[-1]])
-    yield "deployment stdin view and read", frame(evaluator, epsilon_request(closure, probe, product)), (0, expected)
+    yield "deployment stdin view and read", epsilon_request(closure, probe, product), (0, expected)
 
     altered = bytearray(request)
     altered[20] ^= 1
     refusal = b"\xffEEOUT\x01\x00" + struct.pack("<BBHIQQQ", 1, 1, 0, 5, 20, 0, 0)
-    yield "deployment evaluator identity", frame(evaluator, altered), (0, refusal)
+    yield "deployment evaluator identity", altered, (0, refusal)
+
+
+def deployment_observations(work, prepared):
+    closure, evaluator = checked_evaluator(work)
+    for label, request, expected in evaluator_deployment_cases(closure, prepared):
+        yield label, frame(evaluator, request), expected
 
 
 def main():

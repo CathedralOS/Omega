@@ -12,6 +12,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
+from compiled import gamma_request, pack
+from conformance.vectors import epsilon_request
+from independent.whole_request import constructor_source, deployment_constructor
 from route import save_report
 
 constructor = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))
@@ -94,16 +97,39 @@ def check_compiler(directory, runner, run):
             raise ValueError(f"{label} exited {status} and wrote {len(output)} bytes")
 
 
+def first_input(directory, mode, packet, manifest, report):
+    if mode == "constructor":
+        return packet
+    if manifest.get("closed_set_version") == 2:
+        if not manifest.get("source_revision"):
+            raise ValueError("an interpreted v2 process deployment requires an immutable source revision")
+        source = deployment_constructor(directory, packet, manifest)
+    else:
+        source = constructor_source(directory)
+    closure = pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", directory / "evaluator.delta")
+    evaluator = closure + (ROOT / "bootstrap/epsilon/interpreter.delta").read_bytes()
+    envelope = epsilon_request(closure, source, packet)
+    report["first_generation"].update(constructor_source_sha256=digest(source),
+                                      evaluator_program_sha256=digest(evaluator),
+                                      epsilon_request_sha256=digest(envelope))
+    return gamma_request(evaluator, envelope) if mode == "direct-delta" else envelope
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="product.bin captured by construct.py")
-    parser.add_argument("epsilon_compiler", type=Path, help="seed-built Epsilon construction executable")
+    parser.add_argument("first_runner", type=Path, help="seed-built executable for the selected first-generation route")
     parser.add_argument("output", type=Path, help="fresh directory for tapes and evidence")
     parser.add_argument("--reuse-tape", type=Path,
                         help="reuse a previous --epsilon-compiler output and its matching input.result.json")
     parser.add_argument("--deployment-revision", metavar="COMMIT",
                         help="check a v2 packet against this immutable production source revision")
+    parser.add_argument("--first-route", choices=("constructor", "epsilon-evaluator", "direct-delta"),
+                        dest="first_mode", default="constructor",
+                        help="run a compiled constructor, a native Epsilon evaluator or a direct Delta interpreter")
     args = parser.parse_args()
+    if args.reuse_tape and args.first_mode != "constructor":
+        parser.error("--reuse-tape requires the native constructor receipt written by construct.py")
     packet = args.input.read_bytes()
     # Reconstruct the selected source tree once to rule out a substitute customer.
     # Every actual compiler invocation below receives the frozen packet.
@@ -115,12 +141,15 @@ def main():
         canonical, manifest = constructor["compiler_input"]()
     if canonical != packet:
         raise ValueError("input differs from the full product closure in the selected source tree")
-    producer = args.epsilon_compiler.resolve(strict=True)
+    producer = args.first_runner.resolve(strict=True)
     producer_hash = digest(producer.read_bytes())
     directory = args.output.resolve()
     directory.mkdir(parents=True)
     report = {"input_sha256": digest(packet), "units": len(manifest["units"]),
-              "epsilon_compiler_sha256": producer_hash, "stages": [], "verified": False}
+              "first_generation": {"route": args.first_mode, "runner_sha256": producer_hash},
+              "stages": [], "verified": False}
+    if args.first_mode == "constructor":
+        report["epsilon_compiler_sha256"] = producer_hash
     if args.deployment_revision:
         report["source_revision"] = args.deployment_revision
     report["closed_set_version"] = manifest.get("closed_set_version", 1)
@@ -134,9 +163,10 @@ def main():
             verify_receipt(packet, json.loads(receipt_bytes), first, producer_hash)
             report["reused_epsilon_receipt_sha256"] = digest(receipt_bytes)
         else:
-            status, observation = run(producer, packet, "build-omega-1")
+            request = first_input(directory, args.first_mode, packet, manifest, report)
+            status, observation = run(producer, request, "build-omega-1")
             if report["stages"][-1]["runner_sha256"] != producer_hash:
-                raise ValueError("Epsilon executable changed after capture")
+                raise ValueError("first-generation runner changed after capture")
             first, outcome = constructor["epsilon_tape"](observation)
             report["stages"][-1].update(outcome)
             if status != 0 or not first or outcome.get("epsilon_exit") != 0:

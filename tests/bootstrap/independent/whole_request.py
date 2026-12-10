@@ -27,6 +27,13 @@ def constructor_source(work):
     return library + (ROOT / "bootstrap/omega/construct_omega.epsilon").read_bytes()
 
 
+def deployment_constructor(work, packet, manifest):
+    from independent.process_domain import embedding
+    roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
+    library = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
+    return embedding(library, packet, roots)
+
+
 def small_constructor_case(root):
     builder = runpy.run_path(str(root / "tests/bootstrap/independent/construct.py"))
     source = b"machine main() -> u8 { 42 }\n"
@@ -67,17 +74,14 @@ def main():
     work.mkdir(parents=True)
     product = work / "product.bin"
     if args.deployment_revision:
-        from independent.process_domain import embedding
         try:
             packet, manifest = construct.compiler_input(True, product_cli=args.product_cli,
                                                        revision=args.deployment_revision)
-            roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
         except (ValueError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"{parser.prog}: {error}\n")
         write(work, "product.bin", packet)
         product.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")
-        library = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
-        guest = embedding(library, packet, roots)
+        guest = deployment_constructor(work, packet, manifest)
     else:
         command = [sys.executable, Path(construct.__file__), "--input", product]
         if args.product_cli:
