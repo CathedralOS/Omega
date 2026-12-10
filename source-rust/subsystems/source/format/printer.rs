@@ -1823,7 +1823,7 @@ impl<'a> Printer<'a> {
 
         // Preserve touching `>>` (and touching `>>%`, `>>|`, `>>!`, `>>=`) so
         // Omega's right-shift join rule is never broken.
-        if current_token.touched_prev()
+        if current_token.touches_previous_token()
             && previous_token.kind == TokenKind::Punctuation(PunctuationKind::Greater)
             && matches!(
                 current_token.kind,
@@ -1843,17 +1843,17 @@ impl<'a> Printer<'a> {
         // Never glue two punctuation tokens that did not originally touch if
         // their concatenation forms a longer lexeme or comment opener (e.g.
         // `-` + `|` -> `-|`, `+` + `|` -> `+|`, `/` + `*` -> `/*`).
-        if !current_token.touched_prev()
+        if !current_token.touches_previous_token()
             && would_glue_punctuation(previous_token.kind, current_token.kind)
         {
             return true;
         }
 
         // Preserve module-qualified paths `|alias|::Item`.
-        if previous_token.is_pipe_alias() && current_token.is_pipe_alias() {
+        if previous_token.is_module_alias_part() && current_token.is_module_alias_part() {
             return false;
         }
-        if previous_token.is_pipe_alias()
+        if previous_token.is_module_alias_part()
             && current_token.kind == TokenKind::Punctuation(PunctuationKind::ColonColon)
         {
             return false;

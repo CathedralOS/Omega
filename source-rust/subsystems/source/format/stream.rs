@@ -3,9 +3,9 @@
 use source_syntax::Span;
 use source_syntax::tokens::{CommentKind, TokenKind, TokenStream};
 
-pub(crate) const FLAG_TOUCHED_PREV: u8 = 1 << 0;
+pub(crate) const FLAG_TOUCHES_PREVIOUS_TOKEN: u8 = 1 << 0;
 pub(crate) const FLAG_BLANK_BEFORE: u8 = 1 << 1;
-pub(crate) const FLAG_PIPE_ALIAS: u8 = 1 << 2;
+pub(crate) const FLAG_MODULE_ALIAS_PART: u8 = 1 << 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Comment<'a> {
@@ -19,7 +19,7 @@ pub(crate) struct CodeToken<'a> {
     pub kind: TokenKind,
     pub text: &'a str,
     pub span: Span,
-    /// Bitflags: `FLAG_TOUCHED_PREV`, `FLAG_BLANK_BEFORE`, `FLAG_PIPE_ALIAS`.
+    /// Bitflags: `FLAG_TOUCHES_PREVIOUS_TOKEN`, `FLAG_BLANK_BEFORE`, `FLAG_MODULE_ALIAS_PART`.
     pub flags: u8,
     /// Slice range in `TokenModel::comments` for standalone comments on lines before this token.
     pub leading_start: u32,
@@ -33,8 +33,8 @@ pub(crate) struct CodeToken<'a> {
 
 impl<'a> CodeToken<'a> {
     #[inline]
-    pub(crate) fn touched_prev(&self) -> bool {
-        (self.flags & FLAG_TOUCHED_PREV) != 0
+    pub(crate) fn touches_previous_token(&self) -> bool {
+        (self.flags & FLAG_TOUCHES_PREVIOUS_TOKEN) != 0
     }
 
     #[inline]
@@ -43,8 +43,8 @@ impl<'a> CodeToken<'a> {
     }
 
     #[inline]
-    pub(crate) fn is_pipe_alias(&self) -> bool {
-        (self.flags & FLAG_PIPE_ALIAS) != 0
+    pub(crate) fn is_module_alias_part(&self) -> bool {
+        (self.flags & FLAG_MODULE_ALIAS_PART) != 0
     }
 
     #[inline]
@@ -186,7 +186,7 @@ impl<'a> TokenModel<'a> {
                     };
                     let mut flags = 0u8;
                     if touches_previous_token {
-                        flags |= FLAG_TOUCHED_PREV;
+                        flags |= FLAG_TOUCHES_PREVIOUS_TOKEN;
                     }
                     if blank_line_before {
                         flags |= FLAG_BLANK_BEFORE;
@@ -214,7 +214,7 @@ impl<'a> TokenModel<'a> {
         }
 
         // Precompute `|alias|::` module qualifier flag directly in `CodeToken::flags`.
-        mark_pipe_aliases(&mut tokens);
+        mark_module_alias_parts(&mut tokens);
 
         Self {
             tokens,
@@ -228,22 +228,22 @@ impl<'a> TokenModel<'a> {
     }
 }
 
-fn mark_pipe_aliases(tokens: &mut [CodeToken<'_>]) {
+fn mark_module_alias_parts(tokens: &mut [CodeToken<'_>]) {
     use source_syntax::tokens::PunctuationKind;
-    let mut alias_start_index = 0usize;
-    while alias_start_index + 3 < tokens.len() {
-        if tokens[alias_start_index].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[alias_start_index + 1].kind == TokenKind::Identifier
-            && tokens[alias_start_index + 2].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[alias_start_index + 3].kind
+    let mut opening_pipe_index = 0usize;
+    while opening_pipe_index + 3 < tokens.len() {
+        if tokens[opening_pipe_index].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && tokens[opening_pipe_index + 1].kind == TokenKind::Identifier
+            && tokens[opening_pipe_index + 2].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && tokens[opening_pipe_index + 3].kind
                 == TokenKind::Punctuation(PunctuationKind::ColonColon)
         {
-            tokens[alias_start_index].flags |= FLAG_PIPE_ALIAS;
-            tokens[alias_start_index + 1].flags |= FLAG_PIPE_ALIAS;
-            tokens[alias_start_index + 2].flags |= FLAG_PIPE_ALIAS;
-            alias_start_index += 3;
+            tokens[opening_pipe_index].flags |= FLAG_MODULE_ALIAS_PART;
+            tokens[opening_pipe_index + 1].flags |= FLAG_MODULE_ALIAS_PART;
+            tokens[opening_pipe_index + 2].flags |= FLAG_MODULE_ALIAS_PART;
+            opening_pipe_index += 3;
             continue;
         }
-        alias_start_index += 1;
+        opening_pipe_index += 1;
     }
 }
