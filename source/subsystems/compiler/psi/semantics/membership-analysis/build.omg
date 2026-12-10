@@ -1,0 +1,8 @@
+use membership_analysis_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "membership_analysis" };
+    _ = builder.tests.group::<|test|::MembershipAnalysisTests::run>();
+}
