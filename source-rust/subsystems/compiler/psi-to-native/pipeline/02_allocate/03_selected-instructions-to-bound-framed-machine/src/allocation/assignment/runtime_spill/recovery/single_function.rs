@@ -20,11 +20,12 @@ pub(crate) fn recover_single_function_no_candidate_views(
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
 ) -> Result<SingleFunctionNoCandidateRecovered, RuntimeSpillAllocationError> {
+    const ATTEMPTED_STANDARD: u8 = 1;
+    const ATTEMPTED_PER_USE: u8 = 2;
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut recorded = Vec::new();
     let mut dominance = None;
-    let mut attempted_standard = std::collections::BTreeSet::new();
-    let mut attempted_per_use = std::collections::BTreeSet::new();
+    let mut attempted: Vec<u8> = Vec::new();
     let mut current_site = initial_site;
     let mut first_iteration = true;
     loop {
@@ -64,8 +65,12 @@ pub(crate) fn recover_single_function_no_candidate_views(
         first_iteration = false;
         let selected = current.selected();
         let register = VirtualRegisterId(current_site.register);
-        let step = if !attempted_standard.contains(&register) {
-            attempted_standard.insert(register);
+        let reg_idx = register.0 as usize;
+        if reg_idx >= attempted.len() {
+            attempted.resize(reg_idx + 1, 0);
+        }
+        let step = if (attempted[reg_idx] & ATTEMPTED_STANDARD) == 0 {
+            attempted[reg_idx] |= ATTEMPTED_STANDARD;
             let step_dom = step_dominance(&mut dominance, &selected, 0)?;
             match rematerialize_selected_runtime_value(
                 &selected,
@@ -117,8 +122,8 @@ pub(crate) fn recover_single_function_no_candidate_views(
                     Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
                 },
             }
-        } else if !attempted_per_use.contains(&register) {
-            attempted_per_use.insert(register);
+        } else if (attempted[reg_idx] & ATTEMPTED_PER_USE) == 0 {
+            attempted[reg_idx] |= ATTEMPTED_PER_USE;
             let step_dom = step_dominance(&mut dominance, &selected, 0)?;
             match spill_selected_runtime_value_with_crossing_status(
                 &selected,
@@ -324,10 +329,8 @@ fn recover_single_function_pass(
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut analysis_source = current.clone();
     let mut current_facts = initial_facts;
-    let mut batch_indices: std::collections::BTreeMap<usize, BatchFunctionIndex> =
-        std::collections::BTreeMap::new();
-    let mut rosters: std::collections::BTreeMap<usize, FunctionRoster> =
-        std::collections::BTreeMap::new();
+    let mut batch_indices: Vec<Option<BatchFunctionIndex>> = Vec::new();
+    let mut rosters: Vec<Option<FunctionRoster>> = Vec::new();
     // Spill, split, and rematerialization rewrites only change instructions
     // inside existing blocks, never blocks or CFG edges, so block dominance
     // and loop block depths stay invariant across every iteration of this
@@ -389,7 +392,7 @@ fn recover_single_function_pass(
             _ => None,
         };
         if let Some(f) = failure_function
-            && !batch_indices.contains_key(&f)
+            && batch_indices.get(f).is_none_or(Option::is_none)
             && let Some(func_ranges) = current_facts.range_functions().get(f)
         {
             let func_body = selected.plan().functions.get(f);
@@ -420,15 +423,15 @@ fn recover_single_function_pass(
             for err in &pending_pressure {
                 push_failure(err, &mut focus);
             }
-            batch_indices.insert(
-                f,
-                BatchFunctionIndex::with_function_depths_and_focus(
-                    func_ranges,
-                    func_body,
-                    Some(depths),
-                    Some(&focus),
-                ),
-            );
+            if f >= batch_indices.len() {
+                batch_indices.resize_with(f + 1, || None);
+            }
+            batch_indices[f] = Some(BatchFunctionIndex::with_function_depths_and_focus(
+                func_ranges,
+                func_body,
+                Some(depths),
+                Some(&focus),
+            ));
         }
         let domain =
             FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);
@@ -448,7 +451,10 @@ fn recover_single_function_pass(
             .functions
             .get(pressured)
             .map_or(0, |body| body.virtual_registers.len());
-        let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
+        if pressured >= rosters.len() {
+            rosters.resize_with(pressured + 1, || None);
+        }
+        let roster: &mut FunctionRoster = rosters[pressured].get_or_insert_with(|| {
             let can_prefilter = selected.plan().target == environment.target()
                 && environment
                     .constraint(environment.selected_keys().copy_i64)
@@ -549,7 +555,7 @@ fn recover_single_function_pass(
             && remat.is_none()
             && let Some(dom) = domain.as_ref()
             && let Some(func_ranges) = current_facts.range_functions().get(pressured)
-            && let Some(batch_index) = batch_indices.get(&pressured)
+            && let Some(batch_index) = batch_indices.get(pressured).and_then(Option::as_ref)
         {
             let mut cold_candidates: Vec<VirtualRegisterId> = dom.members.clone();
             for &(reg, _) in &dom.direct_pressure {

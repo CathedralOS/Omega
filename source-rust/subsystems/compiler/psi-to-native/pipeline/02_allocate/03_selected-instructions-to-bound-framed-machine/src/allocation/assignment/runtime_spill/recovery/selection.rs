@@ -28,7 +28,7 @@ impl<'ranges> FailedDomain<'ranges> {
     pub(crate) fn of_indexed(
         failure: &crate::allocation::RegisterHomeError,
         range_functions: &'ranges [std::sync::Arc<FunctionLiveRanges>],
-        batch_indices: &'ranges std::collections::BTreeMap<usize, BatchFunctionIndex>,
+        batch_indices: &'ranges [Option<BatchFunctionIndex>],
     ) -> Option<Self> {
         let (function, register, intrinsic) = match failure {
             crate::allocation::RegisterHomeError::NoCompatibleHome { function, register } => {
@@ -43,7 +43,7 @@ impl<'ranges> FailedDomain<'ranges> {
             _ => return None,
         };
         let function_ranges = range_functions.get(function)?;
-        let mut domain = if let Some(index) = batch_indices.get(&function) {
+        let mut domain = if let Some(index) = batch_indices.get(function).and_then(Option::as_ref) {
             Self::in_function_indexed(
                 function,
                 function_ranges,

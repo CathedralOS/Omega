@@ -466,10 +466,8 @@ fn recover_over_unsealed(
     let mut analysis_source = current.clone();
     let mut pending_pressure = initial_pending_pressure.clone();
     let mut current_facts = initial_facts.clone();
-    let mut batch_indices: std::collections::BTreeMap<usize, BatchFunctionIndex> =
-        std::collections::BTreeMap::new();
-    let mut rosters: std::collections::BTreeMap<usize, FunctionRoster> =
-        std::collections::BTreeMap::new();
+    let mut batch_indices: Vec<Option<BatchFunctionIndex>> = Vec::new();
+    let mut rosters: Vec<Option<FunctionRoster>> = Vec::new();
     let mut dominance = None;
     let mut round_had_single_failure = pending_pressure.is_empty();
     loop {
@@ -483,14 +481,15 @@ fn recover_over_unsealed(
             _ => None,
         };
         if let Some(func_idx) = failure_function
-            && !batch_indices.contains_key(&func_idx)
+            && batch_indices.get(func_idx).is_none_or(Option::is_none)
             && let Some(func_ranges) = current_facts.range_functions().get(func_idx)
         {
+            if func_idx >= batch_indices.len() {
+                batch_indices.resize_with(func_idx + 1, || None);
+            }
             let func_body = selected.plan().functions.get(func_idx);
-            batch_indices.insert(
-                func_idx,
-                BatchFunctionIndex::with_function(func_ranges, func_body),
-            );
+            batch_indices[func_idx] =
+                Some(BatchFunctionIndex::with_function(func_ranges, func_body));
         }
         let domain =
             FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);
@@ -510,7 +509,10 @@ fn recover_over_unsealed(
             .functions
             .get(pressured)
             .map_or(0, |body| body.virtual_registers.len());
-        let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
+        if pressured >= rosters.len() {
+            rosters.resize_with(pressured + 1, || None);
+        }
+        let roster: &mut FunctionRoster = rosters[pressured].get_or_insert_with(|| {
             FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
                 .for_target(environment.target().architecture)
         });

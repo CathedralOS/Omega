@@ -1,0 +1,205 @@
+use runtime_spill_selection.omg as sel;
+
+public trait RuntimeSpillSelectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_spill_candidate_ranking_and_capped_density()
+    satisfies RuntimeSpillSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Direct non-zero-relief cold value beats indirect, zero-relief, and hot loop values.
+    let c0_indirect: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 0u32,
+        direct_relief: 0u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 100u64,
+        is_member: false,
+        neighbor_degree: 20u64,
+        occurrences: 2u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let c1_zero_relief: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 1u32,
+        direct_relief: 2u64,
+        zero_relief: true,
+        loop_uses: 0u64,
+        live_points: 2u64,
+        is_member: true,
+        neighbor_degree: 5u64,
+        occurrences: 2u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let c2_hot_wide: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 2u32,
+        direct_relief: 3u64,
+        zero_relief: false,
+        loop_uses: 10u64,
+        live_points: 500u64,
+        is_member: false,
+        neighbor_degree: 12u64,
+        occurrences: 12u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let c3_warm_mid: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 3u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 2u64,
+        live_points: 64u64,
+        is_member: false,
+        neighbor_degree: 8u64,
+        occurrences: 4u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let c4_cold_long: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 4u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 40u64,
+        is_member: false,
+        neighbor_degree: 6u64,
+        occurrences: 2u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let cands: [|sel|::SpillCandidate; 5] = [
+        c0_indirect,
+        c1_zero_relief,
+        c2_hot_wide,
+        c3_warm_mid,
+        c4_cold_long
+    ];
+    let active: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+
+    // c4 (direct, non-zero-relief, loop_uses=0) wins overall.
+    require_ok(|sel|::select_best_spill_candidate(@cands[..], @active[..]) == 4u64);
+
+    // Once c4 is removed from active roster, c3 (2/64) beats c2 (10/64 because span is capped at 64).
+    let active_no_c4: [u32; 5] = [0u32, 1u32, 2u32, 3u32, |sel|::INVALID_POS];
+    require_ok(|sel|::select_best_spill_candidate(@cands[..], @active_no_c4[..]) == 3u64);
+    require_ok(|sel|::spill_candidate_precedes(c3_warm_mid, c2_hot_wide));
+    require_ok(!|sel|::spill_candidate_precedes(c2_hot_wide, c3_warm_mid));
+}
+
+public machine test_cold_headroom_selection_and_remat_classification()
+    satisfies RuntimeSpillSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    let c0: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 0u32,
+        direct_relief: 2u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 20u64,
+        is_member: false,
+        neighbor_degree: 10u64,
+        occurrences: 4u32,
+        remat_kind: |sel|::REMAT_CHEAP_IMMEDIATE
+    };
+    let c1: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 1u32,
+        direct_relief: 3u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 30u64,
+        is_member: false,
+        neighbor_degree: 15u64,
+        occurrences: 5u32,
+        remat_kind: |sel|::REMAT_IMMEDIATE
+    };
+    let c2: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 2u32,
+        direct_relief: 4u64,
+        zero_relief: false,
+        loop_uses: 1u64,
+        live_points: 50u64,
+        is_member: false,
+        neighbor_degree: 99u64,
+        occurrences: 2u32,
+        remat_kind: |sel|::REMAT_FRAME_ADDRESS
+    };
+    let c3: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 3u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 80u64,
+        is_member: false,
+        neighbor_degree: 15u64,
+        occurrences: 3u32,
+        remat_kind: |sel|::REMAT_FRAME_ADDRESS
+    };
+    let cands: [|sel|::SpillCandidate; 4] = [c0, c1, c2, c3];
+    let active: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    mutable out: [u64; 2] = [0u64, 0u64];
+    let picked: u64 = |sel|::select_cold_headroom_candidates(@cands[..], @active[..], @mutable out[..], 2u64);
+    require_ok(picked == 2u64);
+    // c1 (deg=15, relief=3) first, c3 (deg=15, relief=1) second; c2 excluded by loop_uses=1.
+    require_ok(out[0u64] == 1u64);
+    require_ok(out[1u64] == 3u64);
+
+    // Preemptive rematerialization eligibility thresholds.
+    require_ok(|sel|::is_preemptive_remat_eligible(c0));
+    require_ok(!|sel|::is_preemptive_remat_eligible(c1));
+    require_ok(|sel|::is_preemptive_remat_eligible(c3));
+
+    // AArch64 movz/movn single-halfword checks (matching Rust unit test).
+    require_ok(|sel|::is_single_halfword_immediate(0u64));
+    require_ok(|sel|::is_single_halfword_immediate(1u64));
+    require_ok(|sel|::is_single_halfword_immediate(1u64 << 26u64));
+    require_ok(|sel|::is_single_halfword_immediate(18446744073709551615u64));
+    require_ok(!|sel|::is_single_halfword_immediate(65537u64));
+
+    // x86-64 cheap immediate checks (u32 and sign-extended i32).
+    require_ok(|sel|::is_cheap_x86_64_immediate(4294967295u64));
+    require_ok(|sel|::is_cheap_x86_64_immediate(18446744073709551615u64));
+    require_ok(!|sel|::is_cheap_x86_64_immediate(4294967296u64));
+}
+
+public machine test_dense_attempt_progression_and_roster_removal()
+    satisfies RuntimeSpillSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable attempted: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    require_ok(|sel|::next_no_candidate_recovery_action(@mutable attempted[..], 2u32) == |sel|::ACTION_TRY_STANDARD);
+    require_ok(|sel|::next_no_candidate_recovery_action(@mutable attempted[..], 2u32) == |sel|::ACTION_TRY_PER_USE);
+    require_ok(|sel|::next_no_candidate_recovery_action(@mutable attempted[..], 2u32) == |sel|::ACTION_EXHAUSTED);
+    // Register 1 remains independent.
+    require_ok(|sel|::next_no_candidate_recovery_action(@mutable attempted[..], 1u32) == |sel|::ACTION_TRY_STANDARD);
+
+    mutable active_pos: [u32; 3] = [0u32, 1u32, 2u32];
+    let split_inadmissible: [bool; 3] = [false, true, false];
+    let remat_inadmissible: [bool; 3] = [false, false, true];
+    let s0: |sel|::RosterSummary = |sel|::RosterSummary { remaining_split: 2u64, remaining_remat: 2u64 };
+    let s1: |sel|::RosterSummary = |sel|::roster_remove_register(@mutable active_pos[..], @split_inadmissible[..], @remat_inadmissible[..], s0, 1u32);
+    require_ok(s1.remaining_split == 2u64);
+    require_ok(s1.remaining_remat == 1u64);
+    // Removing reg 1 again is a no-op.
+    let s2: |sel|::RosterSummary = |sel|::roster_remove_register(@mutable active_pos[..], @split_inadmissible[..], @remat_inadmissible[..], s1, 1u32);
+    require_ok(s2.remaining_split == 2u64);
+    require_ok(s2.remaining_remat == 1u64);
+    let s3: |sel|::RosterSummary = |sel|::roster_remove_register(@mutable active_pos[..], @split_inadmissible[..], @remat_inadmissible[..], s2, 0u32);
+    require_ok(s3.remaining_split == 1u64);
+    require_ok(s3.remaining_remat == 0u64);
+}
