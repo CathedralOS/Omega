@@ -72,7 +72,11 @@ pub(super) fn merge_provenance_into(
 ) {
     let source = source.into_data();
     let mut ops = source.operations;
-    ops.extend(std::mem::take(&mut target.operations));
+    for op in std::mem::take(&mut target.operations) {
+        if !ops.contains(&op) {
+            ops.push(op);
+        }
+    }
     target.operations = ops;
     let mut work = source.work;
     for item in std::mem::take(&mut target.work) {
