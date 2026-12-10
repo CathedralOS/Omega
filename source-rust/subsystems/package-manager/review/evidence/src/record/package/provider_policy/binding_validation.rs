@@ -86,7 +86,6 @@ impl PackagePolicyProviderBinding {
                 if let Some(evaluated) = evaluated {
                     if evaluated.target != target.identity().as_str()
                         || !matches!(target, TargetProfile::LinuxArm64 | TargetProfile::LinuxX64)
-                        || u32::try_from(*number).is_err()
                     {
                         return Err("evaluated provider syscall has an invalid target or number");
                     }

@@ -71,19 +71,18 @@ impl PackagePolicySelectedProviders {
                 }
             }
             super::validate_service_methods(&plan.methods, &plan.schema_declaration, self.target)?;
+            ordered_by(&plan.rows, |a, b| a.requirement.cmp(&b.requirement))?;
             for method in &plan.methods {
-                let mut rows = plan
+                let Ok(index) = plan
                     .rows
-                    .iter()
-                    .filter(|row| row.requirement == method.requirement);
-                let Some(row) = rows.next() else {
+                    .binary_search_by(|row| row.requirement.cmp(&method.requirement))
+                else {
                     return Err("provider method does not have one exact realization row");
                 };
-                if rows.next().is_some() || row.method != method.name {
+                if plan.rows[index].method != method.name {
                     return Err("provider row changes its method spelling");
                 }
             }
-            ordered_by(&plan.rows, |a, b| a.requirement.cmp(&b.requirement))?;
             for row in &plan.rows {
                 row.requirement.validate_resolved()?;
                 match &row.realization {
@@ -131,8 +130,11 @@ impl PackagePolicySelectedProviders {
                         }
                     }
                 }
-                if row.requirement_lifetime_partition
-                    != normalize_requirement_lifetime_partition(&row.requirement_lifetime_partition)
+                if !row.requirement_lifetime_partition.is_empty()
+                    && row.requirement_lifetime_partition
+                        != normalize_requirement_lifetime_partition(
+                            &row.requirement_lifetime_partition,
+                        )
                 {
                     return Err("provider lifetime partition is not normalized");
                 }
@@ -143,7 +145,7 @@ impl PackagePolicySelectedProviders {
                     if reach
                         .resolved
                         .iter()
-                        .any(|actual| !reach.upper_bound.contains(actual))
+                        .any(|actual| reach.upper_bound.binary_search(actual).is_err())
                     {
                         return Err("provider installation reach exceeds its upper bound");
                     }
@@ -192,10 +194,20 @@ impl PackagePolicySelectedProviders {
                     || plan.provider_type_declaration.as_ref()
                         != Some(&family.provider_type_declaration)
                     || plan.schema_declaration != coordinate.operator_declaration
-                    || !plan.rows.iter().any(|row| {
-                        row.requirement.owner == coordinate.operator_declaration.owner
-                            && row.requirement.path == coordinate.requirement_identity
-                    })
+                    || plan
+                        .rows
+                        .binary_search_by(|row| {
+                            row.requirement
+                                .owner
+                                .cmp(&coordinate.operator_declaration.owner)
+                                .then_with(|| {
+                                    row.requirement
+                                        .path
+                                        .as_str()
+                                        .cmp(coordinate.requirement_identity.as_str())
+                                })
+                        })
+                        .is_err()
                     || coordinate.operator_declaration != family.family_identity
                 {
                     return Err(
@@ -209,10 +221,17 @@ impl PackagePolicySelectedProviders {
                         == Some(&family.provider_type_declaration)
             }) {
                 for row in &plan.rows {
-                    if !family.coordinates.iter().any(|coordinate| {
-                        coordinate.plan_index as usize == index
-                            && coordinate.requirement_identity == row.requirement.path
-                    }) {
+                    if !family
+                        .coordinates
+                        .binary_search_by(|coordinate| {
+                            (
+                                &coordinate.requirement_identity,
+                                &coordinate.operator_declaration,
+                            )
+                                .cmp(&(&row.requirement.path, &plan.schema_declaration))
+                        })
+                        .is_ok_and(|pos| family.coordinates[pos].plan_index as usize == index)
+                    {
                         return Err(
                             "internal compiler error: provider family is missing a selected declaration ID",
                         );
