@@ -2144,7 +2144,7 @@ machine lower_contract_arith_cmp(
             _ -> |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
         };
         transition lhs.val_id > 0 && rhs.val_id > 0 {
-            true -> emit_cmp_pair(prog, lhs, rhs, ck, false, pos, ir),
+            true -> emit_cmp_pair(prog, lhs, rhs, ck, false, false, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos)
         }
     }
@@ -2198,24 +2198,56 @@ machine lower_contract_arith_cmp(
             |lcor|::ctok_len(ts, lhs.next_tok + 3),
             "length"
         );
+        // A record field named length keeps its declared carrier. Only a slice
+        // length permits comparing a narrower index with a u64 extent.
         let rhs_exp: u16 = match rhs_is_len {
-            true -> |fir|::TY_U64,
+            true -> |fir|::TY_NONE,
             _ -> lhs.type_id
         };
         let rhs: |lcor|::ExprResult = lower_contract_arith_sub(src, prog, ts, lhs.next_tok + 1, base, rhs_exp, subst_did, subst_ca, res_vid, rval_sub, ir);
-        let rhs_inst: u64 = match signed_in_contract && rhs_is_len && lhs.next_tok < 4091 && rhs.next_tok == lhs.next_tok + 4 && rhs.val_id > 0
-                && rhs.val_id < |fir|::MAX_VALS {
-            true -> ir.vals[rhs.val_id].def_inst,
+        let slice_length_cmp: bool = rhs_is_len && slice_extent_origin(ir, rhs.val_id, |fir|::MAX_INSTS);
+        let signed_length_cmp: bool = slice_length_cmp && signed_in_contract && lhs.next_tok < 4091 && rhs.next_tok == lhs.next_tok + 4;
+        emit_cmp_pair(prog, lhs, rhs, k, slice_length_cmp && lhs_narrow_u, signed_length_cmp, pos, ir)
+    }
+    // The source begins with subject.length. Follow the left operand of any
+    // enclosing arithmetic to tell a slice extent from a record field read.
+    machine slice_extent_origin(
+        ir: @|fir|::FlatIR,
+        vid: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let inst: u64 = match vid > 0 && vid < |fir|::MAX_VALS {
+            true -> ir.vals[vid].def_inst,
             _ -> 0
         };
-        let signed_length_cmp: bool = rhs_inst > 0 && rhs_inst < |fir|::MAX_INSTS && (ir.insts[rhs_inst].op == |fir|::OP_SLICE_LEN || ir.insts[rhs_inst].op == |fir|::OP_CONST_INT);
-        emit_cmp_pair(prog, lhs, rhs, k, signed_length_cmp, pos, ir)
+        transition inst > 0 && inst < before && inst < |fir|::MAX_INSTS && inst <= ir.inst_count {
+            true -> inspect(ir, inst),
+            _ -> false
+        }
+        machine inspect(
+            ir: @|fir|::FlatIR,
+            inst: u64
+        ) -> bool
+            requires inst < |fir|::MAX_INSTS
+            terminates?
+        {
+            let op: |fir|::Inst = ir.insts[inst];
+            transition {
+                op.op == |fir|::OP_SLICE_LEN || op.op == |fir|::OP_CONST_INT -> true,
+                op.op == |fir|::OP_ADD_TRAP || op.op == |fir|::OP_SUB_TRAP || op.op == |fir|::OP_MUL_TRAP || op.op == |fir|::OP_DIV_TRAP || op.op == |fir|::OP_MOD_TRAP ->
+                    slice_extent_origin(ir, op.arg0, inst),
+                _ -> false
+            }
+        }
     }
     machine emit_cmp_pair(
         prog: @|pops|::ProgramArena,
         lhs: |lcor|::ExprResult,
         rhs: |lcor|::ExprResult,
         k: u16,
+        unsigned_length_cmp: bool,
         signed_length_cmp: bool,
         pos: u64,
         ir: @mutable |fir|::FlatIR
@@ -2224,7 +2256,7 @@ machine lower_contract_arith_cmp(
     {
         let lt: u16 = |fir|::strip_domains(prog, lhs.type_id);
         let rt: u16 = |fir|::strip_domains(prog, rhs.type_id);
-        let widen_l: bool = rhs.val_id > 0 && rt == |fir|::TY_U64 && (lt == |fir|::TY_U8 || lt == |fir|::TY_U16 || lt == |fir|::TY_U32);
+        let widen_l: bool = unsigned_length_cmp && rhs.val_id > 0 && rt == |fir|::TY_U64;
         let lv: u64 = match widen_l {
             true -> |lcor|::emit_val_inst_local(|fir|::OP_CAST, |fir|::TY_U64, lhs.val_id, 0, 0, pos, ir),
             _ -> lhs.val_id
