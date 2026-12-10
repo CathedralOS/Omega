@@ -1,0 +1,571 @@
+// 1:1 port of asynchronous callback worker mutation analysis
+// (source-rust/.../storage/synchronization/async_workers.rs).
+
+public const REACH_UNREACHABLE: u64 = 0u64;
+public const REACH_CONDITIONAL: u64 = 1u64;
+public const REACH_WAIT_GATED: u64 = 2u64;
+public const REACH_ENTRY_MUST: u64 = 3u64;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_REFERENT: u64 = 2u64;
+public const SEG_DYNAMIC: u64 = 3u64;
+
+public const EVENT_LOAD: u64 = 0u64;
+public const EVENT_STORE: u64 = 1u64;
+public const EVENT_SWAP: u64 = 2u64;
+public const EVENT_RMW_ENABLE: u64 = 3u64;
+public const EVENT_RMW_OTHER: u64 = 4u64;
+public const EVENT_CAS: u64 = 5u64;
+
+public const NO_UNIQUE_ACTUAL: u64 = 9999u64;
+public const NO_BLOCK: u64 = 9999u64;
+
+public data PathSeg [copy] {
+    kind: u64;
+    id: u64;
+}
+
+public data NormPath [copy] {
+    valid: bool;
+    len: u64;
+    s0_kind: u64;
+    s0_id: u64;
+    s1_kind: u64;
+    s1_id: u64;
+    s2_kind: u64;
+    s2_id: u64;
+    s3_kind: u64;
+    s3_id: u64;
+}
+
+public data BlockDesc [copy] {
+    in_cycle: bool;
+    has_trap_before_block: bool;
+    has_blocking_call: bool;
+    is_unconditional_jump: bool;
+    jump_target: u64;
+    succ_a: u64;
+    succ_b: u64;
+}
+
+machine empty_norm_path(
+) -> NormPath {
+    NormPath {
+        valid: true,
+        len: 0u64,
+        s0_kind: 0u64,
+        s0_id: 0u64,
+        s1_kind: 0u64,
+        s1_id: 0u64,
+        s2_kind: 0u64,
+        s2_id: 0u64,
+        s3_kind: 0u64,
+        s3_id: 0u64
+    }
+}
+
+machine invalid_norm_path(
+) -> NormPath {
+    NormPath {
+        valid: false,
+        len: 0u64,
+        s0_kind: 0u64,
+        s0_id: 0u64,
+        s1_kind: 0u64,
+        s1_id: 0u64,
+        s2_kind: 0u64,
+        s2_id: 0u64,
+        s3_kind: 0u64,
+        s3_id: 0u64
+    }
+}
+
+machine push_norm_seg(
+    p: NormPath,
+    kind: u64,
+    id: u64
+) -> NormPath {
+    transition (!p.valid) {
+        true -> p,
+        false -> {
+            transition (p.len == 0u64) {
+                true ->
+                    NormPath {
+                        valid: true,
+                        len: 1u64,
+                        s0_kind: kind,
+                        s0_id: id,
+                        s1_kind: p.s1_kind,
+                        s1_id: p.s1_id,
+                        s2_kind: p.s2_kind,
+                        s2_id: p.s2_id,
+                        s3_kind: p.s3_kind,
+                        s3_id: p.s3_id
+                    },
+                false -> {
+                    transition (p.len == 1u64) {
+                        true ->
+                            NormPath {
+                                valid: true,
+                                len: 2u64,
+                                s0_kind: p.s0_kind,
+                                s0_id: p.s0_id,
+                                s1_kind: kind,
+                                s1_id: id,
+                                s2_kind: p.s2_kind,
+                                s2_id: p.s2_id,
+                                s3_kind: p.s3_kind,
+                                s3_id: p.s3_id
+                            },
+                        false -> {
+                            transition (p.len == 2u64) {
+                                true ->
+                                    NormPath {
+                                        valid: true,
+                                        len: 3u64,
+                                        s0_kind: p.s0_kind,
+                                        s0_id: p.s0_id,
+                                        s1_kind: p.s1_kind,
+                                        s1_id: p.s1_id,
+                                        s2_kind: kind,
+                                        s2_id: id,
+                                        s3_kind: p.s3_kind,
+                                        s3_id: p.s3_id
+                                    },
+                                false -> {
+                                    transition (p.len == 3u64) {
+                                        true ->
+                                            NormPath {
+                                                valid: true,
+                                                len: 4u64,
+                                                s0_kind: p.s0_kind,
+                                                s0_id: p.s0_id,
+                                                s1_kind: p.s1_kind,
+                                                s1_id: p.s1_id,
+                                                s2_kind: p.s2_kind,
+                                                s2_id: p.s2_id,
+                                                s3_kind: kind,
+                                                s3_id: id
+                                            },
+                                        false -> invalid_norm_path()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `normalize_path` + `append_path`: strips `SEG_REFERENT`,
+/// refuses dynamic/case segments, and appends directly into `prefix`.
+public machine append_normalized_path(
+    prefix: NormPath,
+    suffix: @[PathSeg]
+) -> NormPath {
+    transition (!prefix.valid) {
+        true -> prefix,
+        false -> append_norm_loop(prefix, suffix, 0u64)
+    }
+}
+
+public machine normalize_path(
+    segs: @[PathSeg]
+) -> NormPath {
+    append_normalized_path(empty_norm_path(), segs)
+}
+
+machine append_norm_loop(
+    acc: NormPath,
+    segs: @[PathSeg],
+    idx: u64
+) -> NormPath
+    requires idx <= segs.length
+    terminates by segs.length - idx
+{
+    transition (idx < segs.length) {
+        false -> acc,
+        true -> {
+            let s: PathSeg = segs[idx];
+            transition (s.kind == SEG_REFERENT) {
+                true -> append_norm_loop(acc, segs, idx + 1u64),
+                false -> {
+                    transition (s.kind == SEG_FIELD || s.kind == SEG_FIXED_INDEX) {
+                        false -> invalid_norm_path(),
+                        true -> {
+                            let next: NormPath = push_norm_seg(acc, s.kind, s.id);
+                            transition (next.valid) {
+                                false -> next,
+                                true -> append_norm_loop(next, segs, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of enabling atomic write classification (`async_workers.rs:700-721`).
+public machine is_enabling_atomic_write(
+    event_kind: u64,
+    has_known_scalar: bool,
+    scalar_is_nonzero: bool
+) -> bool {
+    transition (event_kind == EVENT_STORE || event_kind == EVENT_SWAP) {
+        true -> true,
+        false -> {
+            transition (event_kind == EVENT_RMW_ENABLE) {
+                true -> {
+                    has_known_scalar && scalar_is_nonzero
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+/// 1:1 port of wait-gated observation classification (`async_workers.rs:737-743`).
+public machine is_wait_gated_observation(
+    reach_state: u64,
+    event_kind: u64
+) -> bool {
+    reach_state == REACH_WAIT_GATED && (event_kind == EVENT_LOAD || event_kind == EVENT_CAS)
+}
+
+/// 1:1 port of `callee_state` transition (`async_workers.rs:661-673`).
+public machine callee_reach_state(
+    call_state: u64,
+    callee_terminates: bool,
+    callee_in_call_cycle: bool
+) -> u64 {
+    transition (call_state == REACH_ENTRY_MUST) {
+        false -> call_state,
+        true -> {
+            transition (callee_terminates || !callee_in_call_cycle) {
+                true -> REACH_ENTRY_MUST,
+                false -> REACH_WAIT_GATED
+            }
+        }
+    }
+}
+
+public machine merge_reach_state(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+/// Zero-alloc unique borrowed actual matcher (`async_workers.rs:79-94`).
+/// Returns the unique matching index, or `NO_UNIQUE_ACTUAL` if 0 or >= 2 match.
+public machine match_unique_borrowed_actual(
+    formal_ty: u64,
+    actual_types: @[u64],
+    actual_is_owned: @[bool]
+) -> u64
+    requires actual_types.length == actual_is_owned.length
+{
+    match_unique_loop(formal_ty, actual_types, actual_is_owned, 0u64, NO_UNIQUE_ACTUAL)
+}
+
+machine match_unique_loop(
+    formal_ty: u64,
+    actual_types: @[u64],
+    actual_is_owned: @[bool],
+    idx: u64,
+    found: u64
+) -> u64
+    requires actual_types.length == actual_is_owned.length
+    requires idx <= actual_types.length
+    terminates by actual_types.length - idx
+{
+    transition (idx < actual_types.length) {
+        false -> found,
+        true -> {
+            let owned: bool = actual_is_owned[idx];
+            let aty: u64 = actual_types[idx];
+            transition (!owned && aty == formal_ty) {
+                false -> match_unique_loop(formal_ty, actual_types, actual_is_owned, idx + 1u64, found),
+                true -> {
+                    transition (found == NO_UNIQUE_ACTUAL) {
+                        true -> match_unique_loop(formal_ty, actual_types, actual_is_owned, idx + 1u64, idx),
+                        false -> NO_UNIQUE_ACTUAL
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 2-bit packed block state helpers (supports up to 32 blocks per machine).
+machine bit_get(
+    mask: u64,
+    slot: u64
+) -> bool
+    requires slot < 32u64
+{
+    ((mask >> slot) & 1u64) != 0u64
+}
+
+machine bit_set(
+    mask: u64,
+    slot: u64
+) -> u64
+    requires slot < 32u64
+{
+    mask | (1u64 << slot)
+}
+
+public machine reach_state_at(
+    packed_states: u64,
+    slot: u64
+) -> u64
+    requires slot < 32u64
+{
+    let shift: u64 = slot * 2u64;
+    (packed_states >> shift) & 3u64
+}
+
+machine reach_state_set(
+    packed_states: u64,
+    slot: u64,
+    state: u64
+) -> u64
+    requires slot < 32u64
+{
+    let shift: u64 = slot * 2u64;
+    let old_bits: u64 = (packed_states >> shift) & 3u64;
+    let new_bits: u64 = state & 3u64;
+    (packed_states ^ (old_bits << shift)) ^ (new_bits << shift)
+}
+
+machine add_succ_bit(
+    mask: u64,
+    target: u64,
+    count: u64
+) -> u64 {
+    transition (target < count && target < 32u64) {
+        true -> bit_set(mask, target),
+        false -> mask
+    }
+}
+
+machine reachable_step(
+    blocks: @[BlockDesc],
+    idx: u64,
+    reached: u64
+) -> u64
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition (idx < blocks.length) {
+        false -> reached,
+        true -> {
+            transition (idx < 32u64) {
+                false -> reachable_step(blocks, idx + 1u64, reached),
+                true -> {
+                    transition (bit_get(reached, idx)) {
+                        false -> reachable_step(blocks, idx + 1u64, reached),
+                        true -> {
+                            let b: BlockDesc = blocks[idx];
+                            let r1: u64 = add_succ_bit(reached, b.succ_a, blocks.length);
+                            let r2: u64 = add_succ_bit(r1, b.succ_b, blocks.length);
+                            let r3: u64 = add_succ_bit(r2, b.jump_target, blocks.length);
+                            reachable_step(blocks, idx + 1u64, r3)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_reachable_mask(
+    blocks: @[BlockDesc],
+    reached: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> reached,
+        false -> {
+            let nxt: u64 = reachable_step(blocks, 0u64, reached);
+            transition (nxt == reached) {
+                true -> reached,
+                false -> compute_reachable_mask(blocks, nxt, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine fill_all_reachable(
+    reached: u64,
+    state: u64,
+    idx: u64,
+    count: u64,
+    packed: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> packed,
+        true -> {
+            transition (idx < 32u64) {
+                false -> fill_all_reachable(reached, state, idx + 1u64, count, packed),
+                true -> {
+                    transition (bit_get(reached, idx) && reach_state_at(packed, idx) == REACH_UNREACHABLE) {
+                        true -> fill_all_reachable(reached, state, idx + 1u64, count, reach_state_set(packed, idx, state)),
+                        false -> fill_all_reachable(reached, state, idx + 1u64, count, packed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PrefixRes [copy] {
+    packed_states: u64;
+    wait_seeds: u64;
+}
+
+machine walk_entry_must_prefix(
+    blocks: @[BlockDesc],
+    cur: u64,
+    packed: u64,
+    wait_seeds: u64,
+    fuel: u64
+) -> PrefixRes
+    terminates by fuel
+{
+    transition (fuel == 0u64 || cur >= blocks.length || cur >= 32u64) {
+        true -> PrefixRes { packed_states: packed, wait_seeds: wait_seeds },
+        false -> {
+            let b: BlockDesc = blocks[cur];
+            transition (b.in_cycle) {
+                true -> PrefixRes { packed_states: packed, wait_seeds: bit_set(wait_seeds, cur) },
+                false -> {
+                    transition (reach_state_at(packed, cur) != REACH_UNREACHABLE) {
+                        true -> PrefixRes { packed_states: packed, wait_seeds: wait_seeds },
+                        false -> {
+                            let p1: u64 = reach_state_set(packed, cur, REACH_ENTRY_MUST);
+                            transition (b.has_trap_before_block) {
+                                true -> PrefixRes { packed_states: p1, wait_seeds: wait_seeds },
+                                false -> {
+                                    transition (b.has_blocking_call) {
+                                        true -> {
+                                            let w1: u64 = add_succ_bit(wait_seeds, b.succ_a, blocks.length);
+                                            let w2: u64 = add_succ_bit(w1, b.succ_b, blocks.length);
+                                            let w3: u64 = add_succ_bit(w2, b.jump_target, blocks.length);
+                                            PrefixRes { packed_states: p1, wait_seeds: w3 }
+                                        },
+                                        false -> {
+                                            transition (b.is_unconditional_jump && b.jump_target < blocks.length && b.jump_target < 32u64) {
+                                                false -> PrefixRes { packed_states: p1, wait_seeds: wait_seeds },
+                                                true -> {
+                                                    let jt: u64 = b.jump_target;
+                                                    let target_block: BlockDesc = blocks[jt];
+                                                    transition (target_block.in_cycle) {
+                                                        true -> PrefixRes { packed_states: p1, wait_seeds: bit_set(wait_seeds, jt) },
+                                                        false -> walk_entry_must_prefix(blocks, jt, p1, wait_seeds, fuel - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mark_wait_gated_step(
+    blocks: @[BlockDesc],
+    idx: u64,
+    packed: u64,
+    seeds: u64
+) -> PrefixRes
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition (idx < blocks.length) {
+        false -> PrefixRes { packed_states: packed, wait_seeds: seeds },
+        true -> {
+            transition (idx < 32u64) {
+                false -> mark_wait_gated_step(blocks, idx + 1u64, packed, seeds),
+                true -> {
+                    transition (bit_get(seeds, idx) && reach_state_at(packed, idx) == REACH_UNREACHABLE) {
+                        false -> mark_wait_gated_step(blocks, idx + 1u64, packed, seeds),
+                        true -> {
+                            let p1: u64 = reach_state_set(packed, idx, REACH_WAIT_GATED);
+                            let b: BlockDesc = blocks[idx];
+                            let s1: u64 = add_succ_bit(seeds, b.succ_a, blocks.length);
+                            let s2: u64 = add_succ_bit(s1, b.succ_b, blocks.length);
+                            let s3: u64 = add_succ_bit(s2, b.jump_target, blocks.length);
+                            mark_wait_gated_step(blocks, idx + 1u64, p1, s3)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine flood_wait_gated(
+    blocks: @[BlockDesc],
+    packed: u64,
+    seeds: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> packed,
+        false -> {
+            let res: PrefixRes = mark_wait_gated_step(blocks, 0u64, packed, seeds);
+            transition (res.packed_states == packed && res.wait_seeds == seeds) {
+                true -> packed,
+                false -> flood_wait_gated(blocks, res.packed_states, res.wait_seeds, fuel - 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `block_reach_states` in `async_workers.rs`.
+/// Returns 2-bit packed `REACH_*` per block slot (inspect with `reach_state_at`).
+public machine compute_block_reach_states(
+    blocks: @[BlockDesc],
+    entry_slot: u64,
+    caller_state: u64
+) -> u64 {
+    transition (entry_slot >= blocks.length || entry_slot >= 32u64) {
+        true -> 0u64,
+        false -> {
+            let reached: u64 = compute_reachable_mask(blocks, bit_set(0u64, entry_slot), 32u64);
+            transition (caller_state != REACH_ENTRY_MUST) {
+                true -> fill_all_reachable(reached, caller_state, 0u64, blocks.length, 0u64),
+                false -> {
+                    let pref: PrefixRes = walk_entry_must_prefix(blocks, entry_slot, 0u64, 0u64, 32u64);
+                    let after_wg: u64 = flood_wait_gated(blocks, pref.packed_states, pref.wait_seeds, 32u64);
+                    fill_all_reachable(reached, REACH_CONDITIONAL, 0u64, blocks.length, after_wg)
+                }
+            }
+        }
+    }
+}

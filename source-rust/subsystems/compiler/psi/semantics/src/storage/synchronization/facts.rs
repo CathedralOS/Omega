@@ -31,7 +31,23 @@ impl<K: Ord, V> Facts<K, V> {
         self.0.iter().map(|(key, value)| (key, value))
     }
 
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(super) fn as_slice(&self) -> &[(K, V)] {
+        &self.0
+    }
+
+    pub(super) fn rows_mut(&mut self) -> &mut Vec<(K, V)> {
+        &mut self.0
+    }
+
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.0.last().is_some_and(|last| last.0 < key) {
+            self.0.push((key, value));
+            return None;
+        }
         match self.0.binary_search_by(|row| row.0.cmp(&key)) {
             Ok(i) => Some(std::mem::replace(&mut self.0[i].1, value)),
             Err(i) => {
@@ -42,6 +58,11 @@ impl<K: Ord, V> Facts<K, V> {
     }
 
     pub fn get_or_insert_with(&mut self, key: K, create: impl FnOnce() -> V) -> &mut V {
+        if self.0.last().is_some_and(|last| last.0 < key) {
+            let index = self.0.len();
+            self.0.push((key, create()));
+            return &mut self.0[index].1;
+        }
         let index = self
             .0
             .binary_search_by(|row| row.0.cmp(&key))
@@ -65,7 +86,9 @@ impl<K: Ord, V> Facts<K, V> {
 impl<K: Ord, V> FromIterator<(K, V)> for Facts<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(rows: I) -> Self {
         let mut ordered: Vec<_> = rows.into_iter().collect();
-        ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if ordered.len() > 1 {
+            ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
         Self(ordered)
     }
 }
