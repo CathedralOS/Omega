@@ -1,0 +1,217 @@
+// 1:1 Omega port of `ModuleSummaries` machine rank lookup, transitive
+// invalidation on `from_reusable`, and `serves` checks from
+// `source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/module_summaries.rs`.
+
+public const SLOT_BORROWED_STORAGE: u64 = 0u64;
+public const SLOT_OTHER: u64 = 1u64;
+
+public data MachineRoster [copy] {
+    len: u64;
+    ids: [u64; 8];
+}
+
+public data SummaryGraph [copy] {
+    len: u64;
+    published_mask: u64;
+    callee_masks: [u64; 8];
+}
+
+public data ServesCheckInput [copy] {
+    slot_kind: u64;
+    has_family: bool;
+    row_has_family: bool;
+    family_matches: bool;
+    types_ptr_eq: bool;
+    nominal_calls_ptr_eq: bool;
+    all_rows_in_roster: bool;
+    any_row_dynamic: bool;
+}
+
+machine binary_search_machine(
+    roster: MachineRoster,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires roster.len <= 8u64
+    requires lo <= 8u64
+    requires hi <= 8u64
+    requires fuel <= 8u64
+    terminates by fuel
+{
+    transition (fuel == 0u64 || lo >= hi) {
+        true -> 8u64,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            let cur: u64 = roster.ids[mid];
+            transition (cur == target) {
+                true -> mid,
+                false -> {
+                    transition (cur < target) {
+                        true -> binary_search_machine(roster, target, mid + 1u64, hi, fuel - 1u64),
+                        false -> binary_search_machine(roster, target, lo, mid, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `machine_rank`: O(1) contiguous probe before binary search fallback.
+public machine lookup_machine_rank(
+    roster: MachineRoster,
+    target: u64
+) -> u64
+    requires roster.len <= 8u64
+{
+    transition (roster.len == 0u64) {
+        true -> 8u64,
+        false -> {
+            let first_id: u64 = roster.ids[0u64];
+            transition (target >= first_id) {
+                true -> {
+                    let offset: u64 = target -first_id;
+                    transition (offset < roster.len) {
+                        true -> {
+                            transition (offset < 8u64) {
+                                true -> {
+                                    transition (roster.ids[offset] == target) {
+                                        true -> offset,
+                                        false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+                                    }
+                                },
+                                false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+                            }
+                        },
+                        false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+                    }
+                },
+                false -> binary_search_machine(roster, target, 0u64, roster.len, 8u64)
+            }
+        }
+    }
+}
+
+machine bit_at(
+    rank: u64
+) -> u64
+    requires rank < 8u64
+{
+    transition (rank == 0u64) {
+        true -> 1u64,
+        false -> {
+            transition (rank == 1u64) {
+                true -> 2u64,
+                false -> {
+                    transition (rank == 2u64) {
+                        true -> 4u64,
+                        false -> {
+                            transition (rank == 3u64) {
+                                true -> 8u64,
+                                false -> {
+                                    transition (rank == 4u64) {
+                                        true -> 16u64,
+                                        false -> {
+                                            transition (rank == 5u64) {
+                                                true -> 32u64,
+                                                false -> {
+                                                    transition (rank == 6u64) {
+                                                        true -> 64u64,
+                                                        false -> 128u64
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine invalidate_pass_step(
+    graph: SummaryGraph,
+    inv_mask: u64,
+    rank: u64
+) -> u64
+    requires graph.len <= 8u64
+    requires rank <= 8u64
+    terminates by 8u64 - rank
+{
+    transition (rank >= graph.len || rank >= 8u64) {
+        true -> inv_mask,
+        false -> {
+            let bit: u64 = bit_at(rank);
+            let already: bool = (inv_mask & bit) != 0u64;
+            let published: bool = (graph.published_mask & bit) != 0u64;
+            let calls_inv: bool = (graph.callee_masks[rank] & inv_mask) != 0u64;
+            transition (!already && published && calls_inv) {
+                true -> invalidate_pass_step(graph, inv_mask | bit, rank + 1u64),
+                false -> invalidate_pass_step(graph, inv_mask, rank + 1u64)
+            }
+        }
+    }
+}
+
+machine propagate_loop(
+    graph: SummaryGraph,
+    inv_mask: u64,
+    fuel: u64
+) -> u64
+    requires graph.len <= 8u64
+    requires fuel <= 8u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> inv_mask,
+        false -> {
+            let next_mask: u64 = invalidate_pass_step(graph, inv_mask, 0u64);
+            transition (next_mask == inv_mask) {
+                true -> inv_mask,
+                false -> propagate_loop(graph, next_mask, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ModuleSummaries::from_reusable`: returns surviving published summary bitmask
+// after clearing all mutated machines and every published summary transitively reaching them.
+public machine surviving_summaries_after_mutation(
+    graph: SummaryGraph,
+    mutated_mask: u64
+) -> u64
+    requires graph.len <= 8u64
+{
+    transition (mutated_mask == 0u64) {
+        true -> graph.published_mask,
+        false -> {
+            let full_inv: u64 = propagate_loop(graph, mutated_mask, 8u64);
+            graph.published_mask & (255u64 ^ (full_inv & 255u64))
+        }
+    }
+}
+
+// Mirrors `ModuleSummaries::serves`.
+public machine summaries_serves_check(
+    input: ServesCheckInput
+) -> bool {
+    transition (input.slot_kind != SLOT_BORROWED_STORAGE) {
+        true -> false,
+        false -> {
+            transition (input.has_family) {
+                true -> {
+                    input.row_has_family && input.family_matches && !input.any_row_dynamic
+                },
+                false -> {
+                    input.types_ptr_eq && input.nominal_calls_ptr_eq && input.all_rows_in_roster && !input.any_row_dynamic
+                }
+            }
+        }
+    }
+}

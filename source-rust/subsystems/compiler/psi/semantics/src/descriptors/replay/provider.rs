@@ -74,6 +74,9 @@ impl Replay<'_> {
         stored: &[DescriptorLifetimeDebt<DescriptorStoredOrigin>],
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<Vec<DescriptorLifetimeDebt<Origin>>> {
+        if stored.is_empty() {
+            return Some(Vec::new());
+        }
         let mut dependencies = BTreeSet::new();
         for dependency in stored {
             for captured in
@@ -113,10 +116,11 @@ impl Replay<'_> {
             &provider.lifetime_dependencies,
             reads,
         )?;
-        let mut invocations = vec![DescriptorInvocationSite {
+        let mut invocations = Vec::with_capacity(1 + provider.invocations.len());
+        invocations.push(DescriptorInvocationSite {
             machine: machine.id,
             owner: call.owner,
-        }];
+        });
         invocations.extend_from_slice(&provider.invocations);
         Some(OriginSet::singleton(Origin::Provider(
             DescriptorProviderOrigin {

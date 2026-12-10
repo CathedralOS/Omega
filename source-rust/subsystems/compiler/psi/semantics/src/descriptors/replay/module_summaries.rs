@@ -80,6 +80,17 @@ pub(crate) struct PublishedSummary {
     pub(crate) height: Option<usize>,
 }
 
+fn machine_rank(machines: &[MachineId], machine: MachineId) -> Option<usize> {
+    if let Some(&first) = machines.first()
+        && let Some(offset) = machine.get().checked_sub(first.get())
+        && let Ok(offset) = usize::try_from(offset)
+        && machines.get(offset) == Some(&machine)
+    {
+        return Some(offset);
+    }
+    machines.binary_search(&machine).ok()
+}
+
 impl<'m> ModuleSummaries<'m> {
     pub fn borrowed_storage(
         module: &'m TerminalModule,
@@ -100,8 +111,10 @@ impl<'m> ModuleSummaries<'m> {
         dynamic: Vec<MachineId>,
     ) -> Self {
         let mut machines = machines.into_iter().collect::<Vec<_>>();
-        machines.sort_unstable();
-        machines.dedup();
+        if machines.len() > 1 {
+            machines.sort_unstable();
+            machines.dedup();
+        }
         let published = machines.iter().map(|_| OnceLock::new()).collect();
         let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
         let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
@@ -157,7 +170,7 @@ impl<'m> ModuleSummaries<'m> {
             for &slot in mutated_slots {
                 if let Some(machine) = module.machines.get(slot) {
                     let id = machine.id;
-                    if let Ok(rank) = carried.machines.binary_search(&id)
+                    if let Some(rank) = machine_rank(&carried.machines, id)
                         && !invalidated[rank]
                     {
                         invalidated[rank] = true;
@@ -175,10 +188,8 @@ impl<'m> ModuleSummaries<'m> {
                         }
                         if let Some(entry) = slot.get()
                             && entry.callees.iter().any(|callee| {
-                                carried
-                                    .machines
-                                    .binary_search(callee)
-                                    .is_ok_and(|r| invalidated[r])
+                                machine_rank(&carried.machines, *callee)
+                                    .is_some_and(|r| invalidated[r])
                             })
                         {
                             invalidated[rank] = true;
@@ -259,7 +270,7 @@ impl<'m> ModuleSummaries<'m> {
     }
 
     fn rank(&self, machine: MachineId) -> Option<usize> {
-        self.machines.binary_search(&machine).ok()
+        machine_rank(&self.machines, machine)
     }
 
     pub(crate) fn get(&self, machine: MachineId) -> Option<&PublishedSummary> {

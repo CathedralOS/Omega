@@ -1,0 +1,115 @@
+use module_summaries.omg as ms;
+use input_debts_and_provider.omg as idp;
+
+public trait PsiSemanticsReplaySummariesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_machine_rank_fast_path_and_sparse_lookup()
+    satisfies PsiSemanticsReplaySummariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let dense: |ms|::MachineRoster = |ms|::MachineRoster {
+        len: 4u64,
+        ids: [10u64, 11u64, 12u64, 13u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let sparse: |ms|::MachineRoster = |ms|::MachineRoster {
+        len: 4u64,
+        ids: [10u64, 25u64, 100u64, 400u64, 0u64, 0u64, 0u64, 0u64]
+    };
+
+    assert_true(|ms|::lookup_machine_rank(dense, 10u64) == 0u64 && |ms|::lookup_machine_rank(dense, 12u64) == 2u64 && |ms|::lookup_machine_rank(dense, 15u64) == 8u64
+        && |ms|::lookup_machine_rank(sparse, 100u64) == 2u64 && |ms|::lookup_machine_rank(sparse, 400u64) == 3u64 && |ms|::lookup_machine_rank(sparse, 50u64) == 8u64);
+}
+
+machine test_reusable_summary_transitive_invalidation()
+    satisfies PsiSemanticsReplaySummariesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machines 0..4: 0 calls 1 (bit 1 -> 2), 1 calls 2 (bit 2 -> 4), 2 leaf, 3 independent leaf.
+    let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
+        len: 4u64,
+        published_mask: 15u64,
+        callee_masks: [2u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    // Mutating machine 2 (mask 4) transitively invalidates 2, 1, and 0; only machine 3 (mask 8) survives.
+    let surviving: u64 = |ms|::surviving_summaries_after_mutation(graph, 4u64);
+    let unchanged: u64 = |ms|::surviving_summaries_after_mutation(graph, 0u64);
+
+    let fam_ok: |ms|::ServesCheckInput = |ms|::ServesCheckInput {
+        slot_kind: |ms|::SLOT_BORROWED_STORAGE,
+        has_family: true,
+        row_has_family: true,
+        family_matches: true,
+        types_ptr_eq: false,
+        nominal_calls_ptr_eq: false,
+        all_rows_in_roster: false,
+        any_row_dynamic: false
+    };
+    let fam_dyn_bad: |ms|::ServesCheckInput = |ms|::ServesCheckInput {
+        slot_kind: |ms|::SLOT_BORROWED_STORAGE,
+        has_family: true,
+        row_has_family: true,
+        family_matches: true,
+        types_ptr_eq: true,
+        nominal_calls_ptr_eq: true,
+        all_rows_in_roster: true,
+        any_row_dynamic: true
+    };
+    let caller_ok: |ms|::ServesCheckInput = |ms|::ServesCheckInput {
+        slot_kind: |ms|::SLOT_BORROWED_STORAGE,
+        has_family: false,
+        row_has_family: false,
+        family_matches: false,
+        types_ptr_eq: true,
+        nominal_calls_ptr_eq: true,
+        all_rows_in_roster: true,
+        any_row_dynamic: false
+    };
+
+    assert_true(surviving == 8u64 && unchanged == 15u64 && |ms|::summaries_serves_check(fam_ok) && !|ms|::summaries_serves_check(fam_dyn_bad)
+        && |ms|::summaries_serves_check(caller_ok));
+}
+
+machine test_input_debts_symbolic_array_and_provider_chain()
+    satisfies PsiSemanticsReplaySummariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_rec: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_SHARED, false);
+    let owned_rec: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_OWNED, false);
+    let write_only: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_WRITE_ONLY, false);
+
+    let sym_expand: u64 = |idp|::symbolic_array_unknown_check(|idp|::UNKNOWN_SYMBOLIC_ARRAY, |idp|::ACCESS_SHARED, true, true);
+    let sym_mut_bad: u64 = |idp|::symbolic_array_unknown_check(|idp|::UNKNOWN_SYMBOLIC_ARRAY, |idp|::ACCESS_MUTABLE, true, true);
+
+    let callee_chain: |idp|::ProviderChain = |idp|::ProviderChain {
+        len: 2u64,
+        sites: [20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        dep_mask: 3u64
+    };
+    let extended: |idp|::ProviderChain = |idp|::substitute_provider_chain(10u64, callee_chain, 5u64);
+
+    assert_true(shared_rec.add_direct_parameter_debt && shared_rec.collect_borrowed_contents && !owned_rec.add_direct_parameter_debt && owned_rec.collect_borrowed_contents
+        && write_only.add_direct_parameter_debt && !write_only.collect_borrowed_contents && sym_expand == |idp|::SYM_EXPAND_ELEMENT && sym_mut_bad == |idp|::SYM_REJECT
+        && extended.len == 3u64 && extended.sites[0u64] == 10u64 && extended.sites[1u64] == 20u64 && extended.sites[2u64] == 30u64 && extended.dep_mask == 5u64);
+}
