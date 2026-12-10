@@ -5,20 +5,20 @@ public const DECL_NONE: u8 = 0;
 public const DECL_DATA: u8 = 1;
 public const DECL_MACHINE: u8 = 2;
 public const DECL_CONST: u8 = 3;
-public const DECL_ALIAS: u8 = 4;            // `data Name<...> = TypeExpr;`
-public const DECL_TRAIT: u8 = 5;            // `trait Name<...> { ... }`
-public const DECL_BOUNDARY: u8 = 6;         // `boundary trait Name<...> { ... }`
-public const DECL_SATISFIES: u8 = 7;        // `ImplName[<...>] satisfies Trait<...> { ... }`
-public const DECL_DOMAIN: u8 = 8;           // `domain Carrier::Name [requires ...] [dropped by ...];`
-public const DECL_MATH_DEF: u8 = 9;         // Top-level `let f(x: A): R = expr;` or `boundary let`
-public const DECL_CALLABLE_ALIAS: u8 = 10;  // `data H = machine(...) requires ... ensures ...;`
-public const DECL_MEASURE: u8 = 11;     // Package-private scalar or lexicographic measure.
+public const DECL_ALIAS: u8 = 4; // `data Name<...> = TypeExpr;`
+public const DECL_TRAIT: u8 = 5; // `trait Name<...> { ... }`
+public const DECL_BOUNDARY: u8 = 6; // `boundary trait Name<...> { ... }`
+public const DECL_SATISFIES: u8 = 7; // `ImplName[<...>] satisfies Trait<...> { ... }`
+public const DECL_DOMAIN: u8 = 8; // `domain Carrier::Name [requires ...] [dropped by ...];`
+public const DECL_MATH_DEF: u8 = 9; // Top-level `let f(x: A): R = expr;` or `boundary let`
+public const DECL_CALLABLE_ALIAS: u8 = 10; // `data H = machine(...) requires ... ensures ...;`
+public const DECL_MEASURE: u8 = 11; // Package-private scalar or lexicographic measure.
 
 // Proof-specific decl flags (stored in ProgramArena.decl_proof_flags[]):
-public const FLAG_IS_THEOREM: u8 = 16;      // Fact-only proof machine (0 emitted bytes)
-public const FLAG_IS_AXIOM: u8 = 32;        // `boundary let` assumption (noncomputable)
-public const FLAG_ASM_BODY: u8 = 64;        // Checked `asm machine` body (M18)
-public const FLAG_OPAQUE_INERT: u8 = 128;   // `Opaque` representation proved transitively Inert (M18)
+public const FLAG_IS_THEOREM: u8 = 16; // Fact-only proof machine (0 emitted bytes)
+public const FLAG_IS_AXIOM: u8 = 32; // `boundary let` assumption (noncomputable)
+public const FLAG_ASM_BODY: u8 = 64; // Checked `asm machine` body (M18)
+public const FLAG_OPAQUE_INERT: u8 = 128; // `Opaque` representation proved transitively Inert (M18)
 
 // Binding erasure flags (stored in ProgramArena.param_flags[] / member_flags[]):
 public const PARAM_ERASED: u8 = 1;
@@ -30,16 +30,16 @@ public const FLAG_HAS_BODY: u8 = 4;
 public const FLAG_IS_SUM: u8 = 8;
 public const FLAG_LINEAR: u8 = 16;
 public const FLAG_GENERIC_TEMPLATE: u8 = 32; // Has >= 1 non-lifetime generic param; not emitted directly.
-public const FLAG_BOUNDARY_OP: u8 = 64;      // Requirement owned by DECL_BOUNDARY.
-public const FLAG_HAS_DEFAULT: u8 = 128;     // Trait requirement has a default `{ ... }` body.
+public const FLAG_BOUNDARY_OP: u8 = 64; // Requirement owned by DECL_BOUNDARY.
+public const FLAG_HAS_DEFAULT: u8 = 128; // Trait requirement has a default `{ ... }` body.
 
 public const SAT_ROW_NONE: u8 = 0;
-public const SAT_ROW_INLINE: u8 = 1;         // Inline `machine op(...) { ... }`
-public const SAT_ROW_SELECT: u8 = 2;         // Selection row `Trait::op = Existing::m;`
-public const SAT_ROW_DEFAULT: u8 = 3;        // Inherited trait default body
+public const SAT_ROW_INLINE: u8 = 1; // Inline `machine op(...) { ... }`
+public const SAT_ROW_SELECT: u8 = 2; // Selection row `Trait::op = Existing::m;`
+public const SAT_ROW_DEFAULT: u8 = 3; // Inherited trait default body
 
 public const COPY_AFFINE: u8 = 0; // Default owned multiplicity (move at most once).
-public const COPY_COPY: u8 = 1;   // Explicitly [copy] or primitive/@T/@[u8].
+public const COPY_COPY: u8 = 1; // Explicitly [copy] or primitive/@T/@[u8].
 public const COPY_LINEAR: u8 = 2; // Explicitly [linear] or contains a [linear] field.
 
 public const MEMBER_NONE: u8 = 0;
@@ -50,21 +50,21 @@ public const CONTRACT_REQUIRES: u8 = 1;
 public const CONTRACT_ENSURES: u8 = 2;
 
 public const REQ_NONE: u8 = 0;
-public const REQ_LE: u8 = 1;      // param <= imm
-public const REQ_LT: u8 = 2;      // param < imm
-public const REQ_GE: u8 = 3;      // param >= imm
+public const REQ_LE: u8 = 1; // param <= imm
+public const REQ_LT: u8 = 2; // param < imm
+public const REQ_GE: u8 = 3; // param >= imm
 public const REQ_TYPE_EQ: u8 = 4; // `requires T == Type` (disjunction group in reqs[]).
 
 // --- Generic parameter kinds & property bounds (M6) ---
 
 public const GPARAM_NONE: u8 = 0;
-public const GPARAM_LIFETIME: u8 = 1;   // `'a` (erased from MonoKey)
-public const GPARAM_TYPE: u8 = 2;       // `T` or `T [copy]` / `T [linear]`
-public const GPARAM_CONST: u8 = 3;      // `const N: u64`
+public const GPARAM_LIFETIME: u8 = 1; // `'a` (erased from MonoKey)
+public const GPARAM_TYPE: u8 = 2; // `T` or `T [copy]` / `T [linear]`
+public const GPARAM_CONST: u8 = 3; // `const N: u64`
 public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>`
-public const GPARAM_BOUNDARY: u8 = 5;   // Boundary-slot static impl view (`WallClock` -> `const C: ClockOps<NoState>`)
-public const GPARAM_CALLABLE: u8 = 6;   // Universal hypothesis generic param (`Step: CallableAlias`)
-public const GPARAM_SOME: u8 = 7;       // Existential package witness binder (`some S`, M16)
+public const GPARAM_BOUNDARY: u8 = 5; // Boundary-slot static impl view (`WallClock` -> `const C: ClockOps<NoState>`)
+public const GPARAM_CALLABLE: u8 = 6; // Universal hypothesis generic param (`Step: CallableAlias`)
+public const GPARAM_SOME: u8 = 7; // Existential package witness binder (`some S`, M16)
 public const GPARAM_RUNTIME_VAL: u8 = 8; // Runtime-capable value binder (`count: u64`, M16)
 
 public const BOUND_NONE: u8 = 0;
@@ -131,126 +131,126 @@ public const CHK_WIRE_DECODE_TOTALITY: u8 = 76;
 // Note: 77..=79 reserved for cli.omg (CHK_BUILD_UNKNOWN_TARGET/DUP_ENTRY/MISSING_ENTRY).
 // M15 IEEE 754 float & fixed-width SIMD diagnostic codes (80..=88):
 public const CHK_FLOAT_WRAP_FORBIDDEN: u8 = 80;
-public const CHK_FLOAT_NOT_FINITE: u8     = 81;
-public const CHK_FLOAT_INT_RANGE: u8      = 82;
-public const CHK_FLOAT_DIV_ZERO: u8       = 83;
-public const CHK_FLOAT_TYPE_MISMATCH: u8  = 84;
-public const CHK_SIMD_LANE_OOB: u8        = 85;
-public const CHK_SIMD_SHAPE_MISMATCH: u8  = 86;
-public const CHK_SIMD_ALIGN: u8           = 87;
-public const CHK_SIMD_ACCESS_BOUNDS: u8   = 88;
+public const CHK_FLOAT_NOT_FINITE: u8 = 81;
+public const CHK_FLOAT_INT_RANGE: u8 = 82;
+public const CHK_FLOAT_DIV_ZERO: u8 = 83;
+public const CHK_FLOAT_TYPE_MISMATCH: u8 = 84;
+public const CHK_SIMD_LANE_OOB: u8 = 85;
+public const CHK_SIMD_SHAPE_MISMATCH: u8 = 86;
+public const CHK_SIMD_ALIGN: u8 = 87;
+public const CHK_SIMD_ACCESS_BOUNDS: u8 = 88;
 // M16 Machine values, some packages, dispatch, eval, reflect, dependent values, constants & addresses (89..=109):
-public const CHK_CALLABLE_INLINE_TYPE: u8     = 89;
-public const CHK_CALLABLE_OPEN_RUNTIME: u8    = 90;
-public const CHK_CALLABLE_REFINE: u8          = 91;
-public const CHK_CALLABLE_UNCLOSED: u8        = 92;
-public const CHK_SOME_NON_UNIFORM: u8         = 93;
-public const CHK_SOME_EXPLICIT_ARG: u8        = 94;
-public const CHK_SOME_WITNESS_MISMATCH: u8    = 95;
-public const CHK_SOME_WITNESS_ESCAPE: u8      = 96;
-public const CHK_SOME_STALE_OPENING: u8       = 97;
-public const CHK_CONST_NON_HERMETIC: u8       = 98;
-public const CHK_CONST_OVER_BUDGET: u8        = 99;
-public const CHK_CONST_NON_COPY: u8           = 100;
+public const CHK_CALLABLE_INLINE_TYPE: u8 = 89;
+public const CHK_CALLABLE_OPEN_RUNTIME: u8 = 90;
+public const CHK_CALLABLE_REFINE: u8 = 91;
+public const CHK_CALLABLE_UNCLOSED: u8 = 92;
+public const CHK_SOME_NON_UNIFORM: u8 = 93;
+public const CHK_SOME_EXPLICIT_ARG: u8 = 94;
+public const CHK_SOME_WITNESS_MISMATCH: u8 = 95;
+public const CHK_SOME_WITNESS_ESCAPE: u8 = 96;
+public const CHK_SOME_STALE_OPENING: u8 = 97;
+public const CHK_CONST_NON_HERMETIC: u8 = 98;
+public const CHK_CONST_OVER_BUDGET: u8 = 99;
+public const CHK_CONST_NON_COPY: u8 = 100;
 public const CHK_CONST_NOT_MATERIALIZABLE: u8 = 101;
-public const CHK_REFLECT_BAD_SELECTOR: u8     = 102;
-public const CHK_REFLECT_VISIBILITY: u8       = 103;
-public const CHK_WITNESS_LOAN_MUTATED: u8     = 104;
+public const CHK_REFLECT_BAD_SELECTOR: u8 = 102;
+public const CHK_REFLECT_VISIBILITY: u8 = 103;
+public const CHK_WITNESS_LOAN_MUTATED: u8 = 104;
 public const CHK_LENDER_DOMAIN_UNRESTORED: u8 = 105;
-public const CHK_ADDR_PROOF_ONLY: u8          = 106;
-public const CHK_ALIGN_EMPTY_SLICE: u8        = 107;
-public const CHK_ADDR_BOUND_OVERFLOW: u8      = 108;
-public const CHK_CODE_LAYOUT_CONST: u8        = 109;
+public const CHK_ADDR_PROOF_ONLY: u8 = 106;
+public const CHK_ALIGN_EMPTY_SLICE: u8 = 107;
+public const CHK_ADDR_BOUND_OVERFLOW: u8 = 108;
+public const CHK_CODE_LAYOUT_CONST: u8 = 109;
 // M17 Async suspension runtime & advanced resources (110..=125):
-public const CHK_SUSP_LOAN_INVALID: u8        = 110;
-public const CHK_SUSP_AFFINITY_VIOLATION: u8  = 111;
-public const CHK_CARRY_FORBIDDEN: u8          = 112;
-public const CHK_TASK_AUTHORITY: u8           = 113;
-public const CHK_TASK_PLAN_MISMATCH: u8       = 114;
-public const CHK_ACT_CLAIM_ORDER: u8          = 115;
-public const CHK_ACT_CLAIM_BOUND: u8          = 116;
-public const CHK_RUN_CUSTODY: u8              = 117;
-public const CHK_DMA_CONFINEMENT: u8          = 118;
-public const CHK_DMA_ORDERING_ROLE: u8        = 119;
-public const CHK_CONTENT_PROJECTION: u8       = 120;
-public const CHK_CONTENT_CONSERVATION: u8     = 121;
-public const CHK_GROWTH_UNBOUNDED: u8         = 122;
-public const CHK_INPUT_INVALID_RESULT: u8     = 123;
-public const CHK_ENTRY_STACK_INVALID: u8      = 124;
-public const CHK_ENTRY_STACK_WCSU: u8         = 125;
+public const CHK_SUSP_LOAN_INVALID: u8 = 110;
+public const CHK_SUSP_AFFINITY_VIOLATION: u8 = 111;
+public const CHK_CARRY_FORBIDDEN: u8 = 112;
+public const CHK_TASK_AUTHORITY: u8 = 113;
+public const CHK_TASK_PLAN_MISMATCH: u8 = 114;
+public const CHK_ACT_CLAIM_ORDER: u8 = 115;
+public const CHK_ACT_CLAIM_BOUND: u8 = 116;
+public const CHK_RUN_CUSTODY: u8 = 117;
+public const CHK_DMA_CONFINEMENT: u8 = 118;
+public const CHK_DMA_ORDERING_ROLE: u8 = 119;
+public const CHK_CONTENT_PROJECTION: u8 = 120;
+public const CHK_CONTENT_CONSERVATION: u8 = 121;
+public const CHK_GROWTH_UNBOUNDED: u8 = 122;
+public const CHK_INPUT_INVALID_RESULT: u8 = 123;
+public const CHK_ENTRY_STACK_INVALID: u8 = 124;
+public const CHK_ENTRY_STACK_WCSU: u8 = 125;
 // M18 Inline assembly, bare-metal, UEFI & FFI / foreign ecosystem (126..=147):
-public const CHK_ASM_UNKNOWN_OP: u8           = 126;
-public const CHK_ASM_CLOBBER_MISMATCH: u8     = 127;
-public const CHK_ASM_REG_INIT: u8             = 128;
-public const CHK_ASM_FP_CONTROL: u8           = 129;
-public const CHK_HW_MAT_SPLIT: u8             = 130;
-public const CHK_HW_VALIDATOR_IMPURE: u8      = 131;
-public const CHK_IRQ_MASK_AUTHORITY: u8       = 132;
-public const CHK_IRQ_ACK_CUSTODY: u8          = 133;
-public const CHK_UEFI_IMAGE_INVALID: u8       = 134;
-public const CHK_FOREIGN_RETIRED_VIA: u8      = 135;
-public const CHK_FOREIGN_BIND_INVALID: u8     = 136;
-public const CHK_FOREIGN_PTR_DEREF: u8        = 137;
-public const CHK_OPAQUE_UNBOUND: u8           = 138;
-public const CHK_OPAQUE_NOT_INERT: u8         = 139;
-public const CHK_CALLBACK_SLOT_INVALID: u8    = 140;
-public const CHK_CALLBACK_INVOKE_CYCLE: u8    = 141;
+public const CHK_ASM_UNKNOWN_OP: u8 = 126;
+public const CHK_ASM_CLOBBER_MISMATCH: u8 = 127;
+public const CHK_ASM_REG_INIT: u8 = 128;
+public const CHK_ASM_FP_CONTROL: u8 = 129;
+public const CHK_HW_MAT_SPLIT: u8 = 130;
+public const CHK_HW_VALIDATOR_IMPURE: u8 = 131;
+public const CHK_IRQ_MASK_AUTHORITY: u8 = 132;
+public const CHK_IRQ_ACK_CUSTODY: u8 = 133;
+public const CHK_UEFI_IMAGE_INVALID: u8 = 134;
+public const CHK_FOREIGN_RETIRED_VIA: u8 = 135;
+public const CHK_FOREIGN_BIND_INVALID: u8 = 136;
+public const CHK_FOREIGN_PTR_DEREF: u8 = 137;
+public const CHK_OPAQUE_UNBOUND: u8 = 138;
+public const CHK_OPAQUE_NOT_INERT: u8 = 139;
+public const CHK_CALLBACK_SLOT_INVALID: u8 = 140;
+public const CHK_CALLBACK_INVOKE_CYCLE: u8 = 141;
 public const CHK_ASSUMED_CONTRACT_REMOVED: u8 = 142;
-public const CHK_EXT_ROOT_DUPLICATE: u8       = 143;
-public const CHK_EXT_ROOT_FENCE: u8           = 144;
-public const CHK_AP_LIFECYCLE: u8             = 145;
-public const CHK_STATE_PLAN_FOOTPRINT: u8     = 146;
-public const CHK_STATE_PLAN_CLOBBER: u8       = 147;
+public const CHK_EXT_ROOT_DUPLICATE: u8 = 143;
+public const CHK_EXT_ROOT_FENCE: u8 = 144;
+public const CHK_AP_LIFECYCLE: u8 = 145;
+public const CHK_STATE_PLAN_FOOTPRINT: u8 = 146;
+public const CHK_STATE_PLAN_CLOBBER: u8 = 147;
 // M19 Package manager, build ecosystem & advanced proofs diagnostic codes (148..=173):
-public const CHK_PKG_KEY_INVALID: u8          = 148;
-public const CHK_LOCK_VERSION_INVALID: u8     = 149;
-public const CHK_LOCK_STALE_INPUT: u8         = 150;
-public const CHK_LOCK_ASSUMED_BINDING: u8     = 151;
-public const CHK_LOCK_CONTROL_STATE: u8       = 152;
-public const CHK_GRAPH_CYCLE: u8              = 153;
-public const CHK_GRAPH_CONFLICT: u8           = 154;
-public const CHK_GRAPH_REACH_CEILING: u8      = 155;
-public const CHK_GRAPH_CARRIED_TYPE: u8       = 156;
-public const CHK_RESOLVER_SECURITY: u8        = 157;
-public const CHK_REVIEW_PRE_EXEC: u8          = 158;
-public const CHK_TEST_COMPARE_MISMATCH: u8    = 159;
-public const CHK_WX_PLACEMENT: u8             = 160;
-public const CHK_MACOS_BUNDLE_ID: u8          = 161;
-public const CHK_PHYS_AUTHORITY: u8           = 162;
-public const CHK_OCREQ_FRAMING: u8            = 163;
-public const CHK_BEHAVIOR_EXCLUDED: u8        = 164;
-public const CHK_OPT_INVALID: u8              = 165;
-public const CHK_BOUNDARY_SHAPE: u8           = 166;
-public const CHK_QUOTIENT_INVALID: u8         = 167;
-public const CHK_CLASSICAL_RULE: u8           = 168;
-public const CHK_KERNEL_PREFIX_ORDER: u8      = 169;
-public const CHK_KERNEL_STRICT_POS: u8        = 170;
-public const CHK_KERNEL_STEP_CEILING: u8      = 171;
-public const CHK_PSI_ADMISSION: u8            = 172;
-public const CHK_STRUCT_PRED_CANON: u8        = 173;
+public const CHK_PKG_KEY_INVALID: u8 = 148;
+public const CHK_LOCK_VERSION_INVALID: u8 = 149;
+public const CHK_LOCK_STALE_INPUT: u8 = 150;
+public const CHK_LOCK_ASSUMED_BINDING: u8 = 151;
+public const CHK_LOCK_CONTROL_STATE: u8 = 152;
+public const CHK_GRAPH_CYCLE: u8 = 153;
+public const CHK_GRAPH_CONFLICT: u8 = 154;
+public const CHK_GRAPH_REACH_CEILING: u8 = 155;
+public const CHK_GRAPH_CARRIED_TYPE: u8 = 156;
+public const CHK_RESOLVER_SECURITY: u8 = 157;
+public const CHK_REVIEW_PRE_EXEC: u8 = 158;
+public const CHK_TEST_COMPARE_MISMATCH: u8 = 159;
+public const CHK_WX_PLACEMENT: u8 = 160;
+public const CHK_MACOS_BUNDLE_ID: u8 = 161;
+public const CHK_PHYS_AUTHORITY: u8 = 162;
+public const CHK_OCREQ_FRAMING: u8 = 163;
+public const CHK_BEHAVIOR_EXCLUDED: u8 = 164;
+public const CHK_OPT_INVALID: u8 = 165;
+public const CHK_BOUNDARY_SHAPE: u8 = 166;
+public const CHK_QUOTIENT_INVALID: u8 = 167;
+public const CHK_CLASSICAL_RULE: u8 = 168;
+public const CHK_KERNEL_PREFIX_ORDER: u8 = 169;
+public const CHK_KERNEL_STRICT_POS: u8 = 170;
+public const CHK_KERNEL_STEP_CEILING: u8 = 171;
+public const CHK_PSI_ADMISSION: u8 = 172;
+public const CHK_STRUCT_PRED_CANON: u8 = 173;
 // M20 100M LOC scaling, modular .psi summaries & self-hosting diagnostic codes (174..=181):
-public const CHK_SLAB_CAPACITY: u8            = 174;
-public const CHK_SLAB_CONSERVATION: u8        = 175;
-public const CHK_PSI_SUMMARY_ABI: u8          = 176;
-public const CHK_PSI_SUMMARY_HASH: u8         = 177;
-public const CHK_PSI_LINK_UNRESOLVED: u8      = 178;
-public const CHK_IMAGE_SECTION_OVERFLOW: u8   = 179;
-public const CHK_BUILD_DEP_CYCLE: u8          = 180;
-public const CHK_HOST_IO_PATH: u8             = 181;
+public const CHK_SLAB_CAPACITY: u8 = 174;
+public const CHK_SLAB_CONSERVATION: u8 = 175;
+public const CHK_PSI_SUMMARY_ABI: u8 = 176;
+public const CHK_PSI_SUMMARY_HASH: u8 = 177;
+public const CHK_PSI_LINK_UNRESOLVED: u8 = 178;
+public const CHK_IMAGE_SECTION_OVERFLOW: u8 = 179;
+public const CHK_BUILD_DEP_CYCLE: u8 = 180;
+public const CHK_HOST_IO_PATH: u8 = 181;
 // Exact-file module imports, namespace resolution, and visibility diagnostic codes (182..=188):
-public const CHK_IMPORT_INVALID_PATH: u8      = 182;
-public const CHK_IMPORT_DUP_ALIAS: u8         = 183;
-public const CHK_IMPORT_BUILTIN_ALIAS: u8     = 184;
-public const CHK_IMPORT_DEP_DENIED: u8        = 185;
-public const CHK_IMPORT_VISIBILITY: u8        = 186;
-public const CHK_IMPORT_FILE_COLLISION: u8    = 187;
-public const CHK_MODULE_HEADER_RETIRED: u8    = 188;
+public const CHK_IMPORT_INVALID_PATH: u8 = 182;
+public const CHK_IMPORT_DUP_ALIAS: u8 = 183;
+public const CHK_IMPORT_BUILTIN_ALIAS: u8 = 184;
+public const CHK_IMPORT_DEP_DENIED: u8 = 185;
+public const CHK_IMPORT_VISIBILITY: u8 = 186;
+public const CHK_IMPORT_FILE_COLLISION: u8 = 187;
+public const CHK_MODULE_HEADER_RETIRED: u8 = 188;
 // Track A unestablished zero-initialized storage diagnostic code:
-public const CHK_UNESTABLISHED: u8            = 233;
+public const CHK_UNESTABLISHED: u8 = 233;
 
-public const PKG_ROOT: u16                    = 0;
-public const PKG_OMEGA: u16                   = 16;
-public const PKG_INVALID: u16                 = 65535;
+public const PKG_ROOT: u16 = 0;
+public const PKG_OMEGA: u16 = 16;
+public const PKG_INVALID: u16 = 65535;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -259,30 +259,30 @@ public const MAX_RANK_COMPS: u64 = 512;
 public const MAX_CALL_EDGES: u64 = 16384;
 
 public const TERM_NONE: u8 = 0;
-public const TERM_PROMISED: u8 = 1;    // Explicit `terminates by` (or default terminating)
+public const TERM_PROMISED: u8 = 1; // Explicit `terminates by` (or default terminating)
 public const TERM_HAS_MEASURE: u8 = 2; // Explicit `terminates by <measure>`
-public const TERM_DERIVED_OK: u8 = 4;  // Private acyclic body derived Terminates
-public const TERM_VERIFIED: u8 = 8;    // Checked in Pass 3
-public const TERM_OPT_OUT: u8 = 16;    // Explicit `terminates?` (opts out of termination default)
+public const TERM_DERIVED_OK: u8 = 4; // Private acyclic body derived Terminates
+public const TERM_VERIFIED: u8 = 8; // Checked in Pass 3
+public const TERM_OPT_OUT: u8 = 16; // Explicit `terminates?` (opts out of termination default)
 
 public const RANK_VIEW_NAMED: u8 = 4; // Deferred lookup of a source-declared view.
 public const RANK_VIEW_RECORD_FIELDS: u8 = 5; // Ordered scalar projections of one record.
 public const RANK_VIEW_SCALAR: u8 = 6; // Evaluate the declared measure on the subject.
-public const RANK_VIEW_DESC: u8 = 0;         // Canonical descending (default)
-public const RANK_VIEW_INC_TO: u8 = 1;       // IncreasingTo(limit)
+public const RANK_VIEW_DESC: u8 = 0; // Canonical descending (default)
+public const RANK_VIEW_INC_TO: u8 = 1; // IncreasingTo(limit)
 public const RANK_VIEW_BOUNDED_DIST: u8 = 2; // BoundedDistance (cursor, limit)
-public const RANK_VIEW_SLICE_LEN: u8 = 3;    // Slice::Length
+public const RANK_VIEW_SLICE_LEN: u8 = 3; // Slice::Length
 
 public const EDGE_UNCHECKED: u8 = 0;
-public const EDGE_STRICT: u8 = 1;   // Proved b <_{lex} a on all reachable call sites
+public const EDGE_STRICT: u8 = 1; // Proved b <_{lex} a on all reachable call sites
 public const EDGE_PRESERVE: u8 = 2; // Proved b <=_{lex} a (at least one site not strict)
 public const EDGE_FAILED: u8 = 3;
 
 public data RankCompSpan [copy] {
     projection_decl: u16; // Selected scalar measure or nominal owner of a record field.
-    start: u64;       // Byte offset of component expr in src
-    len: u64;         // Byte length of component expr
-    aux_start: u64;   // `limit` expr for IncreasingTo / BoundedDistance (0 if none)
+    start: u64; // Byte offset of component expr in src
+    len: u64; // Byte length of component expr
+    aux_start: u64; // `limit` expr for IncreasingTo / BoundedDistance (0 if none)
     aux_len: u64;
     floor_start: u64; // Optional `in lower..=upper` lower-bound expr (0 => default 0)
     floor_len: u64;
@@ -291,32 +291,32 @@ public data RankCompSpan [copy] {
 }
 
 public data TermTable {
-    dirty: u8;                     // 1 if any termination metadata/graph written (O(1) fast-path skip)
-    has_terminates: [u8; 4096];    // TERM_* bitflags (indexed by DeclId 1..=4095)
-    rank_start: [u64; 4096];       // Raw `terminates by ...` clause byte offset
-    rank_len: [u64; 4096];         // Raw clause byte length
-    rank_arity: [u8; 4096];        // 0 = none; 1..=4 = single or tuple arity
-    rank_view: [u8; 4096];         // RANK_VIEW_*
-    rank_comp_first: [u16; 4096];  // First index in rank_comps[] (1-based; 0 = none)
-    scc_id: [u16; 4096];           // 1-based SCC ID (0 = unassigned)
-    in_cycle: [u8; 4096];          // 1 if scc_size > 1 or self-edge d -> d
+    dirty: u8; // 1 if any termination metadata/graph written (O(1) fast-path skip)
+    has_terminates: [u8; 4096]; // TERM_* bitflags (indexed by DeclId 1..=4095)
+    rank_start: [u64; 4096]; // Raw `terminates by ...` clause byte offset
+    rank_len: [u64; 4096]; // Raw clause byte length
+    rank_arity: [u8; 4096]; // 0 = none; 1..=4 = single or tuple arity
+    rank_view: [u8; 4096]; // RANK_VIEW_*
+    rank_comp_first: [u16; 4096]; // First index in rank_comps[] (1-based; 0 = none)
+    scc_id: [u16; 4096]; // 1-based SCC ID (0 = unassigned)
+    in_cycle: [u8; 4096]; // 1 if scc_size > 1 or self-edge d -> d
 
     rank_comps: [RankCompSpan; 512];
     has_named_rank: bool;
     rank_comp_count: u16;
 
     // Static call graph (CSR adjacency via head/next for O(V+E) Tarjan & Kahn):
-    cg_head: [u16; 4096];          // First edge index for caller DeclId (0 = none)
+    cg_head: [u16; 4096]; // First edge index for caller DeclId (0 = none)
     edge_from: [u16; 16384];
     edge_to: [u16; 16384];
-    edge_next: [u16; 16384];       // Next outgoing edge for edge_from
-    edge_status: [u8; 16384];      // EDGE_*
+    edge_next: [u16; 16384]; // Next outgoing edge for edge_from
+    edge_status: [u8; 16384]; // EDGE_*
     edge_count: u16;
 
     // SCC summary & callees-first check order:
     scc_count: u16;
-    scc_size: [u16; 4096];         // Number of decls in scc_id
-    topo_order: [u16; 4096];       // Machine DeclIds in callees-first (reverse-topo) order
+    scc_size: [u16; 4096]; // Number of decls in scc_id
+    topo_order: [u16; 4096]; // Machine DeclIds in callees-first (reverse-topo) order
     topo_count: u16;
 }
 
@@ -338,74 +338,74 @@ public const DOM_MASK_NUMERIC_POLICY: u64 = 7;
 public const DOM_MASK_FINITE: u64 = 4611686018427387904; // 1u64 << 62
 
 public data DomainEntry [copy] {
-    decl_id: u64;       // DECL_DOMAIN DeclId (0 for pre-seeded Wrapping/Saturating/Trapping)
-    carrier_ty: u16;    // Exact base carrier TypeId (0 = carrier-generic / core numeric policy)
-    parent_bit: u8;     // Immediate parent domain_bit (0 if root domain)
-    is_alias: u8;       // 1 if `domain A = B & C;`
+    decl_id: u64; // DECL_DOMAIN DeclId (0 for pre-seeded Wrapping/Saturating/Trapping)
+    carrier_ty: u16; // Exact base carrier TypeId (0 = carrier-generic / core numeric policy)
+    parent_bit: u8; // Immediate parent domain_bit (0 if root domain)
+    is_alias: u8; // 1 if `domain A = B & C;`
     ancestor_mask: u64; // Self bit | all ancestor bits (or expanded alias constituent mask)
-    pred_start: u64;    // Raw `requires` expr byte offset in src (0 if predicate-free)
-    pred_len: u64;      // Byte length of `requires` expr
-    cleanup_decl: u64;  // `dropped by` DECL_MACHINE DeclId (0 if none)
+    pred_start: u64; // Raw `requires` expr byte offset in src (0 if predicate-free)
+    pred_len: u64; // Byte length of `requires` expr
+    cleanup_decl: u64; // `dropped by` DECL_MACHINE DeclId (0 if none)
     carrier_start: u64; // Raw carrier type span in src
     carrier_len: u64;
-    parent_start: u64;  // Raw parent domain path span in src (0 if root)
+    parent_start: u64; // Raw parent domain path span in src (0 if root)
     parent_len: u64;
     cleanup_start: u64; // Raw `dropped by` machine name span in src (0 if none)
     cleanup_len: u64;
-    alias_start: u64;   // Raw `=` RHS span for alias domains (0 if non-alias)
+    alias_start: u64; // Raw `=` RHS span for alias domains (0 if non-alias)
     alias_len: u64;
 }
 
 public data QualTypeEntry [copy] {
-    base_ty: u16;      // Unqualified carrier TypeId (never TY_QUAL_BASE+)
-    domain_mask: u64;  // Normalized atomic domain bitmask (non-zero)
+    base_ty: u16; // Unqualified carrier TypeId (never TY_QUAL_BASE+)
+    domain_mask: u64; // Normalized atomic domain bitmask (non-zero)
     cleanup_decl: u64; // Resolved unique `dropped by` DECL_MACHINE DeclId (0 if none)
 }
 
 // --- M8 Effect & Crash bitmasks & 3-State Modality Lattice (PR #7584) ---
 
 public const MOD_NEVER: u8 = 0; // Omitted (safe default)
-public const MOD_MAY: u8   = 1; // `?` (`suspends?`, `blocks?`, `crashes?`, `terminates?`)
-public const MOD_MUST: u8  = 2; // Bare keyword (`suspends`, `blocks`, `crashes Cause`)
+public const MOD_MAY: u8 = 1; // `?` (`suspends?`, `blocks?`, `crashes?`, `terminates?`)
+public const MOD_MUST: u8 = 2; // Bare keyword (`suspends`, `blocks`, `crashes Cause`)
 
 public const CRASH_NONE: u8 = 0;
-public const CRASH_TRAP: u8 = 1;  // bit 0
+public const CRASH_TRAP: u8 = 1; // bit 0
 public const CRASH_ABORT: u8 = 2; // bit 1
 
-public const EFF_SUSPENDS: u8 = 1;     // May or must park activation
-public const EFF_BLOCKS: u8 = 2;       // May or must block worker
-public const EFF_HAS_REACHES: u8 = 4;  // Explicit `reaches` clause written
-public const EFF_HAS_CRASHES: u8 = 8;  // Explicit `crashes` / `crashes?` clause written
+public const EFF_SUSPENDS: u8 = 1; // May or must park activation
+public const EFF_BLOCKS: u8 = 2; // May or must block worker
+public const EFF_HAS_REACHES: u8 = 4; // Explicit `reaches` clause written
+public const EFF_HAS_CRASHES: u8 = 8; // Explicit `crashes` / `crashes?` clause written
 public const EFF_HAS_INVOKES: u8 = 16; // Explicit `invokes` clause written
-public const EFF_HAS_SUSPENDS: u8 = 32;// Explicit `suspends` / `suspends?`
-public const EFF_HAS_BLOCKS: u8 = 64;  // Explicit `blocks` / `blocks?`
+public const EFF_HAS_SUSPENDS: u8 = 32; // Explicit `suspends` / `suspends?`
+public const EFF_HAS_BLOCKS: u8 = 64; // Explicit `blocks` / `blocks?`
 public const EFF_IS_CLEANUP: u8 = 128; // Automatic cleanup body (forbids crash/exit/suspend/block)
 
 public const EFF_MUST_SUSPENDS: u8 = 1; // Bare `suspends` (guaranteed on every normal path)
-public const EFF_MUST_BLOCKS: u8   = 2; // Bare `blocks` (guaranteed on every normal path)
-public const EFF_MUST_CRASH: u8    = 4; // Bare `crashes Cause` (no normal return)
+public const EFF_MUST_BLOCKS: u8 = 2; // Bare `blocks` (guaranteed on every normal path)
+public const EFF_MUST_CRASH: u8 = 4; // Bare `crashes Cause` (no normal return)
 
 public const BOUNDARY_BIT_PROCESS_EXIT: u8 = 1;
-public const BOUNDARY_BIT_UNSAFE: u8 = 2;         // Memberless parent `Unsafe` (mask 1 << 1 = 2)
-public const BOUNDARY_BIT_RAW_MEM_READ: u8 = 3;   // `RawMemoryRead : Unsafe`   (mask 1 << 2 = 4)
-public const BOUNDARY_BIT_RAW_MEM_WRITE: u8 = 4;  // `RawMemoryWrite : Unsafe`  (mask 1 << 3 = 8)
+public const BOUNDARY_BIT_UNSAFE: u8 = 2; // Memberless parent `Unsafe` (mask 1 << 1 = 2)
+public const BOUNDARY_BIT_RAW_MEM_READ: u8 = 3; // `RawMemoryRead : Unsafe`   (mask 1 << 2 = 4)
+public const BOUNDARY_BIT_RAW_MEM_WRITE: u8 = 4; // `RawMemoryWrite : Unsafe`  (mask 1 << 3 = 8)
 public const BOUNDARY_BIT_BORROW_UPGRADE: u8 = 5; // `BorrowMutabilityUpgrade : Unsafe` (mask 1 << 4 = 16)
-public const BOUNDARY_BIT_NATIVE_LOAD: u8 = 6;    // `NativeImageLoad : Unsafe` (mask 1 << 5 = 32)
-public const BOUNDARY_BIT_FOREIGN_EXEC: u8 = 7;   // `ForeignCodeExecution : Unsafe` (mask 1 << 6 = 64)
+public const BOUNDARY_BIT_NATIVE_LOAD: u8 = 6; // `NativeImageLoad : Unsafe` (mask 1 << 5 = 32)
+public const BOUNDARY_BIT_FOREIGN_EXEC: u8 = 7; // `ForeignCodeExecution : Unsafe` (mask 1 << 6 = 64)
 
-public const REACH_BIT_PROCESS_EXIT: u64 = 1;     // 1u64 << (1 - 1)
-public const REACH_BIT_UNSAFE: u64 = 2;           // 1u64 << (2 - 1)
-public const REACH_BIT_RAW_MEM_READ: u64 = 4;     // 1u64 << (3 - 1)
-public const REACH_BIT_RAW_MEM_WRITE: u64 = 8;    // 1u64 << (4 - 1)
-public const REACH_BIT_BORROW_UPGRADE: u64 = 16;  // 1u64 << (5 - 1)
-public const REACH_BIT_NATIVE_LOAD: u64 = 32;     // 1u64 << (6 - 1)
-public const REACH_BIT_FOREIGN_EXEC: u64 = 64;    // 1u64 << (7 - 1)
+public const REACH_BIT_PROCESS_EXIT: u64 = 1; // 1u64 << (1 - 1)
+public const REACH_BIT_UNSAFE: u64 = 2; // 1u64 << (2 - 1)
+public const REACH_BIT_RAW_MEM_READ: u64 = 4; // 1u64 << (3 - 1)
+public const REACH_BIT_RAW_MEM_WRITE: u64 = 8; // 1u64 << (4 - 1)
+public const REACH_BIT_BORROW_UPGRADE: u64 = 16; // 1u64 << (5 - 1)
+public const REACH_BIT_NATIVE_LOAD: u64 = 32; // 1u64 << (6 - 1)
+public const REACH_BIT_FOREIGN_EXEC: u64 = 64; // 1u64 << (7 - 1)
 public const REACH_MASK_UNSAFE_CHILDREN: u64 = 124; // bits 3..=7 (excludes parent bit 2)
 public const MAX_BOUNDARY_BITS: u8 = 63;
 
 // --- M12 AccessPolicyTable & WorkTable constants & flat 1D SoA tables ---
 
-public const ISSUANCE_ONLY: u8 = 0;         // ZII default: fail closed (empty routes => nobody)
+public const ISSUANCE_ONLY: u8 = 0; // ZII default: fail closed (empty routes => nobody)
 public const ISSUANCE_UNRESTRICTED: u8 = 1;
 
 public const OBS_STABLE: u8 = 0;
@@ -417,54 +417,54 @@ public const EXT_READ_NONE: u8 = 0;
 public const EXT_READ_READ: u8 = 1;
 public const EXT_READ_TAKE: u8 = 2;
 
-public const APERM_READ: u8  = 1;
-public const APERM_TAKE: u8  = 2;
+public const APERM_READ: u8 = 1;
+public const APERM_TAKE: u8 = 2;
 public const APERM_WRITE: u8 = 4;
-public const APERM_SWAP: u8  = 8;
+public const APERM_SWAP: u8 = 8;
 
-public const AEXP_EXPORTED: u8        = 0;
+public const AEXP_EXPORTED: u8 = 0;
 public const AEXP_BINDING_PRIVATE: u8 = 1;
 
-public const ATOMIC_PERM_LOAD: u16        = 1;
-public const ATOMIC_PERM_STORE: u16       = 2;
-public const ATOMIC_PERM_FETCH_ADD: u16   = 4;
-public const ATOMIC_PERM_FETCH_SUB: u16   = 8;
-public const ATOMIC_PERM_FETCH_XOR: u16   = 16;
-public const ATOMIC_PERM_FETCH_OR: u16    = 32;
-public const ATOMIC_PERM_FETCH_AND: u16   = 64;
-public const ATOMIC_PERM_SWAP: u16        = 128;
-public const ATOMIC_PERM_CAS: u16         = 256;
-public const ATOMIC_PERM_CAS_ONCE: u16    = 512;
-public const ATOMIC_PERM_TRY_EX: u16      = 1024;
+public const ATOMIC_PERM_LOAD: u16 = 1;
+public const ATOMIC_PERM_STORE: u16 = 2;
+public const ATOMIC_PERM_FETCH_ADD: u16 = 4;
+public const ATOMIC_PERM_FETCH_SUB: u16 = 8;
+public const ATOMIC_PERM_FETCH_XOR: u16 = 16;
+public const ATOMIC_PERM_FETCH_OR: u16 = 32;
+public const ATOMIC_PERM_FETCH_AND: u16 = 64;
+public const ATOMIC_PERM_SWAP: u16 = 128;
+public const ATOMIC_PERM_CAS: u16 = 256;
+public const ATOMIC_PERM_CAS_ONCE: u16 = 512;
+public const ATOMIC_PERM_TRY_EX: u16 = 1024;
 public const ATOMIC_PERM_TRY_EX_ONCE: u16 = 2048;
 
 public data AccessPolicyTable {
-    dirty: u8;                    // 1 if any domain policy was written (O(1) fast-path skip)
-    has_policy: [u8; 64];         // 1 if domain declares `access Policy;`
-    issuance_kind: [u8; 64];      // ISSUANCE_* (0 = Only, 1 = Unrestricted)
-    issuance_first: [u16; 64];    // 1-based slice start into route_decls[]
+    dirty: u8; // 1 if any domain policy was written (O(1) fast-path skip)
+    has_policy: [u8; 64]; // 1 if domain declares `access Policy;`
+    issuance_kind: [u8; 64]; // ISSUANCE_* (0 = Only, 1 = Unrestricted)
+    issuance_first: [u16; 64]; // 1-based slice start into route_decls[]
     issuance_count: [u8; 64];
-    reader_restricted: [u8; 64];  // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
+    reader_restricted: [u8; 64]; // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
     reader_first: [u16; 64];
     reader_count: [u8; 64];
-    writer_restricted: [u8; 64];  // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
+    writer_restricted: [u8; 64]; // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
     writer_first: [u16; 64];
     writer_count: [u8; 64];
-    obs_kind: [u8; 64];           // OBS_*
-    policy_start: [u64; 64];      // Raw `access <policy>` span for post-scan resolution
+    obs_kind: [u8; 64]; // OBS_*
+    policy_start: [u64; 64]; // Raw `access <policy>` span for post-scan resolution
     policy_len: [u64; 64];
-    policy_decl: [u16; 64];       // Named AccessPolicy `satisfies` DeclId (0 = inline/none)
-    route_decls: [u16; 1024];     // Authorized DeclIds (1..=route_count; slot 0 sentinel)
-    route_count: u16;             // Always <= 1023
-    field_first: [u16; 64];       // 1-based slice start into af_*[] (0 = legacy domain-wide policy)
+    policy_decl: [u16; 64]; // Named AccessPolicy `satisfies` DeclId (0 = inline/none)
+    route_decls: [u16; 1024]; // Authorized DeclIds (1..=route_count; slot 0 sentinel)
+    route_count: u16; // Always <= 1023
+    field_first: [u16; 64]; // 1-based slice start into af_*[] (0 = legacy domain-wide policy)
     field_count: [u8; 64];
-    af_count: u16;                // 1..=255 (slot 0 sentinel)
-    af_field_idx: [u16; 256];     // 0-based semantic schema field index
-    af_kind: [u8; 256];           // OBS_*
-    af_ext_read: [u8; 256];       // EXT_READ_*
-    af_perms: [u8; 256];          // APERM_* bitmask
-    af_exposure: [u8; 256];       // AEXP_*
-    af_atomic_ops: [u16; 256];    // ATOMIC_PERM_* bitmask
+    af_count: u16; // 1..=255 (slot 0 sentinel)
+    af_field_idx: [u16; 256]; // 0-based semantic schema field index
+    af_kind: [u8; 256]; // OBS_*
+    af_ext_read: [u8; 256]; // EXT_READ_*
+    af_perms: [u8; 256]; // APERM_* bitmask
+    af_exposure: [u8; 256]; // AEXP_*
+    af_atomic_ops: [u16; 256]; // ATOMIC_PERM_* bitmask
     af_reader_restricted: [u8; 256];
     af_reader_first: [u16; 256];
     af_reader_count: [u8; 256];
@@ -478,11 +478,11 @@ public const WORK_BOUNDED: u8 = 1;
 public const WORK_NO_FINITE: u8 = 2;
 
 public data WorkTable {
-    dirty: u8;                    // 1 if any work/WCSU slot was written (O(1) fast-path skip)
-    work_status: [u8; 4096];      // WORK_*
-    work_bound: [u64; 4096];      // Proved Schedule-1 max logical work units
-    work_req_ceiling: [u64; 4096];// Optional requested proof evidence ceiling (0 = none)
-    wcsu_bytes: [u64; 4096];      // Derived worst-case stack demand in bytes
+    dirty: u8; // 1 if any work/WCSU slot was written (O(1) fast-path skip)
+    work_status: [u8; 4096]; // WORK_*
+    work_bound: [u64; 4096]; // Proved Schedule-1 max logical work units
+    work_req_ceiling: [u64; 4096]; // Optional requested proof evidence ceiling (0 = none)
+    wcsu_bytes: [u64; 4096]; // Derived worst-case stack demand in bytes
 }
 
 // --- Interned Type[] table kinds & flags (Blueprint 2: D9) ---
@@ -494,20 +494,20 @@ public const TYK_SLICE: u8 = 3;
 public const TYK_BORROW: u8 = 4;
 public const TYK_RECORD: u8 = 5;
 public const TYK_SUM: u8 = 6;
-public const TYK_TYPE_ALIAS: u8 = 7;  // Unexpanded alias ref (decl_id = alias DeclId)
-public const TYK_PARAM_REF: u8 = 8;   // Generic param ref (decl_id = owner DeclId, array_len = gparam_idx)
+public const TYK_TYPE_ALIAS: u8 = 7; // Unexpanded alias ref (decl_id = alias DeclId)
+public const TYK_PARAM_REF: u8 = 8; // Generic param ref (decl_id = owner DeclId, array_len = gparam_idx)
 public const TYK_GENERIC_APP: u8 = 9; // Uninstantiated template app (decl_id = template DeclId, elem_ty = arg_slice_id)
 public const TYK_LAYOUT_STORAGE: u8 = 10; // LayoutStorage<T, Policy>: elem_ty = T, decl_id = plan_id
-public const TYK_SIMD: u8 = 11;           // Fixed-width Simd<T, N>: elem_ty = lane scalar TypeId, array_len = N (M15)
-public const TYK_CALLABLE: u8 = 12;       // Structural callable alias descriptor (8B code address, M16)
-public const TYK_WITNESS: u8 = 13;        // Opened existential `some` witness abstract type (M16)
-public const TYK_REFLECT_DESC: u8 = 14;   // Reflection/layout descriptor (FieldInfo/CallableInfo/ParameterInfo/TypeKey/CodeLayout, M16)
-public const TYK_OPAQUE: u8 = 15;         // Foreign opaque representation carrier (M18)
-public const TYK_PTR: u8 = 16;            // Inert typed foreign pointer `Ptr<T>` (M18)
+public const TYK_SIMD: u8 = 11; // Fixed-width Simd<T, N>: elem_ty = lane scalar TypeId, array_len = N (M15)
+public const TYK_CALLABLE: u8 = 12; // Structural callable alias descriptor (8B code address, M16)
+public const TYK_WITNESS: u8 = 13; // Opened existential `some` witness abstract type (M16)
+public const TYK_REFLECT_DESC: u8 = 14; // Reflection/layout descriptor (FieldInfo/CallableInfo/ParameterInfo/TypeKey/CodeLayout, M16)
+public const TYK_OPAQUE: u8 = 15; // Foreign opaque representation carrier (M18)
+public const TYK_PTR: u8 = 16; // Inert typed foreign pointer `Ptr<T>` (M18)
 
-public const TYK_ATOMIC: u8 = 17;         // elem_ty identifies the scalar exchanged by the cell.
-public const TYK_ACCESSOR: u8 = 18;       // Accessor<T>: elem_ty = T, decl_id = dom_slot, array_len = field_idx.
-public const TYK_QUAL: u8 = 19;           // Domain-qualified element type: elem_ty = inner TypeId, decl_id = interned FlatIR qual type, array_len = domain_mask.
+public const TYK_ATOMIC: u8 = 17; // elem_ty identifies the scalar exchanged by the cell.
+public const TYK_ACCESSOR: u8 = 18; // Accessor<T>: elem_ty = T, decl_id = dom_slot, array_len = field_idx.
+public const TYK_QUAL: u8 = 19; // Domain-qualified element type: elem_ty = inner TypeId, decl_id = interned FlatIR qual type, array_len = domain_mask.
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -519,271 +519,271 @@ public const TYF_WRITE: u8 = 64;
 public const TYF_ERASED: u8 = 128; // Zero-runtime proof-only type (Prop, Int, Nat, Rat, Squash)
 
 // Precomputed layout/bit-validity flags (stored in TypeEntry.layout_flags):
-public const TYF_NO_PADDING: u8     = 1; // Every byte in [0, byte_size) is initialized semantic storage
+public const TYF_NO_PADDING: u8 = 1; // Every byte in [0, byte_size) is initialized semantic storage
 public const TYF_ALL_BITS_VALID: u8 = 2; // Every bit pattern in [0, byte_size) is a valid T inhabitant
 
 // --- M13 LayoutPlanTable constants & flat 1D SoA table ---
 
 public const BYTE_ORDER_NATIVE: u8 = 0;
-public const BYTE_ORDER_LE: u8     = 1;
-public const BYTE_ORDER_BE: u8     = 2;
+public const BYTE_ORDER_LE: u8 = 1;
+public const BYTE_ORDER_BE: u8 = 2;
 
-public const LPF_VALIDATED: u8      = 1;
-public const LPF_DYNAMIC: u8        = 2;
-public const LPF_NO_PADDING: u8     = 4;
+public const LPF_VALIDATED: u8 = 1;
+public const LPF_DYNAMIC: u8 = 2;
+public const LPF_NO_PADDING: u8 = 4;
 public const LPF_ALL_BITS_VALID: u8 = 8;
-public const LPF_PACKED: u8         = 16;
+public const LPF_PACKED: u8 = 16;
 
-public const FPLAN_NONE: u8         = 0;
-public const FPLAN_AT: u8           = 1; // At(offset)
-public const FPLAN_BITS: u8         = 3; // Bits(container, container_width, dst_lsb, src_lsb, width)
-public const FPLAN_VARINT: u8       = 4; // Varint(tag)
+public const FPLAN_NONE: u8 = 0;
+public const FPLAN_AT: u8 = 1; // At(offset)
+public const FPLAN_BITS: u8 = 3; // Bits(container, container_width, dst_lsb, src_lsb, width)
+public const FPLAN_VARINT: u8 = 4; // Varint(tag)
 public const FPLAN_LEN_PREFIXED: u8 = 5; // LengthPrefixed(tag)
 
 public data LayoutPlanTable {
-    dirty: u8;                    // 1 if any plan/entry/stable_id was written (O(1) fast-path skip)
-    plan_count: u16;              // <= 63 (slot 0 = ZII sentinel)
-    plan_target_decl: [u16; 64];  // Semantic data DeclId
-    plan_policy_decl: [u16; 64];  // Named FixedLayout<T> impl DeclId (or synthetic policy ID: 1=CAbi, 2=Packed)
+    dirty: u8; // 1 if any plan/entry/stable_id was written (O(1) fast-path skip)
+    plan_count: u16; // <= 63 (slot 0 = ZII sentinel)
+    plan_target_decl: [u16; 64]; // Semantic data DeclId
+    plan_policy_decl: [u16; 64]; // Named FixedLayout<T> impl DeclId (or synthetic policy ID: 1=CAbi, 2=Packed)
     plan_policy_arg_s: [u64; 64]; // Raw policy span start (for generic Policy<const ...> const args)
     plan_policy_arg_l: [u64; 64]; // Raw policy span len
-    plan_policy_hash: [u64; 64];  // FNV-1a hash of instantiated policy args (0 if non-generic)
-    plan_byte_order: [u8; 64];    // BYTE_ORDER_*
-    plan_flags: [u8; 64];         // LPF_* bitmask
-    plan_size_fixed: [u64; 64];   // Validated fixed byte size
-    plan_align: [u64; 64];        // Validated byte alignment (power of 2, >= 1)
-    plan_first_entry: [u16; 64];  // Contiguous slice start in entry_*[]
+    plan_policy_hash: [u64; 64]; // FNV-1a hash of instantiated policy args (0 if non-generic)
+    plan_byte_order: [u8; 64]; // BYTE_ORDER_*
+    plan_flags: [u8; 64]; // LPF_* bitmask
+    plan_size_fixed: [u64; 64]; // Validated fixed byte size
+    plan_align: [u64; 64]; // Validated byte alignment (power of 2, >= 1)
+    plan_first_entry: [u16; 64]; // Contiguous slice start in entry_*[]
     plan_entry_count: [u8; 64];
 
-    entry_count: u16;             // <= 255 (slot 0 = ZII sentinel)
-    entry_field_key: [u16; 256];  // 0-based schema field index
-    entry_kind: [u8; 256];        // FPLAN_*
-    entry_offset: [u64; 256];     // Byte offset (At) or container offset (Bits)
-    entry_width: [u16; 256];      // Bit width (Bits)
-    entry_aux: [u64; 256];        // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; Wire: tag
+    entry_count: u16; // <= 255 (slot 0 = ZII sentinel)
+    entry_field_key: [u16; 256]; // 0-based schema field index
+    entry_kind: [u8; 256]; // FPLAN_*
+    entry_offset: [u64; 256]; // Byte offset (At) or container offset (Bits)
+    entry_width: [u16; 256]; // Bit width (Bits)
+    entry_aux: [u64; 256]; // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; Wire: tag
 
     // Parallel Member/Decl layout metadata (keeps Member/Decl struct literals small):
-    member_stable_id: [u64; 4096];   // Stable #N identity per MemberId
-    member_has_stable_id: [u8; 4096];// 1 if MemberId declared #N
-    decl_layout_plan: [u16; 4096];   // Associated plan_id (0 = home layout)
-    decl_explicit_align: [u64; 4096];// Explicit alignment (0 = natural)
+    member_stable_id: [u64; 4096]; // Stable #N identity per MemberId
+    member_has_stable_id: [u8; 4096]; // 1 if MemberId declared #N
+    decl_layout_plan: [u16; 4096]; // Associated plan_id (0 = home layout)
+    decl_explicit_align: [u64; 4096]; // Explicit alignment (0 = natural)
 }
 
 // --- M16 Callable, Some, ConstEval & WriteFrame flat 1D SoA tables (~16.8 KiB total, dirty-gated O(1) reset) ---
 
-public const CALLF_IS_CALLABLE: u8  = 1;
+public const CALLF_IS_CALLABLE: u8 = 1;
 public const CALLF_OPEN_REACHES: u8 = 2; // Omitted `reaches` clause (open contract; rejected in runtime positions)
 public const CALLF_OPEN_CRASHES: u8 = 4; // Omitted `crashes` clause (open contract; rejected in runtime positions)
-public const CALLF_TERMINATES: u8   = 8; // Explicit `terminates` clause
-public const CALLF_FINITE_FAM: u8   = 16; // Explicitly finite value-family roster
+public const CALLF_TERMINATES: u8 = 8; // Explicit `terminates` clause
+public const CALLF_FINITE_FAM: u8 = 16; // Explicitly finite value-family roster
 
 public data CallableTable {
-    dirty: u8;               // 1 if any callable alias metadata was written (O(1) fast-path skip)
-    flags: [u8; 4096];       // CALLF_* bitmask per DeclId
-    ret_ty: [u16; 4096];     // Resolved return TypeId per DeclId
-    family_count: [u8; 4096];// Finite value-family tuple count (0 if ordinary callable)
+    dirty: u8; // 1 if any callable alias metadata was written (O(1) fast-path skip)
+    flags: [u8; 4096]; // CALLF_* bitmask per DeclId
+    ret_ty: [u16; 4096]; // Resolved return TypeId per DeclId
+    family_count: [u8; 4096]; // Finite value-family tuple count (0 if ordinary callable)
 }
 
-public const SOMEF_UNIFORM_OK: u8     = 1;
-public const SOMEF_OWNING_LINEAR: u8  = 2;
-public const SOMEF_NON_UNIFORM: u8    = 4;
+public const SOMEF_UNIFORM_OK: u8 = 1;
+public const SOMEF_OWNING_LINEAR: u8 = 2;
+public const SOMEF_NON_UNIFORM: u8 = 4;
 
-public const SOME_FW_NONE: u8         = 0;
-public const SOME_FW_BORROW: u8       = 1;
-public const SOME_FW_BORROW_MUT: u8   = 2;
+public const SOME_FW_NONE: u8 = 0;
+public const SOME_FW_BORROW: u8 = 1;
+public const SOME_FW_BORROW_MUT: u8 = 2;
 public const SOME_FW_BORROW_WRITE: u8 = 3;
-public const SOME_FW_CALLABLE: u8     = 4;
-public const SOME_FW_OWNER: u8        = 5;
+public const SOME_FW_CALLABLE: u8 = 4;
+public const SOME_FW_OWNER: u8 = 5;
 
 public data SomeTable {
-    dirty: u8;                      // 1 if any `some` package declaration was recorded
-    some_count: [u8; 4096];         // Number of `some` binders on DECL_DATA
-    some_flags: [u8; 4096];         // SOMEF_* bitmask
-    some_gparam_idx: [u8; 4096];    // 1-based index of first GPARAM_SOME on Decl
-    witness_field_mask: [u64; 4096];// Bitmask of fields depending on a `some` witness
+    dirty: u8; // 1 if any `some` package declaration was recorded
+    some_count: [u8; 4096]; // Number of `some` binders on DECL_DATA
+    some_flags: [u8; 4096]; // SOMEF_* bitmask
+    some_gparam_idx: [u8; 4096]; // 1-based index of first GPARAM_SOME on Decl
+    witness_field_mask: [u64; 4096]; // Bitmask of fields depending on a `some` witness
     field_witness_kind: [u8; 4096]; // SOME_FW_* per Member slot (0..MAX_MEMBERS-1)
     field_witness_ref: [u16; 4096]; // Per-Member witness/callable/owner ref (GParam idx or DeclId)
 }
 
-public const CONSTF_EVALUATED: u8      = 1;
+public const CONSTF_EVALUATED: u8 = 1;
 public const CONSTF_MATERIALIZABLE: u8 = 2;
-public const CONSTF_NON_HERMETIC: u8   = 4;
-public const CONSTF_OVER_BUDGET: u8    = 8;
+public const CONSTF_NON_HERMETIC: u8 = 4;
+public const CONSTF_OVER_BUDGET: u8 = 8;
 
 public data ConstEvalTable {
-    dirty: u8;               // 1 if any M16 const metadata/eval was recorded
+    dirty: u8; // 1 if any M16 const metadata/eval was recorded
     owner_decl: [u16; 4096]; // Owning DECL_DATA DeclId for type-scoped `const Type::NAME` (0 = package-scoped)
-    eval_flags: [u8; 4096];  // CONSTF_* bitmask
-    const_ty: [u16; 4096];   // Resolved TypeId of const
+    eval_flags: [u8; 4096]; // CONSTF_* bitmask
+    const_ty: [u16; 4096]; // Resolved TypeId of const
     const_work: [u32; 4096]; // Deterministic work steps used by hermetic evaluator
 }
 
 public const WFRAMEF_PUBLISHED: u8 = 1;
-public const WFRAMEF_HAS_MUT: u8   = 2;
+public const WFRAMEF_HAS_MUT: u8 = 2;
 
 public data WriteFrameTable {
-    dirty: u8;                     // 1 if any machine write frame was published
+    dirty: u8; // 1 if any machine write frame was published
     param_write_mask: [u64; 4096]; // Published per-machine parameter/field write bitmask
-    frame_flags: [u8; 4096];       // WFRAMEF_* bitmask
+    frame_flags: [u8; 4096]; // WFRAMEF_* bitmask
 }
 
 // --- M17 dirty-gated SoA tables (ActivationPlanTable, ContentSchemaTable, EntryStackTable) ---
 
-public const ACT_PLAN_NONE: u8  = 0;
+public const ACT_PLAN_NONE: u8 = 0;
 public const ACT_PLAN_FIXED: u8 = 1;
 public const ACT_PLAN_SPLIT: u8 = 2;
 
-public const ACTF_HAS_AUTHORITY: u8     = 1;
-public const ACTF_IS_TRY_START: u8      = 2;
+public const ACTF_HAS_AUTHORITY: u8 = 1;
+public const ACTF_IS_TRY_START: u8 = 2;
 public const ACTF_SUSPENDS_FALSE_CS: u8 = 4;
-public const ACTF_AFFINITY_PINNED: u8   = 8;
+public const ACTF_AFFINITY_PINNED: u8 = 8;
 
 public data ActivationPlanTable {
     dirty: u8;
-    count: u64;                      // 1..=63 (slot 0 sentinel)
-    worker_decl: [u16; 64];          // Worker machine DeclId
-    storage_plan: [u8; 64];          // ACT_PLAN_FIXED(1) / ACT_PLAN_SPLIT(2)
-    flags: [u8; 64];                 // ACTF_*
-    retained_bytes: [u32; 64];       // Retained backing demand
-    exec_bytes: [u32; 64];           // Execution backing demand (0 for Fixed)
-    wcsu_bytes: [u32; 64];           // Total WCSU including active activation claims
-    claim_bound_bytes: [u32; 64];    // Peak simultaneously live activation claim bounds
-    crossing_count: [u16; 64];       // Canonical suspension crossing count
+    count: u64; // 1..=63 (slot 0 sentinel)
+    worker_decl: [u16; 64]; // Worker machine DeclId
+    storage_plan: [u8; 64]; // ACT_PLAN_FIXED(1) / ACT_PLAN_SPLIT(2)
+    flags: [u8; 64]; // ACTF_*
+    retained_bytes: [u32; 64]; // Retained backing demand
+    exec_bytes: [u32; 64]; // Execution backing demand (0 for Fixed)
+    wcsu_bytes: [u32; 64]; // Total WCSU including active activation claims
+    claim_bound_bytes: [u32; 64]; // Peak simultaneously live activation claim bounds
+    crossing_count: [u16; 64]; // Canonical suspension crossing count
 }
 
-public const ALG_NONE: u8             = 0;
-public const ALG_INTERVAL_SET: u8     = 1;
+public const ALG_NONE: u8 = 0;
+public const ALG_INTERVAL_SET: u8 = 1;
 public const ALG_COUNTED_QUANTITY: u8 = 2;
 
 public const CONTF_OWNER_MATCH: u8 = 1;
-public const CONTF_PURE: u8        = 2;
-public const CONTF_TRANSLATED: u8  = 4;
+public const CONTF_PURE: u8 = 2;
+public const CONTF_TRANSLATED: u8 = 4;
 
 public data ContentSchemaTable {
     dirty: u8;
-    count: u64;                      // 1..=63 (slot 0 sentinel)
-    owner_decl: [u16; 64];           // Owning qualification / data DeclId
-    proj_decl: [u16; 64];            // Projecting machine DeclId
-    algebra_kind: [u8; 64];          // ALG_*
-    flags: [u8; 64];                 // CONTF_*
-    space_hash: [u64; 64];           // Canonical CoordinateSpace / Unit identity hash
-    field_a: [u16; 64];              // Start / magnitude field index
-    field_b: [u16; 64];              // Length / end field index
+    count: u64; // 1..=63 (slot 0 sentinel)
+    owner_decl: [u16; 64]; // Owning qualification / data DeclId
+    proj_decl: [u16; 64]; // Projecting machine DeclId
+    algebra_kind: [u8; 64]; // ALG_*
+    flags: [u8; 64]; // CONTF_*
+    space_hash: [u64; 64]; // Canonical CoordinateSpace / Unit identity hash
+    field_a: [u16; 64]; // Start / magnitude field index
+    field_b: [u16; 64]; // Length / end field index
 }
 
-public const NEST_MASKED: u8           = 0;
-public const NEST_NESTABLE: u8         = 1;
+public const NEST_MASKED: u8 = 0;
+public const NEST_NESTABLE: u8 = 1;
 public const NEST_PROVIDER_DEFINED: u8 = 2;
 
-public const EPOCH_NONE: u8  = 0;
+public const EPOCH_NONE: u8 = 0;
 public const EPOCH_ENTER: u8 = 1;
-public const EPOCH_BODY: u8  = 2;
-public const EPOCH_EXIT: u8  = 3;
+public const EPOCH_BODY: u8 = 2;
+public const EPOCH_EXIT: u8 = 3;
 
-public const EDOM_UNRESOLVED: u8       = 0;
-public const EDOM_INTERRUPTED: u8      = 1;
+public const EDOM_UNRESOLVED: u8 = 0;
+public const EDOM_INTERRUPTED: u8 = 1;
 public const EDOM_PROVISIONED_BASE: u8 = 2;
 
 public const ESTK_OPAQUE_COMPLETE: u8 = 1;
-public const ESTK_UNRESOLVED_DOM: u8  = 2;
+public const ESTK_UNRESOLVED_DOM: u8 = 2;
 
 public data EntryStackTable {
     dirty: u8;
-    realization_count: u64;          // 1..=31 (slot 0 sentinel)
-    epoch_count: u64;                // 1..=63 (slot 0 sentinel)
+    realization_count: u64; // 1..=31 (slot 0 sentinel)
+    epoch_count: u64; // 1..=63 (slot 0 sentinel)
     entry_decl: [u16; 32];
     first_epoch: [u16; 32];
     num_epochs: [u8; 32];
-    nest_kind: [u8; 32];             // NEST_*
-    nest_max_depth: [u16; 32];       // Nestable(max_depth): 0 rejects!
+    nest_kind: [u8; 32]; // NEST_*
+    nest_max_depth: [u16; 32]; // Nestable(max_depth): 0 rejects!
     body_wcsu: [u32; 32];
     composed_wcsu: [u32; 32];
-    flags: [u8; 32];                 // ESTK_*
-    epoch_stage: [u8; 64];           // EPOCH_*
-    epoch_domain: [u8; 64];          // EDOM_*
-    epoch_nest_allow: [u8; 64];      // NEST_*
+    flags: [u8; 32]; // ESTK_*
+    epoch_stage: [u8; 64]; // EPOCH_*
+    epoch_domain: [u8; 64]; // EDOM_*
+    epoch_nest_allow: [u8; 64]; // NEST_*
     epoch_occ_bytes: [u32; 64];
     epoch_other_bytes: [u32; 64];
 }
 
 // --- M18 dirty-gated SoA tables (ForeignBindTable, OpaqueTable, CallbackTable, ExternalRootTable) ---
 
-public const FBIND_NONE: u8       = 0;
+public const FBIND_NONE: u8 = 0;
 public const FBIND_DLL_IMPORT: u8 = 1;
-public const FBIND_SYSCALL: u8    = 2;
-public const FBIND_FN_FIELD: u8   = 3;
+public const FBIND_SYSCALL: u8 = 2;
+public const FBIND_FN_FIELD: u8 = 3;
 
 public const FBF_NEEDS_FP_ENVELOPE: u8 = 1;
-public const FBF_LIFETIME_PART_OK: u8  = 2;
-public const FBF_FIELD_REFLECT_OK: u8  = 4;
-public const FBF_SYSCALL_DIRECT: u8    = 8;
+public const FBF_LIFETIME_PART_OK: u8 = 2;
+public const FBF_FIELD_REFLECT_OK: u8 = 4;
+public const FBF_SYSCALL_DIRECT: u8 = 8;
 
 public data ForeignBindTable {
     dirty: u8;
-    count: u64;                      // 1..=63 (slot 0 sentinel)
+    count: u64; // 1..=63 (slot 0 sentinel)
     decl_id: [u16; 64];
-    kind: [u8; 64];                  // FBIND_*
-    flags: [u8; 64];                 // FBF_*
+    kind: [u8; 64]; // FBIND_*
+    flags: [u8; 64]; // FBF_*
     abi_id: [u8; 64];
     sym_hash: [u64; 64];
     lib_hash: [u64; 64];
-    param_mask: [u64; 64];           // Canonical requirement lifetime partition mask
-    field_offset: [u32; 64];         // FunctionFieldBinding offset
+    param_mask: [u64; 64]; // Canonical requirement lifetime partition mask
+    field_offset: [u32; 64]; // FunctionFieldBinding offset
 }
 
-public const OPAQUE_UNBOUND: u8  = 0;
+public const OPAQUE_UNBOUND: u8 = 0;
 public const OPAQUE_SELECTED: u8 = 1;
 
-public const OPQ_INERT_PROVED: u8  = 1;
+public const OPQ_INERT_PROVED: u8 = 1;
 public const OPQ_BY_VALUE_USED: u8 = 2;
-public const OPQ_REF_ONLY: u8      = 4;
+public const OPQ_REF_ONLY: u8 = 4;
 
 public data OpaqueTable {
     dirty: u8;
-    count: u64;                      // 1..=63 (slot 0 sentinel)
+    count: u64; // 1..=63 (slot 0 sentinel)
     decl_id: [u16; 64];
-    state: [u8; 64];                 // OPAQUE_*
-    flags: [u8; 64];                 // OPQ_*
+    state: [u8; 64]; // OPAQUE_*
+    flags: [u8; 64]; // OPQ_*
     byte_size: [u32; 64];
     align: [u16; 64];
     conf_hash: [u64; 64];
 }
 
-public const CBF_CITED: u8         = 1;
+public const CBF_CITED: u8 = 1;
 public const CBF_THUNK_EMITTED: u8 = 2;
-public const CBF_DIRECT_SYNC: u8   = 4;
+public const CBF_DIRECT_SYNC: u8 = 4;
 
 public data CallbackTable {
     dirty: u8;
-    count: u64;                      // 1..=63 (slot 0 sentinel)
+    count: u64; // 1..=63 (slot 0 sentinel)
     slot_decl: [u16; 64];
     target_decl: [u16; 64];
     record_decl: [u16; 64];
-    flags: [u8; 64];                 // CBF_*
-    invokes_mask: [u64; 64];         // Direct synchronous invokes edges bitmask
+    flags: [u8; 64]; // CBF_*
+    invokes_mask: [u64; 64]; // Direct synchronous invokes edges bitmask
     thunk_rva: [u32; 64];
     req_hash: [u64; 64];
 }
 
-public const EROOT_NONE: u8      = 0;
+public const EROOT_NONE: u8 = 0;
 public const EROOT_IRQ_TABLE: u8 = 1;
-public const EROOT_CALLBACK: u8  = 2;
-public const EROOT_AP_ENTRY: u8  = 3;
-public const EROOT_UEFI: u8      = 4;
+public const EROOT_CALLBACK: u8 = 2;
+public const EROOT_AP_ENTRY: u8 = 3;
+public const EROOT_UEFI: u8 = 4;
 
-public const AP_NONE: u8     = 0;
+public const AP_NONE: u8 = 0;
 public const AP_ADMITTED: u8 = 1;
-public const AP_INVOKED: u8  = 2;
-public const AP_STARTED: u8  = 3;
-public const AP_SETTLED: u8  = 4;
+public const AP_INVOKED: u8 = 2;
+public const AP_STARTED: u8 = 3;
+public const AP_SETTLED: u8 = 4;
 
 public data ExternalRootTable {
     dirty: u8;
-    count: u64;                      // 1..=63 (slot 0 sentinel)
+    count: u64; // 1..=63 (slot 0 sentinel)
     owner_decl: [u16; 64];
     install_op: [u16; 64];
-    kind: [u8; 64];                  // EROOT_*
-    ap_state: [u8; 64];              // AP_*
+    kind: [u8; 64]; // EROOT_*
+    ap_state: [u8; 64]; // AP_*
     installed: [u8; 64];
     target_hash: [u64; 64];
     stack_bytes: [u32; 64];
@@ -791,104 +791,104 @@ public data ExternalRootTable {
 
 // --- M19 dirty-gated SoA tables (QuotientTable, PreOptSummary, StructPredTable) ---
 
-public const QUOTF_MERE_EQ: u8    = 1;  // Selected MereEquivalence<C, rel> conformance
-public const QUOTF_IS_MERE: u8    = 2;  // Relation proved MereRelation (IsMere)
-public const QUOTF_OPAQUE: u8     = 4;  // Mathematical carrier is opaque (no direct rep access)
-public const QUOTF_DECIDES_EQ: u8 = 8;  // Selected DecidesEquivalence<C, rel> executable witness
-public const QUOTF_CONG_OK: u8    = 16; // Lift/define congruence proof checked
+public const QUOTF_MERE_EQ: u8 = 1; // Selected MereEquivalence<C, rel> conformance
+public const QUOTF_IS_MERE: u8 = 2; // Relation proved MereRelation (IsMere)
+public const QUOTF_OPAQUE: u8 = 4; // Mathematical carrier is opaque (no direct rep access)
+public const QUOTF_DECIDES_EQ: u8 = 8; // Selected DecidesEquivalence<C, rel> executable witness
+public const QUOTF_CONG_OK: u8 = 16; // Lift/define congruence proof checked
 
 public data QuotientTable {
     dirty: u8;
-    count: u64;                 // 1..=15 (slot 0 sentinel)
+    count: u64; // 1..=15 (slot 0 sentinel)
     decl_id: [u16; 16];
     carrier_decl: [u16; 16];
-    flags: [u8; 16];            // QUOTF_*
+    flags: [u8; 16]; // QUOTF_*
     rel_hash: [u64; 16];
 }
 
 public data PreOptSummary {
     dirty: u8;
-    count: u64;                 // 1..=15 (slot 0 sentinel)
+    count: u64; // 1..=15 (slot 0 sentinel)
     decl_id: [u16; 16];
-    crash_mask: [u8; 16];       // Pre-opt crash causes (CRASH_TRAP | CRASH_ABORT)
-    svc_mask: [u64; 16];        // Pre-opt abstract service contributions
-    phys_mask: [u16; 16];       // Pre-opt 16-bit PhysicalAuthorityClass mask
+    crash_mask: [u8; 16]; // Pre-opt crash causes (CRASH_TRAP | CRASH_ABORT)
+    svc_mask: [u64; 16]; // Pre-opt abstract service contributions
+    phys_mask: [u16; 16]; // Pre-opt 16-bit PhysicalAuthorityClass mask
     opt_enabled_mask: [u32; 16];
     history_retained: [u8; 16]; // 1 if pre-opt history retained in Psi
 }
 
-public const SPRED_SHAPE_RECORD: u8      = 1;
-public const SPRED_SHAPE_ZERO_REC: u8    = 2; // Truly zero-member record -> true
-public const SPRED_SHAPE_ALL_ERASED: u8  = 3; // All-erased record (NOT zero-member!)
-public const SPRED_SHAPE_SUM_NOPAY: u8   = 4; // Payload-less sum
-public const SPRED_SHAPE_SUM_PAY: u8     = 5; // Payload-bearing sum
+public const SPRED_SHAPE_RECORD: u8 = 1;
+public const SPRED_SHAPE_ZERO_REC: u8 = 2; // Truly zero-member record -> true
+public const SPRED_SHAPE_ALL_ERASED: u8 = 3; // All-erased record (NOT zero-member!)
+public const SPRED_SHAPE_SUM_NOPAY: u8 = 4; // Payload-less sum
+public const SPRED_SHAPE_SUM_PAY: u8 = 5; // Payload-bearing sum
 
 public const SPREDF_CANON_ORDER: u8 = 1;
-public const SPREDF_NO_DUP: u8      = 2;
-public const SPREDF_HAS_IEEE: u8    = 4;
-public const SPREDF_IEEE_EXACT: u8  = 8; // Preserves NaN non-reflexivity & signed-zero equality
+public const SPREDF_NO_DUP: u8 = 2;
+public const SPREDF_HAS_IEEE: u8 = 4;
+public const SPREDF_IEEE_EXACT: u8 = 8; // Preserves NaN non-reflexivity & signed-zero equality
 
 public data StructPredTable {
     dirty: u8;
-    count: u64;                 // 1..=15 (slot 0 sentinel)
+    count: u64; // 1..=15 (slot 0 sentinel)
     decl_id: [u16; 16];
-    shape_kind: [u8; 16];       // SPRED_SHAPE_*
+    shape_kind: [u8; 16]; // SPRED_SHAPE_*
     field_count: [u8; 16];
     relevant_count: [u8; 16];
-    flags: [u8; 16];            // SPREDF_*
+    flags: [u8; 16]; // SPREDF_*
 }
 
 // Flat 1D SoA table for exact-file imports, package boundaries, direct dependencies, and generated files.
 public data ModuleTable {
     dirty: u8;
-    active_fid: u64;            // Owning SourceFile id during Pass 1/1.5/2 resolution (0 = single-file default)
-    file_pkg_id: [u16; 256];    // Owning package id per SourceFile (1..=file_count; 0 = PKG_ROOT, 16 = PKG_OMEGA)
-    file_is_gen: [u8; 256];     // 1 if admitted generated file in package frozen source view
+    active_fid: u64; // Owning SourceFile id during Pass 1/1.5/2 resolution (0 = single-file default)
+    file_pkg_id: [u16; 256]; // Owning package id per SourceFile (1..=file_count; 0 = PKG_ROOT, 16 = PKG_OMEGA)
+    file_is_gen: [u8; 256]; // 1 if admitted generated file in package frozen source view
     imp_root_start: [u64; 512]; // `{ROOT}` span in `use {ROOT}/path.omg` (0 = local package)
     imp_root_len: [u64; 512];
-    imp_rel_start: [u64; 512];  // Package-relative logical filename span (e.g. `m/value-cell.omg`)
+    imp_rel_start: [u64; 512]; // Package-relative logical filename span (e.g. `m/value-cell.omg`)
     imp_rel_len: [u64; 512];
     imp_eff_alias_start: [u64; 512]; // Effective file-local alias (explicit `as` or filename stem)
     imp_eff_alias_len: [u64; 512];
-    dep_from_pkg: [u16; 32];    // Direct package dependency edges (1..=dep_count)
+    dep_from_pkg: [u16; 32]; // Direct package dependency edges (1..=dep_count)
     dep_to_pkg: [u16; 32];
     dep_name_start: [u64; 32];
     dep_name_len: [u64; 32];
-    dep_count: u64;             // Always <= 31
+    dep_count: u64; // Always <= 31
 }
 
 // Lock orders accumulate across machines and reset with the program.
 
 public data DeadlockGraph {
     dirty: u8;
-    lock_count: u8;               // Max observed lock ID (1..=15)
-    sig_count: u8;                // Max observed completion signal ID (1..=15)
-    last_err: u8;                 // Last CHK_DEADLOCK_* code
-    edge_adj: [u16; 16];          // Bit v set in edge_adj[u] iff lock u -> lock v acquisition edge
-    edge_worker: [u8; 256];        // For a present edge (from * 16 + to), zero means unknown or multiple workers.
-    wait_adj: [u16; 16];          // Bit v set in wait_adj[u] iff worker u waits on worker v
-    irq_lock_mask: u16;           // Locks acquired inside an IRQ handler
-    thread_unmasked_mask: u16;    // Locks acquired in thread context with interrupts enabled
-    sig_completed_mask: u16;      // Monotone completion signals already published
-    sig_reset_mask: u16;          // Signals illegally reset
-    blk_in_held: [u16; 128];      // CFG-exact union of held-lock masks entering block b
-    blk_out_held: [u16; 128];     // Held-lock mask leaving block b
-    blk_visited: [u8; 128];       // Block reachability flag during deadlock fixed point
-    held_rank: [u16; 16];         // Dynamic rank ValId of held lock class u (0 = static/unranked)
+    lock_count: u8; // Max observed lock ID (1..=15)
+    sig_count: u8; // Max observed completion signal ID (1..=15)
+    last_err: u8; // Last CHK_DEADLOCK_* code
+    edge_adj: [u16; 16]; // Bit v set in edge_adj[u] iff lock u -> lock v acquisition edge
+    edge_worker: [u8; 256]; // For a present edge (from * 16 + to), zero means unknown or multiple workers.
+    wait_adj: [u16; 16]; // Bit v set in wait_adj[u] iff worker u waits on worker v
+    irq_lock_mask: u16; // Locks acquired inside an IRQ handler
+    thread_unmasked_mask: u16; // Locks acquired in thread context with interrupts enabled
+    sig_completed_mask: u16; // Monotone completion signals already published
+    sig_reset_mask: u16; // Signals illegally reset
+    blk_in_held: [u16; 128]; // CFG-exact union of held-lock masks entering block b
+    blk_out_held: [u16; 128]; // Held-lock mask leaving block b
+    blk_visited: [u8; 128]; // Block reachability flag during deadlock fixed point
+    held_rank: [u16; 16]; // Dynamic rank ValId of held lock class u (0 = static/unranked)
 }
 
 public data TypeEntry [copy] {
-    kind: u8;         // TYK_* constant; 0 = None (ZII).
-    flags: u8;        // TYF_* bitmask.
+    kind: u8; // TYK_* constant; 0 = None (ZII).
+    flags: u8; // TYF_* bitmask.
     layout_flags: u8; // TYF_NO_PADDING | TYF_ALL_BITS_VALID bitmask.
-    copy_kind: u8;    // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
-    lifetime_id: u8;  // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
-    elem_ty: u16;     // Element or pointee TypeId.
-    decl_id: u64;     // Owning DeclId for TYK_RECORD / TYK_SUM (or plan_id for TYK_LAYOUT_STORAGE).
-    array_len: u64;   // Element count N for TYK_ARRAY.
-    bit_width: u64;   // 0/1/8/16/32/64 for scalars.
-    byte_size: u64;   // Packed/aligned byte size.
-    align: u64;       // Required byte alignment (1, 2, 4, 8).
+    copy_kind: u8; // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
+    lifetime_id: u8; // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
+    elem_ty: u16; // Element or pointee TypeId.
+    decl_id: u64; // Owning DeclId for TYK_RECORD / TYK_SUM (or plan_id for TYK_LAYOUT_STORAGE).
+    array_len: u64; // Element count N for TYK_ARRAY.
+    bit_width: u64; // 0/1/8/16/32/64 for scalars.
+    byte_size: u64; // Packed/aligned byte size.
+    align: u64; // Required byte alignment (1, 2, 4, 8).
 }
 
 public data LifetimeParam [copy] {
@@ -897,20 +897,20 @@ public data LifetimeParam [copy] {
 }
 
 public data GenericParam [copy] {
-    kind: u8;              // GPARAM_*
-    prop_bound: u8;        // BOUND_* (for GPARAM_TYPE)
-    const_ty_id: u16;      // Carrier TypeId for GPARAM_CONST (e.g. TY_U64)
-    name_start: u64;       // Identifier span in src
+    kind: u8; // GPARAM_*
+    prop_bound: u8; // BOUND_* (for GPARAM_TYPE)
+    const_ty_id: u16; // Carrier TypeId for GPARAM_CONST (e.g. TY_U64)
+    name_start: u64; // Identifier span in src
     name_len: u64;
-    trait_decl_id: u64;    // Target DECL_TRAIT / DECL_BOUNDARY for GPARAM_TRAIT_IMPL
+    trait_decl_id: u64; // Target DECL_TRAIT / DECL_BOUNDARY for GPARAM_TRAIT_IMPL
     trait_args_start: u64; // Raw `<...>` trait arg span (or full type span before resolution)
     trait_args_len: u64;
 }
 
 public data ReqClause [copy] {
-    op: u8;           // REQ_* constant; 0 = None (ZII).
+    op: u8; // REQ_* constant; 0 = None (ZII).
     param_index: u64; // 1-based parameter index of the owning machine (1..=param_count).
-    imm: u64;         // Constant bound value.
+    imm: u64; // Constant bound value.
 }
 
 // --- Flat POD records ---
@@ -918,30 +918,30 @@ public data ReqClause [copy] {
 public data SourceFile [copy] {
     path_start: u64; // Byte offset of logical module path (e.g. "math.omg") in src.
     path_len: u64;
-    src_start: u64;  // Byte offset of this file's source text in src.
+    src_start: u64; // Byte offset of this file's source text in src.
     src_len: u64;
 }
 
 public data Import [copy] {
-    file_id: u64;     // Owning SourceFile id (1..=file_count; 0 = single-file default).
-    path_start: u64;  // Byte offset of imported path start in src.
-    path_len: u64;    // Byte length of path span (e.g. "math.omg").
+    file_id: u64; // Owning SourceFile id (1..=file_count; 0 = single-file default).
+    path_start: u64; // Byte offset of imported path start in src.
+    path_len: u64; // Byte length of path span (e.g. "math.omg").
     alias_start: u64; // Byte offset of `as <alias>` name (0 if omitted).
-    alias_len: u64;   // Byte length of alias (0 if omitted).
+    alias_len: u64; // Byte length of alias (0 if omitted).
 }
 
 public data Param [copy] {
-    type_id: u16;     // Resolved TypeId (0 if unresolved).
-    lifetime_id: u8;  // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
-    name_start: u64;  // Byte offset of parameter name in src.
+    type_id: u16; // Resolved TypeId (0 if unresolved).
+    lifetime_id: u8; // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
+    name_start: u64; // Byte offset of parameter name in src.
     name_len: u64;
-    type_start: u64;  // Raw type span in src (resolved to TypeId in Step 1d).
+    type_start: u64; // Raw type span in src (resolved to TypeId in Step 1d).
     type_len: u64;
 }
 
 public data Member [copy] {
-    kind: u8;        // MEMBER_* constant; 0 = None (ZII).
-    type_id: u16;    // Resolved scalar/record TypeId (populated by resolve_layouts).
+    kind: u8; // MEMBER_* constant; 0 = None (ZII).
+    type_id: u16; // Resolved scalar/record TypeId (populated by resolve_layouts).
     name_start: u64; // Byte offset of field/case name in src.
     name_len: u64;
     type_start: u64; // Raw type span in src.
@@ -950,83 +950,83 @@ public data Member [copy] {
 }
 
 public data Variant [copy] {
-    tag: u8;           // 0-based variant tag (0..63).
-    uninhabited: u8;   // 1 if any payload field has TYF_NEVER.
-    name_start: u64;   // Byte offset of case name in src.
+    tag: u8; // 0-based variant tag (0..63).
+    uninhabited: u8; // 1 if any payload field has TYF_NEVER.
+    name_start: u64; // Byte offset of case name in src.
     name_len: u64;
-    first_field: u64;  // Contiguous slice start in ProgramArena.members[].
+    first_field: u64; // Contiguous slice start in ProgramArena.members[].
     field_count: u64;
     payload_size: u64;
     payload_align: u64;
 }
 
 public data ContractSpan [copy] {
-    kind: u8;   // CONTRACT_REQUIRES or CONTRACT_ENSURES.
+    kind: u8; // CONTRACT_REQUIRES or CONTRACT_ENSURES.
     start: u64; // Byte offset of expression span in src.
     len: u64;
 }
 
 public data Decl [copy] {
-    kind: u8;               // DECL_* constant; 0 = None (ZII).
-    flags: u8;              // Bitmask of FLAG_* bits.
-    copy_kind: u8;          // Effective COPY_* multiplicity for DECL_DATA.
+    kind: u8; // DECL_* constant; 0 = None (ZII).
+    flags: u8; // Bitmask of FLAG_* bits.
+    copy_kind: u8; // Effective COPY_* multiplicity for DECL_DATA.
     ret_lifetime_origin: u8; // 0 = non-borrow return, 1..=param_count = param idx, 255 = caller-chosen.
-    file_id: u64;           // Owning SourceFile id (1..=file_count; 0 = single-file default).
-    parent_decl: u64;       // Owning outer machine DeclId for nested machines (0 = top-level).
-    name_start: u64;        // Byte offset of declaration identifier in src.
+    file_id: u64; // Owning SourceFile id (1..=file_count; 0 = single-file default).
+    parent_decl: u64; // Owning outer machine DeclId for nested machines (0 = top-level).
+    name_start: u64; // Byte offset of declaration identifier in src.
     name_len: u64;
-    body_start: u64;        // Byte offset of '{' for machine body (0 if no body).
-    body_len: u64;          // Byte length of "{ ... }" span (0 if no body).
-    first_param: u64;       // Contiguous slice start in ProgramArena.params[].
+    body_start: u64; // Byte offset of '{' for machine body (0 if no body).
+    body_len: u64; // Byte length of "{ ... }" span (0 if no body).
+    first_param: u64; // Contiguous slice start in ProgramArena.params[].
     param_count: u64;
-    first_member: u64;      // Contiguous slice start in ProgramArena.members[] (or variants[] if FLAG_IS_SUM).
+    first_member: u64; // Contiguous slice start in ProgramArena.members[] (or variants[] if FLAG_IS_SUM).
     member_count: u64;
-    ret_type_start: u64;    // Raw return type span after `->` (0 if Unit / omitted).
+    ret_type_start: u64; // Raw return type span after `->` (0 if Unit / omitted).
     ret_type_len: u64;
-    first_req: u64;         // Contiguous slice start in ProgramArena.reqs[].
+    first_req: u64; // Contiguous slice start in ProgramArena.reqs[].
     req_count: u64;
-    first_contract: u64;    // Contiguous slice start in ProgramArena.contracts[].
+    first_contract: u64; // Contiguous slice start in ProgramArena.contracts[].
     contract_count: u64;
-    first_lifetime: u64;    // Contiguous slice start in ProgramArena.lifetimes[].
+    first_lifetime: u64; // Contiguous slice start in ProgramArena.lifetimes[].
     lifetime_count: u64;
-    first_gparam: u64;      // Contiguous slice start in ProgramArena.gparams[].
-    gparam_count: u64;      // Total generic params (lifetimes prefix + type/const params).
-    alias_type_start: u64;  // RHS type span for DECL_ALIAS (0 otherwise).
+    first_gparam: u64; // Contiguous slice start in ProgramArena.gparams[].
+    gparam_count: u64; // Total generic params (lifetimes prefix + type/const params).
+    alias_type_start: u64; // RHS type span for DECL_ALIAS (0 otherwise).
     alias_type_len: u64;
-    mono_origin_decl: u64;  // Template DeclId for monomorphized clones (0 for non-mono).
-    mono_id: u64;           // 1-based MonoId in MonoTable (0 for non-mono).
+    mono_origin_decl: u64; // Template DeclId for monomorphized clones (0 for non-mono).
+    mono_id: u64; // 1-based MonoId in MonoTable (0 for non-mono).
     // Disjoint M7 field reuse (avoids growing Decl):
     // - DECL_TRAIT/BOUNDARY: first_member/member_count = trait_ops slice; first_req/req_count = trait_parents slice.
     // - DECL_MEASURE: alias_type_start/len names the owner; scalar measures have a parameter and return type.
     // - DECL_SATISFIES: first_member/member_count = sat_rows slice; const_val = target trait DeclId; alias_type_start/len = trait args.
     // - DECL_MACHINE: const_val = exact-edge req DeclId or default-op sat_did; alias_type_start/len = exact-edge span.
-    byte_size: u64;         // Packed/aligned record/sum size in bytes (for DECL_DATA).
-    align: u64;             // Required record/sum alignment in bytes (for DECL_DATA, >= 1).
-    const_val: u64;         // Constant integer value (for DECL_CONST).
+    byte_size: u64; // Packed/aligned record/sum size in bytes (for DECL_DATA).
+    align: u64; // Required record/sum alignment in bytes (for DECL_DATA, >= 1).
+    const_val: u64; // Constant integer value (for DECL_CONST).
 }
 
 public data TraitOp [copy] {
     owner_trait: u64; // DECL_TRAIT or DECL_BOUNDARY DeclId
-    sig_decl: u64;    // Requirement DECL_MACHINE DeclId
-    is_boundary: u8;  // 1 if owner is DECL_BOUNDARY
-    has_default: u8;  // 1 if default body present
-    has_reaches: u8;  // 1 if explicit `reaches` clause parsed
-    has_crashes: u8;  // 1 if explicit `crashes` clause parsed
+    sig_decl: u64; // Requirement DECL_MACHINE DeclId
+    is_boundary: u8; // 1 if owner is DECL_BOUNDARY
+    has_default: u8; // 1 if default body present
+    has_reaches: u8; // 1 if explicit `reaches` clause parsed
+    has_crashes: u8; // 1 if explicit `crashes` clause parsed
 }
 
 public data TraitParent [copy] {
-    child_trait: u64;     // Child DECL_TRAIT / DECL_BOUNDARY
-    parent_trait: u64;    // Parent DECL_TRAIT / DECL_BOUNDARY
+    child_trait: u64; // Child DECL_TRAIT / DECL_BOUNDARY
+    parent_trait: u64; // Parent DECL_TRAIT / DECL_BOUNDARY
     type_args_start: u64; // Raw `<...>` span (or full `Parent<...>` span before resolution)
     type_args_len: u64;
 }
 
 public data SatisfiesRow [copy] {
-    sat_decl: u64;       // Owning DECL_SATISFIES DeclId
-    trait_op_decl: u64;  // Requirement DECL_MACHINE DeclId
-    impl_decl: u64;      // Concrete implementing DECL_MACHINE DeclId
-    row_kind: u8;        // SAT_ROW_*
-    op_name_start: u64;  // Requirement op name span in src
+    sat_decl: u64; // Owning DECL_SATISFIES DeclId
+    trait_op_decl: u64; // Requirement DECL_MACHINE DeclId
+    impl_decl: u64; // Concrete implementing DECL_MACHINE DeclId
+    row_kind: u8; // SAT_ROW_*
+    op_name_start: u64; // Requirement op name span in src
     op_name_len: u64;
     sel_name_start: u64; // Selection target machine name span (SAT_ROW_SELECT only)
     sel_name_len: u64;
@@ -1051,12 +1051,22 @@ public const MAX_SAT_ROWS: u64 = 1024;
 public const DECL_BUCKET_CAP: u64 = 8192;
 public const DECL_BUCKET_MASK: u64 = DECL_BUCKET_CAP - 1;
 
+public data CrashGuardSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data CrashGuardSpans [copy] {
+    trap: CrashGuardSpan;
+    abort: CrashGuardSpan;
+}
+
 public data EffectTable {
     // Boundary service identity (for DECL_BOUNDARY):
-    boundary_bit: [u8; 4096];        // 0 = not boundary; 1 = ProcessExit; 2..=63 = user/core boundary
-    boundary_parent_mask: [u64; 4096];// Bitmask of self + transitive DECL_BOUNDARY parents
-    next_boundary_bit: u8;           // Starts at 2 (slot 1 reserved for ProcessExit)
-    dirty: u8;                       // 1 if any effect/boundary slot was written (O(1) skip in reset/resolve)
+    boundary_bit: [u8; 4096]; // 0 = not boundary; 1 = ProcessExit; 2..=63 = user/core boundary
+    boundary_parent_mask: [u64; 4096]; // Bitmask of self + transitive DECL_BOUNDARY parents
+    next_boundary_bit: u8; // Starts at 2 (slot 1 reserved for ProcessExit)
+    dirty: u8; // 1 if any effect/boundary slot was written (O(1) skip in reset/resolve)
 
     // Interned callback/entry names for `invokes` (indices 0..62 -> bits 0..62):
     invoke_name_start: [u64; 64];
@@ -1068,6 +1078,9 @@ public data EffectTable {
     reaches_len: [u64; 4096];
     invokes_start: [u64; 4096];
     invokes_len: [u64; 4096];
+    // Authored declarations with one guarded clause for a cause retain its predicate span.
+    // A zero length gives no basis for discharging that cause.
+    crash_guards: [CrashGuardSpans; 4096];
 
     // Declared ceilings (read-only after Pass 1):
     decl_reaches: [u64; 4096];
@@ -1087,26 +1100,26 @@ public data EffectTable {
 public const MAX_PROVIDERS: u64 = 64;
 public const PROV_NONE: u8 = 0;
 public const PROV_CHECKED: u8 = 1; // Bound to a concrete DECL_SATISFIES
-public const PROV_NATIVE: u8 = 2;  // Bound to a target native leaf / OS syscall stub
+public const PROV_NATIVE: u8 = 2; // Bound to a target native leaf / OS syscall stub
 
 public data ProviderTable {
-    slot_decl: [u64; 64];     // DECL_BOUNDARY DeclId (1..=count; 0 = sentinel)
+    slot_decl: [u64; 64]; // DECL_BOUNDARY DeclId (1..=count; 0 = sentinel)
     slot_arg_hash: [u64; 64]; // FNV-1a hash of closed generic args (0 if non-generic)
-    target_id: [u8; 64];      // ABI_WIN64 (1) / ABI_SYSV64 (2) / 0 (target-independent override)
-    prov_kind: [u8; 64];      // PROV_CHECKED / PROV_NATIVE
-    prov_decl: [u64; 64];     // Concrete DECL_SATISFIES DeclId (or native leaf ID)
-    admitted_unsafe_mask: u64;// Exact child atoms admitted via Build::enable_unsafe::<Atom> (0 = deny-all)
+    target_id: [u8; 64]; // ABI_WIN64 (1) / ABI_SYSV64 (2) / 0 (target-independent override)
+    prov_kind: [u8; 64]; // PROV_CHECKED / PROV_NATIVE
+    prov_decl: [u64; 64]; // Concrete DECL_SATISFIES DeclId (or native leaf ID)
+    admitted_unsafe_mask: u64; // Exact child atoms admitted via Build::enable_unsafe::<Atom> (0 = deny-all)
     edge_unsafe_mask: [u64; 64]; // Per-dependency-edge unsafe reach ceiling (0 = deny all)
-    wcsu_limit_bytes: u64;    // Provisioned root stack ceiling in bytes (0 = report-only)
+    wcsu_limit_bytes: u64; // Provisioned root stack ceiling in bytes (0 = report-only)
     task_runtime_plan_mask: u8; // M17: bit 0 = supports Fixed, bit 1 = supports Split
     task_runtime_authority_domain: u16; // M17: authorized runtime domain bit/id
     task_runtime_wcsu_limit: u64; // M17: provisioned task stack ceiling (0 = use wcsu_limit_bytes)
-    active_edge: u64;         // Active dependency edge index (0 = root product; 1..63 = edge ceiling)
-    edge_dirty: u8;           // 1 if any edge_unsafe_mask slot was written
-    entry_decl: u64;          // Selected ProgramEntry DECL_MACHINE DeclId
-    active_target: u8;        // Current target ABI_WIN64 / ABI_SYSV64
-    allow_unbound: bool;      // Allow checking unbound boundary trait calls against declared contracts (`omega --check`)
-    count: u64;               // Always <= 63
+    active_edge: u64; // Active dependency edge index (0 = root product; 1..63 = edge ceiling)
+    edge_dirty: u8; // 1 if any edge_unsafe_mask slot was written
+    entry_decl: u64; // Selected ProgramEntry DECL_MACHINE DeclId
+    active_target: u8; // Current target ABI_WIN64 / ABI_SYSV64
+    allow_unbound: bool; // Allow checking unbound boundary trait calls against declared contracts (`omega --check`)
+    count: u64; // Always <= 63
     err_code: u8;
     ok: bool;
 }
@@ -1127,50 +1140,110 @@ public data TraitAncestorList [copy] {
 
 // --- FNV-1a 64-bit span hashing & open-addressed lookup helpers (D13) ---
 
-public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 terminates? {
+public machine fnv1a_span(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u64
+    terminates?
+{
     transition len {
-        1 -> match start < src.length { true -> h1(src, start), _ -> 14695981039346656037 },
-        2 -> match start < 1000000000 && start + 2 <= src.length { true -> h2(src, start), _ -> 14695981039346656037 },
-        3 -> match start < 1000000000 && start + 3 <= src.length { true -> h3(src, start), _ -> 14695981039346656037 },
-        4 -> match start < 1000000000 && start + 4 <= src.length { true -> h4(src, start), _ -> 14695981039346656037 },
+        1 ->
+            match start < src.length {
+                true -> h1(src, start),
+                _ -> 14695981039346656037
+            },
+        2 ->
+            match start < 1000000000 && start + 2 <= src.length {
+                true -> h2(src, start),
+                _ -> 14695981039346656037
+            },
+        3 ->
+            match start < 1000000000 && start + 3 <= src.length {
+                true -> h3(src, start),
+                _ -> 14695981039346656037
+            },
+        4 ->
+            match start < 1000000000 && start + 4 <= src.length {
+                true -> h4(src, start),
+                _ -> 14695981039346656037
+            },
         0 -> 14695981039346656037,
-        _ -> match start <= src.length && len <= src.length - start { true -> step(src, start, len, 14695981039346656037), _ -> 14695981039346656037 }
+        _ ->
+            match start <= src.length && len <= src.length - start {
+                true -> step(src, start, len, 14695981039346656037),
+                _ -> 14695981039346656037
+            }
     }
-    machine h1(src: @[u8], s: u64) -> u64
-    requires s < src.length terminates? {
+    machine h1(
+        src: @[u8],
+        s: u64
+    ) -> u64
+        requires s < src.length
+        terminates?
+    {
         let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let x0: u64 in |numeric_policy|::Wrapping = (14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping;
         (x0 * p) as - |numeric_policy|::Wrapping
     }
-    machine h2(src: @[u8], s: u64) -> u64
-    requires s < 1000000000, s + 2 <= src.length terminates? {
+    machine h2(
+        src: @[u8],
+        s: u64
+    ) -> u64
+        requires s < 1000000000, s + 2 <= src.length
+        terminates?
+    {
         let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
         (((h0 ^ (src[s + 1] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping
     }
-    machine h3(src: @[u8], s: u64) -> u64
-    requires s < 1000000000, s + 3 <= src.length terminates? {
+    machine h3(
+        src: @[u8],
+        s: u64
+    ) -> u64
+        requires s < 1000000000, s + 3 <= src.length
+        terminates?
+    {
         let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
         let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
         (((h1 ^ (src[s + 2] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping
     }
-    machine h4(src: @[u8], s: u64) -> u64
-    requires s < 1000000000, s + 4 <= src.length terminates? {
+    machine h4(
+        src: @[u8],
+        s: u64
+    ) -> u64
+        requires s < 1000000000, s + 4 <= src.length
+        terminates?
+    {
         let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
         let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
         let h2: u64 = (((h1 ^ (src[s + 2] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
         (((h2 ^ (src[s + 3] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping
     }
-    machine step(src: @[u8], pos: u64, rem: u64, h: u64) -> u64 terminates? {
+    machine step(
+        src: @[u8],
+        pos: u64,
+        rem: u64,
+        h: u64
+    ) -> u64
+        terminates?
+    {
         transition rem > 0 && pos < src.length {
             true -> step_b(src, pos, rem, h),
             _ -> h
         }
     }
-    machine step_b(src: @[u8], pos: u64, rem: u64, h: u64) -> u64
-    requires pos < src.length, rem > 0 terminates? {
+    machine step_b(
+        src: @[u8],
+        pos: u64,
+        rem: u64,
+        h: u64
+    ) -> u64
+        requires pos < src.length, rem > 0
+        terminates?
+    {
         let x: u64 in |numeric_policy|::Wrapping = (h ^ (src[pos] as u64)) as + |numeric_policy|::Wrapping;
         let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let nh: u64 = (x * p) as - |numeric_policy|::Wrapping;
@@ -1178,52 +1251,130 @@ public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 terminates? {
     }
 }
 
-public machine fnv1a_mix_u64(h: u64, v: u64) -> u64 terminates? {
+public machine fnv1a_mix_u64(
+    h: u64,
+    v: u64
+) -> u64
+    terminates?
+{
     let x: u64 in |numeric_policy|::Wrapping = (h ^ v) as + |numeric_policy|::Wrapping;
     let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
     (x * p) as - |numeric_policy|::Wrapping
 }
 
-public machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool terminates? {
+public machine spans_equal_arena(
+    src: @[u8],
+    a_s: u64,
+    a_l: u64,
+    b_s: u64,
+    b_l: u64
+) -> bool
+    terminates?
+{
     transition a_l == b_l {
         true -> eq_len(src, a_s, b_s, a_l),
         _ -> false
     }
-    machine eq_len(src: @[u8], a_s: u64, b_s: u64, len: u64) -> bool terminates? {
+    machine eq_len(
+        src: @[u8],
+        a_s: u64,
+        b_s: u64,
+        len: u64
+    ) -> bool
+        terminates?
+    {
         transition len {
-            1 -> match a_s < src.length && b_s < src.length { true -> eq1(src, a_s, b_s), _ -> false },
-            2 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length { true -> eq2(src, a_s, b_s), _ -> false },
-            3 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length { true -> eq3(src, a_s, b_s), _ -> false },
-            4 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length { true -> eq4(src, a_s, b_s), _ -> false },
+            1 ->
+                match a_s < src.length && b_s < src.length {
+                    true -> eq1(src, a_s, b_s),
+                    _ -> false
+                },
+            2 ->
+                match a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length {
+                    true -> eq2(src, a_s, b_s),
+                    _ -> false
+                },
+            3 ->
+                match a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length {
+                    true -> eq3(src, a_s, b_s),
+                    _ -> false
+                },
+            4 ->
+                match a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length {
+                    true -> eq4(src, a_s, b_s),
+                    _ -> false
+                },
             0 -> true,
-            _ -> match a_s <= src.length && len <= src.length - a_s && b_s <= src.length && len <= src.length - b_s { true -> step(src, a_s, b_s, len), _ -> false }
+            _ ->
+                match a_s <= src.length && len <= src.length - a_s && b_s <= src.length && len <= src.length - b_s {
+                    true -> step(src, a_s, b_s, len),
+                    _ -> false
+                }
         }
     }
-    machine eq1(src: @[u8], a: u64, b: u64) -> bool
-    requires a < src.length, b < src.length terminates? {
+    machine eq1(
+        src: @[u8],
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < src.length, b < src.length
+        terminates?
+    {
         src[a] == src[b]
     }
-    machine eq2(src: @[u8], a: u64, b: u64) -> bool
-    requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length terminates? {
+    machine eq2(
+        src: @[u8],
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length
+        terminates?
+    {
         src[a] == src[b] && src[a + 1] == src[b + 1]
     }
-    machine eq3(src: @[u8], a: u64, b: u64) -> bool
-    requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length terminates? {
+    machine eq3(
+        src: @[u8],
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length
+        terminates?
+    {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2]
     }
-    machine eq4(src: @[u8], a: u64, b: u64) -> bool
-    requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length terminates? {
+    machine eq4(
+        src: @[u8],
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length
+        terminates?
+    {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
     }
-    machine step(src: @[u8], a: u64, b: u64, rem: u64) -> bool terminates? {
+    machine step(
+        src: @[u8],
+        a: u64,
+        b: u64,
+        rem: u64
+    ) -> bool
+        terminates?
+    {
         transition {
             rem == 0 -> true,
             a < src.length && b < src.length -> step_b(src, a, b, rem),
             _ -> false
         }
     }
-    machine step_b(src: @[u8], a: u64, b: u64, rem: u64) -> bool
-    requires a < src.length, b < src.length, rem > 0 terminates? {
+    machine step_b(
+        src: @[u8],
+        a: u64,
+        b: u64,
+        rem: u64
+    ) -> bool
+        requires a < src.length, b < src.length, rem > 0
+        terminates?
+    {
         transition src[a] == src[b] {
             true -> step(src, a + 1, b + 1, rem - 1),
             _ -> false
@@ -1231,26 +1382,44 @@ public machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: 
     }
 }
 
-public machine align_up(offset: u64, align: u64) -> u64 terminates? {
+public machine align_up(
+    offset: u64,
+    align: u64
+) -> u64
+    terminates?
+{
     transition align > 1 && align <= 64 && offset <= 1000000000 {
         true -> (((offset + (align - 1)) / align) * align),
         _ -> offset
     }
 }
 
-public machine bit_u64(bit_1based: u8) -> u64 terminates? {
+public machine bit_u64(
+    bit_1based: u8
+) -> u64
+    terminates?
+{
     transition bit_1based >= 1 && bit_1based <= 63 {
         true -> (1u64 << ((bit_1based - 1) as u64)),
         _ -> 0
     }
 }
 
-public machine has_policy_conflict(mask: u64) -> bool terminates? {
+public machine has_policy_conflict(
+    mask: u64
+) -> bool
+    terminates?
+{
     let p: u64 = mask & DOM_MASK_NUMERIC_POLICY;
     p == 3 || p == 5 || p == 6 || p == 7
 }
 
-public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: u64) terminates? {
+public machine reset_access_policies(
+    ap: @mutable AccessPolicyTable,
+    prev_doms: u64
+)
+    terminates?
+{
     let was_dirty: u8 = ap.dirty;
     let prev_af: u64 = ap.af_count as u64;
     ap.dirty = 0;
@@ -1258,21 +1427,41 @@ public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: 
     ap.af_count = 0;
     match was_dirty != 0 {
         true -> clear_all_ap(ap, prev_doms, prev_af),
-        _ -> {}
+        _ -> {
+        }
     };
 
-    machine clear_all_ap(ap: @mutable AccessPolicyTable, prev_doms: u64, prev_af: u64) terminates? {
+    machine clear_all_ap(
+        ap: @mutable AccessPolicyTable,
+        prev_doms: u64,
+        prev_af: u64
+    )
+        terminates?
+    {
         clear_ap(ap, 1, prev_doms);
         clear_af(ap, 1, prev_af);
     }
-    machine clear_ap(ap: @mutable AccessPolicyTable, i: u64, lim: u64) terminates? {
+    machine clear_ap(
+        ap: @mutable AccessPolicyTable,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition i <= lim && i < 64 {
             true -> step_a(ap, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_a(ap: @mutable AccessPolicyTable, i: u64, lim: u64)
-    requires i < 64 terminates? {
+    machine step_a(
+        ap: @mutable AccessPolicyTable,
+        i: u64,
+        lim: u64
+    )
+        requires i < 64
+        terminates?
+    {
         ap.has_policy[i] = 0;
         ap.issuance_kind[i] = 0;
         ap.issuance_first[i] = 0;
@@ -1289,16 +1478,31 @@ public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: 
         ap.policy_decl[i] = 0;
         ap.field_first[i] = 0;
         ap.field_count[i] = 0;
-        transition { _ -> clear_ap(ap, i + 1, lim) }
-    }
-    machine clear_af(ap: @mutable AccessPolicyTable, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 256 {
-            true -> step_f(ap, i, lim),
-            _ -> {}
+        transition {
+            _ -> clear_ap(ap, i + 1, lim)
         }
     }
-    machine step_f(ap: @mutable AccessPolicyTable, i: u64, lim: u64)
-    requires i < 256 terminates? {
+    machine clear_af(
+        ap: @mutable AccessPolicyTable,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
+        transition i <= lim && i < 256 {
+            true -> step_f(ap, i, lim),
+            _ -> {
+            }
+        }
+    }
+    machine step_f(
+        ap: @mutable AccessPolicyTable,
+        i: u64,
+        lim: u64
+    )
+        requires i < 256
+        terminates?
+    {
         ap.af_field_idx[i] = 0;
         ap.af_kind[i] = 0;
         ap.af_ext_read[i] = 0;
@@ -1311,18 +1515,31 @@ public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: 
         ap.af_writer_restricted[i] = 0;
         ap.af_writer_first[i] = 0;
         ap.af_writer_count[i] = 0;
-        transition { _ -> clear_af(ap, i + 1, lim) }
+        transition {
+            _ -> clear_af(ap, i + 1, lim)
+        }
     }
 }
 
-public machine push_access_route(ap: @mutable AccessPolicyTable, did: u64) -> bool terminates? {
+public machine push_access_route(
+    ap: @mutable AccessPolicyTable,
+    did: u64
+) -> bool
+    terminates?
+{
     let rc: u64 = ap.route_count as u64;
     transition rc < 1023 && did < 65536 {
         true -> write_r(ap, did, rc),
         _ -> false
     }
-    machine write_r(ap: @mutable AccessPolicyTable, did: u64, rc: u64) -> bool
-    requires rc < 1023, did < 65536 terminates? {
+    machine write_r(
+        ap: @mutable AccessPolicyTable,
+        did: u64,
+        rc: u64
+    ) -> bool
+        requires rc < 1023, did < 65536
+        terminates?
+    {
         let next: u64 = rc + 1;
         ap.dirty = 1;
         ap.route_decls[next] = did as u16;
@@ -1345,7 +1562,9 @@ public machine push_access_field(
     w_rest: u8,
     w_first: u16,
     w_cnt: u8
-) -> u16 terminates? {
+) -> u16
+    terminates?
+{
     let ac: u64 = ap.af_count as u64;
     transition ac < 255 {
         true -> write_af(ap, ac, field_idx, kind, ext_read, perms, exposure, atomic_ops, r_rest, r_first, r_cnt, w_rest, w_first, w_cnt),
@@ -1367,7 +1586,9 @@ public machine push_access_field(
         w_first: u16,
         w_cnt: u8
     ) -> u16
-    requires ac < 255 terminates? {
+        requires ac < 255
+        terminates?
+    {
         let next: u64 = ac + 1;
         ap.dirty = 1;
         ap.af_field_idx[next] = field_idx;
@@ -1387,13 +1608,25 @@ public machine push_access_field(
     }
 }
 
-public machine find_access_field(ap: @AccessPolicyTable, dom_slot: u64, field_idx: u64) -> u64 terminates? {
+public machine find_access_field(
+    ap: @AccessPolicyTable,
+    dom_slot: u64,
+    field_idx: u64
+) -> u64
+    terminates?
+{
     transition dom_slot > 0 && dom_slot < 64 {
         true -> check_dom(ap, dom_slot, field_idx),
         _ -> 0
     }
-    machine check_dom(ap: @AccessPolicyTable, dom_slot: u64, field_idx: u64) -> u64
-    requires dom_slot < 64 terminates? {
+    machine check_dom(
+        ap: @AccessPolicyTable,
+        dom_slot: u64,
+        field_idx: u64
+    ) -> u64
+        requires dom_slot < 64
+        terminates?
+    {
         let first: u64 = ap.field_first[dom_slot] as u64;
         let cnt: u64 = ap.field_count[dom_slot] as u64;
         transition first > 0 && cnt > 0 && first < 256 && cnt < 256 {
@@ -1401,14 +1634,31 @@ public machine find_access_field(ap: @AccessPolicyTable, dom_slot: u64, field_id
             _ -> 0
         }
     }
-    machine walk(ap: @AccessPolicyTable, first: u64, cnt: u64, fidx: u64, k: u64) -> u64 terminates? {
+    machine walk(
+        ap: @AccessPolicyTable,
+        first: u64,
+        cnt: u64,
+        fidx: u64,
+        k: u64
+    ) -> u64
+        terminates?
+    {
         transition k < cnt && first < 256 && k < 256 && first + k < 256 {
             true -> step(ap, first, cnt, fidx, k, first + k),
             _ -> 0
         }
     }
-    machine step(ap: @AccessPolicyTable, first: u64, cnt: u64, fidx: u64, k: u64, slot: u64) -> u64
-    requires k < 256, slot < 256 terminates? {
+    machine step(
+        ap: @AccessPolicyTable,
+        first: u64,
+        cnt: u64,
+        fidx: u64,
+        k: u64,
+        slot: u64
+    ) -> u64
+        requires k < 256, slot < 256
+        terminates?
+    {
         transition (ap.af_field_idx[slot] as u64) == fidx {
             true -> slot,
             _ -> walk(ap, first, cnt, fidx, k + 1)
@@ -1416,19 +1666,43 @@ public machine find_access_field(ap: @AccessPolicyTable, dom_slot: u64, field_id
     }
 }
 
-public machine route_list_contains(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64) -> bool terminates? {
+public machine route_list_contains(
+    ap: @AccessPolicyTable,
+    first: u64,
+    cnt: u64,
+    did: u64
+) -> bool
+    terminates?
+{
     transition first > 0 && cnt > 0 && first < 1024 && cnt < 1024 {
         true -> walk(ap, first, cnt, did, 0),
         _ -> false
     }
-    machine walk(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64, k: u64) -> bool terminates? {
+    machine walk(
+        ap: @AccessPolicyTable,
+        first: u64,
+        cnt: u64,
+        did: u64,
+        k: u64
+    ) -> bool
+        terminates?
+    {
         transition k < cnt && first < 1024 && k < 1024 && first + k < 1024 {
             true -> step(ap, first, cnt, did, k, first + k),
             _ -> false
         }
     }
-    machine step(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64, k: u64, slot: u64) -> bool
-    requires k < 1024, slot < 1024 terminates? {
+    machine step(
+        ap: @AccessPolicyTable,
+        first: u64,
+        cnt: u64,
+        did: u64,
+        k: u64,
+        slot: u64
+    ) -> bool
+        requires k < 1024, slot < 1024
+        terminates?
+    {
         transition (ap.route_decls[slot] as u64) == did {
             true -> true,
             _ -> walk(ap, first, cnt, did, k + 1)
@@ -1446,7 +1720,9 @@ public machine push_layout_plan(
     align: u64,
     first_entry: u16,
     entry_count: u8
-) -> u16 terminates? {
+) -> u16
+    terminates?
+{
     let cur: u64 = lp.plan_count as u64;
     transition cur < 63 {
         true -> write_p(lp, cur, target_decl, policy_decl, byte_order, flags, size_fixed, align, first_entry, entry_count),
@@ -1464,7 +1740,9 @@ public machine push_layout_plan(
         first_entry: u16,
         entry_count: u8
     ) -> u16
-    requires cur < 63 terminates? {
+        requires cur < 63
+        terminates?
+    {
         let next: u64 = cur + 1;
         lp.dirty = 1;
         lp.plan_target_decl[next] = target_decl;
@@ -1487,7 +1765,9 @@ public machine push_layout_entry(
     offset: u64,
     width: u16,
     aux: u64
-) -> u16 terminates? {
+) -> u16
+    terminates?
+{
     let cur: u64 = lp.entry_count as u64;
     transition cur < 255 {
         true -> write_e(lp, cur, field_key, kind, offset, width, aux),
@@ -1502,7 +1782,9 @@ public machine push_layout_entry(
         width: u16,
         aux: u64
     ) -> u16
-    requires cur < 255 terminates? {
+        requires cur < 255
+        terminates?
+    {
         let next: u64 = cur + 1;
         lp.dirty = 1;
         lp.entry_field_key[next] = field_key;
@@ -1515,17 +1797,37 @@ public machine push_layout_entry(
     }
 }
 
-public machine lookup_layout_plan(lp: @LayoutPlanTable, target_decl: u16, policy_decl: u16) -> u16 terminates? {
+public machine lookup_layout_plan(
+    lp: @LayoutPlanTable,
+    target_decl: u16,
+    policy_decl: u16
+) -> u16
+    terminates?
+{
     walk(lp, target_decl, policy_decl, 1)
-    machine walk(lp: @LayoutPlanTable, td: u16, pd: u16, i: u64) -> u16 terminates? {
+    machine walk(
+        lp: @LayoutPlanTable,
+        td: u16,
+        pd: u16,
+        i: u64
+    ) -> u16
+        terminates?
+    {
         let cnt: u64 = lp.plan_count as u64;
         transition i <= cnt && i < 64 {
             true -> step(lp, td, pd, i),
             _ -> 0
         }
     }
-    machine step(lp: @LayoutPlanTable, td: u16, pd: u16, i: u64) -> u16
-    requires i < 64 terminates? {
+    machine step(
+        lp: @LayoutPlanTable,
+        td: u16,
+        pd: u16,
+        i: u64
+    ) -> u16
+        requires i < 64
+        terminates?
+    {
         transition lp.plan_target_decl[i] == td && lp.plan_policy_decl[i] == pd && lp.plan_policy_hash[i] == 0 {
             true -> (i as u16),
             _ -> walk(lp, td, pd, i + 1)
@@ -1533,17 +1835,40 @@ public machine lookup_layout_plan(lp: @LayoutPlanTable, target_decl: u16, policy
     }
 }
 
-public machine lookup_layout_plan_hashed(lp: @LayoutPlanTable, target_decl: u16, policy_decl: u16, phash: u64) -> u16 terminates? {
+public machine lookup_layout_plan_hashed(
+    lp: @LayoutPlanTable,
+    target_decl: u16,
+    policy_decl: u16,
+    phash: u64
+) -> u16
+    terminates?
+{
     walk(lp, target_decl, policy_decl, phash, 1)
-    machine walk(lp: @LayoutPlanTable, td: u16, pd: u16, ph: u64, i: u64) -> u16 terminates? {
+    machine walk(
+        lp: @LayoutPlanTable,
+        td: u16,
+        pd: u16,
+        ph: u64,
+        i: u64
+    ) -> u16
+        terminates?
+    {
         let cnt: u64 = lp.plan_count as u64;
         transition i <= cnt && i < 64 {
             true -> step(lp, td, pd, ph, i),
             _ -> 0
         }
     }
-    machine step(lp: @LayoutPlanTable, td: u16, pd: u16, ph: u64, i: u64) -> u16
-    requires i < 64 terminates? {
+    machine step(
+        lp: @LayoutPlanTable,
+        td: u16,
+        pd: u16,
+        ph: u64,
+        i: u64
+    ) -> u16
+        requires i < 64
+        terminates?
+    {
         transition lp.plan_target_decl[i] == td && lp.plan_policy_decl[i] == pd && lp.plan_policy_hash[i] == ph {
             true -> (i as u16),
             _ -> walk(lp, td, pd, ph, i + 1)
@@ -1551,23 +1876,41 @@ public machine lookup_layout_plan_hashed(lp: @LayoutPlanTable, target_decl: u16,
     }
 }
 
-public machine reset_act_plans(t: @mutable ActivationPlanTable) terminates? {
+public machine reset_act_plans(
+    t: @mutable ActivationPlanTable
+)
+    terminates?
+{
     let was_dirty: u8 = t.dirty;
     let prev: u64 = t.count;
     t.dirty = 0;
     t.count = 0;
     match was_dirty != 0 {
         true -> clear_ap(t, 1, prev),
-        _ -> {}
+        _ -> {
+        }
     };
-    machine clear_ap(t: @mutable ActivationPlanTable, i: u64, lim: u64) terminates? {
+    machine clear_ap(
+        t: @mutable ActivationPlanTable,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition i <= lim && i < 64 {
             true -> step_ap(t, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_ap(t: @mutable ActivationPlanTable, i: u64, lim: u64)
-    requires i < 64 terminates? {
+    machine step_ap(
+        t: @mutable ActivationPlanTable,
+        i: u64,
+        lim: u64
+    )
+        requires i < 64
+        terminates?
+    {
         t.worker_decl[i] = 0;
         t.storage_plan[i] = 0;
         t.flags[i] = 0;
@@ -1576,27 +1919,47 @@ public machine reset_act_plans(t: @mutable ActivationPlanTable) terminates? {
         t.wcsu_bytes[i] = 0;
         t.claim_bound_bytes[i] = 0;
         t.crossing_count[i] = 0;
-        transition { _ -> clear_ap(t, i + 1, lim) }
+        transition {
+            _ -> clear_ap(t, i + 1, lim)
+        }
     }
 }
 
-public machine reset_content_schemas(t: @mutable ContentSchemaTable) terminates? {
+public machine reset_content_schemas(
+    t: @mutable ContentSchemaTable
+)
+    terminates?
+{
     let was_dirty: u8 = t.dirty;
     let prev: u64 = t.count;
     t.dirty = 0;
     t.count = 0;
     match was_dirty != 0 {
         true -> clear_cs(t, 1, prev),
-        _ -> {}
+        _ -> {
+        }
     };
-    machine clear_cs(t: @mutable ContentSchemaTable, i: u64, lim: u64) terminates? {
+    machine clear_cs(
+        t: @mutable ContentSchemaTable,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition i <= lim && i < 64 {
             true -> step_cs(t, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_cs(t: @mutable ContentSchemaTable, i: u64, lim: u64)
-    requires i < 64 terminates? {
+    machine step_cs(
+        t: @mutable ContentSchemaTable,
+        i: u64,
+        lim: u64
+    )
+        requires i < 64
+        terminates?
+    {
         t.owner_decl[i] = 0;
         t.proj_decl[i] = 0;
         t.algebra_kind[i] = 0;
@@ -1604,11 +1967,17 @@ public machine reset_content_schemas(t: @mutable ContentSchemaTable) terminates?
         t.space_hash[i] = 0;
         t.field_a[i] = 0;
         t.field_b[i] = 0;
-        transition { _ -> clear_cs(t, i + 1, lim) }
+        transition {
+            _ -> clear_cs(t, i + 1, lim)
+        }
     }
 }
 
-public machine reset_entry_stacks(t: @mutable EntryStackTable) terminates? {
+public machine reset_entry_stacks(
+    t: @mutable EntryStackTable
+)
+    terminates?
+{
     let was_dirty: u8 = t.dirty;
     let prev_r: u64 = t.realization_count;
     let prev_e: u64 = t.epoch_count;
@@ -1617,20 +1986,40 @@ public machine reset_entry_stacks(t: @mutable EntryStackTable) terminates? {
     t.epoch_count = 0;
     match was_dirty != 0 {
         true -> clear_all(t, prev_r, prev_e),
-        _ -> {}
+        _ -> {
+        }
     };
-    machine clear_all(t: @mutable EntryStackTable, pr: u64, pe: u64) terminates? {
+    machine clear_all(
+        t: @mutable EntryStackTable,
+        pr: u64,
+        pe: u64
+    )
+        terminates?
+    {
         clear_r(t, 1, pr);
         clear_e(t, 1, pe);
     }
-    machine clear_r(t: @mutable EntryStackTable, i: u64, lim: u64) terminates? {
+    machine clear_r(
+        t: @mutable EntryStackTable,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition i <= lim && i < 32 {
             true -> step_r(t, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step_r(t: @mutable EntryStackTable, i: u64, lim: u64)
-    requires i < 32 terminates? {
+    machine step_r(
+        t: @mutable EntryStackTable,
+        i: u64,
+        lim: u64
+    )
+        requires i < 32
+        terminates?
+    {
         t.entry_decl[i] = 0;
         t.first_epoch[i] = 0;
         t.num_epochs[i] = 0;
@@ -1639,41 +2028,76 @@ public machine reset_entry_stacks(t: @mutable EntryStackTable) terminates? {
         t.body_wcsu[i] = 0;
         t.composed_wcsu[i] = 0;
         t.flags[i] = 0;
-        transition { _ -> clear_r(t, i + 1, lim) }
-    }
-    machine clear_e(t: @mutable EntryStackTable, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_e(t, i, lim),
-            _ -> {}
+        transition {
+            _ -> clear_r(t, i + 1, lim)
         }
     }
-    machine step_e(t: @mutable EntryStackTable, i: u64, lim: u64)
-    requires i < 64 terminates? {
+    machine clear_e(
+        t: @mutable EntryStackTable,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
+        transition i <= lim && i < 64 {
+            true -> step_e(t, i, lim),
+            _ -> {
+            }
+        }
+    }
+    machine step_e(
+        t: @mutable EntryStackTable,
+        i: u64,
+        lim: u64
+    )
+        requires i < 64
+        terminates?
+    {
         t.epoch_stage[i] = 0;
         t.epoch_domain[i] = 0;
         t.epoch_nest_allow[i] = 0;
         t.epoch_occ_bytes[i] = 0;
         t.epoch_other_bytes[i] = 0;
-        transition { _ -> clear_e(t, i + 1, lim) }
+        transition {
+            _ -> clear_e(t, i + 1, lim)
+        }
     }
 }
 
 // Validate a package-relative logical filename (`(component "/")* stem ".omg"`).
 // Components may contain ASCII alphanumerics, `_`, or `-`; never empty, `.`, `..`, `\`, or non-`.omg`.
-public machine is_logical_filename(src: @[u8], start: u64, len: u64) -> bool terminates? {
+public machine is_logical_filename(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> bool
+    terminates?
+{
     transition len >= 5 && start < 1000000000 && len < 1000000000 {
         true -> check_bounds(src, start, start + len),
         _ -> false
     }
-    machine check_bounds(src: @[u8], s: u64, end: u64) -> bool
-    requires s < 1000000000, end < 2000000000 terminates? {
+    machine check_bounds(
+        src: @[u8],
+        s: u64,
+        end: u64
+    ) -> bool
+        requires s < 1000000000, end < 2000000000
+        terminates?
+    {
         transition end >= 5 && s <= end - 5 && end <= src.length {
             true -> check_ext(src, s, end),
             _ -> false
         }
     }
-    machine check_ext(src: @[u8], s: u64, end: u64) -> bool
-    requires s < 1000000000, end < 2000000000, end >= 5, s <= end - 5, end <= src.length terminates? {
+    machine check_ext(
+        src: @[u8],
+        s: u64,
+        end: u64
+    ) -> bool
+        requires s < 1000000000, end < 2000000000, end >= 5, s <= end - 5, end <= src.length
+        terminates?
+    {
         let stem_end: u64 = end - 4;
         let ext_ok: bool = src[stem_end] == 46 && src[stem_end + 1] == 111 && src[stem_end + 2] == 109 && src[stem_end + 3] == 103;
         transition ext_ok {
@@ -1681,33 +2105,68 @@ public machine is_logical_filename(src: @[u8], start: u64, len: u64) -> bool ter
             _ -> false
         }
     }
-    machine walk(src: @[u8], i: u64, end: u64, comp_len: u64) -> bool
-    requires end < 2000000000, end <= src.length terminates? {
+    machine walk(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        comp_len: u64
+    ) -> bool
+        requires end < 2000000000, end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> step(src, i, end, comp_len),
             _ -> (comp_len > 0)
         }
     }
-    machine step(src: @[u8], i: u64, end: u64, comp_len: u64) -> bool
-    requires i < end, end < 2000000000, end <= src.length terminates? {
+    machine step(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        comp_len: u64
+    ) -> bool
+        requires i < end, end < 2000000000, end <= src.length
+        terminates?
+    {
         let b: u8 = src[i];
         let is_ok: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45;
         transition {
             b == 47 && comp_len > 0 -> walk(src, i + 1, end, 0),
-            is_ok -> walk(src, i + 1, end, match comp_len < 1000000000 { true -> comp_len + 1, _ -> comp_len }),
+            is_ok ->
+                walk(
+                    src,
+                    i + 1,
+                    end,
+                    match comp_len < 1000000000 {
+                        true -> comp_len + 1,
+                        _ -> comp_len
+                    }
+                ),
             _ -> false
         }
     }
 }
 
 // Builtin type spellings (`bool`, `f32`, `f64`, `address`, `i`, `u`, `i<digits>`, `u<digits>`).
-public machine is_builtin_type_name(src: @[u8], start: u64, len: u64) -> bool terminates? {
+public machine is_builtin_type_name(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> bool
+    terminates?
+{
     transition len > 0 && start < 1000000000 && len < 1000000000 && start < src.length && len <= src.length - start {
         true -> check_b(src, start, len),
         _ -> false
     }
-    machine check_b(src: @[u8], s: u64, l: u64) -> bool
-    requires s < 1000000000, l > 0, l < 1000000000, s < src.length, l <= src.length - s terminates? {
+    machine check_b(
+        src: @[u8],
+        s: u64,
+        l: u64
+    ) -> bool
+        requires s < 1000000000, l > 0, l < 1000000000, s < src.length, l <= src.length - s
+        terminates?
+    {
         let b0: u8 = src[s];
         transition {
             (b0 == 105 || b0 == 117) && all_digits(src, s + 1, s + l) -> true,
@@ -1717,28 +2176,54 @@ public machine is_builtin_type_name(src: @[u8], start: u64, len: u64) -> bool te
             _ -> false
         }
     }
-    machine is_flt(src: @[u8], s: u64) -> bool
-    requires s < 1000000000, s + 3 <= src.length terminates? {
+    machine is_flt(
+        src: @[u8],
+        s: u64
+    ) -> bool
+        requires s < 1000000000, s + 3 <= src.length
+        terminates?
+    {
         src[s] == 102 && ((src[s + 1] == 51 && src[s + 2] == 50) || (src[s + 1] == 54 && src[s + 2] == 52))
     }
-    machine is_bool(src: @[u8], s: u64) -> bool
-    requires s < 1000000000, s + 4 <= src.length terminates? {
+    machine is_bool(
+        src: @[u8],
+        s: u64
+    ) -> bool
+        requires s < 1000000000, s + 4 <= src.length
+        terminates?
+    {
         src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108
     }
-    machine is_addr(src: @[u8], s: u64) -> bool
-    requires s < 1000000000, s + 7 <= src.length terminates? {
-        src[s] == 97 && src[s + 1] == 100 && src[s + 2] == 100 && src[s + 3] == 114
-            && src[s + 4] == 101 && src[s + 5] == 115 && src[s + 6] == 115
+    machine is_addr(
+        src: @[u8],
+        s: u64
+    ) -> bool
+        requires s < 1000000000, s + 7 <= src.length
+        terminates?
+    {
+        src[s] == 97 && src[s + 1] == 100 && src[s + 2] == 100 && src[s + 3] == 114 && src[s + 4] == 101 && src[s + 5] == 115 && src[s + 6] == 115
     }
-    machine all_digits(src: @[u8], i: u64, end: u64) -> bool
-    requires end < 2000000000, end <= src.length terminates? {
+    machine all_digits(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires end < 2000000000, end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> step_d(src, i, end),
             _ -> true
         }
     }
-    machine step_d(src: @[u8], i: u64, end: u64) -> bool
-    requires i < end, end < 2000000000, end <= src.length terminates? {
+    machine step_d(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i < end, end < 2000000000, end <= src.length
+        terminates?
+    {
         let b: u8 = src[i];
         transition b >= 48 && b <= 57 {
             true -> all_digits(src, i + 1, end),
@@ -1747,13 +2232,24 @@ public machine is_builtin_type_name(src: @[u8], start: u64, len: u64) -> bool te
     }
 }
 
-public machine span_is_omega(src: @[u8], s: u64, l: u64) -> bool terminates? {
+public machine span_is_omega(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> bool
+    terminates?
+{
     transition l == 5 && s < 1000000000 && s + 5 <= src.length {
         true -> chk(src, s),
         _ -> false
     }
-    machine chk(src: @[u8], s: u64) -> bool
-    requires s < 1000000000, s + 5 <= src.length terminates? {
+    machine chk(
+        src: @[u8],
+        s: u64
+    ) -> bool
+        requires s < 1000000000, s + 5 <= src.length
+        terminates?
+    {
         src[s] == 111 && src[s + 1] == 109 && src[s + 2] == 101 && src[s + 3] == 103 && src[s + 4] == 97
     }
 }
@@ -1766,7 +2262,11 @@ public data QualNameSpan [copy] {
     name_l: u64;
 }
 
-public machine width_to_bytes(w: u64) -> u64 terminates? {
+public machine width_to_bytes(
+    w: u64
+) -> u64
+    terminates?
+{
     transition {
         w <= 8 -> 1,
         w <= 16 -> 2,
@@ -1782,47 +2282,68 @@ public const MAX_STREAM_FIELDS: u64 = 16384;
 public const MAX_STREAM_PARAMS: u64 = 32768;
 
 public data StreamDeclSummary [copy] {
-    name_hash: u64;       // 64-bit FNV-1a of declaration name.
-    const_val: u64;       // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
-    ret_lo: u64;          // Cross-batch return summary lower bound magnitude (when ret_valid != 0).
-    ret_dom_hash: u64;    // 64-bit FNV-1a of return domain leaf name when `-> Type in Domain` (0 if none).
-    file_path_hash: u32;  // Low 32 bits of FNV-1a of canonical relative file path.
-    first_sub: u16;       // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
-    sub_count: u16;       // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).
-    pkg_id: u16;          // Owning package ID (PKG_ROOT=0, ..., PKG_OMEGA=16).
-    ret_ty: u16;          // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).
-    kind: u8;             // DECL_* kind.
-    flags: u8;            // FLAG_* bitmask.
-    copy_kind: u8;        // COPY_* multiplicity (or cross-batch ret summary flags/ge_mask for DECL_MACHINE).
-    param_count: u8;      // Param count (DECL_MACHINE) or field count (DECL_DATA), capped at 255.
-    ret_valid: u8;        // Cross-batch return summary valid/sign flags (1 | (lo_neg << 1) | (hi_neg << 2)).
-    ret_le_mask: u8;      // Bitmask of params where result <= param_k.
+    name_hash: u64; // 64-bit FNV-1a of declaration name.
+    const_val: u64; // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
+    ret_lo: u64; // Cross-batch return summary lower bound magnitude (when ret_valid != 0).
+    ret_dom_hash: u64; // 64-bit FNV-1a of return domain leaf name when `-> Type in Domain` (0 if none).
+    file_path_hash: u32; // Low 32 bits of FNV-1a of canonical relative file path.
+    first_sub: u16; // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
+    sub_count: u16; // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).
+    pkg_id: u16; // Owning package ID (PKG_ROOT=0, ..., PKG_OMEGA=16).
+    ret_ty: u16; // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).
+    kind: u8; // DECL_* kind.
+    flags: u8; // FLAG_* bitmask.
+    copy_kind: u8; // COPY_* multiplicity (or cross-batch ret summary flags/ge_mask for DECL_MACHINE).
+    param_count: u8; // Param count (DECL_MACHINE) or field count (DECL_DATA), capped at 255.
+    ret_valid: u8; // Cross-batch return summary valid/sign flags (1 | (lo_neg << 1) | (hi_neg << 2)).
+    ret_le_mask: u8; // Bitmask of params where result <= param_k.
 }
 
 public data StreamFieldSummary [copy] {
-    name_hash: u64;       // 64-bit FNV-1a of field name.
-    elem_name_hash: u64;  // For TY_ARRAY of data or TY_DATA field: FNV-1a of data type name (0 for scalar).
-    byte_offset: u32;     // Field byte offset inside owning data record.
-    array_len: u32;       // For TY_ARRAY: element count N (0 if not array).
-    elem_stride: u32;     // For TY_ARRAY: element byte size; for TY_DATA: record byte size.
-    type_id: u16;         // Resolved scalar/array(6)/slice(10)/data(100) FlatIR TypeId.
-    elem_type_id: u16;    // For TY_ARRAY: scalar FlatIR elem TypeId (or 100 if data elem).
+    name_hash: u64; // 64-bit FNV-1a of field name.
+    elem_name_hash: u64; // For TY_ARRAY of data or TY_DATA field: FNV-1a of data type name (0 for scalar).
+    byte_offset: u32; // Field byte offset inside owning data record.
+    array_len: u32; // For TY_ARRAY: element count N (0 if not array).
+    elem_stride: u32; // For TY_ARRAY: element byte size; for TY_DATA: record byte size.
+    type_id: u16; // Resolved scalar/array(6)/slice(10)/data(100) FlatIR TypeId.
+    elem_type_id: u16; // For TY_ARRAY: scalar FlatIR elem TypeId (or 100 if data elem).
 }
 
-public machine fnv1a_nowhite_extend(src: @[u8], start: u64, len: u64, init_h: u64) -> u64 terminates? {
+public machine fnv1a_nowhite_extend(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    init_h: u64
+) -> u64
+    terminates?
+{
     transition start <= src.length && len <= src.length - start && len > 0 {
         true -> walk(src, start, start + len, init_h),
         _ -> init_h
     }
-    machine walk(src: @[u8], i: u64, end: u64, h: u64) -> u64
-    requires end <= src.length terminates? {
+    machine walk(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        h: u64
+    ) -> u64
+        requires end <= src.length
+        terminates?
+    {
         transition i < end {
             true -> step(src, i, end, h),
             _ -> h
         }
     }
-    machine step(src: @[u8], i: u64, end: u64, h: u64) -> u64
-    requires i < end, end <= src.length terminates? {
+    machine step(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        h: u64
+    ) -> u64
+        requires i < end, end <= src.length
+        terminates?
+    {
         let b: u8 = src[i];
         let is_ws: bool = b == 32 || b == 9 || b == 10 || b == 13;
         let nh: u64 = match is_ws {
@@ -1833,7 +2354,9 @@ public machine fnv1a_nowhite_extend(src: @[u8], start: u64, len: u64, init_h: u6
                 (x * p) as - |numeric_policy|::Wrapping
             }
         };
-        transition { _ -> walk(src, i + 1, end, nh) }
+        transition {
+            _ -> walk(src, i + 1, end, nh)
+        }
     }
 }
 
@@ -1845,46 +2368,92 @@ public const TPL_TAG_TRAIT_GP: u8 = 5;
 public const TPL_TAG_OP_GP: u8 = 6;
 public const TPL_TAG_COMMA: u8 = 7;
 
-public machine canon_fnv1a_b(h: u64, b: u8) -> u64 terminates? {
+public machine canon_fnv1a_b(
+    h: u64,
+    b: u8
+) -> u64
+    terminates?
+{
     let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
     let x: u64 in |numeric_policy|::Wrapping = (h ^ (b as u64)) as + |numeric_policy|::Wrapping;
     (x * p) as - |numeric_policy|::Wrapping
 }
 
-public machine canon_is_ws_b(b: u8) -> bool terminates? {
+public machine canon_is_ws_b(
+    b: u8
+) -> bool
+    terminates?
+{
     b == 32 || b == 9 || b == 10 || b == 13
 }
 
-public machine canon_is_id_start_b(b: u8) -> bool terminates? {
+public machine canon_is_id_start_b(
+    b: u8
+) -> bool
+    terminates?
+{
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
 }
 
-public machine canon_is_id_b(b: u8) -> bool terminates? {
+public machine canon_is_id_b(
+    b: u8
+) -> bool
+    terminates?
+{
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
 }
 
-public machine canon_is_after_colons(src: @[u8], span_s: u64, i: u64) -> bool
-requires i <= src.length terminates? {
+public machine canon_is_after_colons(
+    src: @[u8],
+    span_s: u64,
+    i: u64
+) -> bool
+    requires i <= src.length
+    terminates?
+{
     transition {
-        span_s <= 1000000000 && i >= span_s + 2 && i >= 2 -> { src[i - 1] == 58 && src[i - 2] == 58 },
+        span_s <= 1000000000 && i >= span_s + 2 && i >= 2 -> {
+            src[i - 1] == 58 && src[i - 2] == 58
+        },
         _ -> false
     }
 }
 
-public machine canon_span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+public machine canon_span_eq_lit(
+    src: @[u8],
+    s: u64,
+    l: u64,
+    lit: @[u8]
+) -> bool
+    terminates?
+{
     transition l == lit.length && s <= src.length && l <= src.length - s {
         true -> walk(src, s, lit, 0),
         _ -> false
     }
-    machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s terminates? {
+    machine walk(
+        src: @[u8],
+        s: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires s <= src.length, lit.length <= src.length - s
+        terminates?
+    {
         transition i < lit.length {
             true -> step(src, s, lit, i),
             _ -> true
         }
     }
-    machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s, i < lit.length terminates? {
+    machine step(
+        src: @[u8],
+        s: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires s <= src.length, lit.length <= src.length - s, i < lit.length
+        terminates?
+    {
         transition src[s + i] == lit[i] {
             true -> walk(src, s, lit, i + 1),
             _ -> false
@@ -1904,7 +2473,13 @@ public data CanonModQual [copy] {
     tgt_fhash: u32;
 }
 
-public machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? {
+public machine resolve_stream_scalar_ty(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> u16
+    terminates?
+{
     let k_bool: [u8; 4] = "bool";
     let k_u8: [u8; 2] = "u8";
     let k_u16: [u8; 3] = "u16";
@@ -1921,58 +2496,99 @@ public machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 termi
     transition {
         l == 0 -> 1, // TY_UNIT
         span_eq_lit_a(src, s, l, @k_bool[..]) -> 2,
-        span_eq_lit_a(src, s, l, @k_u8[..])   -> 3,
-        span_eq_lit_a(src, s, l, @k_u32[..])  -> 4,
-        span_eq_lit_a(src, s, l, @k_u64[..])  -> 5,
-        span_eq_lit_a(src, s, l, @k_u16[..])  -> 9,
-        span_eq_lit_a(src, s, l, @k_i8[..])   -> 13,
-        span_eq_lit_a(src, s, l, @k_i16[..])  -> 14,
-        span_eq_lit_a(src, s, l, @k_i32[..])  -> 15,
-        span_eq_lit_a(src, s, l, @k_i64[..])  -> 16,
-        span_eq_lit_a(src, s, l, @k_nev[..])  -> 17,
+        span_eq_lit_a(src, s, l, @k_u8[..]) -> 3,
+        span_eq_lit_a(src, s, l, @k_u32[..]) -> 4,
+        span_eq_lit_a(src, s, l, @k_u64[..]) -> 5,
+        span_eq_lit_a(src, s, l, @k_u16[..]) -> 9,
+        span_eq_lit_a(src, s, l, @k_i8[..]) -> 13,
+        span_eq_lit_a(src, s, l, @k_i16[..]) -> 14,
+        span_eq_lit_a(src, s, l, @k_i32[..]) -> 15,
+        span_eq_lit_a(src, s, l, @k_i64[..]) -> 16,
+        span_eq_lit_a(src, s, l, @k_nev[..]) -> 17,
         span_eq_lit_a(src, s, l, @k_addr[..]) -> 24,
-        span_eq_lit_a(src, s, l, @k_f32[..])  -> 25,
-        span_eq_lit_a(src, s, l, @k_f64[..])  -> 26,
+        span_eq_lit_a(src, s, l, @k_f32[..]) -> 25,
+        span_eq_lit_a(src, s, l, @k_f64[..]) -> 26,
         s < 1000000000 && l >= 2 && s < src.length && src[s] == 91 -> 6, // TY_ARRAY ([T; N])
         s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> chk_at(src, s + 1, l - 1),
         _ -> 0
     }
-    machine chk_at(src: @[u8], p1: u64, rem: u64) -> u16
-    requires p1 < src.length terminates? {
+    machine chk_at(
+        src: @[u8],
+        p1: u64,
+        rem: u64
+    ) -> u16
+        requires p1 < src.length
+        terminates?
+    {
         let k_mut: [u8; 7] = "mutable";
         let k_wr: [u8; 5] = "write";
-        let end: u64 = match rem <= src.length - p1 { true -> p1 + rem, _ -> src.length };
+        let end: u64 = match rem <= src.length - p1 {
+            true -> p1 + rem,
+            _ -> src.length
+        };
         transition {
-            end <= src.length && src[p1] == 91 -> match bracket_has_semi(src, p1 + 1, end) { true -> 7, _ -> 10 },
+            end <= src.length && src[p1] == 91 ->
+                match bracket_has_semi(src, p1 + 1, end) {
+                    true -> 7,
+                    _ -> 10
+                },
             end <= src.length && rem >= 7 && src.length - p1 >= 7 && span_eq_lit_a(src, p1, 7, @k_mut[..]) -> chk_mut_after(src, p1 + 7, end),
             rem >= 5 && span_eq_lit_a(src, p1, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
             _ -> 7 // TY_BORROW
         }
-        machine chk_mut_after(src: @[u8], p: u64, end: u64) -> u16
-        requires end <= src.length terminates? {
+        machine chk_mut_after(
+            src: @[u8],
+            p: u64,
+            end: u64
+        ) -> u16
+            requires end <= src.length
+            terminates?
+        {
             transition p < end {
                 true -> peek_m(src, p, end),
                 _ -> 8
             }
         }
-        machine peek_m(src: @[u8], p: u64, end: u64) -> u16
-        requires p < end, end <= src.length terminates? {
+        machine peek_m(
+            src: @[u8],
+            p: u64,
+            end: u64
+        ) -> u16
+            requires p < end, end <= src.length
+            terminates?
+        {
             let b: u8 = src[p];
             transition {
                 b == 32 || b == 9 || b == 10 || b == 13 -> chk_mut_after(src, p + 1, end),
-                b == 91 -> match bracket_has_semi(src, p + 1, end) { true -> 8, _ -> 99 },
+                b == 91 ->
+                    match bracket_has_semi(src, p + 1, end) {
+                        true -> 8,
+                        _ -> 99
+                    },
                 _ -> 8
             }
         }
-        machine bracket_has_semi(src: @[u8], p: u64, end: u64) -> bool
-        requires end <= src.length terminates? {
+        machine bracket_has_semi(
+            src: @[u8],
+            p: u64,
+            end: u64
+        ) -> bool
+            requires end <= src.length
+            terminates?
+        {
             transition p < end {
                 true -> step_b(src, p, end),
                 _ -> false
             }
         }
-        machine step_b(src: @[u8], p: u64, end: u64) -> bool
-        requires p < end, end <= src.length terminates? {
+        machine step_b(
+            src: @[u8],
+            p: u64,
+            end: u64
+        ) -> bool
+            requires p < end, end <= src.length
+            terminates?
+        {
             let b: u8 = src[p];
             transition {
                 b == 59 -> true,
@@ -1981,20 +2597,41 @@ public machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 termi
             }
         }
     }
-    machine span_eq_lit_a(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+    machine span_eq_lit_a(
+        src: @[u8],
+        s: u64,
+        l: u64,
+        lit: @[u8]
+    ) -> bool
+        terminates?
+    {
         transition l == lit.length && s <= src.length && l <= src.length - s {
             true -> walk_l(src, s, lit, 0),
             _ -> false
         }
-        machine walk_l(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-        requires s <= src.length, lit.length <= src.length - s terminates? {
+        machine walk_l(
+            src: @[u8],
+            s: u64,
+            lit: @[u8],
+            i: u64
+        ) -> bool
+            requires s <= src.length, lit.length <= src.length - s
+            terminates?
+        {
             transition i < lit.length {
                 true -> step_l(src, s, lit, i),
                 _ -> true
             }
         }
-        machine step_l(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-        requires s <= src.length, lit.length <= src.length - s, i < lit.length terminates? {
+        machine step_l(
+            src: @[u8],
+            s: u64,
+            lit: @[u8],
+            i: u64
+        ) -> bool
+            requires s <= src.length, lit.length <= src.length - s, i < lit.length
+            terminates?
+        {
             transition src[s + i] == lit[i] {
                 true -> walk_l(src, s, lit, i + 1),
                 _ -> false
@@ -2002,4 +2639,3 @@ public machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 termi
         }
     }
 }
-

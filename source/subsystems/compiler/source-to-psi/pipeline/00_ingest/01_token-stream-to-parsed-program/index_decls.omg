@@ -513,6 +513,7 @@ public machine scan_data(
         prog.effects.decl_op_flags[did] = eff.op_flags;
         prog.effects.decl_must_flags[did] = eff.must_flags;
         prog.effects.decl_crashes[did] = eff.crashes_mask;
+        prog.effects.crash_guards[did] = eff.crash_guards;
         prog.effects.reaches_start[did] = eff.reaches_s;
         prog.effects.reaches_len[did] = eff.reaches_l;
         prog.effects.invokes_start[did] = eff.invokes_s;
@@ -2515,6 +2516,7 @@ machine step_contract_token(
                     op_flags: eff.op_flags | |arena|::EFF_IS_CLEANUP,
                     must_flags: eff.must_flags,
                     crashes_mask: eff.crashes_mask,
+                    crash_guards: eff.crash_guards,
                     reaches_s: eff.reaches_s,
                     reaches_l: eff.reaches_l,
                     invokes_s: eff.invokes_s,
@@ -2635,6 +2637,7 @@ machine step_contract_token(
             op_flags: eff.op_flags | |arena|::EFF_HAS_REACHES,
             must_flags: eff.must_flags,
             crashes_mask: eff.crashes_mask,
+            crash_guards: eff.crash_guards,
             reaches_s: ns,
             reaches_l: nl,
             invokes_s: eff.invokes_s,
@@ -2671,7 +2674,8 @@ machine step_contract_token(
             _ -> start_i
         };
         let end_i: u64 = |ityp|::skip_effect_clause_ex(src, ts, cs_i, allow_semi, false);
-        let cm: u8 = |icor|::parse_crashes_tokens(src, ts, cs_i, end_i, is_q);
+        let clause: |icor|::ParsedCrashClause = |icor|::parse_crashes_tokens(src, ts, cs_i, end_i, is_q);
+        let cm: u8 = clause.mask;
         let nt: u64 = match end_i > cs_i && cm != 255 {
             true -> end_i,
             _ -> 0
@@ -2686,6 +2690,10 @@ machine step_contract_token(
             crashes_mask: match cm != 255 {
                 true -> eff.crashes_mask | cm,
                 _ -> eff.crashes_mask
+            },
+            crash_guards: |ptab|::CrashGuardSpans {
+                trap: merge_guard(eff.crash_guards.trap, clause, eff.crashes_mask, |arena|::CRASH_TRAP),
+                abort: merge_guard(eff.crash_guards.abort, clause, eff.crashes_mask, |arena|::CRASH_ABORT)
             },
             reaches_s: eff.reaches_s,
             reaches_l: eff.reaches_l,
@@ -2702,6 +2710,21 @@ machine step_contract_token(
             term: term,
             se_s: se_s,
             se_l: se_l
+        }
+    }
+
+    machine merge_guard(
+        prior: |ptab|::CrashGuardSpan,
+        clause: |icor|::ParsedCrashClause,
+        prior_mask: u8,
+        cause: u8
+    ) -> |ptab|::CrashGuardSpan
+        terminates?
+    {
+        transition {
+            clause.mask == 255 || (clause.mask & cause) == 0 -> prior,
+            (prior_mask & cause) == 0 -> clause.guard,
+            _ -> |ptab|::CrashGuardSpan { start: 0, len: 0 }
         }
     }
 
@@ -2739,6 +2762,7 @@ machine step_contract_token(
             op_flags: nf,
             must_flags: nm,
             crashes_mask: eff.crashes_mask,
+            crash_guards: eff.crash_guards,
             reaches_s: eff.reaches_s,
             reaches_l: eff.reaches_l,
             invokes_s: eff.invokes_s,
@@ -2783,6 +2807,7 @@ machine step_contract_token(
             op_flags: eff.op_flags | |arena|::EFF_HAS_INVOKES,
             must_flags: eff.must_flags,
             crashes_mask: eff.crashes_mask,
+            crash_guards: eff.crash_guards,
             reaches_s: eff.reaches_s,
             reaches_l: eff.reaches_l,
             invokes_s: ns,
