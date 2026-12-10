@@ -53,10 +53,23 @@ impl State {
 
     /// Deferred completion may replace a body's instructions while retaining its exact header.
     pub fn has_same_header_as(&self, previous: &Self) -> bool {
-        let mut header = self.clone();
-        header.storage.construction_statements = previous.storage.construction_statements;
-        header.storage.statement_nodes = previous.storage.statement_nodes;
-        header == *previous
+        let State {
+            symbol,
+            name,
+            storage:
+                StateStorage {
+                    parameters,
+                    return_type,
+                    contracts,
+                    construction_statements: _,
+                    statement_nodes: _,
+                },
+        } = self;
+        *symbol == previous.symbol
+            && *name == previous.name
+            && *parameters == previous.storage.parameters
+            && *return_type == previous.storage.return_type
+            && *contracts == previous.storage.contracts
     }
 }
 

@@ -1,0 +1,8 @@
+use state_bodies_and_headers_test.omg as sbhtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_state_bodies_and_headers" };
+    _ = builder.tests.group::<|sbhtest|::StateBodiesAndHeadersTests::run>();
+}

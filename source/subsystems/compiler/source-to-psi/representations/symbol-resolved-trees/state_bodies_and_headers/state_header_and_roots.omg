@@ -1,0 +1,66 @@
+// Pure Omega port of symbol-resolved-trees State header comparison (ignoring body spans)
+// and Machine lexical-root resolution.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/nodes/control_flow/{state,machine}.rs`
+
+public data StateRecord [copy] {
+    symbol_index: u32;
+    symbol_gen: u32;
+    name_id: u32;
+    params_start: u32;
+    params_len: u32;
+    has_return_type: bool;
+    return_type_id: u32;
+    contracts_start: u32;
+    contracts_len: u32;
+    construction_stmts_start: u32;
+    construction_stmts_len: u32;
+    stmt_nodes_start: u32;
+    stmt_nodes_len: u32;
+}
+
+public data MachineParentRow [copy] {
+    has_parent: bool;
+    parent_index: u32;
+}
+
+// Deferred completion may replace body instruction spans while retaining the exact header.
+public machine has_same_header_as(
+    left: StateRecord,
+    right: StateRecord
+) -> bool {
+    left.symbol_index == right.symbol_index && left.symbol_gen == right.symbol_gen && left.name_id == right.name_id && left.params_start == right.params_start
+        && left.params_len == right.params_len && left.has_return_type == right.has_return_type && left.return_type_id == right.return_type_id
+        && left.contracts_start == right.contracts_start && left.contracts_len == right.contracts_len
+}
+
+machine lexical_root_step(
+    machines: @[MachineParentRow],
+    cur: u32,
+    fuel: u64
+) -> u32
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> cur,
+        false -> {
+            let idx: u64 = cur as u64;
+            match idx >= machines.length {
+                true -> cur,
+                false -> {
+                    let row: MachineParentRow = machines[idx];
+                    match row.has_parent && (row.parent_index as u64) < machines.length {
+                        true -> lexical_root_step(machines, row.parent_index, fuel - 1u64),
+                        false -> cur
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lexical_root(
+    machines: @[MachineParentRow],
+    start: u32
+) -> u32 {
+    lexical_root_step(machines, start, machines.length)
+}

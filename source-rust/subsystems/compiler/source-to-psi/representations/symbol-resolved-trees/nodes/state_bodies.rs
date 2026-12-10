@@ -47,8 +47,11 @@ impl SymbolResolvedTrees {
         // spans at the same ordinals, as the body does.
         let expressions = &self.tables.bodies.expressions;
         let mut pending = declarations.iter().collect::<Vec<_>>();
+        let mut blocks = Vec::new();
         while let Some(statement) = pending.pop() {
-            for block in statement_blocks(expressions, statement) {
+            blocks.clear();
+            collect_statement_blocks(expressions, statement, &mut blocks);
+            for &block in &blocks {
                 let ExpressionNode::Block(block) = expressions.expression(block) else {
                     continue;
                 };
@@ -79,6 +82,23 @@ impl SymbolResolvedTrees {
     }
 }
 
+fn collect_statement_blocks(
+    expressions: &ExpressionTable,
+    statement: &Statement,
+    blocks: &mut Vec<ExpressionHandle>,
+) {
+    let mut position = blocks.len();
+    statement.visit_operands(expressions, |operand| {
+        expressions.direct_blocks(operand, blocks);
+    });
+    while let Some(&block) = blocks.get(position) {
+        if let ExpressionNode::Block(found) = expressions.expression(block) {
+            expressions.direct_blocks(found.tail, blocks);
+        }
+        position += 1;
+    }
+}
+
 /// The block values a statement evaluates directly, outermost first: blocks
 /// in its operands, and blocks in those blocks' final values. Statements
 /// inside a block belong to that block's own scope and are not entered.
@@ -86,19 +106,8 @@ pub fn statement_blocks(
     expressions: &ExpressionTable,
     statement: &Statement,
 ) -> Vec<ExpressionHandle> {
-    let mut operands = Vec::new();
-    statement.visit_operands(expressions, |operand| operands.push(operand));
     let mut blocks = Vec::new();
-    for operand in operands {
-        expressions.direct_blocks(operand, &mut blocks);
-    }
-    let mut position = 0;
-    while let Some(&block) = blocks.get(position) {
-        if let ExpressionNode::Block(found) = expressions.expression(block) {
-            expressions.direct_blocks(found.tail, &mut blocks);
-        }
-        position += 1;
-    }
+    collect_statement_blocks(expressions, statement, &mut blocks);
     blocks
 }
 
@@ -107,13 +116,43 @@ pub fn statement_block_spans(
     expressions: &ExpressionTable,
     statement: &Statement,
 ) -> Vec<HandleSpan<Statement>> {
-    statement_blocks(expressions, statement)
+    let mut blocks = Vec::new();
+    collect_statement_blocks(expressions, statement, &mut blocks);
+    blocks
         .into_iter()
         .filter_map(|block| match expressions.expression(block) {
             ExpressionNode::Block(block) => Some(block.statements),
             _ => None,
         })
         .collect()
+}
+
+fn collect_nested_block_statement_spans(
+    expressions: &ExpressionTable,
+    arena: &Arena<Statement>,
+    statements: &[Statement],
+    blocks: &mut Vec<ExpressionHandle>,
+    spans: &mut Vec<HandleSpan<Statement>>,
+) {
+    for statement in statements {
+        let start = blocks.len();
+        collect_statement_blocks(expressions, statement, blocks);
+        let end = blocks.len();
+        for index in start..end {
+            if let ExpressionNode::Block(block) = expressions.expression(blocks[index]) {
+                let span = block.statements;
+                spans.push(span);
+                collect_nested_block_statement_spans(
+                    expressions,
+                    arena,
+                    arena.span_or_empty(span),
+                    blocks,
+                    spans,
+                );
+            }
+        }
+        blocks.truncate(start);
+    }
 }
 
 /// Every block statement span beneath `statements`, at any depth, in the
@@ -125,16 +164,8 @@ pub fn nested_block_statement_spans(
     statements: &[Statement],
 ) -> Vec<HandleSpan<Statement>> {
     let mut spans = Vec::new();
-    for statement in statements {
-        for span in statement_block_spans(expressions, statement) {
-            spans.push(span);
-            spans.extend(nested_block_statement_spans(
-                expressions,
-                arena,
-                arena.span_or_empty(span),
-            ));
-        }
-    }
+    let mut blocks = Vec::new();
+    collect_nested_block_statement_spans(expressions, arena, statements, &mut blocks, &mut spans);
     spans
 }
 
