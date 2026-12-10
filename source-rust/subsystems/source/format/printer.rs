@@ -196,9 +196,14 @@ impl<'a> Printer<'a> {
         token_index: usize,
         previous_token_index: Option<usize>,
         indent: usize,
-        is_first: bool,
+        is_first_expression_token: bool,
     ) {
-        self.emit_token_gap(previous_token_index, token_index, indent, is_first);
+        self.emit_token_gap(
+            previous_token_index,
+            token_index,
+            indent,
+            is_first_expression_token,
+        );
         self.emit_token_text(token_index);
     }
 
@@ -1880,14 +1885,19 @@ impl<'a> Printer<'a> {
         self.scratch_items.truncate(first_item_index);
     }
 
-    fn format_inline_tokens(&mut self, start: usize, end: usize, indent: usize) {
+    fn format_inline_tokens(
+        &mut self,
+        start_token_index: usize,
+        end_token_index: usize,
+        indent: usize,
+    ) {
         let mut previous_token_index: Option<usize> = None;
-        for token_index in start..end {
+        for token_index in start_token_index..end_token_index {
             self.emit_token_in_expression(
                 token_index,
                 previous_token_index,
                 indent,
-                token_index == start,
+                token_index == start_token_index,
             );
             previous_token_index = Some(token_index);
         }
@@ -2693,21 +2703,21 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn measure_inline_width(&self, start_index: usize, end_index: usize) -> usize {
-        if start_index >= end_index {
+    fn measure_inline_width(&self, start_token_index: usize, end_token_index: usize) -> usize {
+        if start_token_index >= end_token_index {
             return 0;
         }
-        let mut inline_width = 0usize;
-        for token_index in start_index..end_index {
-            if token_index > start_index && self.needs_space(token_index - 1, token_index) {
-                inline_width += 1;
+        let mut inline_width_bytes = 0usize;
+        for token_index in start_token_index..end_token_index {
+            if token_index > start_token_index && self.needs_space(token_index - 1, token_index) {
+                inline_width_bytes += 1;
             }
             for comment in self.model.inline_comments_before(token_index) {
-                inline_width += comment.text.len() + 2;
+                inline_width_bytes += comment.text.len() + 2;
             }
-            inline_width += self.tokens[token_index].text.len();
+            inline_width_bytes += self.tokens[token_index].text.len();
         }
-        inline_width
+        inline_width_bytes
     }
 
     fn range_has_internal_comments(&self, start_index: usize, end_index: usize) -> bool {
