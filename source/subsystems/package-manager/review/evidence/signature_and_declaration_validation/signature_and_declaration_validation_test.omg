@@ -1,0 +1,261 @@
+use signature_telescope.omg as st;
+use declaration_and_boundary_validation.omg as dbv;
+
+public trait SignatureAndDeclarationValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lifetime_partition_and_signature_scope_telescope()
+    satisfies SignatureAndDeclarationValidationTests::run
+    crashes? Trap
+{
+    // 1. Zero-allocation lifetime partition matching
+    let args1: [u32; 5] = [7u32, 3u32, 7u32, 9u32, 3u32];
+    let good_part1: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
+    let bad_part_gap: [u32; 5] = [0u32, 2u32, 0u32, 1u32, 2u32];
+    let bad_part_dup: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 1u32];
+    let bad_part_mismatch: [u32; 5] = [0u32, 1u32, 1u32, 2u32, 1u32];
+    require_true(|st|::matches_normalized_lifetime_partition(@args1[..], @good_part1[..]));
+    require_true(!|st|::matches_normalized_lifetime_partition(@args1[..], @bad_part_gap[..]));
+    require_true(!|st|::matches_normalized_lifetime_partition(@args1[..], @bad_part_dup[..]));
+    require_true(!|st|::matches_normalized_lifetime_partition(@args1[..], @bad_part_mismatch[..]));
+
+    let empty_a: [u32; 0] = [];
+    let empty_p: [u32; 0] = [];
+    require_true(|st|::matches_normalized_lifetime_partition(@empty_a[..], @empty_p[..]));
+
+    // 2. Nested static scope lookup (outer has 2 binders [Type, Const], inner has 2 [Implementation, Machine])
+    let scopes: [|st|::ScopeFrame; 2] = [
+        |st|::ScopeFrame {
+            has_outer: false,
+            outer_idx: 0u64,
+            static_offset: 0u64,
+            first_binder: 0u64,
+            binder_count: 2u64,
+            lifetimes: 2u64,
+            parameters: 1u64,
+            has_result: false,
+            domain_subject: false
+        },
+        |st|::ScopeFrame {
+            has_outer: true,
+            outer_idx: 0u64,
+            static_offset: 2u64,
+            first_binder: 2u64,
+            binder_count: 2u64,
+            lifetimes: 3u64,
+            parameters: 2u64,
+            has_result: true,
+            domain_subject: false
+        }
+    ];
+    let binders: [u8; 4] = [1u8, 3u8, 2u8, 4u8];
+    require_true(|st|::lookup_static_kind(@scopes[..], @binders[..], 1u64, 0u64) == 1u8);
+    require_true(|st|::lookup_static_kind(@scopes[..], @binders[..], 1u64, 1u64) == 3u8);
+    require_true(|st|::lookup_static_kind(@scopes[..], @binders[..], 1u64, 2u64) == 2u8);
+    require_true(|st|::lookup_static_kind(@scopes[..], @binders[..], 1u64, 3u64) == 4u8);
+    require_true(|st|::lookup_static_kind(@scopes[..], @binders[..], 1u64, 4u64) == 0u8);
+
+    // 3. Lifetime range validation
+    let lts_ok: [u32; 3] = [0u32, 2u32, 1u32];
+    let lts_bad: [u32; 2] = [0u32, 3u32];
+    require_true(|st|::validate_lifetimes(@lts_ok[..], 3u64));
+    require_true(!|st|::validate_lifetimes(@lts_bad[..], 3u64));
+
+    // 4. Native callback parameters validation
+    let formals: [u32; 2] = [10u32, 20u32];
+    let cbs_ok: [|st|::NativeCallbackParam; 2] = [
+        |st|::NativeCallbackParam { name_id: 30u32, binder_id: 1u32, native_ordinal: 2u32 },
+        |st|::NativeCallbackParam { name_id: 40u32, binder_id: 2u32, native_ordinal: 3u32 }
+    ];
+    let cbs_dup_formal: [|st|::NativeCallbackParam; 1] = [|st|::NativeCallbackParam { name_id: 20u32, binder_id: 1u32, native_ordinal: 2u32 }];
+    let cbs_oob: [|st|::NativeCallbackParam; 1] = [|st|::NativeCallbackParam { name_id: 30u32, binder_id: 1u32, native_ordinal: 3u32 }];
+    require_true(|st|::validate_native_callback_parameters(true, @formals[..], @cbs_ok[..]) == 0u8);
+    require_true(|st|::validate_native_callback_parameters(false, @formals[..], @cbs_ok[..]) == 1u8);
+    require_true(|st|::validate_native_callback_parameters(true, @formals[..], @cbs_dup_formal[..]) == 4u8);
+    require_true(|st|::validate_native_callback_parameters(true, @formals[..], @cbs_oob[..]) == 3u8);
+
+    // 5. Evidence parameters & conformance bounds
+    let ev_binders: [u8; 3] = [1u8, 2u8, 2u8];
+    let bounds_ok: [|st|::ConformanceBoundRow; 2] = [
+        |st|::ConformanceBoundRow {
+            binder_ordinal: 0u32,
+            trait_resolved: true,
+            first_lifetime: 0u64,
+            lifetime_count: 1u64
+        },
+        |st|::ConformanceBoundRow {
+            binder_ordinal: 1u32,
+            trait_resolved: true,
+            first_lifetime: 1u64,
+            lifetime_count: 1u64
+        }
+    ];
+    let bounds_bad_ord: [|st|::ConformanceBoundRow; 2] = [
+        |st|::ConformanceBoundRow {
+            binder_ordinal: 0u32,
+            trait_resolved: true,
+            first_lifetime: 0u64,
+            lifetime_count: 1u64
+        },
+        |st|::ConformanceBoundRow {
+            binder_ordinal: 2u32,
+            trait_resolved: true,
+            first_lifetime: 1u64,
+            lifetime_count: 1u64
+        }
+    ];
+    let lt_pool: [u32; 2] = [0u32, 1u32];
+    require_true(|st|::validate_evidence_parameters(@ev_binders[..], @bounds_ok[..], @lt_pool[..], 2u64) == 0u8);
+    require_true(|st|::validate_evidence_parameters(@ev_binders[..], @bounds_bad_ord[..], @lt_pool[..], 2u64) == 2u8);
+    require_true(|st|::validate_evidence_parameters(@ev_binders[..], @bounds_ok[..], @lt_pool[..], 1u64) == 4u8);
+}
+
+public machine test_boundary_realization_lookup_and_projected_borrows()
+    satisfies SignatureAndDeclarationValidationTests::run
+    crashes? Trap
+{
+    // 1. Boundary realization lookup with fail-fast schema_decl_id check + binary search
+    let plans: [|dbv|::ProviderPlanHeader; 1] = [|dbv|::ProviderPlanHeader { schema_decl_id: 100u32, first_row: 0u64, row_count: 3u64 }];
+    let rows: [|dbv|::ProviderRowKey; 3] = [
+        |dbv|::ProviderRowKey {
+            owner_id: 1u32,
+            path_id: 10u32,
+            binding_kind: 1u8,
+            realization_decl_id: 500u32,
+            intrinsic_exec_id: 0u32
+        },
+        |dbv|::ProviderRowKey {
+            owner_id: 1u32,
+            path_id: 20u32,
+            binding_kind: 2u8,
+            realization_decl_id: 0u32,
+            intrinsic_exec_id: 77u32
+        },
+        |dbv|::ProviderRowKey {
+            owner_id: 2u32,
+            path_id: 5u32,
+            binding_kind: 1u8,
+            realization_decl_id: 600u32,
+            intrinsic_exec_id: 0u32
+        }
+    ];
+
+    let ok_nongeneric: |dbv|::BoundaryRealizationEntry = |dbv|::BoundaryRealizationEntry {
+        operator_decl_id: 100u32,
+        operator_owner_id: 1u32,
+        requirement_path_id: 10u32,
+        selected_plan_index: 0u32,
+        app_kind: 0u8,
+        real_kind: 0u8,
+        decl_id: 500u32,
+        intrinsic_exec_id: 0u32
+    };
+    let ok_intrinsic: |dbv|::BoundaryRealizationEntry = |dbv|::BoundaryRealizationEntry {
+        operator_decl_id: 100u32,
+        operator_owner_id: 1u32,
+        requirement_path_id: 20u32,
+        selected_plan_index: 0u32,
+        app_kind: 0u8,
+        real_kind: 2u8,
+        decl_id: 0u32,
+        intrinsic_exec_id: 77u32
+    };
+    let bad_schema: |dbv|::BoundaryRealizationEntry = |dbv|::BoundaryRealizationEntry {
+        operator_decl_id: 999u32,
+        operator_owner_id: 1u32,
+        requirement_path_id: 10u32,
+        selected_plan_index: 0u32,
+        app_kind: 0u8,
+        real_kind: 0u8,
+        decl_id: 500u32,
+        intrinsic_exec_id: 0u32
+    };
+    let bad_missing_row: |dbv|::BoundaryRealizationEntry = |dbv|::BoundaryRealizationEntry {
+        operator_decl_id: 100u32,
+        operator_owner_id: 1u32,
+        requirement_path_id: 15u32,
+        selected_plan_index: 0u32,
+        app_kind: 0u8,
+        real_kind: 0u8,
+        decl_id: 500u32,
+        intrinsic_exec_id: 0u32
+    };
+    require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], ok_nongeneric) == 0u8);
+    require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], ok_intrinsic) == 0u8);
+    require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], bad_schema) == 2u8);
+    require_true(|dbv|::validate_boundary_realization(@plans[..], @rows[..], bad_missing_row) == 3u8);
+
+    // 2. Projected returned borrows with reusable scratch + single-origin fast path + duplicate detection
+    mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let paths_disjoint: [u32; 4] = [10u32, 20u32, 15u32, 30u32];
+    let origins_two_ok: [|dbv|::BorrowOriginEntry; 2] = [
+        |dbv|::BorrowOriginEntry {
+            kind: 1u8,
+            param_index: 0u32,
+            first_result: 0u64,
+            result_count: 2u64
+        },
+        |dbv|::BorrowOriginEntry {
+            kind: 1u8,
+            param_index: 0u32,
+            first_result: 2u64,
+            result_count: 2u64
+        }
+    ];
+    require_true(|dbv|::validate_projected_returned_borrows(@origins_two_ok[..], @paths_disjoint[..], 2u64, true, @mutable scratch[..]) == 0u8);
+
+    let paths_dup: [u32; 4] = [10u32, 20u32, 20u32, 30u32];
+    require_true(|dbv|::validate_projected_returned_borrows(@origins_two_ok[..], @paths_dup[..], 2u64, true, @mutable scratch[..]) == 4u8);
+
+    let paths_root_conflict: [u32; 2] = [0u32, 10u32];
+    let origins_root_conflict: [|dbv|::BorrowOriginEntry; 2] = [
+        |dbv|::BorrowOriginEntry {
+            kind: 1u8,
+            param_index: 0u32,
+            first_result: 0u64,
+            result_count: 2u64
+        },
+        |dbv|::BorrowOriginEntry {
+            kind: 0u8,
+            param_index: 0u32,
+            first_result: 0u64,
+            result_count: 0u64
+        }
+    ];
+    require_true(|dbv|::validate_projected_returned_borrows(@origins_root_conflict[..], @paths_root_conflict[..], 2u64, true, @mutable scratch[..]) == 3u8);
+
+    // 3. Public data member and retired identity validation
+    let retired: [u64; 3] = [100u64, 200u64, 300u64];
+    let members_ok: [|dbv|::DataMemberCoordinate; 2] = [
+        |dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 150u64 },
+        |dbv|::DataMemberCoordinate { name_id: 2u32, has_identity: true, identity: 250u64 }
+    ];
+    let members_retired_reuse: [|dbv|::DataMemberCoordinate; 2] = [
+        |dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 150u64 },
+        |dbv|::DataMemberCoordinate { name_id: 2u32, has_identity: true, identity: 200u64 }
+    ];
+    let members_dup: [|dbv|::DataMemberCoordinate; 2] = [
+        |dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 150u64 },
+        |dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 250u64 }
+    ];
+    require_true(|dbv|::validate_data_members(@members_ok[..], @retired[..]) == 0u8);
+    require_true(|dbv|::validate_data_members(@members_retired_reuse[..], @retired[..]) == 4u8);
+    require_true(|dbv|::validate_data_members(@members_dup[..], @retired[..]) == 3u8);
+}

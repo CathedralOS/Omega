@@ -39,6 +39,7 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             &value.identity.owner,
         )?;
     }
+    let mut projected_result_paths: Vec<&[terminal_psi::LifetimeMember]> = Vec::new();
     for (index, requirement) in value.requirements.iter().enumerate() {
         owned_pair(&value.identity, &requirement.identity)?;
         if value.requirements[..index]
@@ -91,7 +92,9 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
         }
         ordered(&requirement.returned_borrow_origins)?;
         let mut has_root_borrow = false;
-        let mut projected_result_paths: Vec<&[terminal_psi::LifetimeMember]> = Vec::new();
+        let mut has_empty_projected_result = false;
+        let mut projected_origin_count = 0usize;
+        projected_result_paths.clear();
         for origin in &requirement.returned_borrow_origins {
             if origin.parameter_index().is_some() {
                 // A root result can name several entire parameters.
@@ -101,6 +104,7 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                 use terminal_psi::{
                     BoundaryLifetimeDependency as Input, LifetimeMember, StructuralAccess,
                 };
+                projected_origin_count += 1;
                 ordered(&lifetime.inputs)?;
                 ordered(&lifetime.results)?;
                 if requirement.return_type.is_none()
@@ -123,6 +127,9 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                     })
                 };
                 for path in &lifetime.results {
+                    if path.is_empty() {
+                        has_empty_projected_result = true;
+                    }
                     if !valid_path(path) || (has_root_borrow && path.is_empty()) {
                         return Err(
                             "projected returned borrow has an invalid or repeated result path",
@@ -163,10 +170,10 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             }
         }
         if !projected_result_paths.is_empty() {
-            if has_root_borrow && projected_result_paths.iter().any(|path| path.is_empty()) {
+            if has_root_borrow && has_empty_projected_result {
                 return Err("projected returned borrow has an invalid or repeated result path");
             }
-            if projected_result_paths.len() > 1 {
+            if projected_origin_count > 1 && projected_result_paths.len() > 1 {
                 projected_result_paths.sort_unstable();
                 if projected_result_paths
                     .windows(2)
@@ -202,16 +209,22 @@ pub(super) fn conformance(
     value: &PackagePolicyConformanceShape,
     api: &PackagePolicyPublicApi,
 ) -> Result {
-    conformance_scope(value)?;
-    let scope = super::scope(&value.type_parameters, value.lifetime_parameter_count);
+    let scope = validate_conformance_scope(value)?;
     evidence(&value.interface, &scope, api, &value.identity.owner)
 }
 
 pub(super) fn conformance_scope(value: &PackagePolicyConformanceShape) -> Result {
+    validate_conformance_scope(value).map(|_| ())
+}
+
+fn validate_conformance_scope(
+    value: &PackagePolicyConformanceShape,
+) -> std::result::Result<Scope<'_>, &'static str> {
     value.identity.validate_resolved()?;
     let scope = super::scope(&value.type_parameters, value.lifetime_parameter_count);
     signatures::parameters(&scope, 0)?;
-    contracts::evidence(&value.interface, &scope)
+    contracts::evidence(&value.interface, &scope)?;
+    Ok(scope)
 }
 
 pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
