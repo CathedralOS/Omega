@@ -8,7 +8,7 @@
     irrelevance gated solely on the shared type's `Strict` sort.
 */
 
-use crate::conversion::{Budget, weak_head_normalize};
+use crate::conversion::{Budget, InlineLevels, weak_head_normalize};
 use crate::signature::Signature;
 use crate::substitution::{instantiate_levels, shift};
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
@@ -372,8 +372,8 @@ fn infer_leaf_type(
             if levels.is_empty() || arena.has_level_params(declaration.ty) == Some(false) {
                 return Ok(declaration.ty);
             }
-            let levels = levels.clone();
-            instantiate_levels(arena, declaration.ty, &levels).map_err(|index| {
+            let levels = InlineLevels::from_slice(levels);
+            instantiate_levels(arena, declaration.ty, levels.as_slice()).map_err(|index| {
                 CoreError::UnboundLevelParameter {
                     index,
                     arity: declaration.level_arity,

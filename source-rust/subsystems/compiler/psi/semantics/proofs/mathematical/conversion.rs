@@ -5,7 +5,7 @@ use super::typing::{Context, CoreError};
 
 const INLINE_LEVELS: usize = 4;
 
-struct InlineLevels {
+pub(crate) struct InlineLevels {
     inline: [Level; INLINE_LEVELS],
     len: usize,
     spill: Vec<Level>,
@@ -13,7 +13,7 @@ struct InlineLevels {
 
 impl InlineLevels {
     #[inline]
-    fn from_slice(levels: &[Level]) -> Self {
+    pub(crate) fn from_slice(levels: &[Level]) -> Self {
         if levels.len() <= INLINE_LEVELS {
             let mut inline = [
                 Level::Constant(0),
@@ -44,7 +44,7 @@ impl InlineLevels {
     }
 
     #[inline]
-    fn as_slice(&self) -> &[Level] {
+    pub(crate) fn as_slice(&self) -> &[Level] {
         if self.spill.is_empty() {
             &self.inline[..self.len]
         } else {

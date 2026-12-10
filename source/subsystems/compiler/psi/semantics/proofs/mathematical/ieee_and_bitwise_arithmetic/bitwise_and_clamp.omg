@@ -1,0 +1,176 @@
+// Pure Omega port of mathematical-kernel two's-complement bitwise operations,
+// integer clamping, and bounded power-of-two arithmetic.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/{bitwise,clamp,pow2}.rs`
+// Signed integer representation mirroring `Inductive Int := NonNeg Nat | NegSucc Nat`
+// (NonNeg(n) represents +n; NegSucc(n) represents -(n + 1)).
+public data KernelInt [copy] {
+    is_neg_succ: bool;
+    mag: u64;
+}
+
+public machine nat_lsb(
+    n: u64
+) -> u8 {
+    (n & 1u64) as u8
+}
+
+public machine nat_half(
+    n: u64
+) -> u64 {
+    n >> 1u64
+}
+
+machine bool_bit_op(
+    op_kind: u8,
+    a: u8,
+    b: u8
+) -> u8 {
+    // 0 = and, 1 = or, 2 = and_not (a & ~b)
+    match op_kind {
+        0u8 ->
+            match a != 0u8 && b != 0u8 {
+                true -> 1u8,
+                false -> 0u8
+            },
+        1u8 ->
+            match a != 0u8 || b != 0u8 {
+                true -> 1u8,
+                false -> 0u8
+            },
+        2u8 ->
+            match a != 0u8 && b == 0u8 {
+                true -> 1u8,
+                false -> 0u8
+            },
+        _ -> 0u8
+    }
+}
+
+machine nat_bit_op_step(
+    op_kind: u8,
+    a: u64,
+    b: u64,
+    bit_pos: u64,
+    acc: u64,
+    remaining: u64
+) -> u64
+    requires bit_pos <= 63u64
+    requires remaining <= 64u64
+    requires bit_pos + remaining <= 64u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> acc,
+        false -> {
+            let bit: u8 = bool_bit_op(op_kind, nat_lsb(a), nat_lsb(b));
+            let next_acc: u64 = match bit != 0u8 {
+                true -> acc | (1u64 << bit_pos),
+                false -> acc
+            };
+            match remaining == 1u64 {
+                true -> next_acc,
+                false -> nat_bit_op_step(op_kind, nat_half(a), nat_half(b), bit_pos + 1u64, next_acc, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine nat_and(
+    a: u64,
+    b: u64
+) -> u64 {
+    nat_bit_op_step(0u8, a, b, 0u64, 0u64, 64u64)
+}
+
+public machine nat_or(
+    a: u64,
+    b: u64
+) -> u64 {
+    nat_bit_op_step(1u8, a, b, 0u64, 0u64, 64u64)
+}
+
+public machine nat_and_not(
+    a: u64,
+    b: u64
+) -> u64 {
+    nat_bit_op_step(2u8, a, b, 0u64, 0u64, 64u64)
+}
+
+// Two's-complement bitwise AND over NonNeg / NegSucc representation:
+// NonNeg a & NonNeg b     = NonNeg (a & b)
+// NonNeg a & NegSucc b    = NonNeg (a & ~b)
+// NegSucc a & NonNeg b    = NonNeg (b & ~a)
+// NegSucc a & NegSucc b   = NegSucc (a | b)
+public machine int_and(
+    x: KernelInt,
+    y: KernelInt
+) -> KernelInt {
+    match x.is_neg_succ {
+        false ->
+            match y.is_neg_succ {
+                false -> KernelInt { is_neg_succ: false, mag: nat_and(x.mag, y.mag) },
+                true -> KernelInt { is_neg_succ: false, mag: nat_and_not(x.mag, y.mag) }
+            },
+        true ->
+            match y.is_neg_succ {
+                false -> KernelInt { is_neg_succ: false, mag: nat_and_not(y.mag, x.mag) },
+                true -> KernelInt { is_neg_succ: true, mag: nat_or(x.mag, y.mag) }
+            }
+    }
+}
+
+// Two's-complement bitwise OR over NonNeg / NegSucc representation:
+// NonNeg a | NonNeg b     = NonNeg (a | b)
+// NonNeg a | NegSucc b    = NegSucc (b & ~a)
+// NegSucc a | NonNeg b    = NegSucc (a & ~b)
+// NegSucc a | NegSucc b   = NegSucc (a & b)
+public machine int_or(
+    x: KernelInt,
+    y: KernelInt
+) -> KernelInt {
+    match x.is_neg_succ {
+        false ->
+            match y.is_neg_succ {
+                false -> KernelInt { is_neg_succ: false, mag: nat_or(x.mag, y.mag) },
+                true -> KernelInt { is_neg_succ: true, mag: nat_and_not(y.mag, x.mag) }
+            },
+        true ->
+            match y.is_neg_succ {
+                false -> KernelInt { is_neg_succ: true, mag: nat_and_not(x.mag, y.mag) },
+                true -> KernelInt { is_neg_succ: true, mag: nat_and(x.mag, y.mag) }
+            }
+    }
+}
+
+public machine int_clamp_nonneg(
+    x: KernelInt
+) -> KernelInt {
+    match x.is_neg_succ {
+        true -> KernelInt { is_neg_succ: false, mag: 0u64 },
+        false -> x
+    }
+}
+
+public machine int_clamp_range_i64(
+    lo: i64,
+    hi: i64,
+    x: i64
+) -> i64 {
+    match x < lo {
+        true -> lo,
+        false ->
+            match x > hi {
+                true -> hi,
+                false -> x
+            }
+    }
+}
+
+public machine pow2_u64(
+    exp: u32
+) -> u64 {
+    match exp > 63u32 {
+        true -> 0u64,
+        false -> 1u64 << (exp as u64)
+    }
+}
