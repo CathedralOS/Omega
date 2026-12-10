@@ -617,7 +617,7 @@ impl LoanGraph {
         machine: &TerminalMachine,
         at: DescriptorPosition,
         call: &Operation,
-        live: &mut BTreeSet<Name>,
+        live: &mut Vec<Name>,
     ) {
         let mut visited_births = BTreeSet::new();
         let mut extra_roots = Vec::new();
@@ -672,10 +672,10 @@ impl LoanGraph {
             }
         }
 
-        extra_roots.sort_unstable();
-        extra_roots.dedup();
-        for root in extra_roots {
-            live.insert(Name::Root(root));
+        if !extra_roots.is_empty() {
+            live.extend(extra_roots.into_iter().map(Name::Root));
+            live.sort_unstable();
+            live.dedup();
         }
     }
 
