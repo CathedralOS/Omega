@@ -1706,14 +1706,18 @@ impl<'a> Printer<'a> {
         close_bracket_index: usize,
         indent: usize,
     ) {
-        let first_item_index = self.scratch_item_token_ranges.len();
+        let first_item_range_index = self.scratch_item_token_ranges.len();
         self.collect_comma_separated_item_ranges(open_bracket_index + 1, close_bracket_index);
-        let end_item_index = self.scratch_item_token_ranges.len();
-        let item_count = end_item_index - first_item_index;
+        let item_range_limit_index = self.scratch_item_token_ranges.len();
+        let item_count = item_range_limit_index - first_item_range_index;
         let is_array_literal = item_count >= 2
-            || (item_count == 1 && self.scratch_item_token_ranges[first_item_index].2.is_some());
+            || (item_count == 1
+                && self.scratch_item_token_ranges[first_item_range_index]
+                    .2
+                    .is_some());
         if !is_array_literal {
-            self.scratch_item_token_ranges.truncate(first_item_index);
+            self.scratch_item_token_ranges
+                .truncate(first_item_range_index);
             self.format_inline_tokens(open_bracket_index, close_bracket_index + 1, indent);
             return;
         }
@@ -1729,22 +1733,23 @@ impl<'a> Printer<'a> {
             && self.output_byte_column() + inline_width_bytes <= self.rules.max_width
         {
             self.emit_token_text(open_bracket_index);
-            for item_index in first_item_index..end_item_index {
-                let (item_start_index, item_end_index, following_comma_index) =
-                    self.scratch_item_token_ranges[item_index];
-                if item_index > first_item_index {
+            for item_range_index in first_item_range_index..item_range_limit_index {
+                let (item_start_token_index, item_end_token_index, following_comma_token_index) =
+                    self.scratch_item_token_ranges[item_range_index];
+                if item_range_index > first_item_range_index {
                     self.output.push(' ');
                 }
-                self.format_inline_tokens(item_start_index, item_end_index, indent);
-                if let Some(comma_index) = following_comma_index
-                    && (item_index + 1 < end_item_index
+                self.format_inline_tokens(item_start_token_index, item_end_token_index, indent);
+                if let Some(comma_index) = following_comma_token_index
+                    && (item_range_index + 1 < item_range_limit_index
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
                     self.emit_token_text(comma_index);
                 }
             }
             self.emit_token_text(close_bracket_index);
-            self.scratch_item_token_ranges.truncate(first_item_index);
+            self.scratch_item_token_ranges
+                .truncate(first_item_range_index);
             return;
         }
 
@@ -1753,21 +1758,25 @@ impl<'a> Printer<'a> {
         self.emit_trailing_comment(open_bracket_index);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for item_index in first_item_index..end_item_index {
-            let (item_start_index, item_end_index, following_comma_index) =
-                self.scratch_item_token_ranges[item_index];
-            let is_last_item = item_index + 1 == end_item_index;
+        for item_range_index in first_item_range_index..item_range_limit_index {
+            let (item_start_token_index, item_end_token_index, following_comma_token_index) =
+                self.scratch_item_token_ranges[item_range_index];
+            let is_last_item = item_range_index + 1 == item_range_limit_index;
             self.emit_leading_comments_and_blank_lines(
-                item_start_index,
+                item_start_token_index,
                 item_indent,
-                item_index > first_item_index,
+                item_range_index > first_item_range_index,
             );
             self.start_line(item_indent);
-            self.format_expression_token_range(item_start_index, item_end_index, item_indent);
+            self.format_expression_token_range(
+                item_start_token_index,
+                item_end_token_index,
+                item_indent,
+            );
             self.emit_list_item_comma_and_comments(
-                item_start_index,
-                item_end_index,
-                following_comma_index,
+                item_start_token_index,
+                item_end_token_index,
+                following_comma_token_index,
                 is_last_item,
                 item_indent,
             );
@@ -1776,7 +1785,8 @@ impl<'a> Printer<'a> {
         self.emit_leading_comments_and_blank_lines(close_bracket_index, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(close_bracket_index);
-        self.scratch_item_token_ranges.truncate(first_item_index);
+        self.scratch_item_token_ranges
+            .truncate(first_item_range_index);
     }
 
     fn format_record_or_block_brace(
@@ -1798,13 +1808,14 @@ impl<'a> Printer<'a> {
             return;
         }
 
-        let first_item_index = self.scratch_item_token_ranges.len();
+        let first_item_range_index = self.scratch_item_token_ranges.len();
         self.collect_comma_separated_item_ranges(open_brace_index + 1, close_brace_index);
-        let end_item_index = self.scratch_item_token_ranges.len();
-        if end_item_index == first_item_index
+        let item_range_limit_index = self.scratch_item_token_ranges.len();
+        if item_range_limit_index == first_item_range_index
             && !self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1)
         {
-            self.scratch_item_token_ranges.truncate(first_item_index);
+            self.scratch_item_token_ranges
+                .truncate(first_item_range_index);
             self.emit_token_text(open_brace_index);
             self.emit_token_text(close_brace_index);
             return;
@@ -1822,15 +1833,15 @@ impl<'a> Printer<'a> {
         {
             self.emit_token_text(open_brace_index);
             self.output.push(' ');
-            for item_index in first_item_index..end_item_index {
-                let (item_start_index, item_end_index, following_comma_index) =
-                    self.scratch_item_token_ranges[item_index];
-                if item_index > first_item_index {
+            for item_range_index in first_item_range_index..item_range_limit_index {
+                let (item_start_token_index, item_end_token_index, following_comma_token_index) =
+                    self.scratch_item_token_ranges[item_range_index];
+                if item_range_index > first_item_range_index {
                     self.output.push(' ');
                 }
-                self.format_inline_tokens(item_start_index, item_end_index, indent);
-                if let Some(comma_index) = following_comma_index
-                    && (item_index + 1 < end_item_index
+                self.format_inline_tokens(item_start_token_index, item_end_token_index, indent);
+                if let Some(comma_index) = following_comma_token_index
+                    && (item_range_index + 1 < item_range_limit_index
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
                     self.emit_token_text(comma_index);
@@ -1838,7 +1849,8 @@ impl<'a> Printer<'a> {
             }
             self.output.push(' ');
             self.emit_token_text(close_brace_index);
-            self.scratch_item_token_ranges.truncate(first_item_index);
+            self.scratch_item_token_ranges
+                .truncate(first_item_range_index);
             return;
         }
 
@@ -1847,21 +1859,25 @@ impl<'a> Printer<'a> {
         self.emit_trailing_comment(open_brace_index);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for item_index in first_item_index..end_item_index {
-            let (item_start_index, item_end_index, following_comma_index) =
-                self.scratch_item_token_ranges[item_index];
-            let is_last_item = item_index + 1 == end_item_index;
+        for item_range_index in first_item_range_index..item_range_limit_index {
+            let (item_start_token_index, item_end_token_index, following_comma_token_index) =
+                self.scratch_item_token_ranges[item_range_index];
+            let is_last_item = item_range_index + 1 == item_range_limit_index;
             self.emit_leading_comments_and_blank_lines(
-                item_start_index,
+                item_start_token_index,
                 item_indent,
-                item_index > first_item_index,
+                item_range_index > first_item_range_index,
             );
             self.start_line(item_indent);
-            self.format_expression_token_range(item_start_index, item_end_index, item_indent);
+            self.format_expression_token_range(
+                item_start_token_index,
+                item_end_token_index,
+                item_indent,
+            );
             self.emit_list_item_comma_and_comments(
-                item_start_index,
-                item_end_index,
-                following_comma_index,
+                item_start_token_index,
+                item_end_token_index,
+                following_comma_token_index,
                 is_last_item,
                 item_indent,
             );
@@ -1870,7 +1886,8 @@ impl<'a> Printer<'a> {
         self.emit_leading_comments_and_blank_lines(close_brace_index, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(close_brace_index);
-        self.scratch_item_token_ranges.truncate(first_item_index);
+        self.scratch_item_token_ranges
+            .truncate(first_item_range_index);
     }
 
     fn format_parenthesized_expression(
@@ -1879,9 +1896,9 @@ impl<'a> Printer<'a> {
         close_paren_index: usize,
         indent: usize,
     ) {
-        let first_item_index = self.scratch_item_token_ranges.len();
+        let first_item_range_index = self.scratch_item_token_ranges.len();
         self.collect_comma_separated_item_ranges(open_paren_index + 1, close_paren_index);
-        let end_item_index = self.scratch_item_token_ranges.len();
+        let item_range_limit_index = self.scratch_item_token_ranges.len();
         let inline_width_bytes = self.measure_inline_width(open_paren_index, close_paren_index + 1);
         let has_internal_comments =
             self.token_range_has_internal_comments(open_paren_index, close_paren_index + 1);
@@ -1892,28 +1909,32 @@ impl<'a> Printer<'a> {
             && self.output_byte_column() + inline_width_bytes <= self.rules.max_width
         {
             self.emit_token_text(open_paren_index);
-            for item_index in first_item_index..end_item_index {
-                let (item_start_index, item_end_index, following_comma_index) =
-                    self.scratch_item_token_ranges[item_index];
-                if item_index > first_item_index {
+            for item_range_index in first_item_range_index..item_range_limit_index {
+                let (item_start_token_index, item_end_token_index, following_comma_token_index) =
+                    self.scratch_item_token_ranges[item_range_index];
+                if item_range_index > first_item_range_index {
                     self.output.push(' ');
                 }
-                self.format_inline_tokens(item_start_index, item_end_index, indent);
-                if let Some(comma_index) = following_comma_index
-                    && (item_index + 1 < end_item_index
+                self.format_inline_tokens(item_start_token_index, item_end_token_index, indent);
+                if let Some(comma_index) = following_comma_token_index
+                    && (item_range_index + 1 < item_range_limit_index
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
                     self.emit_token_text(comma_index);
                 }
             }
             self.emit_token_text(close_paren_index);
-            self.scratch_item_token_ranges.truncate(first_item_index);
+            self.scratch_item_token_ranges
+                .truncate(first_item_range_index);
             return;
         }
 
-        if end_item_index - first_item_index <= 1 && !has_internal_comments && !has_multiline_items
+        if item_range_limit_index - first_item_range_index <= 1
+            && !has_internal_comments
+            && !has_multiline_items
         {
-            self.scratch_item_token_ranges.truncate(first_item_index);
+            self.scratch_item_token_ranges
+                .truncate(first_item_range_index);
             // Single parenthesized expression (like `((a + b))`) — keep compact.
             self.emit_token_text(open_paren_index);
             self.format_expression_token_range(open_paren_index + 1, close_paren_index, indent);
@@ -1926,21 +1947,25 @@ impl<'a> Printer<'a> {
         self.emit_trailing_comment(open_paren_index);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for item_index in first_item_index..end_item_index {
-            let (item_start_index, item_end_index, following_comma_index) =
-                self.scratch_item_token_ranges[item_index];
-            let is_last_item = item_index + 1 == end_item_index;
+        for item_range_index in first_item_range_index..item_range_limit_index {
+            let (item_start_token_index, item_end_token_index, following_comma_token_index) =
+                self.scratch_item_token_ranges[item_range_index];
+            let is_last_item = item_range_index + 1 == item_range_limit_index;
             self.emit_leading_comments_and_blank_lines(
-                item_start_index,
+                item_start_token_index,
                 item_indent,
-                item_index > first_item_index,
+                item_range_index > first_item_range_index,
             );
             self.start_line(item_indent);
-            self.format_expression_token_range(item_start_index, item_end_index, item_indent);
+            self.format_expression_token_range(
+                item_start_token_index,
+                item_end_token_index,
+                item_indent,
+            );
             self.emit_list_item_comma_and_comments(
-                item_start_index,
-                item_end_index,
-                following_comma_index,
+                item_start_token_index,
+                item_end_token_index,
+                following_comma_token_index,
                 is_last_item,
                 item_indent,
             );
@@ -1949,7 +1974,8 @@ impl<'a> Printer<'a> {
         self.emit_leading_comments_and_blank_lines(close_paren_index, item_indent, false);
         self.start_line(indent);
         self.emit_token_text(close_paren_index);
-        self.scratch_item_token_ranges.truncate(first_item_index);
+        self.scratch_item_token_ranges
+            .truncate(first_item_range_index);
     }
 
     fn format_inline_tokens(
