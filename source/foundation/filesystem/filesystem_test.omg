@@ -1,0 +1,77 @@
+// Unit tests for `platform_custody` (`directory_mappings.omg`) mirroring
+// `source-rust/foundation/filesystem/directory_mappings.rs::tests`.
+
+use directory_mappings.omg as dm;
+
+public trait FilesystemTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Mirrors `a_read_only_subtree_preserves_nested_mounts_and_attenuates_every_entry`.
+public machine test_remount_attenuation_and_shadowing()
+    satisfies FilesystemTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable incoming: |dm|::DirectoryMappings = |dm|::mappings_empty();
+    require_true(|dm|::mappings_insert(@mutable incoming, "/", 1u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/headers", 2u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/bin", 3u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk-next", 4u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
+    // Duplicate guest mount rejected.
+    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/bin", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_ALREADY_EXISTS);
+    // Non-canonical guest mounts rejected.
+    require_true(|dm|::mappings_insert(@mutable incoming, "relative", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/../etc", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_INVALID_INPUT);
+
+    // Remount `/sdk` at `/` read-only -> keeps root (1), `/headers` (2), `/bin` (3); excludes `/sdk-next` (4).
+    mutable child: |dm|::DirectoryMappings = |dm|::mappings_empty();
+    require_true(|dm|::mappings_remount(@incoming, "/sdk", "/", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable child) == |dm|::MAP_OK);
+    require_true(child.count == 3u64);
+
+    let r1: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/root", false);
+    require_true(r1.status == |dm|::MAP_OK && r1.backing_id == 1u64 && r1.access == |dm|::ACCESS_READ_ONLY && r1.rel_start == 1u64 && r1.rel_len == 4u64);
+
+    let r2: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/headers/name", false);
+    require_true(r2.status == |dm|::MAP_OK && r2.backing_id == 2u64 && r2.access == |dm|::ACCESS_READ_ONLY && r2.rel_start == 9u64 && r2.rel_len == 4u64);
+
+    let r3: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/bin/tool", false);
+    require_true(r3.status == |dm|::MAP_OK && r3.backing_id == 3u64 && r3.access == |dm|::ACCESS_READ_ONLY && r3.rel_start == 5u64 && r3.rel_len == 4u64);
+
+    // Attempting to escalate read-only child to read-write is refused.
+    mutable escalated: |dm|::DirectoryMappings = |dm|::mappings_empty();
+    require_true(|dm|::mappings_remount(@child, "/", "/rw", |dm|::ACCESS_READ_WRITE, 1u64, false, @mutable escalated) == |dm|::MAP_ERR_PERMISSION_DENIED);
+
+    // Remount `/` at `/again` read-only -> preserves all 3 mounts under `/again`.
+    mutable same_root: |dm|::DirectoryMappings = |dm|::mappings_empty();
+    require_true(|dm|::mappings_remount(@child, "/", "/again", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable same_root) == |dm|::MAP_OK);
+    require_true(same_root.count == 3u64);
+    let r4: |dm|::ResolveResult = |dm|::mappings_resolve_entry(@same_root, "/again/bin", false);
+    require_true(r4.status == |dm|::MAP_OK && r4.backing_id == 3u64 && r4.rel_len == 0u64);
+    // Resolving a mount root as a file -> MAP_ERR_IS_A_DIRECTORY.
+    require_true(|dm|::mappings_resolve_file(@same_root, "/again/bin", false).status == |dm|::MAP_ERR_IS_A_DIRECTORY);
+    // Path outside `/again` -> MAP_ERR_PERMISSION_DENIED.
+    require_true(|dm|::mappings_resolve_file(@same_root, "/other/file", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
+    // Parent traversal rejected.
+    require_true(|dm|::mappings_resolve_file(@incoming, "/sdk/../file", false).status == |dm|::MAP_ERR_INVALID_INPUT);
+    // Windows colon check rejects `C:foo` when enabled.
+    require_true(|dm|::valid_components("a/b/c", true));
+    require_true(!|dm|::valid_components("a/C:foo", true));
+    require_true(!|dm|::valid_components("a\\b", false));
+}

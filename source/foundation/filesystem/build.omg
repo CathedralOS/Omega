@@ -1,0 +1,8 @@
+use filesystem_test.omg as fstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "platform_custody" };
+    _ = builder.tests.group::<|fstest|::FilesystemTests::run>();
+}

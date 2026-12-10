@@ -55,7 +55,7 @@ pub fn stage_exact_bytes(
     Ok(StagedFile {
         staged,
         destination: path.to_path_buf(),
-        bytes: bytes.to_vec(),
+        bytes: staged_bytes,
     })
 }
 
