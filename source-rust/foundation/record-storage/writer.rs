@@ -108,6 +108,18 @@ impl RecordWriter {
         scratch
     }
 
+    pub(crate) fn reset_scratch(&mut self) {
+        self.bytes.clear();
+        self.remaining_elements = self.limits.elements;
+        self.remaining_depth = self.limits.depth;
+        self.shared_values.clear();
+        self.external = None;
+    }
+
+    pub(crate) fn written_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     /*
         Writes every number of `T` that `owner` minted as `numbers[slot]`; see
         `Renumbering`. The last installation for `T` wins.
