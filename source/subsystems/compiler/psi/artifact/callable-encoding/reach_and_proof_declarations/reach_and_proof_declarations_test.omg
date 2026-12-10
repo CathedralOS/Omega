@@ -1,0 +1,175 @@
+use reach_wire_codec.omg as rwc;
+use proof_decl_and_formals_codec.omg as pdfc;
+
+public trait ReachAndProofDeclarationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reach_wire_codec_kinds_dependencies_and_write_frames()
+    satisfies ReachAndProofDeclarationsTests::run
+    crashes? Trap
+{
+    // 1. Parameter kinds: valid [0, 2, 5], empty [], and invalid kind 6
+    let kinds_ok: [u8; 7] = [3u8, 0u8, 0u8, 0u8, 0u8, 2u8, 5u8];
+    let kinds_empty: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let kinds_bad: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 6u8];
+    mutable out_kinds: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let kr: |rwc|::KindsDecodeResult = |rwc|::decode_reach_parameter_kinds(@kinds_ok[..], 0u64, @mutable out_kinds[..]);
+    require_true(kr.ok && kr.count == 3u64 && kr.next_offset == 7u64 && out_kinds[2u64] == 5u8);
+    let ke: |rwc|::KindsDecodeResult = |rwc|::decode_reach_parameter_kinds(@kinds_empty[..], 0u64, @mutable out_kinds[..]);
+    require_true(ke.ok && ke.count == 0u64 && ke.next_offset == 4u64);
+    require_true(!|rwc|::decode_reach_parameter_kinds(@kinds_bad[..], 0u64, @mutable out_kinds[..]).ok);
+
+    // 2. CallSite: Edge(id=9) valid, id=0 rejected, tag=2 rejected
+    let edge_wire: [u8; 9] = [1u8, 9u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let zero_site: [u8; 9] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let cs: |rwc|::CallSite = |rwc|::decode_call_site(@edge_wire[..], 0u64);
+    require_true(cs.ok && cs.tag == 1u8 && cs.id == 9u64 && cs.next_offset == 9u64);
+    require_true(!|rwc|::decode_call_site(@zero_site[..], 0u64).ok);
+
+    // 3. ClosedReachArgument: Conformance(identity=7, value=11)
+    let conf_wire: [u8; 9] = [4u8, 7u8, 0u8, 0u8, 0u8, 11u8, 0u8, 0u8, 0u8];
+    let arg: |rwc|::ReachArgument = |rwc|::decode_closed_reach_argument(@conf_wire[..], 0u64);
+    require_true(arg.ok && arg.tag == 4u8 && arg.identity == 7u32 && arg.secondary == 11u32 && arg.next_offset == 9u64);
+
+    // 4. ContractDependency: concrete=false, params=[3] (matches reach.rs test wire bytes!)
+    let dep_wire: [u8; 9] = [0u8, 1u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8];
+    mutable dep_params: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let dr: |rwc|::DependencyDecodeResult = |rwc|::decode_contract_dependency(@dep_wire[..], 0u64, @mutable dep_params[..]);
+    require_true(dr.ok && !dr.concrete && dr.param_count == 1u64 && dep_params[0u64] == 3u32 && dr.next_offset == 9u64);
+
+    // 5. WriteFrameBinderMapping: Invoked(0) and Formal(0, 0 -> Exact(0, [])) (exact reach.rs test wire bytes!)
+    let wf_wire: [u8; 23] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let m0: |rwc|::WriteFrameMapping = |rwc|::decode_write_frame_mapping(@wf_wire[..], 0u64);
+    require_true(m0.ok && m0.kind == 0u8 && m0.binder == 0u32 && m0.next_offset == 5u64);
+    let m1: |rwc|::WriteFrameMapping = |rwc|::decode_write_frame_mapping(@wf_wire[..], m0.next_offset);
+    require_true(m1.ok && m1.kind == 1u8 && m1.target_kind == 1u8 && m1.field_count == 0u64 && m1.next_offset == 23u64);
+}
+
+public machine test_proof_formals_binder_args_and_predicate_telescopes()
+    satisfies ReachAndProofDeclarationsTests::run
+    crashes? Trap
+{
+    // 1. Two erased proof formals: ValueParameter(0, ty=1) and GenericParameter(0, ty=1)
+    let formals_wire: [u8; 22] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let z: |pdfc|::ErasedProofFormal = |pdfc|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 };
+    mutable out_formals: [|pdfc|::ErasedProofFormal; 4] = [z, z, z, z];
+    let fr: |pdfc|::ProofFormalsDecodeResult = |pdfc|::decode_erased_proof_formals(@formals_wire[..], 0u64, @mutable out_formals[..]);
+    require_true(fr.ok && fr.count == 2u64 && fr.next_offset == 22u64);
+    require_true(out_formals[0u64].source_kind == 1u8 && out_formals[1u64].source_kind == 2u8);
+
+    // Unknown source tag (3) and absent type_identity (0) must both be rejected
+    let bad_tag: [u8; 13] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let bad_ty: [u8; 13] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(!|pdfc|::decode_erased_proof_formals(@bad_tag[..], 0u64, @mutable out_formals[..]).ok);
+    require_true(!|pdfc|::decode_erased_proof_formals(@bad_ty[..], 0u64, @mutable out_formals[..]).ok);
+
+    // 2. Binder argument header: direct identity (flag=0) and evidence projection (flag=1)
+    let ba_direct: [u8; 6] = [2u8, 0u8, 5u8, 0u8, 0u8, 0u8];
+    let ba_proj: [u8; 2] = [3u8, 1u8];
+    let h0: |pdfc|::BinderArgumentHeader = |pdfc|::decode_binder_argument_header(@ba_direct[..], 0u64);
+    require_true(h0.ok && h0.kind == 2u8 && !h0.has_projection && h0.identity == 5u32 && h0.next_offset == 6u64);
+    let h1: |pdfc|::BinderArgumentHeader = |pdfc|::decode_binder_argument_header(@ba_proj[..], 0u64);
+    require_true(h1.ok && h1.kind == 3u8 && h1.has_projection && h1.next_offset == 2u64);
+
+    // 3. Scalar predicate telescope & catalog/proposition tag validation
+    require_true(|pdfc|::validate_scalar_predicate_telescope(true, 2u64, true));
+    require_true(!|pdfc|::validate_scalar_predicate_telescope(true, 0u64, false));
+    require_true(|pdfc|::validate_scalar_predicate_telescope(false, 0u64, false));
+    require_true(!|pdfc|::validate_scalar_predicate_telescope(false, 0u64, true));
+    require_true(|pdfc|::is_valid_proposition_binder_kind(3u8) && !|pdfc|::is_valid_proposition_binder_kind(4u8));
+    require_true(|pdfc|::is_valid_proposition_evidence_tag(2u8) && !|pdfc|::is_valid_proposition_evidence_tag(0u8));
+    require_true(|pdfc|::is_valid_callable_invocation_tag(3u8) && !|pdfc|::is_valid_callable_invocation_tag(0u8));
+    require_true(|pdfc|::is_valid_callable_termination_tag(1u8) && !|pdfc|::is_valid_callable_termination_tag(2u8));
+}

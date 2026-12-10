@@ -1,0 +1,194 @@
+// Pure Omega port of callable-encoding erased proof formals, proposition binder/evidence
+// tags, scalar predicate telescope rules, and catalog envelope tags.
+// Mirrors: `source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/{proof_declarations,contracts,catalogs}.rs`
+
+use reach_wire_codec.omg as rwc;
+
+public data ErasedProofFormal [copy] {
+    // 1 = ValueParameter, 2 = GenericParameter
+    source_kind: u8;
+    position: u32;
+    type_identity: u32;
+}
+
+public data ProofFormalsDecodeResult [copy] {
+    ok: bool;
+    count: u64;
+    next_offset: u64;
+}
+
+public data BinderArgumentHeader [copy] {
+    ok: bool;
+    // 1 = Type, 2 = Const, 3 = Machine
+    kind: u8;
+    has_projection: bool;
+    identity: u32;
+    next_offset: u64;
+}
+
+machine decode_formals_step(
+    bytes: @[u8],
+    pos: u64,
+    count: u64,
+    idx: u64,
+    out: @mutable [ErasedProofFormal]
+) -> ProofFormalsDecodeResult
+    requires count <= out.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> ProofFormalsDecodeResult { ok: true, count: count, next_offset: pos },
+        false ->
+            match pos >= bytes.length {
+                true -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: pos },
+                false -> {
+                    let source_kind: u8 = bytes[pos];
+                    match source_kind == 1u8 || source_kind == 2u8 {
+                        false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: pos },
+                        true -> {
+                            let pos_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos + 1u64);
+                            let ty_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos_res.next_offset);
+                            // type_identity == 0 is ABSENT and must fail closed
+                            match pos_res.ok && ty_res.ok && ty_res.value != 0u32 {
+                                false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: pos },
+                                true -> {
+                                    out[idx] = ErasedProofFormal {
+                                        source_kind: source_kind,
+                                        position: pos_res.value,
+                                        type_identity: ty_res.value
+                                    };
+                                    decode_formals_step(bytes, ty_res.next_offset, count, idx + 1u64, out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine decode_erased_proof_formals(
+    bytes: @[u8],
+    offset: u64,
+    out: @mutable [ErasedProofFormal]
+) -> ProofFormalsDecodeResult {
+    let cnt: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, offset);
+    match cnt.ok {
+        false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: offset },
+        true -> {
+            let count: u64 = cnt.value as u64;
+            match count == 0u64 {
+                true -> ProofFormalsDecodeResult { ok: true, count: 0u64, next_offset: cnt.next_offset },
+                false ->
+                    match count <= out.length && cnt.next_offset <= bytes.length && count <= (bytes.length - cnt.next_offset) / 9u64 {
+                        false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: offset },
+                        true -> decode_formals_step(bytes, cnt.next_offset, count, 0u64, out)
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_binder_argument_header(
+    bytes: @[u8],
+    offset: u64
+) -> BinderArgumentHeader {
+    match offset >= bytes.length || (offset + 1u64) >= bytes.length {
+        true -> BinderArgumentHeader {
+                ok: false,
+                kind: 0u8,
+                has_projection: false,
+                identity: 0u32,
+                next_offset: offset
+            },
+        false -> {
+            let kind: u8 = bytes[offset];
+            let proj_flag: u8 = bytes[offset + 1u64];
+            match kind < 1u8 || kind > 3u8 {
+                true -> BinderArgumentHeader {
+                        ok: false,
+                        kind: kind,
+                        has_projection: false,
+                        identity: 0u32,
+                        next_offset: offset
+                    },
+                false ->
+                    match proj_flag {
+                        0u8 -> {
+                            let id_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, offset + 2u64);
+                            match id_res.ok {
+                                true ->
+                                    BinderArgumentHeader {
+                                        ok: true,
+                                        kind: kind,
+                                        has_projection: false,
+                                        identity: id_res.value,
+                                        next_offset: id_res.next_offset
+                                    },
+                                false -> BinderArgumentHeader {
+                                        ok: false,
+                                        kind: kind,
+                                        has_projection: false,
+                                        identity: 0u32,
+                                        next_offset: offset
+                                    }
+                            }
+                        },
+                        1u8 -> BinderArgumentHeader {
+                                ok: true,
+                                kind: kind,
+                                has_projection: true,
+                                identity: 0u32,
+                                next_offset: offset + 2u64
+                            },
+                        _ -> BinderArgumentHeader {
+                                ok: false,
+                                kind: kind,
+                                has_projection: false,
+                                identity: 0u32,
+                                next_offset: offset
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors ScalarPredicate in proof_declarations.rs:
+// absent first_index (0) introduces a non-empty erased type-parameter telescope;
+// a TypeParameter body is only valid when type_param_count > 0.
+public machine validate_scalar_predicate_telescope(
+    first_index_absent: bool,
+    type_param_count: u64,
+    body_is_type_param: bool
+) -> bool {
+    match first_index_absent {
+        true -> type_param_count > 0u64,
+        false -> type_param_count == 0u64 && !body_is_type_param
+    }
+}
+
+public machine is_valid_proposition_binder_kind(
+    tag: u8
+) -> bool {
+    tag >= 1u8 && tag <= 3u8
+}
+
+public machine is_valid_proposition_evidence_tag(
+    tag: u8
+) -> bool {
+    tag == 1u8 || tag == 2u8
+}
+
+public machine is_valid_callable_invocation_tag(
+    tag: u8
+) -> bool {
+    tag >= 1u8 && tag <= 3u8
+}
+
+public machine is_valid_callable_termination_tag(
+    tag: u8
+) -> bool {
+    tag <= 1u8
+}

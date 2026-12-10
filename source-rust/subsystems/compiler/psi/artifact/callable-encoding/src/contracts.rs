@@ -103,6 +103,9 @@ pub fn encode_proof_formals(
 
 pub fn decode_proof_formals(reader: &mut Reader<'_>) -> Result<Vec<ErasedProofFormal>, CodecError> {
     let count = bounded_count(reader, 9)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let mut formals = Vec::new();
     formals
         .try_reserve_exact(count)
