@@ -1,0 +1,210 @@
+// 1:1 Omega port of call dispatch role checking, checked-provider parameter
+// partitioning, and boundary effect readiness/park decisions from
+// `source-rust/subsystems/interpreter/instructions/calls/calls.rs`.
+
+public const ROLE_UNIT: u64 = 0u64;
+public const ROLE_SCALAR: u64 = 1u64;
+public const ROLE_STRUCTURAL: u64 = 2u64;
+
+public const ROLE_OK: u64 = 0u64;
+public const ROLE_MISSING_STRUCTURAL_RESULT: u64 = 1u64;
+public const ROLE_MALFORMED: u64 = 2u64;
+
+public const WAIT_ADVANCE: u64 = 0u64;
+public const WAIT_AWAITING_EFFECT: u64 = 1u64;
+public const WAIT_HOST_PENDING: u64 = 2u64;
+public const WAIT_REJECTED_NO_CROSSING: u64 = 3u64;
+
+public data ProviderParamSpec [copy] {
+    is_owned: bool;
+    is_scalar_array: bool;
+}
+
+public data ProviderPartition [copy] {
+    owned_array_count: u64;
+    owned_array_positions: [u64; 8];
+    opaque_count: u64;
+    opaque_positions: [u64; 8];
+}
+
+public data BoundaryWaitResult [copy] {
+    status: u64;
+    has_park: bool;
+    park_id: u64;
+    next_park_cursor: u64;
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+// Mirrors `execute_direct_structural_call` role vs operation result validation.
+public machine direct_call_role_matches(
+    call_role: u64,
+    op_result_role: u64
+) -> u64 {
+    transition (call_role == op_result_role) {
+        true -> ROLE_OK,
+        false -> {
+            transition (call_role == ROLE_STRUCTURAL) {
+                true -> ROLE_MISSING_STRUCTURAL_RESULT,
+                false -> ROLE_MALFORMED
+            }
+        }
+    }
+}
+
+machine partition_params_step(
+    specs: [ProviderParamSpec; 8],
+    len: u64,
+    idx: u64,
+    acc: ProviderPartition
+) -> ProviderPartition
+    requires len <= 8u64
+    requires idx <= 8u64
+    requires acc.owned_array_count <= 8u64
+    requires acc.opaque_count <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= len) {
+        true -> acc,
+        false -> {
+            let spec: ProviderParamSpec = specs[idx];
+            let is_owned_arr: bool = spec.is_owned && spec.is_scalar_array;
+            transition (is_owned_arr) {
+                true -> {
+                    transition (acc.owned_array_count >= 8u64) {
+                        true -> acc,
+                        false -> {
+                            let next_acc: ProviderPartition = ProviderPartition {
+                                owned_array_count: acc.owned_array_count + 1u64,
+                                owned_array_positions: set_u64_8(acc.owned_array_positions, acc.owned_array_count, idx),
+                                opaque_count: acc.opaque_count,
+                                opaque_positions: acc.opaque_positions
+                            };
+                            partition_params_step(specs, len, idx + 1u64, next_acc)
+                        }
+                    }
+                },
+                false -> {
+                    transition (acc.opaque_count >= 8u64) {
+                        true -> acc,
+                        false -> {
+                            let next_acc: ProviderPartition = ProviderPartition {
+                                owned_array_count: acc.owned_array_count,
+                                owned_array_positions: acc.owned_array_positions,
+                                opaque_count: acc.opaque_count + 1u64,
+                                opaque_positions: set_u64_8(acc.opaque_positions, acc.opaque_count, idx)
+                            };
+                            partition_params_step(specs, len, idx + 1u64, next_acc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass partition of checked-provider parameters into owned scalar arrays vs opaque positions.
+public machine partition_provider_parameters(
+    specs: [ProviderParamSpec; 8],
+    len: u64
+) -> ProviderPartition
+    requires len <= 8u64
+{
+    let empty: ProviderPartition = ProviderPartition {
+        owned_array_count: 0u64,
+        owned_array_positions: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        opaque_count: 0u64,
+        opaque_positions: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    partition_params_step(specs, len, 0u64, empty)
+}
+
+// Mirrors `boundary_effect_wait`: enforces checked suspension crossing on !ready,
+// reuses existing park occurrence or allocates a fresh one, and clears park once ready.
+public machine boundary_wait_decision(
+    ready: bool,
+    computed: bool,
+    has_suspension_crossing: bool,
+    has_existing_park: bool,
+    existing_park_id: u64,
+    last_park_cursor: u64
+) -> BoundaryWaitResult
+    requires last_park_cursor < 1000000u64
+    ensures result.next_park_cursor <= last_park_cursor + 1u64
+{
+    transition (!ready) {
+        true -> {
+            transition (!has_suspension_crossing) {
+                true ->
+                    BoundaryWaitResult {
+                        status: WAIT_REJECTED_NO_CROSSING,
+                        has_park: has_existing_park,
+                        park_id: existing_park_id,
+                        next_park_cursor: last_park_cursor
+                    },
+                false -> {
+                    transition (has_existing_park) {
+                        true ->
+                            BoundaryWaitResult {
+                                status: WAIT_AWAITING_EFFECT,
+                                has_park: true,
+                                park_id: existing_park_id,
+                                next_park_cursor: last_park_cursor
+                            },
+                        false -> {
+                            let fresh_id: u64 = last_park_cursor + 1u64;
+                            BoundaryWaitResult {
+                                status: WAIT_AWAITING_EFFECT,
+                                has_park: true,
+                                park_id: fresh_id,
+                                next_park_cursor: fresh_id
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (computed) {
+                true -> BoundaryWaitResult {
+                        status: WAIT_ADVANCE,
+                        has_park: false,
+                        park_id: 0u64,
+                        next_park_cursor: last_park_cursor
+                    },
+                false -> BoundaryWaitResult {
+                        status: WAIT_HOST_PENDING,
+                        has_park: false,
+                        park_id: 0u64,
+                        next_park_cursor: last_park_cursor
+                    }
+            }
+        }
+    }
+}

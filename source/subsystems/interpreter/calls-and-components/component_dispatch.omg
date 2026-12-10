@@ -1,0 +1,114 @@
+// 1:1 Omega port of component call result custody validation and shared empty
+// record argument address forwarding from
+// `source-rust/subsystems/interpreter/instructions/calls/{component_calls.rs, component_empty_arguments.rs}`.
+
+public const COMP_OK: u64 = 0u64;
+public const COMP_ISOLATION_REJECT: u64 = 1u64;
+public const COMP_TYPE_OR_INERT_REJECT: u64 = 2u64;
+public const COMP_PLACE_BUSY_REJECT: u64 = 3u64;
+public const COMP_CLAIMS_REJECT: u64 = 4u64;
+
+public const EMPTY_ARG_SKIP: u64 = 0u64;
+public const EMPTY_ARG_OK: u64 = 1u64;
+public const EMPTY_ARG_CONFLICT: u64 = 2u64;
+
+public data ComponentResultInput [copy] {
+    provider_matches: bool;
+    candidate_matches: bool;
+    same_instance_namespace: bool;
+    type_and_identity_match: bool;
+    owns_linear_claim: bool;
+    receiver_is_linear: bool;
+    provider_owns_linear: bool;
+    both_no_code_affine_cleanup: bool;
+    result_place_occupied: bool;
+    result_place_claimed: bool;
+    result_place_in_affine_frontier: bool;
+    returned_claim_count: u64;
+    returned_claim_is_whole: bool;
+    returned_claim_matches_value: bool;
+    op_result_claim_count: u64;
+    op_result_claim_is_whole: bool;
+}
+
+// Mirrors structural component completion checks in `execute_component_call`.
+public machine component_result_custody_check(
+    input: ComponentResultInput
+) -> u64 {
+    let isolation_ok: bool = input.provider_matches && input.candidate_matches && !input.same_instance_namespace;
+    transition (!isolation_ok) {
+        true -> COMP_ISOLATION_REJECT,
+        false -> {
+            let linear_parity: bool = input.owns_linear_claim == input.receiver_is_linear && input.provider_owns_linear == input.owns_linear_claim;
+            let inert_ok: bool = input.owns_linear_claim || input.both_no_code_affine_cleanup;
+            transition (!(input.type_and_identity_match && linear_parity && inert_ok)) {
+                true -> COMP_TYPE_OR_INERT_REJECT,
+                false -> {
+                    let place_busy: bool = input.result_place_occupied || input.result_place_claimed || input.result_place_in_affine_frontier;
+                    transition (place_busy) {
+                        true -> COMP_PLACE_BUSY_REJECT,
+                        false -> {
+                            transition (input.owns_linear_claim) {
+                                true -> {
+                                    let linear_claims_ok: bool = input.returned_claim_count == 1u64 && input.returned_claim_is_whole && input.returned_claim_matches_value
+                                        && input.op_result_claim_count == 1u64 && input.op_result_claim_is_whole;
+                                    transition (linear_claims_ok) {
+                                        true -> COMP_OK,
+                                        false -> COMP_CLAIMS_REJECT
+                                    }
+                                },
+                                false -> {
+                                    let no_claims: bool = input.returned_claim_count == 0u64 && input.op_result_claim_count == 0u64;
+                                    transition (no_claims) {
+                                        true -> COMP_OK,
+                                        false -> COMP_CLAIMS_REJECT
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_shared_empty_argument` + `SharedEmptyArgument::establish`.
+public machine shared_empty_argument_prepare(
+    is_empty_record: bool,
+    owns_allocated_owner: bool,
+    has_borrowed_address: bool
+) -> u64 {
+    transition (!is_empty_record) {
+        true -> EMPTY_ARG_SKIP,
+        false -> {
+            transition (!owns_allocated_owner && !has_borrowed_address) {
+                true -> EMPTY_ARG_SKIP,
+                false -> EMPTY_ARG_OK
+            }
+        }
+    }
+}
+
+public machine shared_empty_argument_establish(
+    is_shared_borrow: bool,
+    is_empty_record: bool,
+    has_existing_borrowed: bool,
+    existing_address: u64,
+    original_address: u64
+) -> u64 {
+    transition (!is_shared_borrow || !is_empty_record) {
+        true -> EMPTY_ARG_CONFLICT,
+        false -> {
+            transition (has_existing_borrowed) {
+                true -> {
+                    transition (existing_address == original_address) {
+                        true -> EMPTY_ARG_OK,
+                        false -> EMPTY_ARG_CONFLICT
+                    }
+                },
+                false -> EMPTY_ARG_OK
+            }
+        }
+    }
+}

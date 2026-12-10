@@ -123,18 +123,16 @@ impl<'artifact> TerminalExecution<'artifact> {
                 "component completion has another provider, entry or instance namespace".to_owned(),
             ));
         }
-        let receiver = self
-            .program
-            .verified_boundary_machine(boundary)?
-            .result
-            .clone();
+        let program = std::sync::Arc::clone(&self.program);
+        let receiver_boundary = program.verified_boundary_machine(boundary)?;
+        let receiver = &receiver_boundary.result;
         let provider = binding.provider_program();
         let supplied = &provider
             .program
             .verified_boundary_machine(&selected.provider_boundary())?
             .result;
-        let mut result_claims = self.live_claims.clone();
-        let returned = match (&receiver, supplied, completed.value()) {
+        let mut result_claims = None;
+        let returned = match (receiver, supplied, completed.value()) {
             (
                 BoundaryMachineResult::Unit,
                 BoundaryMachineResult::Unit,
@@ -218,7 +216,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                value.qualifications.sort();
+                if value.qualifications.len() > 1 {
+                    value.qualifications.sort();
+                }
                 let domains = &self.program.catalogs.types.structural_domains;
                 let entails = |actual: &[StructuralDomainId], required: &[StructuralDomainId]| {
                     required.iter().all(|identity| {
@@ -250,12 +250,19 @@ impl<'artifact> TerminalExecution<'artifact> {
                         "component structural result has no receiving home".to_owned(),
                     ));
                 };
+                let frontier_start = terminal_psi::StructuralAffineDiscard {
+                    place: result.place,
+                    path: Vec::new(),
+                    structural_type: semantic_vocabulary::StructuralTypeId::new(1)
+                        .expect("1 is nonzero"),
+                };
                 if self.structural_values.contains_key(&result.place)
                     || crate::engine::custody::place_is_claimed(&self.live_claims, result.place)
                     || self
                         .live_affine_frontier
-                        .iter()
-                        .any(|value| value.place == result.place)
+                        .range(frontier_start..)
+                        .next()
+                        .is_some_and(|value| value.place == result.place)
                 {
                     return Err(reject(
                         "component receiving result place still owns custody".to_owned(),
@@ -281,8 +288,16 @@ impl<'artifact> TerminalExecution<'artifact> {
                         "nonlinear component result carries unexpected claims".to_owned(),
                     ));
                 }
-                for claim in &result.claims {
-                    crate::engine::custody::bind_result_claim(&mut result_claims, claim, result)?;
+                if !result.claims.is_empty() {
+                    let mut updated_claims = self.live_claims.clone();
+                    for claim in &result.claims {
+                        crate::engine::custody::bind_result_claim(
+                            &mut updated_claims,
+                            claim,
+                            result,
+                        )?;
+                    }
+                    result_claims = Some(updated_claims);
                 }
                 if result.structural_type != left.structural_type
                     || result.multiplicity != left.multiplicity
@@ -298,10 +313,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     completed.candidate(),
                     &returned.value,
                     result,
-                    &self
-                        .program
-                        .verified_boundary_machine(boundary)?
-                        .structural_parameters,
+                    &receiver_boundary.structural_parameters,
                     structural_arguments,
                 )? {
                     self.commit_component_references(result, references)?;
@@ -324,9 +336,11 @@ impl<'artifact> TerminalExecution<'artifact> {
         let candidate = completed.candidate();
         let instance_namespace = completed.instance_namespace();
         if let Some(returned) = returned {
-            self.commit_boundary_result(&operation.result, &receiver, returned)?;
+            self.commit_boundary_result(&operation.result, receiver, returned)?;
         }
-        self.live_claims = result_claims;
+        if let Some(updated_claims) = result_claims {
+            self.live_claims = updated_claims;
+        }
         self.effects.push(TerminalEffect::ComponentCall {
             site: crate::TerminalEffectWait {
                 program: self.program.identity.clone(),

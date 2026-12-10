@@ -35,13 +35,16 @@ impl TerminalExecution<'_> {
             return Ok(None);
         }
         let home = StructuralRuntimePlace::from(value);
-        let key = ScalarStorageAddressKey::Scalar(home.clone());
         let formed = self
             .local_structural_identities
             .owns_allocated(home.opaque_identity)
             && self.structural_values.values().any(|owner| {
                 owner.opaque_identity == home.opaque_identity && home.path.starts_with(&owner.path)
             });
+        if !formed && self.component_borrowed_addresses.is_empty() {
+            return Ok(None);
+        }
+        let key = ScalarStorageAddressKey::Scalar(home);
         if !formed && !self.component_borrowed_addresses.contains_key(&key) {
             return Ok(None);
         }
