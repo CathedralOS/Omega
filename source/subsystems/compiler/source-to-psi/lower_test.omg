@@ -9,105 +9,147 @@ use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
-use representations/mono.omg as mono;
+use representations/mono.omg;
 use representations/mono_core.omg as mcor;
-use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/body_ast.omg as bast;
 use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res;
 use pipeline/01_analyze/03_resolved-program-to-typed-program/typecheck.omg as tc;
 use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as prep;
-use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_from_prepared.omg as lfp;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 
-machine lower_plain(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine lower_plain(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     |mono|::reset_mono(mono);
     let es: |mcor|::TypeSubst = |mono|::empty_subst();
     |lower|::lower_machine_mono(src, prog, mono, did, @es, 0, ts, ir)
 }
-machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_add_consts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
-    ok2
-        && ir.ok
-        && ts.count == 0
-        && ir.block_count == 1
-        && ir.inst_count == 4
-        && ir.insts[1].op == |fir|::OP_CONST_INT && ir.insts[1].imm == 40
-        && ir.insts[2].op == |fir|::OP_CONST_INT && ir.insts[2].imm == 2
-        && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[3].arg0 == 1 && ir.insts[3].arg1 == 2
+    ok2 && ir.ok && ts.count == 0 && ir.block_count == 1 && ir.inst_count == 4 && ir.insts[1].op == |fir|::OP_CONST_INT && ir.insts[1].imm == 40
+        && ir.insts[2].op == |fir|::OP_CONST_INT && ir.insts[2].imm == 2 && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[3].arg0 == 1 && ir.insts[3].arg1 == 2
         && ir.insts[4].op == |fir|::OP_RETURN && ir.insts[4].arg0 == 3
 }
 
-machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_params_locals_assign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // End-to-end Pass 1 -> Pass 2 with params, mutable local, reassignment, and + / -.
     let src: [u8; 87] = "machine calc(mutable: u32, b: u32) -> u32 { mutable x: u32 = mutable + b; x = x - 1; x}";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     // Places: [1]=a, [2]=b, [3]=x (mutable)
     // Insts: [1]Read(a) [2]Read(b) [3]Add [4]Store(x) [5]Read(x) [6]Const(1) [7]Sub [8]Store(x) [9]Read(x) [10]Return
-    ok2
-        && ir.ok
-        && ir.place_count == 3
-        && ir.places[1].kind == |fir|::PLACE_PARAM
-        && ir.places[3].kind == |fir|::PLACE_LOCAL
-        && ir.places[3].mutable_flag == 1
-        && ir.inst_count == 10
-        && ir.insts[3].op == |fir|::OP_ADD_TRAP
-        && ir.insts[4].op == |fir|::OP_STORE && ir.insts[4].dst == 3
-        && ir.insts[7].op == |fir|::OP_SUB_TRAP
+    ok2 && ir.ok && ir.place_count == 3 && ir.places[1].kind == |fir|::PLACE_PARAM && ir.places[3].kind == |fir|::PLACE_LOCAL && ir.places[3].mutable_flag == 1
+        && ir.inst_count == 10 && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[4].op == |fir|::OP_STORE && ir.insts[4].dst == 3 && ir.insts[7].op == |fir|::OP_SUB_TRAP
         && ir.insts[10].op == |fir|::OP_RETURN
 }
 
-machine test_lower_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_void_machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let src: [u8; 17] = "machine noop() {}";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     ok2 && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count == 1 && ir.insts[1].op == |fir|::OP_RETURN && ir.insts[1].arg0 == 0
 }
 
-machine test_lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_neg_immutable_assign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let src: [u8; 49] = "machine bad() -> u32 { let x: u32 = 1; x = 2; x }";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = lower_plain(@src[..], prog, mono, 1, ts, ir);
     ok1 && !ok2 && !ir.ok && ts.count == 0
 }
 
-machine test_lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_borrowed_assignment(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let explicit: [u8; 94] = "data Item { value: u32; } machine replace(owner: @mutable Item, item: Item) { $owner = item; }";
     let bare: [u8; 93] = "data Item { value: u32; } machine replace(owner: @mutable Item, item: Item) { owner = item; }";
     let frozen: [u8; 79] = "machine f(a: @mutable u32, b: @mutable u32) { let r: @mutable u32 = a; r = b; }";
     let rebind: [u8; 83] = "machine f(a: @mutable u32, b: @mutable u32) { mutable r: @mutable u32 = a; r = b; }";
     let through_frozen: [u8; 63] = "machine f(a: @mutable u32) { let r: @mutable u32 = a; $r = 7; }";
     let payload: [u8; 69] = "machine f(a: @mutable u32) { mutable r: @mutable u32 = a; r = 7u32; }";
-    let explicit_ok: bool = |index|::scan_file(@explicit[..], ts, prog)
-        && lower_plain(@explicit[..], prog, mono, 2, ts, ir) && ir.ok
-        && last_write(ir, |fir|::OP_DEREF_WRITE, 1);
-    let bare_ok: bool = |index|::scan_file(@bare[..], ts, prog)
-        && !lower_plain(@bare[..], prog, mono, 2, ts, ir) && !ir.ok
-        && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE && ir.err_pos == 78;
-    let frozen_ok: bool = |index|::scan_file(@frozen[..], ts, prog)
-        && !lower_plain(@frozen[..], prog, mono, 1, ts, ir) && !ir.ok
-        && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE && ir.err_pos == 71;
-    let rebind_ok: bool = |index|::scan_file(@rebind[..], ts, prog)
-        && lower_plain(@rebind[..], prog, mono, 1, ts, ir) && ir.ok
-        && last_write(ir, |fir|::OP_STORE, 3);
-    let write_ok: bool = |index|::scan_file(@through_frozen[..], ts, prog)
-        && lower_plain(@through_frozen[..], prog, mono, 1, ts, ir) && ir.ok
+    let explicit_ok: bool = |index|::scan_file(@explicit[..], ts, prog) && lower_plain(@explicit[..], prog, mono, 2, ts, ir) && ir.ok && last_write(
+        ir,
+        |fir|::OP_DEREF_WRITE,
+        1
+    );
+    let bare_ok: bool = |index|::scan_file(@bare[..], ts, prog) && !lower_plain(@bare[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE
+        && ir.err_pos == 78;
+    let frozen_ok: bool = |index|::scan_file(@frozen[..], ts, prog) && !lower_plain(@frozen[..], prog, mono, 1, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE
+        && ir.err_pos == 71;
+    let rebind_ok: bool = |index|::scan_file(@rebind[..], ts, prog) && lower_plain(@rebind[..], prog, mono, 1, ts, ir) && ir.ok && last_write(
+        ir,
+        |fir|::OP_STORE,
+        3
+    );
+    let write_ok: bool = |index|::scan_file(@through_frozen[..], ts, prog) && lower_plain(@through_frozen[..], prog, mono, 1, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_DEREF_WRITE, 2);
-    let payload_refused: bool = |index|::scan_file(@payload[..], ts, prog)
-        && !lower_plain(@payload[..], prog, mono, 1, ts, ir) && !ir.ok;
+    let payload_refused: bool = |index|::scan_file(@payload[..], ts, prog) && !lower_plain(@payload[..], prog, mono, 1, ts, ir) && !ir.ok;
     explicit_ok && bare_ok && frozen_ok && rebind_ok && write_ok && payload_refused
 
-    machine last_write(ir: @|fir|::FlatIR, op: u8, dst: u64) -> bool terminates? {
+    machine last_write(
+        ir: @|fir|::FlatIR,
+        op: u8,
+        dst: u64
+    ) -> bool
+        terminates?
+    {
         let count: u64 = ir.inst_count;
-        count >= 2 && count < |fir|::MAX_INSTS && ir.insts[count].op == |fir|::OP_RETURN
-            && ir.insts[count - 1].op == op && ir.insts[count - 1].dst == dst
+        count >= 2 && count < |fir|::MAX_INSTS && ir.insts[count].op == |fir|::OP_RETURN && ir.insts[count - 1].op == op && ir.insts[count - 1].dst == dst
     }
 }
 
-machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_neg_unknown_and_mismatch(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let s1: [u8; 29] = "machine bad() -> u32 { nope }";
     let s2: [u8; 32] = "machine bad(a: u32) -> u8 { a } ";
     let s3: [u8; 54] = "machine bad() -> u8 { let x: u8 = 1; let x: u8 = 2; x}";
@@ -129,32 +171,54 @@ machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, pro
     r1 && r2 && r3 && r4 && r5 && r6 && r7 && retired_local && retired_parameter
 }
 
-machine test_lower_track_a_layouts_recasts_and_qual_pred(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_track_a_layouts_recasts_and_qual_pred(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let s_rc: [u8; 96] = "data Pair[copy]{a:u8;b:u8;}machine ok_rc(bytes:[u8;4])->u64{let r:@Pair=@bytes[0..2] as @Pair;0}";
-    let ok_rc: bool = |index|::scan_file(@s_rc[..], ts, prog)
-        && lower_plain(@s_rc[..], prog, mono, 2, ts, ir)
-        && ir.ok
-        && ir.has_borrow == 1;
+    let ok_rc: bool = |index|::scan_file(@s_rc[..], ts, prog) && lower_plain(@s_rc[..], prog, mono, 2, ts, ir) && ir.ok && ir.has_borrow == 1;
 
     let s_fb: [u8; 100] = "machine ok_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),|float|::to_bits(x)){x}";
-    let ok_fb: bool = |index|::scan_file(@s_fb[..], ts, prog)
-        && lower_plain(@s_fb[..], prog, mono, 1, ts, ir)
-        && ir.ok;
+    let ok_fb: bool = |index|::scan_file(@s_fb[..], ts, prog) && lower_plain(@s_fb[..], prog, mono, 1, ts, ir) && ir.ok;
 
     ok_rc && ok_fb
 }
 
-machine find_last_machine_did(prog: @|pops|::ProgramArena) -> u64 terminates? {
+machine find_last_machine_did(
+    prog: @|pops|::ProgramArena
+) -> u64
+    terminates?
+{
     walk(prog, prog.decl_count)
-    machine walk(prog: @|pops|::ProgramArena, i: u64) -> u64 terminates? {
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        i: u64
+    ) -> u64
+        terminates?
+    {
         transition i >= 1 && i < 512 {
-            true -> match prog.decls[i].kind == |arena|::DECL_MACHINE { true -> i, _ -> walk(prog, i - 1) },
+            true ->
+                match prog.decls[i].kind == |arena|::DECL_MACHINE {
+                    true -> i,
+                    _ -> walk(prog, i - 1)
+                },
             _ -> 1
         }
     }
 }
 
-machine test_fl_zii(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_fl_zii(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // 1. ZII `[FieldEntry; 64]` + `FixedLayout::plan` + `LayoutStorage<Hdr, Good>`.
     let lt_fl_zii: [u8; 1006] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}Good satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:0}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:2}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:2}}}machine main()->u64{mutable s:LayoutStorage<Hdr,Good>;s.a=7u8;s.a as u64}";
     let s1: bool = |index|::scan_file(@lt_fl_zii[..], ts, prog);
@@ -162,7 +226,14 @@ machine test_fl_zii(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::Prog
     s1 && lower_plain(@lt_fl_zii[..], prog, mono, d1, ts, ir) && ir.ok
 }
 
-machine test_fl_rep_bits(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_fl_rep_bits(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // 2. `[e0; 64]` repeat + `Bits` field read/write.
     let lt_fl_rep_bits: [u8; 1178] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}BitP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{let e0:FieldEntry=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:0,source_lsb:0,width:8}};mutable e:[FieldEntry;64]=[e0;64];e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:8,source_lsb:0,width:16}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:4}}}machine main()->u64{mutable s:LayoutStorage<Hdr,BitP>;s.a=3u8;s.b=5u16;(s.a as u64)+(s.b as u64)}";
     let s2: bool = |index|::scan_file(@lt_fl_rep_bits[..], ts, prog);
@@ -170,7 +241,14 @@ machine test_fl_rep_bits(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|:
     s2 && lower_plain(@lt_fl_rep_bits[..], prog, mono, d2, ts, ir) && ir.ok
 }
 
-machine test_fl_bad(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_fl_bad(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // 3. Negative: overlapping FixedLayout::plan refused during lowering.
     let lt_fl_bad: [u8; 998] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}BadP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:0}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:0}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:2}}}machine main()->u64{mutable s:LayoutStorage<Hdr,BadP>;s.a as u64}";
     let s3: bool = |index|::scan_file(@lt_fl_bad[..], ts, prog);
@@ -178,8 +256,14 @@ machine test_fl_bad(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::Prog
     s3 && !lower_plain(@lt_fl_bad[..], prog, mono, d3, ts, ir) && !ir.ok
 }
 
-machine test_bf_borrow_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
-
+machine test_bf_borrow_neg(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // 4. Negative: borrowing a bitfield-placed field (`@s.a`) refused.
     let lt_bf_borrow_neg: [u8; 1162] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}BitP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:0,source_lsb:0,width:8}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:8,source_lsb:0,width:16}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:4}}}machine rd(p:@u8)->u8{p}machine main()->u64{mutable s:LayoutStorage<Hdr,BitP>;s.a=1u8;rd(@s.a) as u64}";
     let s4: bool = |index|::scan_file(@lt_bf_borrow_neg[..], ts, prog);
@@ -187,14 +271,25 @@ machine test_bf_borrow_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |pops
     s4 && !lower_plain(@lt_bf_borrow_neg[..], prog, mono, d4, ts, ir) && !ir.ok
 }
 
-public machine test_lower_track_a_recasts_and_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
-    test_fl_zii(ts, prog, mono, ir)
-        && test_fl_rep_bits(ts, prog, mono, ir)
-        && test_fl_bad(ts, prog, mono, ir)
-        && test_bf_borrow_neg(ts, prog, mono, ir)
+public machine test_lower_track_a_recasts_and_plans(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    test_fl_zii(ts, prog, mono, ir) && test_fl_rep_bits(ts, prog, mono, ir) && test_fl_bad(ts, prog, mono, ir) && test_bf_borrow_neg(ts, prog, mono, ir)
 }
 
-public machine test_lower_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+public machine test_lower_track_a_r3_remediation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // 1. `fl13`: fixed-size array of `LayoutStorage<Hdr, Good>` field write + read.
     let lt_fl13_arr: [u8; 1021] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u8;}Good satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:0}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:1}};LayoutPlan{entries:e,entry_count:2,size_fixed:2,size_is_dynamic:false,align:1}}}machine main()->u64{mutable arr:[LayoutStorage<Hdr,Good>;2];arr[0].a=7u8;arr[0].a as u64}";
     let s1: bool = |index|::scan_file(@lt_fl13_arr[..], ts, prog);
@@ -216,14 +311,28 @@ public machine test_lower_track_a_r3_remediation(ts: @mutable |lex|::TokenStream
     ok_fl13 && ok_sl && ok_dom_neg
 }
 
-machine test_lower_blocks_param(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_blocks_param(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let lt_blocks: [u8; 87] = "machine id(v:u64)->u64{v}machine main(blocks:u64)->u64{let r:u64=id(blocks);r + blocks}";
     let s: bool = |index|::scan_file(@lt_blocks[..], ts, prog);
     let d: u64 = find_last_machine_did(prog);
     s && lower_plain(@lt_blocks[..], prog, mono, d, ts, ir) && ir.ok
 }
 
-machine test_lower_shadowed_imported_data_rec_lit(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_shadowed_imported_data_rec_lit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let src: [u8; 121] = "a.omgb.omgpublic data Stats [copy]{x:u64;}use a.omg as imp;public data Stats [copy]{a:u64;}machine f()->Stats{Stats{a:1}}";
     |arena|::reset_program(prog);
     let ok1: bool = |index|::scan_file_append(@src[..], 0, 5, 10, 32, ts, prog);
@@ -233,32 +342,52 @@ machine test_lower_shadowed_imported_data_rec_lit(ts: @mutable |lex|::TokenStrea
     ok3 && lower_plain(@src[..], prog, mono, d, ts, ir) && ir.ok
 }
 
-machine test_lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_lower_m3_track_b_and_hooks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let box_src: [u8; 171] = "data Box<T> { pad: u64; arr: [u64; 3]; } machine f(xs: [u64; 3]) -> u64 { mutable b: Box<u64> = Box<u64> { pad: 1, arr: [1, 2, 3] }; b.arr[1] = 222; b.arr = xs; b.arr[1] }";
-    let ok_box: bool = |index|::scan_file(@box_src[..], ts, prog)
-        && lower_plain(@box_src[..], prog, mono, 2, ts, ir) && ir.ok;
+    let ok_box: bool = |index|::scan_file(@box_src[..], ts, prog) && lower_plain(@box_src[..], prog, mono, 2, ts, ir) && ir.ok;
 
     let cmp_src: [u8; 36] = "machine f(x: u64) -> bool { 5 == x }";
-    let ok_cmp: bool = |index|::scan_file(@cmp_src[..], ts, prog)
-        && lower_plain(@cmp_src[..], prog, mono, 1, ts, ir) && ir.ok;
+    let ok_cmp: bool = |index|::scan_file(@cmp_src[..], ts, prog) && lower_plain(@cmp_src[..], prog, mono, 1, ts, ir) && ir.ok;
 
     let neg_some: [u8; 82] = "data Reader<some S> { st: @S; } machine bad() -> u64 { let r: Reader<u64> = 0; 0 }";
-    let ok_neg: bool = |index|::scan_file(@neg_some[..], ts, prog)
-        && !lower_plain(@neg_some[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_SOME_EXPLICIT_ARG;
+    let ok_neg: bool = |index|::scan_file(@neg_some[..], ts, prog) && !lower_plain(@neg_some[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_SOME_EXPLICIT_ARG;
 
     ok_box && ok_cmp && ok_neg
 }
 
-machine shift_tok_starts(ts: @mutable |lex|::TokenStream, base_off: u64, idx: u64) terminates? {
+machine shift_tok_starts(
+    ts: @mutable |lex|::TokenStream,
+    base_off: u64,
+    idx: u64
+)
+    terminates?
+{
     transition idx <= ts.count && idx < |lex|::MAX_TOKENS {
         true -> step_sh(ts, base_off, idx),
-        _ -> {}
+        _ -> {
+        }
     }
-    machine step_sh(ts: @mutable |lex|::TokenStream, base_off: u64, idx: u64)
-    requires idx < |lex|::MAX_TOKENS terminates? {
+    machine step_sh(
+        ts: @mutable |lex|::TokenStream,
+        base_off: u64,
+        idx: u64
+    )
+        requires idx < |lex|::MAX_TOKENS
+        terminates?
+    {
         match ts.tokens[idx].start <= 1000000000 && base_off <= 1000000000 {
-            true -> { ts.tokens[idx].start = ts.tokens[idx].start + base_off; },
-            _ -> {}
+            true -> {
+                ts.tokens[idx].start = ts.tokens[idx].start + base_off;
+            },
+            _ -> {
+            }
         };
         shift_tok_starts(ts, base_off, idx + 1)
     }
@@ -269,20 +398,33 @@ machine lex_decl_body_shifted(
     prog: @|pops|::ProgramArena,
     did: u64,
     ts: @mutable |lex|::TokenStream
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> do_lex(src, prog, did, ts),
         _ -> false
     }
-    machine do_lex(src: @[u8], prog: @|pops|::ProgramArena, did: u64, ts: @mutable |lex|::TokenStream) -> bool
-    requires did < |arena|::MAX_DECLS terminates? {
+    machine do_lex(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        ts: @mutable |lex|::TokenStream
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         let bs: u64 = d.body_start;
         let bl: u64 = d.body_len;
         transition bl > 0 && bs <= src.length && bl <= src.length - bs {
             true -> {
-                let ok: bool = |lex|::lex_slice(src[bs .. bs + bl], ts);
-                match ok { true -> shift_tok_starts(ts, bs, 1), _ -> {} };
+                let ok: bool = |lex|::lex_slice(src[bs..bs + bl], ts);
+                match ok {
+                    true -> shift_tok_starts(ts, bs, 1),
+                    _ -> {
+                    }
+                };
                 ok
             },
             _ -> false
@@ -300,15 +442,23 @@ machine run_body_ast_staged(
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes,
     bp: @mutable |pir|::BodyPrepared
-) -> |an|::LoweredBodySummary terminates? {
+) -> |an|::LoweredBodySummary
+    terminates?
+{
     |mono|::reset_mono(mono);
     let ok_scan: bool = |index|::scan_file(src, ts, prog);
     let did: u64 = find_last_machine_did(prog);
     let ok_lex: bool = ok_scan && did > 0 && did < |arena|::MAX_DECLS && lex_decl_body_shifted(src, prog, did, ts);
-    let did_raw: u32 = match did < |arena|::MAX_DECLS { true -> did as u32, _ -> 0 };
+    let did_raw: u32 = match did < |arena|::MAX_DECLS {
+        true -> did as u32,
+        _ -> 0
+    };
     let did_id: |pir|::DeclId = |pir|::DeclId { raw: did_raw };
     let fid_id: |pir|::FileId = |pir|::FileId { raw: 1 };
-    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS {
+        true -> ts.count + 1,
+        _ -> 0
+    };
     let ok_parse: bool = ok_lex && |bast|::parse_tokens_to_body_ast(did_id, fid_id, ts, 1, end_t, ast);
     |lex|::reset_tokens(ts);
     let rsum: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(src, prog, ast, syms);
@@ -318,18 +468,19 @@ machine run_body_ast_staged(
     let lsum: |an|::LoweredBodySummary = |lfp|::lower_prepared_body_with_prog(src, prog, ast, syms, tys, bp, ir);
     match ok_mid && lsum.ok {
         true -> lsum,
-        _ -> |an|::LoweredBodySummary {
-            ok: false,
-            err_code: match {
-                !ok_parse -> |an|::ANALYZE_ERR_INPUT,
-                !rsum.ok -> |an|::ANALYZE_ERR_INPUT,
-                !tsum.ok -> tsum.err_code,
-                !psum.ok -> psum.err_code,
-                _ -> lsum.err_code
-            },
-            inst_count: lsum.inst_count,
-            dropped_frontend_tables: lsum.dropped_frontend_tables
-        }
+        _ ->
+            |an|::LoweredBodySummary {
+                ok: false,
+                err_code: match {
+                    !ok_parse -> |an|::ANALYZE_ERR_INPUT,
+                    !rsum.ok -> |an|::ANALYZE_ERR_INPUT,
+                    !tsum.ok -> tsum.err_code,
+                    !psum.ok -> psum.err_code,
+                    _ -> lsum.err_code
+                },
+                inst_count: lsum.inst_count,
+                dropped_frontend_tables: lsum.dropped_frontend_tables
+            }
     }
 }
 
@@ -338,7 +489,9 @@ machine test_body_ast_expr_compat(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let src: [u8; 6] = "40 + 2";
     |arena|::reset_program(prog);
     prog.ok = true;
@@ -348,17 +501,18 @@ machine test_body_ast_expr_compat(
     mutable syms: |pir|::BodySymbols;
     mutable tys: |pir|::BodyTypes;
     mutable bp: |pir|::BodyPrepared;
-    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS {
+        true -> ts.count + 1,
+        _ -> 0
+    };
     let ok_parse: bool = ok_lex && |bast|::parse_expr_tokens_to_body_ast(|pir|::decl_id_none(), |pir|::FileId { raw: 1 }, ts, 1, end_t, @mutable ast);
     |lex|::reset_tokens(ts);
     let rsum: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(@src[..], prog, @ast, @mutable syms);
     let tsum: |an|::TypedBodySummary = |tc|::typecheck_body(@src[..], prog, @ast, @syms, @mutable tys);
     let psum: |an|::PreparedBodySummary = |prep|::prepare_body_spec(@src[..], prog, @ast, @syms, @tys, |pir|::SpecId { raw: 1 }, mono, @mutable bp);
     let lsum: |an|::LoweredBodySummary = |lfp|::lower_prepared_body_and_drop(@ast, @mutable syms, @mutable tys, @mutable bp, ir);
-    ok_parse && rsum.ok && tsum.ok && psum.ok && lsum.ok && ir.ok
-        && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0
-        && ir.inst_count == 4 && ir.insts[1].op == |fir|::OP_CONST_INT && ir.insts[1].imm == 40
-        && ir.insts[2].op == |fir|::OP_CONST_INT && ir.insts[2].imm == 2
+    ok_parse && rsum.ok && tsum.ok && psum.ok && lsum.ok && ir.ok && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0
+        && ir.inst_count == 4 && ir.insts[1].op == |fir|::OP_CONST_INT && ir.insts[1].imm == 40 && ir.insts[2].op == |fir|::OP_CONST_INT && ir.insts[2].imm == 2
         && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[4].op == |fir|::OP_RETURN
 }
 
@@ -367,7 +521,9 @@ machine test_body_ast_locals_params_assign(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let src: [u8; 119] = "machine calc(a: u32, b: u32) -> u32 { let c: u32 = a & 255; mutable x: u32 = c + 1; x = x | 1; x = x - 1; x | (b & 1) }";
     mutable ast: |pir|::BodyAst;
     mutable syms: |pir|::BodySymbols;
@@ -377,17 +533,11 @@ machine test_body_ast_locals_params_assign(
     let lsum: |an|::LoweredBodySummary = run_body_ast_staged(@src[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
     let chk_ok: bool = lsum.ok && ir.ok && |chk|::check_machine(prog, ir, @mutable cs);
     // Places: [1]=a(param), [2]=b(param), [3]=c(local,mut=0), [4]=x(local,mut=1)
-    chk_ok
-        && lsum.dropped_frontend_tables
-        && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0
-        && ir.ret_type == |fir|::TY_U32
-        && ir.place_count == 4
-        && ir.places[1].kind == |fir|::PLACE_PARAM && ir.places[1].type_id == |fir|::TY_U32
-        && ir.places[2].kind == |fir|::PLACE_PARAM && ir.places[2].type_id == |fir|::TY_U32
-        && ir.places[3].kind == |fir|::PLACE_LOCAL && ir.places[3].mutable_flag == 0 && ir.places[3].type_id == |fir|::TY_U32
-        && ir.places[4].kind == |fir|::PLACE_LOCAL && ir.places[4].mutable_flag == 1 && ir.places[4].type_id == |fir|::TY_U32
-        && ir.inst_count >= 12 && ir.inst_count < 1024
-        && ir.insts[ir.inst_count].op == |fir|::OP_RETURN
+    chk_ok && lsum.dropped_frontend_tables && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0 && ir.ret_type == |fir|::TY_U32
+        && ir.place_count == 4 && ir.places[1].kind == |fir|::PLACE_PARAM && ir.places[1].type_id == |fir|::TY_U32 && ir.places[2].kind == |fir|::PLACE_PARAM
+        && ir.places[2].type_id == |fir|::TY_U32 && ir.places[3].kind == |fir|::PLACE_LOCAL && ir.places[3].mutable_flag == 0 && ir.places[3].type_id == |fir|::TY_U32
+        && ir.places[4].kind == |fir|::PLACE_LOCAL && ir.places[4].mutable_flag == 1 && ir.places[4].type_id == |fir|::TY_U32 && ir.inst_count >= 12
+        && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |fir|::OP_RETURN
 }
 
 machine test_body_ast_void_machine(
@@ -395,7 +545,9 @@ machine test_body_ast_void_machine(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let s_void: [u8; 34] = "machine noop() { let x: u32 = 1; }";
     mutable ast: |pir|::BodyAst;
     mutable syms: |pir|::BodySymbols;
@@ -403,8 +555,8 @@ machine test_body_ast_void_machine(
     mutable bp: |pir|::BodyPrepared;
     mutable cs: |cst|::CheckState;
     let ls: |an|::LoweredBodySummary = run_body_ast_staged(@s_void[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
-    ls.ok && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count > 0 && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |fir|::OP_RETURN && ir.insts[ir.inst_count].arg0 == 0
-        && |chk|::check_machine(prog, ir, @mutable cs)
+    ls.ok && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count > 0 && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |fir|::OP_RETURN
+        && ir.insts[ir.inst_count].arg0 == 0 && |chk|::check_machine(prog, ir, @mutable cs)
 }
 
 machine test_body_ast_u8_ret(
@@ -412,7 +564,9 @@ machine test_body_ast_u8_ret(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let s_u8: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     mutable ast: |pir|::BodyAst;
     mutable syms: |pir|::BodySymbols;
@@ -420,8 +574,11 @@ machine test_body_ast_u8_ret(
     mutable bp: |pir|::BodyPrepared;
     mutable cs: |cst|::CheckState;
     let ls: |an|::LoweredBodySummary = run_body_ast_staged(@s_u8[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
-    ls.ok && ir.ok && ir.ret_type == |fir|::TY_U8 && ir.insts[1].type_id == |fir|::TY_U8 && ir.insts[3].type_id == |fir|::TY_U8
-        && |chk|::check_machine(prog, ir, @mutable cs)
+    ls.ok && ir.ok && ir.ret_type == |fir|::TY_U8 && ir.insts[1].type_id == |fir|::TY_U8 && ir.insts[3].type_id == |fir|::TY_U8 && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    )
 }
 
 machine test_body_ast_drop5_blk(
@@ -429,7 +586,9 @@ machine test_body_ast_drop5_blk(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let s_blk: [u8; 61] = "machine f(a: u32) -> u32 { mutable y: u32 = a; y = y + 2; y }";
     |mono|::reset_mono(mono);
     let sc3: bool = |index|::scan_file(@s_blk[..], ts, prog);
@@ -439,8 +598,14 @@ machine test_body_ast_drop5_blk(
     mutable syms3: |pir|::BodySymbols;
     mutable tys3: |pir|::BodyTypes;
     mutable bp3: |pir|::BodyPrepared;
-    let d3_raw: u32 = match d3 < |arena|::MAX_DECLS { true -> d3 as u32, _ -> 0 };
-    let end_t3: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let d3_raw: u32 = match d3 < |arena|::MAX_DECLS {
+        true -> d3 as u32,
+        _ -> 0
+    };
+    let end_t3: u64 = match ts.count < |lex|::MAX_TOKENS {
+        true -> ts.count + 1,
+        _ -> 0
+    };
     let p3: bool = lx3 && |bast|::parse_tokens_to_body_ast(|pir|::DeclId { raw: d3_raw }, |pir|::FileId { raw: 1 }, ts, 1, end_t3, @mutable ast3);
     |lex|::reset_tokens(ts);
     let r3: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(@s_blk[..], prog, @ast3, @mutable syms3);
@@ -457,13 +622,18 @@ machine expect_bast_res_err(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ast: |pir|::BodyAst;
     mutable syms: |pir|::BodySymbols;
     mutable tys: |pir|::BodyTypes;
     mutable bp: |pir|::BodyPrepared;
     let ok_s: bool = |index|::scan_file(src, ts, prog) && lex_decl_body_shifted(src, prog, 1, ts);
-    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS {
+        true -> ts.count + 1,
+        _ -> 0
+    };
     let ok_p: bool = ok_s && |bast|::parse_tokens_to_body_ast(|pir|::DeclId { raw: 1 }, |pir|::FileId { raw: 1 }, ts, 1, end_t, @mutable ast);
     |lex|::reset_tokens(ts);
     let r: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(src, prog, @ast, @mutable syms);
@@ -478,7 +648,9 @@ machine expect_bast_staged_err(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ast: |pir|::BodyAst;
     mutable syms: |pir|::BodySymbols;
     mutable tys: |pir|::BodyTypes;
@@ -492,17 +664,29 @@ machine test_body_ast_neg_res_twins(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let n_dup: [u8; 58] = "machine bad() -> u32 { let x: u32 = 1; let x: u32 = 2; x }";
     let n_sh: [u8; 48] = "machine bad(a: u32) -> u32 { let a: u32 = 2; a }";
     let n_unk: [u8; 36] = "machine bad() -> u32 { missing + 1 }";
     let n_imm: [u8; 49] = "machine bad() -> u32 { let x: u32 = 1; x = 2; x }";
     let n_pmut: [u8; 39] = "machine bad(p: u32) -> u32 { p = 2; p }";
-    expect_bast_res_err(@n_dup[..], |ing|::INGEST_ERR_DUP_BINDING, ts, prog, mono, ir)
-        && expect_bast_res_err(@n_sh[..], |ing|::INGEST_ERR_DUP_BINDING, ts, prog, mono, ir)
-        && expect_bast_res_err(@n_unk[..], |ing|::INGEST_ERR_UNRESOLVED, ts, prog, mono, ir)
-        && expect_bast_res_err(@n_imm[..], |ing|::INGEST_ERR_IMMUTABLE_WRITE, ts, prog, mono, ir)
-        && expect_bast_res_err(@n_pmut[..], |ing|::INGEST_ERR_IMMUTABLE_WRITE, ts, prog, mono, ir)
+    expect_bast_res_err(@n_dup[..], |ing|::INGEST_ERR_DUP_BINDING, ts, prog, mono, ir) && expect_bast_res_err(
+        @n_sh[..],
+        |ing|::INGEST_ERR_DUP_BINDING,
+        ts,
+        prog,
+        mono,
+        ir
+    ) && expect_bast_res_err(@n_unk[..], |ing|::INGEST_ERR_UNRESOLVED, ts, prog, mono, ir) && expect_bast_res_err(
+        @n_imm[..],
+        |ing|::INGEST_ERR_IMMUTABLE_WRITE,
+        ts,
+        prog,
+        mono,
+        ir
+    ) && expect_bast_res_err(@n_pmut[..], |ing|::INGEST_ERR_IMMUTABLE_WRITE, ts, prog, mono, ir)
 }
 
 machine test_body_ast_neg_type_parse_twins(
@@ -510,7 +694,9 @@ machine test_body_ast_neg_type_parse_twins(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let n_tm_let: [u8; 43] = "machine bad() -> u8 { let x: u8 = 1u32; x }";
     let n_tm_asg: [u8; 55] = "machine bad() -> u8 { mutable x: u8 = 1; x = false; x }";
     let n_tm_ret: [u8; 31] = "machine bad(a: u32) -> u8 { a }";
@@ -518,13 +704,28 @@ machine test_body_ast_neg_type_parse_twins(
     let n_no_ty: [u8; 40] = "machine bad() -> u32 { let x = 1u32; x }";
     let n_letmut: [u8; 50] = "machine bad() -> u32 { let mutable x: u32 = 1; x }";
     let n_paren: [u8; 32] = "machine bad() -> u32 { (10 + 3 }";
-    expect_bast_staged_err(@n_tm_let[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
-        && expect_bast_staged_err(@n_tm_asg[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
-        && expect_bast_staged_err(@n_tm_ret[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
-        && expect_bast_staged_err(@n_tm_void[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
-        && expect_bast_staged_err(@n_no_ty[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
-        && expect_bast_staged_err(@n_letmut[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
-        && expect_bast_staged_err(@n_paren[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
+    expect_bast_staged_err(@n_tm_let[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir) && expect_bast_staged_err(
+        @n_tm_asg[..],
+        |an|::ANALYZE_ERR_TYPE_MISMATCH,
+        ts,
+        prog,
+        mono,
+        ir
+    ) && expect_bast_staged_err(@n_tm_ret[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir) && expect_bast_staged_err(
+        @n_tm_void[..],
+        |an|::ANALYZE_ERR_TYPE_MISMATCH,
+        ts,
+        prog,
+        mono,
+        ir
+    ) && expect_bast_staged_err(@n_no_ty[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir) && expect_bast_staged_err(
+        @n_letmut[..],
+        |an|::ANALYZE_ERR_INPUT,
+        ts,
+        prog,
+        mono,
+        ir
+    ) && expect_bast_staged_err(@n_paren[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
 }
 
 machine test_mono_runtime_val_aliases_and_impl_regions(
@@ -532,7 +733,9 @@ machine test_mono_runtime_val_aliases_and_impl_regions(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // 1. Runtime-capable value binders (`Limit: u32`) vs static `const N: u64`.
     let rv_src: @[u8] = "data Indexed<Limit: u32> [copy] { value: u32; } data Fixed<const N: u64> { items: [u8; N]; } data BadArr<Limit: u32> { items: [u8; Limit]; } machine use_rt(limit: u32, other: u32) { let a: Indexed<16> = Indexed { value: 1 }; let b: Indexed<limit> = Indexed { value: 2 }; }";
     let ok_rv_sc: bool = |index|::scan_file(rv_src, ts, prog);
@@ -583,7 +786,9 @@ machine test_mono_runtime_val_aliases_and_impl_regions(
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR
-    ) -> bool terminates? {
+    ) -> bool
+        terminates?
+    {
         let ok_s: bool = |index|::scan_file(src, ts, prog);
         let did: u64 = find_last_machine_did(prog);
         ok_s && did > 0 && lower_plain(src, prog, mono, did, ts, ir)
@@ -596,7 +801,9 @@ public trait LowerTests {
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data LowerTestFn = machine(
@@ -607,8 +814,8 @@ public data LowerTestFn = machine(
 ) crashes? Trap terminates?;
 
 public machine with_lower_arenas<const Test: LowerTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
@@ -617,16 +824,30 @@ terminates?
     Test(@mutable ts, @mutable prog, @mutable mono, @mutable ir);
 }
 
-machine require_true(ok: bool) crashes? Trap {
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes? Trap { crash Trap; }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
-machine lower_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -634,7 +855,12 @@ machine lower_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable 
     require_true(|lower|::lifecycle_example(ts, prog, ir));
 }
 
-machine lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_add_consts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -642,7 +868,12 @@ machine lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|:
     require_true(test_lower_add_consts(ts, prog, mono, ir));
 }
 
-machine lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_params_locals_assign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -650,7 +881,12 @@ machine lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutab
     require_true(test_lower_params_locals_assign(ts, prog, mono, ir));
 }
 
-machine lower_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_void_machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -658,7 +894,12 @@ machine lower_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops
     require_true(test_lower_void_machine(ts, prog, mono, ir));
 }
 
-machine lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_neg_immutable_assign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -666,7 +907,12 @@ machine lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @mutab
     require_true(test_lower_neg_immutable_assign(ts, prog, mono, ir));
 }
 
-machine lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_borrowed_assignment(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -674,7 +920,12 @@ machine lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @mutabl
     require_true(test_lower_borrowed_assignment(ts, prog, mono, ir));
 }
 
-machine lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_neg_unknown_and_mismatch(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -682,7 +933,12 @@ machine lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, prog: @m
     require_true(test_lower_neg_unknown_and_mismatch(ts, prog, mono, ir));
 }
 
-machine lower_track_a_layouts_recasts_and_qual_pred(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_track_a_layouts_recasts_and_qual_pred(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -690,7 +946,12 @@ machine lower_track_a_layouts_recasts_and_qual_pred(ts: @mutable |lex|::TokenStr
     require_true(test_lower_track_a_layouts_recasts_and_qual_pred(ts, prog, mono, ir));
 }
 
-machine lower_track_a_recasts_and_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_track_a_recasts_and_plans(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -698,7 +959,12 @@ machine lower_track_a_recasts_and_plans(ts: @mutable |lex|::TokenStream, prog: @
     require_true(test_lower_track_a_recasts_and_plans(ts, prog, mono, ir));
 }
 
-machine lower_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_track_a_r3_remediation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -706,7 +972,12 @@ machine lower_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mut
     require_true(test_lower_track_a_r3_remediation(ts, prog, mono, ir));
 }
 
-machine lower_blocks_param(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_blocks_param(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -714,7 +985,12 @@ machine lower_blocks_param(ts: @mutable |lex|::TokenStream, prog: @mutable |pops
     require_true(test_lower_blocks_param(ts, prog, mono, ir));
 }
 
-machine lower_shadowed_imported_data_rec_lit(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_shadowed_imported_data_rec_lit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -722,7 +998,12 @@ machine lower_shadowed_imported_data_rec_lit(ts: @mutable |lex|::TokenStream, pr
     require_true(test_lower_shadowed_imported_data_rec_lit(ts, prog, mono, ir));
 }
 
-machine lower_body_ast_expr_compat(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_body_ast_expr_compat(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -730,7 +1011,12 @@ machine lower_body_ast_expr_compat(ts: @mutable |lex|::TokenStream, prog: @mutab
     require_true(test_body_ast_expr_compat(ts, prog, mono, ir));
 }
 
-machine lower_body_ast_locals_params_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_body_ast_locals_params_assign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -738,7 +1024,12 @@ machine lower_body_ast_locals_params_assign(ts: @mutable |lex|::TokenStream, pro
     require_true(test_body_ast_locals_params_assign(ts, prog, mono, ir));
 }
 
-machine lower_body_ast_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_body_ast_void_machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -746,7 +1037,12 @@ machine lower_body_ast_void_machine(ts: @mutable |lex|::TokenStream, prog: @muta
     require_true(test_body_ast_void_machine(ts, prog, mono, ir));
 }
 
-machine lower_body_ast_u8_ret(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_body_ast_u8_ret(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -754,7 +1050,12 @@ machine lower_body_ast_u8_ret(ts: @mutable |lex|::TokenStream, prog: @mutable |p
     require_true(test_body_ast_u8_ret(ts, prog, mono, ir));
 }
 
-machine lower_body_ast_drop5_blk(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_body_ast_drop5_blk(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -762,7 +1063,12 @@ machine lower_body_ast_drop5_blk(ts: @mutable |lex|::TokenStream, prog: @mutable
     require_true(test_body_ast_drop5_blk(ts, prog, mono, ir));
 }
 
-machine lower_body_ast_neg_res_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_body_ast_neg_res_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -770,7 +1076,12 @@ machine lower_body_ast_neg_res_twins(ts: @mutable |lex|::TokenStream, prog: @mut
     require_true(test_body_ast_neg_res_twins(ts, prog, mono, ir));
 }
 
-machine lower_body_ast_neg_type_parse_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_body_ast_neg_type_parse_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -778,7 +1089,12 @@ machine lower_body_ast_neg_type_parse_twins(ts: @mutable |lex|::TokenStream, pro
     require_true(test_body_ast_neg_type_parse_twins(ts, prog, mono, ir));
 }
 
-machine lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_m3_track_b_and_hooks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -786,31 +1102,39 @@ machine lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutab
     require_true(test_lower_m3_track_b_and_hooks(ts, prog, mono, ir));
 }
 
-machine test_checked_asm_cfg_and_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_checked_asm_cfg_and_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // Positive: checked inline asm countdown CFG with clobbers, rank decrease, and nested `asm machine` blocks.
     let pos_cfg: [u8; 278] = "machine f(seed: u32) -> u32 requires seed == 2 { mutable out: u32 = 99; asm clobbers rax, rflags { mov eax, seed; jmp lp; asm machine lp requires eax > 0 terminates by eax -> u32 { sub eax, 1; jnz lp; transition -> dn; } asm machine dn requires eax == 0 { mov out, eax } } out }";
-    let ok_cfg: bool = |index|::scan_file(@pos_cfg[..], ts, prog)
-        && lower_plain(@pos_cfg[..], prog, mono, 1, ts, ir) && ir.ok;
+    let ok_cfg: bool = |index|::scan_file(@pos_cfg[..], ts, prog) && lower_plain(@pos_cfg[..], prog, mono, 1, ts, ir) && ir.ok;
 
     // Positive: checked asm fences with `clobbers none` and `requires`/`ensures`.
     let pos_fence: [u8; 125] = "machine g(x: u32) -> u32 requires x == 37 { asm requires x == 37 ensures x == 37 clobbers none { lfence; sfence; mfence } x }";
-    let ok_fence: bool = |index|::scan_file(@pos_fence[..], ts, prog)
-        && lower_plain(@pos_fence[..], prog, mono, 1, ts, ir) && ir.ok;
+    let ok_fence: bool = |index|::scan_file(@pos_fence[..], ts, prog) && lower_plain(@pos_fence[..], prog, mono, 1, ts, ir) && ir.ok;
 
     // Negative twin 1: bracketed `[source]` memory addressing is rejected.
     let neg_br: [u8; 82] = "machine bad1() -> u32 { let s: u32 = 7; mutable d: u32 = 0; asm { mov d, [s] } d }";
-    let ok_neg_br: bool = |index|::scan_file(@neg_br[..], ts, prog)
-        && !lower_plain(@neg_br[..], prog, mono, 1, ts, ir) && !ir.ok;
+    let ok_neg_br: bool = |index|::scan_file(@neg_br[..], ts, prog) && !lower_plain(@neg_br[..], prog, mono, 1, ts, ir) && !ir.ok;
 
     // Negative twin 2: `popfq` with integer literal instead of saved-flags `u64` place is rejected.
     let neg_pop: [u8; 52] = "machine bad2() { asm clobbers r10, r15 { popfq 0 } }";
-    let ok_neg_pop: bool = |index|::scan_file(@neg_pop[..], ts, prog)
-        && !lower_plain(@neg_pop[..], prog, mono, 1, ts, ir) && !ir.ok;
+    let ok_neg_pop: bool = |index|::scan_file(@neg_pop[..], ts, prog) && !lower_plain(@neg_pop[..], prog, mono, 1, ts, ir) && !ir.ok;
 
     ok_cfg && ok_fence && ok_neg_br && ok_neg_pop
 }
 
-machine lower_mono_runtime_val_aliases_and_impl_regions(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_mono_runtime_val_aliases_and_impl_regions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -818,47 +1142,58 @@ machine lower_mono_runtime_val_aliases_and_impl_regions(ts: @mutable |lex|::Toke
     require_true(test_mono_runtime_val_aliases_and_impl_regions(ts, prog, mono, ir));
 }
 
-machine test_layouts_and_foreign_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_layouts_and_foreign_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     // Positive 1: `size_of::<T>()` and `align_of::<T>()` inside `ensures` contracts.
     let p_geom: [u8; 153] = "data Row [copy] { a: u64; b: u32; } machine geom() -> u64 ensures result == size_of::<Row>() + align_of::<Row>() { size_of::<Row>() + align_of::<Row>() }";
-    let ok_geom: bool = |index|::scan_file(@p_geom[..], ts, prog)
-        && lower_plain(@p_geom[..], prog, mono, 2, ts, ir) && ir.ok;
+    let ok_geom: bool = |index|::scan_file(@p_geom[..], ts, prog) && lower_plain(@p_geom[..], prog, mono, 2, ts, ir) && ir.ok;
 
     // Positive 2: sum payload field `self.payload` inside `data Packet requires ...`.
     let p_sum: [u8; 127] = "data Packet [copy] requires self.payload == 1 { case A(payload: u64); case B(payload: u64); } machine f(p: Packet) -> u64 { 0 }";
-    let ok_sum: bool = |index|::scan_file(@p_sum[..], ts, prog)
-        && lower_plain(@p_sum[..], prog, mono, 2, ts, ir) && ir.ok;
+    let ok_sum: bool = |index|::scan_file(@p_sum[..], ts, prog) && lower_plain(@p_sum[..], prog, mono, 2, ts, ir) && ir.ok;
 
     // Positive 3: nested SCC helper inherits parent `terminates by` ranking measure.
     let p_rank: [u8; 154] = "machine count(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, _ -> step(n) } machine step(n: u64) -> u64 requires n > 0 { count(n - 1) } }";
-    let ok_rank: bool = |index|::scan_file(@p_rank[..], ts, prog)
-        && lower_plain(@p_rank[..], prog, mono, 1, ts, ir) && ir.ok
-        && lower_plain(@p_rank[..], prog, mono, 2, ts, ir) && ir.ok;
+    let ok_rank: bool = |index|::scan_file(@p_rank[..], ts, prog) && lower_plain(@p_rank[..], prog, mono, 1, ts, ir) && ir.ok && lower_plain(
+        @p_rank[..],
+        prog,
+        mono,
+        2,
+        ts,
+        ir
+    ) && ir.ok;
 
     // Positive 4: executable record domain membership `r in Rec::Pos`.
     let p_dom: [u8; 112] = "data Rec [copy] { v: u64; } domain Rec::Pos requires self.v > 0; machine ok_in(r: Rec) -> bool { r in Rec::Pos }";
-    let ok_dom: bool = |index|::scan_file(@p_dom[..], ts, prog)
-        && lower_plain(@p_dom[..], prog, mono, 3, ts, ir) && ir.ok;
+    let ok_dom: bool = |index|::scan_file(@p_dom[..], ts, prog) && lower_plain(@p_dom[..], prog, mono, 3, ts, ir) && ir.ok;
 
     // Positive 5: `code_layout::<sel<u64, 7>>()` strips generic args before decl lookup.
     let p_cl: [u8; 114] = "machine sel<T, const N: u64>(x: T) -> T { x } machine main() { let l: CodeLayout = code_layout::<sel<u64, 7>>(); }";
-    let ok_cl: bool = |index|::scan_file(@p_cl[..], ts, prog)
-        && lower_plain(@p_cl[..], prog, mono, 2, ts, ir) && ir.ok;
+    let ok_cl: bool = |index|::scan_file(@p_cl[..], ts, prog) && lower_plain(@p_cl[..], prog, mono, 2, ts, ir) && ir.ok;
 
     // Negative twin 1: unknown domain in `in` expression is rejected.
     let n_dom: [u8; 54] = "machine neg_dom(x: u64) -> bool { x in MissingDomain }";
-    let ok_neg: bool = |index|::scan_file(@n_dom[..], ts, prog)
-        && !lower_plain(@n_dom[..], prog, mono, 1, ts, ir) && !ir.ok;
+    let ok_neg: bool = |index|::scan_file(@n_dom[..], ts, prog) && !lower_plain(@n_dom[..], prog, mono, 1, ts, ir) && !ir.ok;
 
     // Negative twin 2: semantic const depending on late native `code_layout` metadata is rejected.
     let n_cl_const: [u8; 122] = "machine w() -> bool { let l: CodeLayout = code_layout::<w>(); true } const BAD: bool = w(); machine main() -> bool { BAD }";
-    let ok_neg_cl: bool = |index|::scan_file(@n_cl_const[..], ts, prog)
-        && !lower_plain(@n_cl_const[..], prog, mono, 3, ts, ir) && !ir.ok;
+    let ok_neg_cl: bool = |index|::scan_file(@n_cl_const[..], ts, prog) && !lower_plain(@n_cl_const[..], prog, mono, 3, ts, ir) && !ir.ok;
 
     ok_geom && ok_sum && ok_rank && ok_dom && ok_cl && ok_neg && ok_neg_cl
 }
 
-machine lower_checked_asm_cfg_and_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_checked_asm_cfg_and_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -866,7 +1201,12 @@ machine lower_checked_asm_cfg_and_twins(ts: @mutable |lex|::TokenStream, prog: @
     require_true(test_checked_asm_cfg_and_twins(ts, prog, mono, ir));
 }
 
-machine lower_layouts_and_foreign_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_layouts_and_foreign_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -874,27 +1214,39 @@ machine lower_layouts_and_foreign_contracts(ts: @mutable |lex|::TokenStream, pro
     require_true(test_layouts_and_foreign_contracts(ts, prog, mono, ir));
 }
 
-machine test_data_reqs_invokes_and_aliases(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_data_reqs_invokes_and_aliases(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     mutable cs: |cst|::CheckState;
 
     // 1. Record construction enforces `data ... requires` (positive + negative twin).
     let rec_pos: [u8; 102] = "data Pos [copy] requires self.v > 0 { v: u64; } machine ok() -> u64 { let p: Pos = Pos { v: 1 }; p.v }";
-    let ok_rec_pos: bool = |index|::scan_file(@rec_pos[..], ts, prog)
-        && lower_plain(@rec_pos[..], prog, mono, 2, ts, ir) && ir.ok
-        && |chk|::check_machine(prog, ir, @mutable cs);
+    let ok_rec_pos: bool = |index|::scan_file(@rec_pos[..], ts, prog) && lower_plain(@rec_pos[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
     let rec_neg: [u8; 103] = "data Pos [copy] requires self.v > 0 { v: u64; } machine bad() -> u64 { let p: Pos = Pos { v: 0 }; p.v }";
-    let ok_rec_neg: bool = |index|::scan_file(@rec_neg[..], ts, prog)
-        && lower_plain(@rec_neg[..], prog, mono, 2, ts, ir) && ir.ok
-        && !|chk|::check_machine(prog, ir, @mutable cs);
+    let ok_rec_neg: bool = |index|::scan_file(@rec_neg[..], ts, prog) && lower_plain(@rec_neg[..], prog, mono, 2, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
 
     // 2. Sum construction enforces variant inhabitation under `data ... requires` (positive + negative twin).
     let sum_pos: [u8; 195] = "data Val<T> [copy] requires ((self in Val::I) && T == i32) || ((self in Val::B) && T == bool) { case I(v: i32); case B(v: bool); } machine ok() -> u64 { let x: Val<bool> = Val::B { v: true }; 0 }";
-    let ok_sum_pos: bool = |index|::scan_file(@sum_pos[..], ts, prog)
-        && lower_plain(@sum_pos[..], prog, mono, 2, ts, ir) && ir.ok
-        && |chk|::check_machine(prog, ir, @mutable cs);
+    let ok_sum_pos: bool = |index|::scan_file(@sum_pos[..], ts, prog) && lower_plain(@sum_pos[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
     let sum_neg: [u8; 195] = "data Val<T> [copy] requires ((self in Val::I) && T == i32) || ((self in Val::B) && T == bool) { case I(v: i32); case B(v: bool); } machine bad() -> u64 { let x: Val<i32> = Val::B { v: true }; 0 }";
-    let ok_sum_neg: bool = |index|::scan_file(@sum_neg[..], ts, prog)
-        && !lower_plain(@sum_neg[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED;
+    let ok_sum_neg: bool = |index|::scan_file(@sum_neg[..], ts, prog) && !lower_plain(@sum_neg[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_TYPE_EQ_FAILED;
 
     // 3. Boundary provider indirect callable call enforces `invokes` ceiling (positive + negative twin).
     let inv_pos: [u8; 193] = "data H = machine(x: u32) -> u32 reaches none; boundary trait R { machine run(f: H, x: u32) -> u32 reaches none invokes f; } P satisfies R { machine run(f: H, x: u32) -> u32 invokes f { f(x) } }";
@@ -908,14 +1260,21 @@ machine test_data_reqs_invokes_and_aliases(ts: @mutable |lex|::TokenStream, prog
 
     // 4. Transparent generic array alias literal init and local array copy.
     let arr_pos: [u8; 109] = "data Bytes<const N: u64> = [u8; N]; machine ok() -> u8 { let a: Bytes<2> = [1, 2]; let b: [u8; 2] = a; b[1] }";
-    let ok_arr_pos: bool = |index|::scan_file(@arr_pos[..], ts, prog)
-        && lower_plain(@arr_pos[..], prog, mono, 2, ts, ir) && ir.ok
-        && |chk|::check_machine(prog, ir, @mutable cs);
+    let ok_arr_pos: bool = |index|::scan_file(@arr_pos[..], ts, prog) && lower_plain(@arr_pos[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
 
     ok_rec_pos && ok_rec_neg && ok_sum_pos && ok_sum_neg && ok_inv_pos && ok_inv_neg && ok_arr_pos
 }
 
-machine lower_data_reqs_invokes_and_aliases(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_data_reqs_invokes_and_aliases(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
@@ -923,55 +1282,151 @@ machine lower_data_reqs_invokes_and_aliases(ts: @mutable |lex|::TokenStream, pro
     require_true(test_data_reqs_invokes_and_aliases(ts, prog, mono, ir));
 }
 
-machine test_resources_borrows_and_slices(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine test_resources_borrows_and_slices(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     mutable cs: |cst|::CheckState;
 
     // 1. Slice return postcondition `ensures result.length == 2` (positive + negative twin).
     let sl_ret_pos: [u8; 72] = "machine mk(b: @[u8; 3]) -> @[u8] ensures result.length == 2 { @b[0..2] }";
-    let ok_sl_ret_pos: bool = |index|::scan_file(@sl_ret_pos[..], ts, prog)
-        && lower_plain(@sl_ret_pos[..], prog, mono, 1, ts, ir) && ir.ok
-        && |chk|::check_machine(prog, ir, @mutable cs);
+    let ok_sl_ret_pos: bool = |index|::scan_file(@sl_ret_pos[..], ts, prog) && lower_plain(@sl_ret_pos[..], prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
     let sl_ret_neg: [u8; 72] = "machine mk(b: @[u8; 3]) -> @[u8] ensures result.length == 2 { @b[0..1] }";
-    let ok_sl_ret_neg: bool = |index|::scan_file(@sl_ret_neg[..], ts, prog)
-        && lower_plain(@sl_ret_neg[..], prog, mono, 1, ts, ir) && ir.ok
-        && !|chk|::check_machine(prog, ir, @mutable cs);
+    let ok_sl_ret_neg: bool = |index|::scan_file(@sl_ret_neg[..], ts, prog) && lower_plain(@sl_ret_neg[..], prog, mono, 1, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
     let ok_br: bool = ok_sl_ret_pos && ok_sl_ret_neg;
 
     // 2. Slice field `.length` and `[idx]` in contract + body (positive + negative twin).
     let sl_pos: [u8; 104] = "data Req<'a> { out: @'a [u8]; } machine ok<'a>(r: Req<'a>) -> u8 requires r.out.length >= 2 { r.out[1] }";
-    let ok_sl_pos: bool = |index|::scan_file(@sl_pos[..], ts, prog)
-        && lower_plain(@sl_pos[..], prog, mono, 2, ts, ir) && ir.ok;
+    let ok_sl_pos: bool = |index|::scan_file(@sl_pos[..], ts, prog) && lower_plain(@sl_pos[..], prog, mono, 2, ts, ir) && ir.ok;
     let sl_neg: [u8; 78] = "data Req<'a> { out: @'a [u8]; } machine bad<'a>(r: Req<'a>) -> u8 { r.out[1] }";
-    let ok_sl_neg: bool = |index|::scan_file(@sl_neg[..], ts, prog)
-        && lower_plain(@sl_neg[..], prog, mono, 2, ts, ir) && ir.ok
-        && !|chk|::check_machine(prog, ir, @mutable cs);
+    let ok_sl_neg: bool = |index|::scan_file(@sl_neg[..], ts, prog) && lower_plain(@sl_neg[..], prog, mono, 2, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
 
     // 3. Domain-qualified sum variant payload preserves domain qualification & assumes predicate (positive + negative twin).
     let sum_dom_pos: [u8; 174] = "domain u64::Pos requires self > 0; data Opt { case None; case Full(v: u64 in Pos); } machine ok(o: Opt) -> u64 { match o { Opt::None -> 0, Opt::Full(v) -> (v as -Pos) - 1 } }";
-    let ok_sd_pos: bool = |index|::scan_file(@sum_dom_pos[..], ts, prog)
-        && lower_plain(@sum_dom_pos[..], prog, mono, 3, ts, ir) && ir.ok
-        && |chk|::check_machine(prog, ir, @mutable cs);
+    let ok_sd_pos: bool = |index|::scan_file(@sum_dom_pos[..], ts, prog) && lower_plain(@sum_dom_pos[..], prog, mono, 3, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
     let sum_dom_neg: [u8; 144] = "domain u64::Pos requires self > 0; data Opt { case None; case Full(v: u64 in Pos); } machine bad() -> Opt { let x: Opt = Opt::Full { v: 1 }; x }";
-    let ok_sd_neg: bool = |index|::scan_file(@sum_dom_neg[..], ts, prog)
-        && !lower_plain(@sum_dom_neg[..], prog, mono, 3, ts, ir) && !ir.ok;
+    let ok_sd_neg: bool = |index|::scan_file(@sum_dom_neg[..], ts, prog) && !lower_plain(@sum_dom_neg[..], prog, mono, 3, ts, ir) && !ir.ok;
 
     // 4. Contract helper with borrowed-array parameter (`installed(@x)`) proves bounds (positive + negative twin).
     let hlp_pos: [u8; 127] = "machine ok_arr(a: @[u64; 2]) -> bool { a[0] == 7 } machine check_a(x: [u64; 2]) -> u64 requires ok_arr(@x) == true { x[0] - 7 }";
-    let ok_hlp_pos: bool = |index|::scan_file(@hlp_pos[..], ts, prog)
-        && lower_plain(@hlp_pos[..], prog, mono, 2, ts, ir) && ir.ok
-        && |chk|::check_machine(prog, ir, @mutable cs);
+    let ok_hlp_pos: bool = |index|::scan_file(@hlp_pos[..], ts, prog) && lower_plain(@hlp_pos[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
     let hlp_neg: [u8; 97] = "machine ok_arr(a: @[u64; 2]) -> bool { a[0] == 7 } machine bad_a(x: [u64; 2]) -> u64 { x[0] - 7 }";
-    let ok_hlp_neg: bool = |index|::scan_file(@hlp_neg[..], ts, prog)
-        && lower_plain(@hlp_neg[..], prog, mono, 2, ts, ir) && ir.ok
-        && !|chk|::check_machine(prog, ir, @mutable cs);
+    let ok_hlp_neg: bool = |index|::scan_file(@hlp_neg[..], ts, prog) && lower_plain(@hlp_neg[..], prog, mono, 2, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
 
     ok_br && ok_sl_pos && ok_sl_neg && ok_sd_pos && ok_sd_neg && ok_hlp_pos && ok_hlp_neg
 }
 
-machine lower_resources_borrows_and_slices(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR)
+machine lower_resources_borrows_and_slices(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
     satisfies LowerTests::run
     crashes? Trap
     terminates?
 {
     require_true(test_resources_borrows_and_slices(ts, prog, mono, ir));
+}
+
+machine test_wave8b_contracts_and_indexing(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+
+    // 1. Float bit-recast `$(@v as @u32)` in contract postcondition (positive + negative twin).
+    let fb_pos: [u8; 80] = "machine to_bits(v: f32) -> u32 ensures result == $(@v as @u32) { $(@v as @u32) }";
+    let ok_fb_pos: bool = |index|::scan_file(@fb_pos[..], ts, prog) && lower_plain(@fb_pos[..], prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
+    let fb_neg: [u8; 72] = "machine bad_bits(v: f32) -> u32 ensures result == $(@v as @u32) { 0u32 }";
+    let ok_fb_neg: bool = |index|::scan_file(@fb_neg[..], ts, prog) && lower_plain(@fb_neg[..], prog, mono, 1, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
+
+    // 2. Parameterized domain membership `b in Mark<Tag>` in contract (positive + negative twin).
+    let dm_pos: [u8; 127] = "data Tag {} data Box { x: u64; } domain<T> Box::Mark<T>; machine ok(b: Box in Mark<Tag>) -> u64 requires b in Mark<Tag> { b.x }";
+    let s_dp: bool = |index|::scan_file(@dm_pos[..], ts, prog);
+    let d_dp: u64 = find_last_machine_did(prog);
+    let ok_dm_pos: bool = s_dp && lower_plain(@dm_pos[..], prog, mono, d_dp, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs);
+    let dm_neg: [u8; 117] = "data Tag {} data Box { x: u64; } domain<T> Box::Mark<T>; machine bad(b: Box) -> Box ensures result in Mark<Tag> { b }";
+    let s_dn: bool = |index|::scan_file(@dm_neg[..], ts, prog);
+    let d_dn: u64 = find_last_machine_did(prog);
+    let ok_dm_neg: bool = s_dn && lower_plain(@dm_neg[..], prog, mono, d_dn, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs);
+
+    // 3. Narrow unsigned index vs `.length` in contract (positive + negative twin).
+    let ul_pos: [u8; 87] = "machine ok_len(items: @[u8], idx: u32) -> u8 requires idx < items.length { items[idx] }";
+    let ok_ul_pos: bool = |index|::scan_file(@ul_pos[..], ts, prog) && lower_plain(@ul_pos[..], prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
+    let ul_neg: [u8; 60] = "machine bad_len(items: @[u8], idx: u32) -> u8 { items[idx] }";
+    let ok_ul_neg: bool = |index|::scan_file(@ul_neg[..], ts, prog) && lower_plain(@ul_neg[..], prog, mono, 1, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    );
+
+    // 4. Const array alias with folded element expression (positive + negative twin).
+    let ca_pos: [u8; 92] = "const SRC: [u64; 1] = [3 + 0]; const ALIAS: [u64; 1] = SRC; machine ok() -> u64 { ALIAS[0] }";
+    let s_cp: bool = |index|::scan_file(@ca_pos[..], ts, prog);
+    let d_cp: u64 = find_last_machine_did(prog);
+    let ok_ca_pos: bool = s_cp && lower_plain(@ca_pos[..], prog, mono, d_cp, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs);
+    let ca_neg: [u8; 93] = "const SRC: [u64; 1] = [3 + 0]; const ALIAS: [u64; 1] = SRC; machine bad() -> u64 { ALIAS[1] }";
+    let s_cn: bool = |index|::scan_file(@ca_neg[..], ts, prog);
+    let d_cn: u64 = find_last_machine_did(prog);
+    let ok_ca_neg: bool = s_cn && lower_plain(@ca_neg[..], prog, mono, d_cn, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs);
+
+    ok_fb_pos && ok_fb_neg && ok_dm_pos && ok_dm_neg && ok_ul_pos && ok_ul_neg && ok_ca_pos && ok_ca_neg
+}
+
+machine lower_wave8b_contracts_and_indexing(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_wave8b_contracts_and_indexing(ts, prog, mono, ir));
 }
