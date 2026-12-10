@@ -1,0 +1,249 @@
+// Port of `source-rust/subsystems/compiler/psi/types/opaque_storage.rs`.
+
+public const SHAPE_OPAQUE: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_SCALAR: u8 = 2u8;
+
+public const OPAQUE_OK: u8 = 0u8;
+public const OPAQUE_ERR_MISSING_DECL: u8 = 1u8;
+public const OPAQUE_ERR_REORDERED: u8 = 2u8;
+public const OPAQUE_ERR_VISIBLE_CARRIER_OR_PRED: u8 = 3u8;
+public const OPAQUE_ERR_CHANGED_DURING_CHECK: u8 = 4u8;
+
+public data StructuralTypeRow [copy] {
+    id: u64;
+    shape_kind: u8;
+    has_scalar_restriction: bool;
+    restriction_tag: u32;
+    requires_len: u64;
+    has_quotient_carrier: bool;
+}
+
+public data SavedOpaqueShape [copy] {
+    index: u64;
+    id: u64;
+    shape_kind: u8;
+    has_scalar_restriction: bool;
+    restriction_tag: u32;
+}
+
+public data SavedOpaqueShapes [copy] {
+    status: u8;
+    len: u64;
+    items: [SavedOpaqueShape; 16];
+}
+
+machine bsearch_type_id(
+    types: @[StructuralTypeRow],
+    lo: u64,
+    hi: u64,
+    id: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= types.length
+    terminates?
+{
+    transition lo == hi {
+        true -> types.length,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: u64 = types[mid].id;
+            transition cur == id {
+                true -> mid,
+                false -> {
+                    transition cur < id {
+                        true -> bsearch_type_id(types, mid + 1u64, hi, id),
+                        false -> bsearch_type_id(types, lo, mid, id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_opaque_step(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    opaque_ids: @[u64],
+    idx: u64,
+    opaque_len: u64,
+    has_prev: bool,
+    prev_index: u64,
+    out: @mutable [SavedOpaqueShape]
+) -> u8
+    requires types_len <= types.length
+    requires idx <= opaque_len
+    requires opaque_len <= opaque_ids.length
+    requires opaque_len <= out.length
+    terminates?
+{
+    transition idx == opaque_len {
+        true -> OPAQUE_OK,
+        false -> {
+            let target_id: u64 = opaque_ids[idx];
+            let found: u64 = bsearch_type_id(types, 0u64, types_len, target_id);
+            transition found < types_len {
+                false -> OPAQUE_ERR_MISSING_DECL,
+                true -> {
+                    transition has_prev && prev_index >= found {
+                        true -> OPAQUE_ERR_REORDERED,
+                        false -> {
+                            let row: StructuralTypeRow = types[found];
+                            transition row.requires_len != 0u64 || row.has_quotient_carrier {
+                                true -> OPAQUE_ERR_VISIBLE_CARRIER_OR_PRED,
+                                false -> {
+                                    out[idx] = SavedOpaqueShape {
+                                        index: found,
+                                        id: row.id,
+                                        shape_kind: row.shape_kind,
+                                        has_scalar_restriction: row.has_scalar_restriction,
+                                        restriction_tag: row.restriction_tag
+                                    };
+                                    plan_opaque_step(types, types_len, opaque_ids, idx + 1u64, opaque_len, true, found, out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_hide_step(
+    types: @mutable [StructuralTypeRow],
+    types_len: u64,
+    saved: @[SavedOpaqueShape],
+    idx: u64,
+    len: u64
+) -> bool
+    requires types_len <= types.length
+    requires idx <= len
+    requires len <= saved.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let s: SavedOpaqueShape = saved[idx];
+            let slot: u64 = s.index;
+            transition slot < types_len {
+                false -> false,
+                true -> {
+                    types[slot].shape_kind = SHAPE_OPAQUE;
+                    types[slot].has_scalar_restriction = false;
+                    types[slot].restriction_tag = 0u32;
+                    apply_hide_step(types, types_len, saved, idx + 1u64, len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::take_opaque_storage_shapes`.
+public machine take_opaque_storage_shapes(
+    types: @mutable [StructuralTypeRow],
+    types_len: u64,
+    opaque_ids: @[u64],
+    opaque_len: u64
+) -> SavedOpaqueShapes
+    requires types_len <= types.length
+    requires opaque_len <= opaque_ids.length
+    requires opaque_len <= 16u64
+    terminates?
+{
+    mutable items: [SavedOpaqueShape; 16];
+    let st: u8 = plan_opaque_step(types, types_len, opaque_ids, 0u64, opaque_len, false, 0u64, @mutable items[..]);
+    transition st != OPAQUE_OK {
+        true -> SavedOpaqueShapes { status: st, len: 0u64, items: items },
+        false -> {
+            _ = apply_hide_step(types, types_len, @items[..], 0u64, opaque_len);
+            SavedOpaqueShapes { status: OPAQUE_OK, len: opaque_len, items: items }
+        }
+    }
+}
+
+machine verify_restore_step(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    saved: @[SavedOpaqueShape],
+    idx: u64,
+    len: u64
+) -> bool
+    requires types_len <= types.length
+    requires idx <= len
+    requires len <= saved.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let s: SavedOpaqueShape = saved[idx];
+            let slot: u64 = s.index;
+            transition slot < types_len {
+                false -> false,
+                true -> {
+                    let row: StructuralTypeRow = types[slot];
+                    transition row.id != s.id || row.shape_kind != SHAPE_OPAQUE || row.has_scalar_restriction {
+                        true -> false,
+                        false -> verify_restore_step(types, types_len, saved, idx + 1u64, len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_restore_step(
+    types: @mutable [StructuralTypeRow],
+    types_len: u64,
+    saved: @[SavedOpaqueShape],
+    idx: u64,
+    len: u64
+) -> bool
+    requires types_len <= types.length
+    requires idx <= len
+    requires len <= saved.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let s: SavedOpaqueShape = saved[idx];
+            let slot: u64 = s.index;
+            transition slot < types_len {
+                false -> false,
+                true -> {
+                    types[slot].shape_kind = s.shape_kind;
+                    types[slot].has_scalar_restriction = s.has_scalar_restriction;
+                    types[slot].restriction_tag = s.restriction_tag;
+                    apply_restore_step(types, types_len, saved, idx + 1u64, len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OpaqueStorageShapes::restore`.
+public machine restore_opaque_storage_shapes(
+    saved: SavedOpaqueShapes,
+    types: @mutable [StructuralTypeRow],
+    types_len: u64
+) -> u8
+    requires types_len <= types.length
+    terminates?
+{
+    let n: u64 = saved.len;
+    transition n <= 16u64 {
+        false -> OPAQUE_ERR_CHANGED_DURING_CHECK,
+        true -> {
+            transition !verify_restore_step(types, types_len, @saved.items[..], 0u64, n) {
+                true -> OPAQUE_ERR_CHANGED_DURING_CHECK,
+                false -> {
+                    _ = apply_restore_step(types, types_len, @saved.items[..], 0u64, n);
+                    OPAQUE_OK
+                }
+            }
+        }
+    }
+}
