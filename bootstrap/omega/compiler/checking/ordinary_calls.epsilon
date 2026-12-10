@@ -20,7 +20,21 @@ machine OmegaScalarCompiler::check_ordinary_call(
     machine contract() {
         transition self.stable_predicate(caller, self.value_guard.condition) {
             1 -> obligation(self.value_guard.condition, self.value_guard.truth)
-            _ -> obligation(-1, 0)
+            _ -> stable_conjuncts()
+        }
+    }
+    machine stable_conjuncts() {
+        let outer: OmegaBranchFact = self.value_guard;
+        let prev_first: i32 = self.first_operand_fact;
+        let prev_count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(caller);
+        let cond: i32 = self.value_guard.condition;
+        let truth: i32 = self.value_guard.truth;
+        let ok: i32 = self.check_call_bounds(source, caller, before, first, count, target, cond, truth, coordinate);
+        self.restore_branch_scope(outer, prev_first, prev_count);
+        transition ok {
+            1 -> edge(cond, truth)
+            _ -> return 0
         }
     }
     machine obligation(condition: i32, truth: i32) {

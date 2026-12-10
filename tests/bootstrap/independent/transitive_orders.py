@@ -3865,6 +3865,116 @@ machine main() -> u8 { let _: u64 = bad(10, 4, 2); 0 }
     )
 
 
+def ordinary_call_stable_conjunct_and_mut_slice_len_cases():
+    pos_src = rb"""
+machine is_cont(b: u8) -> bool { (b & 192u8) == 128u8 }
+
+machine check_third(bytes: @[u8], p2: u64, end: u64) -> bool
+    requires p2 < end && end <= bytes.length
+{
+    is_cont(bytes[p2])
+}
+
+machine check_second(bytes: @[u8], p1: u64, end: u64, b0: u8, b1: u8) -> bool
+    requires p1 < end && end <= bytes.length
+{
+    let p2: u64 = p1 + 1;
+    let b1_ok: bool = match b0 == 240u8 {
+        true -> b1 >= 144u8 && b1 <= 191u8,
+        _ -> is_cont(b1)
+    };
+    match b1_ok && p2 < end {
+        true -> check_third(bytes, p2, end),
+        _ -> false
+    }
+}
+
+machine write_rest(out: @mutable [u8], pos: u64) -> u64
+    requires pos <= out.length
+{
+    match pos < out.length {
+        true -> {
+            out[pos] = 66u8;
+            pos + 1
+        },
+        _ -> pos
+    }
+}
+
+machine start_write(out: @mutable [u8]) -> u64
+    requires out.length >= 2
+{
+    out[0] = 65u8;
+    write_rest(out, 1)
+}
+
+machine main() -> u8 {
+    mutable u: [u8; 3];
+    u[0] = 240u8; u[1] = 150u8; u[2] = 128u8;
+    let ok: bool = check_second(@u[0..3], 1, 3, 240u8, 150u8);
+    mutable out: [u8; 4];
+    let n: u64 = start_write(@mutable out[0..4]);
+    match ok && n == 2 && out[0] == 65u8 && out[1] == 66u8 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_mut_conj = rb"""
+machine is_cont(b: u8) -> bool { (b & 192u8) == 128u8 }
+machine need_lt(bytes: @[u8], idx: u64, end: u64) -> bool
+    requires idx < end && end <= bytes.length
+{
+    is_cont(bytes[idx])
+}
+machine bad(bytes: @[u8], end: u64, b1: u8) -> bool
+    requires end <= bytes.length
+{
+    mutable idx: u64 = 0;
+    let ok: bool = is_cont(b1);
+    match ok && idx < end {
+        true -> need_lt(bytes, idx, end),
+        _ -> false
+    }
+}
+machine main() -> u8 {
+    mutable u: [u8; 2];
+    let _: bool = bad(@u[0..2], 2, 128u8);
+    0
+}
+"""
+    neg_mut_slice_oob = rb"""
+machine write_rest(out: @mutable [u8], pos: u64) -> u64
+    requires pos <= out.length
+{
+    pos
+}
+machine bad(out: @mutable [u8]) -> u64
+    requires out.length >= 1
+{
+    out[0] = 65u8;
+    write_rest(out, 2)
+}
+machine main() -> u8 {
+    mutable out: [u8; 2];
+    let _: u64 = bad(@mutable out[0..2]);
+    0
+}
+"""
+    return (
+        [
+            ("ordinary-call-stable-conjunct-and-mut-slice-len",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("ordinary-call-mutable-conjunct-refused",
+             encode([("app", 0)], [], [(0, neg_mut_conj)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mut-slice-length-exceeded-after-write-refused",
+             encode([("app", 0)], [], [(0, neg_mut_slice_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3982,4 +4092,7 @@ if __name__ == "__main__":
     si_pos2, si_neg2 = statement_arm_impure_conjunct_and_entry_u64_cases()
     programs.extend(si_pos2)
     refusals.extend(si_neg2)
+    oc_pos, oc_neg = ordinary_call_stable_conjunct_and_mut_slice_len_cases()
+    programs.extend(oc_pos)
+    refusals.extend(oc_neg)
     run_cases(__doc__, programs, refusals)
