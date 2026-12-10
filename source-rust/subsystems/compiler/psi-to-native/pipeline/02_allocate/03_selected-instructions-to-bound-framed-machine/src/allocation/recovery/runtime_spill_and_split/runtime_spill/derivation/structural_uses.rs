@@ -24,10 +24,10 @@ pub(super) fn resolve_structural_uses(
         |count: usize| u64::try_from(count).map_err(|_| RuntimeSpillError::IdentityOverflow);
     let mut steps_val = *steps;
     if !structural_uses.is_empty() {
-        let mut chunk_loads: std::collections::BTreeMap<
+        let mut chunk_loads: Vec<(
             (EdgeId, PlaceId),
-            Vec<&selected_instructions::SelectedMemoryAccess>,
-        > = std::collections::BTreeMap::new();
+            &selected_instructions::SelectedMemoryAccess,
+        )> = Vec::new();
         for access in &function.memory_accesses {
             if let SelectedMemoryAccessOrigin::Edge(edge) = access.origin
                 && matches!(
@@ -36,23 +36,24 @@ pub(super) fn resolve_structural_uses(
                         | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
                 )
             {
-                chunk_loads
-                    .entry((edge, access.place))
-                    .or_default()
-                    .push(access);
+                chunk_loads.push(((edge, access.place), access));
             }
         }
-        for accesses in chunk_loads.values_mut() {
-            accesses.sort_by_key(|access| access.byte_offset);
-        }
+        chunk_loads.sort_unstable_by_key(|&(key, access)| (key, access.byte_offset));
+        let accesses_for = |edge: EdgeId, place: PlaceId| {
+            let key = (edge, place);
+            let start = chunk_loads.partition_point(|&(entry_key, _)| entry_key < key);
+            let end = start
+                + chunk_loads[start..]
+                    .iter()
+                    .take_while(|&&(entry_key, _)| entry_key == key)
+                    .count();
+            &chunk_loads[start..end]
+        };
         steps_val = structural_uses
             .iter()
             .try_fold(function_scan, |total, pending| {
-                total.checked_add(
-                    chunk_loads
-                        .get(&(pending.edge, pending.place))
-                        .map_or(0, Vec::len),
-                )
+                total.checked_add(accesses_for(pending.edge, pending.place).len())
             })
             .and_then(|walks| steps_val.checked_add(walks))
             .ok_or(RuntimeSpillError::IdentityOverflow)?;
@@ -65,15 +66,16 @@ pub(super) fn resolve_structural_uses(
                 use_positions[pending.block].end_of_block = true;
                 continue;
             }
-            let Some(accesses) = chunk_loads.get(&(pending.edge, pending.place)) else {
+            let accesses = accesses_for(pending.edge, pending.place);
+            if accesses.is_empty() {
                 return Err(RuntimeSpillError::UnsupportedUse);
-            };
+            }
             let block = &function.blocks[pending.block];
             let mut positions = Vec::with_capacity(accesses.len());
             let mut read_instructions = Vec::with_capacity(accesses.len());
             let mut pinned = false;
             let mut offset = 0u32;
-            for access in accesses.iter().filter(|access| {
+            for &(_, access) in accesses.iter().filter(|&&(_, access)| {
                 access.byte_offset >= pending.source_byte_offset
                     && access.byte_offset - pending.source_byte_offset < pending.byte_size
                     && pending.source_read_roles.contains(&access.role)
@@ -135,13 +137,6 @@ pub(super) fn resolve_structural_uses(
                 if access.byte_offset != source_offset || access.byte_count != u32::from(width) {
                     return Err(RuntimeSpillError::UnsupportedUse);
                 }
-                let Some(index) = function
-                    .blocks
-                    .instruction_index_in_block(pending.block, access.instruction)
-                else {
-                    return Err(RuntimeSpillError::UnsupportedUse);
-                };
-                let instruction = &block.instructions[index];
                 let expected_kind = match width {
                     8 => SelectedInstructionKind::Load64 {
                         byte_offset: source_offset,

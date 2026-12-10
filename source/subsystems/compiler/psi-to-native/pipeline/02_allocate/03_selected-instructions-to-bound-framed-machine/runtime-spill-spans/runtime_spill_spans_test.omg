@@ -1,0 +1,191 @@
+use runtime_spill_spans.omg as sp;
+
+public trait RuntimeSpillSpansTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_surviving_home_and_unit_write_crossing_spans()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+    terminates?
+{
+    // Three allocatable views covering units 0, 1, 2 (mask 0b111 = 7).
+    let views: [|sp|::AllocatableViewRow; 3] = [
+        |sp|::AllocatableViewRow { allocatable: true, unit_mask: 1u64 },
+        |sp|::AllocatableViewRow { allocatable: true, unit_mask: 2u64 },
+        |sp|::AllocatableViewRow { allocatable: true, unit_mask: 4u64 }
+    ];
+    // Unit 0 is base-excluded; views 1 and 2 remain available.
+    require_ok(|sp|::surviving_home_exists_mask(@views[..], 1u64));
+    require_ok(!|sp|::surviving_home_exists_mask(@views[..], 7u64));
+
+    // Block with:
+    // 0: unpinned use (opens span)
+    // 1: clobbers unit 1 -> trial_mask = 0b010, base|trial = 0b011 -> view 2 survives! (crossed)
+    // 2: clobbers unit 2 -> trial_mask = 0b110, base|trial = 0b111 -> no survivor! (closes span)
+    // 3: unpinned use (re-opens span)
+    // 4: redefinition (resets span & closes)
+    // 5: unpinned use (last unpinned)
+    let insts: [|sp|::InstUnitSummary; 6] = [
+        |sp|::InstUnitSummary {
+            is_unpinned_use: true,
+            is_redefinition: false,
+            written_unit_mask: 0u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: false,
+            written_unit_mask: 2u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: false,
+            written_unit_mask: 4u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: true,
+            is_redefinition: false,
+            written_unit_mask: 0u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: true,
+            written_unit_mask: 0u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: true,
+            is_redefinition: false,
+            written_unit_mask: 0u64
+        }
+    ];
+    mutable crossed: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let n_crossed: u64 = |sp|::collect_crossed_unit_writes(
+        @views[..],
+        @insts[..],
+        7u64,
+        1u64,
+        |sp|::POLICY_UNIT_WRITE_CROSSING,
+        true,
+        0u64,
+        5u64,
+        false,
+        @mutable crossed[..]
+    );
+    require_ok(n_crossed == 1u64);
+    require_ok(crossed[0u64] == 1u64);
+
+    // Span closes must include inst 2 (uncrossed class-unit write) and inst 4 (redefinition), not inst 1.
+    mutable closes: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let n_closes: u64 = |sp|::build_block_span_closes(@insts[..], 7u64, @crossed[..], n_crossed, @mutable closes[..]);
+    require_ok(n_closes == 2u64);
+    require_ok(closes[0u64] == 2u64);
+    require_ok(closes[1u64] == 4u64);
+}
+
+public machine test_structural_chunk_load_decomposition_and_dedicated_reload()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+    terminates?
+{
+    // 13 bytes decomposes into 8 + 4 + 1.
+    require_ok(|sp|::next_chunk_width(13u32, 0u32) == 8u8);
+    require_ok(|sp|::next_chunk_width(13u32, 8u32) == 4u8);
+    require_ok(|sp|::next_chunk_width(13u32, 12u32) == 1u8);
+    require_ok(|sp|::next_chunk_width(13u32, 13u32) == 0u8);
+
+    // 13-byte structural argument starting at source_byte_offset=16, inst positions 5, 6, 7.
+    let records: [|sp|::ChunkLoadRecord; 4] = [
+        |sp|::ChunkLoadRecord {
+            edge_id: 1u32,
+            place_id: 9u32,
+            inst_pos: 2u64,
+            byte_offset: 0u32,
+            byte_count: 8u32,
+            load_kind: |sp|::LOAD_KIND_LOAD64,
+            pinned: false,
+            uses_victim_addr: true
+        },
+        |sp|::ChunkLoadRecord {
+            edge_id: 3u32,
+            place_id: 4u32,
+            inst_pos: 5u64,
+            byte_offset: 16u32,
+            byte_count: 8u32,
+            load_kind: |sp|::LOAD_KIND_LOAD64,
+            pinned: false,
+            uses_victim_addr: true
+        },
+        |sp|::ChunkLoadRecord {
+            edge_id: 3u32,
+            place_id: 4u32,
+            inst_pos: 6u64,
+            byte_offset: 24u32,
+            byte_count: 4u32,
+            load_kind: |sp|::LOAD_KIND_LOAD32,
+            pinned: false,
+            uses_victim_addr: true
+        },
+        |sp|::ChunkLoadRecord {
+            edge_id: 3u32,
+            place_id: 4u32,
+            inst_pos: 7u64,
+            byte_offset: 28u32,
+            byte_count: 1u32,
+            load_kind: |sp|::LOAD_KIND_LOAD8,
+            pinned: false,
+            uses_victim_addr: true
+        }
+    ];
+    let early_closes: [u64; 1] = [3u64];
+    let ok_shared: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@records[..], 3u32, 4u32, 16u32, 13u32, true, @early_closes[..], 1u64);
+    require_ok(ok_shared.valid);
+    require_ok(!ok_shared.dedicated_reload);
+    require_ok(ok_shared.matched_loads == 3u64);
+    require_ok(ok_shared.first_pos == 5u64);
+
+    // If a span close occurs at or after first_pos (6 >= 5), dedicated_reload must be forced.
+    let late_closes: [u64; 1] = [6u64];
+    let ok_ded: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@records[..], 3u32, 4u32, 16u32, 13u32, true, @late_closes[..], 1u64);
+    require_ok(ok_ded.valid);
+    require_ok(ok_ded.dedicated_reload);
+
+    // Zero-sized structural use always demands a dedicated reload.
+    let zst: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@records[..], 3u32, 4u32, 0u32, 0u32, true, @early_closes[..], 0u64);
+    require_ok(zst.valid);
+    require_ok(zst.dedicated_reload);
+}
+
+public machine test_structural_copy_bytes_and_mismatch_rejection()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+    terminates?
+{
+    let copy_ok: [|sp|::ChunkLoadRecord; 1] = [|sp|::ChunkLoadRecord { edge_id: 2u32, place_id: 7u32, inst_pos: 10u64, byte_offset: 8u32, byte_count: 32u32, load_kind: |sp|::LOAD_KIND_COPY_BYTES, pinned: true, uses_victim_addr: true }];
+    let no_closes: [u64; 1] = [0u64];
+    let res: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@copy_ok[..], 2u32, 7u32, 8u32, 32u32, false, @no_closes[..], 0u64);
+    require_ok(res.valid);
+    // Single CopyBytes load does not force dedicated_reload even when pinned/!shared_reload.
+    require_ok(!res.dedicated_reload);
+    require_ok(res.matched_loads == 1u64);
+
+    // Wrong chunk width (Load32 instead of Load64 for 8-byte window) must fail closed.
+    let bad_chunk: [|sp|::ChunkLoadRecord; 1] = [|sp|::ChunkLoadRecord { edge_id: 2u32, place_id: 7u32, inst_pos: 10u64, byte_offset: 8u32, byte_count: 4u32, load_kind: |sp|::LOAD_KIND_LOAD32, pinned: false, uses_victim_addr: true }];
+    let bad: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@bad_chunk[..], 2u32, 7u32, 8u32, 8u32, true, @no_closes[..], 0u64);
+    require_ok(!bad.valid);
+}

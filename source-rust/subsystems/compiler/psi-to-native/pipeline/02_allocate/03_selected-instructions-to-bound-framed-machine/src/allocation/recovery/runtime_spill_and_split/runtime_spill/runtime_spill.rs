@@ -28,7 +28,6 @@ pub(crate) use dominance::{BlockDominance, require_dominated_uses};
 pub use rewrite::{
     spill_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,
 };
-use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeSpillSpanPolicy {
@@ -262,9 +261,9 @@ pub(crate) fn next_chunk(byte_size: u32, offset: u32) -> Option<u8> {
 pub(crate) fn surviving_home_exists(
     environment: &ValidatedTargetRegisterEnvironment,
     class: RegisterClassId,
-    implicit_use_units: &BTreeSet<RegisterUnitId>,
-    pinned_units: &BTreeSet<RegisterUnitId>,
-    written_units: &BTreeSet<RegisterUnitId>,
+    implicit_use_units: &[RegisterUnitId],
+    pinned_units: &[RegisterUnitId],
+    written_units: &[RegisterUnitId],
 ) -> bool {
     let reserved = environment.reservations().reserved_units();
     let physical = environment.physical().model();
@@ -286,9 +285,9 @@ pub(crate) fn surviving_home_exists(
                                 .chain(&view.write_units)
                                 .all(|unit| reserved.binary_search(unit).is_err())
                             && view.units.iter().all(|unit| {
-                                !implicit_use_units.contains(unit)
-                                    && !pinned_units.contains(unit)
-                                    && !written_units.contains(unit)
+                                implicit_use_units.binary_search(unit).is_err()
+                                    && pinned_units.binary_search(unit).is_err()
+                                    && written_units.binary_search(unit).is_err()
                             })
                     })
             })
