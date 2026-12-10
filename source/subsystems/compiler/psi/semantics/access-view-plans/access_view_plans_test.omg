@@ -1,0 +1,359 @@
+use access_view_plans.omg as avp;
+
+public trait AccessViewPlansTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine plain_decl(
+    shape: u32
+) -> |avp|::TypeDecl {
+    |avp|::TypeDecl {
+        shape: shape,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: true,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+public machine test_lifecycle_and_field_leaf()
+    satisfies AccessViewPlansTests::run
+    crashes? Trap
+{
+    let k1: |avp|::LifecyclePlanKey = |avp|::LifecyclePlanKey {
+        schema: 1u64,
+        schema_identity: 10u64,
+        policy_identity: 20u64,
+        policy_plan_machine_identity: 30u64,
+        placement_fingerprint: 40u64
+    };
+    let k2: |avp|::LifecyclePlanKey = |avp|::LifecyclePlanKey {
+        schema: 1u64,
+        schema_identity: 10u64,
+        policy_identity: 20u64,
+        policy_plan_machine_identity: 30u64,
+        placement_fingerprint: 41u64
+    };
+    require_true(|avp|::access_view_matches_lifecycle(k1, k1));
+    require_true(!|avp|::access_view_matches_lifecycle(k1, k2));
+
+    // Catalog (1-based):
+    // 1: PrimitiveScalar(tag=7)
+    // 2: FixedArray { elem: 1, len: 4 } (source)
+    // 3: Record(Accessor, fields_empty=true) (accessor leaf)
+    // 4: FixedArray { elem: 3, len: 4 } (accessor wrapper)
+    // 5: FixedArray { elem: 3, len: 8 } (mismatched length)
+    // 6: FixedArray { elem: 6, len: 4 } (self-cycle)
+    let mut_t1: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_PRIMITIVE_SCALAR,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: true,
+        multiplicity: 0u32,
+        scalar_tag: 7u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t2: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_FIXED_ARRAY,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: true,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: true,
+        array_len: 4u64,
+        array_element: 1u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t3: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_RECORD,
+        storage: |avp|::STORAGE_ACCESSOR,
+        is_copyable: false,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t4: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_FIXED_ARRAY,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: false,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: true,
+        array_len: 4u64,
+        array_element: 3u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t5: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_FIXED_ARRAY,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: false,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: true,
+        array_len: 8u64,
+        array_element: 3u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t6: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_FIXED_ARRAY,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: false,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: true,
+        array_len: 4u64,
+        array_element: 6u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let types: [|avp|::TypeDecl; 6] = [mut_t1, t2, t3, t4, t5, t6];
+
+    let r_ok: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], 6u64, false, 0u32, 2u64, 4u64);
+    require_true(r_ok.status == |avp|::LEAF_OK);
+    require_true(r_ok.is_scalar);
+    require_true(r_ok.scalar_tag == 7u32);
+    require_true(r_ok.accessor_leaf == 3u64);
+
+    let r_mismatch: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], 6u64, false, 0u32, 2u64, 5u64);
+    require_true(r_mismatch.status == |avp|::LEAF_ERR_SCHEMA_MISMATCH);
+
+    let r_cycle: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], 6u64, false, 0u32, 6u64, 6u64);
+    require_true(r_cycle.status == |avp|::LEAF_ERR_ACCESSOR_MISSING);
+
+    require_true(|avp|::is_access_projection_shape(@types[..], 6u64, 4u64));
+    require_true(|avp|::is_access_projection_shape(@types[..], 6u64, 3u64));
+    require_true(!|avp|::is_access_projection_shape(@types[..], 6u64, 2u64));
+    require_true(!|avp|::is_access_projection_shape(@types[..], 6u64, 6u64));
+
+    require_true(|avp|::contains_accessor_leaf(@types[..], 6u64, 4u64, 3u64));
+    require_true(!|avp|::contains_accessor_leaf(@types[..], 6u64, 2u64, 3u64));
+}
+
+public machine test_signatures_order_and_carrier_reach()
+    satisfies AccessViewPlansTests::run
+    crashes? Trap
+{
+    // Types:
+    // 1: copyable plain record (mult=0)
+    // 2: non-copyable affine record (mult=1)
+    // 3: AccessView record
+    // 4: plain record wrapping [3] (child 0)
+    // 5: zero-length array of 3 -> does NOT contain carrier
+    // 6: non-zero array of 3 -> DOES contain carrier
+    let t1: |avp|::TypeDecl = plain_decl(|avp|::SHAPE_RECORD);
+    let t2: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_RECORD,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: false,
+        multiplicity: 1u32,
+        scalar_tag: 0u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t3: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_RECORD,
+        storage: |avp|::STORAGE_ACCESS_VIEW,
+        is_copyable: false,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t4: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_RECORD,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: false,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: false,
+        child_start: 0u64,
+        child_len: 1u64
+    };
+    let t5: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_FIXED_ARRAY,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: true,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: true,
+        array_len: 0u64,
+        array_element: 3u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t6: |avp|::TypeDecl = |avp|::TypeDecl {
+        shape: |avp|::SHAPE_FIXED_ARRAY,
+        storage: |avp|::STORAGE_PLAIN,
+        is_copyable: false,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: true,
+        array_len: 2u64,
+        array_element: 3u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let types: [|avp|::TypeDecl; 6] = [t1, t2, t3, t4, t5, t6];
+    let children: [u64; 1] = [3u64];
+
+    // Scalar Read vs Write signatures.
+    let scalar_read: |avp|::BoundarySigDesc = |avp|::BoundarySigDesc {
+        is_callable_role: true,
+        is_normal_return: true,
+        param_count: 1u32,
+        param0_kind: |avp|::BPARAM_STRUCTURAL,
+        param1_kind: 0u32,
+        scalar_param_count: 0u32,
+        scalar_param0_tag: 0u32,
+        structural_param_count: 1u32,
+        struct_param1_type: 0u64,
+        struct_param1_access: 0u32,
+        struct_param1_mult: 0u32,
+        result_kind: |avp|::BRES_SCALAR,
+        result_scalar_tag: 5u32,
+        result_struct_type: 0u64,
+        result_struct_mult: 0u32,
+        result_quals_empty: true
+    };
+    let scalar_write: |avp|::BoundarySigDesc = |avp|::BoundarySigDesc {
+        is_callable_role: true,
+        is_normal_return: true,
+        param_count: 2u32,
+        param0_kind: |avp|::BPARAM_STRUCTURAL,
+        param1_kind: |avp|::BPARAM_SCALAR,
+        scalar_param_count: 1u32,
+        scalar_param0_tag: 5u32,
+        structural_param_count: 1u32,
+        struct_param1_type: 0u64,
+        struct_param1_access: 0u32,
+        struct_param1_mult: 0u32,
+        result_kind: |avp|::BRES_UNIT,
+        result_scalar_tag: 0u32,
+        result_struct_type: 0u64,
+        result_struct_mult: 0u32,
+        result_quals_empty: true
+    };
+    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, scalar_read, |avp|::ACCESSOR_READ, true, 5u32, 0u64));
+    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, scalar_write, |avp|::ACCESSOR_WRITE, true, 5u32, 0u64));
+    require_true(!|avp|::accessor_signature_matches(@types[..], 6u64, scalar_read, |avp|::ACCESSOR_WRITE, true, 5u32, 0u64));
+
+    // Structural Read requires copyable; Take allows non-copyable.
+    let struct_read1: |avp|::BoundarySigDesc = |avp|::BoundarySigDesc {
+        is_callable_role: true,
+        is_normal_return: true,
+        param_count: 1u32,
+        param0_kind: |avp|::BPARAM_STRUCTURAL,
+        param1_kind: 0u32,
+        scalar_param_count: 0u32,
+        scalar_param0_tag: 0u32,
+        structural_param_count: 1u32,
+        struct_param1_type: 0u64,
+        struct_param1_access: 0u32,
+        struct_param1_mult: 0u32,
+        result_kind: |avp|::BRES_STRUCTURAL,
+        result_scalar_tag: 0u32,
+        result_struct_type: 1u64,
+        result_struct_mult: 0u32,
+        result_quals_empty: true
+    };
+    let struct_take2: |avp|::BoundarySigDesc = |avp|::BoundarySigDesc {
+        is_callable_role: true,
+        is_normal_return: true,
+        param_count: 1u32,
+        param0_kind: |avp|::BPARAM_STRUCTURAL,
+        param1_kind: 0u32,
+        scalar_param_count: 0u32,
+        scalar_param0_tag: 0u32,
+        structural_param_count: 1u32,
+        struct_param1_type: 0u64,
+        struct_param1_access: 0u32,
+        struct_param1_mult: 0u32,
+        result_kind: |avp|::BRES_STRUCTURAL,
+        result_scalar_tag: 0u32,
+        result_struct_type: 2u64,
+        result_struct_mult: 1u32,
+        result_quals_empty: true
+    };
+    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, struct_read1, |avp|::ACCESSOR_READ, false, 0u32, 1u64));
+    require_true(!|avp|::accessor_signature_matches(@types[..], 6u64, struct_take2, |avp|::ACCESSOR_READ, false, 0u32, 2u64));
+    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, struct_take2, |avp|::ACCESSOR_TAKE, false, 0u32, 2u64));
+
+    // Input canonical order validation.
+    let ordered: [|avp|::AccessViewInputKey; 3] = [
+        |avp|::AccessViewInputKey { machine: 1u64, runtime_position: 0u32 },
+        |avp|::AccessViewInputKey { machine: 1u64, runtime_position: 2u32 },
+        |avp|::AccessViewInputKey { machine: 2u64, runtime_position: 0u32 }
+    ];
+    let dup: [|avp|::AccessViewInputKey; 2] = [
+        |avp|::AccessViewInputKey { machine: 1u64, runtime_position: 2u32 },
+        |avp|::AccessViewInputKey { machine: 1u64, runtime_position: 2u32 }
+    ];
+    require_true(|avp|::validate_input_order(@ordered[..]));
+    require_true(!|avp|::validate_input_order(@dup[..]));
+
+    // contains_access_carrier reachability.
+    require_true(!|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 1u64));
+    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 3u64));
+    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 4u64));
+    require_true(!|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 5u64));
+    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 6u64));
+    // Missing ID conservatively returns true.
+    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 9u64));
+}

@@ -1,6 +1,5 @@
 use semantic_vocabulary::AuthoredFieldStorage;
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
 use terminal_psi::StructuralFieldType;
 use terminal_psi::{
     BoundaryMachineResult, StructuralAccess, StructuralTypeShape, TerminalAccessorKind,
@@ -8,6 +7,83 @@ use terminal_psi::{
 };
 
 pub use terminal_psi::access::AccessViewPlanError;
+
+fn find_declaration(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<&terminal_psi::StructuralTypeDeclaration> {
+    if let Some(slot) = usize::try_from(id.get())
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        && let Some(row) = declarations.get(slot)
+        && row.id == id
+        && (slot == 0 || declarations[slot - 1].id < id)
+    {
+        return Some(row);
+    }
+    declarations.iter().find(|row| row.id == id)
+}
+
+const SMALL_VISITED_CAP: usize = 16;
+
+struct SmallTypeVisited {
+    inline: [StructuralTypeId; SMALL_VISITED_CAP],
+    inline_len: usize,
+    overflow: Vec<StructuralTypeId>,
+}
+
+impl SmallTypeVisited {
+    fn new(seed: StructuralTypeId) -> Self {
+        Self {
+            inline: [seed; SMALL_VISITED_CAP],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, id: StructuralTypeId) -> bool {
+        if self.overflow.is_empty() {
+            if self.inline[..self.inline_len].contains(&id) {
+                return false;
+            }
+            if self.inline_len < SMALL_VISITED_CAP {
+                self.inline[self.inline_len] = id;
+                self.inline_len += 1;
+                return true;
+            }
+            self.overflow.reserve(SMALL_VISITED_CAP + 1);
+            self.overflow
+                .extend_from_slice(&self.inline[..self.inline_len]);
+            self.overflow.sort_unstable();
+        }
+        match self.overflow.binary_search(&id) {
+            Ok(_) => false,
+            Err(pos) => {
+                self.overflow.insert(pos, id);
+                true
+            }
+        }
+    }
+}
+
+fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    match sorted.binary_search(&value) {
+        Ok(_) => false,
+        Err(pos) => {
+            sorted.insert(pos, value);
+            true
+        }
+    }
+}
+
+fn accessor_kind_bit(kind: TerminalAccessorKind) -> u8 {
+    match kind {
+        TerminalAccessorKind::Read => 1 << 0,
+        TerminalAccessorKind::Take => 1 << 1,
+        TerminalAccessorKind::Write => 1 << 2,
+        TerminalAccessorKind::Swap => 1 << 3,
+    }
+}
 
 /// A view of a lifecycle result uses the same semantic schema, selected policy
 /// member and normalized physical placement as the operation that produced it.
@@ -28,7 +104,7 @@ pub(crate) fn access_field_leaf(
     mut accessor: StructuralTypeId,
 ) -> Result<(StructuralFieldType, StructuralTypeId), AccessViewPlanError> {
     let mut value = value.clone();
-    let mut visited = BTreeSet::new();
+    let mut visited = SmallTypeVisited::new(accessor);
     loop {
         if !visited.insert(accessor) {
             return Err(AccessViewPlanError::AccessorMissing);
@@ -38,12 +114,10 @@ pub(crate) fn access_field_leaf(
         }
         let source = value
             .as_structural()
-            .and_then(|identity| declarations.iter().find(|row| row.id == identity))
+            .and_then(|identity| find_declaration(declarations, identity))
             .ok_or(AccessViewPlanError::SchemaFieldMismatch)?;
-        let view = declarations
-            .iter()
-            .find(|row| row.id == accessor)
-            .ok_or(AccessViewPlanError::AccessorMissing)?;
+        let view =
+            find_declaration(declarations, accessor).ok_or(AccessViewPlanError::AccessorMissing)?;
         match (&source.shape, &view.shape) {
             (
                 StructuralTypeShape::FixedArray {
@@ -55,9 +129,7 @@ pub(crate) fn access_field_leaf(
                     length: terminal_psi::ArrayExtent::Literal(view_length),
                 },
             ) if source_length == view_length && *source_length != 0 => {
-                let element = declarations
-                    .iter()
-                    .find(|row| row.id == *source_element)
+                let element = find_declaration(declarations, *source_element)
                     .ok_or(AccessViewPlanError::SchemaFieldMismatch)?;
                 value = match element.shape {
                     StructuralTypeShape::PrimitiveScalar(scalar) => {
@@ -79,39 +151,28 @@ pub(crate) fn access_field_leaf(
     }
 }
 
-fn contains_accessor_leaf(
+fn collect_accessor_chain(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     mut root: StructuralTypeId,
-    leaf: StructuralTypeId,
-) -> bool {
-    let mut visited = BTreeSet::new();
+    out: &mut Vec<StructuralTypeId>,
+) {
+    let mut visited = SmallTypeVisited::new(root);
     while visited.insert(root) {
-        if root == leaf {
-            return true;
-        }
-        match declarations
-            .iter()
-            .find(|row| row.id == root)
-            .map(|row| &row.shape)
-        {
+        out.push(root);
+        match find_declaration(declarations, root).map(|row| &row.shape) {
             Some(StructuralTypeShape::FixedArray { element, .. }) => root = *element,
-            _ => return false,
+            _ => return,
         }
     }
-    false
 }
 
 pub(crate) fn is_access_projection_shape(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     mut root: StructuralTypeId,
 ) -> bool {
-    let mut visited = BTreeSet::new();
+    let mut visited = SmallTypeVisited::new(root);
     while visited.insert(root) {
-        match declarations
-            .iter()
-            .find(|row| row.id == root)
-            .map(|row| &row.shape)
-        {
+        match find_declaration(declarations, root).map(|row| &row.shape) {
             Some(StructuralTypeShape::FixedArray { element, .. }) => root = *element,
             Some(StructuralTypeShape::Record {
                 storage: terminal_psi::StructuralRecordStorage::Accessor(_),
@@ -127,7 +188,7 @@ pub(crate) fn is_access_projection_shape_indexed(
     types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     mut root: StructuralTypeId,
 ) -> bool {
-    let mut visited = BTreeSet::new();
+    let mut visited = SmallTypeVisited::new(root);
     while visited.insert(root) {
         match types.find(root).map(|row| &row.shape) {
             Some(StructuralTypeShape::FixedArray { element, .. }) => root = *element,
@@ -147,10 +208,15 @@ pub(crate) fn validate_access_view_catalog(
     plans: &[terminal_psi::TerminalAccessViewPlan],
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
 ) -> Result<(), AccessViewPlanError> {
-    let mut carriers = BTreeSet::new();
-    let mut seen_boundaries = BTreeSet::new();
-    let mut accessors = BTreeSet::new();
-    let mut operation_leaves = BTreeSet::new();
+    let mut admitted_storage_types = Vec::new();
+    for plan in plans {
+        admitted_storage_types.push(plan.carrier);
+        for field in &plan.fields {
+            collect_accessor_chain(declarations, field.accessor, &mut admitted_storage_types);
+        }
+    }
+    admitted_storage_types.sort_unstable();
+    admitted_storage_types.dedup();
     for declaration in declarations {
         if matches!(
             declaration.shape,
@@ -159,26 +225,28 @@ pub(crate) fn validate_access_view_catalog(
                     | terminal_psi::StructuralRecordStorage::Accessor(_),
                 ..
             }
-        ) && !plans.iter().any(|plan| {
-            plan.carrier == declaration.id
-                || plan.fields.iter().any(|field| {
-                    contains_accessor_leaf(declarations, field.accessor, declaration.id)
-                })
-        }) {
+        ) && admitted_storage_types
+            .binary_search(&declaration.id)
+            .is_err()
+        {
             return Err(AccessViewPlanError::CarrierStorageMismatch);
         }
     }
+    if plans.is_empty() {
+        return Ok(());
+    }
+    let mut carriers = Vec::with_capacity(plans.len());
+    let mut seen_boundaries = Vec::new();
+    let mut accessors = Vec::new();
+    let mut operation_leaves = Vec::new();
+    let mut slots = Vec::new();
     for plan in plans {
-        if !carriers.insert(plan.carrier) {
+        if !insert_sorted_unique(&mut carriers, plan.carrier) {
             return Err(AccessViewPlanError::DuplicateCarrier);
         }
-        let view = declarations
-            .iter()
-            .find(|row| row.id == plan.carrier)
+        let view = find_declaration(declarations, plan.carrier)
             .ok_or(AccessViewPlanError::CarrierMissing)?;
-        let schema = declarations
-            .iter()
-            .find(|row| row.id == plan.schema)
+        let schema = find_declaration(declarations, plan.schema)
             .ok_or(AccessViewPlanError::SchemaMissing)?;
         let StructuralTypeShape::Record {
             fields: view_fields,
@@ -215,12 +283,12 @@ pub(crate) fn validate_access_view_catalog(
             return Err(AccessViewPlanError::ViewIdentityMismatch);
         }
         text(plan.policy_plan_machine_identity)?;
-        let mut slots = BTreeSet::new();
+        slots.clear();
         for field in &plan.fields {
-            if !accessors.insert(field.accessor) {
+            if !insert_sorted_unique(&mut accessors, field.accessor) {
                 return Err(AccessViewPlanError::DuplicateAccessor);
             }
-            if !slots.insert(field.access_slot) {
+            if !insert_sorted_unique(&mut slots, field.access_slot) {
                 return Err(AccessViewPlanError::FieldSlotMismatch);
             }
             let access = plan
@@ -264,12 +332,10 @@ pub(crate) fn validate_access_view_catalog(
             }
             let (value_leaf, accessor_leaf) =
                 access_field_leaf(declarations, &schema_field.field_type, field.accessor)?;
-            if !operation_leaves.insert(accessor_leaf) {
+            if !insert_sorted_unique(&mut operation_leaves, accessor_leaf) {
                 return Err(AccessViewPlanError::DuplicateAccessor);
             }
-            let accessor = declarations
-                .iter()
-                .find(|row| row.id == accessor_leaf)
+            let accessor = find_declaration(declarations, accessor_leaf)
                 .ok_or(AccessViewPlanError::AccessorMissing)?;
             let StructuralTypeShape::Record {
                 fields: accessor_fields,
@@ -336,11 +402,15 @@ pub(crate) fn validate_access_view_catalog(
             {
                 return Err(AccessViewPlanError::CarrierStorageMismatch);
             }
-            let mut kinds = BTreeSet::new();
+            let mut kind_mask: u8 = 0;
             for operation in &field.operations {
-                if !seen_boundaries.insert(operation.boundary) || !kinds.insert(operation.kind) {
+                let kind_bit = accessor_kind_bit(operation.kind);
+                if !insert_sorted_unique(&mut seen_boundaries, operation.boundary)
+                    || (kind_mask & kind_bit) != 0
+                {
                     return Err(AccessViewPlanError::DuplicateBoundary);
                 }
+                kind_mask |= kind_bit;
                 let boundary = boundaries
                     .iter()
                     .find(|row| row.id == operation.boundary)
@@ -432,7 +502,7 @@ fn accessor_signature_matches(
     }
     let Some(value) = leaf
         .as_structural()
-        .and_then(|id| declarations.iter().find(|row| row.id == id))
+        .and_then(|id| find_declaration(declarations, id))
     else {
         return false;
     };
@@ -475,12 +545,14 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
         &module.access.access_view_plans,
         &module.interfaces.boundary_machines,
     )?;
-    let carriers = module
+    let mut carriers = module
         .access
         .access_view_plans
         .iter()
-        .map(|plan| plan.carrier)
-        .collect::<BTreeSet<_>>();
+        .enumerate()
+        .map(|(idx, plan)| (plan.carrier, idx))
+        .collect::<Vec<_>>();
+    carriers.sort_unstable_by_key(|(carrier, _)| *carrier);
     // The encoding page fixes one canonical order for this roster; strict
     // order also rejects a second row for the same structural formal.
     if let Some(pair) = module.access.access_view_inputs.windows(2).find(|pair| {
@@ -494,12 +566,11 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
     for input in &module.access.access_view_inputs {
         let parameter = crate::access_view_input_parameter(module, input)
             .map_err(|_| AccessViewPlanError::InputPlanMismatch)?;
-        let plan = module
-            .access
-            .access_view_plans
-            .iter()
-            .find(|plan| plan.carrier == parameter.structural_type)
-            .ok_or(AccessViewPlanError::InputPlanMismatch)?;
+        let plan_idx = carriers
+            .binary_search_by_key(&parameter.structural_type, |(carrier, _)| *carrier)
+            .map(|pos| carriers[pos].1)
+            .map_err(|_| AccessViewPlanError::InputPlanMismatch)?;
+        let plan = &module.access.access_view_plans[plan_idx];
         if (
             input.view_identity,
             input.policy_identity,
@@ -518,10 +589,15 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
             return Err(AccessViewPlanError::InputPlanMismatch);
         }
     }
+    if carriers.is_empty() {
+        return Ok(());
+    }
     for machine in &module.machines {
         for (runtime_position, parameter) in machine.structural_parameters.iter().enumerate() {
             if parameter.access != StructuralAccess::Owned
-                && carriers.contains(&parameter.structural_type)
+                && carriers
+                    .binary_search_by_key(&parameter.structural_type, |(carrier, _)| *carrier)
+                    .is_ok()
                 && !u32::try_from(runtime_position)
                     .ok()
                     .is_some_and(|position| {
@@ -544,6 +620,19 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
     Ok(())
 }
 
+fn push_non_erased_structural_fields(
+    rows: &[terminal_psi::StructuralFieldDeclaration],
+    pending: &mut Vec<StructuralTypeId>,
+) {
+    for field in rows {
+        if !field.relevance.is_erased()
+            && let Some(child) = field.field_type.as_structural()
+        {
+            pending.push(child);
+        }
+    }
+}
+
 pub fn contains_access_carrier(module: &TerminalModule, root: StructuralTypeId) -> bool {
     contains_access_carrier_in_catalog(
         &module.types.structural_types,
@@ -558,7 +647,7 @@ pub(crate) fn contains_access_carrier_in_catalog(
     root: StructuralTypeId,
 ) -> bool {
     let mut pending = vec![root];
-    let mut visited = BTreeSet::new();
+    let mut visited = SmallTypeVisited::new(root);
     while let Some(identity) = pending.pop() {
         if !visited.insert(identity) {
             continue;
@@ -568,10 +657,9 @@ pub(crate) fn contains_access_carrier_in_catalog(
         }) {
             return true;
         }
-        let Some(declaration) = declarations.iter().find(|row| row.id == identity) else {
+        let Some(declaration) = find_declaration(declarations, identity) else {
             return true;
         };
-        let mut fields = Vec::new();
         match &declaration.shape {
             StructuralTypeShape::Record {
                 storage:
@@ -579,33 +667,27 @@ pub(crate) fn contains_access_carrier_in_catalog(
                     | terminal_psi::StructuralRecordStorage::Accessor(_),
                 ..
             } => return true,
-            StructuralTypeShape::Record { fields: rows, .. } => fields.extend(rows),
+            StructuralTypeShape::Record { fields: rows, .. } => {
+                push_non_erased_structural_fields(rows, &mut pending);
+            }
             StructuralTypeShape::Mixed {
                 fields: rows,
                 cases,
             } => {
-                fields.extend(rows);
+                push_non_erased_structural_fields(rows, &mut pending);
                 for case in cases {
-                    fields.extend(&case.fields);
+                    push_non_erased_structural_fields(&case.fields, &mut pending);
                 }
             }
             StructuralTypeShape::Sum { cases } => {
                 for case in cases {
-                    fields.extend(&case.fields);
+                    push_non_erased_structural_fields(&case.fields, &mut pending);
                 }
             }
             StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
                 pending.push(*element)
             }
             _ => {}
-        }
-        for field in fields
-            .into_iter()
-            .filter(|field| !field.relevance.is_erased())
-        {
-            if let Some(child) = field.field_type.as_structural() {
-                pending.push(child);
-            }
         }
     }
     false
