@@ -41,7 +41,7 @@ fn signed_executable(target: target::NativeTarget, text: Vec<u8>, identifier: &s
     image_macho::emit_macho_executable_signed(image, identifier)
         .expect("emit signed fixture")
         .bytes
-        .into()
+        .to_vec()
 }
 
 fn executable_receipt(

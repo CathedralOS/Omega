@@ -1,0 +1,119 @@
+use components_wasm.omg as cw;
+use output_directory.omg as od;
+use publication.omg as pub_mod;
+
+public trait PublicationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_wit_naming_owner_records_and_companions()
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u8; 128];
+
+    // 1. Companion `.wit` file naming (mirrors `companion_wit_name_replaces_wasm_suffix`).
+    let w_in1: [u8; 9] = "math.wasm";
+    let w_exp1: [u8; 8] = "math.wit";
+    let r1: |cw|::WriteNameResult = |cw|::companion_wit_file_name(@w_in1[..], @mutable buf[..]);
+    require_true(r1.ok && r1.len == 8u64 && |cw|::bytes_eq(@buf[0u64..8u64], @w_exp1[..]));
+
+    let w_in2: [u8; 10] = "custom_out";
+    let w_exp2: [u8; 14] = "custom_out.wit";
+    let r2: |cw|::WriteNameResult = |cw|::companion_wit_file_name(@w_in2[..], @mutable buf[..]);
+    require_true(r2.ok && r2.len == 14u64 && |cw|::bytes_eq(@buf[0u64..14u64], @w_exp2[..]));
+
+    // 2. `.omega-owner` record formatting and conflict classification.
+    let root_a: [u8; 13] = "/proj/app.omg";
+    let root_b: [u8; 15] = "/proj/other.omg";
+    let wr: |cw|::WriteNameResult = |od|::format_owner_record(@root_a[..], @mutable buf[..]);
+    require_true(wr.ok && wr.len == 49u64);
+    let chk_ok: |od|::OwnerCheckResult = |od|::check_owner_record(@buf[0u64..49u64], @root_a[..]);
+    require_true(chk_ok.status == |od|::OWNER_OK && chk_ok.recorded_len == 13u64);
+    let chk_alias: |od|::OwnerCheckResult = |od|::check_owner_record(@buf[0u64..49u64], @root_b[..]);
+    require_true(chk_alias.status == |od|::OWNER_ALIASED_ROOT);
+    let chk_trunc: |od|::OwnerCheckResult = |od|::check_owner_record(@buf[0u64..29u64], @root_a[..]);
+    require_true(chk_trunc.status == |od|::OWNER_INVALID);
+
+    let id1: |od|::DirectoryIdentity = |od|::DirectoryIdentity { canonical_path_hash: 1u64, dev: 2u64, ino: 3u64 };
+    let id2: |od|::DirectoryIdentity = |od|::DirectoryIdentity { canonical_path_hash: 1u64, dev: 2u64, ino: 4u64 };
+    require_true(|od|::confirm_admitted(id1, id1) && !|od|::confirm_admitted(id1, id2));
+
+    // 3. Component export index TSV formatting + deduplication + disagreement + TSV injection.
+    // "Foo::bar" (8) + "comp.so" (7) + "sym_1" (5) + "bad\treq" (7) = 27 bytes.
+    let pool: [u8; 27] = "Foo::barcomp.sosym_1bad\treq";
+    let rows_ok: [|pub_mod|::ComponentExportRow; 2] = [
+        |pub_mod|::ComponentExportRow {
+            target_tag: 1u8,
+            locator_hash: 100u64,
+            description_hash: 200u64,
+            requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 },
+            image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 },
+            export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 }
+        },
+        |pub_mod|::ComponentExportRow {
+            target_tag: 1u8,
+            locator_hash: 100u64,
+            description_hash: 200u64,
+            requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 },
+            image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 },
+            export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 }
+        }
+    ];
+    let idx_ok: |pub_mod|::FormatIndexResult = |pub_mod|::format_component_export_index(1u8, @rows_ok[..], @pool[..], @mutable buf[..]);
+    // Header (27) + "Foo::bar\tcomp.so\tsym_1\n" (23) = 50 bytes (duplicate locator deduplicated).
+    require_true(idx_ok.status == |pub_mod|::PUB_OK && idx_ok.len == 50u64);
+
+    let rows_bad_tsv: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 101u64, description_hash: 201u64, requirement: |pub_mod|::TextSpan { start: 20u64, len: 7u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 } }];
+    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_tsv[..], @pool[..], @mutable buf[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+
+    // 4. Companion duplicate agreement vs disagreement vs output filename collision.
+    let cpool: [u8; 25] = "omega_host.dllprogram.exe";
+    let out_exe: [u8; 11] = "program.exe";
+    let no_comp_names: [|pub_mod|::TextSpan; 0] = [];
+    let comp_agree: [|pub_mod|::CompanionFileRow; 2] = [
+        |pub_mod|::CompanionFileRow {
+            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+            contents_hash: 55u64
+        },
+        |pub_mod|::CompanionFileRow {
+            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+            contents_hash: 55u64
+        }
+    ];
+    let comp_disagree: [|pub_mod|::CompanionFileRow; 2] = [
+        |pub_mod|::CompanionFileRow {
+            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+            contents_hash: 55u64
+        },
+        |pub_mod|::CompanionFileRow {
+            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+            contents_hash: 99u64
+        }
+    ];
+    let comp_collide: [|pub_mod|::CompanionFileRow; 1] = [|pub_mod|::CompanionFileRow { filename: |pub_mod|::TextSpan { start: 14u64, len: 11u64 }, contents_hash: 55u64 }];
+    require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_agree[..], @cpool[..]) == |pub_mod|::PUB_OK);
+    require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_disagree[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_DISAGREE);
+    require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_collide[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+}

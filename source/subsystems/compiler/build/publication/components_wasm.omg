@@ -1,0 +1,83 @@
+// Companion `.wit` world naming alongside Wasm Component (`.wasm`) artifacts.
+// Mirrors `source-rust/subsystems/compiler/build/publication/components_wasm.rs` 1:1.
+
+public data WriteNameResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine copy_bytes(
+    dst: @mutable [u8],
+    src: @[u8],
+    i: u64
+)
+    requires src.length <= dst.length
+    requires i <= src.length
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[i] = src[i];
+            copy_bytes(dst, src, i + 1u64)
+        },
+        _ -> done()
+    }
+    machine done() {
+    }
+}
+
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        false -> false,
+        true -> loop_eq(a, b, 0u64)
+    }
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length
+        requires i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `companion_wit_file_name`: replaces trailing `.wasm` with `.wit`, or appends `.wit`.
+public machine companion_wit_file_name(
+    wasm_file_name: @[u8],
+    out: @mutable [u8]
+) -> WriteNameResult
+    terminates?
+{
+    let wasm_ext: [u8; 5] = ".wasm";
+    let wit_ext: [u8; 4] = ".wit";
+    let has_wasm: bool = wasm_file_name.length >= 5u64 && bytes_eq(@wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length], @wasm_ext[..]);
+    let stem_len: u64 = match has_wasm {
+        true -> wasm_file_name.length - 5u64,
+        _ -> wasm_file_name.length
+    };
+    match out.length < 4u64 || stem_len > out.length - 4u64 {
+        true -> WriteNameResult { ok: false, len: 0u64 },
+        _ -> {
+            let total: u64 = stem_len + 4u64;
+            copy_bytes(@mutable out[0u64..stem_len], @wasm_file_name[0u64..stem_len], 0u64);
+            copy_bytes(@mutable out[stem_len..total], @wit_ext[..], 0u64);
+            WriteNameResult { ok: true, len: total }
+        }
+    }
+}
