@@ -53,8 +53,10 @@ pub(super) fn verify_existing_set(
             ),
         ]);
         for entry in tree.entries() {
-            let mut path = b"files/".to_vec();
-            path.extend_from_slice(entry.relative_path());
+            let rel = entry.relative_path();
+            let mut path = Vec::with_capacity(6 + rel.len());
+            path.extend_from_slice(b"files/");
+            path.extend_from_slice(rel);
             let kind = match entry.kind() {
                 BuildStagedOutputEntryKind::Directory => ExpectedEntry::Directory,
                 BuildStagedOutputEntryKind::File { bytes, executable } => {
@@ -66,7 +68,9 @@ pub(super) fn verify_existing_set(
             };
             expected.insert(path, kind);
         }
-        verify_directory(&directory, b"", &mut expected)?;
+        let mut path_buf = Vec::new();
+        let mut chunk = vec![0u8; 64 * 1024];
+        verify_directory(&directory, &mut path_buf, &mut expected, &mut chunk)?;
         if let Some((missing, _)) = expected.first_key_value() {
             return Err(format!(
                 "missing entry `{}`",
@@ -87,22 +91,24 @@ pub(super) fn verify_existing_set(
 
 fn verify_directory(
     directory: &CapabilityDirectory,
-    prefix: &[u8],
+    path_buf: &mut Vec<u8>,
     expected: &mut BTreeMap<Vec<u8>, ExpectedEntry<'_>>,
+    chunk: &mut [u8],
 ) -> Result<(), String> {
     let initial = message(directory.dir_metadata())?;
+    let prefix_len = path_buf.len();
     for entry in directory.entries().map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let name = entry.file_name();
         let spelling = name.to_str().ok_or("existing output name is not UTF-8")?;
-        let mut path = prefix.to_vec();
-        if !path.is_empty() {
-            path.push(b'/');
+        path_buf.truncate(prefix_len);
+        if prefix_len > 0 {
+            path_buf.push(b'/');
         }
-        path.extend_from_slice(spelling.as_bytes());
+        path_buf.extend_from_slice(spelling.as_bytes());
         let kind = expected
-            .remove(&path)
-            .ok_or_else(|| format!("unexpected entry `{}`", String::from_utf8_lossy(&path)))?;
+            .remove(path_buf.as_slice())
+            .ok_or_else(|| format!("unexpected entry `{}`", String::from_utf8_lossy(path_buf)))?;
         let metadata = message(directory.symlink_metadata(&name))?;
         match kind {
             ExpectedEntry::Directory => {
@@ -114,14 +120,15 @@ fn verify_directory(
                     &metadata,
                     &child.dir_metadata().map_err(|error| error.to_string())?,
                 )?;
-                verify_directory(&child, &path, expected)?;
+                verify_directory(&child, path_buf, expected, chunk)?;
                 require_same(&metadata, &message(directory.symlink_metadata(&name))?)?;
             }
             ExpectedEntry::File { bytes, executable } => {
-                verify_file(directory, &name, &metadata, bytes, executable)?;
+                verify_file(directory, &name, &metadata, bytes, executable, chunk)?;
             }
         }
     }
+    path_buf.truncate(prefix_len);
     require_same(&initial, &message(directory.dir_metadata())?)
 }
 
@@ -131,6 +138,7 @@ fn verify_file(
     classified: &CapabilityMetadata,
     expected: &[u8],
     executable: bool,
+    chunk: &mut [u8],
 ) -> Result<(), String> {
     if classified.file_type().is_symlink() || !classified.is_file() {
         return Err(format!(
@@ -152,10 +160,9 @@ fn verify_file(
     if !has_single_link(&initial)? {
         return Err("existing completed-output file is a hard-link alias".into());
     }
-    let mut chunk = [0u8; 64 * 1024];
     let mut offset = 0usize;
     loop {
-        let count = file.read(&mut chunk).map_err(|error| error.to_string())?;
+        let count = file.read(chunk).map_err(|error| error.to_string())?;
         if count == 0 {
             break;
         }

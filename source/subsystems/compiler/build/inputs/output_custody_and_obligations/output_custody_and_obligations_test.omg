@@ -1,0 +1,177 @@
+use output_custody.omg as oc;
+use obligations_runtime.omg as obr;
+
+public trait OutputCustodyAndObligationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_output_custody_settlement_and_metadata_verification()
+    satisfies OutputCustodyAndObligationsTests::run
+    crashes? Trap
+{
+    let obs_ok: [|oc|::ObligationRecord; 2] = [
+        |oc|::ObligationRecord {
+            root_id: 2u32,
+            path_id: 10u32,
+            state: 1u8,
+            receipt_idx: 0u64,
+            post_mutation_count: 0u64
+        },
+        |oc|::ObligationRecord {
+            root_id: 2u32,
+            path_id: 20u32,
+            state: 1u8,
+            receipt_idx: 1u64,
+            post_mutation_count: 0u64
+        }
+    ];
+    let receipts: [|oc|::ReceiptRecord; 2] = [
+        |oc|::ReceiptRecord {
+            obligation_idx: 0u64,
+            root_id: 2u32,
+            staged_path_id: 100u32,
+            sealed_at: 5u64
+        },
+        |oc|::ReceiptRecord {
+            obligation_idx: 1u64,
+            root_id: 2u32,
+            staged_path_id: 200u32,
+            sealed_at: 9u64
+        }
+    ];
+    let staged: [|oc|::StagedEntryRecord; 3] = [
+        |oc|::StagedEntryRecord { path_id: 100u32, is_regular_file: true, is_sealed: true },
+        |oc|::StagedEntryRecord { path_id: 200u32, is_regular_file: true, is_sealed: true },
+        |oc|::StagedEntryRecord { path_id: 300u32, is_regular_file: false, is_sealed: true }
+    ];
+    let empty_s: |oc|::SettlementRecord = |oc|::SettlementRecord { path_id: 0u32, staged_path_id: 0u32, sealed_at: 0u64 };
+    mutable out: [|oc|::SettlementRecord; 4] = [empty_s, empty_s, empty_s, empty_s];
+
+    let ok: |oc|::SettleResult = |oc|::settle_build_output_obligations(2u32, @obs_ok[..], @receipts[..], @staged[..], @mutable out[..]);
+    require_true(ok.status == 0u8 && ok.count == 2u64);
+    require_true(out[0u64].staged_path_id == 100u32 && out[0u64].sealed_at == 5u64);
+    require_true(out[1u64].staged_path_id == 200u32 && out[1u64].sealed_at == 9u64);
+
+    // Foreign root fails closed with status 1.
+    let obs_root: [|oc|::ObligationRecord; 1] = [|oc|::ObligationRecord { root_id: 99u32, path_id: 10u32, state: 1u8, receipt_idx: 0u64, post_mutation_count: 0u64 }];
+    require_true(|oc|::settle_build_output_obligations(2u32, @obs_root[..], @receipts[..], @staged[..], @mutable out[..]).status == 1u8);
+
+    // Post-completion mutation fails closed with status 6.
+    let obs_mut: [|oc|::ObligationRecord; 1] = [|oc|::ObligationRecord { root_id: 2u32, path_id: 10u32, state: 1u8, receipt_idx: 0u64, post_mutation_count: 1u64 }];
+    require_true(|oc|::settle_build_output_obligations(2u32, @obs_mut[..], @receipts[..], @staged[..], @mutable out[..]).status == 6u8);
+
+    // Completed-output file metadata verification.
+    let m_ok: |oc|::EntryMetadata = |oc|::EntryMetadata {
+        dev: 1u64,
+        ino: 42u64,
+        ctime_sec: 100i64,
+        ctime_nsec: 500u32,
+        mtime_sec: 100i64,
+        mtime_nsec: 500u32,
+        len: 128u64,
+        mode: 493u32,
+        nlink: 1u64,
+        is_symlink: false,
+        is_file: true,
+        is_dir: false
+    };
+    let m_hardlink: |oc|::EntryMetadata = |oc|::EntryMetadata {
+        dev: 1u64,
+        ino: 42u64,
+        ctime_sec: 100i64,
+        ctime_nsec: 500u32,
+        mtime_sec: 100i64,
+        mtime_nsec: 500u32,
+        len: 128u64,
+        mode: 493u32,
+        nlink: 2u64,
+        is_symlink: false,
+        is_file: true,
+        is_dir: false
+    };
+    let m_swapped: |oc|::EntryMetadata = |oc|::EntryMetadata {
+        dev: 1u64,
+        ino: 43u64,
+        ctime_sec: 100i64,
+        ctime_nsec: 500u32,
+        mtime_sec: 100i64,
+        mtime_nsec: 500u32,
+        len: 128u64,
+        mode: 493u32,
+        nlink: 1u64,
+        is_symlink: false,
+        is_file: true,
+        is_dir: false
+    };
+    require_true(|oc|::verify_file_metadata(m_ok, m_ok, 128u64, true) == 0u8);
+    require_true(|oc|::verify_file_metadata(m_ok, m_swapped, 128u64, true) == 2u8);
+    require_true(|oc|::verify_file_metadata(m_ok, m_ok, 64u64, true) == 3u8);
+    require_true(|oc|::verify_file_metadata(m_hardlink, m_hardlink, 128u64, true) == 4u8);
+}
+
+public machine test_obligation_path_collision_and_single_pass_completion()
+    satisfies OutputCustodyAndObligationsTests::run
+    crashes? Trap
+{
+    // "a/b" = [97, 47, 98], "a/b/c" = [97, 47, 98, 47, 99], "a/bc" = [97, 47, 98, 99]
+    let p_ab: [u8; 3] = [97u8, 47u8, 98u8];
+    let p_abc: [u8; 5] = [97u8, 47u8, 98u8, 47u8, 99u8];
+    let p_ab_sib: [u8; 4] = [97u8, 47u8, 98u8, 99u8];
+    require_true(|obr|::paths_collide(@p_ab[..], @p_ab[..]));
+    require_true(|obr|::paths_collide(@p_ab[..], @p_abc[..]));
+    require_true(|obr|::paths_collide(@p_abc[..], @p_ab[..]));
+    require_true(!|obr|::paths_collide(@p_ab[..], @p_ab_sib[..]));
+
+    // Single-pass sealed obligation completion.
+    mutable obs: [|obr|::RuntimeObligation; 2] = [
+        |obr|::RuntimeObligation {
+            path_id: 10u32,
+            state: 0u8,
+            receipt_idx: 0u64,
+            completed_at: 0u64
+        },
+        |obr|::RuntimeObligation {
+            path_id: 20u32,
+            state: 0u8,
+            receipt_idx: 0u64,
+            completed_at: 0u64
+        }
+    ];
+    let sealed: [|obr|::SealedEntry; 1] = [|obr|::SealedEntry { path_id: 10u32, sealed_at: 7u64 }];
+    let empty_r: |obr|::RuntimeReceipt = |obr|::RuntimeReceipt {
+        obligation_idx: 0u64,
+        path_id: 0u32,
+        sealed_at: 0u64,
+        completed_at: 0u64
+    };
+    mutable receipts: [|obr|::RuntimeReceipt; 2] = [empty_r, empty_r];
+
+    // Unsealed path_id 20 fails closed with status 3.
+    let unsealed: |obr|::CompleteResult = |obr|::complete_obligation_single_pass(@mutable obs[..], 1u64, 20u32, @sealed[..], @mutable receipts[..], 0u64, 12u64);
+    require_true(unsealed.status == 3u8);
+
+    // Sealed path_id 10 completes in a single pass with receipt 0.
+    let done: |obr|::CompleteResult = |obr|::complete_obligation_single_pass(@mutable obs[..], 0u64, 10u32, @sealed[..], @mutable receipts[..], 0u64, 12u64);
+    require_true(done.status == 0u8 && done.receipt_idx == 0u64);
+    require_true(obs[0u64].state == 1u8 && receipts[0u64].sealed_at == 7u64 && receipts[0u64].completed_at == 12u64);
+
+    // Repeating completion on already-consumed obligation 0 fails closed with status 2.
+    let dup: |obr|::CompleteResult = |obr|::complete_obligation_single_pass(@mutable obs[..], 0u64, 10u32, @sealed[..], @mutable receipts[..], 1u64, 13u64);
+    require_true(dup.status == 2u8);
+}

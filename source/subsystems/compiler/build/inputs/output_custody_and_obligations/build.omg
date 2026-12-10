@@ -1,0 +1,8 @@
+use output_custody_and_obligations_test.omg as ocotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "output_custody_and_obligations" };
+    _ = builder.tests.group::<|ocotest|::OutputCustodyAndObligationsTests::run>();
+}

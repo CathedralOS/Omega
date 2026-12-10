@@ -1,0 +1,206 @@
+// Build execution required-output custody settlement and completed-output metadata verification.
+// Mirrors: `source-rust/subsystems/compiler/build/inputs/build_execution/{output_custody.rs,completed_outputs/verification.rs}`
+// ObligationState codes: 0 = Pending, 1 = Completed, 2 = Failed
+// SettleStatus codes:
+// 0 = Ok, 1 = ForeignRoot, 2 = Pending, 3 = Failed, 4 = MissingReceipt,
+// 5 = ReceiptMismatch, 6 = PostCompletionMutation, 7 = NotRegularFile,
+// 8 = NotSealed, 9 = OutputFull
+// VerifyFileStatus codes:
+// 0 = Ok, 1 = NotRegularFile, 2 = IdentityChanged, 3 = LenOrModeMismatch, 4 = HardLinkAlias
+public data ObligationRecord [copy] {
+    root_id: u32;
+    path_id: u32;
+    state: u8;
+    receipt_idx: u64;
+    post_mutation_count: u64;
+}
+
+public data ReceiptRecord [copy] {
+    obligation_idx: u64;
+    root_id: u32;
+    staged_path_id: u32;
+    sealed_at: u64;
+}
+
+public data StagedEntryRecord [copy] {
+    path_id: u32;
+    is_regular_file: bool;
+    is_sealed: bool;
+}
+
+public data SettlementRecord [copy] {
+    path_id: u32;
+    staged_path_id: u32;
+    sealed_at: u64;
+}
+
+public data SettleResult [copy] {
+    status: u8;
+    count: u64;
+    offending_idx: u64;
+}
+
+public data EntryMetadata [copy] {
+    dev: u64;
+    ino: u64;
+    ctime_sec: i64;
+    ctime_nsec: u32;
+    mtime_sec: i64;
+    mtime_nsec: u32;
+    len: u64;
+    mode: u32;
+    nlink: u64;
+    is_symlink: bool;
+    is_file: bool;
+    is_dir: bool;
+}
+
+// Lookup staged entry status for staged_path_id.
+// Returns: 0 = Missing/Unsealed, 1 = SealedNonFile, 2 = SealedRegularFile
+machine lookup_staged_entry(
+    staged: @[StagedEntryRecord],
+    path_id: u32
+) -> u8 {
+    walk(staged, path_id, staged.length)
+
+    machine walk(
+        staged: @[StagedEntryRecord],
+        path_id: u32,
+        remaining: u64
+    ) -> u8
+        requires remaining <= staged.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> 0u8,
+            true -> {
+                let idx: u64 = staged.length - remaining;
+                let e: StagedEntryRecord = staged[idx];
+                match e.path_id == path_id && e.is_sealed {
+                    false -> walk(staged, path_id, remaining - 1u64),
+                    true ->
+                        match e.is_regular_file {
+                            true -> 2u8,
+                            false -> 1u8
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine settle_build_output_obligations(
+    output_root_id: u32,
+    obligations: @[ObligationRecord],
+    receipts: @[ReceiptRecord],
+    staged: @[StagedEntryRecord],
+    out: @mutable [SettlementRecord]
+) -> SettleResult {
+    match obligations.length == 0u64 {
+        true -> SettleResult { status: 0u8, count: 0u64, offending_idx: 0u64 },
+        false ->
+            match obligations.length > out.length {
+                true -> SettleResult { status: 9u8, count: 0u64, offending_idx: 0u64 },
+                false -> walk(output_root_id, obligations, receipts, staged, out, obligations.length)
+            }
+    }
+
+    machine walk(
+        output_root_id: u32,
+        obligations: @[ObligationRecord],
+        receipts: @[ReceiptRecord],
+        staged: @[StagedEntryRecord],
+        out: @mutable [SettlementRecord],
+        remaining: u64
+    ) -> SettleResult
+        requires obligations.length <= out.length
+        requires remaining <= obligations.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> SettleResult { status: 0u8, count: obligations.length, offending_idx: 0u64 },
+            true -> {
+                let idx: u64 = obligations.length - remaining;
+                let ob: ObligationRecord = obligations[idx];
+                match ob.root_id != output_root_id {
+                    true -> SettleResult { status: 1u8, count: idx, offending_idx: idx },
+                    false ->
+                        match ob.state == 0u8 {
+                            true -> SettleResult { status: 2u8, count: idx, offending_idx: idx },
+                            false ->
+                                match ob.state == 2u8 {
+                                    true -> SettleResult { status: 3u8, count: idx, offending_idx: idx },
+                                    false ->
+                                        match ob.receipt_idx >= receipts.length {
+                                            true -> SettleResult { status: 4u8, count: idx, offending_idx: idx },
+                                            false -> {
+                                                let r: ReceiptRecord = receipts[ob.receipt_idx];
+                                                match r.obligation_idx != idx || r.root_id != ob.root_id {
+                                                    true -> SettleResult { status: 5u8, count: idx, offending_idx: idx },
+                                                    false ->
+                                                        match ob.post_mutation_count > 0u64 {
+                                                            true -> SettleResult { status: 6u8, count: idx, offending_idx: idx },
+                                                            false -> {
+                                                                let st: u8 = lookup_staged_entry(staged, r.staged_path_id);
+                                                                match st == 0u8 {
+                                                                    true -> SettleResult { status: 8u8, count: idx, offending_idx: idx },
+                                                                    false ->
+                                                                        match st == 1u8 {
+                                                                            true -> SettleResult { status: 7u8, count: idx, offending_idx: idx },
+                                                                            false -> {
+                                                                                out[idx] = SettlementRecord {
+                                                                                    path_id: ob.path_id,
+                                                                                    staged_path_id: r.staged_path_id,
+                                                                                    sealed_at: r.sealed_at
+                                                                                };
+                                                                                walk(output_root_id, obligations, receipts, staged, out, remaining - 1u64)
+                                                                            }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine metadata_unchanged(
+    initial: EntryMetadata,
+    observed: EntryMetadata
+) -> bool {
+    initial.dev == observed.dev && initial.ino == observed.ino && initial.ctime_sec == observed.ctime_sec && initial.ctime_nsec == observed.ctime_nsec
+        && initial.mtime_sec == observed.mtime_sec && initial.mtime_nsec == observed.mtime_nsec && initial.len == observed.len && initial.mode == observed.mode
+        && initial.is_symlink == observed.is_symlink && initial.is_file == observed.is_file && initial.is_dir == observed.is_dir
+}
+
+public machine verify_file_metadata(
+    classified: EntryMetadata,
+    opened: EntryMetadata,
+    expected_len: u64,
+    expected_exec: bool
+) -> u8 {
+    match classified.is_symlink || !classified.is_file {
+        true -> 1u8,
+        false ->
+            match !metadata_unchanged(classified, opened) {
+                true -> 2u8,
+                false -> {
+                    let is_exec: bool = (opened.mode & 73u32) != 0u32;
+                    match opened.len != expected_len || is_exec != expected_exec {
+                        true -> 3u8,
+                        false ->
+                            match opened.nlink != 1u64 {
+                                true -> 4u8,
+                                false -> 0u8
+                            }
+                    }
+                }
+            }
+    }
+}

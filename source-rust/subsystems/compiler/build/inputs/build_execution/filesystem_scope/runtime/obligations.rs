@@ -5,7 +5,9 @@ use super::*;
 impl BuildFilesystemRuntime {
     pub fn require(&mut self, path: &[u8]) -> Result<usize, String> {
         self.resolve(BUILD_OUTPUT_ROOT_IDENTITY, path)?;
-        if self.effects.obligations.len() >= build_consent::filesystem_authority::MAX_BUILD_OUTPUT_OBLIGATIONS {
+        if self.effects.obligations.len()
+            >= build_consent::filesystem_authority::MAX_BUILD_OUTPUT_OBLIGATIONS
+        {
             return Err("Build required-output limit exhausted".into());
         }
         if self.effects.obligations.iter().any(|obligation| {
@@ -61,17 +63,22 @@ impl BuildFilesystemRuntime {
     }
 
     pub fn complete_output(&mut self, obligation: usize, path: &[u8]) -> Result<usize, String> {
-        if !self.can_complete(obligation, path)? {
-            return Err("Build output is not sealed".into());
+        let row = self
+            .effects
+            .obligations
+            .get(obligation)
+            .ok_or("unknown Build output requirement")?;
+        if row.state != BuildOutputObligationState::Pending {
+            return Err("Build output requirement was already consumed".into());
         }
-        let receipt = self.effects.receipts.len();
-        let completed_at = self.effects.attempts.len();
         let sealed_at = self
             .sealed
             .iter()
             .find(|(sealed, _)| sealed == path)
             .map(|(_, ordinal)| *ordinal)
             .ok_or("Build output is not sealed")?;
+        let receipt = self.effects.receipts.len();
+        let completed_at = self.effects.attempts.len();
         let storage = message(self.account.reserve_site(0, 1, path.len() as u64))?;
         self.effects
             .receipts
@@ -122,12 +129,13 @@ impl BuildFilesystemRuntime {
             diagnostic: copy_bytes(diagnostic)?,
         };
         self.effects.storage.push(storage);
-        self.refused = Some(format!(
+        let reason = format!(
             "required output `{}` of `{machine_name}` failed: {}",
             String::from_utf8_lossy(&row.relative_path),
             String::from_utf8_lossy(diagnostic)
-        ));
-        Err(self.refused.clone().unwrap_or_default())
+        );
+        self.refused = Some(reason.clone());
+        Err(reason)
     }
 
     pub fn finish(self) -> Result<BuildFilesystemEffects, String> {

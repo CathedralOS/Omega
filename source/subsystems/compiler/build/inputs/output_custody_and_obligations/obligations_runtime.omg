@@ -1,0 +1,157 @@
+// Build filesystem runtime output obligations: path-descendant collision checks
+// and single-pass sealed-output completion.
+// Mirrors: `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/runtime/obligations.rs`
+// CompleteStatus codes:
+// 0 = Completed, 1 = UnknownObligation, 2 = AlreadyConsumed, 3 = NotSealed, 4 = ReceiptsFull
+public data SealedEntry [copy] {
+    path_id: u32;
+    sealed_at: u64;
+}
+
+public data RuntimeObligation [copy] {
+    path_id: u32;
+    state: u8;
+    receipt_idx: u64;
+    completed_at: u64;
+}
+
+public data RuntimeReceipt [copy] {
+    obligation_idx: u64;
+    path_id: u32;
+    sealed_at: u64;
+    completed_at: u64;
+}
+
+public data CompleteResult [copy] {
+    status: u8;
+    receipt_idx: u64;
+}
+
+public data SealedLookup [copy] {
+    found: bool;
+    sealed_at: u64;
+}
+
+machine prefix_matches(
+    path: @[u8],
+    parent: @[u8]
+) -> bool {
+    match parent.length > path.length {
+        true -> false,
+        false -> walk(path, parent, parent.length)
+    }
+
+    machine walk(
+        path: @[u8],
+        parent: @[u8],
+        remaining: u64
+    ) -> bool
+        requires parent.length <= path.length
+        requires remaining <= parent.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let idx: u64 = parent.length - remaining;
+                match path[idx] != parent[idx] {
+                    true -> false,
+                    false -> walk(path, parent, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine is_descendant_path(
+    path: @[u8],
+    parent: @[u8]
+) -> bool {
+    match path.length <= parent.length {
+        true -> false,
+        false -> prefix_matches(path, parent) && path[parent.length] == 47u8
+    }
+}
+
+public machine paths_collide(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        true -> prefix_matches(a, b),
+        false -> is_descendant_path(a, b) || is_descendant_path(b, a)
+    }
+}
+
+machine find_sealed_entry(
+    sealed: @[SealedEntry],
+    path_id: u32
+) -> SealedLookup {
+    walk(sealed, path_id, sealed.length)
+
+    machine walk(
+        sealed: @[SealedEntry],
+        path_id: u32,
+        remaining: u64
+    ) -> SealedLookup
+        requires remaining <= sealed.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> SealedLookup { found: false, sealed_at: 0u64 },
+            true -> {
+                let idx: u64 = sealed.length - remaining;
+                let e: SealedEntry = sealed[idx];
+                match e.path_id == path_id {
+                    true -> SealedLookup { found: true, sealed_at: e.sealed_at },
+                    false -> walk(sealed, path_id, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine complete_obligation_single_pass(
+    obligations: @mutable [RuntimeObligation],
+    obligation_idx: u64,
+    path_id: u32,
+    sealed: @[SealedEntry],
+    receipts: @mutable [RuntimeReceipt],
+    receipt_count: u64,
+    attempt_ordinal: u64
+) -> CompleteResult {
+    match obligation_idx >= obligations.length {
+        true -> CompleteResult { status: 1u8, receipt_idx: 0u64 },
+        false -> {
+            let ob: RuntimeObligation = obligations[obligation_idx];
+            match ob.state != 0u8 {
+                true -> CompleteResult { status: 2u8, receipt_idx: 0u64 },
+                false -> {
+                    let hit: SealedLookup = find_sealed_entry(sealed, path_id);
+                    match !hit.found {
+                        true -> CompleteResult { status: 3u8, receipt_idx: 0u64 },
+                        false ->
+                            match receipt_count >= receipts.length {
+                                true -> CompleteResult { status: 4u8, receipt_idx: 0u64 },
+                                false -> {
+                                    receipts[receipt_count] = RuntimeReceipt {
+                                        obligation_idx: obligation_idx,
+                                        path_id: path_id,
+                                        sealed_at: hit.sealed_at,
+                                        completed_at: attempt_ordinal
+                                    };
+                                    obligations[obligation_idx] = RuntimeObligation {
+                                        path_id: ob.path_id,
+                                        state: 1u8,
+                                        receipt_idx: receipt_count,
+                                        completed_at: attempt_ordinal
+                                    };
+                                    CompleteResult { status: 0u8, receipt_idx: receipt_count }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
