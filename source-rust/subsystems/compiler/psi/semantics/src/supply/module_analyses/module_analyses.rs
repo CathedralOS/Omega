@@ -150,13 +150,15 @@ impl MachineSlots {
             .enumerate()
             .map(|(slot, machine)| (machine.id, slot))
             .collect();
-        by_id.sort_unstable();
+        if by_id.len() > 1 && !by_id.is_sorted_by_key(|(id, _)| *id) {
+            by_id.sort_unstable();
+        }
         if let Some(pair) = by_id.windows(2).find(|pair| pair[0].0 == pair[1].0) {
             return Err(DescriptorGraphError::MissingOrAmbiguousMachine(pair[1].0));
         }
         let max_id = by_id.last().map_or(0, |(id, _)| id.get());
         let dense_limit = by_id.len().saturating_mul(4).saturating_add(64) as u64;
-        let dense = if max_id <= dense_limit {
+        let dense = if !by_id.is_empty() && max_id <= dense_limit {
             let mut table = vec![None; (max_id as usize) + 1];
             for &(id, slot) in &by_id {
                 table[id.get() as usize] = Some(slot);
@@ -909,9 +911,11 @@ impl<'m> ModuleAnalyses<'m> {
             })
         };
         let dynamic_slots = self.dynamic_slots();
-        if reached.slots.iter().any(|slot| {
-            family.adapted(*slot).is_some() && dynamic_slots.binary_search(slot).is_ok()
-        }) {
+        if !dynamic_slots.is_empty()
+            && reached.slots.iter().any(|slot| {
+                family.adapted(*slot).is_some() && dynamic_slots.binary_search(slot).is_ok()
+            })
+        {
             return self
                 .closure_rows(kind, roots, &[], GenericCallInputs::default())
                 .into_iter()
@@ -981,8 +985,10 @@ impl<'m> ModuleAnalyses<'m> {
         affected.extend_from_slice(local_only);
         affected.extend_from_slice(summary_changed);
         if summary_changed.is_empty() {
-            affected.sort_unstable();
-            affected.dedup();
+            if affected.len() > 1 {
+                affected.sort_unstable();
+                affected.dedup();
+            }
             return Some(affected);
         }
         if !self.dynamic_slots().is_empty() {
@@ -1035,8 +1041,10 @@ impl<'m> ModuleAnalyses<'m> {
                 }
             }
         }
-        affected.sort_unstable();
-        affected.dedup();
+        if affected.len() > 1 {
+            affected.sort_unstable();
+            affected.dedup();
+        }
         Some(affected)
     }
 
@@ -1080,7 +1088,9 @@ impl<'m> ModuleAnalyses<'m> {
             }
             adapted.push((slot, row));
         });
-        adapted.sort_unstable_by_key(|(slot, _)| *slot);
+        if adapted.len() > 1 && !adapted.is_sorted_by_key(|(slot, _)| *slot) {
+            adapted.sort_unstable_by_key(|(slot, _)| *slot);
+        }
         let rows = adapted
             .into_iter()
             .map(|(_, row)| row)
@@ -1117,8 +1127,10 @@ impl<'m> ModuleAnalyses<'m> {
                     .filter(|&id| self.machine_slots.slot(id).is_none()),
             );
         }
-        missing.sort_unstable();
-        missing.dedup();
+        if missing.len() > 1 {
+            missing.sort_unstable();
+            missing.dedup();
+        }
         rows.extend(
             missing
                 .into_iter()
@@ -1176,8 +1188,10 @@ impl<'m> ModuleAnalyses<'m> {
             let machine = self.adapt(kind, slot, &[], GenericCallInputs::default(), None)?;
             let mut callees = Vec::new();
             push_callees(&machine, &mut callees);
-            callees.sort_unstable();
-            callees.dedup();
+            if callees.len() > 1 {
+                callees.sort_unstable();
+                callees.dedup();
+            }
             Ok(SharedRow {
                 machine,
                 callees: callees.into_boxed_slice(),
@@ -1249,9 +1263,13 @@ impl<'m> ModuleAnalyses<'m> {
             reached.slots.push(slot);
             visit(slot, &mut pending);
         }
-        reached.slots.sort_unstable();
-        reached.missing.sort_unstable();
-        reached.missing.dedup();
+        if reached.slots.len() > 1 && !reached.slots.is_sorted() {
+            reached.slots.sort_unstable();
+        }
+        if reached.missing.len() > 1 {
+            reached.missing.sort_unstable();
+            reached.missing.dedup();
+        }
         reached
     }
 
@@ -1305,9 +1323,13 @@ impl<'m> ModuleAnalyses<'m> {
                 }
             }
         }
-        reached.slots.sort_unstable();
-        reached.missing.sort_unstable();
-        reached.missing.dedup();
+        if reached.slots.len() > 1 && !reached.slots.is_sorted() {
+            reached.slots.sort_unstable();
+        }
+        if reached.missing.len() > 1 {
+            reached.missing.sort_unstable();
+            reached.missing.dedup();
+        }
         reached
     }
 
@@ -1320,8 +1342,8 @@ impl<'m> ModuleAnalyses<'m> {
         selected_calls: &[BoundaryCall],
         generic_calls: GenericCallInputs<'_>,
     ) -> Vec<RowResult> {
-        let dynamic_slots = self.dynamic_slots.get();
-        if dynamic_slots.is_some_and(|slots| slots.is_empty()) {
+        let dynamic_slots = self.dynamic_slots();
+        if dynamic_slots.is_empty() {
             return rows;
         }
         let callers: Vec<_> = rows
@@ -1330,11 +1352,10 @@ impl<'m> ModuleAnalyses<'m> {
             .enumerate()
             .filter_map(|(index, row)| {
                 let slot = self.machine_slots.slot(row.id)?;
-                let dynamic = dynamic_slots.map_or_else(
-                    || body_calls_dynamically(&self.module.machines[slot]),
-                    |slots| slots.binary_search(&slot).is_ok(),
-                );
-                dynamic.then_some((index, slot))
+                dynamic_slots
+                    .binary_search(&slot)
+                    .is_ok()
+                    .then_some((index, slot))
             })
             .collect();
         if callers.is_empty() {
