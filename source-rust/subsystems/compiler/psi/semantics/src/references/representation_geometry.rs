@@ -2,7 +2,9 @@
 //! geometry, then check every retained target input through one prepared
 //! layout owner. Import validation and lowered checking use this same rule.
 
+use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use crate::{RecordStorageResolver, ReferenceStorageGeometry, StorageGeometryError};
+use arena::IdSet;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{
     LayoutApplicationId, StructuralPathSegment, StructuralRecordStorage, StructuralTypeShape,
@@ -72,16 +74,25 @@ pub fn is_proof_gated_boolean_view(
     reference: StructuralTypeId,
     stored: Option<ScalarType>,
 ) -> Option<ScalarType> {
+    let types = StructuralTypeIndex::new(&module.types.structural_types);
+    is_proof_gated_boolean_view_indexed(&types, reference, stored)
+}
+
+fn is_proof_gated_boolean_view_indexed(
+    types: &StructuralTypeIndex<'_>,
+    reference: StructuralTypeId,
+    stored: Option<ScalarType>,
+) -> Option<ScalarType> {
     let Some(StructuralTypeShape::Reference {
         referent,
         access:
             terminal_psi::StructuralAccess::SharedBorrow | terminal_psi::StructuralAccess::MutableBorrow,
-    }) = module.structural_type(reference).map(|row| &row.shape)
+    }) = types.find(reference).map(|row| &row.shape)
     else {
         return None;
     };
     let stored = stored?;
-    let referent = module.structural_type(*referent)?;
+    let referent = types.find(*referent)?;
     if referent.owns_linear_claim
         || referent.scalar_restriction.is_some()
         || !referent.requires.is_empty()
@@ -210,18 +221,16 @@ fn check_view_layouts(
             "reference view crossing requires its captured physical storage correspondence",
         );
     }
+    let types = StructuralTypeIndex::new(&module.types.structural_types);
     let Some(StructuralTypeShape::Reference { referent, access }) =
-        module.structural_type(reference).map(|row| &row.shape)
+        types.find(reference).map(|row| &row.shape)
     else {
         return Ok(false);
     };
     if *access == terminal_psi::StructuralAccess::Owned {
         return Err("a reference view cannot own its backing");
     }
-    validate_reference_view_target(module, reference, stored)?;
-    let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
+    validate_reference_view_target_indexed(module, &types, reference, stored)?;
     if *access != terminal_psi::StructuralAccess::SharedBorrow
         && !viewed_source_is_total(module, &types, source, path)?
     {
@@ -230,7 +239,7 @@ fn check_view_layouts(
     let ViewLayouts {
         inputs,
         applications,
-    } = view_layouts(module, source, *referent)?;
+    } = view_layouts(module, &types, source, *referent)?;
     let Some(inputs) = inputs else {
         let mut geometry = ReferenceStorageGeometry::new(&types, |application| {
             Err(StorageGeometryError::UnresolvedExtent(application))
@@ -303,26 +312,37 @@ pub fn validate_reference_view_target(
     reference: StructuralTypeId,
     stored: Option<ScalarType>,
 ) -> Result<(), &'static str> {
+    let types = StructuralTypeIndex::new(&module.types.structural_types);
+    validate_reference_view_target_indexed(module, &types, reference, stored)
+}
+
+fn validate_reference_view_target_indexed(
+    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
+    reference: StructuralTypeId,
+    stored: Option<ScalarType>,
+) -> Result<(), &'static str> {
     let Some(StructuralTypeShape::Reference { referent, access }) =
-        module.structural_type(reference).map(|row| &row.shape)
+        types.find(reference).map(|row| &row.shape)
     else {
         return Ok(());
     };
-    let total = |ty| {
-        all_bit_patterns_are_valid(
-            &module.types.structural_types,
-            &module.types.scalar_qualifications,
-            ty,
-        )
-    };
-    let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
+    let proof_gated_boolean =
+        is_proof_gated_boolean_view_indexed(types, reference, stored).is_some();
     let deferred_target = *access != terminal_psi::StructuralAccess::SharedBorrow
-        && all_field_bit_patterns_are_valid(
-            &module.types.structural_types,
+        && all_field_bit_patterns_are_valid_indexed(
+            types,
             &module.types.scalar_qualifications,
             *referent,
         )?;
-    if !proof_gated_boolean && !deferred_target && !total(*referent)? {
+    if !proof_gated_boolean
+        && !deferred_target
+        && !all_bit_patterns_are_valid_indexed(
+            types,
+            &module.types.scalar_qualifications,
+            *referent,
+        )?
+    {
         return Err("reference view requires target validity not established by its source bits");
     }
     Ok(())
@@ -337,13 +357,11 @@ pub fn guaranteed_module_storage_alignment(
     source: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<u64> {
-    let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
+    let types = StructuralTypeIndex::new(&module.types.structural_types);
     let ViewLayouts {
         inputs,
         applications,
-    } = view_layouts(module, source, source).ok()?;
+    } = view_layouts(module, &types, source, source).ok()?;
     let Some(inputs) = inputs else {
         let mut geometry = ReferenceStorageGeometry::new(&types, |application| {
             Err(StorageGeometryError::UnresolvedExtent(application))
@@ -385,22 +403,28 @@ struct ViewLayouts<'a> {
 /// The outermost policies on either side establish the targets for this view.
 /// A nested record can also appear independently on another target; every
 /// nested policy must cover the outer targets in full.
-fn view_layouts(
-    module: &TerminalModule,
+fn view_layouts<'module>(
+    module: &'module TerminalModule,
+    types: &StructuralTypeIndex<'module>,
     source: StructuralTypeId,
     referent: StructuralTypeId,
-) -> Result<ViewLayouts<'_>, &'static str> {
+) -> Result<ViewLayouts<'module>, &'static str> {
     let mut pending = vec![(source, true), (referent, true)];
-    let mut visited = Vec::new();
+    let mut visited_outer = IdSet::<StructuralTypeId>::new();
+    let mut visited_inner = IdSet::<StructuralTypeId>::new();
     let mut inputs: Option<&[TargetLayoutInput]> = None;
     let mut applications = Vec::new();
     while let Some((carrier, mut outer)) = pending.pop() {
-        match visited.binary_search(&(carrier, outer)) {
-            Ok(_) => continue,
-            Err(at) => visited.insert(at, (carrier, outer)),
+        let inserted = if outer {
+            visited_outer.insert(carrier)
+        } else {
+            visited_inner.insert(carrier)
+        };
+        if !inserted {
+            continue;
         }
-        let declaration = module
-            .structural_type(carrier)
+        let declaration = types
+            .find(carrier)
             .ok_or("reference geometry lost its declaration")?;
         let application_id = match &declaration.shape {
             StructuralTypeShape::Record {
@@ -487,7 +511,7 @@ impl RecordStorageResolver for RetainedLayout<'_> {
 /// separately as parent restoration obligations on writes through the view.
 fn viewed_source_is_total(
     module: &TerminalModule,
-    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    types: &StructuralTypeIndex<'_>,
     source: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<bool, &'static str> {
@@ -499,8 +523,8 @@ fn viewed_source_is_total(
         _ => path,
     };
     if path.is_empty() {
-        return all_bit_patterns_are_valid(
-            &module.types.structural_types,
+        return all_bit_patterns_are_valid_indexed(
+            types,
             &module.types.scalar_qualifications,
             source,
         );
@@ -510,11 +534,9 @@ fn viewed_source_is_total(
             || matches!(scalar, ScalarType::IeeeFloat(_))
     };
     match crate::runtime_read_projection_tip(types, source, path) {
-        Some(crate::Position::Declared(ty)) => all_bit_patterns_are_valid(
-            &module.types.structural_types,
-            &module.types.scalar_qualifications,
-            ty,
-        ),
+        Some(crate::Position::Declared(ty)) => {
+            all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, ty)
+        }
         Some(crate::Position::ScalarField(scalar)) => {
             if !total_scalar(scalar) {
                 return Ok(false);
@@ -527,8 +549,8 @@ fn viewed_source_is_total(
             else {
                 return Ok(false);
             };
-            let declaration = module
-                .structural_type(owner)
+            let declaration = types
+                .find(owner)
                 .ok_or("representation validity lost its owner declaration")?;
             let Some(field) = declaration
                 .shape
@@ -554,12 +576,13 @@ fn viewed_source_is_total(
 /// Whether arbitrary storage bits establish every field of this declaration,
 /// leaving only `requires` clauses on `root` itself to be proved through a
 /// deferred establishment window (`wiki/spec/layouts/recasts.md#deferred-establishment-on-exclusive-storage-casts`).
-fn all_field_bit_patterns_are_valid(
-    declarations: &[terminal_psi::StructuralTypeDeclaration],
+fn all_field_bit_patterns_are_valid_indexed(
+    types: &StructuralTypeIndex<'_>,
     qualifications: &terminal_psi::ScalarQualificationCatalog,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
-    let declaration = terminal_psi::find_structural_type(declarations, root)
+    let declaration = types
+        .find(root)
         .ok_or("representation validity lost its declaration")?;
     if declaration.owns_linear_claim
         || declaration.scalar_restriction.is_some()
@@ -574,17 +597,20 @@ fn all_field_bit_patterns_are_valid(
         matches!(scalar, ScalarType::Integer(integer) if !integer.is_address())
             || matches!(scalar, ScalarType::IeeeFloat(_))
     };
+    let check_qualifications = !qualifications.fields.is_empty();
     for field in stored.iter().filter(|field| !field.relevance.is_erased()) {
-        if qualifications.fields.iter().any(|row| {
-            row.field == field.id
-                && row.value_type.qualifications
-                    != semantic_vocabulary::ScalarQualificationSetId::ZERO
-        }) {
+        if check_qualifications
+            && qualifications.fields.iter().any(|row| {
+                row.field == field.id
+                    && row.value_type.qualifications
+                        != semantic_vocabulary::ScalarQualificationSetId::ZERO
+            })
+        {
             return Ok(false);
         }
         match field.field_type {
             terminal_psi::StructuralFieldType::Structural(child) => {
-                if !all_bit_patterns_are_valid(declarations, qualifications, child)? {
+                if !all_bit_patterns_are_valid_indexed(types, qualifications, child)? {
                     return Ok(false);
                 }
             }
@@ -601,8 +627,18 @@ pub fn all_bit_patterns_are_valid(
     qualifications: &terminal_psi::ScalarQualificationCatalog,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
+    let types = StructuralTypeIndex::new(declarations);
+    all_bit_patterns_are_valid_indexed(&types, qualifications, root)
+}
+
+fn all_bit_patterns_are_valid_indexed(
+    types: &StructuralTypeIndex<'_>,
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
+    root: StructuralTypeId,
+) -> Result<bool, &'static str> {
     let mut pending = vec![root];
-    let mut visited = Vec::new();
+    let mut visited = IdSet::<StructuralTypeId>::new();
+    let check_qualifications = !qualifications.fields.is_empty();
     let mut fields = Vec::new();
     let total_scalar = |scalar: ScalarType| {
         matches!(scalar,
@@ -610,18 +646,15 @@ pub fn all_bit_patterns_are_valid(
             || matches!(scalar, ScalarType::IeeeFloat(_))
     };
     while let Some(current) = pending.pop() {
-        match visited.binary_search(&current) {
-            Ok(_) => continue,
-            Err(at) => visited.insert(at, current),
+        if !visited.insert(current) {
+            continue;
         }
-        let declaration = terminal_psi::find_structural_type(declarations, current)
+        let declaration = types
+            .find(current)
             .ok_or("representation validity lost its declaration")?;
         if matches!(declaration.shape, StructuralTypeShape::Sum { .. })
-            && terminal_psi::sum_zero_sentinel_total_integer_by(
-                |id| terminal_psi::find_structural_type(declarations, id),
-                declaration,
-            )
-            .is_some()
+            && terminal_psi::sum_zero_sentinel_total_integer_by(|id| types.find(id), declaration)
+                .is_some()
         {
             continue;
         }
@@ -636,7 +669,9 @@ pub fn all_bit_patterns_are_valid(
             StructuralTypeShape::FixedArray { element, .. } => pending.push(*element),
             StructuralTypeShape::Record { fields: stored, .. } => {
                 for field in stored.iter().filter(|field| !field.relevance.is_erased()) {
-                    fields.push(field.id);
+                    if check_qualifications {
+                        fields.push(field.id);
+                    }
                     match field.field_type {
                         terminal_psi::StructuralFieldType::Structural(child) => pending.push(child),
                         terminal_psi::StructuralFieldType::Scalar(scalar)
@@ -648,7 +683,12 @@ pub fn all_bit_patterns_are_valid(
             _ => return Ok(false),
         }
     }
-    fields.sort_unstable();
+    if fields.is_empty() {
+        return Ok(true);
+    }
+    if fields.len() > 1 && !fields.windows(2).all(|pair| pair[0] <= pair[1]) {
+        fields.sort_unstable();
+    }
     Ok(!qualifications.fields.iter().any(|row| {
         fields.binary_search(&row.field).is_ok()
             && row.value_type.qualifications != semantic_vocabulary::ScalarQualificationSetId::ZERO
@@ -1051,8 +1091,9 @@ mod tests {
         );
         // The same nested record as a separate outer operand owes its own
         // target set. The intersection of the two sets cannot establish it.
+        let types = StructuralTypeIndex::new(&module.types.structural_types);
         assert!(matches!(
-            view_layouts(&module, ty(3), ty(6)),
+            view_layouts(&module, &types, ty(3), ty(6)),
             Err("reference view layouts were prepared for different target inputs")
         ));
 

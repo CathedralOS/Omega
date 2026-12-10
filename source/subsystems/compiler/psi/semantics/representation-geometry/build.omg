@@ -1,0 +1,8 @@
+use representation_geometry_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "representation_geometry" };
+    _ = builder.tests.group::<|test|::RepresentationGeometryTests::run>();
+}

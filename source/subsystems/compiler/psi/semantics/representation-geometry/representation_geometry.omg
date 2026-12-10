@@ -1,0 +1,628 @@
+// 1:1 port of `references/representation_geometry.rs` and
+// `references/resident_references.rs`:
+// reference view source validation, proof-gated boolean view classification,
+// target validity & deferred establishment checks, total bit-pattern DFS,
+// outer/inner target layout input agreement, target carrier geometry, and
+// resident reference owner/plan validation.
+
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED_BORROW: u64 = 2u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 3u64;
+
+public const PLACE_OPERATION_RESULT: u64 = 1u64;
+public const PLACE_BYTE_LITERAL: u64 = 2u64;
+public const PLACE_TRIVIAL_AFFINE: u64 = 3u64;
+public const PLACE_OTHER: u64 = 4u64;
+
+public const SHAPE_PRIMITIVE_TOTAL: u64 = 1u64;
+public const SHAPE_PRIMITIVE_NONTOTAL: u64 = 2u64;
+public const SHAPE_FIXED_ARRAY: u64 = 3u64;
+public const SHAPE_RECORD: u64 = 4u64;
+public const SHAPE_SUM_ZERO_SENTINEL: u64 = 5u64;
+public const SHAPE_REFERENCE: u64 = 6u64;
+public const SHAPE_OTHER: u64 = 7u64;
+
+public const FIELD_SCALAR_TOTAL: u64 = 1u64;
+public const FIELD_SCALAR_NONTOTAL: u64 = 2u64;
+public const FIELD_STRUCTURAL: u64 = 3u64;
+public const FIELD_OTHER: u64 = 4u64;
+
+public const RES_SCALAR_ADDRESS: u64 = 1u64;
+public const RES_SCALAR_U64: u64 = 2u64;
+public const RES_SCALAR_OTHER: u64 = 3u64;
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_NO_FIXED_WIDTH: u64 = 1u64;
+public const ERR_WIDTH_CHANGED: u64 = 2u64;
+public const ERR_NO_STORAGE_ROOT: u64 = 3u64;
+public const ERR_TARGET_INVALID: u64 = 4u64;
+public const ERR_MISSING_TYPE: u64 = 5u64;
+public const ERR_EMPTY_TARGET_INPUTS: u64 = 6u64;
+public const ERR_DIFFERENT_TARGET_INPUTS: u64 = 7u64;
+public const ERR_CARRIER_OVERFLOW: u64 = 8u64;
+public const ERR_RESIDENT_NOT_RECORD: u64 = 9u64;
+public const ERR_RESIDENT_CUSTODY: u64 = 10u64;
+public const ERR_RESIDENT_FIELD_TYPES: u64 = 11u64;
+public const ERR_RESIDENT_REF_ACCESS: u64 = 12u64;
+public const ERR_RESIDENT_DOMAINS: u64 = 13u64;
+public const ERR_RESIDENT_PLAN_COUNT: u64 = 14u64;
+
+public data TypeRow [copy] {
+    shape: u64;
+    owns_linear_claim: bool;
+    has_scalar_restriction: bool;
+    has_requires: bool;
+    child_type: u64;
+    field_start: u64;
+    field_len: u64;
+    has_target_layout: bool;
+    target_inputs_hash: u64;
+    target_inputs_nonempty: bool;
+}
+
+public data FieldRow [copy] {
+    id: u64;
+    is_erased: bool;
+    kind: u64;
+    child_type: u64;
+    has_nonzero_qual: bool;
+}
+
+public data TotalCheckResult [copy] {
+    status: u64;
+    is_total: bool;
+}
+
+public data LayoutScanResult [copy] {
+    status: u64;
+    has_inputs: bool;
+    inputs_hash: u64;
+    app_count: u64;
+}
+
+public data TargetCarrierResult [copy] {
+    status: u64;
+    pointer_size: u64;
+    pointer_align: u64;
+    descriptor_size: u64;
+    descriptor_align: u64;
+    case_tag_size: u64;
+    case_tag_align: u64;
+}
+
+public data ResidentFieldRow [copy] {
+    id: u64;
+    is_erased: bool;
+    scalar_kind: u64;
+}
+
+public data ResidentPlanInput [copy] {
+    owner_is_record: bool;
+    owns_linear_claim: bool;
+    base_id: u64;
+    length_id: u64;
+    result_is_ref: bool;
+    source_access: u64;
+    requested_access: u64;
+    granted_domain: u64;
+    resident_domain: u64;
+    granted_carrier_matches: bool;
+    resident_carrier_matches: bool;
+    matching_plan_count: u64;
+}
+
+// =========================================================================
+// 1:1 port of `validate_reference_view_source`, `is_proof_gated_boolean_view`,
+// `validate_reference_view_target`, and `target_carriers`
+// =========================================================================
+
+public machine validate_reference_view_source(
+    is_arrival_param: bool,
+    param_access: u64,
+    is_primitive_scalar: bool,
+    has_export_width: bool,
+    export_width: u64,
+    storage_width: u64,
+    place_kind: u64
+) -> u64 {
+    match is_arrival_param {
+        true ->
+            match param_access != ACCESS_OWNED && is_primitive_scalar {
+                false -> ERR_OK,
+                true ->
+                    match has_export_width {
+                        false -> ERR_NO_FIXED_WIDTH,
+                        true ->
+                            match export_width == storage_width {
+                                true -> ERR_OK,
+                                false -> ERR_WIDTH_CHANGED
+                            }
+                    }
+            },
+        false ->
+            match place_kind == PLACE_OPERATION_RESULT || place_kind == PLACE_BYTE_LITERAL || place_kind == PLACE_TRIVIAL_AFFINE {
+                true -> ERR_OK,
+                false -> ERR_NO_STORAGE_ROOT
+            }
+    }
+}
+
+public machine is_proof_gated_boolean_view(
+    ref_is_ref: bool,
+    ref_access: u64,
+    has_stored: bool,
+    stored_is_byte_bool_pair: bool,
+    referent_owns_linear: bool,
+    referent_has_restriction: bool,
+    referent_has_requires: bool,
+    referent_is_bool: bool
+) -> bool {
+    ref_is_ref && (ref_access == ACCESS_SHARED_BORROW || ref_access == ACCESS_MUTABLE_BORROW) && has_stored && !referent_owns_linear && !referent_has_restriction
+        && !referent_has_requires && referent_is_bool && stored_is_byte_bool_pair
+}
+
+public machine validate_reference_view_target(
+    is_ref: bool,
+    ref_access: u64,
+    proof_gated_bool: bool,
+    all_fields_total: bool,
+    whole_total: bool
+) -> u64 {
+    match !is_ref {
+        true -> ERR_OK,
+        false -> {
+            let deferred_target: bool = ref_access != ACCESS_SHARED_BORROW && all_fields_total;
+            match proof_gated_bool || deferred_target || whole_total {
+                true -> ERR_OK,
+                false -> ERR_TARGET_INVALID
+            }
+        }
+    }
+}
+
+public machine target_carriers(
+    pointer_size: u64,
+    pointer_align: u64,
+    case_tag_size: u64,
+    case_tag_align: u64
+) -> TargetCarrierResult {
+    let max_half: u64 = 9223372036854775807u64;
+    match pointer_size > max_half {
+        true ->
+            TargetCarrierResult {
+                status: ERR_CARRIER_OVERFLOW,
+                pointer_size: 0u64,
+                pointer_align: 0u64,
+                descriptor_size: 0u64,
+                descriptor_align: 0u64,
+                case_tag_size: 0u64,
+                case_tag_align: 0u64
+            },
+        false ->
+            TargetCarrierResult {
+                status: ERR_OK,
+                pointer_size: pointer_size,
+                pointer_align: pointer_align,
+                descriptor_size: pointer_size + pointer_size,
+                descriptor_align: pointer_align,
+                case_tag_size: case_tag_size,
+                case_tag_align: case_tag_align
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `all_bit_patterns_are_valid` DFS
+// =========================================================================
+
+data PushFieldsResult [copy] {
+    ok: bool;
+    stack_len: u64;
+}
+
+machine push_record_total_fields_loop(
+    fields: @[FieldRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    pending: @mutable [u64],
+    stack_len: u64
+) -> PushFieldsResult
+    requires off <= len && stack_len <= pending.length
+    ensures result.stack_len <= pending.length
+    terminates by len - off
+{
+    match off == len {
+        true -> PushFieldsResult { ok: true, stack_len: stack_len },
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < fields.length {
+                false -> PushFieldsResult { ok: false, stack_len: stack_len },
+                true -> {
+                    let f: FieldRow = fields[idx];
+                    match f.is_erased {
+                        true -> push_record_total_fields_loop(fields, start, len, off + 1u64, pending, stack_len),
+                        false ->
+                            match f.has_nonzero_qual {
+                                true -> PushFieldsResult { ok: false, stack_len: stack_len },
+                                false ->
+                                    match f.kind == FIELD_SCALAR_TOTAL {
+                                        true -> push_record_total_fields_loop(fields, start, len, off + 1u64, pending, stack_len),
+                                        false ->
+                                            match f.kind == FIELD_STRUCTURAL && stack_len < pending.length {
+                                                false -> PushFieldsResult { ok: false, stack_len: stack_len },
+                                                true -> {
+                                                    pending[stack_len] = f.child_type;
+                                                    push_record_total_fields_loop(fields, start, len, off + 1u64, pending, stack_len + 1u64)
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_bit_patterns_dfs_loop(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    pending: @mutable [u64],
+    stack_len: u64,
+    visited: @mutable [bool],
+    fuel: u64
+) -> TotalCheckResult
+    requires stack_len <= pending.length
+    terminates by fuel
+{
+    match fuel == 0u64 || stack_len == 0u64 {
+        true -> TotalCheckResult { status: ERR_OK, is_total: true },
+        false -> {
+            let top_idx: u64 = stack_len - 1u64;
+            let cur: u64 = pending[top_idx];
+            match cur < types.length && cur < visited.length {
+                false -> TotalCheckResult { status: ERR_MISSING_TYPE, is_total: false },
+                true ->
+                    match visited[cur] {
+                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, fuel - 1u64),
+                        false -> {
+                            visited[cur] = true;
+                            let t: TypeRow = types[cur];
+                            match t.shape == SHAPE_SUM_ZERO_SENTINEL {
+                                true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, fuel - 1u64),
+                                false ->
+                                    match t.owns_linear_claim || t.has_scalar_restriction || t.has_requires {
+                                        true -> TotalCheckResult { status: ERR_OK, is_total: false },
+                                        false ->
+                                            match t.shape == SHAPE_PRIMITIVE_TOTAL {
+                                                true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, fuel - 1u64),
+                                                false ->
+                                                    match t.shape == SHAPE_FIXED_ARRAY {
+                                                        true -> {
+                                                            pending[top_idx] = t.child_type;
+                                                            all_bit_patterns_dfs_loop(types, fields, pending, top_idx + 1u64, visited, fuel - 1u64)
+                                                        },
+                                                        false ->
+                                                            match t.shape == SHAPE_RECORD {
+                                                                false -> TotalCheckResult { status: ERR_OK, is_total: false },
+                                                                true -> {
+                                                                    let pushed: PushFieldsResult = push_record_total_fields_loop(
+                                                                        fields,
+                                                                        t.field_start,
+                                                                        t.field_len,
+                                                                        0u64,
+                                                                        pending,
+                                                                        top_idx
+                                                                    );
+                                                                    match pushed.ok {
+                                                                        false -> TotalCheckResult { status: ERR_OK, is_total: false },
+                                                                        true ->
+                                                                            all_bit_patterns_dfs_loop(
+                                                                                types,
+                                                                                fields,
+                                                                                pending,
+                                                                                pushed.stack_len,
+                                                                                visited,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine all_bit_patterns_are_valid(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    root: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool],
+    fuel: u64
+) -> TotalCheckResult
+    requires pending.length > 0u64
+{
+    pending[0u64] = root;
+    all_bit_patterns_dfs_loop(types, fields, pending, 1u64, visited, fuel)
+}
+
+// =========================================================================
+// 1:1 port of `view_layouts` outer/inner target layout traversal
+// =========================================================================
+
+machine push_layout_fields_loop(
+    fields: @[FieldRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    outer: bool,
+    pending_ty: @mutable [u64],
+    pending_outer: @mutable [bool],
+    stack_len: u64
+) -> u64
+    requires off <= len && stack_len <= pending_ty.length && pending_ty.length == pending_outer.length
+    ensures result <= pending_ty.length
+    terminates by len - off
+{
+    match off == len {
+        true -> stack_len,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < fields.length {
+                false -> stack_len,
+                true -> {
+                    let f: FieldRow = fields[idx];
+                    match !f.is_erased && f.kind == FIELD_STRUCTURAL && stack_len < pending_ty.length {
+                        false -> push_layout_fields_loop(fields, start, len, off + 1u64, outer, pending_ty, pending_outer, stack_len),
+                        true -> {
+                            pending_ty[stack_len] = f.child_type;
+                            pending_outer[stack_len] = outer;
+                            push_layout_fields_loop(fields, start, len, off + 1u64, outer, pending_ty, pending_outer, stack_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine view_layouts_dfs_loop(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    pending_ty: @mutable [u64],
+    pending_outer: @mutable [bool],
+    stack_len: u64,
+    visited_outer: @mutable [bool],
+    visited_inner: @mutable [bool],
+    has_inputs: bool,
+    inputs_hash: u64,
+    app_count: u64,
+    fuel: u64
+) -> LayoutScanResult
+    requires stack_len <= pending_ty.length && pending_ty.length == pending_outer.length
+    terminates by fuel
+{
+    match fuel == 0u64 || stack_len == 0u64 {
+        true -> LayoutScanResult {
+                status: ERR_OK,
+                has_inputs: has_inputs,
+                inputs_hash: inputs_hash,
+                app_count: app_count
+            },
+        false -> {
+            let top_idx: u64 = stack_len - 1u64;
+            let cur: u64 = pending_ty[top_idx];
+            let is_outer: bool = pending_outer[top_idx];
+            match cur < types.length && cur < visited_outer.length && cur < visited_inner.length {
+                false -> LayoutScanResult {
+                        status: ERR_MISSING_TYPE,
+                        has_inputs: false,
+                        inputs_hash: 0u64,
+                        app_count: 0u64
+                    },
+                true -> {
+                    let already: bool = match is_outer {
+                        true -> visited_outer[cur],
+                        false -> visited_inner[cur]
+                    };
+                    match already {
+                        true ->
+                            view_layouts_dfs_loop(
+                                types,
+                                fields,
+                                pending_ty,
+                                pending_outer,
+                                top_idx,
+                                visited_outer,
+                                visited_inner,
+                                has_inputs,
+                                inputs_hash,
+                                app_count,
+                                fuel - 1u64
+                            ),
+                        false -> {
+                            match is_outer {
+                                true -> {
+                                    visited_outer[cur] = true;
+                                },
+                                false -> {
+                                    visited_inner[cur] = true;
+                                }
+                            };
+                            let t: TypeRow = types[cur];
+                            match t.has_target_layout && !t.target_inputs_nonempty {
+                                true -> LayoutScanResult {
+                                        status: ERR_EMPTY_TARGET_INPUTS,
+                                        has_inputs: false,
+                                        inputs_hash: 0u64,
+                                        app_count: 0u64
+                                    },
+                                false ->
+                                    match t.has_target_layout && is_outer && has_inputs && inputs_hash != t.target_inputs_hash {
+                                        true -> LayoutScanResult {
+                                                status: ERR_DIFFERENT_TARGET_INPUTS,
+                                                has_inputs: false,
+                                                inputs_hash: 0u64,
+                                                app_count: 0u64
+                                            },
+                                        false -> {
+                                            let next_has_inputs: bool = has_inputs || (t.has_target_layout && is_outer);
+                                            let next_hash: u64 = match t.has_target_layout && is_outer {
+                                                true -> t.target_inputs_hash,
+                                                false -> inputs_hash
+                                            };
+                                            let next_outer: bool = match t.has_target_layout && is_outer {
+                                                true -> false,
+                                                false -> is_outer
+                                            };
+                                            let next_apps: u64 = match t.has_target_layout {
+                                                true -> app_count +% 1u64,
+                                                false -> app_count
+                                            };
+                                            let s1: u64 = match (t.shape == SHAPE_FIXED_ARRAY || t.shape == SHAPE_REFERENCE) && top_idx < pending_ty.length {
+                                                true -> {
+                                                    pending_ty[top_idx] = t.child_type;
+                                                    pending_outer[top_idx] = next_outer;
+                                                    top_idx + 1u64
+                                                },
+                                                false -> top_idx
+                                            };
+                                            let s2: u64 = match t.shape == SHAPE_RECORD {
+                                                true ->
+                                                    push_layout_fields_loop(fields, t.field_start, t.field_len, 0u64, next_outer, pending_ty, pending_outer, s1),
+                                                false -> s1
+                                            };
+                                            view_layouts_dfs_loop(
+                                                types,
+                                                fields,
+                                                pending_ty,
+                                                pending_outer,
+                                                s2,
+                                                visited_outer,
+                                                visited_inner,
+                                                next_has_inputs,
+                                                next_hash,
+                                                next_apps,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_view_layouts(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    source: u64,
+    referent: u64,
+    pending_ty: @mutable [u64],
+    pending_outer: @mutable [bool],
+    visited_outer: @mutable [bool],
+    visited_inner: @mutable [bool],
+    fuel: u64
+) -> LayoutScanResult
+    requires pending_ty.length >= 2u64 && pending_ty.length == pending_outer.length
+{
+    pending_ty[0u64] = source;
+    pending_outer[0u64] = true;
+    pending_ty[1u64] = referent;
+    pending_outer[1u64] = true;
+    view_layouts_dfs_loop(types, fields, pending_ty, pending_outer, 2u64, visited_outer, visited_inner, false, 0u64, 0u64, fuel)
+}
+
+// =========================================================================
+// 1:1 port of `resident_references.rs`
+// =========================================================================
+
+data ResidentFieldScan [copy] {
+    base_ok: bool;
+    length_ok: bool;
+}
+
+machine scan_resident_fields_loop(
+    fields: @[ResidentFieldRow],
+    base_id: u64,
+    length_id: u64,
+    idx: u64,
+    has_base: bool,
+    base_ok: bool,
+    has_length: bool,
+    length_ok: bool
+) -> ResidentFieldScan
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    match idx == fields.length || (has_base && has_length) {
+        true -> ResidentFieldScan {
+                base_ok: has_base && base_ok,
+                length_ok: has_length && length_ok
+            },
+        false -> {
+            let f: ResidentFieldRow = fields[idx];
+            match f.is_erased {
+                true -> scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, has_base, base_ok, has_length, length_ok),
+                false ->
+                    match f.id == base_id && !has_base {
+                        true ->
+                            scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, true, f.scalar_kind == RES_SCALAR_ADDRESS, has_length, length_ok),
+                        false ->
+                            match f.id == length_id && !has_length {
+                                true ->
+                                    scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, has_base, base_ok, true, f.scalar_kind == RES_SCALAR_U64),
+                                false -> scan_resident_fields_loop(fields, base_id, length_id, idx + 1u64, has_base, base_ok, has_length, length_ok)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_resident_reference_plan(
+    inp: ResidentPlanInput,
+    fields: @[ResidentFieldRow]
+) -> u64 {
+    match !inp.owner_is_record {
+        true -> ERR_RESIDENT_NOT_RECORD,
+        false ->
+            match !inp.owns_linear_claim || inp.base_id == inp.length_id {
+                true -> ERR_RESIDENT_CUSTODY,
+                false -> {
+                    let scan: ResidentFieldScan = scan_resident_fields_loop(fields, inp.base_id, inp.length_id, 0u64, false, false, false, false);
+                    match !(scan.base_ok && scan.length_ok) {
+                        true -> ERR_RESIDENT_FIELD_TYPES,
+                        false -> {
+                            let borrow_ok: bool = inp.result_is_ref && (inp.source_access == ACCESS_SHARED_BORROW || inp.source_access == ACCESS_MUTABLE_BORROW)
+                                && (inp.requested_access == ACCESS_SHARED_BORROW || inp.requested_access == ACCESS_MUTABLE_BORROW) && !(inp.requested_access == ACCESS_MUTABLE_BORROW
+                                && inp.source_access == ACCESS_SHARED_BORROW);
+                            match !borrow_ok {
+                                true -> ERR_RESIDENT_REF_ACCESS,
+                                false ->
+                                    match inp.granted_domain == inp.resident_domain || !inp.granted_carrier_matches || !inp.resident_carrier_matches {
+                                        true -> ERR_RESIDENT_DOMAINS,
+                                        false ->
+                                            match inp.matching_plan_count == 1u64 {
+                                                true -> ERR_OK,
+                                                false -> ERR_RESIDENT_PLAN_COUNT
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

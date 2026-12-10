@@ -74,15 +74,32 @@ pub fn validate_resident_owner_fields(
     if !declaration.owns_linear_claim || base == length {
         return Err("placement extent lost linear custody or distinct geometry fields");
     }
-    let field_type = |identity| {
-        fields
-            .iter()
-            .find(|field| field.id == identity && !field.relevance.is_erased())
-            .and_then(|field| field.field_type.scalar_type())
-            .and_then(|scalar| scalar.as_integer())
-    };
-    if field_type(base).is_none_or(|integer| !integer.is_address())
-        || field_type(length).is_none_or(|integer| {
+    let mut base_type = None;
+    let mut length_type = None;
+    for field in fields {
+        if field.relevance.is_erased() {
+            continue;
+        }
+        if field.id == base && base_type.is_none() {
+            base_type = field
+                .field_type
+                .scalar_type()
+                .and_then(|scalar| scalar.as_integer());
+            if length_type.is_some() {
+                break;
+            }
+        } else if field.id == length && length_type.is_none() {
+            length_type = field
+                .field_type
+                .scalar_type()
+                .and_then(|scalar| scalar.as_integer());
+            if base_type.is_some() {
+                break;
+            }
+        }
+    }
+    if base_type.is_none_or(|integer| !integer.is_address())
+        || length_type.is_none_or(|integer| {
             integer.is_address()
                 || integer.sign() != semantic_vocabulary::IntegerSign::Unsigned
                 || integer.bits() != Some(64)

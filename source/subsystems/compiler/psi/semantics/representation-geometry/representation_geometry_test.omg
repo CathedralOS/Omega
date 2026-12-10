@@ -1,0 +1,274 @@
+use representation_geometry.omg as rg;
+
+public trait RepresentationGeometryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_view_sources_targets_and_bit_totality()
+    satisfies RepresentationGeometryTests::run
+    crashes? Trap
+{
+    // 1. Source ingress width and root validation.
+    require_true(|rg|::validate_reference_view_source(true, |rg|::ACCESS_SHARED_BORROW, true, false, 0u64, 8u64, |rg|::PLACE_OTHER) == |rg|::ERR_NO_FIXED_WIDTH);
+    require_true(|rg|::validate_reference_view_source(true, |rg|::ACCESS_SHARED_BORROW, true, true, 4u64, 8u64, |rg|::PLACE_OTHER) == |rg|::ERR_WIDTH_CHANGED);
+    require_true(|rg|::validate_reference_view_source(true, |rg|::ACCESS_MUTABLE_BORROW, true, true, 8u64, 8u64, |rg|::PLACE_OTHER) == |rg|::ERR_OK);
+    require_true(|rg|::validate_reference_view_source(false, |rg|::ACCESS_OWNED, false, false, 0u64, 0u64, |rg|::PLACE_TRIVIAL_AFFINE) == |rg|::ERR_OK);
+    require_true(|rg|::validate_reference_view_source(false, |rg|::ACCESS_OWNED, false, false, 0u64, 0u64, |rg|::PLACE_OTHER) == |rg|::ERR_NO_STORAGE_ROOT);
+
+    // 2. Proof-gated boolean view and target validity.
+    require_true(|rg|::is_proof_gated_boolean_view(true, |rg|::ACCESS_SHARED_BORROW, true, true, false, false, false, true));
+    require_true(!|rg|::is_proof_gated_boolean_view(true, |rg|::ACCESS_OWNED, true, true, false, false, false, true));
+    require_true(|rg|::validate_reference_view_target(true, |rg|::ACCESS_MUTABLE_BORROW, false, true, false) == |rg|::ERR_OK);
+    require_true(|rg|::validate_reference_view_target(true, |rg|::ACCESS_SHARED_BORROW, false, true, false) == |rg|::ERR_TARGET_INVALID);
+
+    // 3. Target carriers geometry.
+    let tc: |rg|::TargetCarrierResult = |rg|::target_carriers(8u64, 8u64, 1u64, 1u64);
+    require_true(tc.status == |rg|::ERR_OK && tc.descriptor_size == 16u64 && tc.descriptor_align == 8u64);
+
+    // 4. all_bit_patterns_are_valid DFS over Record -> FixedArray -> PrimitiveScalar & ZeroSentinelSum.
+    let types: [|rg|::TypeRow; 4] = [
+        |rg|::TypeRow {
+            shape: |rg|::SHAPE_RECORD,
+            owns_linear_claim: false,
+            has_scalar_restriction: false,
+            has_requires: false,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 2u64,
+            has_target_layout: false,
+            target_inputs_hash: 0u64,
+            target_inputs_nonempty: false
+        },
+        |rg|::TypeRow {
+            shape: |rg|::SHAPE_FIXED_ARRAY,
+            owns_linear_claim: false,
+            has_scalar_restriction: false,
+            has_requires: false,
+            child_type: 2u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_target_layout: false,
+            target_inputs_hash: 0u64,
+            target_inputs_nonempty: false
+        },
+        |rg|::TypeRow {
+            shape: |rg|::SHAPE_PRIMITIVE_TOTAL,
+            owns_linear_claim: false,
+            has_scalar_restriction: false,
+            has_requires: false,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_target_layout: false,
+            target_inputs_hash: 0u64,
+            target_inputs_nonempty: false
+        },
+        |rg|::TypeRow {
+            shape: |rg|::SHAPE_SUM_ZERO_SENTINEL,
+            owns_linear_claim: true,
+            has_scalar_restriction: false,
+            has_requires: true,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_target_layout: false,
+            target_inputs_hash: 0u64,
+            target_inputs_nonempty: false
+        }
+    ];
+    let fields_ok: [|rg|::FieldRow; 2] = [
+        |rg|::FieldRow {
+            id: 1u64,
+            is_erased: false,
+            kind: |rg|::FIELD_STRUCTURAL,
+            child_type: 1u64,
+            has_nonzero_qual: false
+        },
+        |rg|::FieldRow {
+            id: 2u64,
+            is_erased: false,
+            kind: |rg|::FIELD_STRUCTURAL,
+            child_type: 3u64,
+            has_nonzero_qual: false
+        }
+    ];
+    let fields_qual: [|rg|::FieldRow; 2] = [
+        |rg|::FieldRow {
+            id: 1u64,
+            is_erased: false,
+            kind: |rg|::FIELD_STRUCTURAL,
+            child_type: 1u64,
+            has_nonzero_qual: true
+        },
+        |rg|::FieldRow {
+            id: 2u64,
+            is_erased: false,
+            kind: |rg|::FIELD_STRUCTURAL,
+            child_type: 3u64,
+            has_nonzero_qual: false
+        }
+    ];
+    mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [bool; 4] = [false, false, false, false];
+    let r_ok: |rg|::TotalCheckResult = |rg|::all_bit_patterns_are_valid(@types[..], @fields_ok[..], 0u64, @mutable pending[..], @mutable visited[..], 16u64);
+    require_true(r_ok.status == |rg|::ERR_OK && r_ok.is_total);
+
+    mutable visited2: [bool; 4] = [false, false, false, false];
+    let r_qual: |rg|::TotalCheckResult = |rg|::all_bit_patterns_are_valid(
+        @types[..],
+        @fields_qual[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited2[..],
+        16u64
+    );
+    require_true(r_qual.status == |rg|::ERR_OK && !r_qual.is_total);
+}
+
+public machine test_view_layouts_and_resident_references()
+    satisfies RepresentationGeometryTests::run
+    crashes? Trap
+{
+    // Outer layouts agree on hash 777; nested child layout has different hash 888 (allowed when inner).
+    let types: [|rg|::TypeRow; 3] = [
+        |rg|::TypeRow {
+            shape: |rg|::SHAPE_RECORD,
+            owns_linear_claim: false,
+            has_scalar_restriction: false,
+            has_requires: false,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 1u64,
+            has_target_layout: true,
+            target_inputs_hash: 777u64,
+            target_inputs_nonempty: true
+        },
+        |rg|::TypeRow {
+            shape: |rg|::SHAPE_RECORD,
+            owns_linear_claim: false,
+            has_scalar_restriction: false,
+            has_requires: false,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_target_layout: true,
+            target_inputs_hash: 777u64,
+            target_inputs_nonempty: true
+        },
+        |rg|::TypeRow {
+            shape: |rg|::SHAPE_RECORD,
+            owns_linear_claim: false,
+            has_scalar_restriction: false,
+            has_requires: false,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            has_target_layout: true,
+            target_inputs_hash: 888u64,
+            target_inputs_nonempty: true
+        }
+    ];
+    let fields: [|rg|::FieldRow; 1] = [|rg|::FieldRow { id: 1u64, is_erased: false, kind: |rg|::FIELD_STRUCTURAL, child_type: 2u64, has_nonzero_qual: false }];
+    mutable p_ty: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable p_out: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable v_out: [bool; 3] = [false, false, false];
+    mutable v_in: [bool; 3] = [false, false, false];
+    let ls_ok: |rg|::LayoutScanResult = |rg|::collect_view_layouts(
+        @types[..],
+        @fields[..],
+        0u64,
+        1u64,
+        @mutable p_ty[..],
+        @mutable p_out[..],
+        @mutable v_out[..],
+        @mutable v_in[..],
+        16u64
+    );
+    require_true(ls_ok.status == |rg|::ERR_OK && ls_ok.has_inputs && ls_ok.inputs_hash == 777u64 && ls_ok.app_count == 3u64);
+
+    // Mismatched outer layouts (0: 777 vs 2: 888) rejected.
+    mutable v_out2: [bool; 3] = [false, false, false];
+    mutable v_in2: [bool; 3] = [false, false, false];
+    let ls_bad: |rg|::LayoutScanResult = |rg|::collect_view_layouts(
+        @types[..],
+        @fields[..],
+        0u64,
+        2u64,
+        @mutable p_ty[..],
+        @mutable p_out[..],
+        @mutable v_out2[..],
+        @mutable v_in2[..],
+        16u64
+    );
+    require_true(ls_bad.status == |rg|::ERR_DIFFERENT_TARGET_INPUTS);
+
+    // Resident reference single-pass owner & plan validation.
+    let res_fields: [|rg|::ResidentFieldRow; 3] = [
+        |rg|::ResidentFieldRow {
+            id: 10u64,
+            is_erased: true,
+            scalar_kind: |rg|::RES_SCALAR_OTHER
+        },
+        |rg|::ResidentFieldRow {
+            id: 20u64,
+            is_erased: false,
+            scalar_kind: |rg|::RES_SCALAR_U64
+        },
+        |rg|::ResidentFieldRow {
+            id: 10u64,
+            is_erased: false,
+            scalar_kind: |rg|::RES_SCALAR_ADDRESS
+        }
+    ];
+    let ok_plan: |rg|::ResidentPlanInput = |rg|::ResidentPlanInput {
+        owner_is_record: true,
+        owns_linear_claim: true,
+        base_id: 10u64,
+        length_id: 20u64,
+        result_is_ref: true,
+        source_access: |rg|::ACCESS_MUTABLE_BORROW,
+        requested_access: |rg|::ACCESS_SHARED_BORROW,
+        granted_domain: 1u64,
+        resident_domain: 2u64,
+        granted_carrier_matches: true,
+        resident_carrier_matches: true,
+        matching_plan_count: 1u64
+    };
+    require_true(|rg|::validate_resident_reference_plan(ok_plan, @res_fields[..]) == |rg|::ERR_OK);
+
+    let esc_plan: |rg|::ResidentPlanInput = |rg|::ResidentPlanInput {
+        owner_is_record: true,
+        owns_linear_claim: true,
+        base_id: 10u64,
+        length_id: 20u64,
+        result_is_ref: true,
+        source_access: |rg|::ACCESS_SHARED_BORROW,
+        requested_access: |rg|::ACCESS_MUTABLE_BORROW,
+        granted_domain: 1u64,
+        resident_domain: 2u64,
+        granted_carrier_matches: true,
+        resident_carrier_matches: true,
+        matching_plan_count: 1u64
+    };
+    require_true(|rg|::validate_resident_reference_plan(esc_plan, @res_fields[..]) == |rg|::ERR_RESIDENT_REF_ACCESS);
+}
