@@ -40,6 +40,9 @@ use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 
 use super::cleanup::{make_operands, merge_provenance_into};
 
+#[path = "div_rem_magic.rs"]
+mod div_rem_magic;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MulDecomp {
     Zero,
@@ -494,7 +497,18 @@ pub(crate) fn strength_reduce_constant_multiplies(
     let has_mem_accesses = !function.memory_accesses.is_empty();
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
 
-    let mut any_changed = false;
+    let mut any_changed = arch == target::Architecture::Aarch64
+        && div_rem_magic::fold(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            &global_consts,
+            &vreg_uses,
+            &mem_access_insts,
+            &mut next_inst,
+            &mut next_vreg,
+        );
     let mut local_consts: StampMap<u64> = StampMap::new();
     let block_count = function.blocks.len();
     for block_idx in 0..block_count {
