@@ -10,6 +10,7 @@ use numerics/scalar_predicates.omg as sp;
 use numerics/float_projection.omg as fp;
 use numerics/core_integer_operators.omg as cio;
 use numerics/intrinsics.omg as intr;
+use numerics/float_semantics.omg as fsem;
 
 public data NumericsTestBufs {
     dde: |dde|::DomainDigestEncoder;
@@ -454,5 +455,110 @@ public machine test_intrinsics_and_core_integer_operators(
     }
 
     machine done() {
+    }
+}
+
+public machine test_float_semantics_catalog_and_contracts(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap
+    terminates?
+{
+    // IEEE binary32 / binary64 format constants and policy helpers.
+    let f32_fmt: |fsem|::FloatFormat = |fsem|::float_format_binary32();
+    let f64_fmt: |fsem|::FloatFormat = |fsem|::float_format_binary64();
+    require_true(|fsem|::float_format_eq(f32_fmt, |fsem|::float_format_binary32()));
+    require_true(!|fsem|::float_format_eq(f32_fmt, f64_fmt));
+    require_true(f32_fmt.precision == 24u32 && f64_fmt.precision == 53u32);
+
+    // Comparison algebraic rules (NaN / same-meaning truth) and trapping policy.
+    require_true(|fsem|::comparison_unordered_truth(|fsem|::CMP_NOT_EQUAL));
+    require_true(!|fsem|::comparison_unordered_truth(|fsem|::CMP_EQUAL));
+    require_true(|fsem|::comparison_same_meaning_truth(|fsem|::CMP_LESS, |fsem|::OPT_BOOL_NONE) == |fsem|::OPT_BOOL_FALSE);
+    require_true(|fsem|::comparison_same_meaning_truth(|fsem|::CMP_EQUAL, |fsem|::OPT_BOOL_FALSE) == |fsem|::OPT_BOOL_TRUE);
+    require_true(|fsem|::comparison_same_meaning_truth(|fsem|::CMP_EQUAL, |fsem|::OPT_BOOL_TRUE) == |fsem|::OPT_BOOL_FALSE);
+    require_true(|fsem|::comparison_same_meaning_truth(|fsem|::CMP_NOT_EQUAL, |fsem|::OPT_BOOL_TRUE) == |fsem|::OPT_BOOL_TRUE);
+    require_true(|fsem|::apply_trapping_policy_class(|fsem|::FLOAT_CLASS_NAN) == |fsem|::FLOAT_TRAP_NAN);
+    require_true(|fsem|::apply_trapping_policy_class(|fsem|::FLOAT_CLASS_INFINITY) == |fsem|::FLOAT_TRAP_INFINITY);
+    require_true(|fsem|::apply_trapping_policy_class(|fsem|::FLOAT_CLASS_NORMAL) == |fsem|::FLOAT_TRAP_NONE);
+
+    // Ordered interval predicates and integer endpoint bit budgets.
+    require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_NAN, |fsem|::FLOAT_CLASS_NORMAL, |fsem|::FLOAT_CLASS_NORMAL, true, false) == |fsem|::OPT_BOOL_FALSE);
+    require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_FINITE, |fsem|::FLOAT_CLASS_NORMAL, |fsem|::FLOAT_CLASS_ZERO, true, false) == |fsem|::OPT_BOOL_TRUE);
+    require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_INFINITE, |fsem|::FLOAT_CLASS_INFINITY, |fsem|::FLOAT_CLASS_INFINITY, true, true) == |fsem|::OPT_BOOL_TRUE);
+    let u13: |ic|::FixedInteger = |ic|::fixed_int_new(|ic|::SIGN_UNSIGNED, 13u64).carrier;
+    require_true(|fsem|::integer_endpoint_fits_budget(u13, false, 13u64));
+    require_true(!|fsem|::integer_endpoint_fits_budget(u13, false, 12u64));
+    require_true(|fsem|::integer_endpoint_fits_budget(u13, true, 0u64));
+
+    // Value kind spelling parser.
+    let s_fmt: [u8; 11] = "FloatFormat";
+    let s_u13: [u8; 3] = "u13";
+    let k_fmt: |fsem|::OptValueKind = |fsem|::value_kind_from_spelling(@s_fmt[..]);
+    let k_u13: |fsem|::OptValueKind = |fsem|::value_kind_from_spelling(@s_u13[..]);
+    require_true(k_fmt.some && k_fmt.value.tag == |fsem|::VALUE_KIND_FORMAT);
+    require_true(k_u13.some && k_u13.value.tag == |fsem|::VALUE_KIND_INTEGER && |ic|::fixed_int_eq(k_u13.value.carrier, u13));
+
+    // Every fixed catalog row 0..41 round-trips its name -> row index cleanly.
+    verify_all_fixed_ops(0u8, bufs);
+
+    // Contract identity commitments distinguish fixed ops, from_integer, to_<int>, and to_<int>_saturating.
+    let op_add: |fsem|::FloatSemanticOpIdentity = |fsem|::FloatSemanticOpIdentity {
+        tag: |fsem|::OP_ID_FIXED,
+        fixed_row: 0u8,
+        carrier: |ic|::fixed_int_u8()
+    };
+    let op_sub: |fsem|::FloatSemanticOpIdentity = |fsem|::FloatSemanticOpIdentity {
+        tag: |fsem|::OP_ID_FIXED,
+        fixed_row: 1u8,
+        carrier: |ic|::fixed_int_u8()
+    };
+    let op_from_u13: |fsem|::FloatSemanticOpIdentity = |fsem|::FloatSemanticOpIdentity {
+        tag: |fsem|::OP_ID_FROM_INTEGER,
+        fixed_row: 0u8,
+        carrier: u13
+    };
+    let op_to_u13: |fsem|::FloatSemanticOpIdentity = |fsem|::FloatSemanticOpIdentity {
+        tag: |fsem|::OP_ID_TO_INTEGER_EXACT,
+        fixed_row: 0u8,
+        carrier: u13
+    };
+    let op_to_u13_sat: |fsem|::FloatSemanticOpIdentity = |fsem|::FloatSemanticOpIdentity {
+        tag: |fsem|::OP_ID_TO_INTEGER_SATURATING,
+        fixed_row: 0u8,
+        carrier: u13
+    };
+    let c_add_1: |fsem|::FloatSemanticContractIdentity = |fsem|::float_semantic_contract_identity(@mutable bufs.dde, op_add);
+    let c_add_2: |fsem|::FloatSemanticContractIdentity = |fsem|::float_semantic_contract_identity(@mutable bufs.dde, op_add);
+    let c_sub: |fsem|::FloatSemanticContractIdentity = |fsem|::float_semantic_contract_identity(@mutable bufs.dde, op_sub);
+    let c_from: |fsem|::FloatSemanticContractIdentity = |fsem|::float_semantic_contract_identity(@mutable bufs.dde, op_from_u13);
+    let c_to: |fsem|::FloatSemanticContractIdentity = |fsem|::float_semantic_contract_identity(@mutable bufs.dde, op_to_u13);
+    let c_sat: |fsem|::FloatSemanticContractIdentity = |fsem|::float_semantic_contract_identity(@mutable bufs.dde, op_to_u13_sat);
+    require_true(digest_eq(c_add_1.commitment, c_add_2.commitment));
+    require_true(!digest_eq(c_add_1.commitment, c_sub.commitment));
+    require_true(!digest_eq(c_from.commitment, c_to.commitment));
+    require_true(!digest_eq(c_to.commitment, c_sat.commitment));
+
+    machine verify_all_fixed_ops(
+        row: u8,
+        bufs: @mutable NumericsTestBufs
+    )
+        requires row <= |fsem|::FLOAT_SEMANTIC_FIXED_OP_COUNT
+        crashes? Trap
+        terminates?
+    {
+        match row < |fsem|::FLOAT_SEMANTIC_FIXED_OP_COUNT {
+            true -> {
+                let wr: |cb|::WriteResult = |fsem|::fixed_op_write_name(row, @mutable bufs.fmt_buf[..], 0u64);
+                match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 64u64 {
+                    true -> require_true(|fsem|::fixed_op_from_name(@bufs.fmt_buf[..wr.next_pos]) == row),
+                    false -> require_true(false)
+                };
+                verify_all_fixed_ops(row + 1u8, bufs)
+            },
+            false -> {
+            }
+        }
     }
 }

@@ -215,10 +215,7 @@ impl FloatMeaning {
     fn to_exact(&self) -> ExactFloat {
         match self {
             Self::FiniteNonZero(value) => ExactFloat::Finite(value.clone()),
-            Self::Zero { negative } => {
-                ExactFloat::from_decimal_str(if *negative { "-0.0" } else { "0.0" })
-                    .expect("zero spelling is exact")
-            }
+            Self::Zero { negative } => ExactFloat::from_f64(if *negative { -0.0 } else { 0.0 }),
             Self::Infinity { negative } => ExactFloat::Infinity {
                 negative: *negative,
             },
@@ -349,7 +346,16 @@ impl FloatSemantics {
     }
 
     pub fn negate(format: FloatFormat, value: &FloatMeaning) -> FloatMeaning {
-        Self::round_exact(format, value.to_exact().negate())
+        match value {
+            FloatMeaning::NaN => FloatMeaning::NaN,
+            FloatMeaning::Infinity { negative } => FloatMeaning::Infinity {
+                negative: !negative,
+            },
+            FloatMeaning::Zero { negative } => FloatMeaning::Zero {
+                negative: !negative,
+            },
+            FloatMeaning::FiniteNonZero(_) => Self::round_exact(format, value.to_exact().negate()),
+        }
     }
 
     pub fn square_root(format: FloatFormat, value: &FloatMeaning) -> FloatMeaning {
@@ -474,8 +480,46 @@ impl FloatSemantics {
         }
     }
 
+    fn partial_cmp_meaning(left: &FloatMeaning, right: &FloatMeaning) -> Option<Ordering> {
+        match (left, right) {
+            (FloatMeaning::NaN, _) | (_, FloatMeaning::NaN) => None,
+            (FloatMeaning::Zero { .. }, FloatMeaning::Zero { .. }) => Some(Ordering::Equal),
+            (
+                FloatMeaning::Infinity { negative: left },
+                FloatMeaning::Infinity { negative: right },
+            ) => Some(right.cmp(left)),
+            (FloatMeaning::Infinity { negative }, _) => Some(if *negative {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }),
+            (_, FloatMeaning::Infinity { negative }) => Some(if *negative {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }),
+            (FloatMeaning::FiniteNonZero(left), FloatMeaning::FiniteNonZero(right)) => {
+                Some(left.cmp_value(right))
+            }
+            (FloatMeaning::FiniteNonZero(left), FloatMeaning::Zero { .. }) => {
+                Some(if left.is_negative() {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                })
+            }
+            (FloatMeaning::Zero { .. }, FloatMeaning::FiniteNonZero(right)) => {
+                Some(if right.is_negative() {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                })
+            }
+        }
+    }
+
     pub fn equal(left: &FloatMeaning, right: &FloatMeaning) -> bool {
-        left.to_exact().equal_value(&right.to_exact())
+        Self::partial_cmp_meaning(left, right) == Some(Ordering::Equal)
     }
 
     pub fn not_equal(left: &FloatMeaning, right: &FloatMeaning) -> bool {
@@ -483,23 +527,23 @@ impl FloatSemantics {
     }
 
     pub fn less(left: &FloatMeaning, right: &FloatMeaning) -> bool {
-        left.to_exact().partial_cmp_value(&right.to_exact()) == Some(Ordering::Less)
+        Self::partial_cmp_meaning(left, right) == Some(Ordering::Less)
     }
 
     pub fn less_or_equal(left: &FloatMeaning, right: &FloatMeaning) -> bool {
         matches!(
-            left.to_exact().partial_cmp_value(&right.to_exact()),
+            Self::partial_cmp_meaning(left, right),
             Some(Ordering::Less | Ordering::Equal)
         )
     }
 
     pub fn greater(left: &FloatMeaning, right: &FloatMeaning) -> bool {
-        left.to_exact().partial_cmp_value(&right.to_exact()) == Some(Ordering::Greater)
+        Self::partial_cmp_meaning(left, right) == Some(Ordering::Greater)
     }
 
     pub fn greater_or_equal(left: &FloatMeaning, right: &FloatMeaning) -> bool {
         matches!(
-            left.to_exact().partial_cmp_value(&right.to_exact()),
+            Self::partial_cmp_meaning(left, right),
             Some(Ordering::Greater | Ordering::Equal)
         )
     }
@@ -1505,17 +1549,70 @@ impl FloatSemanticOperation {
     }
 
     pub fn contract_identity(&self) -> FloatSemanticContractIdentity {
+        fn hash_decimal_u64(
+            hasher: &mut crate::digest_encoder::DomainDigestEncoder,
+            mut value: u64,
+        ) {
+            let mut digits = [0u8; 20];
+            let mut pos = digits.len();
+            loop {
+                pos -= 1;
+                digits[pos] = b'0' + (value % 10) as u8;
+                value /= 10;
+                if value == 0 {
+                    break;
+                }
+            }
+            hasher.raw(&digits[pos..]);
+        }
+
+        fn hash_fixed_integer(
+            hasher: &mut crate::digest_encoder::DomainDigestEncoder,
+            carrier: FixedInteger,
+        ) {
+            hasher.byte(if carrier.is_signed() { b'i' } else { b'u' });
+            hash_decimal_u64(hasher, carrier.width());
+        }
+
+        fn hash_value_kind(
+            hasher: &mut crate::digest_encoder::DomainDigestEncoder,
+            kind: FloatSemanticValueKind,
+        ) {
+            match kind {
+                FloatSemanticValueKind::Format => hasher.raw(b"FloatFormat"),
+                FloatSemanticValueKind::Meaning => hasher.raw(b"FloatMeaning"),
+                FloatSemanticValueKind::Class => hasher.raw(b"FloatClass"),
+                FloatSemanticValueKind::Bool => hasher.raw(b"bool"),
+                FloatSemanticValueKind::Integer(carrier) => hash_fixed_integer(hasher, carrier),
+            }
+        }
+
         let mut hasher =
             crate::digest_encoder::DomainDigestEncoder::new(FLOAT_SEMANTICS_CONTRACT_DOMAIN);
         hasher.raw(&FLOAT_SEMANTICS_CATALOG_VERSION.to_le_bytes());
-        hasher.raw(format!("toolchain::{}::{}", FLOAT_SEMANTICS_NAMESPACE, self.name).as_bytes());
+        hasher.raw(b"toolchain::");
+        hasher.raw(FLOAT_SEMANTICS_NAMESPACE.as_bytes());
+        hasher.raw(b"::");
+        match self.name {
+            FloatSemanticName::Fixed(name) => hasher.raw(name.as_bytes()),
+            FloatSemanticName::FromInteger => hasher.raw(b"from_integer"),
+            FloatSemanticName::ToIntegerExact(carrier) => {
+                hasher.raw(b"to_");
+                hash_fixed_integer(&mut hasher, carrier);
+            }
+            FloatSemanticName::ToIntegerSaturating(carrier) => {
+                hasher.raw(b"to_");
+                hash_fixed_integer(&mut hasher, carrier);
+                hasher.raw(b"_saturating");
+            }
+        }
         hasher.byte(0);
-        for parameter in self.parameters() {
-            hasher.raw(parameter.to_string().as_bytes());
+        for &parameter in self.parameters() {
+            hash_value_kind(&mut hasher, parameter);
             hasher.byte(0);
         }
         hasher.raw(b"->");
-        hasher.raw(self.result.to_string().as_bytes());
+        hash_value_kind(&mut hasher, self.result);
         FloatSemanticContractIdentity {
             operation: self.identity(),
             catalog_version: FLOAT_SEMANTICS_CATALOG_VERSION,
