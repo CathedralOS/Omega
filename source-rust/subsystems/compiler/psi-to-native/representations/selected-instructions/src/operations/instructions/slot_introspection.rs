@@ -459,7 +459,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::ByteViewAddress
         | SelectedInstructionKind::AddShiftedLeftI64 { .. }
         | SelectedInstructionKind::MultiplyAddI64
-        | SelectedInstructionKind::ShiftedAluI64 { .. }
+        | SelectedInstructionKind::ShiftedAluI32 { .. } | SelectedInstructionKind::ShiftedAluI64 { .. }
         | SelectedInstructionKind::Load8Indexed
         | SelectedInstructionKind::Load16Indexed
         | SelectedInstructionKind::Load32Indexed
@@ -479,6 +479,10 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::CallUnit { .. }
         | SelectedInstructionKind::CompareI64Zero
         | SelectedInstructionKind::CompareI64
+            | SelectedInstructionKind::CompareShiftedI64 { .. }
+            | SelectedInstructionKind::CompareShiftedI32 { .. }
+            | SelectedInstructionKind::TestShiftedI64 { .. }
+            | SelectedInstructionKind::TestShiftedI32 { .. }
         | SelectedInstructionKind::CompareI64Immediate { .. }
         | SelectedInstructionKind::ConditionalCompareI64 { .. }
         | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }

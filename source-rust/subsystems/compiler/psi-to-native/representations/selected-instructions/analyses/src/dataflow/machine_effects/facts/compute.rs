@@ -442,6 +442,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::CallAggregate { .. } => MachineSemanticKind::CallAggregate,
         SelectedInstructionKind::ReturnAggregate { .. } => MachineSemanticKind::ReturnAggregate,
         SelectedInstructionKind::CompareByteSequences => MachineSemanticKind::CompareByteSequences,
+        SelectedInstructionKind::CompareShiftedI64 { .. } => MachineSemanticKind::CompareShiftedI64,
+        SelectedInstructionKind::CompareShiftedI32 { .. } => MachineSemanticKind::CompareShiftedI32,
+        SelectedInstructionKind::TestShiftedI64 { .. } => MachineSemanticKind::TestShiftedI64,
+        SelectedInstructionKind::TestShiftedI32 { .. } => MachineSemanticKind::TestShiftedI32,
         SelectedInstructionKind::CompareI64 => MachineSemanticKind::CompareI64,
         SelectedInstructionKind::CompareI64Immediate { .. } => {
             MachineSemanticKind::CompareI64Immediate
@@ -495,6 +499,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::AddShiftedLeftI64 { .. } => MachineSemanticKind::AddShiftedLeftI64,
         SelectedInstructionKind::MultiplyAddI64 => MachineSemanticKind::MultiplyAddI64,
         SelectedInstructionKind::ShiftedAluI64 { .. } => MachineSemanticKind::ShiftedAluI64,
+    SelectedInstructionKind::ShiftedAluI32 { .. } => MachineSemanticKind::ShiftedAluI32,
         SelectedInstructionKind::HostedExitProcessI32 => MachineSemanticKind::HostedExitProcessI32,
         SelectedInstructionKind::ExactAddI64 { .. } => MachineSemanticKind::ExactAddI64,
         SelectedInstructionKind::WrappingAddI64 => MachineSemanticKind::WrappingAddI64,
