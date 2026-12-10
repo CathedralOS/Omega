@@ -68,7 +68,8 @@ mod canonical_scalar {
                 return Err("scalar evaluation accounting has a different artifact".into());
             }
             let module = artifact.semantic_module();
-            let mut selections = Vec::new();
+            let expected_count = providers.providers().count();
+            let mut selections = Vec::with_capacity(expected_count);
             for candidate in module
                 .interfaces
                 .provider_candidates
@@ -90,7 +91,7 @@ mod canonical_scalar {
                         .to_owned(),
                 });
             }
-            if selections.len() != providers.providers().count() {
+            if selections.len() != expected_count {
                 return Err("scalar accounting lost exact selected provider rows".into());
             }
             Ok(Arc::new(Self {

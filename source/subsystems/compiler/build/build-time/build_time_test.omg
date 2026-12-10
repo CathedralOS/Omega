@@ -1,0 +1,179 @@
+// Tests for `build_time_evaluation`: scalar dependency execution ordering,
+// cycle detection, charge accounting validation, and invocation binding.
+
+use demand.omg as dm;
+use receipts.omg as rc;
+use invocations.omg as inv;
+
+public trait BuildTimeEvaluationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_demand_execution_order_and_cycles()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: [u8; 8];
+    mutable stack_pos: [u64; 8];
+    mutable stack_edge: [u64; 8];
+    mutable out_order: [u64; 8];
+
+    // Diamond DAG:
+    //   job 0 (app 10) depends on [20, 30]
+    //   job 1 (app 20) depends on [40]
+    //   job 2 (app 30) depends on [40]
+    //   job 3 (app 40) depends on []
+    // Expected post-order DFS: [3 (40), 1 (20), 2 (30), 0 (10)]
+    let jobs: [|dm|::JobDependencySlice; 4] = [
+        |dm|::JobDependencySlice {
+            application_id: 10u32,
+            deps_start: 0,
+            deps_len: 2,
+            is_entry: true
+        },
+        |dm|::JobDependencySlice {
+            application_id: 20u32,
+            deps_start: 2,
+            deps_len: 1,
+            is_entry: true
+        },
+        |dm|::JobDependencySlice {
+            application_id: 30u32,
+            deps_start: 3,
+            deps_len: 1,
+            is_entry: false
+        },
+        |dm|::JobDependencySlice {
+            application_id: 40u32,
+            deps_start: 0,
+            deps_len: 0,
+            is_entry: false
+        }
+    ];
+    let deps: [u32; 4] = [20u32, 30u32, 40u32, 40u32];
+    let res: |dm|::ExecutionOrderResult = |dm|::compute_execution_order(
+        @jobs[..],
+        @deps[..],
+        @mutable state [..],
+        @mutable stack_pos[..],
+        @mutable stack_edge[..],
+        @mutable out_order[..]
+    );
+    require_true(res.ok && res.status == |dm|::ORDER_OK && res.count == 4);
+    require_true(out_order[0] == 3 && out_order[1] == 1 && out_order[2] == 2 && out_order[3] == 0);
+
+    // Cycle: app 1 -> app 2 -> app 1
+    let cyc_jobs: [|dm|::JobDependencySlice; 2] = [
+        |dm|::JobDependencySlice {
+            application_id: 1u32,
+            deps_start: 0,
+            deps_len: 1,
+            is_entry: true
+        },
+        |dm|::JobDependencySlice {
+            application_id: 2u32,
+            deps_start: 1,
+            deps_len: 1,
+            is_entry: true
+        }
+    ];
+    let cyc_deps: [u32; 2] = [2u32, 1u32];
+    let cyc_res: |dm|::ExecutionOrderResult = |dm|::compute_execution_order(
+        @cyc_jobs[..],
+        @cyc_deps[..],
+        @mutable state [..],
+        @mutable stack_pos[..],
+        @mutable stack_edge[..],
+        @mutable out_order[..]
+    );
+    require_true(!cyc_res.ok && cyc_res.status == |dm|::ORDER_DEPENDENCY_CYCLE && cyc_res.cycle_application_id == 1u32);
+
+    // Missing dependency: app 1 -> app 99
+    let miss_jobs: [|dm|::JobDependencySlice; 1] = [|dm|::JobDependencySlice { application_id: 1u32, deps_start: 0, deps_len: 1, is_entry: true }];
+    let miss_deps: [u32; 1] = [99u32];
+    let miss_res: |dm|::ExecutionOrderResult = |dm|::compute_execution_order(
+        @miss_jobs[..],
+        @miss_deps[..],
+        @mutable state [..],
+        @mutable stack_pos[..],
+        @mutable stack_edge[..],
+        @mutable out_order[..]
+    );
+    require_true(!miss_res.ok && miss_res.status == |dm|::ORDER_DEPENDENCY_NOT_DISCOVERED && miss_res.cycle_application_id == 99u32);
+
+    // push_unique_u32
+    mutable uniq: [u32; 4];
+    let p1: |dm|::PushUniqueResult = |dm|::push_unique_u32(@mutable uniq[..], 0, 7u32);
+    require_true(p1.ok && p1.inserted && p1.new_len == 1);
+    let p2: |dm|::PushUniqueResult = |dm|::push_unique_u32(@mutable uniq[..], 1, 7u32);
+    require_true(p2.ok && !p2.inserted && p2.new_len == 1);
+}
+
+public machine test_receipts_and_invocations()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+    terminates?
+{
+    let attrs: [u64; 3] = [100, 250, 50];
+    require_true(|rc|::validate_scalar_charge(true, 400, @attrs[..], true) == |rc|::CHARGE_OK);
+    require_true(|rc|::validate_scalar_charge(false, 400, @attrs[..], true) == |rc|::CHARGE_POLICY_CHANGED);
+    require_true(|rc|::validate_scalar_charge(true, |rc|::PURE_PSI_WORK_BUDGET + 1, @attrs[..], true) == |rc|::CHARGE_POLICY_CHANGED);
+    require_true(|rc|::validate_scalar_charge(true, 401, @attrs[..], true) == |rc|::CHARGE_ATTRIBUTION_INCONSISTENT);
+    require_true(|rc|::validate_scalar_charge(true, 400, @attrs[..], false) == |rc|::CHARGE_NO_EVALUATION_ENTRY);
+
+    let inputs: [|inv|::LayoutInputBinding; 1] = [|inv|::LayoutInputBinding { is_layout_target: true, profile_hash: 11, layout_hash: 22 }];
+    let good_spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec {
+        has_target: true,
+        target_hash: 11,
+        has_layout_target: true,
+        layout_target_hash: 22,
+        entry_scalar_param_count: 0,
+        entry_structural_param_count: 1
+    };
+    require_true(|inv|::validate_invocation_bind(good_spec, @inputs[..]) == |inv|::INV_OK);
+
+    let no_target_spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec {
+        has_target: false,
+        target_hash: 0,
+        has_layout_target: true,
+        layout_target_hash: 22,
+        entry_scalar_param_count: 0,
+        entry_structural_param_count: 1
+    };
+    require_true(|inv|::validate_invocation_bind(no_target_spec, @inputs[..]) == |inv|::INV_OBSERVATION_WITHOUT_TARGET);
+
+    let wrong_layout_spec: |inv|::InvocationBindSpec = |inv|::InvocationBindSpec {
+        has_target: true,
+        target_hash: 11,
+        has_layout_target: true,
+        layout_target_hash: 99,
+        entry_scalar_param_count: 0,
+        entry_structural_param_count: 1
+    };
+    require_true(|inv|::validate_invocation_bind(wrong_layout_spec, @inputs[..]) == |inv|::INV_LAYOUT_TARGET_MISMATCH);
+
+    require_true(|inv|::validate_receipt_inputs(true, true, true, 7, true, 7) == |inv|::INV_OK);
+    require_true(|inv|::validate_receipt_inputs(true, true, true, 7, true, 8) == |inv|::INV_RECEIPT_INPUTS_CHANGED);
+    require_true(|inv|::validate_receipt_inputs(true, true, false, 0, false, 0) == |inv|::INV_OK);
+}

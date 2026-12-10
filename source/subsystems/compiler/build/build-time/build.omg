@@ -1,0 +1,8 @@
+use build_time_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_time_evaluation" };
+    _ = builder.tests.group::<|test|::BuildTimeEvaluationTests::run>();
+}

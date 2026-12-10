@@ -1,0 +1,98 @@
+// Admitted build-time invocation binding and receipt validation.
+// Mirrors `source-rust/subsystems/compiler/build/build-time/invocations.rs` 1:1.
+
+public const INV_OK: u8 = 0;
+public const INV_OBSERVATION_WITHOUT_TARGET: u8 = 1;
+public const INV_LAYOUT_TARGET_MISMATCH: u8 = 2;
+public const INV_INPUT_ARITY_MISMATCH: u8 = 3;
+public const INV_RECEIPT_INPUTS_CHANGED: u8 = 4;
+public const INV_RECEIPT_ADMISSION_CHANGED: u8 = 5;
+
+public data LayoutInputBinding [copy] {
+    is_layout_target: bool;
+    profile_hash: u64;
+    layout_hash: u64;
+}
+
+public data InvocationBindSpec [copy] {
+    has_target: bool;
+    target_hash: u64;
+    has_layout_target: bool;
+    layout_target_hash: u64;
+    entry_scalar_param_count: u64;
+    entry_structural_param_count: u64;
+}
+
+public machine validate_invocation_bind(
+    spec: InvocationBindSpec,
+    inputs: @[LayoutInputBinding]
+) -> u8
+    terminates?
+{
+    match !spec.has_target && spec.has_layout_target {
+        true -> INV_OBSERVATION_WITHOUT_TARGET,
+        _ ->
+            match spec.entry_scalar_param_count != 0 || spec.entry_structural_param_count != inputs.length {
+                true -> INV_INPUT_ARITY_MISMATCH,
+                _ -> check_inputs(spec, inputs, 0)
+            }
+    }
+
+    machine check_inputs(
+        sp: InvocationBindSpec,
+        ins: @[LayoutInputBinding],
+        i: u64
+    ) -> u8
+        requires i <= ins.length
+        terminates?
+    {
+        transition i < ins.length {
+            true -> {
+                let arg: LayoutInputBinding = ins[i];
+                match arg.is_layout_target {
+                    true ->
+                        match !sp.has_target || !sp.has_layout_target || arg.profile_hash != sp.target_hash || arg.layout_hash != sp.layout_target_hash {
+                            true -> INV_LAYOUT_TARGET_MISMATCH,
+                            _ -> check_inputs(sp, ins, i + 1)
+                        },
+                    _ -> check_inputs(sp, ins, i + 1)
+                }
+            },
+            _ -> INV_OK
+        }
+    }
+}
+
+public machine same_account(
+    expected_present: bool,
+    expected_id: u64,
+    actual_present: bool,
+    actual_id: u64
+) -> bool
+    terminates?
+{
+    match expected_present == actual_present {
+        true ->
+            match expected_present {
+                true -> expected_id == actual_id,
+                _ -> true
+            },
+        _ -> false
+    }
+}
+
+public machine validate_receipt_inputs(
+    arguments_same: bool,
+    inputs_same: bool,
+    expected_account_present: bool,
+    expected_account_id: u64,
+    actual_account_present: bool,
+    actual_account_id: u64
+) -> u8
+    terminates?
+{
+    match !arguments_same || !inputs_same || !same_account(expected_account_present, expected_account_id, actual_account_present, actual_account_id) {
+        true -> INV_RECEIPT_INPUTS_CHANGED,
+        _ -> INV_OK
+    }
+}
