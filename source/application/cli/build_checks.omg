@@ -2801,6 +2801,48 @@ machine cp_extract_const_width(
     }
 }
 
+machine cp_boundary_return_size(
+    psrc: @[u8],
+    prog: @|pops|::ProgramArena,
+    bnd_did: u64
+) -> u64
+    terminates?
+{
+    mutable owners: |ptab|::TraitAncestorList;
+    |arena|::collect_trait_ancestors(prog, bnd_did, 0, 0, @mutable owners);
+    find_return(psrc, prog, @owners, 0)
+
+    machine find_return(
+        psrc: @[u8],
+        prog: @|pops|::ProgramArena,
+        owners: @|ptab|::TraitAncestorList,
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < owners.count && index < 8 {
+            true -> check_owner(psrc, prog, owners, index),
+            _ -> 0
+        }
+    }
+
+    machine check_owner(
+        psrc: @[u8],
+        prog: @|pops|::ProgramArena,
+        owners: @|ptab|::TraitAncestorList,
+        index: u64
+    ) -> u64
+        requires index < 8
+        terminates?
+    {
+        let size: u64 = cp_first_op_ret_size(psrc, prog, owners.did[index], 1);
+        transition size > 0 {
+            true -> size,
+            _ -> find_return(psrc, prog, owners, index + 1)
+        }
+    }
+}
+
 machine cp_first_op_ret_size(
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2922,7 +2964,7 @@ machine cp_check_one(
             prog.decls[helper_impl].body_len
         );
         let const_w: u64 = cp_extract_const_width(psrc, prog, lt, pe);
-        let want_sz: u64 = cp_first_op_ret_size(psrc, prog, bnd_did, 1);
+        let want_sz: u64 = cp_boundary_return_size(psrc, prog, bnd_did);
         transition {
             helper_bt > 0 && helper_sat == 0 -> CallPolRes { code: 14, pos: pd.name_start },
             uncond_rej && helper_impl < |arena|::MAX_DECLS -> CallPolRes { code: 15, pos: prog.decls[helper_impl].name_start },
