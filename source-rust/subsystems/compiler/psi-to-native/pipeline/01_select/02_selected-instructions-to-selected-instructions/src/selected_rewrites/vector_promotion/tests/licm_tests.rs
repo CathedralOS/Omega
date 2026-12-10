@@ -1867,6 +1867,11 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
             .iter()
             .any(|i| matches!(i.kind, SelectedInstructionKind::WrappingSubtractI64))
     });
+    let preheader_bvas = func.blocks[0]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::ByteViewAddress))
+        .count();
     let loop_bvas = func.blocks[2]
         .instructions
         .iter()
@@ -1884,8 +1889,12 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
         "expected dead sub consuming .len to be deleted"
     );
     assert_eq!(
-        loop_bvas, 2,
-        "expected CSE to merge duplicate src and dst ByteViewAddress into 1 each"
+        preheader_bvas, 2,
+        "expected invariant ByteViewAddress pairs to hoist to preheader and CSE to 1 each"
+    );
+    assert_eq!(
+        loop_bvas, 0,
+        "expected 0 invariant ByteViewAddress remaining in loop body"
     );
 }
 
@@ -2539,6 +2548,353 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
         assert_eq!(
             preheader_loads, 2,
             "both .rodata PackedLoad128 instructions must land in the preheader"
+        );
+    }
+}
+
+#[test]
+fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
+    use selected_instructions::{
+        SelectedBlocks, SelectedInstructionProvenanceData, SelectedSuccessor,
+        SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::ObligationId;
+    use std::collections::{HashMap, HashSet};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let vec_class = env
+            .constraint(keys.packed_add_i16x8_reg.unwrap())
+            .unwrap()
+            .operands[2]
+            .class;
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let mul_row = env.constraint(keys.multiply_i64).unwrap();
+        let shl_imm_key = keys.extend_integer_word;
+        let shl_imm_row = env.constraint(shl_imm_key).unwrap();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let gpr_class = add_row.operands[0].class;
+        let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+        let op_from =
+            |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
+                SelectedOperand {
+                    operand: row.operands[idx].operand,
+                    virtual_register: vreg,
+                    access: row.operands[idx].access,
+                    class: row.operands[idx].class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }
+            };
+
+        // Entry-live invariant inputs: stride (v0), row_base (v1), x (v2).
+        // Inside loop body (block 2):
+        //   v3 = stride << 1          (stride * 2, ShiftLeftI64Immediate)
+        //   v4 = 3                    (MaterializeI64)
+        //   v5 = stride * v4          (stride * 3, ExactMultiplyI64 with obligation)
+        //   v6 = row_base + x         (ExactAddI64 with obligation)
+        //   v7 = v6 + v3              (WrappingAddI64 chained on hoisted defs)
+        //   v8 = v7 + v5              (WrappingAddI64 chained on hoisted defs)
+        let v_stride = VirtualRegisterId(0);
+        let v_row_base = VirtualRegisterId(1);
+        let v_x = VirtualRegisterId(2);
+        let v_cond = v_stride;
+        let v_stride2 = VirtualRegisterId(3);
+        let v_three = VirtualRegisterId(4);
+        let v_stride3 = VirtualRegisterId(5);
+        let v_row_x = VirtualRegisterId(6);
+        let v_chain = VirtualRegisterId(7);
+        let v_out = VirtualRegisterId(8);
+
+        let ob_mul = ObligationId::new(11).unwrap();
+        let ob_add = ObligationId::new(12).unwrap();
+        let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
+
+        let vregs: Vec<VirtualRegister> = (0..9u32)
+            .map(|id| VirtualRegister {
+                id: VirtualRegisterId(id),
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: if id < 3 {
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: id as usize,
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    }
+                } else {
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(id + 7),
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    }
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect();
+
+        let mk_jump = |inst_id: u32, target_blk: u32, src_blk: u64, edge: u64| {
+            SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(inst_id),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: keys.jump,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(target_blk),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(src_blk).unwrap(),
+                    psi_edge: Some(EdgeId::new(edge).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            }
+        };
+
+        let body_insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(10),
+                kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 },
+                constraint: shl_imm_key,
+                operands: vec![
+                    op_from(shl_imm_row, 0, v_stride),
+                    op_from(shl_imm_row, 1, v_stride2),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Signed(3),
+                },
+                constraint: keys.materialize_i64,
+                operands: vec![op_from(mat_row, 0, v_three)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(12),
+                kind: SelectedInstructionKind::ExactMultiplyI64 {
+                    obligation: ob_mul,
+                    accepted_fact: fact,
+                },
+                constraint: keys.multiply_i64,
+                operands: vec![
+                    op_from(mul_row, 0, v_stride),
+                    op_from(mul_row, 1, v_three),
+                    op_from(mul_row, 2, v_stride3),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::from_data(
+                    SelectedInstructionProvenanceData {
+                        obligations: vec![ob_mul],
+                        ..Default::default()
+                    },
+                ),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(13),
+                kind: SelectedInstructionKind::ExactAddI64 {
+                    obligation: ob_add,
+                    accepted_fact: fact,
+                },
+                constraint: keys.add_i64,
+                operands: vec![
+                    op_from(add_row, 0, v_row_base),
+                    op_from(add_row, 1, v_x),
+                    op_from(add_row, 2, v_row_x),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::from_data(
+                    SelectedInstructionProvenanceData {
+                        obligations: vec![ob_add],
+                        ..Default::default()
+                    },
+                ),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(14),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: keys.add_i64,
+                operands: vec![
+                    op_from(add_row, 0, v_row_x),
+                    op_from(add_row, 1, v_stride2),
+                    op_from(add_row, 2, v_chain),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(15),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: keys.add_i64,
+                operands: vec![
+                    op_from(add_row, 0, v_chain),
+                    op_from(add_row, 1, v_stride3),
+                    op_from(add_row, 2, v_out),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let mut func = base_function(
+            vec![],
+            vregs,
+            vec![],
+            SelectedInstructionId(99),
+            keys.return_unit,
+        );
+        func.blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![],
+                terminator: mk_jump(1, 1, 2, 1),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: keys.compare_i64_zero,
+                    operands: vec![op_from(cmp_row, 0, v_cond)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: keys.conditional_branch,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: SelectedSuccessor {
+                        block: SelectedBlockId(2),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(3).unwrap(),
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                    when_zero: SelectedSuccessor {
+                        block: SelectedBlockId(3),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(4).unwrap(),
+                        psi_edge: Some(EdgeId::new(3).unwrap()),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: body_insts,
+                terminator: mk_jump(90, 1, 2, 4),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(91),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(5).unwrap(),
+                },
+            },
+        ]);
+
+        let empty_slots = HashMap::new();
+        let empty_multi_def = HashSet::new();
+        let hoisted = super::licm::hoist_loop_invariants(
+            &mut func,
+            &env,
+            vec_class,
+            &empty_slots,
+            &empty_multi_def,
+        );
+        assert!(hoisted, "{target:?}: expected pure integer ALU ops to hoist");
+
+        let preheader_kinds: Vec<&SelectedInstructionKind> = func.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| &i.kind)
+            .collect();
+        assert!(
+            preheader_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 })),
+            "{target:?}: expected stride*2 ShiftLeftI64Immediate in preheader, got {preheader_kinds:?}"
+        );
+        assert!(
+            preheader_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ExactMultiplyI64 { .. })),
+            "{target:?}: expected stride*3 ExactMultiplyI64 in preheader, got {preheader_kinds:?}"
+        );
+        assert!(
+            preheader_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ExactAddI64 { .. })),
+            "{target:?}: expected row_base+x ExactAddI64 in preheader, got {preheader_kinds:?}"
+        );
+        if target == NativeTarget::macos_arm64() {
+            assert!(
+                func.blocks[2].instructions.is_empty(),
+                "{target:?}: expected all invariant pure ALU ops hoisted out of loop body, remaining: {:?}",
+                func.blocks[2].instructions
+            );
+        }
+
+        // Discharged obligations from hoisted Exact* ops must remain accounted for on block 2's terminator.
+        let term_obls = &terminator_instruction(&func.blocks[2].terminator)
+            .provenance
+            .obligations;
+        assert!(
+            term_obls.contains(&ob_mul) && term_obls.contains(&ob_add),
+            "{target:?}: expected hoisted Exact* obligations preserved on source block terminator, got {term_obls:?}"
         );
     }
 }
