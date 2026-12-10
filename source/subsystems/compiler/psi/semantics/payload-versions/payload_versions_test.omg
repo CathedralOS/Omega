@@ -1,0 +1,226 @@
+use versions.omg as ver;
+use scalar_captures.omg as cap;
+
+public trait PsiSemanticsPayloadVersionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine scalar_capture_dataflow_test()
+    satisfies PsiSemanticsPayloadVersionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG: 0 (source) -> 1 (no def) -> 2 (obs); also edge 0 -> 2 directly
+    let steps: [|ver|::CaptureStepRow; 3] = [
+        |ver|::CaptureStepRow {
+            def_start: 0u64,
+            def_len: 0u64,
+            edge_start: 0u64,
+            edge_len: 2u64
+        },
+        |ver|::CaptureStepRow {
+            def_start: 0u64,
+            def_len: 1u64,
+            edge_start: 2u64,
+            edge_len: 1u64
+        },
+        |ver|::CaptureStepRow {
+            def_start: 0u64,
+            def_len: 0u64,
+            edge_start: 3u64,
+            edge_len: 0u64
+        }
+    ];
+    let defs: [u64; 1] = [99u64];
+    let edges: [|ver|::CaptureEdgeRow; 3] = [
+        |ver|::CaptureEdgeRow {
+            target_step: 1u64,
+            included: true,
+            param_start: 0u64,
+            param_len: 0u64
+        },
+        |ver|::CaptureEdgeRow {
+            target_step: 2u64,
+            included: true,
+            param_start: 0u64,
+            param_len: 0u64
+        },
+        |ver|::CaptureEdgeRow {
+            target_step: 2u64,
+            included: true,
+            param_start: 0u64,
+            param_len: 0u64
+        }
+    ];
+    let params: [u64; 1] = [0u64];
+    let clean_vals: [u64; 1] = [7u64];
+    let redef_vals: [u64; 1] = [99u64];
+
+    mutable versions: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable queued: [bool; 3] = [false, false, false];
+    mutable queue: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    let ok_res: u8 = |ver|::solve_scalar_capture(
+        @steps[..],
+        @defs[..],
+        @edges[..],
+        @params[..],
+        0u64,
+        0u64,
+        2u64,
+        @clean_vals[..],
+        @mutable versions[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        32u64
+    );
+    assert_true(ok_res == |ver|::VER_OK_TRUE);
+
+    // Value 99 is redefined at step 1 on one incoming path -> join at step 2 becomes false!
+    mutable versions2: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable queued2: [bool; 3] = [false, false, false];
+    let bad_res: u8 = |ver|::solve_scalar_capture(
+        @steps[..],
+        @defs[..],
+        @edges[..],
+        @params[..],
+        0u64,
+        0u64,
+        2u64,
+        @redef_vals[..],
+        @mutable versions2[..],
+        @mutable queued2[..],
+        @mutable queue[..],
+        32u64
+    );
+    assert_true(bad_res == |ver|::VER_OK_FALSE);
+}
+
+machine version_flow_modes_test()
+    satisfies PsiSemanticsPayloadVersionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Steps: 0 (modifies_home = true) -> 1 (clean) -> 2 (obs)
+    let steps: [|ver|::VersionStepRow; 3] = [
+        |ver|::VersionStepRow { modifies_home: true, edge_start: 0u64, edge_len: 1u64 },
+        |ver|::VersionStepRow { modifies_home: false, edge_start: 1u64, edge_len: 1u64 },
+        |ver|::VersionStepRow { modifies_home: false, edge_start: 2u64, edge_len: 0u64 }
+    ];
+    let edges: [|ver|::VersionEdgeRow; 2] = [
+        |ver|::VersionEdgeRow {
+            target_step: 1u64,
+            included: true,
+            replaces_on_arrival: false
+        },
+        |ver|::VersionEdgeRow {
+            target_step: 2u64,
+            included: true,
+            replaces_on_arrival: false
+        }
+    ];
+    mutable versions: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable queued: [bool; 3] = [false, false, false];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Completed(0) starts true AFTER step 0's write -> reaches obs 2 unchanged!
+    let completed_res: u8 = |ver|::version_flow_from(
+        @steps[..],
+        @edges[..],
+        0u64,
+        |ver|::START_COMPLETED,
+        0u64,
+        2u64,
+        @mutable versions[..],
+        @mutable queued[..],
+        @mutable queue[..],
+        16u64
+    );
+    assert_true(completed_res == |ver|::VER_OK_TRUE);
+
+    // Before(0) sees step 0's own modification -> killed before obs 2!
+    mutable versions2: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable queued2: [bool; 3] = [false, false, false];
+    let before_res: u8 = |ver|::version_flow_from(
+        @steps[..],
+        @edges[..],
+        0u64,
+        |ver|::START_BEFORE,
+        0u64,
+        2u64,
+        @mutable versions2[..],
+        @mutable queued2[..],
+        @mutable queue[..],
+        16u64
+    );
+    assert_true(before_res == |ver|::VER_OK_FALSE);
+}
+
+machine scalar_captures_arrivals_and_transfers_test()
+    satisfies PsiSemanticsPayloadVersionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|cap|::ValueTypeEntry; 2] = [
+        |cap|::ValueTypeEntry { value_id: 10u64, scalar_type_tag: 1u64 },
+        |cap|::ValueTypeEntry { value_id: 20u64, scalar_type_tag: 2u64 }
+    ];
+    let formals: [|cap|::ValueTypeEntry; 2] = [
+        |cap|::ValueTypeEntry { value_id: 100u64, scalar_type_tag: 1u64 },
+        |cap|::ValueTypeEntry { value_id: 200u64, scalar_type_tag: 2u64 }
+    ];
+    let good_actuals: [u64; 2] = [10u64, 20u64];
+    let bad_actuals: [u64; 2] = [20u64, 10u64];
+    let zc: |cap|::CapturedOperandRow = |cap|::CapturedOperandRow {
+        formal_id: 0u64,
+        kind: 0u8,
+        actual_or_location_id: 0u64,
+        scalar_type_tag: 0u64
+    };
+    mutable out: [|cap|::CapturedOperandRow; 2] = [zc, zc];
+
+    let ok_res: |cap|::CaptureBuildResult = |cap|::bind_direct_scalar_arrivals(@types[..], @formals[..], @good_actuals[..], @mutable out[..]);
+    assert_true(ok_res.error == |cap|::CAP_OK && ok_res.count == 2u64 && out[1u64].actual_or_location_id == 20u64);
+
+    let bad_res: |cap|::CaptureBuildResult = |cap|::bind_direct_scalar_arrivals(@types[..], @formals[..], @bad_actuals[..], @mutable out[..]);
+    assert_true(bad_res.error == |cap|::CAP_ERR_TYPE_MISMATCH);
+
+    assert_true(|cap|::classify_resident_value_transfer(false, false, false) == |cap|::TRANSFER_NONE);
+    assert_true(|cap|::classify_resident_value_transfer(true, true, false) == |cap|::TRANSFER_UNRESOLVED_ESCAPE);
+    assert_true(|cap|::classify_resident_value_transfer(true, false, true) == |cap|::TRANSFER_UNRESOLVED_ADDR);
+    assert_true(|cap|::classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
+}

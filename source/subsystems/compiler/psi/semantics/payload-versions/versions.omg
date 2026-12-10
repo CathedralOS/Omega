@@ -1,0 +1,447 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/versions.rs`.
+// Implements O(1)-indexed worklist dataflow with `queued` deduplication for:
+// - `ScalarCaptureAnalysis` (verifying SSA values remain un-redefined from source to observation)
+// - `version_flow_from` (verifying storage locations remain unchanged from Entry/Before/Completed)
+
+public const START_ENTRY: u8 = 0u8;
+public const START_BEFORE: u8 = 1u8;
+public const START_COMPLETED: u8 = 2u8;
+
+public const STATE_UNSEEN: u8 = 0u8;
+public const STATE_FALSE: u8 = 1u8;
+public const STATE_TRUE: u8 = 2u8;
+
+public const VER_OK_TRUE: u8 = 0u8;
+public const VER_OK_FALSE: u8 = 1u8;
+public const VER_ERR_ABSENT: u8 = 2u8;
+public const VER_ERR_INVALID_FLOW: u8 = 3u8;
+
+public data CaptureStepRow [copy] {
+    def_start: u64;
+    def_len: u64;
+    edge_start: u64;
+    edge_len: u64;
+}
+
+public data CaptureEdgeRow [copy] {
+    target_step: u64;
+    included: bool;
+    param_start: u64;
+    param_len: u64;
+}
+
+public data VersionStepRow [copy] {
+    modifies_home: bool;
+    edge_start: u64;
+    edge_len: u64;
+}
+
+public data VersionEdgeRow [copy] {
+    target_step: u64;
+    included: bool;
+    replaces_on_arrival: bool;
+}
+
+machine values_contain_loop(
+    values: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates?
+{
+    transition (idx == values.length) {
+        true -> false,
+        false -> {
+            transition (values[idx] == target) {
+                true -> true,
+                false -> values_contain_loop(values, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine slice_intersects_values_loop(
+    ids: @[u64],
+    idx: u64,
+    end: u64,
+    values: @[u64]
+) -> bool
+    requires idx <= end
+    requires end <= ids.length
+    terminates?
+{
+    transition (idx == end || values.length == 0u64) {
+        true -> false,
+        false -> {
+            transition (values_contain_loop(values, ids[idx], 0u64)) {
+                true -> true,
+                false -> slice_intersects_values_loop(ids, idx + 1u64, end, values)
+            }
+        }
+    }
+}
+
+machine join_version_state(
+    existing: u8,
+    arrival: bool
+) -> u8
+    terminates?
+{
+    transition (existing == STATE_UNSEEN) {
+        true -> {
+            transition (arrival) {
+                true -> STATE_TRUE,
+                false -> STATE_FALSE
+            }
+        },
+        false -> {
+            transition (existing == STATE_TRUE && arrival) {
+                true -> STATE_TRUE,
+                false -> STATE_FALSE
+            }
+        }
+    }
+}
+
+machine slice_redefs_if_active(
+    active: bool,
+    ids: @[u64],
+    start: u64,
+    len: u64,
+    values: @[u64]
+) -> bool
+    terminates?
+{
+    transition (active && len > 0u64 && start <= ids.length && len <= ids.length - start) {
+        true -> slice_intersects_values_loop(ids, start, start + len, values),
+        false -> false
+    }
+}
+
+machine initial_version_state(
+    start_kind: u8
+) -> u8
+    terminates?
+{
+    transition (start_kind == START_ENTRY) {
+        true -> STATE_TRUE,
+        false -> STATE_FALSE
+    }
+}
+
+machine propagate_capture_edges_loop(
+    edges: @[CaptureEdgeRow],
+    params: @[u64],
+    values: @[u64],
+    idx: u64,
+    end: u64,
+    after: bool,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_tail: u64
+) -> u64
+    requires idx <= end
+    requires end <= edges.length
+    requires versions.length == queued.length
+    requires q_tail <= queue.length
+    ensures result <= queue.length
+    terminates?
+{
+    transition (idx == end) {
+        true -> q_tail,
+        false -> {
+            let edge: CaptureEdgeRow = edges[idx];
+            transition (!edge.included || edge.target_step >= versions.length) {
+                true -> propagate_capture_edges_loop(edges, params, values, idx + 1u64, end, after, versions, queued, queue, q_tail),
+                false -> {
+                    let redef: bool = slice_redefs_if_active(after, params, edge.param_start, edge.param_len, values);
+                    let arrival: bool = after && !redef;
+                    let target: u64 = edge.target_step;
+                    let joined: u8 = join_version_state(versions[target], arrival);
+                    transition (versions[target] == joined) {
+                        true -> propagate_capture_edges_loop(edges, params, values, idx + 1u64, end, after, versions, queued, queue, q_tail),
+                        false -> {
+                            versions[target] = joined;
+                            transition (!queued[target] && q_tail < queue.length) {
+                                true -> {
+                                    queued[target] = true;
+                                    queue[q_tail] = target;
+                                    propagate_capture_edges_loop(edges, params, values, idx + 1u64, end, after, versions, queued, queue, q_tail + 1u64)
+                                },
+                                false -> propagate_capture_edges_loop(edges, params, values, idx + 1u64, end, after, versions, queued, queue, q_tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capture_bfs_loop(
+    steps: @[CaptureStepRow],
+    defs: @[u64],
+    edges: @[CaptureEdgeRow],
+    params: @[u64],
+    source_step: u64,
+    values: @[u64],
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: u64,
+    fuel: u64
+) -> u8
+    requires versions.length == steps.length
+    requires queued.length == steps.length
+    requires q_head <= q_tail
+    requires q_tail <= queue.length
+    terminates?
+{
+    transition (q_head == q_tail || fuel == 0u64) {
+        true -> VER_OK_TRUE,
+        false -> {
+            let cur: u64 = queue[q_head];
+            transition (cur >= steps.length) {
+                true -> VER_ERR_ABSENT,
+                false -> {
+                    queued[cur] = false;
+                    let st: u8 = versions[cur];
+                    transition (st == STATE_UNSEEN) {
+                        true -> VER_ERR_INVALID_FLOW,
+                        false -> {
+                            let step: CaptureStepRow = steps[cur];
+                            let def_hit: bool = slice_redefs_if_active(cur != source_step && st == STATE_TRUE, defs, step.def_start, step.def_len, values);
+                            let after: bool = cur == source_step || (st == STATE_TRUE && !def_hit);
+                            let e_start: u64 = step.edge_start;
+                            let e_len: u64 = step.edge_len;
+                            transition (e_start <= edges.length && e_len <= edges.length - e_start) {
+                                false -> VER_ERR_INVALID_FLOW,
+                                true -> {
+                                    let next_tail: u64 = propagate_capture_edges_loop(
+                                        edges,
+                                        params,
+                                        values,
+                                        e_start,
+                                        e_start + e_len,
+                                        after,
+                                        versions,
+                                        queued,
+                                        queue,
+                                        q_tail
+                                    );
+                                    transition (q_head + 1u64 <= next_tail) {
+                                        true ->
+                                            capture_bfs_loop(
+                                                steps,
+                                                defs,
+                                                edges,
+                                                params,
+                                                source_step,
+                                                values,
+                                                versions,
+                                                queued,
+                                                queue,
+                                                q_head + 1u64,
+                                                next_tail,
+                                                fuel - 1u64
+                                            ),
+                                        false -> VER_ERR_INVALID_FLOW
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine solve_scalar_capture(
+    steps: @[CaptureStepRow],
+    defs: @[u64],
+    edges: @[CaptureEdgeRow],
+    params: @[u64],
+    entry_step: u64,
+    source_step: u64,
+    obs_step: u64,
+    values: @[u64],
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    fuel: u64
+) -> u8
+    requires versions.length == steps.length
+    requires queued.length == steps.length
+    terminates?
+{
+    transition (entry_step >= steps.length || source_step >= steps.length || obs_step >= steps.length || queue.length == 0u64) {
+        true -> VER_ERR_ABSENT,
+        false -> {
+            versions[entry_step] = STATE_FALSE;
+            queued[entry_step] = true;
+            queue[0u64] = entry_step;
+            let status: u8 = capture_bfs_loop(steps, defs, edges, params, source_step, values, versions, queued, queue, 0u64, 1u64, fuel);
+            transition (status != VER_OK_TRUE) {
+                true -> status,
+                false -> {
+                    transition (versions[obs_step] == STATE_TRUE) {
+                        true -> VER_OK_TRUE,
+                        false -> VER_OK_FALSE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_version_edges_loop(
+    edges: @[VersionEdgeRow],
+    idx: u64,
+    end: u64,
+    after: bool,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_tail: u64
+) -> u64
+    requires idx <= end
+    requires end <= edges.length
+    requires versions.length == queued.length
+    requires q_tail <= queue.length
+    ensures result <= queue.length
+    terminates?
+{
+    transition (idx == end) {
+        true -> q_tail,
+        false -> {
+            let edge: VersionEdgeRow = edges[idx];
+            transition (!edge.included || edge.target_step >= versions.length) {
+                true -> propagate_version_edges_loop(edges, idx + 1u64, end, after, versions, queued, queue, q_tail),
+                false -> {
+                    let arrival: bool = after && !edge.replaces_on_arrival;
+                    let target: u64 = edge.target_step;
+                    let joined: u8 = join_version_state(versions[target], arrival);
+                    transition (versions[target] == joined) {
+                        true -> propagate_version_edges_loop(edges, idx + 1u64, end, after, versions, queued, queue, q_tail),
+                        false -> {
+                            versions[target] = joined;
+                            transition (!queued[target] && q_tail < queue.length) {
+                                true -> {
+                                    queued[target] = true;
+                                    queue[q_tail] = target;
+                                    propagate_version_edges_loop(edges, idx + 1u64, end, after, versions, queued, queue, q_tail + 1u64)
+                                },
+                                false -> propagate_version_edges_loop(edges, idx + 1u64, end, after, versions, queued, queue, q_tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine version_bfs_loop(
+    steps: @[VersionStepRow],
+    edges: @[VersionEdgeRow],
+    start_kind: u8,
+    start_step: u64,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: u64,
+    fuel: u64
+) -> u8
+    requires versions.length == steps.length
+    requires queued.length == steps.length
+    requires q_head <= q_tail
+    requires q_tail <= queue.length
+    terminates?
+{
+    transition (q_head == q_tail || fuel == 0u64) {
+        true -> VER_OK_TRUE,
+        false -> {
+            let cur: u64 = queue[q_head];
+            transition (cur >= steps.length) {
+                true -> VER_ERR_ABSENT,
+                false -> {
+                    queued[cur] = false;
+                    let st: u8 = versions[cur];
+                    transition (st == STATE_UNSEEN) {
+                        true -> VER_ERR_INVALID_FLOW,
+                        false -> {
+                            let step: VersionStepRow = steps[cur];
+                            let after: bool = (start_kind == START_COMPLETED && cur == start_step) || ((st == STATE_TRUE || (start_kind == START_BEFORE
+                                && cur == start_step)) && !step.modifies_home);
+                            let e_start: u64 = step.edge_start;
+                            let e_len: u64 = step.edge_len;
+                            transition (e_start <= edges.length && e_len <= edges.length - e_start) {
+                                false -> VER_ERR_INVALID_FLOW,
+                                true -> {
+                                    let next_tail: u64 = propagate_version_edges_loop(edges, e_start, e_start + e_len, after, versions, queued, queue, q_tail);
+                                    transition (q_head + 1u64 <= next_tail) {
+                                        true ->
+                                            version_bfs_loop(
+                                                steps,
+                                                edges,
+                                                start_kind,
+                                                start_step,
+                                                versions,
+                                                queued,
+                                                queue,
+                                                q_head + 1u64,
+                                                next_tail,
+                                                fuel - 1u64
+                                            ),
+                                        false -> VER_ERR_INVALID_FLOW
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine version_flow_from(
+    steps: @[VersionStepRow],
+    edges: @[VersionEdgeRow],
+    entry_step: u64,
+    start_kind: u8,
+    start_step: u64,
+    obs_step: u64,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    fuel: u64
+) -> u8
+    requires versions.length == steps.length
+    requires queued.length == steps.length
+    terminates?
+{
+    transition (entry_step >= steps.length || obs_step >= steps.length || (start_kind != START_ENTRY && start_step >= steps.length) || queue.length == 0u64) {
+        true -> VER_ERR_ABSENT,
+        false -> {
+            versions[entry_step] = initial_version_state(start_kind);
+            queued[entry_step] = true;
+            queue[0u64] = entry_step;
+            let status: u8 = version_bfs_loop(steps, edges, start_kind, start_step, versions, queued, queue, 0u64, 1u64, fuel);
+            transition (status != VER_OK_TRUE) {
+                true -> status,
+                false -> {
+                    transition (versions[obs_step] == STATE_TRUE) {
+                        true -> VER_OK_TRUE,
+                        false -> VER_OK_FALSE
+                    }
+                }
+            }
+        }
+    }
+}

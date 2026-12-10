@@ -60,7 +60,9 @@ impl TerminalScalarCaptures {
         {
             type_rows.push((value.id, Some(value.scalar_type)));
         }
-        type_rows.sort_unstable_by_key(|(id, _)| *id);
+        if type_rows.len() > 1 && !type_rows.is_sorted_by_key(|(id, _)| *id) {
+            type_rows.sort_unstable_by_key(|(id, _)| *id);
+        }
         let types =
             IdTable::from_rows_with_gaps(type_rows, 65_536).map_err(capture_inventory_failure)?;
         let mut block_rows = machine
@@ -68,7 +70,9 @@ impl TerminalScalarCaptures {
             .iter()
             .map(|block| (block.id, Some(block)))
             .collect::<Vec<_>>();
-        block_rows.sort_unstable_by_key(|(id, _)| *id);
+        if block_rows.len() > 1 && !block_rows.is_sorted_by_key(|(id, _)| *id) {
+            block_rows.sort_unstable_by_key(|(id, _)| *id);
+        }
         let blocks =
             IdTable::from_rows_with_gaps(block_rows, 65_536).map_err(capture_inventory_failure)?;
         let mut result = Self {
@@ -118,28 +122,32 @@ impl TerminalScalarCaptures {
                     if arguments.len() != target.parameters.len() {
                         return Err("scalar arrival changes its target parameter count");
                     }
-                    target
-                        .parameters
-                        .iter()
-                        .zip(arguments)
-                        .map(|(formal, actual)| {
-                            let scalar_type = types
-                                .get(*actual)
-                                .copied()
-                                .flatten()
-                                .ok_or("scalar arrival has no actual operand binder")?;
-                            if scalar_type != formal.scalar_type {
-                                return Err("scalar arrival changes its actual operand type");
-                            }
-                            Ok((
-                                formal.id,
-                                CapturedScalarOperand::Value {
-                                    id: *actual,
-                                    scalar_type,
-                                },
-                            ))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
+                    if target.parameters.is_empty() {
+                        Vec::new()
+                    } else {
+                        target
+                            .parameters
+                            .iter()
+                            .zip(arguments)
+                            .map(|(formal, actual)| {
+                                let scalar_type = types
+                                    .get(*actual)
+                                    .copied()
+                                    .flatten()
+                                    .ok_or("scalar arrival has no actual operand binder")?;
+                                if scalar_type != formal.scalar_type {
+                                    return Err("scalar arrival changes its actual operand type");
+                                }
+                                Ok((
+                                    formal.id,
+                                    CapturedScalarOperand::Value {
+                                        id: *actual,
+                                        scalar_type,
+                                    },
+                                ))
+                            })
+                            .collect::<Result<Vec<_>, _>>()?
+                    }
                 } else {
                     let Terminator::StructuralCase {
                         source,
