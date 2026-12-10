@@ -1882,7 +1882,7 @@ pub fn aarch64_scalar_float_immediate_encoding(
 /// Encodes `val` as the 13-bit `(N << 12) | (immr << 6) | imms` field of an
 /// ARMv8-A 64-bit logical immediate instruction (`AND`/`ORR`/`EOR Xd, Xn, #imm`),
 /// returning `None` when `val` is not a valid repeating bitmask immediate.
-pub fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
+pub const fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
     if val == 0 || val == u64::MAX {
         return None;
     }
@@ -1921,16 +1921,14 @@ pub fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
         };
         (start, rot)
     };
-    let expected = if ones == 64 {
-        u64::MAX
-    } else {
-        (1u64 << ones) - 1
-    };
+    // `elem != 0 && elem != elem_mask` guarantees `1 <= ones < size <= 64`.
+    let expected = (1u64 << ones) - 1;
     if rot != expected {
         return None;
     }
-    let n = u32::from(size == 64);
-    let immr = (size - shift_right) % size;
+    let n = if size == 64 { 1 } else { 0 };
+    // `size` is always a power of two in `{2, 4, 8, 16, 32, 64}`.
+    let immr = (size - shift_right) & (size - 1);
     let imms = ((!(size * 2 - 1)) & 0x3f) | (ones - 1);
     Some((n << 12) | (immr << 6) | imms)
 }
