@@ -1,0 +1,274 @@
+// 1:1 Omega port of the core predicates and reachability/bit-width analyses
+// from `selected_rewrites/vector_promotion/cleanup_passes.rs`.
+
+public const COND_EQUAL: u32 = 0u32;
+public const COND_NOT_EQUAL: u32 = 1u32;
+public const COND_U64_LT: u32 = 2u32;
+public const COND_I64_LT: u32 = 3u32;
+public const COND_U64_GE: u32 = 4u32;
+public const COND_I64_GE: u32 = 5u32;
+public const COND_U64_LE: u32 = 6u32;
+public const COND_I64_LE: u32 = 7u32;
+public const COND_U64_GT: u32 = 8u32;
+public const COND_I64_GT: u32 = 9u32;
+
+public const EXT_SIGN_I8: u32 = 1u32;
+public const EXT_SIGN_I16: u32 = 2u32;
+public const EXT_SIGN_I32: u32 = 3u32;
+public const EXT_ZERO_U8: u32 = 4u32;
+public const EXT_ZERO_U16: u32 = 5u32;
+public const EXT_ZERO_U32: u32 = 6u32;
+public const EXT_AND_IMM: u32 = 7u32;
+public const EXT_AND_MASK: u32 = 8u32;
+public const EXT_EXTRACT_ZERO_SHIFT: u32 = 9u32;
+
+public const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+public const ALL_BITS_U64: u64 = 18446744073709551615u64;
+
+// Mirrors `cleanup_passes.rs::eval_select_condition`.
+public machine eval_select_condition(
+    cond: u32,
+    lhs: u64,
+    rhs: u64
+) -> bool {
+    let sl: u64 = lhs ^ SIGN_BIT_U64;
+    let sr: u64 = rhs ^ SIGN_BIT_U64;
+    match cond {
+        0u32 -> lhs == rhs,
+        1u32 -> lhs != rhs,
+        2u32 -> lhs < rhs,
+        3u32 -> sl < sr,
+        4u32 -> lhs >= rhs,
+        5u32 -> sl >= sr,
+        6u32 -> lhs <= rhs,
+        7u32 -> sl <= sr,
+        8u32 -> lhs > rhs,
+        9u32 -> sl > sr,
+        _ -> false
+    }
+}
+
+// Mirrors `split_x86_tbl_u8x16::bytes_already_valid`:
+// true iff every byte in `word` is `< 16 || >= 128`.
+public machine bytes_already_valid_for_x86_tbl(
+    word: u64
+) -> bool {
+    check_bytes(word, 8u64)
+
+    machine check_bytes(
+        w: u64,
+        rem: u64
+    ) -> bool
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let b: u64 = w & 255u64;
+                let invalid: bool = b >= 16u64 && b < 128u64;
+                match invalid {
+                    true -> false,
+                    _ -> check_bytes(w >> 8u64, rem - 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `forward_split_store32_to_load64::ranges_overlap`.
+public machine ranges_overlap_u32(
+    a: u32,
+    alen: u32,
+    b: u32,
+    blen: u32
+) -> bool {
+    let a64: u64 = a as u64;
+    let al64: u64 = alen as u64;
+    let b64: u64 = b as u64;
+    let bl64: u64 = blen as u64;
+    let a_end: u64 = a64 + al64;
+    let b_end: u64 = b64 + bl64;
+    a64 < b_end && b64 < a_end
+}
+
+// Returns the minimum unsigned bit width (1..=64) required to represent `v`.
+public machine unsigned_bits_of_u64(
+    v: u64
+) -> u8 {
+    match v == 0u64 {
+        true -> 1u8,
+        _ -> count_width(v, 0u8, 64u8)
+    }
+
+    machine count_width(
+        cur: u64,
+        bits: u8,
+        rem: u8
+    ) -> u8
+        requires bits <= 64u8 && rem <= 64u8 && bits + rem <= 64u8
+        terminates by rem
+    {
+        transition cur > 0u64 && rem > 0u8 {
+            true -> count_width(cur >> 1u64, bits + 1u8, rem - 1u8),
+            _ -> bits
+        }
+    }
+}
+
+// Mirrors `eliminate_redundant_extensions::signed_bits_of_i64` on raw two's complement `bits`.
+public machine signed_bits_of_i64_bits(
+    bits: u64
+) -> u8 {
+    match bits == 0u64 {
+        true -> 1u8,
+        _ -> {
+            let is_neg: bool = (bits & SIGN_BIT_U64) != 0u64;
+            let mag: u64 = match is_neg {
+                true -> bits ^ ALL_BITS_U64,
+                _ -> bits
+            };
+            match mag == 0u64 {
+                true -> 1u8,
+                _ -> {
+                    let w: u8 = unsigned_bits_of_u64(mag);
+                    match w < 64u8 {
+                        true -> w + 1u8,
+                        _ -> 64u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_low_bit_mask(
+    mask: u64
+) -> bool {
+    match mask == ALL_BITS_U64 {
+        true -> true,
+        _ ->
+            match mask > 0u64 {
+                true -> (mask & (mask + 1u64)) == 0u64,
+                _ -> false
+            }
+    }
+}
+
+public machine trailing_ones_u64(
+    mask: u64
+) -> u8 {
+    count_ones(mask, 0u8, 64u8)
+
+    machine count_ones(
+        cur: u64,
+        acc: u8,
+        rem: u8
+    ) -> u8
+        requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
+        terminates by rem
+    {
+        transition (cur & 1u64) != 0u64 && rem > 0u8 {
+            true -> count_ones(cur >> 1u64, acc + 1u8, rem - 1u8),
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `eliminate_redundant_extensions` redundancy check (lines 2510-2533).
+public machine is_extension_redundant(
+    ext_kind: u32,
+    mask_or_width: u64,
+    has_cb: bool,
+    src_cb: u8,
+    has_sb: bool,
+    src_sb: u8
+) -> bool {
+    match ext_kind {
+        1u32 -> has_sb && src_sb <= 8u8,
+        2u32 -> has_sb && src_sb <= 16u8,
+        3u32 -> has_sb && src_sb <= 32u8,
+        4u32 -> has_cb && src_cb <= 8u8,
+        5u32 -> has_cb && src_cb <= 16u8,
+        6u32 -> has_cb && src_cb <= 32u8,
+        7u32 -> is_low_bit_mask(mask_or_width) && has_cb && src_cb <= trailing_ones_u64(mask_or_width),
+        8u32 -> mask_or_width >= 1u64 && mask_or_width <= 64u64 && has_cb && (src_cb as u64) <= mask_or_width,
+        9u32 -> mask_or_width >= 1u64 && mask_or_width <= 64u64 && has_cb && (src_cb as u64) <= mask_or_width,
+        _ -> false
+    }
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64
+    requires idx < 64u64
+{
+    1u64 << idx
+}
+
+// Mirrors `cleanup_passes.rs::all_protected_reachable_after_fold` for up to 64 blocks.
+// `succ_masks[b]` has bit `s` set iff block `b` has an outgoing edge to block `s`.
+public machine all_protected_reachable_after_fold(
+    succ_masks: @[u64],
+    num_blocks: u64,
+    entry_idx: u64,
+    folded_idx: u64,
+    live_target_idx: u64,
+    protected_mask: u64
+) -> bool
+    requires num_blocks <= 64u64 && num_blocks <= succ_masks.length && entry_idx < num_blocks && folded_idx < num_blocks && live_target_idx < num_blocks
+{
+    let reached: u64 = expand(succ_masks, num_blocks, folded_idx, bit_u64(live_target_idx), bit_u64(entry_idx), num_blocks);
+    (reached & protected_mask) == protected_mask
+
+    machine step_all(
+        succ_masks: @[u64],
+        n: u64,
+        folded_idx: u64,
+        live_mask: u64,
+        cur: u64,
+        b: u64,
+        next: u64
+    ) -> u64
+        requires n <= 64u64 && n <= succ_masks.length && b <= n
+        terminates by n - b
+    {
+        transition b < n {
+            true -> {
+                let is_reached: bool = (cur & bit_u64(b)) != 0u64;
+                let added: u64 = match is_reached {
+                    true ->
+                        match b == folded_idx {
+                            true -> next | live_mask,
+                            _ -> next | succ_masks[b]
+                        },
+                    _ -> next
+                };
+                step_all(succ_masks, n, folded_idx, live_mask, cur, b + 1u64, added)
+            },
+            _ -> next
+        }
+    }
+
+    machine expand(
+        succ_masks: @[u64],
+        n: u64,
+        folded_idx: u64,
+        live_mask: u64,
+        cur: u64,
+        rem: u64
+    ) -> u64
+        requires n <= 64u64 && n <= succ_masks.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next: u64 = step_all(succ_masks, n, folded_idx, live_mask, cur, 0u64, cur);
+                match next == cur {
+                    true -> cur,
+                    _ -> expand(succ_masks, n, folded_idx, live_mask, next, rem - 1u64)
+                }
+            },
+            _ -> cur
+        }
+    }
+}

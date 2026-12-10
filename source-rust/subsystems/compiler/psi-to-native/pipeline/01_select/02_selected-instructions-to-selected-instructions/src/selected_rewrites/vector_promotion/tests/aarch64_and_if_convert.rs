@@ -750,8 +750,6 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
 
 #[test]
 fn fuse_neon_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
-    use std::collections::HashSet;
-
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
             .unwrap();
@@ -860,7 +858,7 @@ fn fuse_neon_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
 
     let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(13), ret_key);
 
-    let changed = super::cleanup::fuse_neon_reg_ops(&mut func, &env, &packed_keys, &HashSet::new());
+    let changed = super::cleanup::fuse_neon_reg_ops(&mut func, &env, &packed_keys, |_| false);
     assert!(
         changed,
         "fuse_neon_reg_ops should fuse pair and unary sqshrun"
@@ -6295,7 +6293,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                 &mut dead_in_branch,
                 &env,
                 &keys,
-                &HashSet::new(),
+                |_| false,
                 false,
             ),
             "{target:?}: constant branch must fold"
@@ -6323,7 +6321,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                 &mut escaped_outgoing,
                 &env,
                 &keys,
-                &HashSet::new(),
+                |_| false,
                 false,
             ),
             "{target:?}: branch still folds to jump"

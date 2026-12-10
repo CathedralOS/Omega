@@ -3484,7 +3484,10 @@ fn x86_signed_indexed_load_scaled_add_and_redundant_sign_extend_fold() {
     );
     assert!(
         crate::selected_rewrites::vector_promotion::cleanup::eliminate_redundant_sign_extends(
-            &mut func, &env, &keys, &multi_def,
+            &mut func,
+            &env,
+            &keys,
+            |v| multi_def.contains(&v),
         )
     );
 
@@ -3680,7 +3683,11 @@ fn fold_constant_branches_prunes_dead_block_and_preserves_op_continuation_work()
         crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
     assert!(
         crate::selected_rewrites::vector_promotion::cleanup::fold_constant_branches(
-            &mut func, &env, &keys, &multi_def, true,
+            &mut func,
+            &env,
+            &keys,
+            |v| multi_def.contains(&v),
+            true,
         )
     );
     assert_eq!(func.blocks.len(), 2, "dead block 2 must be pruned");
@@ -3703,7 +3710,7 @@ fn fold_constant_branches_prunes_dead_block_and_preserves_op_continuation_work()
             &mut func_with_dead_call,
             &env,
             &keys,
-            &multi_def,
+            |v| multi_def.contains(&v),
             true,
         )
     );
@@ -3720,7 +3727,7 @@ fn fold_constant_branches_prunes_dead_block_and_preserves_op_continuation_work()
             &mut func_with_dead_call,
             &env,
             &keys,
-            &multi_def,
+            |v| multi_def.contains(&v),
             false,
         )
     );
@@ -4885,7 +4892,7 @@ fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
                 &mut func,
                 &env,
                 &keys,
-                &multi_def,
+                |v| multi_def.contains(&v),
                 Some(&machine_ranges),
             )
         );
@@ -5034,7 +5041,11 @@ fn known_zero_bits_propagate_through_shifts_clz_bool_and_select_i64() {
             );
         assert!(
             crate::selected_rewrites::vector_promotion::cleanup::eliminate_redundant_extensions(
-                &mut func, &env, &keys, &multi_def, None,
+                &mut func,
+                &env,
+                &keys,
+                |v| multi_def.contains(&v),
+                None,
             )
         );
         let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
