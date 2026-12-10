@@ -17,9 +17,10 @@ pub fn is_root_binding_candidate(
     syntax_trees: &SyntaxTrees,
     call: &crate::expression::TableCallExpression,
 ) -> bool {
-    if call.target.as_str(syntax_trees) != "bind"
-        || !call.target_is_static
+    if !call.target_is_static
         || !call.receiver.is_valid()
+        || !call.machine_arguments.is_empty()
+        || call.target.as_str(syntax_trees) != "bind"
     {
         return false;
     }
@@ -36,10 +37,7 @@ pub fn is_root_binding_candidate(
     let owner = syntax_trees
         .expressions
         .identifier_path_members(owner.to_owned());
-    if !matches!(owner, [name] if name.as_str(syntax_trees) == "Build") {
-        return false;
-    }
-    call.machine_arguments.is_empty()
+    matches!(owner, [name] if name.as_str(syntax_trees) == "Build")
 }
 
 pub fn root_binding_declaration(

@@ -122,16 +122,12 @@ impl ExpressionNode {
             Self::Name {
                 members: path,
                 application: path_application,
-            } => StaticMachineArgument {
-                path: table
-                    .expressions
-                    .identifier_path_members(path.to_owned())
-                    .to_vec()
-                    .into_boxed_slice(),
-                application: path_application.clone(),
-                ..Default::default()
-            }
-            .display_path(table, "::<"),
+            } => display_path_parts(
+                table.expressions.identifier_path_members(path.to_owned()),
+                path_application.as_deref(),
+                table,
+                "::<",
+            ),
             Self::Range(range) => {
                 let separator = if range.end_inclusive { "..=" } else { ".." };
                 match (range.start.is_valid(), range.end.is_valid()) {
@@ -164,12 +160,24 @@ impl ExpressionNode {
     }
 }
 
-fn display_match_list(items: impl Iterator<Item = String>) -> String {
-    let values: Vec<_> = items.collect();
-    match values.as_slice() {
-        [single] => single.clone(),
-        _ => format!("({})", values.join(", ")),
+fn display_match_list(mut items: impl Iterator<Item = String>) -> String {
+    let Some(first) = items.next() else {
+        return "()".to_owned();
+    };
+    let Some(second) = items.next() else {
+        return first;
+    };
+    let mut rendered = String::with_capacity(first.len() + second.len() + 4);
+    rendered.push('(');
+    rendered.push_str(&first);
+    rendered.push_str(", ");
+    rendered.push_str(&second);
+    for item in items {
+        rendered.push_str(", ");
+        rendered.push_str(&item);
     }
+    rendered.push(')');
+    rendered
 }
 
 fn display_destructure_pattern(
@@ -269,42 +277,81 @@ impl TableCastExpression {
 
 impl TableCallExpression {
     pub fn display_name(&self, table: &crate::SyntaxTrees) -> String {
-        let static_arguments: Vec<_> = self
-            .lifetime_arguments
-            .iter()
-            .map(|lifetime| format!("'{}", lifetime.as_str(table)))
-            .chain(
-                self.machine_arguments
-                    .iter()
-                    .map(|argument| argument.display_name(table)),
-            )
-            .collect();
-        let machine_arguments = if static_arguments.is_empty() {
-            String::new()
-        } else {
-            format!("::<{}>", static_arguments.join(", "))
-        };
-        let arguments = table
+        let mut rendered = String::new();
+        if self.receiver.is_valid() {
+            rendered.push_str(&table.display_expression_name(self.receiver));
+            rendered.push('.');
+        }
+        rendered.push_str(self.target.as_str(table));
+        if !self.lifetime_arguments.is_empty() || !self.machine_arguments.is_empty() {
+            rendered.push_str("::<");
+            let mut first = true;
+            for lifetime in &self.lifetime_arguments {
+                if !first {
+                    rendered.push_str(", ");
+                }
+                first = false;
+                rendered.push('\'');
+                rendered.push_str(lifetime.as_str(table));
+            }
+            for argument in &self.machine_arguments {
+                if !first {
+                    rendered.push_str(", ");
+                }
+                first = false;
+                rendered.push_str(&argument.display_name(table));
+            }
+            rendered.push('>');
+        }
+        rendered.push('(');
+        for (index, argument) in table
             .expressions
             .expression_handles(self.arguments)
             .iter()
-            .map(|argument| table.display_expression_name(*argument))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .enumerate()
+        {
+            if index > 0 {
+                rendered.push_str(", ");
+            }
+            rendered.push_str(&table.display_expression_name(*argument));
+        }
+        rendered.push(')');
+        rendered
+    }
+}
 
-        if self.receiver.is_valid() {
-            format!(
-                "{}.{}{machine_arguments}({arguments})",
-                table.display_expression_name(self.receiver),
-                self.target.as_str(table)
-            )
-        } else {
-            format!(
-                "{}{machine_arguments}({arguments})",
-                self.target.as_str(table)
-            )
+fn display_path_parts(
+    path: &[crate::identifier::Identifier],
+    application: Option<&crate::expression::StaticSymbolApplication>,
+    table: &crate::SyntaxTrees,
+    argument_opener: &str,
+) -> String {
+    let mut rendered = path.joined_path_with_in(table, "::");
+    if let Some(application) = application {
+        rendered.push_str(argument_opener);
+        let mut first = true;
+        for lifetime in &application.lifetime_arguments {
+            if !first {
+                rendered.push_str(", ");
+            }
+            first = false;
+            rendered.push('\'');
+            rendered.push_str(lifetime.as_str(table));
+        }
+        for argument in &application.arguments {
+            if !first {
+                rendered.push_str(", ");
+            }
+            first = false;
+            rendered.push_str(&argument.display_name(table));
+        }
+        rendered.push('>');
+        if let Some(member) = table.expressions.static_member(application.member) {
+            rendered.push_str("::");
+            rendered.push_str(&member.display_path(table, argument_opener));
         }
     }
+    rendered
 }
 
 impl StaticMachineArgument {
@@ -326,28 +373,12 @@ impl StaticMachineArgument {
                 projection.member.as_str(table)
             );
         }
-        let mut rendered = self.path.joined_path_with_in(table, "::");
-        if let Some(application) = &self.application {
-            let mut arguments = application
-                .lifetime_arguments
-                .iter()
-                .map(|lifetime| format!("'{}", lifetime.as_str(table)))
-                .collect::<Vec<_>>();
-            arguments.extend(
-                application
-                    .arguments
-                    .iter()
-                    .map(|argument| argument.display_name(table)),
-            );
-            rendered.push_str(argument_opener);
-            rendered.push_str(&arguments.join(", "));
-            rendered.push('>');
-            if let Some(member) = table.expressions.static_member(application.member) {
-                rendered.push_str("::");
-                rendered.push_str(&member.display_path(table, argument_opener));
-            }
-        }
-        rendered
+        display_path_parts(
+            &self.path,
+            self.application.as_deref(),
+            table,
+            argument_opener,
+        )
     }
 }
 

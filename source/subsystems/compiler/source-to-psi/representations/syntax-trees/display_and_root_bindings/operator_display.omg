@@ -1,0 +1,229 @@
+// Pure Omega port of syntax-trees expression operator display, match-list framing,
+// range formatting classification, and direct zero-copy `::` path joining.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/values/display.rs`
+
+public data WriteResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
+// BinaryOperator tags 0..=17 mirror BinaryOperator::display_name in display.rs:
+// 0=Add(+), 1=And(&&), 2=BitwiseAnd(&), 3=BitwiseOr(|), 4=BitwiseXor(^),
+// 5=Divide(/), 6=Equal(==), 7=Greater(>), 8=GreaterOrEqual(>=), 9=Less(<),
+// 10=LessOrEqual(<=), 11=Modulo(%), 12=Multiply(*), 13=NotEqual(!=),
+// 14=Or(||), 15=ShiftLeft(<<), 16=ShiftRight(>>), 17=Subtract(-).
+public machine binary_operator_len(
+    op: u8
+) -> u64 {
+    match op {
+        0u8 -> 1u64,
+        2u8 -> 1u64,
+        3u8 -> 1u64,
+        4u8 -> 1u64,
+        5u8 -> 1u64,
+        7u8 -> 1u64,
+        9u8 -> 1u64,
+        11u8 -> 1u64,
+        12u8 -> 1u64,
+        17u8 -> 1u64,
+        1u8 -> 2u64,
+        6u8 -> 2u64,
+        8u8 -> 2u64,
+        10u8 -> 2u64,
+        13u8 -> 2u64,
+        14u8 -> 2u64,
+        15u8 -> 2u64,
+        16u8 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+public machine write_binary_operator(
+    op: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> WriteResult {
+    let len: u64 = binary_operator_len(op);
+    match len {
+        1u64 ->
+            match pos >= out.length {
+                true -> WriteResult { ok: false, written: 0u64 },
+                false -> {
+                    let b0: u8 = match op {
+                        0u8 -> 43u8,
+                        2u8 -> 38u8,
+                        3u8 -> 124u8,
+                        4u8 -> 94u8,
+                        5u8 -> 47u8,
+                        7u8 -> 62u8,
+                        9u8 -> 60u8,
+                        11u8 -> 37u8,
+                        12u8 -> 42u8,
+                        _ -> 45u8
+                    };
+                    out[pos] = b0;
+                    WriteResult { ok: true, written: 1u64 }
+                }
+            },
+        2u64 ->
+            match out.length < 2u64 || pos > out.length - 2u64 {
+                true -> WriteResult { ok: false, written: 0u64 },
+                false -> {
+                    let b0: u8 = match op {
+                        1u8 -> 38u8,
+                        6u8 -> 61u8,
+                        8u8 -> 62u8,
+                        10u8 -> 60u8,
+                        13u8 -> 33u8,
+                        14u8 -> 124u8,
+                        15u8 -> 60u8,
+                        _ -> 62u8
+                    };
+                    let b1: u8 = match op {
+                        1u8 -> 38u8,
+                        14u8 -> 124u8,
+                        15u8 -> 60u8,
+                        16u8 -> 62u8,
+                        _ -> 61u8
+                    };
+                    out[pos] = b0;
+                    out[pos + 1u64] = b1;
+                    WriteResult { ok: true, written: 2u64 }
+                }
+            },
+        _ -> WriteResult { ok: false, written: 0u64 }
+    }
+}
+
+// UnaryOperator tags: 0=BitwiseNot(~), 1=LogicalNot(!), 2=Dereference($).
+public machine unary_operator_byte(
+    op: u8
+) -> u8 {
+    match op {
+        0u8 -> 126u8,
+        1u8 -> 33u8,
+        2u8 -> 36u8,
+        _ -> 0u8
+    }
+}
+
+// Match list framing: 0 = "()", 1 = bare single item (no parens), 2 = "(a, b, ...)".
+public machine match_list_framing_mode(
+    item_count: u64
+) -> u8 {
+    match item_count {
+        0u64 -> 0u8,
+        1u64 -> 1u8,
+        _ -> 2u8
+    }
+}
+
+// Range shape code: bit 0 = inclusive, bit 1 = has_end, bit 2 = has_start.
+public machine classify_range_shape(
+    has_start: bool,
+    has_end: bool,
+    end_inclusive: bool
+) -> u8 {
+    let s: u8 = match has_start {
+        true -> 4u8,
+        false -> 0u8
+    };
+    let e: u8 = match has_end {
+        true -> 2u8,
+        false -> 0u8
+    };
+    let i: u8 = match end_inclusive {
+        true -> 1u8,
+        false -> 0u8
+    };
+    s | e | i
+}
+
+machine copy_slice_bytes(
+    src: @[u8],
+    src_start: u64,
+    len: u64,
+    idx: u64,
+    dst: @mutable [u8],
+    dst_start: u64
+)
+    requires src_start <= src.length
+    requires len <= src.length - src_start
+    requires dst_start <= dst.length
+    requires len <= dst.length - dst_start
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            dst[dst_start + idx] = src[src_start + idx];
+            copy_slice_bytes(src, src_start, len, idx + 1u64, dst, dst_start)
+        }
+    }
+}
+
+machine write_joined_path_step(
+    buf: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    idx: u64,
+    out: @mutable [u8],
+    out_pos: u64
+) -> WriteResult
+    requires starts.length == lens.length
+    requires idx <= starts.length
+    requires out_pos <= out.length
+    terminates by starts.length - idx
+{
+    match idx == starts.length {
+        true -> WriteResult { ok: true, written: out_pos },
+        false -> {
+            let s: u64 = starts[idx];
+            let l: u64 = lens[idx];
+            match s > buf.length || l > buf.length - s {
+                true -> WriteResult { ok: false, written: 0u64 },
+                false ->
+                    match idx > 0u64 {
+                        true ->
+                            match out.length < 2u64 || out_pos > out.length - 2u64 {
+                                true -> WriteResult { ok: false, written: 0u64 },
+                                false -> {
+                                    out[out_pos] = 58u8;
+                                    out[out_pos + 1u64] = 58u8;
+                                    let after_sep: u64 = out_pos + 2u64;
+                                    match l > out.length - after_sep || after_sep > 4294967295u64 || l > 4294967295u64 {
+                                        true -> WriteResult { ok: false, written: 0u64 },
+                                        false -> {
+                                            copy_slice_bytes(buf, s, l, 0u64, out, after_sep);
+                                            write_joined_path_step(buf, starts, lens, idx + 1u64, out, after_sep + l)
+                                        }
+                                    }
+                                }
+                            },
+                        false ->
+                            match l > out.length - out_pos || out_pos > 4294967295u64 || l > 4294967295u64 {
+                                true -> WriteResult { ok: false, written: 0u64 },
+                                false -> {
+                                    copy_slice_bytes(buf, s, l, 0u64, out, out_pos);
+                                    write_joined_path_step(buf, starts, lens, idx + 1u64, out, out_pos + l)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine write_joined_path(
+    buf: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    out: @mutable [u8]
+) -> WriteResult {
+    match starts.length != lens.length {
+        true -> WriteResult { ok: false, written: 0u64 },
+        false -> write_joined_path_step(buf, starts, lens, 0u64, out, 0u64)
+    }
+}
