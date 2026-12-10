@@ -1,0 +1,344 @@
+// Port of `source-rust/subsystems/compiler/psi/layouts/record_storage.rs`.
+
+public const STORAGE_PACKED: u8 = 0u8;
+public const STORAGE_AUTHORED: u8 = 1u8;
+public const STORAGE_TARGET_LAYOUT: u8 = 2u8;
+public const STORAGE_ACCESS_VIEW: u8 = 3u8;
+public const STORAGE_ACCESSOR: u8 = 4u8;
+
+public const RES_OK: u8 = 0u8;
+public const RES_ERR_PLACED_DATA: u8 = 1u8;
+public const RES_ERR_MISSING_APP: u8 = 2u8;
+public const RES_ERR_MISSING_TARGET: u8 = 3u8;
+public const RES_ERR_MISSING_FIELD: u8 = 4u8;
+public const RES_ERR_MISSING_OPAQUE_CARRIER: u8 = 5u8;
+
+public data TargetFieldStorage [copy] {
+    field_id: u64;
+    storage_tag: u64;
+}
+
+public data TargetLayoutRealizationRow [copy] {
+    target_tag: u64;
+    storage_tag: u64;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data TargetLayoutApplicationRow [copy] {
+    application_id: u64;
+    record_id: u64;
+    realizations_start: u64;
+    realizations_len: u64;
+}
+
+public data ForeignRecordStorageResult [copy] {
+    status: u8;
+    has_storage: bool;
+    storage_tag: u64;
+    has_fields: bool;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+machine find_app_step(
+    apps: @[TargetLayoutApplicationRow],
+    idx: u64,
+    len: u64,
+    app_id: u64,
+    record_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= apps.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            let a: TargetLayoutApplicationRow = apps[idx];
+            transition a.application_id == app_id && a.record_id == record_id {
+                true -> idx,
+                false -> find_app_step(apps, idx + 1u64, len, app_id, record_id)
+            }
+        }
+    }
+}
+
+machine find_target_row_step(
+    rows: @[TargetLayoutRealizationRow],
+    idx: u64,
+    end: u64,
+    target_tag: u64
+) -> u64
+    requires idx <= end
+    requires end <= rows.length
+    terminates?
+{
+    transition idx == end {
+        true -> end,
+        false -> {
+            transition rows[idx].target_tag == target_tag {
+                true -> idx,
+                false -> find_target_row_step(rows, idx + 1u64, end, target_tag)
+            }
+        }
+    }
+}
+
+machine lookup_target_realization(
+    rows: @[TargetLayoutRealizationRow],
+    start: u64,
+    end: u64,
+    target_tag: u64
+) -> ForeignRecordStorageResult
+    requires start <= end
+    requires end <= rows.length
+    terminates?
+{
+    let ridx: u64 = find_target_row_step(rows, start, end, target_tag);
+    transition ridx < end {
+        false ->
+            ForeignRecordStorageResult {
+                status: RES_ERR_MISSING_TARGET,
+                has_storage: false,
+                storage_tag: 0u64,
+                has_fields: false,
+                fields_start: 0u64,
+                fields_len: 0u64
+            },
+        true -> {
+            let row: TargetLayoutRealizationRow = rows[ridx];
+            ForeignRecordStorageResult {
+                status: RES_OK,
+                has_storage: true,
+                storage_tag: row.storage_tag,
+                has_fields: true,
+                fields_start: row.fields_start,
+                fields_len: row.fields_len
+            }
+        }
+    }
+}
+
+// Single-dispatch port of `record_storage.rs::foreign_record_storage`.
+public machine resolve_foreign_record_storage(
+    apps: @[TargetLayoutApplicationRow],
+    apps_len: u64,
+    realizations: @[TargetLayoutRealizationRow],
+    record_id: u64,
+    storage_kind: u8,
+    authored_or_app_id: u64,
+    target_tag: u64
+) -> ForeignRecordStorageResult
+    requires apps_len <= apps.length
+    terminates?
+{
+    transition storage_kind == STORAGE_PACKED {
+        true -> ForeignRecordStorageResult {
+                status: RES_OK,
+                has_storage: false,
+                storage_tag: 0u64,
+                has_fields: false,
+                fields_start: 0u64,
+                fields_len: 0u64
+            },
+        false -> {
+            transition storage_kind == STORAGE_AUTHORED {
+                true ->
+                    ForeignRecordStorageResult {
+                        status: RES_OK,
+                        has_storage: true,
+                        storage_tag: authored_or_app_id,
+                        has_fields: false,
+                        fields_start: 0u64,
+                        fields_len: 0u64
+                    },
+                false -> {
+                    transition storage_kind == STORAGE_TARGET_LAYOUT {
+                        false ->
+                            ForeignRecordStorageResult {
+                                status: RES_ERR_PLACED_DATA,
+                                has_storage: false,
+                                storage_tag: 0u64,
+                                has_fields: false,
+                                fields_start: 0u64,
+                                fields_len: 0u64
+                            },
+                        true -> {
+                            let aidx: u64 = find_app_step(apps, 0u64, apps_len, authored_or_app_id, record_id);
+                            transition aidx < apps_len {
+                                false ->
+                                    ForeignRecordStorageResult {
+                                        status: RES_ERR_MISSING_APP,
+                                        has_storage: false,
+                                        storage_tag: 0u64,
+                                        has_fields: false,
+                                        fields_start: 0u64,
+                                        fields_len: 0u64
+                                    },
+                                true -> {
+                                    let app: TargetLayoutApplicationRow = apps[aidx];
+                                    let rs: u64 = app.realizations_start;
+                                    let rl: u64 = app.realizations_len;
+                                    transition rs <= realizations.length {
+                                        false ->
+                                            ForeignRecordStorageResult {
+                                                status: RES_ERR_MISSING_TARGET,
+                                                has_storage: false,
+                                                storage_tag: 0u64,
+                                                has_fields: false,
+                                                fields_start: 0u64,
+                                                fields_len: 0u64
+                                            },
+                                        true -> {
+                                            transition rl <= realizations.length - rs {
+                                                false ->
+                                                    ForeignRecordStorageResult {
+                                                        status: RES_ERR_MISSING_TARGET,
+                                                        has_storage: false,
+                                                        storage_tag: 0u64,
+                                                        has_fields: false,
+                                                        fields_start: 0u64,
+                                                        fields_len: 0u64
+                                                    },
+                                                true -> lookup_target_realization(realizations, rs, rs + rl, target_tag)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data FieldStorageLookup [copy] {
+    status: u8;
+    has_storage: bool;
+    storage_tag: u64;
+}
+
+machine find_field_storage_step(
+    fields: @[TargetFieldStorage],
+    idx: u64,
+    end: u64,
+    field_id: u64
+) -> FieldStorageLookup
+    requires idx <= end
+    requires end <= fields.length
+    terminates?
+{
+    transition idx == end {
+        true -> FieldStorageLookup {
+                status: RES_ERR_MISSING_FIELD,
+                has_storage: false,
+                storage_tag: 0u64
+            },
+        false -> {
+            let f: TargetFieldStorage = fields[idx];
+            transition f.field_id == field_id {
+                true -> FieldStorageLookup {
+                        status: RES_OK,
+                        has_storage: true,
+                        storage_tag: f.storage_tag
+                    },
+                false -> find_field_storage_step(fields, idx + 1u64, end, field_id)
+            }
+        }
+    }
+}
+
+public machine resolve_foreign_field_storage(
+    rec_storage: ForeignRecordStorageResult,
+    target_fields: @[TargetFieldStorage],
+    field_id: u64,
+    decl_has_storage: bool,
+    decl_storage_tag: u64
+) -> FieldStorageLookup
+    terminates?
+{
+    transition !rec_storage.has_fields {
+        true -> FieldStorageLookup {
+                status: RES_OK,
+                has_storage: decl_has_storage,
+                storage_tag: decl_storage_tag
+            },
+        false -> {
+            let fs: u64 = rec_storage.fields_start;
+            let fl: u64 = rec_storage.fields_len;
+            transition fs <= target_fields.length {
+                false -> FieldStorageLookup {
+                        status: RES_ERR_MISSING_FIELD,
+                        has_storage: false,
+                        storage_tag: 0u64
+                    },
+                true -> {
+                    transition fl <= target_fields.length - fs {
+                        false -> FieldStorageLookup {
+                                status: RES_ERR_MISSING_FIELD,
+                                has_storage: false,
+                                storage_tag: 0u64
+                            },
+                        true -> find_field_storage_step(target_fields, fs, fs + fl, field_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data OpaqueCarrierResult [copy] {
+    status: u8;
+    found: bool;
+    index: u64;
+}
+
+machine find_opaque_step(
+    opaque_ids: @[u64],
+    idx: u64,
+    len: u64,
+    decl_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= opaque_ids.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition opaque_ids[idx] == decl_id {
+                true -> idx,
+                false -> find_opaque_step(opaque_ids, idx + 1u64, len, decl_id)
+            }
+        }
+    }
+}
+
+// Mirrors `record_storage.rs::foreign_opaque_carrier`.
+public machine resolve_foreign_opaque_carrier(
+    opaque_ids: @[u64],
+    len: u64,
+    decl_id: u64,
+    has_quotient_carrier: bool
+) -> OpaqueCarrierResult
+    requires len <= opaque_ids.length
+    terminates?
+{
+    let idx: u64 = find_opaque_step(opaque_ids, 0u64, len, decl_id);
+    transition idx < len {
+        true -> OpaqueCarrierResult { status: RES_OK, found: true, index: idx },
+        false -> {
+            transition has_quotient_carrier {
+                true -> OpaqueCarrierResult {
+                        status: RES_ERR_MISSING_OPAQUE_CARRIER,
+                        found: false,
+                        index: 0u64
+                    },
+                false -> OpaqueCarrierResult { status: RES_OK, found: false, index: 0u64 }
+            }
+        }
+    }
+}

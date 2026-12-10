@@ -1,0 +1,160 @@
+// Port of `source-rust/subsystems/compiler/psi/layouts/native_layouts.rs`.
+
+public const ABSENT_ID: u32 = 0u32;
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+public const FOR_TARGET_OK_NONE: u8 = 0u8;
+public const FOR_TARGET_OK_SOME: u8 = 1u8;
+public const FOR_TARGET_ERR_NATURAL_HAS_REALIZATIONS: u8 = 2u8;
+public const FOR_TARGET_ERR_NO_REALIZATION: u8 = 3u8;
+public const FOR_TARGET_ERR_MULTIPLE_REALIZATIONS: u8 = 4u8;
+public const FOR_TARGET_ERR_STALE_SPAN: u8 = 5u8;
+
+public data NativeLayoutFieldIdentity [copy] {
+    field_id: u64;
+    declaration_identity: u32;
+}
+
+public data NativeLayoutRealization [copy] {
+    has_target: bool;
+    target_tag: u64;
+    schema_report_fingerprint: u64;
+    has_size: bool;
+    size: u64;
+    align: u64;
+}
+
+public data NativeRecordLayout [copy] {
+    record_id: u64;
+    data_identity: u32;
+    policy_identity: u32;
+    semantic_identity: u32;
+    fields_start: u64;
+    fields_len: u64;
+    realizations_start: u64;
+    realizations_len: u64;
+}
+
+public data ForTargetResult [copy] {
+    status: u8;
+    realization_index: u64;
+}
+
+machine find_record_step(
+    records: @[NativeRecordLayout],
+    idx: u64,
+    len: u64,
+    record_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= records.length
+    terminates?
+{
+    transition idx == len {
+        true -> NOT_FOUND,
+        false -> {
+            transition records[idx].record_id == record_id {
+                true -> idx,
+                false -> find_record_step(records, idx + 1u64, len, record_id)
+            }
+        }
+    }
+}
+
+public machine find_native_record(
+    records: @[NativeRecordLayout],
+    len: u64,
+    record_id: u64
+) -> u64
+    requires len <= records.length
+    terminates?
+{
+    find_record_step(records, 0u64, len, record_id)
+}
+
+machine realization_matches_target(
+    r: NativeLayoutRealization,
+    target_tag: u64
+) -> bool {
+    !r.has_target || r.target_tag == target_tag
+}
+
+machine select_realization_step(
+    realizations: @[NativeLayoutRealization],
+    idx: u64,
+    end: u64,
+    target_tag: u64,
+    matched_idx: u64,
+    matched_count: u64
+) -> ForTargetResult
+    requires idx <= end
+    requires end <= realizations.length
+    requires matched_count <= 2u64
+    terminates?
+{
+    transition matched_count == 2u64 {
+        true -> ForTargetResult {
+                status: FOR_TARGET_ERR_MULTIPLE_REALIZATIONS,
+                realization_index: NOT_FOUND
+            },
+        false -> {
+            transition idx == end {
+                true -> {
+                    transition matched_count == 1u64 {
+                        true -> ForTargetResult { status: FOR_TARGET_OK_SOME, realization_index: matched_idx },
+                        false -> ForTargetResult {
+                                status: FOR_TARGET_ERR_NO_REALIZATION,
+                                realization_index: NOT_FOUND
+                            }
+                    }
+                },
+                false -> {
+                    transition realization_matches_target(realizations[idx], target_tag) {
+                        true -> select_realization_step(realizations, idx + 1u64, end, target_tag, idx, matched_count + 1u64),
+                        false -> select_realization_step(realizations, idx + 1u64, end, target_tag, matched_idx, matched_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `NativeLayoutCatalog::for_target`.
+public machine native_layout_for_target(
+    record: NativeRecordLayout,
+    realizations: @[NativeLayoutRealization],
+    target_tag: u64
+) -> ForTargetResult
+    terminates?
+{
+    let start: u64 = record.realizations_start;
+    let len: u64 = record.realizations_len;
+    transition start <= realizations.length {
+        false -> ForTargetResult {
+                status: FOR_TARGET_ERR_STALE_SPAN,
+                realization_index: NOT_FOUND
+            },
+        true -> {
+            transition len <= realizations.length - start {
+                false -> ForTargetResult {
+                        status: FOR_TARGET_ERR_STALE_SPAN,
+                        realization_index: NOT_FOUND
+                    },
+                true -> {
+                    transition record.policy_identity == ABSENT_ID {
+                        true -> {
+                            transition len != 0u64 {
+                                true -> ForTargetResult {
+                                        status: FOR_TARGET_ERR_NATURAL_HAS_REALIZATIONS,
+                                        realization_index: NOT_FOUND
+                                    },
+                                false -> ForTargetResult { status: FOR_TARGET_OK_NONE, realization_index: NOT_FOUND }
+                            }
+                        },
+                        false -> select_realization_step(realizations, start, start + len, target_tag, NOT_FOUND, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}

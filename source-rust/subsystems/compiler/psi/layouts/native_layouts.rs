@@ -79,7 +79,10 @@ impl NativeLayoutCatalog {
     }
 
     pub fn record(&self, identity: StructuralTypeId) -> Option<&NativeRecordLayout> {
-        self.records().find(|record| record.record == identity)
+        self.records
+            .storage_slice()
+            .iter()
+            .find(|record| record.record == identity)
     }
 
     pub fn fields(

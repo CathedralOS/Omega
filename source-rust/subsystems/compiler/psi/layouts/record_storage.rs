@@ -35,7 +35,15 @@ pub fn foreign_record_storage<'module>(
     target: &str,
 ) -> Result<ForeignRecordStorage<'module>, String> {
     use crate::StructuralRecordStorage;
-    let selected = match storage {
+    match storage {
+        StructuralRecordStorage::Packed => Ok(ForeignRecordStorage {
+            storage: None,
+            fields: None,
+        }),
+        StructuralRecordStorage::Authored(storage) => Ok(ForeignRecordStorage {
+            storage: Some(storage),
+            fields: None,
+        }),
         StructuralRecordStorage::TargetLayout(application) => {
             let application = module
                 .layouts
@@ -43,27 +51,20 @@ pub fn foreign_record_storage<'module>(
                 .iter()
                 .find(|candidate| candidate.id == application && candidate.record == record)
                 .ok_or("boundary record has no exact target layout application")?;
-            Some(
-                application
-                    .realizations
-                    .iter()
-                    .find(|row| row.target == target)
-                    .ok_or("boundary record has no layout for its selected target")?,
-            )
+            let row = application
+                .realizations
+                .iter()
+                .find(|row| row.target == target)
+                .ok_or("boundary record has no layout for its selected target")?;
+            Ok(ForeignRecordStorage {
+                storage: Some(row.storage),
+                fields: Some(row.fields.as_slice()),
+            })
         }
-        _ => None,
-    };
-    Ok(ForeignRecordStorage {
-        storage: match storage {
-            StructuralRecordStorage::Packed => None,
-            StructuralRecordStorage::Authored(storage) => Some(storage),
-            StructuralRecordStorage::TargetLayout(_) => selected.map(|row| row.storage),
-            StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_) => {
-                return Err("placed data has no ordinary owned boundary storage".into());
-            }
-        },
-        fields: selected.map(|row| row.fields.as_slice()),
-    })
+        StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_) => {
+            Err("placed data has no ordinary owned boundary storage".into())
+        }
+    }
 }
 
 pub fn foreign_opaque_carrier<'module>(

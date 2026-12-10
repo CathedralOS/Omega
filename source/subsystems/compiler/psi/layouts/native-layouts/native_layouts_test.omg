@@ -1,0 +1,180 @@
+use native_layouts.omg as nl;
+use record_storage.omg as rs;
+
+public trait PsiLayoutsNativeLayoutsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine native_layout_for_target_test()
+    satisfies PsiLayoutsNativeLayoutsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable realizations: [|nl|::NativeLayoutRealization; 3];
+    realizations[0u64] = |nl|::NativeLayoutRealization {
+        has_target: true,
+        target_tag: 100u64,
+        schema_report_fingerprint: 1u64,
+        has_size: true,
+        size: 16u64,
+        align: 8u64
+    };
+    realizations[1u64] = |nl|::NativeLayoutRealization {
+        has_target: true,
+        target_tag: 200u64,
+        schema_report_fingerprint: 2u64,
+        has_size: true,
+        size: 24u64,
+        align: 8u64
+    };
+    realizations[2u64] = |nl|::NativeLayoutRealization {
+        has_target: false,
+        target_tag: 0u64,
+        schema_report_fingerprint: 3u64,
+        has_size: true,
+        size: 32u64,
+        align: 8u64
+    };
+
+    // Natural layout (policy_identity == ABSENT) with 0 realizations -> Ok(None); with 1 -> Err
+    let nat_ok: |nl|::NativeRecordLayout = |nl|::NativeRecordLayout {
+        record_id: 1u64,
+        data_identity: 10u32,
+        policy_identity: 0u32,
+        semantic_identity: 11u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        realizations_start: 0u64,
+        realizations_len: 0u64
+    };
+    let nat_bad: |nl|::NativeRecordLayout = |nl|::NativeRecordLayout {
+        record_id: 2u64,
+        data_identity: 10u32,
+        policy_identity: 0u32,
+        semantic_identity: 11u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        realizations_start: 0u64,
+        realizations_len: 1u64
+    };
+
+    // Authored layout with target 100 and 200 (0..2) -> unique match; with wildcard 2 included (0..3) -> multiple matches!
+    let auth_unique: |nl|::NativeRecordLayout = |nl|::NativeRecordLayout {
+        record_id: 3u64,
+        data_identity: 10u32,
+        policy_identity: 55u32,
+        semantic_identity: 11u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        realizations_start: 0u64,
+        realizations_len: 2u64
+    };
+    let auth_ambig: |nl|::NativeRecordLayout = |nl|::NativeRecordLayout {
+        record_id: 4u64,
+        data_identity: 10u32,
+        policy_identity: 55u32,
+        semantic_identity: 11u32,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        realizations_start: 0u64,
+        realizations_len: 3u64
+    };
+
+    let r_nat_ok: |nl|::ForTargetResult = |nl|::native_layout_for_target(nat_ok, @realizations[..], 100u64);
+    let r_nat_bad: |nl|::ForTargetResult = |nl|::native_layout_for_target(nat_bad, @realizations[..], 100u64);
+    let r_hit: |nl|::ForTargetResult = |nl|::native_layout_for_target(auth_unique, @realizations[..], 200u64);
+    let r_miss: |nl|::ForTargetResult = |nl|::native_layout_for_target(auth_unique, @realizations[..], 300u64);
+    let r_multi: |nl|::ForTargetResult = |nl|::native_layout_for_target(auth_ambig, @realizations[..], 100u64);
+
+    require_true(r_nat_ok.status == |nl|::FOR_TARGET_OK_NONE && r_nat_bad.status == |nl|::FOR_TARGET_ERR_NATURAL_HAS_REALIZATIONS && r_hit.status == |nl|::FOR_TARGET_OK_SOME
+        && r_hit.realization_index == 1u64 && r_miss.status == |nl|::FOR_TARGET_ERR_NO_REALIZATION && r_multi.status == |nl|::FOR_TARGET_ERR_MULTIPLE_REALIZATIONS);
+}
+
+machine foreign_record_storage_and_opaque_carrier_test()
+    satisfies PsiLayoutsNativeLayoutsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable tfields: [|rs|::TargetFieldStorage; 2];
+    tfields[0u64] = |rs|::TargetFieldStorage { field_id: 1u64, storage_tag: 700u64 };
+    tfields[1u64] = |rs|::TargetFieldStorage { field_id: 2u64, storage_tag: 701u64 };
+
+    mutable treals: [|rs|::TargetLayoutRealizationRow; 1];
+    treals[0u64] = |rs|::TargetLayoutRealizationRow {
+        target_tag: 100u64,
+        storage_tag: 900u64,
+        fields_start: 0u64,
+        fields_len: 2u64
+    };
+
+    mutable apps: [|rs|::TargetLayoutApplicationRow; 1];
+    apps[0u64] = |rs|::TargetLayoutApplicationRow {
+        application_id: 42u64,
+        record_id: 7u64,
+        realizations_start: 0u64,
+        realizations_len: 1u64
+    };
+
+    let packed: |rs|::ForeignRecordStorageResult = |rs|::resolve_foreign_record_storage(@apps[..], 1u64, @treals[..], 7u64, |rs|::STORAGE_PACKED, 0u64, 100u64);
+    let placed: |rs|::ForeignRecordStorageResult = |rs|::resolve_foreign_record_storage(
+        @apps[..],
+        1u64,
+        @treals[..],
+        7u64,
+        |rs|::STORAGE_ACCESS_VIEW,
+        0u64,
+        100u64
+    );
+    let targeted: |rs|::ForeignRecordStorageResult = |rs|::resolve_foreign_record_storage(
+        @apps[..],
+        1u64,
+        @treals[..],
+        7u64,
+        |rs|::STORAGE_TARGET_LAYOUT,
+        42u64,
+        100u64
+    );
+    let wrong_target: |rs|::ForeignRecordStorageResult = |rs|::resolve_foreign_record_storage(
+        @apps[..],
+        1u64,
+        @treals[..],
+        7u64,
+        |rs|::STORAGE_TARGET_LAYOUT,
+        42u64,
+        999u64
+    );
+
+    let f_hit: |rs|::FieldStorageLookup = |rs|::resolve_foreign_field_storage(targeted, @tfields[..], 2u64, false, 0u64);
+    let f_miss: |rs|::FieldStorageLookup = |rs|::resolve_foreign_field_storage(targeted, @tfields[..], 9u64, false, 0u64);
+    let f_fallback: |rs|::FieldStorageLookup = |rs|::resolve_foreign_field_storage(packed, @tfields[..], 9u64, true, 555u64);
+
+    mutable opaques: [u64; 2];
+    opaques[0u64] = 10u64;
+    opaques[1u64] = 20u64;
+    let op_hit: |rs|::OpaqueCarrierResult = |rs|::resolve_foreign_opaque_carrier(@opaques[..], 2u64, 20u64, true);
+    let op_plain_miss: |rs|::OpaqueCarrierResult = |rs|::resolve_foreign_opaque_carrier(@opaques[..], 2u64, 30u64, false);
+    let op_quotient_err: |rs|::OpaqueCarrierResult = |rs|::resolve_foreign_opaque_carrier(@opaques[..], 2u64, 30u64, true);
+
+    require_true(packed.status == |rs|::RES_OK && !packed.has_storage && !packed.has_fields && placed.status == |rs|::RES_ERR_PLACED_DATA && targeted.status == |rs|::RES_OK
+        && targeted.storage_tag == 900u64 && targeted.has_fields && wrong_target.status == |rs|::RES_ERR_MISSING_TARGET && f_hit.status == |rs|::RES_OK
+        && f_hit.storage_tag == 701u64 && f_miss.status == |rs|::RES_ERR_MISSING_FIELD && f_fallback.status == |rs|::RES_OK && f_fallback.has_storage
+        && f_fallback.storage_tag == 555u64 && op_hit.status == |rs|::RES_OK && op_hit.found && op_hit.index == 1u64 && op_plain_miss.status == |rs|::RES_OK
+        && !op_plain_miss.found && op_quotient_err.status == |rs|::RES_ERR_MISSING_OPAQUE_CARRIER);
+}
