@@ -1,0 +1,131 @@
+use compilation.omg as comp;
+use correspondence.omg as corr;
+use provider_selections.omg as ps;
+use selection_questions.omg as sq;
+use source_roster.omg as sr;
+use lowered_source_publication.omg as lsp;
+
+public data LspTestBufs {
+    custody: [|sq|::SymbolCustodyEntry; 4];
+}
+
+public trait LoweredSourcePublicationTests {
+    machine run(
+        bufs: @mutable LspTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data LspTestFn = machine(bufs: @mutable LspTestBufs) crashes? Trap terminates?;
+
+public machine with_lsp_bufs<const Test: LspTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: LspTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_roster_preparation_and_publication_custody(
+    bufs: @mutable LspTestBufs
+)
+    satisfies LoweredSourcePublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `source_roster::tests::preparation_compilation_refuses_unbound_normalization_choices`.
+    let norm_nonempty: |sr|::SourceNormalizationInputs = |sr|::SourceNormalizationInputs {
+        calling: |sr|::SourceCallingInputs {
+            applications_start: 0u64,
+            applications_len: 0u64,
+            entries_start: 0u64,
+            entries_len: 1u64
+        },
+        providers_start: 0u64,
+        providers_len: 0u64
+    };
+    require_true(|sr|::calling_has_selection(norm_nonempty.calling));
+    let roster_unbound: |sr|::SourceCompilationRoster = |sr|::SourceCompilationRoster {
+        declaration_metadata_start: 0u64,
+        declaration_metadata_len: 0u64,
+        entries_start: 0u64,
+        entries_len: 2u64,
+        has_inspection_root: false,
+        inspection_root: 0u32,
+        has_subject_package: true,
+        subject_package_id: 5u32,
+        selected_start: 0u64,
+        selected_len: 1u64,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        supplies_start: 0u64,
+        supplies_len: 0u64,
+        normalization: norm_nonempty,
+        exported_data_len: 0u64,
+        exported_machines_len: 0u64,
+        has_address_model: false,
+        address_width_bits: 64u8
+    };
+    let refused: |sr|::PreparationCompilationOutcome = |sr|::preparation_compilation(roster_unbound);
+    require_true(refused.status == |sr|::ROSTER_ERR_UNBOUND_NORMALIZATION);
+
+    // Empty normalization succeeds and inspection_root overrides entries.
+    mutable roster_ok: |sr|::SourceCompilationRoster = roster_unbound;
+    roster_ok.normalization.calling.entries_len = 0u64;
+    roster_ok.has_inspection_root = true;
+    roster_ok.inspection_root = 77u32;
+    let ok: |sr|::PreparationCompilationOutcome = |sr|::preparation_compilation(roster_ok);
+    require_true(ok.status == |sr|::ROSTER_OK);
+    require_true(ok.compilation.purpose == |comp|::PURPOSE_PRODUCT);
+    require_true(ok.compilation.has_single_inspection_entry && ok.compilation.single_inspection_entry == 77u32);
+    require_true(ok.compilation.entries_len == 1u64);
+
+    // declaration_custody checks valid vs missing/stale symbols.
+    bufs.custody[0u64] = |sq|::SymbolCustodyEntry { valid: true, custody_code: 42u32 };
+    bufs.custody[1u64] = |sq|::SymbolCustodyEntry { valid: false, custody_code: 0u32 };
+    let c_ok: |sq|::CustodyOutcome = |sq|::declaration_custody(@bufs.custody[0u64..2u64], true, 0u32);
+    require_true(c_ok.status == |sq|::CUSTODY_OK && c_ok.custody_code == 42u32);
+    let c_stale: |sq|::CustodyOutcome = |sq|::declaration_custody(@bufs.custody[0u64..2u64], true, 1u32);
+    require_true(c_stale.status == |sq|::CUSTODY_ERR_MISSING_OR_STALE);
+    let c_inv: |sq|::CustodyOutcome = |sq|::declaration_custody(@bufs.custody[0u64..2u64], false, 0u32);
+    require_true(c_inv.status == |sq|::CUSTODY_ERR_MISSING_OR_STALE);
+
+    // LoweredSourcePublication round-trip & provider selection / questions records.
+    let q: |sq|::RawSelectionQuestions = |sq|::questions_for_declarations(0u64, 3u64);
+    require_true(q.declarations_len == 3u64 && q.invocation_declarations_len == 0u64);
+    let p_sel: |ps|::ProviderSelections = |ps|::ProviderSelections {
+        source_identity: 123u64,
+        choices_start: 0u64,
+        choices_len: 2u64
+    };
+    require_true(p_sel.choices_len == 2u64);
+    let pub_src: |lsp|::PublicationSource = |lsp|::PublicationSource {
+        owner_identity: 123u64,
+        publication_digest: 456u64,
+        correspondence: |corr|::SourceCorrespondence {
+            used_mutable_stubs: false,
+            entries_len: 1u64,
+            forms_len: 2u64
+        },
+        has_roster: true,
+        roster: roster_ok
+    };
+    let issued: |lsp|::LoweredSourcePublication = |lsp|::lowered_source_publication_from_lowering(|lsp|::STAGE_05_LOWERING_ISSUER, 999u64, pub_src);
+    let parts: |lsp|::ProgramAndSource = |lsp|::into_program_and_source(issued);
+    require_true(parts.program_digest == 999u64 && parts.source.owner_identity == 123u64)
+}

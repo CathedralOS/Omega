@@ -1,0 +1,94 @@
+// The source questions stage 05 captured for one lowered form.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/selection_questions.rs` 1:1.
+
+public const CUSTODY_OK: u32 = 0u32;
+public const CUSTODY_ERR_MISSING_OR_STALE: u32 = 1u32;
+
+public const ROLE_EXECUTION: u8 = 0u8;
+public const ROLE_PRODUCT_DESIGNATION: u8 = 1u8;
+
+public const DEP_DECLARATION: u8 = 0u8;
+public const DEP_INVOCATION: u8 = 1u8;
+public const DEP_CODE_SELECTION: u8 = 2u8;
+public const DEP_DESCRIPTION: u8 = 3u8;
+public const DEP_LAYOUT: u8 = 4u8;
+
+public data RawDesignationInput [copy] {
+    expression_handle: u32;
+    request_handle: u32;
+    argument_ordinal: u32;
+    has_resolved_target: bool;
+    resolved_target_symbol: u32;
+}
+
+public data RawSelectionQuestion [copy] {
+    lexical_owner_symbol: u32;
+    occurrence_id: u32;
+    role: u8;
+    target_kind: u8;
+    target_symbol: u32;
+    has_designation: bool;
+    designation: RawDesignationInput;
+}
+
+public data RawSelectionDependency [copy] {
+    lexical_owner_symbol: u32;
+    target_symbol: u32;
+    role: u8;
+    kind: u8;
+}
+
+public data InvocationDeclarationBinding [copy] {
+    declaration_symbol: u32;
+    identity_id: u32;
+}
+
+public data RawSelectionQuestions [copy] {
+    invocation_declarations_len: u64;
+    declarations_start: u64;
+    declarations_len: u64;
+    questions_len: u64;
+    dependencies_len: u64;
+}
+
+public data SymbolCustodyEntry [copy] {
+    valid: bool;
+    custody_code: u32;
+}
+
+public data CustodyOutcome [copy] {
+    status: u32;
+    custody_code: u32;
+}
+
+public machine questions_for_declarations(
+    declarations_start: u64,
+    declarations_len: u64
+) -> RawSelectionQuestions {
+    RawSelectionQuestions {
+        invocation_declarations_len: 0u64,
+        declarations_start: declarations_start,
+        declarations_len: declarations_len,
+        questions_len: 0u64,
+        dependencies_len: 0u64
+    }
+}
+
+/// Source custody is a question input, never a package permission or proof.
+public machine declaration_custody(
+    table: @[SymbolCustodyEntry],
+    symbol_valid: bool,
+    symbol_index: u32
+) -> CustodyOutcome {
+    let idx: u64 = symbol_index as u64;
+    transition (!symbol_valid || idx >= table.length) {
+        true -> CustodyOutcome { status: CUSTODY_ERR_MISSING_OR_STALE, custody_code: 0u32 },
+        false -> {
+            let entry: SymbolCustodyEntry = table[idx];
+            transition (!entry.valid) {
+                true -> CustodyOutcome { status: CUSTODY_ERR_MISSING_OR_STALE, custody_code: 0u32 },
+                false -> CustodyOutcome { status: CUSTODY_OK, custody_code: entry.custody_code }
+            }
+        }
+    }
+}

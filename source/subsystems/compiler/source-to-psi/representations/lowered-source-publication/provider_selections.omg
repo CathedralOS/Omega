@@ -1,0 +1,26 @@
+// The source providers a Build or default precedence selected for one compilation.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/provider_selections.rs` 1:1.
+
+public const PROVIDER_USE_SELECTION: u8 = 0u8;
+public const PROVIDER_USE_EXPORT: u8 = 1u8;
+
+public const SCHEMA_INPUT_BOUNDARY_TRAIT: u8 = 0u8;
+public const SCHEMA_INPUT_BOUNDARY_OPERATOR: u8 = 1u8;
+public const SCHEMA_INPUT_BOUNDARY_REQUIREMENT: u8 = 2u8;
+
+public data ProviderSelectionInput [copy] {
+    use_kind: u8;
+    target_id: u32;
+    composition_mode: u8;
+    schema_kind: u8;
+    schema_symbol_or_app: u32;
+    provider_symbol: u32;
+    has_provider_application: bool;
+    provider_application_handle: u32;
+}
+
+public data ProviderSelections [copy] {
+    source_identity: u64;
+    choices_start: u64;
+    choices_len: u64;
+}

@@ -1,0 +1,225 @@
+// Source-issued provider choices and completed Build bindings for one Psi publication and target.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs` 1:1.
+
+public const PUB_OK: u32 = 0u32;
+public const PUB_ERR_FOREIGN_PROVIDER_DEMAND: u32 = 1u32;
+public const PUB_ERR_INDEPENDENT_NEEDS_PACKAGE: u32 = 2u32;
+public const PUB_ERR_CAPACITY: u32 = 3u32;
+
+public const DEMAND_UNSCOPED: u8 = 0u8;
+public const DEMAND_TARGET: u8 = 1u8;
+
+public const COMPOSITION_MERGED: u8 = 0u8;
+public const COMPOSITION_INDEPENDENT: u8 = 1u8;
+
+public data ArtifactIdentity [copy] {
+    w0: u64;
+    w1: u64;
+    w2: u64;
+    w3: u64;
+}
+
+public machine artifact_identity_eq(
+    a: ArtifactIdentity,
+    b: ArtifactIdentity
+) -> bool {
+    a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3
+}
+
+public data SelectedProviderChoice [copy] {
+    composition_mode: u8;
+    has_provider_package: bool;
+    provider_package_id: u32;
+}
+
+public data SourceProviderDemand [copy] {
+    kind: u8;
+    roots_start: u64;
+    roots_len: u64;
+    closed_digest: u64;
+    providers_start: u64;
+    providers_len: u64;
+    labels_start: u64;
+    labels_len: u64;
+    bindings_start: u64;
+    bindings_len: u64;
+    has_review: bool;
+}
+
+/// One publication's selected deployment. Receiving it requires the same program and target.
+public data PublishedTargetProviders [copy] {
+    manifest: ArtifactIdentity;
+    target_id: u32;
+    demand: SourceProviderDemand;
+}
+
+public data ReceiveDemandOutcome [copy] {
+    status: u32;
+    demand: SourceProviderDemand;
+}
+
+public data IndependentPackagesOutcome [copy] {
+    status: u32;
+    count: u64;
+}
+
+public machine empty_demand(
+) -> SourceProviderDemand {
+    SourceProviderDemand {
+        kind: DEMAND_UNSCOPED,
+        roots_start: 0u64,
+        roots_len: 0u64,
+        closed_digest: 0u64,
+        providers_start: 0u64,
+        providers_len: 0u64,
+        labels_start: 0u64,
+        labels_len: 0u64,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_review: false
+    }
+}
+
+public machine issue_target_provider_demand(
+    manifest: ArtifactIdentity,
+    target_id: u32,
+    demand: SourceProviderDemand
+) -> PublishedTargetProviders {
+    PublishedTargetProviders { manifest: manifest, target_id: target_id, demand: demand }
+}
+
+public machine receive_target_provider_demand(
+    published: PublishedTargetProviders,
+    artifact_manifest: ArtifactIdentity,
+    target_id: u32
+) -> ReceiveDemandOutcome {
+    let same_manifest: bool = artifact_identity_eq(published.manifest, artifact_manifest);
+    transition (!same_manifest || published.target_id != target_id) {
+        true -> ReceiveDemandOutcome {
+                status: PUB_ERR_FOREIGN_PROVIDER_DEMAND,
+                demand: empty_demand()
+            },
+        false -> ReceiveDemandOutcome { status: PUB_OK, demand: published.demand }
+    }
+}
+
+machine insert_sorted_unique_u32(
+    buf: @mutable [u32],
+    len: u64,
+    val: u32,
+    idx: u64
+) -> IndependentPackagesOutcome
+    requires len <= buf.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+            transition (len >= buf.length) {
+                true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
+                false -> {
+                    buf[len] = val;
+                    IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                }
+            }
+        },
+        false -> {
+            let cur: u32 = buf[idx];
+            transition (cur == val) {
+                true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
+                false -> {
+                    transition (cur > val) {
+                        true -> {
+                            transition (len >= buf.length) {
+                                true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
+                                false -> {
+                                    shift_right_u32_iter(buf, idx, len);
+                                    buf[idx] = val;
+                                    IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                                }
+                            }
+                        },
+                        false -> insert_sorted_unique_u32(buf, len, val, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_right_u32_iter(
+    buf: @mutable [u32],
+    stop: u64,
+    pos: u64
+)
+    requires stop <= pos && pos < buf.length
+    terminates?
+{
+    transition (pos <= stop) {
+        true -> {
+        },
+        false -> {
+            buf[pos] = buf[pos - 1u64];
+            shift_right_u32_iter(buf, stop, pos - 1u64)
+        }
+    }
+}
+
+machine collect_independent_iter(
+    providers: @[SelectedProviderChoice],
+    start: u64,
+    len: u64,
+    off: u64,
+    out_packages: @mutable [u32],
+    written: u64
+) -> IndependentPackagesOutcome
+    requires start <= providers.length && len <= providers.length - start && off <= len && written <= out_packages.length
+    terminates?
+{
+    transition (off >= len) {
+        true -> IndependentPackagesOutcome { status: PUB_OK, count: written },
+        false -> {
+            let choice: SelectedProviderChoice = providers[start + off];
+            transition (choice.composition_mode != COMPOSITION_INDEPENDENT) {
+                true -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, written),
+                false -> {
+                    transition (!choice.has_provider_package) {
+                        true -> IndependentPackagesOutcome { status: PUB_ERR_INDEPENDENT_NEEDS_PACKAGE, count: written },
+                        false -> {
+                            let ins: IndependentPackagesOutcome = insert_sorted_unique_u32(out_packages, written, choice.provider_package_id, 0u64);
+                            transition (ins.status != PUB_OK || ins.count > out_packages.length) {
+                                true -> ins,
+                                false -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, ins.count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Supply the independently selected packages for this target.
+public machine independent_packages(
+    published: PublishedTargetProviders,
+    providers: @[SelectedProviderChoice],
+    out_packages: @mutable [u32]
+) -> IndependentPackagesOutcome
+    terminates?
+{
+    transition (published.demand.kind != DEMAND_TARGET) {
+        true -> IndependentPackagesOutcome { status: PUB_OK, count: 0u64 },
+        false -> {
+            let p_start: u64 = published.demand.providers_start;
+            let p_len: u64 = published.demand.providers_len;
+            transition (p_start > providers.length) {
+                true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: 0u64 },
+                false -> {
+                    transition (p_len > providers.length - p_start) {
+                        true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: 0u64 },
+                        false -> collect_independent_iter(providers, p_start, p_len, 0u64, out_packages, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,139 @@
+// Source compilation roots and Build selections prepared and checked before publication.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/source_roster.rs` 1:1.
+
+use compilation.omg as comp;
+
+public const ROSTER_OK: u32 = 0u32;
+public const ROSTER_ERR_UNBOUND_NORMALIZATION: u32 = 1u32;
+
+public data SourceCallingInputs [copy] {
+    applications_start: u64;
+    applications_len: u64;
+    entries_start: u64;
+    entries_len: u64;
+}
+
+public data SourceNormalizationInputs [copy] {
+    calling: SourceCallingInputs;
+    providers_start: u64;
+    providers_len: u64;
+}
+
+public data SourceCompilationRoster [copy] {
+    declaration_metadata_start: u64;
+    declaration_metadata_len: u64;
+    entries_start: u64;
+    entries_len: u64;
+    has_inspection_root: bool;
+    inspection_root: u32;
+    has_subject_package: bool;
+    subject_package_id: u32;
+    selected_start: u64;
+    selected_len: u64;
+    bindings_start: u64;
+    bindings_len: u64;
+    supplies_start: u64;
+    supplies_len: u64;
+    normalization: SourceNormalizationInputs;
+    exported_data_len: u64;
+    exported_machines_len: u64;
+    has_address_model: bool;
+    address_width_bits: u8;
+}
+
+public data PreparationCompilationOutcome [copy] {
+    status: u32;
+    compilation: |comp|::Compilation;
+}
+
+public machine normalization_is_empty(
+    norm: SourceNormalizationInputs
+) -> bool {
+    norm.providers_len == 0u64 && norm.calling.applications_len == 0u64 && norm.calling.entries_len == 0u64
+}
+
+public machine calling_has_selection(
+    calling: SourceCallingInputs
+) -> bool {
+    calling.entries_len > 0u64 || calling.applications_len > 0u64
+}
+
+public machine empty_calling_selections(
+) -> |comp|::CallingPolicySelections {
+    |comp|::CallingPolicySelections {
+        source_identity: 0u64,
+        applications_start: 0u64,
+        applications_len: 0u64,
+        entries_start: 0u64,
+        entries_len: 0u64
+    }
+}
+
+public machine empty_compilation(
+) -> |comp|::Compilation {
+    |comp|::Compilation {
+        declaration_metadata_start: 0u64,
+        declaration_metadata_len: 0u64,
+        entries_start: 0u64,
+        entries_len: 0u64,
+        has_single_inspection_entry: false,
+        single_inspection_entry: 0u32,
+        has_subject_package: false,
+        subject_package_id: 0u32,
+        purpose: |comp|::PURPOSE_PRODUCT,
+        selected_start: 0u64,
+        selected_len: 0u64,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_calling: false,
+        calling: empty_calling_selections(),
+        has_providers: false,
+        providers_len: 0u64,
+        supplies_start: 0u64,
+        supplies_len: 0u64
+    }
+}
+
+/// Borrows this roster as a `Compilation` for preparation or checking.
+public machine preparation_compilation(
+    roster: SourceCompilationRoster
+) -> PreparationCompilationOutcome {
+    transition (!normalization_is_empty(roster.normalization)) {
+        true -> PreparationCompilationOutcome {
+                status: ROSTER_ERR_UNBOUND_NORMALIZATION,
+                compilation: empty_compilation()
+            },
+        false -> {
+            let entries_start: u64 = match roster.has_inspection_root {
+                true -> 0u64,
+                false -> roster.entries_start
+            };
+            let entries_len: u64 = match roster.has_inspection_root {
+                true -> 1u64,
+                false -> roster.entries_len
+            };
+            let c: |comp|::Compilation = |comp|::Compilation {
+                declaration_metadata_start: roster.declaration_metadata_start,
+                declaration_metadata_len: roster.declaration_metadata_len,
+                entries_start: entries_start,
+                entries_len: entries_len,
+                has_single_inspection_entry: roster.has_inspection_root,
+                single_inspection_entry: roster.inspection_root,
+                has_subject_package: roster.has_subject_package,
+                subject_package_id: roster.subject_package_id,
+                purpose: |comp|::PURPOSE_PRODUCT,
+                selected_start: roster.selected_start,
+                selected_len: roster.selected_len,
+                bindings_start: roster.bindings_start,
+                bindings_len: roster.bindings_len,
+                has_calling: false,
+                calling: empty_calling_selections(),
+                has_providers: false,
+                providers_len: 0u64,
+                supplies_start: roster.supplies_start,
+                supplies_len: roster.supplies_len
+            };
+            PreparationCompilationOutcome { status: ROSTER_OK, compilation: c }
+        }
+    }
+}
