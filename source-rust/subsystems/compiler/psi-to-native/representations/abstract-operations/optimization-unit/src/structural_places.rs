@@ -124,8 +124,14 @@ pub fn shape(
     unit: &PsiOptimizationUnit,
     type_id: StructuralTypeId,
 ) -> Option<&StructuralTypeShape> {
-    unit.structural_types
-        .as_slice()
+    let slice = unit.structural_types.as_slice();
+    if let Some(index) = (type_id.get() as usize).checked_sub(1)
+        && let Some(entry) = slice.get(index)
+        && entry.id == type_id
+    {
+        return Some(&entry.shape);
+    }
+    slice
         .iter()
         .find(|entry| entry.id == type_id)
         .map(|entry| &entry.shape)

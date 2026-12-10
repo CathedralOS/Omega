@@ -1,0 +1,511 @@
+// Dense graph, place, producer, and machine-reference queries over `PsiOptimizationUnit`.
+// Mirrors `lib.rs`, `graph.rs`, and `structural_places.rs` 1:1 with O(1) dense 1-based probes.
+// StructuralPlaceKind tags (matching `semantic_vocabulary::StructuralPlaceKind`).
+public const PLACE_PARAMETER: u8 = 1u8;
+public const PLACE_RESULT: u8 = 2u8;
+public const PLACE_OP_RESULT: u8 = 3u8;
+public const PLACE_BYTE_SEQ_LITERAL: u8 = 4u8;
+public const PLACE_TRIVIAL_AFFINE_LOCAL: u8 = 5u8;
+public const PLACE_PROVIDER_ATTACHMENT: u8 = 6u8;
+public const PLACE_BLOCK_PARAMETER: u8 = 8u8;
+
+// RootProducer tags (matching `structural_places::RootProducer`).
+public const ROOT_PROD_NONE: u8 = 0u8;
+public const ROOT_PROD_RECORD: u8 = 1u8;
+public const ROOT_PROD_VARIANT: u8 = 2u8;
+public const ROOT_PROD_ZEROED: u8 = 3u8;
+
+// CallMachineReference tags (matching `lib.rs::CallMachineReference`).
+public const CALL_REF_NONE: u8 = 0u8;
+public const CALL_REF_DECLARATION: u8 = 1u8;
+public const CALL_REF_CALLABLE: u8 = 2u8;
+
+// Node operation kinds relevant to RootProducer & machine references.
+public const NODE_OP_OTHER: u8 = 0u8;
+public const NODE_OP_ESTABLISH_RECORD: u8 = 1u8;
+public const NODE_OP_ESTABLISH_CASE: u8 = 2u8;
+public const NODE_OP_ESTABLISH_ZEROED: u8 = 3u8;
+public const NODE_OP_DIRECT_CALL: u8 = 4u8;
+public const NODE_OP_CALLABLE_CALL: u8 = 5u8;
+public const NODE_OP_MACHINE_ADDR_OR_LAYOUT: u8 = 6u8;
+public const NODE_OP_SELECT_MACHINE: u8 = 7u8;
+
+public data OptIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data FunctionIndexRow [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+}
+
+public data BoundaryMachineRow [copy] {
+    boundary_id: u64;
+}
+
+public data BlockIndexRow [copy] {
+    block_id: u64;
+    struct_params_start: u64;
+    struct_params_len: u64;
+}
+
+public data StructuralPlaceRow [copy] {
+    place_id: u64;
+    kind: u8;
+    structural_type: u64;
+    producer_op: u64;
+    block_id: u64;
+    position: u32;
+}
+
+public data StructuralParamDecl [copy] {
+    place_id: u64;
+    position: u32;
+    structural_type: u64;
+}
+
+public data EdgeRow [copy] {
+    psi_edge: u64;
+    target_block: u64;
+}
+
+public data BindingRow [copy] {
+    parameter_id: u64;
+    argument_id: u64;
+}
+
+public data ProducerNodeRow [copy] {
+    op_kind: u8;
+    psi_operation: u64;
+    result_place: u64;
+    result_case: u64;
+    callee_or_machine: u64;
+    callable_contract: u64;
+    descriptor_index: u64;
+}
+
+public data RootProducer [copy] {
+    kind: u8;
+    operation: u64;
+    variant_case: u64;
+}
+
+public data CallMachineReference [copy] {
+    kind: u8;
+    machine_or_callee: u64;
+    contract: u64;
+}
+
+// Mirrors `PsiOptimizationUnit::function_index` (O(1) dense probe + binary search).
+public machine function_index(
+    functions: @[FunctionIndexRow],
+    machine_id: u64
+) -> OptIndex
+    terminates?
+{
+    transition machine_id >= 1u64 {
+        true -> {
+            let guess: u64 = machine_id - 1u64;
+            transition guess < functions.length {
+                true -> {
+                    transition functions[guess].machine_id == machine_id {
+                        true -> OptIndex { found: true, index: guess },
+                        _ -> bsearch(functions, machine_id, 0u64, functions.length)
+                    }
+                },
+                _ -> bsearch(functions, machine_id, 0u64, functions.length)
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine bsearch(
+        functions: @[FunctionIndexRow],
+        machine_id: u64,
+        lo: u64,
+        hi: u64
+    ) -> OptIndex
+        requires lo <= hi && hi <= functions.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_id: u64 = functions[mid].machine_id;
+                transition mid_id == machine_id {
+                    true -> OptIndex { found: true, index: mid },
+                    _ -> {
+                        transition mid_id < machine_id {
+                            true -> bsearch(functions, machine_id, mid + 1u64, hi),
+                            _ -> bsearch(functions, machine_id, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `PsiOptimizationUnit::boundary_machine` (O(1) dense probe + linear fallback).
+public machine boundary_machine_index(
+    rows: @[BoundaryMachineRow],
+    boundary_id: u64
+) -> OptIndex
+    terminates?
+{
+    transition boundary_id >= 1u64 {
+        true -> {
+            let guess: u64 = boundary_id - 1u64;
+            transition guess < rows.length {
+                true -> {
+                    transition rows[guess].boundary_id == boundary_id {
+                        true -> OptIndex { found: true, index: guess },
+                        _ -> scan(rows, boundary_id, 0u64)
+                    }
+                },
+                _ -> scan(rows, boundary_id, 0u64)
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine scan(
+        rows: @[BoundaryMachineRow],
+        boundary_id: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i].boundary_id == boundary_id {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> scan(rows, boundary_id, i + 1u64)
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `PsiOptimizationFunction::block_index` (O(1) dense probe + binary search).
+public machine block_index(
+    blocks: @[BlockIndexRow],
+    block_id: u64
+) -> OptIndex
+    terminates?
+{
+    transition block_id >= 1u64 {
+        true -> {
+            let guess: u64 = block_id - 1u64;
+            transition guess < blocks.length {
+                true -> {
+                    transition blocks[guess].block_id == block_id {
+                        true -> OptIndex { found: true, index: guess },
+                        _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+                    }
+                },
+                _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine bsearch(
+        blocks: @[BlockIndexRow],
+        block_id: u64,
+        lo: u64,
+        hi: u64
+    ) -> OptIndex
+        requires lo <= hi && hi <=
+        blocks.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_id: u64 = blocks[mid].block_id;
+                transition mid_id == block_id {
+                    true -> OptIndex { found: true, index: mid },
+                    _ -> {
+                        transition mid_id < block_id {
+                            true -> bsearch(blocks, block_id, mid + 1u64, hi),
+                            _ -> bsearch(blocks, block_id, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `PsiOptimizationFunction::structural_place` (O(1) dense probe + linear fallback).
+public machine structural_place_index(
+    places: @[StructuralPlaceRow],
+    place_id: u64
+) -> OptIndex
+    terminates?
+{
+    transition place_id >= 1u64 {
+        true -> {
+            let guess: u64 = place_id - 1u64;
+            transition guess < places.length {
+                true -> {
+                    transition places[guess].place_id == place_id {
+                        true -> OptIndex { found: true, index: guess },
+                        _ -> scan(places, place_id, 0u64)
+                    }
+                },
+                _ -> scan(places, place_id, 0u64)
+            }
+        },
+        _ -> OptIndex { found: false, index: 0u64 }
+    }
+
+    machine scan(
+        places: @[StructuralPlaceRow],
+        place_id: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= places.length
+        terminates?
+    {
+        transition i < places.length {
+            true -> {
+                transition places[i].place_id == place_id {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> scan(places, place_id, i + 1u64)
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `OptimizationNode::edge` and `OptimizationEdge::binding`.
+public machine find_edge(
+    edges: @[EdgeRow],
+    psi_edge: u64
+) -> OptIndex
+    terminates?
+{
+    scan(edges, psi_edge, 0u64)
+
+    machine scan(
+        edges: @[EdgeRow],
+        psi_edge: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= edges.length
+        terminates?
+    {
+        transition i < edges.length {
+            true -> {
+                transition edges[i].psi_edge == psi_edge {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> scan(edges, psi_edge, i + 1u64)
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine find_binding(
+    bindings: @[BindingRow],
+    parameter_id: u64
+) -> OptIndex
+    terminates?
+{
+    scan(bindings, parameter_id, 0u64)
+
+    machine scan(
+        bindings: @[BindingRow],
+        parameter_id: u64,
+        i: u64
+    ) -> OptIndex
+        requires i <= bindings.length
+        terminates?
+    {
+        transition i < bindings.length {
+            true -> {
+                transition bindings[i].parameter_id == parameter_id {
+                    true -> OptIndex { found: true, index: i },
+                    _ -> scan(bindings, parameter_id, i + 1u64)
+                }
+            },
+            _ -> OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `structural_places::root_producer` and `RootProducer::operation`.
+public machine root_producer_operation(
+    prod: RootProducer
+) -> OptU64 {
+    transition prod.kind == ROOT_PROD_NONE {
+        true -> OptU64 { some: false, value: 0u64 },
+        _ -> OptU64 { some: true, value: prod.operation }
+    }
+}
+
+public machine find_root_producer(
+    decl: StructuralPlaceRow,
+    nodes: @[ProducerNodeRow]
+) -> RootProducer
+    terminates?
+{
+    transition decl.kind != PLACE_OP_RESULT {
+        true -> RootProducer { kind: ROOT_PROD_NONE, operation: 0u64, variant_case: 0u64 },
+        _ -> scan(decl.place_id, decl.producer_op, nodes, 0u64)
+    }
+
+    machine scan(
+        place_id: u64,
+        producer_op: u64,
+        nodes: @[ProducerNodeRow],
+        i: u64
+    ) -> RootProducer
+        requires i <= nodes.length
+        terminates?
+    {
+        transition i < nodes.length {
+            true -> {
+                let n: ProducerNodeRow = nodes[i];
+                transition n.psi_operation == producer_op && n.result_place == place_id {
+                    true -> {
+                        transition n.op_kind == NODE_OP_ESTABLISH_RECORD {
+                            true -> RootProducer {
+                                    kind: ROOT_PROD_RECORD,
+                                    operation: producer_op,
+                                    variant_case: 0u64
+                                },
+                            _ -> {
+                                transition n.op_kind == NODE_OP_ESTABLISH_CASE {
+                                    true -> RootProducer {
+                                            kind: ROOT_PROD_VARIANT,
+                                            operation: producer_op,
+                                            variant_case: n.result_case
+                                        },
+                                    _ -> {
+                                        transition n.op_kind == NODE_OP_ESTABLISH_ZEROED {
+                                            true -> RootProducer {
+                                                    kind: ROOT_PROD_ZEROED,
+                                                    operation: producer_op,
+                                                    variant_case: 0u64
+                                                },
+                                            _ -> scan(place_id, producer_op, nodes, i + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> scan(place_id, producer_op, nodes, i + 1u64)
+                }
+            },
+            _ -> RootProducer { kind: ROOT_PROD_NONE, operation: 0u64, variant_case: 0u64 }
+        }
+    }
+}
+
+// Mirrors `structural_places::declared_structural_type`.
+public machine declared_structural_type(
+    decl: StructuralPlaceRow,
+    fn_params: @[StructuralParamDecl],
+    block_params: @[StructuralParamDecl],
+    has_result: bool,
+    result_place: u64,
+    result_type: u64
+) -> OptU64
+    terminates?
+{
+    transition decl.kind == PLACE_OP_RESULT || decl.kind == PLACE_BYTE_SEQ_LITERAL || decl.kind == PLACE_TRIVIAL_AFFINE_LOCAL || decl.kind == PLACE_PROVIDER_ATTACHMENT {
+        true -> OptU64 { some: true, value: decl.structural_type },
+        _ -> {
+            transition decl.kind == PLACE_PARAMETER {
+                true -> find_param_type(fn_params, decl.place_id, 0u64),
+                _ -> {
+                    transition decl.kind == PLACE_BLOCK_PARAMETER {
+                        true -> find_param_type(block_params, decl.place_id, 0u64),
+                        _ -> {
+                            transition decl.kind == PLACE_RESULT && has_result && result_place == decl.place_id {
+                                true -> OptU64 { some: true, value: result_type },
+                                _ -> OptU64 { some: false, value: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_param_type(
+        params: @[StructuralParamDecl],
+        place_id: u64,
+        i: u64
+    ) -> OptU64
+        requires i <= params.length
+        terminates?
+    {
+        transition i < params.length {
+            true -> {
+                transition params[i].place_id == place_id {
+                    true -> OptU64 { some: true, value: params[i].structural_type },
+                    _ -> find_param_type(params, place_id, i + 1u64)
+                }
+            },
+            _ -> OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+// Mirrors `PsiOptimizationUnit::call_machine_references` and `operation_machine_references`.
+public machine call_machine_reference(
+    node: ProducerNodeRow
+) -> CallMachineReference {
+    transition node.op_kind == NODE_OP_DIRECT_CALL {
+        true -> CallMachineReference {
+                kind: CALL_REF_DECLARATION,
+                machine_or_callee: node.callee_or_machine,
+                contract: 0u64
+            },
+        _ -> {
+            transition node.op_kind == NODE_OP_CALLABLE_CALL {
+                true -> CallMachineReference {
+                        kind: CALL_REF_CALLABLE,
+                        machine_or_callee: node.callee_or_machine,
+                        contract: node.callable_contract
+                    },
+                _ -> CallMachineReference { kind: CALL_REF_NONE, machine_or_callee: 0u64, contract: 0u64 }
+            }
+        }
+    }
+}
+
+public machine operation_machine_reference(
+    node: ProducerNodeRow,
+    descriptor_machines: @[u64]
+) -> OptU64 {
+    transition node.op_kind == NODE_OP_DIRECT_CALL || node.op_kind == NODE_OP_MACHINE_ADDR_OR_LAYOUT {
+        true -> OptU64 { some: true, value: node.callee_or_machine },
+        _ -> {
+            transition node.op_kind == NODE_OP_SELECT_MACHINE && node.descriptor_index < descriptor_machines.length {
+                true -> OptU64 {
+                        some: true,
+                        value: descriptor_machines[node.descriptor_index]
+                    },
+                _ -> OptU64 { some: false, value: 0u64 }
+            }
+        }
+    }
+}

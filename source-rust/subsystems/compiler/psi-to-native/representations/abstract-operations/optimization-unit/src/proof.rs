@@ -58,7 +58,9 @@ fn source_owned_cleanups(module: &TerminalModule) -> Vec<SourceOwnedCleanupInvoc
             }
         }
     }
-    rows.sort_unstable_by_key(|row| (row.machine, row.edge, row.action_ordinal));
+    if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.machine, row.edge, row.action_ordinal)) {
+        rows.sort_unstable_by_key(|row| (row.machine, row.edge, row.action_ordinal));
+    }
     rows
 }
 impl RuntimeEvidenceCatalog {
@@ -140,6 +142,7 @@ pub fn validate_runtime_evidence_context(
         .ok_or("verified optimizer runtime evidence catalog is absent")?;
     if catalog.psi != expected
         || catalog.callables != module.execution.callables
+        || catalog.declarations.len() != module.machines.len()
         || !catalog
             .declarations
             .iter()

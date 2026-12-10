@@ -164,10 +164,21 @@ impl PsiOptimizationFunction {
     }
 
     pub fn structural_place(&self, place: PlaceId) -> Option<&StructuralPlaceDeclaration> {
+        if let Some(index) = (place.get() as usize).checked_sub(1)
+            && let Some(row) = self.structural_places.get(index)
+            && row.id == place
+        {
+            return Some(row);
+        }
         self.structural_places.iter().find(|row| row.id == place)
     }
 
     pub fn block_index(&self, id: BlockId) -> Option<usize> {
+        if let Some(index) = (id.get() as usize).checked_sub(1)
+            && self.blocks.get(index).is_some_and(|row| row.id == id)
+        {
+            return Some(index);
+        }
         self.blocks.binary_search_by_key(&id, |row| row.id).ok()
     }
 

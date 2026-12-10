@@ -153,6 +153,14 @@ impl PsiOptimizationUnit {
     }
 
     pub fn function_index(&self, machine: MachineId) -> Option<usize> {
+        if let Some(index) = (machine.get() as usize).checked_sub(1)
+            && self
+                .functions
+                .get(index)
+                .is_some_and(|function| function.machine == machine)
+        {
+            return Some(index);
+        }
         self.functions
             .binary_search_by_key(&machine, |function| function.machine)
             .ok()
@@ -162,6 +170,12 @@ impl PsiOptimizationUnit {
         &self,
         id: semantic_vocabulary::BoundaryMachineId,
     ) -> Option<&BoundaryMachineDeclaration> {
+        if let Some(index) = (id.get() as usize).checked_sub(1)
+            && let Some(declaration) = self.boundary_machines.get(index)
+            && declaration.id == id
+        {
+            return Some(declaration);
+        }
         self.boundary_machines
             .iter()
             .find(|declaration| declaration.id == id)
