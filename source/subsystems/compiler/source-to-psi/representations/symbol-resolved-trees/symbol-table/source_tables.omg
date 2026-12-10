@@ -1,0 +1,496 @@
+// Seeded semantic domain table and service reach row interning table, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs`.
+
+public const SDT_MAX_DOMAINS: u64 = 32u64;
+public const SDT_MAX_NAME_BYTES: u64 = 32u64;
+
+public const DOMAIN_WRAPPING: u32 = 1u32;
+public const DOMAIN_SATURATING: u32 = 2u32;
+public const DOMAIN_TRAPPING: u32 = 3u32;
+
+public const SRR_MAX_ROWS: u64 = 32u64;
+public const SRR_MAX_SERVICES: u64 = 8u64;
+public const SRR_EMPTY_ROW: u32 = 1u32;
+
+public const SRR_KIND_CONCRETE: u8 = 0u8;
+public const SRR_KIND_ABSTRACT_BOUNDED: u8 = 1u8;
+
+public data DomainName [copy] {
+    len: u64;
+    bytes: [u8; 32];
+}
+
+public data SemanticDomainTable {
+    len: u64;
+    names: [DomainName; 32];
+}
+
+public data ServiceSet [copy] {
+    len: u64;
+    ids: [u32; 8];
+}
+
+public data ServiceReachRow [copy] {
+    kind: u8;
+    services: ServiceSet;
+    abstract_bound: u32;
+}
+
+public data ServiceReachRowTable {
+    len: u64;
+    rows: [ServiceReachRow; 32];
+}
+
+public machine domain_name_eq(
+    a: @DomainName,
+    b: @DomainName
+) -> bool
+    terminates?
+{
+    let la: u64 = match a.len <= SDT_MAX_NAME_BYTES {
+        true -> a.len,
+        _ -> SDT_MAX_NAME_BYTES
+    };
+    let lb: u64 = match b.len <= SDT_MAX_NAME_BYTES {
+        true -> b.len,
+        _ -> SDT_MAX_NAME_BYTES
+    };
+    transition la == lb {
+        true -> cmp_bytes(a, b, 0u64, la),
+        _ -> false
+    }
+
+    machine cmp_bytes(
+        x: @DomainName,
+        y: @DomainName,
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires i <= lim && lim <= SDT_MAX_NAME_BYTES
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                transition x.bytes[i] == y.bytes[i] {
+                    true -> cmp_bytes(x, y, i + 1u64, lim),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Seeds Wrapping (1), Saturating (2), and Trapping (3) matching `SemanticDomainTable::default`.
+public machine sdt_init_default(
+    tbl: @mutable SemanticDomainTable
+) {
+    // "Wrapping"
+    tbl.names[0u64].len = 8u64;
+    tbl.names[0u64].bytes[0u64] = 87u8;
+    tbl.names[0u64].bytes[1u64] = 114u8;
+    tbl.names[0u64].bytes[2u64] = 97u8;
+    tbl.names[0u64].bytes[3u64] = 112u8;
+    tbl.names[0u64].bytes[4u64] = 112u8;
+    tbl.names[0u64].bytes[5u64] = 105u8;
+    tbl.names[0u64].bytes[6u64] = 110u8;
+    tbl.names[0u64].bytes[7u64] = 103u8;
+    // "Saturating"
+    tbl.names[1u64].len = 10u64;
+    tbl.names[1u64].bytes[0u64] = 83u8;
+    tbl.names[1u64].bytes[1u64] = 97u8;
+    tbl.names[1u64].bytes[2u64] = 116u8;
+    tbl.names[1u64].bytes[3u64] = 117u8;
+    tbl.names[1u64].bytes[4u64] = 114u8;
+    tbl.names[1u64].bytes[5u64] = 97u8;
+    tbl.names[1u64].bytes[6u64] = 116u8;
+    tbl.names[1u64].bytes[7u64] = 105u8;
+    tbl.names[1u64].bytes[8u64] = 110u8;
+    tbl.names[1u64].bytes[9u64] = 103u8;
+    // "Trapping"
+    tbl.names[2u64].len = 8u64;
+    tbl.names[2u64].bytes[0u64] = 84u8;
+    tbl.names[2u64].bytes[1u64] = 114u8;
+    tbl.names[2u64].bytes[2u64] = 97u8;
+    tbl.names[2u64].bytes[3u64] = 112u8;
+    tbl.names[2u64].bytes[4u64] = 112u8;
+    tbl.names[2u64].bytes[5u64] = 105u8;
+    tbl.names[2u64].bytes[6u64] = 110u8;
+    tbl.names[2u64].bytes[7u64] = 103u8;
+    tbl.len = 3u64;
+}
+
+// Returns 1-based SemanticDomainId, or 0 if not present.
+public machine sdt_lookup(
+    tbl: @SemanticDomainTable,
+    name: @DomainName
+) -> u32
+    terminates?
+{
+    let len: u64 = match tbl.len <= SDT_MAX_DOMAINS {
+        true -> tbl.len,
+        _ -> SDT_MAX_DOMAINS
+    };
+    scan(tbl, name, 0u64, len)
+
+    machine scan(
+        t: @SemanticDomainTable,
+        target: @DomainName,
+        i: u64,
+        lim: u64
+    ) -> u32
+        requires i <= lim && lim <= SDT_MAX_DOMAINS
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                transition domain_name_eq(@t.names[i], target) {
+                    true -> (i + 1u64) as u32,
+                    _ -> scan(t, target, i + 1u64, lim)
+                }
+            },
+            _ -> 0u32
+        }
+    }
+}
+
+public machine sdt_intern(
+    tbl: @mutable SemanticDomainTable,
+    name: @DomainName
+) -> u32
+    terminates?
+{
+    let existing: u32 = sdt_lookup(tbl, name);
+    transition existing != 0u32 {
+        true -> existing,
+        _ -> {
+            let idx: u64 = tbl.len;
+            match idx < SDT_MAX_DOMAINS {
+                true -> {
+                    tbl.names[idx] = $name;
+                    tbl.len = idx + 1u64;
+                    (idx + 1u64) as u32
+                },
+                _ -> 0u32
+            }
+        }
+    }
+}
+
+public machine srr_init(
+    tbl: @mutable ServiceReachRowTable
+) {
+    tbl.len = 0u64;
+}
+
+machine service_set_insert_sorted_unique(
+    dst: @mutable ServiceSet,
+    id: u32
+)
+    terminates?
+{
+    let len: u64 = match dst.len <= SRR_MAX_SERVICES {
+        true -> dst.len,
+        _ -> SRR_MAX_SERVICES
+    };
+    let pos: u64 = find_pos(dst, 0u64, len, id);
+    let dup: bool = match pos < len {
+        true -> dst.ids[pos] == id,
+        _ -> false
+    };
+    transition dup {
+        true -> {
+        },
+        _ -> {
+            transition len < SRR_MAX_SERVICES && pos <= len {
+                true -> {
+                    shift(dst, pos, len);
+                    dst.ids[pos] = id;
+                    dst.len = len + 1u64;
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+
+    machine find_pos(
+        s: @ServiceSet,
+        i: u64,
+        lim: u64,
+        target: u32
+    ) -> u64
+        requires i <= lim && lim <= SRR_MAX_SERVICES
+        ensures result <= SRR_MAX_SERVICES
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                transition s.ids[i] < target {
+                    true -> find_pos(s, i + 1u64, lim, target),
+                    _ -> i
+                }
+            },
+            _ -> i
+        }
+    }
+
+    machine shift(
+        s: @mutable ServiceSet,
+        p: u64,
+        cur: u64
+    )
+        requires p <= cur && cur < SRR_MAX_SERVICES
+        terminates?
+    {
+        transition cur > p {
+            true -> {
+                s.ids[cur] = s.ids[cur - 1u64];
+                shift(s, p, cur - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine service_set_normalize(
+    raw: @ServiceSet,
+    out: @mutable ServiceSet
+)
+    terminates?
+{
+    out.len = 0u64;
+    let lim: u64 = match raw.len <= SRR_MAX_SERVICES {
+        true -> raw.len,
+        _ -> SRR_MAX_SERVICES
+    };
+    step(raw, 0u64, lim, out)
+
+    machine step(
+        src: @ServiceSet,
+        i: u64,
+        n: u64,
+        dst: @mutable ServiceSet
+    )
+        requires i <= n && n <= SRR_MAX_SERVICES
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                service_set_insert_sorted_unique(dst, src.ids[i]);
+                step(src, i + 1u64, n, dst)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine service_set_eq(
+    a: @ServiceSet,
+    b: @ServiceSet
+) -> bool
+    terminates?
+{
+    let la: u64 = match a.len <= SRR_MAX_SERVICES {
+        true -> a.len,
+        _ -> SRR_MAX_SERVICES
+    };
+    let lb: u64 = match b.len <= SRR_MAX_SERVICES {
+        true -> b.len,
+        _ -> SRR_MAX_SERVICES
+    };
+    transition la == lb {
+        true -> cmp(a, b, 0u64, la),
+        _ -> false
+    }
+
+    machine cmp(
+        x: @ServiceSet,
+        y: @ServiceSet,
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires i <= lim && lim <= SRR_MAX_SERVICES
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                transition x.ids[i] == y.ids[i] {
+                    true -> cmp(x, y, i + 1u64, lim),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine srr_ensure_empty_row(
+    tbl: @mutable ServiceReachRowTable
+) {
+    match tbl.len == 0u64 {
+        true -> {
+            tbl.rows[0u64].kind = SRR_KIND_CONCRETE;
+            tbl.rows[0u64].services.len = 0u64;
+            tbl.rows[0u64].abstract_bound = 0u32;
+            tbl.len = 1u64;
+        },
+        _ -> {
+        }
+    };
+}
+
+// Interns a concrete service reach set (sorted & deduplicated); returns 1-based ServiceReachRowId.
+// Empty sets fast-path directly to `SRR_EMPTY_ROW` (1).
+public machine srr_intern_concrete(
+    tbl: @mutable ServiceReachRowTable,
+    raw: @ServiceSet
+) -> u32
+    terminates?
+{
+    srr_ensure_empty_row(tbl);
+    transition raw.len == 0u64 {
+        true -> SRR_EMPTY_ROW,
+        _ -> {
+            mutable norm: ServiceSet;
+            service_set_normalize(raw, @mutable norm);
+            let lim: u64 = match tbl.len <= SRR_MAX_ROWS {
+                true -> tbl.len,
+                _ -> SRR_MAX_ROWS
+            };
+            let existing: u32 = find_concrete(tbl, @norm, 0u64, lim);
+            transition existing != 0u32 {
+                true -> existing,
+                _ -> {
+                    let idx: u64 = tbl.len;
+                    match idx < SRR_MAX_ROWS {
+                        true -> {
+                            tbl.rows[idx].kind = SRR_KIND_CONCRETE;
+                            tbl.rows[idx].services = norm;
+                            tbl.rows[idx].abstract_bound = 0u32;
+                            tbl.len = idx + 1u64;
+                            (idx + 1u64) as u32
+                        },
+                        _ -> 0u32
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_concrete(
+        t: @ServiceReachRowTable,
+        target: @ServiceSet,
+        i: u64,
+        lim: u64
+    ) -> u32
+        requires i <= lim && lim <= SRR_MAX_ROWS
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                let is_match: bool = match t.rows[i].kind == SRR_KIND_CONCRETE {
+                    true -> service_set_eq(@t.rows[i].services, target),
+                    _ -> false
+                };
+                transition is_match {
+                    true -> (i + 1u64) as u32,
+                    _ -> find_concrete(t, target, i + 1u64, lim)
+                }
+            },
+            _ -> 0u32
+        }
+    }
+}
+
+public machine srr_intern_abstract(
+    tbl: @mutable ServiceReachRowTable,
+    bound: u32
+) -> u32
+    terminates?
+{
+    srr_ensure_empty_row(tbl);
+    let lim: u64 = match tbl.len <= SRR_MAX_ROWS {
+        true -> tbl.len,
+        _ -> SRR_MAX_ROWS
+    };
+    let existing: u32 = find_abs(tbl, bound, 0u64, lim);
+    transition existing != 0u32 {
+        true -> existing,
+        _ -> {
+            let idx: u64 = tbl.len;
+            match idx < SRR_MAX_ROWS {
+                true -> {
+                    tbl.rows[idx].kind = SRR_KIND_ABSTRACT_BOUNDED;
+                    tbl.rows[idx].services.len = 0u64;
+                    tbl.rows[idx].abstract_bound = bound;
+                    tbl.len = idx + 1u64;
+                    (idx + 1u64) as u32
+                },
+                _ -> 0u32
+            }
+        }
+    }
+
+    machine find_abs(
+        t: @ServiceReachRowTable,
+        b: u32,
+        i: u64,
+        lim: u64
+    ) -> u32
+        requires i <= lim && lim <= SRR_MAX_ROWS
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                transition t.rows[i].kind == SRR_KIND_ABSTRACT_BOUNDED && t.rows[i].abstract_bound == b {
+                    true -> (i + 1u64) as u32,
+                    _ -> find_abs(t, b, i + 1u64, lim)
+                }
+            },
+            _ -> 0u32
+        }
+    }
+}
+
+// Resolves `row_id` through any abstract-bounded chain to its concrete service set.
+public machine srr_resolve_services(
+    tbl: @ServiceReachRowTable,
+    row_id: u32,
+    out: @mutable ServiceSet
+) -> bool
+    terminates?
+{
+    out.len = 0u64;
+    chase(tbl, row_id, SRR_MAX_ROWS, out)
+
+    machine chase(
+        t: @ServiceReachRowTable,
+        cur_id: u32,
+        fuel: u64,
+        dst: @mutable ServiceSet
+    ) -> bool
+        terminates?
+    {
+        transition fuel == 0u64 || cur_id == 0u32 {
+            true -> false,
+            _ -> {
+                let idx: u64 = (cur_id - 1u32) as u64;
+                transition idx < t.len && idx < SRR_MAX_ROWS {
+                    false -> false,
+                    true -> {
+                        transition t.rows[idx].kind == SRR_KIND_CONCRETE {
+                            true -> {
+                                $dst = t.rows[idx].services;
+                                true
+                            },
+                            _ -> chase(t, t.rows[idx].abstract_bound, fuel - 1u64, dst)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
