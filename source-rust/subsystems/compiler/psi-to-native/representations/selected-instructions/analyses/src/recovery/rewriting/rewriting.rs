@@ -142,7 +142,8 @@ pub fn cone_propagation<E>(
         .try_fold(0usize, |total, targets| total.checked_add(targets.len()))
         .ok_or_else(&overflow)?;
     let block_count = function.blocks.len();
-    let elements = function_scan.checked_add(1).ok_or_else(&overflow)?;
+    // Each block contributes at most one `last_event` site plus `Unknown`.
+    let elements = block_count.checked_add(1).ok_or_else(&overflow)?;
     let pops = block_count
         .checked_mul(elements.checked_add(1).ok_or_else(&overflow)?)
         .ok_or_else(&overflow)?;
