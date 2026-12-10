@@ -1,0 +1,8 @@
+use provider_invocations_test.omg as pitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_provider_invocations" };
+    _ = builder.tests.group::<|pitest|::PsiSemanticsProviderInvocationsTests::run>();
+}

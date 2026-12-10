@@ -1,0 +1,783 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/provider.rs`.
+
+public const SLOT_VIEWS: u8 = 0u8;
+public const SLOT_REFERENCES: u8 = 1u8;
+public const SLOT_BORROWED_STORAGE: u8 = 2u8;
+public const SLOT_ACCESS_ORIGINS: u8 = 3u8;
+
+public const WRITE_EFFECT_NONE: u8 = 0u8;
+public const WRITE_EFFECT_CHECKED_PROVIDER: u8 = 1u8;
+public const WRITE_EFFECT_OPAQUE: u8 = 2u8;
+
+public const RESULT_SOURCE_NONE: u8 = 0u8;
+public const RESULT_SOURCE_REFERENCE_REGIONS: u8 = 1u8;
+public const RESULT_SOURCE_BOUNDARY_SLOTS: u8 = 2u8;
+
+public const PARAM_SCALAR: u8 = 0u8;
+public const PARAM_STRUCTURAL: u8 = 1u8;
+
+public data OutputSlotRow [copy] {
+    destination_param: u32;
+    location_key: u64;
+    valid_location: bool;
+}
+
+public data ProviderArgCheck [copy] {
+    actual_access: u8;
+    formal_access: u8;
+    has_place_type: bool;
+    may_write_indirect: bool;
+}
+
+public data ReferenceOutputRow [copy] {
+    destination_param: u32;
+    valid_location: bool;
+    is_owned_slot: bool;
+    debts_valid: bool;
+}
+
+public data ProviderInvocationPlan [copy] {
+    ok: bool;
+    invalidates_contents: bool;
+    effect_count: u64;
+    result_source: u8;
+}
+
+public data SumFieldRow [copy] {
+    case_id: u32;
+    field_id: u32;
+    is_erased: bool;
+    is_borrowing_opaque_lt1: bool;
+    is_mutable_byte_view: bool;
+    structural_type: u32;
+}
+
+public data PrepareSumShape [copy] {
+    ok: bool;
+    ready_case_id: u32;
+    owner_field_id: u32;
+    owner_type: u32;
+    rejected_case_id: u32;
+    args_field_id: u32;
+    retained_field_id: u32;
+}
+
+public data PrepareArgRow [copy] {
+    actual_access: u8;
+    formal_access: u8;
+    tip_matches_formal: bool;
+    source_position: u64;
+}
+
+public data PrepareHeaderResult [copy] {
+    ok: bool;
+    tracks_activation_backing: bool;
+    backing_source_position: u64;
+}
+
+machine insert_u64_loop(
+    values: @mutable [u64],
+    pos: u64,
+    key: u64
+)
+    requires pos < values.length
+    terminates?
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: u64 = values[prev_idx];
+            transition prev > key {
+                true -> {
+                    values[pos] = prev;
+                    insert_u64_loop(values, prev_idx, key)
+                },
+                false -> {
+                    values[pos] = key;
+                }
+            }
+        },
+        false -> {
+            values[0u64] = key;
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let key: u64 = values[idx];
+            insert_u64_loop(values, idx, key);
+            sort_u64_loop(values, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine partition_point_u64_loop(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= values.length
+    ensures result <= values.length
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition values[mid] < target {
+                true -> partition_point_u64_loop(values, target, mid + 1u64, hi),
+                false -> partition_point_u64_loop(values, target, lo, mid)
+            }
+        },
+        false -> lo
+    }
+}
+
+machine occurs_exactly_once_sorted(
+    values: @[u64],
+    count: u64,
+    target: u64
+) -> bool
+    requires count <= values.length
+    terminates?
+{
+    let lo: u64 = partition_point_u64_loop(values, target, 0u64, count);
+    transition lo < count {
+        true -> {
+            transition values[lo] == target {
+                true -> {
+                    let next_idx: u64 = lo + 1u64;
+                    transition next_idx < count {
+                        true -> {
+                            values[next_idx] != target
+                        },
+                        false -> true
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine count_param_outputs_loop(
+    outputs: @[OutputSlotRow],
+    param_pos: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= outputs.length
+    requires acc <= idx
+    ensures result <= outputs.length
+    terminates?
+{
+    transition idx < outputs.length {
+        true -> {
+            let row: OutputSlotRow = outputs[idx];
+            transition row.destination_param == param_pos {
+                true -> count_param_outputs_loop(outputs, param_pos, idx + 1u64, acc + 1u64),
+                false -> count_param_outputs_loop(outputs, param_pos, idx + 1u64, acc)
+            }
+        },
+        false -> acc
+    }
+}
+
+data CollectOutputsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine collect_param_outputs_loop(
+    outputs: @[OutputSlotRow],
+    param_pos: u32,
+    idx: u64,
+    scratch: @mutable [u64],
+    written: u64
+) -> CollectOutputsResult
+    requires idx <= outputs.length
+    requires written <= scratch.length
+    ensures result.count <= scratch.length
+    terminates?
+{
+    transition idx < outputs.length {
+        true -> {
+            let row: OutputSlotRow = outputs[idx];
+            transition row.destination_param == param_pos {
+                true -> {
+                    transition row.valid_location {
+                        false -> CollectOutputsResult { ok: false, count: written },
+                        true -> {
+                            transition written < scratch.length {
+                                true -> {
+                                    scratch[written] = row.location_key;
+                                    collect_param_outputs_loop(outputs, param_pos, idx + 1u64, scratch, written + 1u64)
+                                },
+                                false -> CollectOutputsResult { ok: false, count: written }
+                            }
+                        }
+                    }
+                },
+                false -> collect_param_outputs_loop(outputs, param_pos, idx + 1u64, scratch, written)
+            }
+        },
+        false -> CollectOutputsResult { ok: true, count: written }
+    }
+}
+
+machine all_slots_covered_once_loop(
+    writable_slots: @[u64],
+    idx: u64,
+    sorted_outputs: @[u64],
+    output_count: u64
+) -> bool
+    requires idx <= writable_slots.length
+    requires output_count <= sorted_outputs.length
+    terminates?
+{
+    transition idx < writable_slots.length {
+        true -> {
+            transition occurs_exactly_once_sorted(sorted_outputs, output_count, writable_slots[idx]) {
+                true -> all_slots_covered_once_loop(writable_slots, idx + 1u64, sorted_outputs, output_count),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine sort_if_many(
+    scratch: @mutable [u64],
+    count: u64
+)
+    requires count <= scratch.length
+    terminates?
+{
+    transition count > 1u64 {
+        true -> {
+            sort_u64_loop(scratch, count, 1u64);
+        },
+        false -> {
+        }
+    }
+}
+
+// 1:1 with `provider_outputs_cover_writable_slots_indexed` per-parameter check,
+// using a single binary search per slot.
+public machine provider_outputs_cover_parameter_slots(
+    param_pos: u32,
+    writable_slots: @[u64],
+    outputs: @[OutputSlotRow],
+    scratch: @mutable [u64]
+) -> bool
+    terminates?
+{
+    let out_count: u64 = count_param_outputs_loop(outputs, param_pos, 0u64, 0u64);
+    transition writable_slots.length != out_count {
+        true -> false,
+        false -> {
+            transition writable_slots.length == 0u64 {
+                true -> true,
+                false -> {
+                    let collected: CollectOutputsResult = collect_param_outputs_loop(outputs, param_pos, 0u64, scratch, 0u64);
+                    transition collected.ok {
+                        false -> false,
+                        true -> {
+                            sort_if_many(scratch, collected.count);
+                            all_slots_covered_once_loop(writable_slots, 0u64, @scratch[..], collected.count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ArgScanResult [copy] {
+    ok: bool;
+    invalidates_contents: bool;
+}
+
+machine scan_provider_args_loop(
+    args: @[ProviderArgCheck],
+    idx: u64,
+    write_effect: u8,
+    invalidates: bool
+) -> ArgScanResult
+    requires idx <= args.length
+    terminates?
+{
+    transition idx < args.length {
+        true -> {
+            let row: ProviderArgCheck = args[idx];
+            transition row.actual_access != row.formal_access {
+                true -> ArgScanResult { ok: false, invalidates_contents: false },
+                false -> {
+                    transition row.has_place_type {
+                        false -> ArgScanResult { ok: false, invalidates_contents: false },
+                        true -> {
+                            let next_inv: bool = invalidates || (write_effect != WRITE_EFFECT_NONE && row.may_write_indirect);
+                            scan_provider_args_loop(args, idx + 1u64, write_effect, next_inv)
+                        }
+                    }
+                }
+            }
+        },
+        false -> ArgScanResult { ok: true, invalidates_contents: invalidates }
+    }
+}
+
+data EffectScanResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine scan_reference_outputs_loop(
+    outputs: @[ReferenceOutputRow],
+    idx: u64,
+    formal_count: u64,
+    acc: u64
+) -> EffectScanResult
+    requires idx <= outputs.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx < outputs.length {
+        true -> {
+            let row: ReferenceOutputRow = outputs[idx];
+            let pos: u64 = row.destination_param as u64;
+            transition pos < formal_count {
+                false -> EffectScanResult { ok: false, count: 0u64 },
+                true -> {
+                    transition row.valid_location {
+                        false -> EffectScanResult { ok: false, count: 0u64 },
+                        true -> {
+                            transition row.is_owned_slot {
+                                false -> scan_reference_outputs_loop(outputs, idx + 1u64, formal_count, acc),
+                                true -> {
+                                    transition row.debts_valid {
+                                        false -> EffectScanResult { ok: false, count: 0u64 },
+                                        true -> scan_reference_outputs_loop(outputs, idx + 1u64, formal_count, acc + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> EffectScanResult { ok: true, count: acc }
+    }
+}
+
+// 1:1 with `provider_invocation_with_write_effect_indexed`.
+public machine plan_provider_invocation(
+    slot_kind: u8,
+    formal_count: u64,
+    args: @[ProviderArgCheck],
+    ref_outputs: @[ReferenceOutputRow],
+    write_effect: u8,
+    has_result_regions: bool,
+    has_result_place: bool
+) -> ProviderInvocationPlan
+    terminates?
+{
+    transition args.length != formal_count {
+        true -> ProviderInvocationPlan {
+                ok: false,
+                invalidates_contents: false,
+                effect_count: 0u64,
+                result_source: RESULT_SOURCE_NONE
+            },
+        false -> {
+            transition slot_kind == SLOT_ACCESS_ORIGINS {
+                true -> ProviderInvocationPlan {
+                        ok: false,
+                        invalidates_contents: false,
+                        effect_count: 0u64,
+                        result_source: RESULT_SOURCE_NONE
+                    },
+                false -> {
+                    let arg_res: ArgScanResult = scan_provider_args_loop(args, 0u64, write_effect, false);
+                    transition arg_res.ok {
+                        false -> ProviderInvocationPlan {
+                                ok: false,
+                                invalidates_contents: false,
+                                effect_count: 0u64,
+                                result_source: RESULT_SOURCE_NONE
+                            },
+                        true -> {
+                            let eff_res: EffectScanResult = scan_reference_outputs_loop(ref_outputs, 0u64, formal_count, 0u64);
+                            transition eff_res.ok {
+                                false ->
+                                    ProviderInvocationPlan {
+                                        ok: false,
+                                        invalidates_contents: false,
+                                        effect_count: 0u64,
+                                        result_source: RESULT_SOURCE_NONE
+                                    },
+                                true -> {
+                                    transition has_result_regions {
+                                        true -> {
+                                            transition has_result_place {
+                                                true ->
+                                                    ProviderInvocationPlan {
+                                                        ok: true,
+                                                        invalidates_contents: arg_res.invalidates_contents,
+                                                        effect_count: eff_res.count,
+                                                        result_source: RESULT_SOURCE_REFERENCE_REGIONS
+                                                    },
+                                                false ->
+                                                    ProviderInvocationPlan {
+                                                        ok: false,
+                                                        invalidates_contents: false,
+                                                        effect_count: 0u64,
+                                                        result_source: RESULT_SOURCE_NONE
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            transition has_result_place {
+                                                true ->
+                                                    ProviderInvocationPlan {
+                                                        ok: true,
+                                                        invalidates_contents: arg_res.invalidates_contents,
+                                                        effect_count: eff_res.count,
+                                                        result_source: RESULT_SOURCE_BOUNDARY_SLOTS
+                                                    },
+                                                false ->
+                                                    ProviderInvocationPlan {
+                                                        ok: true,
+                                                        invalidates_contents: arg_res.invalidates_contents,
+                                                        effect_count: eff_res.count,
+                                                        result_source: RESULT_SOURCE_NONE
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CaseFieldPair [copy] {
+    count: u8;
+    first_id: u32;
+    first_opaque: bool;
+    first_mut_bytes: bool;
+    first_type: u32;
+    second_id: u32;
+    second_mut_bytes: bool;
+}
+
+machine scan_case_fields_loop(
+    fields: @[SumFieldRow],
+    target_case: u32,
+    idx: u64,
+    acc: CaseFieldPair
+) -> CaseFieldPair
+    requires idx <= fields.length
+    terminates?
+{
+    transition idx < fields.length {
+        true -> {
+            let row: SumFieldRow = fields[idx];
+            transition row.case_id == target_case && !row.is_erased {
+                true -> {
+                    transition acc.count {
+                        0u8 ->
+                            scan_case_fields_loop(
+                                fields,
+                                target_case,
+                                idx + 1u64,
+                                CaseFieldPair {
+                                    count: 1u8,
+                                    first_id: row.field_id,
+                                    first_opaque: row.is_borrowing_opaque_lt1,
+                                    first_mut_bytes: row.is_mutable_byte_view,
+                                    first_type: row.structural_type,
+                                    second_id: 0u32,
+                                    second_mut_bytes: false
+                                }
+                            ),
+                        1u8 ->
+                            scan_case_fields_loop(
+                                fields,
+                                target_case,
+                                idx + 1u64,
+                                CaseFieldPair {
+                                    count: 2u8,
+                                    first_id: acc.first_id,
+                                    first_opaque: acc.first_opaque,
+                                    first_mut_bytes: acc.first_mut_bytes,
+                                    first_type: acc.first_type,
+                                    second_id: row.field_id,
+                                    second_mut_bytes: row.is_mutable_byte_view
+                                }
+                            ),
+                        _ ->
+                            CaseFieldPair {
+                                count: 3u8,
+                                first_id: 0u32,
+                                first_opaque: false,
+                                first_mut_bytes: false,
+                                first_type: 0u32,
+                                second_id: 0u32,
+                                second_mut_bytes: false
+                            }
+                    }
+                },
+                false -> scan_case_fields_loop(fields, target_case, idx + 1u64, acc)
+            }
+        },
+        false -> acc
+    }
+}
+
+machine empty_prepare_sum(
+) -> PrepareSumShape
+    terminates?
+{
+    PrepareSumShape {
+        ok: false,
+        ready_case_id: 0u32,
+        owner_field_id: 0u32,
+        owner_type: 0u32,
+        rejected_case_id: 0u32,
+        args_field_id: 0u32,
+        retained_field_id: 0u32
+    }
+}
+
+machine classify_prepare_cases_loop(
+    case_ids: @[u32],
+    fields: @[SumFieldRow],
+    idx: u64,
+    has_ready: bool,
+    ready_case: u32,
+    owner_field: u32,
+    owner_type: u32,
+    has_rejected: bool,
+    rejected_case: u32,
+    args_field: u32,
+    retained_field: u32
+) -> PrepareSumShape
+    requires idx <= case_ids.length
+    terminates?
+{
+    transition idx < case_ids.length {
+        true -> {
+            let cid: u32 = case_ids[idx];
+            let pair: CaseFieldPair = scan_case_fields_loop(
+                fields,
+                cid,
+                0u64,
+                CaseFieldPair {
+                    count: 0u8,
+                    first_id: 0u32,
+                    first_opaque: false,
+                    first_mut_bytes: false,
+                    first_type: 0u32,
+                    second_id: 0u32,
+                    second_mut_bytes: false
+                }
+            );
+            transition pair.count {
+                1u8 -> {
+                    transition !has_ready && pair.first_opaque {
+                        true ->
+                            classify_prepare_cases_loop(
+                                case_ids,
+                                fields,
+                                idx + 1u64,
+                                true,
+                                cid,
+                                pair.first_id,
+                                pair.first_type,
+                                has_rejected,
+                                rejected_case,
+                                args_field,
+                                retained_field
+                            ),
+                        false -> empty_prepare_sum()
+                    }
+                },
+                2u8 -> {
+                    transition !has_rejected {
+                        false -> empty_prepare_sum(),
+                        true -> {
+                            transition pair.second_mut_bytes {
+                                true ->
+                                    classify_prepare_cases_loop(
+                                        case_ids,
+                                        fields,
+                                        idx + 1u64,
+                                        has_ready,
+                                        ready_case,
+                                        owner_field,
+                                        owner_type,
+                                        true,
+                                        cid,
+                                        pair.first_id,
+                                        pair.second_id
+                                    ),
+                                false -> {
+                                    transition pair.first_mut_bytes {
+                                        true ->
+                                            classify_prepare_cases_loop(
+                                                case_ids,
+                                                fields,
+                                                idx + 1u64,
+                                                has_ready,
+                                                ready_case,
+                                                owner_field,
+                                                owner_type,
+                                                true,
+                                                cid,
+                                                pair.second_id,
+                                                pair.first_id
+                                            ),
+                                        false -> empty_prepare_sum()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> empty_prepare_sum()
+            }
+        },
+        false -> {
+            transition has_ready && has_rejected {
+                true ->
+                    PrepareSumShape {
+                        ok: true,
+                        ready_case_id: ready_case,
+                        owner_field_id: owner_field,
+                        owner_type: owner_type,
+                        rejected_case_id: rejected_case,
+                        args_field_id: args_field,
+                        retained_field_id: retained_field
+                    },
+                false -> empty_prepare_sum()
+            }
+        }
+    }
+}
+
+// Zero-allocation classifier of `|activation|::prepare` result sum cases
+// (1:1 with `owned_activation_prepare_invocation`).
+public machine classify_prepare_result_sum(
+    case_ids: @[u32],
+    fields: @[SumFieldRow]
+) -> PrepareSumShape
+    terminates?
+{
+    classify_prepare_cases_loop(case_ids, fields, 0u64, false, 0u32, 0u32, 0u32, false, 0u32, 0u32, 0u32)
+}
+
+machine count_structural_param_order_loop(
+    param_order: @[u8],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= param_order.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx < param_order.length {
+        true -> {
+            transition param_order[idx] == PARAM_STRUCTURAL {
+                true -> count_structural_param_order_loop(param_order, idx + 1u64, acc + 1u64),
+                false -> count_structural_param_order_loop(param_order, idx + 1u64, acc)
+            }
+        },
+        false -> acc
+    }
+}
+
+machine check_prepare_args_loop(
+    args: @[PrepareArgRow],
+    idx: u64
+) -> bool
+    requires idx <= args.length
+    terminates?
+{
+    transition idx < args.length {
+        true -> {
+            let row: PrepareArgRow = args[idx];
+            // Check cheap access mismatch before tip comparison.
+            transition row.actual_access == row.formal_access && row.tip_matches_formal && row.source_position <= 1u64 {
+                true -> check_prepare_args_loop(args, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+// 1:1 with `owned_activation_prepare_invocation` header, arity, argument, and
+// view-backing checks.
+public machine validate_prepare_invocation(
+    is_prepare_exec: bool,
+    slot_kind: u8,
+    result_matches_expected: bool,
+    param_order: @[u8],
+    formal_count: u64,
+    args: @[PrepareArgRow]
+) -> PrepareHeaderResult
+    terminates?
+{
+    let basic_ok: bool = is_prepare_exec && slot_kind != SLOT_ACCESS_ORIGINS && result_matches_expected && args.length == formal_count && param_order.length == 2u64
+        && count_structural_param_order_loop(param_order, 0u64, 0u64) == formal_count && check_prepare_args_loop(args, 0u64);
+    transition basic_ok {
+        false -> PrepareHeaderResult {
+                ok: false,
+                tracks_activation_backing: false,
+                backing_source_position: 0u64
+            },
+        true -> {
+            let tracks_views: bool = slot_kind == SLOT_VIEWS;
+            transition tracks_views {
+                true -> {
+                    transition formal_count > 0u64 {
+                        true -> PrepareHeaderResult {
+                                ok: true,
+                                tracks_activation_backing: true,
+                                backing_source_position: formal_count - 1u64
+                            },
+                        false -> PrepareHeaderResult {
+                                ok: false,
+                                tracks_activation_backing: false,
+                                backing_source_position: 0u64
+                            }
+                    }
+                },
+                false -> PrepareHeaderResult {
+                        ok: true,
+                        tracks_activation_backing: false,
+                        backing_source_position: 0u64
+                    }
+            }
+        }
+    }
+}
