@@ -1339,7 +1339,7 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
 /// restore, and result normalization) plus each scalar argument's
 /// `defining_operation` whose exact producer Stage 03 (`foreign_call_plans`)
 /// validates.
-pub(super) fn collect_protected_foreign_ops(
+pub(crate) fn collect_protected_foreign_ops(
     function: &SelectedFunction,
 ) -> Vec<semantic_vocabulary::OperationId> {
     use target_vocabulary::TargetUnitScalarArgumentSource as Src;
@@ -1384,7 +1384,7 @@ pub(super) fn collect_protected_foreign_ops(
     ops
 }
 
-pub(super) fn has_protected_foreign_op(
+pub(crate) fn has_protected_foreign_op(
     inst: &SelectedInstruction,
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
@@ -1394,6 +1394,41 @@ pub(super) fn has_protected_foreign_op(
             .operations
             .iter()
             .any(|op| protected_foreign_ops.binary_search(op).is_ok())
+}
+
+/// Collect sorted, deduplicated instruction IDs belonging to every normalized
+/// foreign call's return-transport sequence (`call_position..=normalization_position`),
+/// including any `follow_copies` `CopyI64` instructions whose `provenance.operations`
+/// may be empty.
+pub(crate) fn collect_protected_foreign_return_transport_inst_ids(
+    function: &SelectedFunction,
+) -> Vec<SelectedInstructionId> {
+    if function.normalized_foreign_calls.is_empty() {
+        return Vec::new();
+    }
+    let mut ids = Vec::new();
+    for record in &function.normalized_foreign_calls {
+        ids.push(record.instruction);
+        let Some(block_index) = function.blocks.instruction_block(record.instruction) else {
+            continue;
+        };
+        let block = &function.blocks[block_index];
+        if let Some(transport) =
+            selected_instructions::calls::normalized_foreign::return_transport::resolve(
+                function, block, record,
+            )
+        {
+            let end = transport
+                .normalization_position
+                .min(block.instructions.len().saturating_sub(1));
+            for inst in &block.instructions[transport.call_position..=end] {
+                ids.push(inst.id);
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 pub(super) fn dce_and_copy_prop(
