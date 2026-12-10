@@ -1,0 +1,655 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/retirement.rs`.
+
+public const STEP_FIELD: u8 = 0u8;
+public const STEP_REFERENT: u8 = 1u8;
+public const STEP_ELEMENT: u8 = 2u8;
+
+public const OBS_ACTION_NONE: u8 = 0u8;
+public const OBS_ACTION_EMIT_EQUAL: u8 = 1u8;
+public const OBS_ACTION_UPGRADE_ENTRY: u8 = 2u8;
+public const OBS_ACTION_REPLACE: u8 = 3u8;
+
+public data ObservationSlot [copy] {
+    path_key: u64;
+    has_value: bool;
+    value_key: u64;
+    value_type: u8;
+    has_entry: bool;
+    entry_type: u8;
+}
+
+public data ObserveResult [copy] {
+    action: u8;
+    previous_value_key: u64;
+}
+
+public data ProjectedQualRow [copy] {
+    domain: u64;
+    path_len: u64;
+    overlaps_write: bool;
+    is_strict_ancestor_of_write: bool;
+}
+
+public data RetireCounts [copy] {
+    obs_kept: u64;
+    quals_kept: u64;
+    proj_kept: u64;
+}
+
+machine binary_search_u64_loop(
+    values: @[u64],
+    count: u64,
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires count <= values.length
+    requires lo <= hi
+    requires hi <= count
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u64 = values[mid];
+            transition v == target {
+                true -> true,
+                false -> {
+                    transition v < target {
+                        true -> binary_search_u64_loop(values, count, target, mid + 1u64, hi),
+                        false -> binary_search_u64_loop(values, count, target, lo, mid)
+                    }
+                }
+            }
+        },
+        false -> false
+    }
+}
+
+machine is_sorted_u64_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    transition values[idx - 1u64] <= values[idx] {
+                        true -> is_sorted_u64_loop(values, count, idx + 1u64),
+                        false -> false
+                    }
+                },
+                false -> is_sorted_u64_loop(values, count, idx + 1u64)
+            }
+        },
+        false -> true
+    }
+}
+
+machine advance_to_ge_loop(
+    values: @[u64],
+    count: u64,
+    pos: u64,
+    target: u64
+) -> u64
+    requires count <= values.length
+    requires pos <= count
+    ensures result <= count
+    terminates?
+{
+    transition pos < count {
+        true -> {
+            transition values[pos] < target {
+                true -> advance_to_ge_loop(values, count, pos + 1u64, target),
+                false -> pos
+            }
+        },
+        false -> pos
+    }
+}
+
+machine contains_unsorted_loop(
+    retained: @[u64],
+    ret_len: u64,
+    rebound: @[u64],
+    reb_len: u64,
+    idx: u64
+) -> bool
+    requires ret_len <= retained.length
+    requires reb_len <= rebound.length
+    requires idx <= reb_len
+    terminates?
+{
+    transition idx < reb_len {
+        true -> {
+            transition binary_search_u64_loop(retained, ret_len, rebound[idx], 0u64, ret_len) {
+                true -> contains_unsorted_loop(retained, ret_len, rebound, reb_len, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine contains_sorted_loop(
+    retained: @[u64],
+    ret_len: u64,
+    ret_pos: u64,
+    rebound: @[u64],
+    reb_len: u64,
+    reb_idx: u64
+) -> bool
+    requires ret_len <= retained.length
+    requires ret_pos <= ret_len
+    requires reb_len <= rebound.length
+    requires reb_idx <= reb_len
+    terminates?
+{
+    transition reb_idx < reb_len {
+        true -> {
+            let target: u64 = rebound[reb_idx];
+            let next_pos: u64 = advance_to_ge_loop(retained, ret_len, ret_pos, target);
+            transition next_pos < ret_len {
+                true -> {
+                    transition retained[next_pos] == target {
+                        true -> contains_sorted_loop(retained, ret_len, next_pos, rebound, reb_len, reb_idx + 1u64),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+// 1:1 with `retirement::contains_rebound_premises`.
+public machine contains_rebound_premises(
+    retained: @[u64],
+    ret_len: u64,
+    rebound: @[u64],
+    reb_len: u64
+) -> bool
+    requires ret_len <= retained.length
+    requires reb_len <= rebound.length
+    terminates?
+{
+    transition is_sorted_u64_loop(rebound, reb_len, 0u64) {
+        true -> contains_sorted_loop(retained, ret_len, 0u64, rebound, reb_len, 0u64),
+        false -> contains_unsorted_loop(retained, ret_len, rebound, reb_len, 0u64)
+    }
+}
+
+machine merge_sorted_loop(
+    left: @[u64],
+    left_len: u64,
+    li: u64,
+    right: @[u64],
+    right_len: u64,
+    ri: u64,
+    out: @mutable [u64],
+    wi: u64
+) -> u64
+    requires left_len <= left.length
+    requires li <= left_len
+    requires right_len <= right.length
+    requires ri <= right_len
+    requires wi <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    transition li < left_len {
+        true -> {
+            transition ri < right_len {
+                true -> {
+                    let lv: u64 = left[li];
+                    let rv: u64 = right[ri];
+                    transition wi < out.length {
+                        false -> wi,
+                        true -> {
+                            transition lv < rv {
+                                true -> {
+                                    out[wi] = lv;
+                                    merge_sorted_loop(left, left_len, li + 1u64, right, right_len, ri, out, wi + 1u64)
+                                },
+                                false -> {
+                                    transition lv > rv {
+                                        true -> {
+                                            out[wi] = rv;
+                                            merge_sorted_loop(left, left_len, li, right, right_len, ri + 1u64, out, wi + 1u64)
+                                        },
+                                        false -> {
+                                            out[wi] = lv;
+                                            merge_sorted_loop(left, left_len, li + 1u64, right, right_len, ri + 1u64, out, wi + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition wi < out.length {
+                        true -> {
+                            out[wi] = left[li];
+                            merge_sorted_loop(left, left_len, li + 1u64, right, right_len, ri, out, wi + 1u64)
+                        },
+                        false -> wi
+                    }
+                }
+            }
+        },
+        false -> {
+            transition ri < right_len {
+                true -> {
+                    transition wi < out.length {
+                        true -> {
+                            out[wi] = right[ri];
+                            merge_sorted_loop(left, left_len, li, right, right_len, ri + 1u64, out, wi + 1u64)
+                        },
+                        false -> wi
+                    }
+                },
+                false -> wi
+            }
+        }
+    }
+}
+
+machine copy_u64_loop(
+    src: @[u64],
+    count: u64,
+    idx: u64,
+    dst: @mutable [u64]
+)
+    requires count <= src.length
+    requires count <= dst.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_loop(src, count, idx + 1u64, dst)
+        },
+        false -> {
+        }
+    }
+}
+
+// 1:1 with `retirement::extend_canonical_premises` (returns new length).
+public machine extend_canonical_premises(
+    retained: @mutable [u64],
+    ret_len: u64,
+    additional: @[u64],
+    add_len: u64,
+    scratch: @mutable [u64]
+) -> u64
+    requires ret_len <= retained.length
+    requires add_len <= additional.length
+    requires scratch.length <= retained.length
+    ensures result <= retained.length
+    terminates?
+{
+    transition add_len == 0u64 {
+        true -> ret_len,
+        false -> {
+            transition contains_sorted_loop(@retained[..], ret_len, 0u64, additional, add_len, 0u64) {
+                true -> ret_len,
+                false -> {
+                    let merged: u64 = merge_sorted_loop(@retained[..], ret_len, 0u64, additional, add_len, 0u64, scratch, 0u64);
+                    copy_u64_loop(@scratch[..], merged, 0u64, retained);
+                    merged
+                }
+            }
+        }
+    }
+}
+
+machine retain_common_loop(
+    retained: @mutable [u64],
+    ret_len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    incoming: @[u64],
+    inc_len: u64,
+    inc_pos: u64
+) -> u64
+    requires ret_len <= retained.length
+    requires read_idx <= ret_len
+    requires write_idx <= read_idx
+    requires inc_len <= incoming.length
+    requires inc_pos <= inc_len
+    ensures result <= ret_len
+    terminates?
+{
+    transition read_idx < ret_len {
+        true -> {
+            let v: u64 = retained[read_idx];
+            let next_pos: u64 = advance_to_ge_loop(incoming, inc_len, inc_pos, v);
+            transition next_pos < inc_len {
+                true -> {
+                    transition incoming[next_pos] == v {
+                        true -> {
+                            retained[write_idx] = v;
+                            retain_common_loop(retained, ret_len, read_idx + 1u64, write_idx + 1u64, incoming, inc_len, next_pos)
+                        },
+                        false -> retain_common_loop(retained, ret_len, read_idx + 1u64, write_idx, incoming, inc_len, next_pos)
+                    }
+                },
+                false -> retain_common_loop(retained, ret_len, read_idx + 1u64, write_idx, incoming, inc_len, next_pos)
+            }
+        },
+        false -> write_idx
+    }
+}
+
+// 1:1 with `retirement::retain_common_premises`.
+public machine retain_common_premises(
+    retained: @mutable [u64],
+    ret_len: u64,
+    incoming: @[u64],
+    inc_len: u64
+) -> u64
+    requires ret_len <= retained.length
+    requires inc_len <= incoming.length
+    ensures result <= ret_len
+    terminates?
+{
+    transition ret_len == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition inc_len == 0u64 {
+                true -> 0u64,
+                false -> retain_common_loop(retained, ret_len, 0u64, 0u64, incoming, inc_len, 0u64)
+            }
+        }
+    }
+}
+
+machine retain_captured_loop(
+    incoming: @mutable [u64],
+    inc_len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    local: @[u64],
+    local_len: u64,
+    lpos: u64,
+    common: @[u64],
+    common_len: u64,
+    cpos: u64
+) -> u64
+    requires inc_len <= incoming.length
+    requires read_idx <= inc_len
+    requires write_idx <= read_idx
+    requires local_len <= local.length
+    requires lpos <= local_len
+    requires common_len <= common.length
+    requires cpos <= common_len
+    ensures result <= inc_len
+    terminates?
+{
+    transition read_idx < inc_len {
+        true -> {
+            let v: u64 = incoming[read_idx];
+            let nl: u64 = advance_to_ge_loop(local, local_len, lpos, v);
+            let nc: u64 = advance_to_ge_loop(common, common_len, cpos, v);
+            let in_local: bool = nl < local_len && local[nl] == v;
+            let in_common: bool = nc < common_len && common[nc] == v;
+            transition in_local || in_common {
+                true -> {
+                    incoming[write_idx] = v;
+                    retain_captured_loop(incoming, inc_len, read_idx + 1u64, write_idx + 1u64, local, local_len, nl, common, common_len, nc)
+                },
+                false -> retain_captured_loop(incoming, inc_len, read_idx + 1u64, write_idx, local, local_len, nl, common, common_len, nc)
+            }
+        },
+        false -> write_idx
+    }
+}
+
+// 1:1 with `retirement::retain_captured_premises`.
+public machine retain_captured_premises(
+    incoming: @mutable [u64],
+    inc_len: u64,
+    local: @[u64],
+    local_len: u64,
+    common: @[u64],
+    common_len: u64
+) -> u64
+    requires inc_len <= incoming.length
+    requires local_len <= local.length
+    requires common_len <= common.length
+    ensures result <= inc_len
+    terminates?
+{
+    transition inc_len == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition local_len == 0u64 && common_len == 0u64 {
+                true -> 0u64,
+                false -> retain_captured_loop(incoming, inc_len, 0u64, 0u64, local, local_len, 0u64, common, common_len, 0u64)
+            }
+        }
+    }
+}
+
+machine retain_non_overlapping_obs_loop(
+    obs_overlaps: @[bool],
+    obs_count: u64,
+    idx: u64,
+    kept: u64
+) -> u64
+    requires obs_count <= obs_overlaps.length
+    requires idx <= obs_count
+    requires kept <= idx
+    ensures result <= obs_count
+    terminates?
+{
+    transition idx < obs_count {
+        true -> {
+            transition obs_overlaps[idx] {
+                true -> retain_non_overlapping_obs_loop(obs_overlaps, obs_count, idx + 1u64, kept),
+                false -> retain_non_overlapping_obs_loop(obs_overlaps, obs_count, idx + 1u64, kept + 1u64)
+            }
+        },
+        false -> kept
+    }
+}
+
+machine retain_quals_loop(
+    quals: @mutable [u64],
+    qual_len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    content_independent: @[u64],
+    ci_len: u64
+) -> u64
+    requires qual_len <= quals.length
+    requires read_idx <= qual_len
+    requires write_idx <= read_idx
+    requires ci_len <= content_independent.length
+    ensures result <= qual_len
+    terminates?
+{
+    transition read_idx < qual_len {
+        true -> {
+            let d: u64 = quals[read_idx];
+            transition binary_search_u64_loop(content_independent, ci_len, d, 0u64, ci_len) {
+                true -> {
+                    quals[write_idx] = d;
+                    retain_quals_loop(quals, qual_len, read_idx + 1u64, write_idx + 1u64, content_independent, ci_len)
+                },
+                false -> retain_quals_loop(quals, qual_len, read_idx + 1u64, write_idx, content_independent, ci_len)
+            }
+        },
+        false -> write_idx
+    }
+}
+
+machine retain_proj_loop(
+    proj: @mutable [ProjectedQualRow],
+    proj_len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    write_path_len: u64,
+    content_independent: @[u64],
+    ci_len: u64
+) -> u64
+    requires proj_len <= proj.length
+    requires read_idx <= proj_len
+    requires write_idx <= read_idx
+    requires ci_len <= content_independent.length
+    ensures result <= proj_len
+    terminates?
+{
+    transition read_idx < proj_len {
+        true -> {
+            let row: ProjectedQualRow = proj[read_idx];
+            let keep: bool = !row.overlaps_write || (write_path_len > row.path_len && row.is_strict_ancestor_of_write && binary_search_u64_loop(
+                content_independent,
+                ci_len,
+                row.domain,
+                0u64,
+                ci_len
+            ));
+            transition keep {
+                true -> {
+                    proj[write_idx] = row;
+                    retain_proj_loop(proj, proj_len, read_idx + 1u64, write_idx + 1u64, write_path_len, content_independent, ci_len)
+                },
+                false -> retain_proj_loop(proj, proj_len, read_idx + 1u64, write_idx, write_path_len, content_independent, ci_len)
+            }
+        },
+        false -> write_idx
+    }
+}
+
+machine retain_quals_if_ci(
+    quals: @mutable [u64],
+    qual_len: u64,
+    content_independent: @[u64],
+    ci_len: u64
+) -> u64
+    requires qual_len <= quals.length
+    requires ci_len <= content_independent.length
+    ensures result <= qual_len
+    terminates?
+{
+    transition ci_len == 0u64 {
+        true -> 0u64,
+        false -> retain_quals_loop(quals, qual_len, 0u64, 0u64, content_independent, ci_len)
+    }
+}
+
+// 1:1 with `retirement::retire`, including whole-root (`write_path_len == 0`) fast path.
+public machine retire_contract(
+    write_path_len: u64,
+    content_independent: @[u64],
+    ci_len: u64,
+    obs_overlaps: @[bool],
+    obs_count: u64,
+    quals: @mutable [u64],
+    qual_len: u64,
+    proj: @mutable [ProjectedQualRow],
+    proj_len: u64
+) -> RetireCounts
+    requires ci_len <= content_independent.length
+    requires obs_count <= obs_overlaps.length
+    requires qual_len <= quals.length
+    requires proj_len <= proj.length
+    terminates?
+{
+    transition write_path_len == 0u64 {
+        true -> RetireCounts { obs_kept: 0u64, quals_kept: 0u64, proj_kept: 0u64 },
+        false -> {
+            let obs_kept: u64 = retain_non_overlapping_obs_loop(obs_overlaps, obs_count, 0u64, 0u64);
+            let quals_kept: u64 = retain_quals_if_ci(quals, qual_len, content_independent, ci_len);
+            let proj_kept: u64 = retain_proj_loop(proj, proj_len, 0u64, 0u64, write_path_len, content_independent, ci_len);
+            RetireCounts {
+                obs_kept: obs_kept,
+                quals_kept: quals_kept,
+                proj_kept: proj_kept
+            }
+        }
+    }
+}
+
+// 1:1 with `retirement::observe_scalar` single-slot transition decision.
+public machine classify_scalar_observation(
+    comparable: bool,
+    has_existing: bool,
+    existing: ObservationSlot,
+    new_value_key: u64,
+    new_value_type: u8
+) -> ObserveResult
+    terminates?
+{
+    transition comparable && has_existing {
+        true -> {
+            transition existing.has_value {
+                true -> {
+                    transition existing.value_type == new_value_type {
+                        true -> {
+                            transition existing.value_key != new_value_key {
+                                true -> ObserveResult {
+                                        action: OBS_ACTION_EMIT_EQUAL,
+                                        previous_value_key: existing.value_key
+                                    },
+                                false -> ObserveResult { action: OBS_ACTION_NONE, previous_value_key: 0u64 }
+                            }
+                        },
+                        false -> ObserveResult { action: OBS_ACTION_REPLACE, previous_value_key: 0u64 }
+                    }
+                },
+                false -> {
+                    transition existing.has_entry && existing.entry_type == new_value_type {
+                        true -> ObserveResult { action: OBS_ACTION_UPGRADE_ENTRY, previous_value_key: 0u64 },
+                        false -> ObserveResult { action: OBS_ACTION_REPLACE, previous_value_key: 0u64 }
+                    }
+                }
+            }
+        },
+        false -> ObserveResult { action: OBS_ACTION_REPLACE, previous_value_key: 0u64 }
+    }
+}
+
+machine last_referent_loop(
+    steps: @[u8],
+    idx: u64,
+    found: bool,
+    last_pos: u64
+) -> u64
+    requires idx <= steps.length
+    terminates?
+{
+    transition idx < steps.length {
+        true -> {
+            transition steps[idx] == STEP_REFERENT {
+                true -> last_referent_loop(steps, idx + 1u64, true, idx),
+                false -> last_referent_loop(steps, idx + 1u64, found, last_pos)
+            }
+        },
+        false -> {
+            transition found {
+                true -> last_pos,
+                false -> 18446744073709551615u64
+            }
+        }
+    }
+}
+
+// Returns the prefix length before the last `Referent` crossing, or `u64::MAX`
+// when no referent crossing exists (`writes_provider_referent`).
+public machine provider_referent_prefix_len(
+    steps: @[u8]
+) -> u64
+    terminates?
+{
+    last_referent_loop(steps, 0u64, false, 0u64)
+}

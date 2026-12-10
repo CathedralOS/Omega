@@ -31,6 +31,9 @@ pub(crate) fn extend_canonical_premises<Additional: Borrow<semantic_vocabulary::
     retained: &mut Vec<semantic_vocabulary::Proposition>,
     additional: &[Additional],
 ) {
+    if additional.is_empty() {
+        return;
+    }
     let mut existing = retained.iter().peekable();
     let introduces_premise = additional
         .iter()
@@ -64,6 +67,13 @@ pub(super) fn retain_common_snapshot(
     retained: &mut Arc<Vec<SharedPremise>>,
     incoming: &[SharedPremise],
 ) -> bool {
+    if retained.is_empty() {
+        return false;
+    }
+    if incoming.is_empty() {
+        Arc::make_mut(retained).clear();
+        return true;
+    }
     let mut remaining = incoming.iter().peekable();
     let unchanged = retained
         .iter()
@@ -91,6 +101,13 @@ pub(super) fn retain_common_premises<
     retained: &mut Vec<Retained>,
     incoming: &[Incoming],
 ) -> bool {
+    if retained.is_empty() {
+        return false;
+    }
+    if incoming.is_empty() {
+        retained.clear();
+        return true;
+    }
     let previous = retained.len();
     let mut remaining = incoming
         .iter()
@@ -111,6 +128,13 @@ pub(super) fn retain_captured_premises<
     local: &[Local],
     common: &[Common],
 ) {
+    if incoming.is_empty() {
+        return;
+    }
+    if local.is_empty() && common.is_empty() {
+        incoming.clear();
+        return;
+    }
     let mut local = local
         .iter()
         .map(Borrow::<semantic_vocabulary::Proposition>::borrow)
@@ -160,6 +184,12 @@ pub(super) fn retire(
     path: &[StructuralPathSegment],
     scalar_path: &[crate::descriptors::descriptor_lifetimes::DescriptorPathSegment],
 ) {
+    if path.is_empty() {
+        contract.scalar_observations.clear();
+        contract.qualifications.clear();
+        contract.projected_qualifications.clear();
+        return;
+    }
     contract.scalar_observations.retain(|observation| {
         !observation.path.starts_with(scalar_path) && !scalar_path.starts_with(&observation.path)
     });
@@ -167,9 +197,11 @@ pub(super) fn retire(
     // A write beneath an already installed restriction does not issue
     // a new membership. Exact/ancestor replacement still retires it;
     // only the incoming value's checked transfer can supply it again.
-    contract
-        .qualifications
-        .retain(|domain| !path.is_empty() && survives(*domain));
+    if content_independent.is_empty() {
+        contract.qualifications.clear();
+    } else {
+        contract.qualifications.retain(|domain| survives(*domain));
+    }
     contract.projected_qualifications.retain(|row| {
         !crate::structural_paths_may_overlap(&row.path, path)
             || (path.len() > row.path.len()
@@ -309,15 +341,18 @@ pub(super) fn writes_incoming_bytes(
             else {
                 return false;
             };
+            if *access == StructuralAccess::Owned {
+                return false;
+            }
             let Ok(path) = projection.captured_address_path() else {
                 return false;
             };
-            *access != StructuralAccess::Owned
-                && crate::runtime_structural_path_tip(types.iter(), *structural_type, &path)
-                    .is_some_and(|selected| match &selected.shape {
-                        StructuralTypeShape::ByteSequence(bytes) => bytes.is_borrowed(),
-                        _ => false,
-                    })
+            crate::runtime_structural_path_tip(types.iter(), *structural_type, &path).is_some_and(
+                |selected| match &selected.shape {
+                    StructuralTypeShape::ByteSequence(bytes) => bytes.is_borrowed(),
+                    _ => false,
+                },
+            )
         })
 }
 
@@ -352,18 +387,45 @@ pub(super) fn retain_private_grants(
     state: &mut PayloadContracts,
     unexposed: impl Fn(PlaceId) -> bool,
 ) {
+    let mut type_index = None;
     for (root, contract) in &mut state.0 {
-        let private = unexposed(*root)
+        if contract.scalar_observations.is_empty()
+            && contract.qualifications.is_empty()
+            && contract.projected_qualifications.is_empty()
+        {
+            continue;
+        }
+        let private = !content_independent.is_empty()
+            && unexposed(*root)
             && machine
                 .place_definition(*root)
                 .is_some_and(DescriptorDefinition::has_independent_storage);
+        if !private {
+            let contract = Arc::make_mut(contract);
+            contract.scalar_observations.clear();
+            contract.qualifications.clear();
+            contract.projected_qualifications.clear();
+            continue;
+        }
         let keep = |domain: &semantic_vocabulary::StructuralDomainId| {
-            private && content_independent.binary_search(domain).is_ok()
+            content_independent.binary_search(domain).is_ok()
         };
         let carrier = contract.carrier;
+        if contract.projected_qualifications.is_empty() {
+            if contract.scalar_observations.is_empty() && contract.qualifications.iter().all(keep) {
+                continue;
+            }
+            let contract = Arc::make_mut(contract);
+            contract.scalar_observations.clear();
+            contract.qualifications.retain(keep);
+            continue;
+        }
+        let index = type_index.get_or_insert_with(|| {
+            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
+        });
         let keep_projection = |row: &terminal_psi::StructuralPathQualification| {
             keep(&row.domain)
-                && crate::canonical_inline_region(types.iter(), carrier, &row.path).is_some()
+                && crate::canonical_inline_region(&*index, carrier, &row.path).is_some()
         };
         if contract.scalar_observations.is_empty()
             && contract.qualifications.iter().all(keep)
@@ -485,6 +547,9 @@ pub(super) fn retire_payload_premises<Premise: Borrow<semantic_vocabulary::Propo
     premises: &mut Vec<Premise>,
     definitions: &[semantic_vocabulary::ValueId],
 ) {
+    if premises.is_empty() || definitions.is_empty() {
+        return;
+    }
     premises.retain(|premise| survives_payload_retirement(premise.borrow(), definitions));
 }
 
