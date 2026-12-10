@@ -1,0 +1,184 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/{boundary_reach.rs,resources.rs}`.
+// Boundary service reach sets and offered storage resource capabilities.
+
+use fields.omg as fld;
+
+// --- Nonzero Normalized Identities ------------------------------------------
+
+public data NonZeroIdentity [copy] {
+    valid: bool;
+    id: u64;
+}
+
+public machine boundary_service_reach_id_new(
+    id: u64
+) -> NonZeroIdentity
+    reaches none
+{
+    transition id == 0u64 {
+        true -> NonZeroIdentity { valid: false, id: 0u64 },
+        _ -> NonZeroIdentity { valid: true, id: id }
+    }
+}
+
+public machine resource_profile_receipt_id_new(
+    id: u64
+) -> NonZeroIdentity
+    reaches none
+{
+    transition id == 0u64 {
+        true -> NonZeroIdentity { valid: false, id: 0u64 },
+        _ -> NonZeroIdentity { valid: true, id: id }
+    }
+}
+
+// --- BoundaryReach (sorted deduplicated slice operations) -------------------
+
+public machine reach_contains(
+    sorted_services: @[u64],
+    service: u64
+) -> bool
+    reaches none
+{
+    scan(sorted_services, service, 0u64)
+
+    machine scan(
+        s: @[u64],
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= s.length
+        reaches none
+        terminates by s.length - idx
+    {
+        transition {
+            idx >= s.length -> false,
+            s[idx] == target -> true,
+            s[idx] > target -> false,
+            _ -> scan(s, target, idx + 1u64)
+        }
+    }
+}
+
+public machine reach_contains_all(
+    granted: @[u64],
+    required: @[u64]
+) -> bool
+    reaches none
+{
+    check(granted, required, 0u64)
+
+    machine check(
+        granted: @[u64],
+        required: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= required.length
+        reaches none
+        terminates by required.length - idx
+    {
+        transition {
+            idx >= required.length -> true,
+            reach_contains(granted, required[idx]) -> check(granted, required, idx + 1u64),
+            _ -> false
+        }
+    }
+}
+
+// Two-pointer sorted intersection written into `out`, returning count written.
+public machine reach_intersect(
+    a: @[u64],
+    b: @[u64],
+    out: @mutable [u64]
+) -> u64
+    reaches none
+{
+    merge(a, b, out, 0u64, 0u64, 0u64)
+
+    machine advance_b(
+        b: @[u64],
+        target: u64,
+        ib: u64
+    ) -> u64
+        requires ib <= b.length
+        reaches none
+        terminates by b.length - ib
+    {
+        transition {
+            ib >= b.length -> ib,
+            b[ib] < target -> advance_b(b, target, ib + 1u64),
+            _ -> ib
+        }
+    }
+
+    machine merge(
+        a: @[u64],
+        b: @[u64],
+        out: @mutable [u64],
+        ia: u64,
+        ib: u64,
+        written: u64
+    ) -> u64
+        requires ia <= a.length, ib <= b.length, written <= out.length
+        reaches none
+        terminates by a.length - ia
+    {
+        transition ia < a.length && ib < b.length && written < out.length {
+            true -> {
+                let target: u64 = a[ia];
+                let jb: u64 = advance_b(b, target, ib);
+                transition {
+                    jb >= b.length -> written,
+                    b[jb] == target -> {
+                        out[written] = target;
+                        merge(a, b, out, ia + 1u64, jb + 1u64, written + 1u64)
+                    },
+                    _ -> merge(a, b, out, ia + 1u64, jb, written)
+                }
+            },
+            _ -> written
+        }
+    }
+}
+
+// --- Resource Capabilities --------------------------------------------------
+
+public const STABLE_CAP_NONE: u8 = 0u8;
+public const STABLE_CAP_READ: u8 = 1u8;
+public const STABLE_CAP_WRITE: u8 = 2u8;
+public const STABLE_CAP_READ_WRITE: u8 = 3u8;
+
+public machine stable_cap_permits(
+    cap: u8,
+    read: bool,
+    write: bool
+) -> bool
+    reaches none
+{
+    (!read || cap == STABLE_CAP_READ || cap == STABLE_CAP_READ_WRITE) && (!write || cap == STABLE_CAP_WRITE || cap == STABLE_CAP_READ_WRITE)
+}
+
+public machine stable_cap_any(
+    cap: u8
+) -> bool
+    reaches none
+{
+    cap != STABLE_CAP_NONE
+}
+
+public const EXT_BEHAVIOR_NONE: u8 = 0u8;
+public const EXT_BEHAVIOR_REPEATABLE: u8 = 1u8;
+public const EXT_BEHAVIOR_DESTRUCTIVE: u8 = 2u8;
+
+public const PEER_EXCLUSIVE: u8 = 0u8;
+public const PEER_HOSTILE_SHARED: u8 = 1u8;
+
+public data TransferRule [copy] {
+    width_bits: u16;
+    alignment_bytes: u64;
+}
+
+public data AtomicTransferRule [copy] {
+    transfer: TransferRule;
+    operations: |fld|::AtomicPermissions;
+}

@@ -1,0 +1,173 @@
+// Requirement-based tests for `source/subsystems/compiler/psi/access/policies/`.
+// Mirrors Rust tests in `observation.rs` plus unit contracts for `access_operations`, `fields`, and `resources`.
+
+use access_operations.omg as ao;
+use fields.omg as fld;
+use observation.omg as obs;
+use resources.omg as res;
+
+public trait PsiAccessPoliciesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_access_operations_and_polarities()
+    satisfies PsiAccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let rd: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_READ);
+    let wr: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_WRITE);
+    let tk: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_TAKE);
+    let at_ld: |ao|::AtomicAccessOperation = |ao|::atomic_op_single(|ao|::ATOMIC_OP_LOAD, |ao|::MEM_RECEIVE);
+    let at_st: |ao|::AtomicAccessOperation = |ao|::atomic_op_single(|ao|::ATOMIC_OP_STORE, |ao|::MEM_PUBLISH);
+    let at_cx1: |ao|::AtomicAccessOperation = |ao|::atomic_op_single_attempt(|ao|::OBSERVATION_OBSERVING, |ao|::MEM_RECEIVE_PUBLISH, |ao|::MEM_RECEIVE);
+    let at_tx1: |ao|::AtomicAccessOperation = |ao|::atomic_op_single_attempt(|ao|::OBSERVATION_NON_OBSERVING, |ao|::MEM_GLOBAL_ORDER, |ao|::MEM_RECEIVE);
+
+    let rw_rd: |ao|::ReadsAndWrites = |ao|::access_op_reads_and_writes(rd);
+    let rw_wr: |ao|::ReadsAndWrites = |ao|::access_op_reads_and_writes(wr);
+    let rw_tk: |ao|::ReadsAndWrites = |ao|::access_op_reads_and_writes(tk);
+    let rw_ald: |ao|::ReadsAndWrites = |ao|::access_op_reads_and_writes(|ao|::access_op_atomic(at_ld));
+    let rw_ast: |ao|::ReadsAndWrites = |ao|::access_op_reads_and_writes(|ao|::access_op_atomic(at_st));
+    let rw_acx1: |ao|::ReadsAndWrites = |ao|::access_op_reads_and_writes(|ao|::access_op_atomic(at_cx1));
+
+    let c_cx1: |ao|::SingleAttemptCustodyResult = |ao|::atomic_op_single_attempt_custody(at_cx1);
+    let c_tx1: |ao|::SingleAttemptCustodyResult = |ao|::atomic_op_single_attempt_custody(at_tx1);
+    let c_ld: |ao|::SingleAttemptCustodyResult = |ao|::atomic_op_single_attempt_custody(at_ld);
+
+    let p_cx1: |ao|::AtomicOrderingPlan = |ao|::atomic_op_ordering_plan(at_cx1);
+    let p_ld: |ao|::AtomicOrderingPlan = |ao|::atomic_op_ordering_plan(at_ld);
+
+    require_true(rw_rd.reads && !rw_rd.writes && !rw_wr.reads && rw_wr.writes && rw_tk.reads && rw_tk.writes && rw_ald.reads && !rw_ald.writes
+        && !rw_ast.reads && rw_ast.writes && rw_acx1.reads && rw_acx1.writes && |ao|::access_op_receiver_polarity(rd) == |ao|::POLARITY_SHARED
+        && |ao|::access_op_receiver_polarity(wr) == |ao|::POLARITY_EXCLUSIVE && |ao|::access_op_receiver_polarity(|ao|::access_op_atomic(at_st)) == |ao|::POLARITY_SHARED
+        && c_cx1.found && c_cx1.outcome_identity == |ao|::OUTCOME_COMPARE_EXCHANGE_ONCE && c_tx1.found && c_tx1.outcome_identity == |ao|::OUTCOME_TRY_EXCHANGE_ONCE
+        && !c_ld.found && p_cx1.tag == |ao|::PLAN_COMPARE_EXCHANGE_ONCE && p_cx1.success == |ao|::MEM_RECEIVE_PUBLISH && p_cx1.failure == |ao|::MEM_RECEIVE
+        && p_ld.tag == |ao|::PLAN_LOAD && p_ld.success == |ao|::MEM_RECEIVE);
+}
+
+machine test_field_permissions_bitmask_and_stored_flags()
+    satisfies PsiAccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_empty();
+    let granted_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD | |fld|::AP_BIT_STORE | |fld|::AP_BIT_SWAP);
+    let req_ok_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD | |fld|::AP_BIT_SWAP);
+    let req_bad_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD | |fld|::AP_BIT_FETCH_ADD);
+
+    let sp: |fld|::StablePermissions = |fld|::StablePermissions { read: false, take: true, write: false, swap: true };
+    let sup: |fld|::SupplyRequirements = |fld|::stable_perms_supply_requirements(sp);
+    let flg: |fld|::StoredStableFlags = |fld|::stable_perms_stored_flags(sp);
+    let dec: |fld|::StablePermissionsResult = |fld|::stable_perms_from_stored_flags(flg.reads, flg.writes);
+    let bad_dec: |fld|::StablePermissionsResult = |fld|::stable_perms_from_stored_flags(4u8, 0u8);
+    let reg_ok: |fld|::AccessPermissionsResult = |fld|::access_perms_from_region_flags(true, false, 3u8);
+    let reg_bad: |fld|::AccessPermissionsResult = |fld|::access_perms_from_region_flags(true, false, 4u8);
+
+    require_true(!|fld|::atomic_perms_any(empty_ap) && |fld|::atomic_perms_any(granted_ap) && |fld|::atomic_perms_contains(granted_ap, req_ok_ap)
+        && !|fld|::atomic_perms_contains(granted_ap, req_bad_ap) && sup.needs_read && sup.needs_write && flg.reads == 2u8 && flg.writes == 2u8
+        && dec.valid && !dec.perms.read && dec.perms.take && !dec.perms.write && dec.perms.swap && !bad_dec.valid && |fld|::stable_perms_operation_count(sp) == 2u64
+        && reg_ok.valid && reg_ok.perms.read && reg_ok.perms.write && reg_ok.perms.swap && !reg_bad.valid);
+}
+
+// 1:1 port of `observation.rs::tests::stored_domain_observations_preserve_existing_snapshots`
+machine test_observation_demand_codec_and_canonical_order()
+    satisfies PsiAccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let ext_take_wr: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_TAKE, true);
+    let stored: |obs|::StoredObservationPermissions = |obs|::demand_stored_permissions(ext_take_wr);
+    let restored: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(stored.tag, stored.flags);
+
+    let st_swap: |obs|::ObservationDemand = |obs|::demand_stable(true, false, true, true);
+    let stored_swap: |obs|::StoredObservationPermissions = |obs|::demand_stored_permissions(st_swap);
+    let restored_swap: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(stored_swap.tag, stored_swap.flags);
+
+    let ext_take: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_TAKE, false);
+    let ext_read: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_READ, false);
+
+    // Invalid combinations fail closed (swap flag set, external read+take both set, atomic with read set).
+    let bad_swap_flag: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(
+        0u8,
+        |fld|::AccessPermissions {
+            read: true,
+            take: false,
+            write: false,
+            swap: true,
+            atomic: |fld|::atomic_perms_empty()
+        }
+    );
+    let bad_ext_both: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(
+        1u8,
+        |fld|::AccessPermissions {
+            read: true,
+            take: true,
+            write: false,
+            swap: false,
+            atomic: |fld|::atomic_perms_empty()
+        }
+    );
+    let bad_atomic_read: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(
+        2u8,
+        |fld|::AccessPermissions {
+            read: true,
+            take: false,
+            write: false,
+            swap: false,
+            atomic: |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD)
+        }
+    );
+
+    require_true(stored.tag == 1u8 && !stored.flags.read && stored.flags.take && stored.flags.write && restored.valid && |obs|::demand_same(
+        restored.demand,
+        ext_take_wr
+    ) && stored_swap.tag == 3u8 && restored_swap.valid && |obs|::demand_same(restored_swap.demand, st_swap) && |obs|::demand_cmp(ext_take, ext_read) == 0u8
+        && |obs|::demand_any(ext_take_wr) && !|obs|::demand_any(|obs|::demand_stable(false, false, false, false)) && !bad_swap_flag.valid && !bad_ext_both.valid
+        && !bad_atomic_read.valid);
+}
+
+machine test_boundary_reach_and_resource_capabilities()
+    satisfies PsiAccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable a: [u64; 3];
+    a[0] = 2u64;
+    a[1] = 5u64;
+    a[2] = 9u64;
+    mutable b: [u64; 3];
+    b[0] = 1u64;
+    b[1] = 5u64;
+    b[2] = 9u64;
+    mutable req: [u64; 2];
+    req[0] = 2u64;
+    req[1] = 9u64;
+    mutable out: [u64; 4];
+
+    let inter_len: u64 = |res|::reach_intersect(@a[..], @b[..], @mutable out[..]);
+    let inter_ok: bool = inter_len == 2u64 && out[0] == 5u64 && out[1] == 9u64;
+
+    require_true(!|res|::boundary_service_reach_id_new(0u64).valid && |res|::boundary_service_reach_id_new(7u64).valid && !|res|::resource_profile_receipt_id_new(0u64).valid
+        && |res|::reach_contains(@a[..], 5u64) && !|res|::reach_contains(@a[..], 4u64) && |res|::reach_contains_all(@a[..], @req[..]) && !|res|::reach_contains_all(
+        @b[..],
+        @req[..]
+    ) && inter_ok && |res|::stable_cap_permits(|res|::STABLE_CAP_READ_WRITE, true, true) && |res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, false)
+        && !|res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, true) && !|res|::stable_cap_any(|res|::STABLE_CAP_NONE) && |res|::stable_cap_any(|res|::STABLE_CAP_WRITE));
+}

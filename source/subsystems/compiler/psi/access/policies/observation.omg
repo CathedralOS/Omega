@@ -1,0 +1,215 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/observation.rs`.
+// Observation demands, snapshot-compatible stored permission codec, and canonical ordering.
+
+use fields.omg as fld;
+
+public const DEMAND_STABLE: u8 = 0u8;
+public const DEMAND_EXTERNAL: u8 = 1u8;
+public const DEMAND_ATOMIC: u8 = 2u8;
+
+public data ObservationDemand [copy] {
+    kind: u8;
+    stable_read: bool;
+    stable_take: bool;
+    stable_write: bool;
+    stable_swap: bool;
+    ext_read: u8;
+    ext_write: bool;
+    atomic: |fld|::AtomicPermissions;
+}
+
+public data StoredObservationPermissions [copy] {
+    tag: u8;
+    flags: |fld|::AccessPermissions;
+}
+
+public data ObservationDemandResult [copy] {
+    valid: bool;
+    demand: ObservationDemand;
+}
+
+public machine demand_stable(
+    read: bool,
+    take: bool,
+    write: bool,
+    swap: bool
+) -> ObservationDemand
+    reaches none
+{
+    ObservationDemand {
+        kind: DEMAND_STABLE,
+        stable_read: read,
+        stable_take: take,
+        stable_write: write,
+        stable_swap: swap,
+        ext_read: |fld|::EXT_READ_NONE,
+        ext_write: false,
+        atomic: |fld|::atomic_perms_empty()
+    }
+}
+
+public machine demand_external(
+    read: u8,
+    write: bool
+) -> ObservationDemand
+    reaches none
+{
+    ObservationDemand {
+        kind: DEMAND_EXTERNAL,
+        stable_read: false,
+        stable_take: false,
+        stable_write: false,
+        stable_swap: false,
+        ext_read: read,
+        ext_write: write,
+        atomic: |fld|::atomic_perms_empty()
+    }
+}
+
+public machine demand_atomic(
+    ops: |fld|::AtomicPermissions
+) -> ObservationDemand
+    reaches none
+{
+    ObservationDemand {
+        kind: DEMAND_ATOMIC,
+        stable_read: false,
+        stable_take: false,
+        stable_write: false,
+        stable_swap: false,
+        ext_read: |fld|::EXT_READ_NONE,
+        ext_write: false,
+        atomic: ops
+    }
+}
+
+public machine demand_same(
+    a: ObservationDemand,
+    b: ObservationDemand
+) -> bool
+    reaches none
+{
+    transition a.kind != b.kind {
+        true -> false,
+        _ -> {
+            transition {
+                a.kind == DEMAND_STABLE ->
+                    (a.stable_read == b.stable_read && a.stable_take == b.stable_take && a.stable_write == b.stable_write && a.stable_swap == b.stable_swap),
+                a.kind == DEMAND_EXTERNAL -> (a.ext_read == b.ext_read && a.ext_write == b.ext_write),
+                _ -> (a.atomic.mask == b.atomic.mask)
+            }
+        }
+    }
+}
+
+public machine demand_any(
+    d: ObservationDemand
+) -> bool
+    reaches none
+{
+    transition {
+        d.kind == DEMAND_STABLE -> (d.stable_read || d.stable_take || d.stable_write || d.stable_swap),
+        d.kind == DEMAND_EXTERNAL -> (d.ext_read != |fld|::EXT_READ_NONE || d.ext_write),
+        _ -> |fld|::atomic_perms_any(d.atomic)
+    }
+}
+
+public machine demand_stored_permissions(
+    d: ObservationDemand
+) -> StoredObservationPermissions
+    reaches none
+{
+    transition {
+        d.kind == DEMAND_STABLE -> {
+            let tag: u8 = match d.stable_swap {
+                true -> 3u8,
+                _ -> 0u8
+            };
+            StoredObservationPermissions {
+                tag: tag,
+                flags: |fld|::AccessPermissions {
+                    read: d.stable_read,
+                    take: d.stable_take,
+                    write: d.stable_write,
+                    swap: false,
+                    atomic: |fld|::atomic_perms_empty()
+                }
+            }
+        },
+        d.kind == DEMAND_EXTERNAL ->
+            StoredObservationPermissions {
+                tag: 1u8,
+                flags: |fld|::AccessPermissions {
+                    read: d.ext_read == |fld|::EXT_READ_READ,
+                    take: d.ext_read == |fld|::EXT_READ_TAKE,
+                    write: d.ext_write,
+                    swap: false,
+                    atomic: |fld|::atomic_perms_empty()
+                }
+            },
+        _ ->
+            StoredObservationPermissions {
+                tag: 2u8,
+                flags: |fld|::AccessPermissions {
+                    read: false,
+                    take: false,
+                    write: false,
+                    swap: false,
+                    atomic: d.atomic
+                }
+            }
+    }
+}
+
+public machine demand_from_stored_permissions(
+    tag: u8,
+    flags: |fld|::AccessPermissions
+) -> ObservationDemandResult
+    reaches none
+{
+    let has_atomic: bool = |fld|::atomic_perms_any(flags.atomic);
+    transition {
+        flags.swap -> ObservationDemandResult {
+                valid: false,
+                demand: demand_stable(false, false, false, false)
+            },
+        (tag == 0u8 || tag == 3u8) && !has_atomic ->
+            ObservationDemandResult {
+                valid: true,
+                demand: demand_stable(flags.read, flags.take, flags.write, tag == 3u8)
+            },
+        tag == 1u8 && !has_atomic && !(flags.read && flags.take) -> {
+            let ext_read: u8 = match flags.read {
+                true -> |fld|::EXT_READ_READ,
+                _ ->
+                    match flags.take {
+                        true -> |fld|::EXT_READ_TAKE,
+                        _ -> |fld|::EXT_READ_NONE
+                    }
+            };
+            ObservationDemandResult { valid: true, demand: demand_external(ext_read, flags.write) }
+        },
+        tag == 2u8 && !(flags.read || flags.take || flags.write) -> ObservationDemandResult { valid: true, demand: demand_atomic(flags.atomic) },
+        _ -> ObservationDemandResult {
+                valid: false,
+                demand: demand_stable(false, false, false, false)
+            }
+    }
+}
+
+// Canonical comparison matching `Ord for ObservationDemand`: compares `(tag, flags)` lexicographically.
+// Returns 0 if a < b, 1 if a == b, 2 if a > b.
+public machine demand_cmp(
+    a: ObservationDemand,
+    b: ObservationDemand
+) -> u8
+    reaches none
+{
+    let sa: StoredObservationPermissions = demand_stored_permissions(a);
+    let sb: StoredObservationPermissions = demand_stored_permissions(b);
+    transition {
+        sa.tag < sb.tag -> 0u8,
+        sa.tag > sb.tag -> 2u8,
+        _ -> |fld|::access_perms_cmp(sa.flags, sb.flags)
+    }
+}

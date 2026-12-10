@@ -1,0 +1,233 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/access_operations.rs`.
+// Access operations, borrow polarities, and atomic access ordering plans.
+
+public const POLARITY_SHARED: u8 = 0u8;
+public const POLARITY_EXCLUSIVE: u8 = 1u8;
+
+public const MEM_NO_ORDERING: u8 = 0u8;
+public const MEM_RECEIVE: u8 = 1u8;
+public const MEM_PUBLISH: u8 = 2u8;
+public const MEM_RECEIVE_PUBLISH: u8 = 3u8;
+public const MEM_GLOBAL_ORDER: u8 = 4u8;
+
+public const ATTEMPT_DECISIVE: u8 = 0u8;
+public const ATTEMPT_SINGLE_ATTEMPT: u8 = 1u8;
+
+public const OBSERVATION_OBSERVING: u8 = 0u8;
+public const OBSERVATION_NON_OBSERVING: u8 = 1u8;
+
+public const OUTCOME_COMPARE_EXCHANGE: u8 = 0u8;
+public const OUTCOME_COMPARE_EXCHANGE_ONCE: u8 = 1u8;
+public const OUTCOME_TRY_EXCHANGE: u8 = 2u8;
+public const OUTCOME_TRY_EXCHANGE_ONCE: u8 = 3u8;
+
+public const PLAN_LOAD: u8 = 0u8;
+public const PLAN_STORE: u8 = 1u8;
+public const PLAN_READ_MODIFY_WRITE: u8 = 2u8;
+public const PLAN_SWAP: u8 = 3u8;
+public const PLAN_COMPARE_EXCHANGE: u8 = 4u8;
+public const PLAN_COMPARE_EXCHANGE_ONCE: u8 = 5u8;
+
+public const ATOMIC_OP_LOAD: u8 = 0u8;
+public const ATOMIC_OP_STORE: u8 = 1u8;
+public const ATOMIC_OP_FETCH_ADD: u8 = 2u8;
+public const ATOMIC_OP_FETCH_SUB: u8 = 3u8;
+public const ATOMIC_OP_FETCH_XOR: u8 = 4u8;
+public const ATOMIC_OP_FETCH_OR: u8 = 5u8;
+public const ATOMIC_OP_FETCH_AND: u8 = 6u8;
+public const ATOMIC_OP_SWAP: u8 = 7u8;
+public const ATOMIC_OP_COMPARE_EXCHANGE: u8 = 8u8;
+public const ATOMIC_OP_COMPARE_EXCHANGE_ONCE: u8 = 9u8;
+public const ATOMIC_OP_TRY_EXCHANGE_ONCE: u8 = 10u8;
+
+public data AtomicAccessOperation [copy] {
+    kind: u8;
+    success: u8;
+    failure: u8;
+}
+
+public data AtomicOrderingPlan [copy] {
+    tag: u8;
+    success: u8;
+    failure: u8;
+}
+
+public data SingleAttemptCustodyResult [copy] {
+    found: bool;
+    attempt: u8;
+    observation: u8;
+    outcome_identity: u8;
+}
+
+public machine atomic_op_single(
+    kind: u8,
+    ordering: u8
+) -> AtomicAccessOperation
+    reaches none
+{
+    AtomicAccessOperation { kind: kind, success: ordering, failure: MEM_NO_ORDERING }
+}
+
+public machine atomic_op_single_attempt(
+    observation: u8,
+    success: u8,
+    failure: u8
+) -> AtomicAccessOperation
+    reaches none
+{
+    transition observation == OBSERVATION_OBSERVING {
+        true -> AtomicAccessOperation {
+                kind: ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+                success: success,
+                failure: failure
+            },
+        _ -> AtomicAccessOperation {
+                kind: ATOMIC_OP_TRY_EXCHANGE_ONCE,
+                success: success,
+                failure: failure
+            }
+    }
+}
+
+public machine atomic_op_receiver_polarity(
+    op: AtomicAccessOperation
+) -> u8
+    reaches none
+{
+    let _o: AtomicAccessOperation = op;
+    POLARITY_SHARED
+}
+
+public machine atomic_op_single_attempt_custody(
+    op: AtomicAccessOperation
+) -> SingleAttemptCustodyResult
+    reaches none
+{
+    transition {
+        op.kind == ATOMIC_OP_COMPARE_EXCHANGE_ONCE ->
+            SingleAttemptCustodyResult {
+                found: true,
+                attempt: ATTEMPT_SINGLE_ATTEMPT,
+                observation: OBSERVATION_OBSERVING,
+                outcome_identity: OUTCOME_COMPARE_EXCHANGE_ONCE
+            },
+        op.kind == ATOMIC_OP_TRY_EXCHANGE_ONCE ->
+            SingleAttemptCustodyResult {
+                found: true,
+                attempt: ATTEMPT_SINGLE_ATTEMPT,
+                observation: OBSERVATION_NON_OBSERVING,
+                outcome_identity: OUTCOME_TRY_EXCHANGE_ONCE
+            },
+        _ ->
+            SingleAttemptCustodyResult {
+                found: false,
+                attempt: ATTEMPT_DECISIVE,
+                observation: OBSERVATION_OBSERVING,
+                outcome_identity: OUTCOME_COMPARE_EXCHANGE
+            }
+    }
+}
+
+public machine atomic_op_ordering_plan(
+    op: AtomicAccessOperation
+) -> AtomicOrderingPlan
+    reaches none
+{
+    transition {
+        op.kind == ATOMIC_OP_LOAD -> AtomicOrderingPlan {
+                tag: PLAN_LOAD,
+                success: op.success,
+                failure: MEM_NO_ORDERING
+            },
+        op.kind == ATOMIC_OP_STORE -> AtomicOrderingPlan {
+                tag: PLAN_STORE,
+                success: op.success,
+                failure: MEM_NO_ORDERING
+            },
+        op.kind >= ATOMIC_OP_FETCH_ADD && op.kind <= ATOMIC_OP_FETCH_AND ->
+            AtomicOrderingPlan {
+                tag: PLAN_READ_MODIFY_WRITE,
+                success: op.success,
+                failure: MEM_NO_ORDERING
+            },
+        op.kind == ATOMIC_OP_SWAP -> AtomicOrderingPlan {
+                tag: PLAN_SWAP,
+                success: op.success,
+                failure: MEM_NO_ORDERING
+            },
+        op.kind == ATOMIC_OP_COMPARE_EXCHANGE -> AtomicOrderingPlan {
+                tag: PLAN_COMPARE_EXCHANGE,
+                success: op.success,
+                failure: op.failure
+            },
+        _ -> AtomicOrderingPlan {
+                tag: PLAN_COMPARE_EXCHANGE_ONCE,
+                success: op.success,
+                failure: op.failure
+            }
+    }
+}
+
+// --- AccessOperation --------------------------------------------------------
+
+public const ACCESS_OP_READ: u8 = 0u8;
+public const ACCESS_OP_TAKE: u8 = 1u8;
+public const ACCESS_OP_WRITE: u8 = 2u8;
+public const ACCESS_OP_COMPOUND_MUTATION: u8 = 3u8;
+public const ACCESS_OP_ATOMIC: u8 = 4u8;
+public const ACCESS_OP_SWAP: u8 = 5u8;
+
+public data AccessOperation [copy] {
+    kind: u8;
+    atomic_op: AtomicAccessOperation;
+}
+
+public data ReadsAndWrites [copy] {
+    reads: bool;
+    writes: bool;
+}
+
+public machine access_op_simple(
+    kind: u8
+) -> AccessOperation
+    reaches none
+{
+    AccessOperation {
+        kind: kind,
+        atomic_op: atomic_op_single(ATOMIC_OP_LOAD, MEM_NO_ORDERING)
+    }
+}
+
+public machine access_op_atomic(
+    atomic_op: AtomicAccessOperation
+) -> AccessOperation
+    reaches none
+{
+    AccessOperation { kind: ACCESS_OP_ATOMIC, atomic_op: atomic_op }
+}
+
+public machine access_op_reads_and_writes(
+    op: AccessOperation
+) -> ReadsAndWrites
+    reaches none
+{
+    transition {
+        op.kind == ACCESS_OP_READ -> ReadsAndWrites { reads: true, writes: false },
+        op.kind == ACCESS_OP_WRITE -> ReadsAndWrites { reads: false, writes: true },
+        op.kind == ACCESS_OP_ATOMIC && op.atomic_op.kind == ATOMIC_OP_LOAD -> ReadsAndWrites { reads: true, writes: false },
+        op.kind == ACCESS_OP_ATOMIC && op.atomic_op.kind == ATOMIC_OP_STORE -> ReadsAndWrites { reads: false, writes: true },
+        _ -> ReadsAndWrites { reads: true, writes: true }
+    }
+}
+
+public machine access_op_receiver_polarity(
+    op: AccessOperation
+) -> u8
+    reaches none
+{
+    transition {
+        op.kind == ACCESS_OP_READ -> POLARITY_SHARED,
+        op.kind == ACCESS_OP_ATOMIC -> atomic_op_receiver_polarity(op.atomic_op),
+        _ -> POLARITY_EXCLUSIVE
+    }
+}
