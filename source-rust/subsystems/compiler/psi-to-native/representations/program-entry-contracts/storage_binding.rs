@@ -61,20 +61,20 @@ impl SelectedProgramStorageEntryPlan {
                 "target program-storage entry has no exact arrival requirement identity".into(),
             ));
         }
-        let matching_methods = schema
-            .declaration
-            .methods
-            .iter()
-            .filter(|method| {
-                schema.declaration.identities.id_at(&requirement_identity)
-                    == Some(method.requirement_identity)
-            })
-            .collect::<Vec<_>>();
-        let [method] = matching_methods.as_slice() else {
+        let target_id = schema.declaration.identities.id_at(&requirement_identity);
+        let mut matched_method = None;
+        let mut match_count = 0usize;
+        if let Some(target_id) = target_id {
+            for method in &schema.declaration.methods {
+                if method.requirement_identity == target_id {
+                    matched_method = Some(method);
+                    match_count += 1;
+                }
+            }
+        }
+        let Some(method) = matched_method.filter(|_| match_count == 1) else {
             return Err(ProgramStorageEntryDiagnostic(format!(
-                "target program-storage entry schema retains {} copies of exact arrival requirement `{}`",
-                matching_methods.len(),
-                requirement_identity,
+                "target program-storage entry schema retains {match_count} copies of exact arrival requirement `{requirement_identity}`",
             )));
         };
         if method.requirement_owner != expected_owner || method.name != expected_method {

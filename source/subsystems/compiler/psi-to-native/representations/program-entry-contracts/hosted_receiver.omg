@@ -1,0 +1,212 @@
+// Hosted receiver profile support, target physical contract row lookup,
+// ABI argument register selection, and runtime position lookup.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/hosted_receiver.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+
+// Calling-convention argument register tags for hosted receivers.
+public const REG_NONE: u8 = 0;
+public const REG_X86_RDI: u8 = 1;
+public const REG_X86_RSI: u8 = 2;
+public const REG_X86_RDX: u8 = 3;
+public const REG_X86_RCX: u8 = 4;
+public const REG_X86_R8: u8 = 5;
+public const REG_X86_R9: u8 = 6;
+public const REG_WIN64_STACK_32: u8 = 7;
+public const REG_AARCH64_X0: u8 = 16; // X0..X7 encoded as 16 + ordinal
+
+public data PhysicalContractTargetRow [copy] {
+    supported: bool;
+    profile: u8;
+    param_count: u8;
+}
+
+public data RecipeLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine supports_hosted_receiver_profile(
+    profile: u8
+) -> bool
+    terminates?
+{
+    profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_X64
+        || profile == |tp|::PROFILE_WINDOWS_ARM64
+}
+
+public machine physical_contract_row(
+    target: |tp|::NativeTarget
+) -> PhysicalContractTargetRow
+    terminates?
+{
+    match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+        true -> PhysicalContractTargetRow {
+                supported: true,
+                profile: |tp|::PROFILE_MACOS_ARM64,
+                param_count: 4u8
+            },
+        _ ->
+            match |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
+                true -> PhysicalContractTargetRow {
+                        supported: true,
+                        profile: |tp|::PROFILE_MACOS_X64,
+                        param_count: 4u8
+                    },
+                _ ->
+                    match |tp|::native_target_eq(target, |tp|::target_linux_x64()) {
+                        true -> PhysicalContractTargetRow {
+                                supported: true,
+                                profile: |tp|::PROFILE_LINUX_X64,
+                                param_count: 1u8
+                            },
+                        _ ->
+                            match |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
+                                true -> PhysicalContractTargetRow {
+                                        supported: true,
+                                        profile: |tp|::PROFILE_LINUX_ARM64,
+                                        param_count: 1u8
+                                    },
+                                _ ->
+                                    match |tp|::native_target_eq(target, |tp|::target_windows_x64()) {
+                                        true -> PhysicalContractTargetRow {
+                                                supported: true,
+                                                profile: |tp|::PROFILE_WINDOWS_X64,
+                                                param_count: 0u8
+                                            },
+                                        _ ->
+                                            match |tp|::native_target_eq(target, |tp|::target_windows_arm64()) {
+                                                true -> PhysicalContractTargetRow {
+                                                        supported: true,
+                                                        profile: |tp|::PROFILE_WINDOWS_ARM64,
+                                                        param_count: 0u8
+                                                    },
+                                                _ ->
+                                                    match |tp|::native_target_eq(target, |tp|::target_wasm32_wasi()) {
+                                                        true ->
+                                                            PhysicalContractTargetRow {
+                                                                supported: true,
+                                                                profile: |tp|::PROFILE_WASM32_WASI,
+                                                                param_count: 0u8
+                                                            },
+                                                        _ ->
+                                                            match |tp|::native_target_eq(target, |tp|::target_wasm32_freestanding()) {
+                                                                true ->
+                                                                    PhysicalContractTargetRow {
+                                                                        supported: true,
+                                                                        profile: |tp|::PROFILE_WASM32_FREESTANDING,
+                                                                        param_count: 0u8
+                                                                    },
+                                                                _ ->
+                                                                    match |tp|::native_target_eq(target, |tp|::target_wasm32_wasi_p2()) {
+                                                                        true ->
+                                                                            PhysicalContractTargetRow {
+                                                                                supported: true,
+                                                                                profile: |tp|::PROFILE_WASM32_WASI_P2,
+                                                                                param_count: 0u8
+                                                                            },
+                                                                        _ ->
+                                                                            match |tp|::native_target_eq(target, |tp|::target_wasm64_wasi()) {
+                                                                                true ->
+                                                                                    PhysicalContractTargetRow {
+                                                                                        supported: true,
+                                                                                        profile: |tp|::PROFILE_WASM64_WASI,
+                                                                                        param_count: 0u8
+                                                                                    },
+                                                                                _ ->
+                                                                                    match |tp|::native_target_eq(target, |tp|::target_wasm64_freestanding()) {
+                                                                                        true ->
+                                                                                            PhysicalContractTargetRow {
+                                                                                                supported: true,
+                                                                                                profile: |tp|::PROFILE_WASM64_FREESTANDING,
+                                                                                                param_count: 0u8
+                                                                                            },
+                                                                                        _ ->
+                                                                                            PhysicalContractTargetRow {
+                                                                                                supported: false,
+                                                                                                profile: |tp|::PROFILE_NONE,
+                                                                                                param_count: 0u8
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine linux_x64_argument_register(
+    ordinal: u64
+) -> u8
+    terminates?
+{
+    match ordinal {
+        0 -> REG_X86_RDI,
+        1 -> REG_X86_RSI,
+        2 -> REG_X86_RDX,
+        3 -> REG_X86_RCX,
+        4 -> REG_X86_R8,
+        5 -> REG_X86_R9,
+        _ -> REG_NONE
+    }
+}
+
+public machine receiver_pointer_slot(
+    target: |tp|::NativeTarget,
+    ordinal: u64
+) -> u8
+    terminates?
+{
+    match |tp|::native_target_eq(target, |tp|::target_windows_x64()) {
+        true ->
+            match ordinal {
+                0 -> REG_X86_RCX,
+                1 -> REG_X86_RDX,
+                2 -> REG_X86_R8,
+                3 -> REG_X86_R9,
+                4 -> REG_WIN64_STACK_32,
+                _ -> REG_NONE
+            },
+        _ ->
+            match target.architecture == |tp|::ARCH_AARCH64 {
+                true ->
+                    match ordinal < 8 {
+                        true -> REG_AARCH64_X0 + (ordinal as u8),
+                        _ -> REG_NONE
+                    },
+                _ -> linux_x64_argument_register(ordinal)
+            }
+    }
+}
+
+public machine recipe_index_for_runtime_position(
+    runtime_positions: @[u32],
+    ordinal: u64
+) -> RecipeLookup
+    terminates?
+{
+    scan(runtime_positions, ordinal, 0)
+
+    machine scan(
+        rps: @[u32],
+        ord: u64,
+        i: u64
+    ) -> RecipeLookup
+        requires i <= rps.length
+        terminates?
+    {
+        transition i < rps.length {
+            true ->
+                match (rps[i] as u64) == ord {
+                    true -> RecipeLookup { found: true, index: i },
+                    _ -> scan(rps, ord, i + 1)
+                },
+            _ -> RecipeLookup { found: false, index: 0 }
+        }
+    }
+}

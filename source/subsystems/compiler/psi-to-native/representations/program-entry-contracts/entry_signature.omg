@@ -1,0 +1,460 @@
+// Source-independent declaration, Extent layout validation, and v4 BLAKE3
+// signature identity for a selected `ProgramEntry` slot.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/entry_signature.rs` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/entry_contract.omg as ec;
+
+// ProgramStorageEntryRootRole tags (1..=5, matching v4 identity wire tags).
+public const ROLE_IMAGE: u8 = 1;
+public const ROLE_INITIAL_STORAGE: u8 = 2;
+public const ROLE_EFI_BOOT_SESSION: u8 = 3;
+public const ROLE_EFI_SYSTEM_TABLE: u8 = 4;
+public const ROLE_PROCESS_ARGUMENTS: u8 = 5;
+
+// ProgramEntryExtentFieldRole tags (1..=2).
+public const EXTENT_FIELD_BASE: u8 = 1;
+public const EXTENT_FIELD_LENGTH: u8 = 2;
+
+// Validation status codes.
+public const SIG_OK: u8 = 0;
+public const SIG_INVALID_CONTRACT: u8 = 1;
+public const SIG_ARGUMENTS_MISMATCH: u8 = 2;
+public const SIG_INVALID_PARAMETER: u8 = 3;
+public const SIG_INVALID_EXTENT_LAYOUT: u8 = 4;
+public const SIG_INVALID_SPAN: u8 = 5;
+
+const U64_MAX: u64 = 18446744073709551615;
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ValueShape [copy] {
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data ExtentFieldLayout [copy] {
+    role: u8;
+    byte_offset: u16;
+    shape: ValueShape;
+}
+
+public data ExtentValueLayout [copy] {
+    shape: ValueShape;
+    base: ExtentFieldLayout;
+    length: ExtentFieldLayout;
+}
+
+public data VisibleParameterSig [copy] {
+    role: u8;
+    visible_parameter_index: u64;
+    type_identity: TextSpan;
+    value_shape: ValueShape;
+    has_extent: bool;
+    extent: ExtentValueLayout;
+    is_const: bool;
+    is_mutable: bool;
+}
+
+public data ExpectedSlotParam [copy] {
+    role: u8;
+    requirement_parameter: u64;
+}
+
+public data EntrySlotDecl [copy] {
+    owner_profile: u8;
+    schema: u8;
+    slot_name: TextSpan;
+    semantic_arrival_requirement: TextSpan;
+    has_physical_arrival_requirement: bool;
+    physical_arrival_requirement: TextSpan;
+    physical_contract_package: u8; // 0 = None, 1..=12 = ENTRY_PKG_*
+    has_boundary_schema: bool;
+    boundary_schema: TextSpan;
+    physical_calling_convention: u8; // 0 = None, 1..=5 = CC_*
+    semantic_calling_convention: u8; // 0 = None, 1..=5 = CC_*
+}
+
+public data EntryResultSig [copy] {
+    is_value: bool;
+    type_identity: TextSpan;
+    value_shape: ValueShape;
+}
+
+public data EntrySignatureHeader [copy] {
+    slot: EntrySlotDecl;
+    declaration: TextSpan;
+    machine_name: TextSpan;
+    state_name: TextSpan;
+    normalized_callable_identity: TextSpan;
+    result: EntryResultSig;
+}
+
+public machine shape_eq(
+    a: ValueShape,
+    b: ValueShape
+) -> bool
+    terminates?
+{
+    a.byte_size == b.byte_size && a.alignment == b.alignment
+}
+
+public machine is_power_of_two_u16(
+    v: u16
+) -> bool
+    terminates?
+{
+    v != 0u16 && (v & (v - 1u16)) == 0u16
+}
+
+public machine canonical_extent_layout(
+) -> ExtentValueLayout
+    terminates?
+{
+    let scalar: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
+    ExtentValueLayout {
+        shape: ValueShape { byte_size: 16u32, alignment: 8u16 },
+        base: ExtentFieldLayout { role: EXTENT_FIELD_BASE, byte_offset: 0u16, shape: scalar },
+        length: ExtentFieldLayout { role: EXTENT_FIELD_LENGTH, byte_offset: 8u16, shape: scalar }
+    }
+}
+
+public machine validate_extent_value_layout(
+    layout: ExtentValueLayout
+) -> u8
+    terminates?
+{
+    let scalar: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
+    let record: ValueShape = ValueShape { byte_size: 16u32, alignment: 8u16 };
+    match shape_eq(layout.shape, record) && layout.base.role == EXTENT_FIELD_BASE && layout.base.byte_offset == 0u16 && shape_eq(layout.base.shape, scalar)
+            && layout.length.role == EXTENT_FIELD_LENGTH && layout.length.byte_offset == 8u16 && shape_eq(layout.length.shape, scalar) {
+        true -> SIG_OK,
+        _ -> SIG_INVALID_EXTENT_LAYOUT
+    }
+}
+
+machine span_in_bounds(
+    s: TextSpan,
+    buf_len: u64
+) -> bool
+    terminates?
+{
+    s.start <= buf_len && s.len <= buf_len - s.start && s.start <= U64_MAX - s.len
+}
+
+public machine validate_entry_signature(
+    header: EntrySignatureHeader,
+    expected_params: @[ExpectedSlotParam],
+    params: @[VisibleParameterSig],
+    text: @[u8]
+) -> u8
+    terminates?
+{
+    let is_uefi_physical: bool = header.slot.schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE;
+    let scalar8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
+    let result_valid: bool = match header.result.is_value {
+        false -> !is_uefi_physical,
+        true ->
+            is_uefi_physical && header.result.type_identity.len > 0 && span_in_bounds(header.result.type_identity, text.length) && shape_eq(
+                header.result.value_shape,
+                scalar8
+            )
+    };
+    let slot_valid: bool = |tp|::profile_is_valid(header.slot.owner_profile);
+    match !slot_valid || header.machine_name.len == 0 || header.state_name.len == 0 || header.normalized_callable_identity.len == 0 || !span_in_bounds(
+            header.declaration,
+            text.length
+        ) || !span_in_bounds(header.machine_name, text.length) || !span_in_bounds(header.state_name, text.length) || !span_in_bounds(
+            header.normalized_callable_identity,
+            text.length
+        ) || !result_valid {
+        true -> SIG_INVALID_CONTRACT,
+        _ ->
+            match params.length != expected_params.length {
+                true -> SIG_ARGUMENTS_MISMATCH,
+                _ -> check_params(header.slot.schema, expected_params, params, text, 0)
+            }
+    }
+
+    machine check_params(
+        schema: u8,
+        exp: @[ExpectedSlotParam],
+        ps: @[VisibleParameterSig],
+        t: @[u8],
+        i: u64
+    ) -> u8
+        requires exp.length == ps.length
+        requires i <= ps.length
+        terminates?
+    {
+        transition i < ps.length {
+            true -> {
+                let p: VisibleParameterSig = ps[i];
+                let e: ExpectedSlotParam = exp[i];
+                match p.visible_parameter_index != i || p.role != e.role {
+                    true -> SIG_ARGUMENTS_MISMATCH,
+                    _ -> {
+                        let s8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
+                        let s16: ValueShape = ValueShape { byte_size: 16u32, alignment: 8u16 };
+                        let layout_ok: bool = match schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                            true -> !p.has_extent && shape_eq(p.value_shape, s16),
+                            _ ->
+                                match schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE {
+                                    true -> !p.has_extent && shape_eq(p.value_shape, s8),
+                                    _ -> p.has_extent && validate_extent_value_layout(p.extent) == SIG_OK && shape_eq(p.extent.shape, p.value_shape)
+                                }
+                        };
+                        match p.type_identity.len == 0 || !span_in_bounds(p.type_identity, t.length) || p.value_shape.byte_size == 0u32 || !is_power_of_two_u16(p.value_shape.alignment)
+                                || p.is_const || p.is_mutable || !layout_ok {
+                            true -> SIG_INVALID_PARAMETER,
+                            _ -> check_params(schema, exp, ps, t, i + 1)
+                        }
+                    }
+                }
+            },
+            _ -> SIG_OK
+        }
+    }
+}
+
+machine signature_schema_domain(
+) -> [u8; 40]
+    terminates?
+{
+    [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        112u8,
+        114u8,
+        111u8,
+        103u8,
+        114u8,
+        97u8,
+        109u8,
+        45u8,
+        101u8,
+        110u8,
+        116u8,
+        114u8,
+        121u8,
+        46u8,
+        115u8,
+        111u8,
+        117u8,
+        114u8,
+        99u8,
+        101u8,
+        45u8,
+        115u8,
+        105u8,
+        103u8,
+        110u8,
+        97u8,
+        116u8,
+        117u8,
+        114u8,
+        101u8,
+        46u8,
+        118u8,
+        52u8,
+        0u8
+    ]
+}
+
+machine dde_span(
+    enc: @mutable |de|::DomainDigestEncoder,
+    s: TextSpan,
+    text: @[u8]
+)
+    terminates?
+{
+    match s.start <= text.length && s.len <= text.length - s.start && s.start <= U64_MAX - s.len {
+        true -> |de|::dde_bytes(enc, @text[s.start..s.start + s.len]),
+        _ -> |de|::dde_u64(enc, 0)
+    }
+}
+
+machine dde_optional_span(
+    enc: @mutable |de|::DomainDigestEncoder,
+    is_some: bool,
+    s: TextSpan,
+    text: @[u8]
+)
+    terminates?
+{
+    match is_some {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            dde_span(enc, s, text);
+        },
+        _ -> |de|::dde_byte(enc, 0u8)
+    }
+}
+
+machine dde_shape(
+    enc: @mutable |de|::DomainDigestEncoder,
+    shape: ValueShape
+)
+    terminates?
+{
+    |de|::dde_u32(enc, shape.byte_size);
+    |de|::dde_u16(enc, shape.alignment);
+}
+
+machine schema_wire_tag(
+    schema: u8
+) -> u8
+    terminates?
+{
+    match schema {
+        0u8 -> 1u8, // HostedApplication
+        1u8 -> 2u8, // ProgramStorageApplication
+        3u8 -> 3u8, // UefiPhysicalImage
+        2u8 -> 4u8, // LinuxCliApplication
+        _ -> 0u8
+    }
+}
+
+machine expected_params_are_identity_projection(
+    expected: @[ExpectedSlotParam]
+) -> bool
+    terminates?
+{
+    scan(expected, 0)
+
+    machine scan(
+        es: @[ExpectedSlotParam],
+        i: u64
+    ) -> bool
+        requires i <= es.length
+        terminates?
+    {
+        transition i < es.length {
+            true ->
+                match es[i].requirement_parameter == i {
+                    true -> scan(es, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Streaming BLAKE3 v4 source signature identity matching
+// `SelectedProgramEntrySignature::identity` byte-for-byte with zero allocation.
+public machine compute_signature_identity(
+    header: EntrySignatureHeader,
+    expected_params: @[ExpectedSlotParam],
+    params: @[VisibleParameterSig],
+    text: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    mutable enc: |de|::DomainDigestEncoder;
+    let domain: [u8; 40] = signature_schema_domain();
+    |de|::dde_init(@mutable enc, @domain[..]);
+    dde_span(@mutable enc, header.declaration, text);
+    |de|::dde_bytes(@mutable enc, |tp|::profile_target_name(header.slot.owner_profile));
+    dde_span(@mutable enc, header.slot.slot_name, text);
+    |de|::dde_byte(@mutable enc, schema_wire_tag(header.slot.schema));
+    dde_span(@mutable enc, header.slot.semantic_arrival_requirement, text);
+    dde_optional_span(@mutable enc, header.slot.has_physical_arrival_requirement, header.slot.physical_arrival_requirement, text);
+    match header.slot.physical_contract_package == 0u8 {
+        true -> |de|::dde_byte(@mutable enc, 0u8),
+        _ -> {
+            |de|::dde_byte(@mutable enc, 1u8);
+            |de|::dde_bytes(@mutable enc, |ec|::entry_pkg_manifest_identity(header.slot.physical_contract_package));
+        }
+    };
+    dde_optional_span(@mutable enc, header.slot.has_boundary_schema, header.slot.boundary_schema, text);
+    |de|::dde_byte(@mutable enc, header.slot.physical_calling_convention);
+    |de|::dde_byte(@mutable enc, header.slot.semantic_calling_convention);
+    match expected_params.length == 0 {
+        true -> |de|::dde_byte(@mutable enc, 1u8),
+        _ ->
+            match expected_params_are_identity_projection(expected_params) {
+                true -> |de|::dde_byte(@mutable enc, 2u8),
+                _ -> {
+                    |de|::dde_byte(@mutable enc, 3u8);
+                    |de|::dde_u64(@mutable enc, expected_params.length);
+                    hash_expected_ordinals(@mutable enc, expected_params, 0);
+                }
+            }
+    };
+    dde_span(@mutable enc, header.normalized_callable_identity, text);
+    |de|::dde_u64(@mutable enc, params.length);
+    hash_params(@mutable enc, params, text, 0);
+    match header.result.is_value {
+        false -> |de|::dde_byte(@mutable enc, 1u8),
+        true -> {
+            |de|::dde_byte(@mutable enc, 2u8);
+            dde_span(@mutable enc, header.result.type_identity, text);
+            dde_shape(@mutable enc, header.result.value_shape);
+        }
+    };
+    |de|::dde_finish(@enc)
+
+    machine hash_expected_ordinals(
+        e: @mutable |de|::DomainDigestEncoder,
+        exp: @[ExpectedSlotParam],
+        i: u64
+    )
+        requires i <= exp.length
+        terminates?
+    {
+        transition i < exp.length {
+            true -> {
+                |de|::dde_u64(e, exp[i].requirement_parameter);
+                hash_expected_ordinals(e, exp, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine hash_params(
+        e: @mutable |de|::DomainDigestEncoder,
+        ps: @[VisibleParameterSig],
+        t: @[u8],
+        i: u64
+    )
+        requires i <= ps.length
+        terminates?
+    {
+        transition i < ps.length {
+            true -> {
+                let p: VisibleParameterSig = ps[i];
+                |de|::dde_byte(e, p.role);
+                |de|::dde_u64(e, p.visible_parameter_index);
+                dde_span(e, p.type_identity, t);
+                dde_shape(e, p.value_shape);
+                |de|::dde_bool(e, p.is_const);
+                |de|::dde_bool(e, p.is_mutable);
+                match p.has_extent {
+                    true -> {
+                        dde_shape(e, p.extent.shape);
+                        |de|::dde_byte(e, p.extent.base.role);
+                        |de|::dde_u16(e, p.extent.base.byte_offset);
+                        dde_shape(e, p.extent.base.shape);
+                        |de|::dde_byte(e, p.extent.length.role);
+                        |de|::dde_u16(e, p.extent.length.byte_offset);
+                        dde_shape(e, p.extent.length.shape);
+                    },
+                    _ -> {
+                    }
+                };
+                hash_params(e, ps, t, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}

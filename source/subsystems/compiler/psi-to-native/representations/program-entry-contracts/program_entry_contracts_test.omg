@@ -1,0 +1,234 @@
+// Tests for `program_entry_contracts`: Extent layout, selected entry signature
+// validation & v4 BLAKE3 identity, physical contract checks, hosted receiver
+// ABI tables, and storage entry binding validation.
+
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/entry_contract.omg as ec;
+use entry_signature.omg as es;
+use physical_contract.omg as pc;
+use hosted_receiver.omg as hr;
+use storage_binding.omg as sb;
+
+public trait ProgramEntryContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digests_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(a, b, 0)
+
+    machine scan(
+        x: @[u8; 32],
+        y: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates?
+    {
+        transition i < 32 {
+            true ->
+                match x[i] == y[i] {
+                    true -> scan(x, y, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_entry_signature_and_v4_identity()
+    satisfies ProgramEntryContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ext: |es|::ExtentValueLayout = |es|::canonical_extent_layout();
+    require_true(|es|::validate_extent_value_layout(ext) == |es|::SIG_OK);
+    let bad_ext: |es|::ExtentValueLayout = |es|::ExtentValueLayout {
+        shape: |es|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+        base: |es|::ExtentFieldLayout {
+            role: |es|::EXTENT_FIELD_BASE,
+            byte_offset: 4u16,
+            shape: |es|::ValueShape { byte_size: 8u32, alignment: 8u16 }
+        },
+        length: ext.length
+    };
+    require_true(|es|::validate_extent_value_layout(bad_ext) == |es|::SIG_INVALID_EXTENT_LAYOUT);
+
+    // Shared text table:
+    //   0..14:  "package::entry"
+    //   14..19: "entry"
+    //   19..35: "package::entry()"
+    //   35..49: "other::entry()"
+    //   49..66: "Extent in Granted"
+    //   66..92: "ProgramStorageEntry::enter"
+    let text: [u8; 92] = "package::entryentrypackage::entry()other::entry()Extent in GrantedProgramStorageEntry::enter";
+
+    let uefi_slot: |es|::EntrySlotDecl = |es|::EntrySlotDecl {
+        owner_profile: |tp|::PROFILE_UEFI_X64,
+        schema: |tp|::ENTRY_SCHEMA_PROGRAM_STORAGE_APP,
+        slot_name: |es|::TextSpan { start: 14, len: 5 },
+        semantic_arrival_requirement: |es|::TextSpan { start: 66, len: 26 },
+        has_physical_arrival_requirement: false,
+        physical_arrival_requirement: |es|::TextSpan { start: 0, len: 0 },
+        physical_contract_package: |ec|::ENTRY_PKG_UEFI_X64,
+        has_boundary_schema: false,
+        boundary_schema: |es|::TextSpan { start: 0, len: 0 },
+        physical_calling_convention: |tp|::CC_MICROSOFT_X64,
+        semantic_calling_convention: |tp|::CC_MICROSOFT_X64
+    };
+    let header_a: |es|::EntrySignatureHeader = |es|::EntrySignatureHeader {
+        slot: uefi_slot,
+        declaration: |es|::TextSpan { start: 0, len: 14 },
+        machine_name: |es|::TextSpan { start: 14, len: 5 },
+        state_name: |es|::TextSpan { start: 14, len: 5 },
+        normalized_callable_identity: |es|::TextSpan { start: 19, len: 16 },
+        result: |es|::EntryResultSig {
+            is_value: false,
+            type_identity: |es|::TextSpan { start: 0, len: 0 },
+            value_shape: |es|::ValueShape { byte_size: 0u32, alignment: 0u16 }
+        }
+    };
+    let header_b: |es|::EntrySignatureHeader = |es|::EntrySignatureHeader {
+        slot: uefi_slot,
+        declaration: |es|::TextSpan { start: 0, len: 14 },
+        machine_name: |es|::TextSpan { start: 14, len: 5 },
+        state_name: |es|::TextSpan { start: 14, len: 5 },
+        normalized_callable_identity: |es|::TextSpan { start: 35, len: 14 },
+        result: header_a.result
+    };
+    let exp_params: [|es|::ExpectedSlotParam; 2] = [
+        |es|::ExpectedSlotParam { role: |es|::ROLE_IMAGE, requirement_parameter: 0 },
+        |es|::ExpectedSlotParam { role: |es|::ROLE_INITIAL_STORAGE, requirement_parameter: 1 }
+    ];
+    let p_img: |es|::VisibleParameterSig = |es|::VisibleParameterSig {
+        role: |es|::ROLE_IMAGE,
+        visible_parameter_index: 0,
+        type_identity: |es|::TextSpan { start: 49, len: 17 },
+        value_shape: |es|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+        has_extent: true,
+        extent: ext,
+        is_const: false,
+        is_mutable: false
+    };
+    let p_sto: |es|::VisibleParameterSig = |es|::VisibleParameterSig {
+        role: |es|::ROLE_INITIAL_STORAGE,
+        visible_parameter_index: 1,
+        type_identity: |es|::TextSpan { start: 49, len: 17 },
+        value_shape: |es|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+        has_extent: true,
+        extent: ext,
+        is_const: false,
+        is_mutable: false
+    };
+    let good_params: [|es|::VisibleParameterSig; 2] = [p_img, p_sto];
+    let swapped_params: [|es|::VisibleParameterSig; 2] = [p_sto, p_img];
+
+    require_true(|es|::validate_entry_signature(header_a, @exp_params[..], @good_params[..], @text[..]) == |es|::SIG_OK);
+    require_true(|es|::validate_entry_signature(header_a, @exp_params[..], @swapped_params[..], @text[..]) == |es|::SIG_ARGUMENTS_MISMATCH);
+    require_true(|es|::validate_entry_signature(header_a, @exp_params[..], @good_params[0..1], @text[..]) == |es|::SIG_ARGUMENTS_MISMATCH);
+
+    let d1: [u8; 32] = |es|::compute_signature_identity(header_a, @exp_params[..], @good_params[..], @text[..]);
+    let d1_again: [u8; 32] = |es|::compute_signature_identity(header_a, @exp_params[..], @good_params[..], @text[..]);
+    let d2: [u8; 32] = |es|::compute_signature_identity(header_b, @exp_params[..], @good_params[..], @text[..]);
+    require_true(digests_eq(@d1, @d1_again));
+    require_true(!digests_eq(@d1, @d2));
+}
+
+public machine test_physical_receiver_and_storage_binding()
+    satisfies ProgramEntryContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Physical contract validation (macOS ARM64: 4 params + 1 result)
+    let p_spans: [|es|::TextSpan; 4] = [
+        |es|::TextSpan { start: 0, len: 3 },
+        |es|::TextSpan { start: 3, len: 7 },
+        |es|::TextSpan { start: 3, len: 7 },
+        |es|::TextSpan { start: 3, len: 7 }
+    ];
+    let good_phys: |pc|::PhysicalContractSpec = |pc|::PhysicalContractSpec {
+        owner_profile: |tp|::PROFILE_MACOS_ARM64,
+        slot_recognized: true,
+        slot_physical_requirement_len: 10,
+        slot_physical_package: |ec|::ENTRY_PKG_MACOS_ARM64,
+        digest_package: |ec|::ENTRY_PKG_MACOS_ARM64,
+        slot_physical_cc: |tp|::CC_AAPCS64,
+        expected_cc: |tp|::CC_AAPCS64,
+        expected_policy: 2u8,
+        expected_param_count: 4,
+        expects_result: true,
+        requirement_identity_len: 10,
+        result_type_identity_len: 3,
+        calling_plan_report_fingerprint: 12345,
+        plan_policy: 2u8,
+        plan_param_count: 4,
+        plan_has_result: true
+    };
+    require_true(|pc|::validate_physical_contract(good_phys, @p_spans[..]) == |pc|::PHYS_OK);
+    require_true(|pc|::validate_physical_contract(good_phys, @p_spans[0..2]) == |pc|::PHYS_INCOMPLETE_IDENTITY);
+
+    // Hosted receiver profile support, target rows, and ABI slots
+    require_true(|hr|::supports_hosted_receiver_profile(|tp|::PROFILE_MACOS_ARM64));
+    require_true(|hr|::supports_hosted_receiver_profile(|tp|::PROFILE_WINDOWS_X64));
+    require_true(!|hr|::supports_hosted_receiver_profile(|tp|::PROFILE_UEFI_X64));
+
+    let mac_row: |hr|::PhysicalContractTargetRow = |hr|::physical_contract_row(|tp|::target_macos_arm64());
+    require_true(mac_row.supported && mac_row.profile == |tp|::PROFILE_MACOS_ARM64 && mac_row.param_count == 4u8);
+    let lx_row: |hr|::PhysicalContractTargetRow = |hr|::physical_contract_row(|tp|::target_linux_x64());
+    require_true(lx_row.supported && lx_row.profile == |tp|::PROFILE_LINUX_X64 && lx_row.param_count == 1u8);
+
+    require_true(|hr|::receiver_pointer_slot(|tp|::target_windows_x64(), 0) == |hr|::REG_X86_RCX);
+    require_true(|hr|::receiver_pointer_slot(|tp|::target_windows_x64(), 4) == |hr|::REG_WIN64_STACK_32);
+    require_true(|hr|::receiver_pointer_slot(|tp|::target_macos_arm64(), 3) == |hr|::REG_AARCH64_X0 + 3u8);
+    require_true(|hr|::receiver_pointer_slot(|tp|::target_linux_x64(), 0) == |hr|::REG_X86_RDI);
+
+    let rps: [u32; 3] = [2u32, 0u32, 1u32];
+    let rl: |hr|::RecipeLookup = |hr|::recipe_index_for_runtime_position(@rps[..], 1);
+    require_true(rl.found && rl.index == 2);
+
+    // Storage entry binding validation
+    //   0..26:  "ProgramStorageEntry::enter"
+    //   0..19:  "ProgramStorageEntry"
+    //   21..26: "enter"
+    //   26..38: "Other::enter"
+    let btext: [u8; 38] = "ProgramStorageEntry::enterOther::enter";
+    let bspec: |sb|::StorageBindingSpec = |sb|::StorageBindingSpec {
+        slot_recognized: true,
+        semantic_arrival_requirement: |es|::TextSpan { start: 0, len: 26 },
+        has_boundary_schema: true,
+        boundary_schema: |es|::TextSpan { start: 0, len: 19 },
+        schema_trait_name: |es|::TextSpan { start: 0, len: 19 },
+        requirement_identity: |es|::TextSpan { start: 0, len: 26 }
+    };
+    let good_method: [|sb|::SchemaMethodRow; 1] = [|sb|::SchemaMethodRow { requirement_identity: |es|::TextSpan { start: 0, len: 26 }, requirement_owner: |es|::TextSpan { start: 0, len: 19 }, name: |es|::TextSpan { start: 21, len: 5 } }];
+    let dup_methods: [|sb|::SchemaMethodRow; 2] = [good_method[0], good_method[0]];
+    let drifted_method: [|sb|::SchemaMethodRow; 1] = [|sb|::SchemaMethodRow { requirement_identity: |es|::TextSpan { start: 0, len: 26 }, requirement_owner: |es|::TextSpan { start: 26, len: 5 }, name: |es|::TextSpan { start: 21, len: 5 } }];
+    require_true(|sb|::validate_storage_entry_binding(bspec, @good_method[..], @btext[..]) == |sb|::BIND_OK);
+    require_true(|sb|::validate_storage_entry_binding(bspec, @good_method[0..0], @btext[..]) == |sb|::BIND_METHOD_NOT_UNIQUE);
+    require_true(|sb|::validate_storage_entry_binding(bspec, @dup_methods[..], @btext[..]) == |sb|::BIND_METHOD_NOT_UNIQUE);
+    require_true(|sb|::validate_storage_entry_binding(bspec, @drifted_method[..], @btext[..]) == |sb|::BIND_METHOD_DRIFTED);
+}
