@@ -15,8 +15,11 @@ use build_consent::source_acquisition::local::operations::{
 use build_consent::source_acquisition::local::resolution_observations::{
     VerifiedPackageSourceEntry, VerifiedPackageSourceEntryKind,
 };
-use build_consent::source_acquisition::{GitObjectIdAlgorithm, ImmutableSourceResolution, LocalSourceLimits};
-use std::collections::BTreeMap;
+use build_consent::source_acquisition::{
+    GitObjectIdAlgorithm, ImmutableSourceResolution, LocalSourceLimits,
+};
+
+pub(super) type CapturedSnapshotEntries = Vec<(Vec<u8>, VerifiedPackageSourceEntryKind)>;
 
 pub(super) fn render_resolution(
     output: &mut BoundedOutput,
@@ -74,7 +77,7 @@ fn push_hex_row(
 pub(super) fn capture_snapshot(
     custody: &PackageSourceCustody,
     side: PackageSourcePatchSide,
-) -> Result<BTreeMap<Vec<u8>, VerifiedPackageSourceEntryKind>, PackageSourcePatchError> {
+) -> Result<CapturedSnapshotEntries, PackageSourcePatchError> {
     custody
         .selection_evidence()
         .revalidate()
@@ -95,7 +98,7 @@ pub(super) fn capture_snapshot(
     }
     .map_err(|error| PackageSourcePatchError::SourceCustody { side, error })?;
     let mut metadata_bytes = 0_usize;
-    let mut captured = BTreeMap::new();
+    let mut captured: CapturedSnapshotEntries = Vec::with_capacity(entries.len());
     for VerifiedPackageSourceEntry {
         relative_path,
         kind,
@@ -119,7 +122,19 @@ pub(super) fn capture_snapshot(
                 maximum_bytes: MAXIMUM_METADATA_BYTES_PER_SNAPSHOT,
             });
         }
-        captured.insert(relative_path, kind);
+        if captured
+            .last()
+            .is_none_or(|(last, _)| last.as_slice() < relative_path.as_slice())
+        {
+            captured.push((relative_path, kind));
+        } else {
+            match captured
+                .binary_search_by(|(existing, _)| existing.as_slice().cmp(relative_path.as_slice()))
+            {
+                Ok(position) => captured[position].1 = kind,
+                Err(position) => captured.insert(position, (relative_path, kind)),
+            }
+        }
     }
     Ok(captured)
 }
@@ -127,7 +142,8 @@ pub(super) fn capture_snapshot(
 fn captured_entries(
     tree: &build_consent::source_acquisition::capture::CapturedSourceTree,
     limits: LocalSourceLimits,
-) -> Result<Vec<VerifiedPackageSourceEntry>, build_consent::source_acquisition::SourceResolveError> {
+) -> Result<Vec<VerifiedPackageSourceEntry>, build_consent::source_acquisition::SourceResolveError>
+{
     use build_consent::source_acquisition::SourceResolveError;
     use build_consent::source_acquisition::capture::CapturedSourceNode;
     let mut entries = Vec::new();

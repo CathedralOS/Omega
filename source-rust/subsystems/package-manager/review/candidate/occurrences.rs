@@ -13,14 +13,13 @@ use crate::declarations::{DependencyPurpose, purpose_slot};
 use crate::lock::PackageOccurrenceRoster;
 use crate::resolution::PackageCompilationScope;
 use crate::resolution::graph::{ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure};
+use build_consent::source_acquisition::ImmutableSourceResolution;
 use build_providers::acceptance::AcceptedSemanticBinding;
 use diagnostics::Diagnostic;
 use package_compilation::{
     ConsumedSourceUnit, IndependentComponentDescription, PackageCompilationInputError,
     PackageCompilationInputs, derive_source_consumption_commitment,
 };
-use build_consent::source_acquisition::ImmutableSourceResolution;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::PackageSourceBindings;
@@ -72,8 +71,10 @@ pub(super) struct PackageReviewPass<'pass> {
     packages: Vec<ReviewPackage<'pass>>,
     execution_profile: Option<target::TargetProfile>,
     roster: &'pass PackageOccurrenceRoster,
-    semantic_bindings_by_consumer:
-        &'pass BTreeMap<(PackageKey, DependencyPurpose), Vec<AcceptedSemanticBinding>>,
+    semantic_bindings_by_consumer: &'pass [(
+        (PackageKey, DependencyPurpose),
+        Vec<AcceptedSemanticBinding>,
+    )],
     root_build_snapshot: Option<&'pass BuildSnapshotRequest>,
 }
 
@@ -89,10 +90,10 @@ impl<'pass> PackageReviewPass<'pass> {
         target_closure: &'pass ExactTargetPackageSourceClosure<'_>,
         execution_profile: Option<target::TargetProfile>,
         roster: &'pass PackageOccurrenceRoster,
-        semantic_bindings_by_consumer: &'pass BTreeMap<
+        semantic_bindings_by_consumer: &'pass [(
             (PackageKey, DependencyPurpose),
             Vec<AcceptedSemanticBinding>,
-        >,
+        )],
         root_build_snapshot: Option<&'pass BuildSnapshotRequest>,
     ) -> Result<Self, CompileResolvedPackageReviewsError> {
         let closure = target_closure.source_closure();
@@ -226,8 +227,10 @@ impl<'pass> PackageReviewPass<'pass> {
 struct PackageReviewRound<'pass> {
     closure: &'pass ResolvedPackageSourceClosure,
     execution_profile: Option<target::TargetProfile>,
-    semantic_bindings_by_consumer:
-        &'pass BTreeMap<(PackageKey, DependencyPurpose), Vec<AcceptedSemanticBinding>>,
+    semantic_bindings_by_consumer: &'pass [(
+        (PackageKey, DependencyPurpose),
+        Vec<AcceptedSemanticBinding>,
+    )],
     root_build_snapshot: Option<&'pass BuildSnapshotRequest>,
     source_bindings: &'pass mut PackageSourceBindings,
     reviews: Vec<CompilerIssuedPackageReview>,
@@ -361,8 +364,13 @@ impl<'pass> PackageReviewRound<'pass> {
             .map_err(refused)?;
         let semantic_bindings = self
             .semantic_bindings_by_consumer
-            .get(&(key.clone(), purpose))
-            .cloned()
+            .binary_search_by(|((candidate, candidate_purpose), _)| {
+                candidate
+                    .cmp(key)
+                    .then_with(|| candidate_purpose.cmp(&purpose))
+            })
+            .ok()
+            .map(|index| self.semantic_bindings_by_consumer[index].1.clone())
             .unwrap_or_default();
         let inputs = inputs
             .with_accepted_semantic_bindings(semantic_bindings)

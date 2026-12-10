@@ -40,14 +40,14 @@ use crate::resolution::graph::{
 use crate::resolution::source::{AcquiredBuildSource, BuildSourceAcquisitions};
 use crate::review::CompileResolvedPackageReviewsError;
 use crate::review::{PackageChangeReview, review_package_change_reusing};
-use project_build::build_evaluation_result::CompileFailure;
-use package_compilation::build_execution::BuildSnapshotRequest;
-use platform_custody::record_file::{RecordFileRoot, RootRecordRead};
-use proposal::PendingPackageChange;
 use build_consent::source_acquisition::PrimaryGitChoices;
 use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
 use build_consent::source_acquisition::local::staging::StagedLocalSnapshot;
 use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits, SourceResolver};
+use package_compilation::build_execution::BuildSnapshotRequest;
+use platform_custody::record_file::{RecordFileRoot, RootRecordRead};
+use project_build::build_evaluation_result::CompileFailure;
+use proposal::PendingPackageChange;
 use source_completion_accounting::SourceCompletionAccounting;
 use state::{LIMITS, PROPOSAL, discard, file_failure, read, text, write_proposal};
 use std::fmt;
@@ -338,11 +338,17 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
             // A resolved graph has pinned its revisions. A pre-action pause
             // still needs the update selection the user originally requested.
             refresh: if source.is_some() {
-                Some(Default::default())
+                Some(Vec::new())
             } else {
-                self.updates
-                    .as_ref()
-                    .map(|keys| keys.iter().map(|key| key.identity().digest()).collect())
+                self.updates.as_ref().map(|keys| {
+                    let mut digests: Vec<[u8; 32]> =
+                        keys.iter().map(|key| key.identity().digest()).collect();
+                    if digests.len() > 1 {
+                        digests.sort_unstable();
+                        digests.dedup();
+                    }
+                    digests
+                })
             },
             source,
             build_requests,
@@ -361,7 +367,7 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
     ) -> Result<CommandSourceReview<'workspace, 'storage>, PackageCommandError> {
         let mut rows = self.previous_build_requests();
         let reviewed = if rows.is_empty() {
-            Default::default()
+            Vec::new()
         } else if let Some(mut document) = read(self.files, restricted_build::DOCUMENT)? {
             let decisions = restricted_build::decisions(&rows, text(&document)?)?;
             document.verify_current(LIMITS).map_err(file_failure)?;
@@ -369,14 +375,14 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
         } else {
             // The process can stop after writing the proposal and before
             // writing its review. Recover every finding with a pending vote.
-            let decisions = Default::default();
+            let decisions = Vec::new();
             let document = restricted_build::render(&rows, &decisions)?;
             state::write(self.files, restricted_build::DOCUMENT, &document)?;
             decisions
         };
         let approved = rows
             .iter()
-            .filter(|(key, _)| reviewed.contains(*key))
+            .filter(|(key, _)| reviewed.binary_search(key).is_ok())
             .map(|(key, text)| (*key, text.clone()))
             .collect();
         let phase = restricted_build::BuildPhaseGrants::new(
@@ -415,7 +421,7 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
         }
         self.stage.verify_live_source_unchanged().map_err(failure)?;
         let original = rows.len();
-        rows.extend(phase.findings(site, requests)?);
+        restricted_build::merge_requests(&mut rows, phase.findings(site, requests)?);
         if rows.len() > restricted_build::MAX_REQUESTS {
             return Err(failure("too many restricted Build requests"));
         }

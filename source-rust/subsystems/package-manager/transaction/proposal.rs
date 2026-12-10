@@ -9,7 +9,6 @@ use crate::resolution::graph::{
 };
 use crate::resolution::source::git::workspace::MAX_BUILD_DECLARATION_BYTES;
 use package_compilation::{BuildSourceCaptureObligation, BuildSourceCaptureRequest};
-use std::collections::BTreeSet;
 use target::TargetProfile;
 
 // Proposal sections end with an LF, and every framing fault names its own
@@ -58,7 +57,7 @@ pub(super) struct PendingPackageChange {
     pub original_content: [u8; 32],
     pub proposed_build: String,
     pub source: Option<CanonicalSourceClosureSubject>,
-    pub refresh: Option<BTreeSet<[u8; 32]>>,
+    pub refresh: Option<Vec<[u8; 32]>>,
     pub build_requests: super::restricted_build::Requests,
     pub targets: Vec<TargetProfile>,
     pub build_inputs: Option<BuildSourceCaptureRequest>,
@@ -81,7 +80,7 @@ impl PendingPackageChange {
             .packages()
             .iter()
             .map(|package| package.key())
-            .filter(|key| requested.contains(&key.identity().digest()))
+            .filter(|key| requested.binary_search(&key.identity().digest()).is_ok())
             .cloned()
             .collect::<Vec<_>>();
         if keys.len() != requested.len() {
@@ -204,13 +203,13 @@ impl PendingPackageChange {
                     "refresh-count",
                     CanonicalSourceClosureSubjectLimits::default().maximum_packages,
                 )?;
-                let mut keys = BTreeSet::new();
+                let mut keys = Vec::with_capacity(count);
                 for _ in 0..count {
                     let key = read_digest(reader.field("refresh-key")?)?;
                     if keys.last().is_some_and(|last| last >= &key) {
                         return Err("package update selections must be distinct and ordered".into());
                     }
-                    keys.insert(key);
+                    keys.push(key);
                 }
                 Some(keys)
             }
@@ -218,19 +217,16 @@ impl PendingPackageChange {
         };
         let build_inputs = read_build_inputs(&mut reader)?;
         let proposed_build = reader.section("proposed-build", MAX_BUILD_DECLARATION_BYTES)?;
-        let mut build_requests = super::restricted_build::Requests::new();
         let count_requests =
             reader.count("build-requests", super::restricted_build::MAX_REQUESTS)?;
+        let mut build_requests = Vec::with_capacity(count_requests);
         for _ in 0..count_requests {
             let key = read_digest(reader.field("build-request")?)?;
-            if build_requests
-                .last_key_value()
-                .is_some_and(|(last, _)| last >= &key)
-            {
+            if build_requests.last().is_some_and(|(last, _)| last >= &key) {
                 return Err("Build requests must be distinct and ordered".into());
             }
             let description = reader.section("description", MAXIMUM_TEXT_BYTES)?;
-            build_requests.insert(key, description.to_owned());
+            build_requests.push((key, description.to_owned()));
         }
         let source_limits = CanonicalSourceClosureSubjectLimits::default();
         let source_text = reader.section("source", source_limits.maximum_record_bytes)?;
@@ -378,8 +374,8 @@ mod tests {
             original_content: [2; 32],
             proposed_build: "machine build(builder: @mutable Build) {}".into(),
             source: None,
-            refresh: Some(BTreeSet::from([[7; 32]])),
-            build_requests: [([3; 32], "one restricted Build action".into())].into(),
+            refresh: Some(vec![[7; 32]]),
+            build_requests: vec![([3; 32], "one restricted Build action".into())],
             targets: vec![TargetProfile::CrossPlatformCli],
             build_inputs: None,
         };
@@ -428,7 +424,7 @@ mod tests {
 
     #[test]
     fn a_build_review_pause_keeps_the_requested_update_selection() {
-        for refresh in [None, Some(BTreeSet::new()), Some(BTreeSet::from([[7; 32]]))] {
+        for refresh in [None, Some(Vec::new()), Some(vec![[7; 32]])] {
             let pending = PendingPackageChange {
                 kind: PackageCommandKind::Update,
                 before_build: [1; 32],
@@ -437,7 +433,7 @@ mod tests {
                 proposed_build: "machine build(builder: @mutable Build) {}".into(),
                 source: None,
                 refresh: refresh.clone(),
-                build_requests: [([3; 32], "one restricted Build action".into())].into(),
+                build_requests: vec![([3; 32], "one restricted Build action".into())],
                 targets: vec![TargetProfile::CrossPlatformCli],
                 build_inputs: None,
             };

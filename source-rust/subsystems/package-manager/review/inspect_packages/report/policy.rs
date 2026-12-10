@@ -17,7 +17,7 @@ pub(super) fn render(
     label: &str,
     policy: &PackagePolicyBaseline,
     source: &CanonicalSourceClosureSubject,
-    accepted_restricted_domains: &std::collections::BTreeSet<[u8; 32]>,
+    accepted_restricted_domains: &[[u8; 32]],
     verbose: bool,
 ) -> fmt::Result {
     writeln!(output, "{label}")?;
@@ -63,7 +63,7 @@ pub(super) fn render(
             .ok()
             .is_some_and(|key| {
                 let digest = crate::digest_encoder::content_identity(&key);
-                accepted_restricted_domains.contains(&digest)
+                accepted_restricted_domains.binary_search(&digest).is_ok()
             });
         names.domain(output, domain, was_restricted)?;
     }
@@ -216,16 +216,26 @@ fn critical_authority(
         "  dangerous-authority {} (recorded compiler classifications; not a claim of exercised authority)",
         policy.dangerous_capabilities().len()
     )?;
-    let mut exposed_by: std::collections::BTreeMap<_, std::collections::BTreeSet<_>> = policy
+    let mut exposed_by: Vec<(_, Vec<_>)> = policy
         .dangerous_capabilities()
         .iter()
-        .map(|danger| (danger.service(), Default::default()))
+        .map(|danger| (danger.service(), Vec::new()))
         .collect();
+    if exposed_by.len() > 1 {
+        exposed_by.sort_by_key(|(service, _)| *service);
+        exposed_by.dedup_by_key(|(service, _)| *service);
+    }
     for callable in policy.callables().callables() {
         for service in callable.exposed_services() {
-            if let Some(owners) = exposed_by.get_mut(service) {
-                owners.insert(callable.identity());
+            if let Ok(position) = exposed_by.binary_search_by_key(&service, |(s, _)| *s) {
+                exposed_by[position].1.push(callable.identity());
             }
+        }
+    }
+    for (_, owners) in &mut exposed_by {
+        if owners.len() > 1 {
+            owners.sort_unstable();
+            owners.dedup();
         }
     }
     for danger in policy.dangerous_capabilities() {
@@ -235,8 +245,10 @@ fn critical_authority(
             danger.class(),
             names.service(danger.service())
         )?;
-        for owner in &exposed_by[danger.service()] {
-            writeln!(output, "      exposed by {}", names.name(owner))?;
+        if let Ok(position) = exposed_by.binary_search_by_key(&danger.service(), |(s, _)| *s) {
+            for owner in &exposed_by[position].1 {
+                writeln!(output, "      exposed by {}", names.name(owner))?;
+            }
         }
     }
     writeln!(

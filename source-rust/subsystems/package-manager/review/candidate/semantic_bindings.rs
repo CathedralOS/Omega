@@ -19,7 +19,6 @@ use crate::lock::{PackageCheckedContext, PackageOccurrenceRoster};
 use crate::resolution::graph::ExactTargetPackageSourceClosure;
 use build_providers::acceptance::{AcceptedSemanticBinding, AcceptedSemanticBindingRole};
 use provider_admission::{filesystem_host_permission_rows, time_host_permission_rows};
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsumerScopedSemanticBindingReviewInput {
@@ -54,18 +53,20 @@ impl ConsumerScopedSemanticBindingReviewInput {
     }
 }
 
+pub(super) type ConsumerSemanticBindings = Vec<(
+    (PackageKey, DependencyPurpose),
+    Vec<AcceptedSemanticBinding>,
+)>;
+
 pub(super) fn semantic_bindings_by_consumer(
     target_closure: &ExactTargetPackageSourceClosure<'_>,
     execution_profile: Option<target::TargetProfile>,
     roster: &PackageOccurrenceRoster,
     inputs: &[ConsumerScopedSemanticBindingReviewInput],
-) -> Result<
-    BTreeMap<(PackageKey, DependencyPurpose), Vec<AcceptedSemanticBinding>>,
-    CompileResolvedPackageReviewsError,
-> {
-    let mut seen_roles = BTreeSet::new();
-    let mut bindings_by_consumer =
-        BTreeMap::<(PackageKey, DependencyPurpose), Vec<AcceptedSemanticBinding>>::new();
+) -> Result<ConsumerSemanticBindings, CompileResolvedPackageReviewsError> {
+    let mut seen_roles: Vec<(&PackageKey, DependencyPurpose, AcceptedSemanticBindingRole)> =
+        Vec::with_capacity(inputs.len());
+    let mut bindings_by_consumer: ConsumerSemanticBindings = Vec::new();
     if inputs.is_empty() {
         return Ok(bindings_by_consumer);
     }
@@ -97,18 +98,34 @@ pub(super) fn semantic_bindings_by_consumer(
                 },
             ));
         }
-        if !seen_roles.insert((consumer.clone(), context.purpose(), role)) {
-            return Err(
-                CompileResolvedPackageReviewsError::new(crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
-                    consumer: consumer.clone(),
-                    role,
-                }),
-            );
+        let role_key = (consumer, context.purpose(), role);
+        match seen_roles.binary_search(&role_key) {
+            Ok(_) => {
+                return Err(CompileResolvedPackageReviewsError::new(
+                    crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
+                        consumer: consumer.clone(),
+                        role,
+                    },
+                ));
+            }
+            Err(position) => seen_roles.insert(position, role_key),
         }
-        bindings_by_consumer
-            .entry((consumer.clone(), context.purpose()))
-            .or_default()
-            .push(input.binding().clone());
+        match bindings_by_consumer.binary_search_by(|((candidate, purpose), _)| {
+            candidate
+                .cmp(consumer)
+                .then_with(|| purpose.cmp(&context.purpose()))
+        }) {
+            Ok(position) => bindings_by_consumer[position]
+                .1
+                .push(input.binding().clone()),
+            Err(position) => bindings_by_consumer.insert(
+                position,
+                (
+                    (consumer.clone(), context.purpose()),
+                    vec![input.binding().clone()],
+                ),
+            ),
+        }
     }
     Ok(bindings_by_consumer)
 }

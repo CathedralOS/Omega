@@ -5,7 +5,6 @@ use super::{PackageCommandError, failure};
 use package_compilation::build_execution::{
     RestrictedBuildGrants, RestrictedBuildRequest, RestrictedBuildSite,
 };
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use target::TargetProfile;
 
@@ -13,7 +12,20 @@ pub(super) const DOCUMENT: &str = "review-build.txt";
 pub(super) const MAX_REQUESTS: usize = 4096;
 
 type Key = [u8; 32];
-pub(super) type Requests = BTreeMap<Key, String>;
+pub(super) type Requests = Vec<(Key, String)>;
+
+pub(super) fn upsert_request(rows: &mut Requests, key: Key, text: String) {
+    match rows.binary_search_by_key(&key, |(existing, _)| *existing) {
+        Ok(position) => rows[position].1 = text,
+        Err(position) => rows.insert(position, (key, text)),
+    }
+}
+
+pub(super) fn merge_requests(rows: &mut Requests, incoming: Requests) {
+    for (key, text) in incoming {
+        upsert_request(rows, key, text);
+    }
+}
 
 /// These decisions belong to a transaction's exact staged root. Install this
 /// gate only on that root's Build, including its selected successor entries.
@@ -101,7 +113,7 @@ impl BuildPhaseGrants {
                     .checked_add(text.len())
                     .filter(|&n| n <= super::state::LIMITS.maximum_bytes)
                     .ok_or_else(|| failure("Build review exceeds its byte limit"))?;
-                rows.insert(key, text);
+                upsert_request(&mut rows, key, text);
                 if rows.len() > MAX_REQUESTS {
                     return Err(failure("too many restricted Build requests"));
                 }
@@ -148,7 +160,12 @@ impl RestrictedBuildGrants for BuildPhaseGrants {
                 };
             let key = self.key(site, &request).map_err(error)?;
             let description = describe(site, &request).map_err(error)?;
-            if self.accepted.get(&key) != Some(&description) {
+            let matched = self
+                .accepted
+                .binary_search_by_key(&key, |(existing, _)| *existing)
+                .ok()
+                .is_some_and(|position| self.accepted[position].1 == description);
+            if !matched {
                 return Ok(false);
             }
         }
@@ -181,10 +198,7 @@ fn frame(digest: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     digest.update(bytes);
 }
 
-pub(super) fn render(
-    rows: &Requests,
-    accepted: &BTreeSet<Key>,
-) -> Result<String, PackageCommandError> {
+pub(super) fn render(rows: &Requests, accepted: &[Key]) -> Result<String, PackageCommandError> {
     let mut text = String::from(
         "Restricted Build review. Generated-source and final Product review are incomplete.\n",
     );
@@ -201,7 +215,7 @@ pub(super) fn render(
         for line in row.lines() {
             writeln!(text, "  {line}").map_err(failure)?;
         }
-        let decision = if accepted.contains(key) {
+        let decision = if accepted.binary_search(key).is_ok() {
             "accept"
         } else {
             "pending"
@@ -211,18 +225,15 @@ pub(super) fn render(
     Ok(text)
 }
 
-pub(super) fn decisions(
-    rows: &Requests,
-    edited: &str,
-) -> Result<BTreeSet<Key>, PackageCommandError> {
-    let expected = render(rows, &BTreeSet::new())?;
+pub(super) fn decisions(rows: &Requests, edited: &str) -> Result<Vec<Key>, PackageCommandError> {
+    let expected = render(rows, &[])?;
     let changed = || failure("Build findings changed; edit only the decision words");
     if !edited.ends_with('\n') || edited.contains('\r') {
         return Err(changed());
     }
     let mut lines = edited.lines();
-    let mut accepted = BTreeSet::new();
-    let mut keys = rows.keys();
+    let mut accepted = Vec::new();
+    let mut keys = rows.iter().map(|(key, _)| key);
     for expected in expected.lines() {
         let line = lines.next().ok_or_else(changed)?;
         if expected.starts_with("decision build ") {
@@ -230,7 +241,7 @@ pub(super) fn decisions(
             let key = *keys.next().ok_or_else(changed)?;
             match line.strip_prefix(prefix) {
                 Some("accept") => {
-                    accepted.insert(key);
+                    accepted.push(key);
                 }
                 Some("pending" | "reject") => {}
                 _ => return Err(changed()),
