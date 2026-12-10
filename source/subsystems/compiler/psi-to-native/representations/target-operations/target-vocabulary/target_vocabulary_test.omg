@@ -7,6 +7,7 @@ use publication.omg as pubf;
 use arithmetic.omg as arith;
 use operations.omg as ops;
 use calling.omg as callv;
+use fixed_activation.omg as fact;
 
 public trait TargetVocabularyTests {
     machine run()
@@ -568,4 +569,118 @@ public machine test_calling_abi_and_validation()
     require_true(|callv|::validate_call_completion(2u64, @src_claims[..], @receipts[..], @transfers[..]) == |callv|::SOURCE_OK);
     require_true(|callv|::validate_call_completion(2u64, @dup_claims[..], @receipts[..], @transfers[..]) == |callv|::SOURCE_ERR_COMPLETION_EVIDENCE);
     require_true(|callv|::validate_call_completion(1u64, @src_claims[..], @receipts[..], @transfers[..]) == |callv|::SOURCE_ERR_COMPLETION_EVIDENCE);
+}
+
+public machine test_fixed_activation_encoding_and_frame()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_field: |fact|::FixedField = |fact|::FixedField { offset: 0u32, bytes: 0u32 };
+    let zero_case: |fact|::FixedCase3 = |fact|::FixedCase3 {
+        tag: 0u64,
+        field_count: 0u8,
+        f0: zero_field,
+        f1: zero_field,
+        f2: zero_field
+    };
+    let prep_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
+        kind: |fact|::ACTION_PREPARE,
+        storage: |fact|::STORAGE_SPLIT,
+        worker: 42u64,
+        progress_or_mut: false,
+        mode: 0u8,
+        anchor: zero_field,
+        payload_type: 0u32,
+        reply_type: 0u32,
+        reply_bytes: 0u32,
+        tag_field: |fact|::FixedField { offset: 0u32, bytes: 4u32 },
+        case0: |fact|::FixedCase3 {
+            tag: 0u64,
+            field_count: 1u8,
+            f0: |fact|::FixedField { offset: 8u32, bytes: 8u32 },
+            f1: zero_field,
+            f2: zero_field
+        },
+        case1: |fact|::FixedCase3 {
+            tag: 4294967296u64,
+            field_count: 2u8,
+            f0: |fact|::FixedField { offset: 8u32, bytes: 8u32 },
+            f1: |fact|::FixedField { offset: 16u32, bytes: 16u32 },
+            f2: zero_field
+        },
+        case2: zero_case
+    };
+    require_true(|fact|::action_prepares_split(prep_action));
+    require_true(|fact|::action_operation(prep_action) == |fact|::ACT_OP_PREPARE);
+
+    let call: |fact|::FixedActivationCall = |fact|::FixedActivationCall {
+        boundary: 7u64,
+        profile: |tp|::PROFILE_MACOS_ARM64,
+        action: prep_action
+    };
+    let binding: |fact|::FixedActivationBinding = |fact|::call_binding(call);
+    require_true(binding.boundary == 7u64 && binding.operation == |fact|::ACT_OP_PREPARE);
+
+    mutable bbuf: [u8; 16];
+    let bres: |fact|::EncodeResult = |fact|::encode_binding(binding, @mutable bbuf[..], 0u64);
+    require_true(bres.ok && bres.len == 9u64 && bbuf[0u64] == 7u8 && bbuf[8u64] == 0u8);
+
+    // Wide tag (1<<32) writes u32::MAX escape word + 8-byte u64 tag.
+    mutable cbuf: [u8; 128];
+    let cres: |fact|::EncodeResult = |fact|::encode_activation_call(call, @mutable cbuf[..], 0u64);
+    require_true(cres.ok);
+    // 8(boundary) + 1(profile=2) + 1(kind=0) + 1(storage=1) + 8(worker) + 8(tag) + (4+8)(case0) + (4+8+16)(case1) = 67 bytes
+    require_true(cres.len == 67u64);
+    require_true(cbuf[8u64] == 2u8); // MacosArm64 wire tag
+    require_true(cbuf[10u64] == 1u8); // Split storage
+
+    // Frame planning on AArch64 vs x86-64 SysV vs x86-64 Win64 shadow space.
+    let params: [|fact|::FrameShapeArg; 2] = [
+        |fact|::FrameShapeArg { class: |fact|::FRAME_VCLASS_BORROWED_REF, byte_size: 24u32 },
+        |fact|::FrameShapeArg { class: |fact|::FRAME_VCLASS_ORDINARY, byte_size: 20u32 }
+    ];
+    let res_shape: |fact|::FrameShapeArg = |fact|::FrameShapeArg { class: |fact|::FRAME_VCLASS_ORDINARY, byte_size: 16u32 };
+
+    let a64: |fact|::FixedCallFrameSummary = |fact|::plan_fixed_call_frame(
+        |tp|::ARCH_AARCH64,
+        |fact|::CALL_POLICY_AAPCS64,
+        16u32,
+        0u32,
+        true,
+        false,
+        @params[..],
+        true,
+        res_shape
+    );
+    // cursor: 48 -> p0(48..56) -> p1(64..84) -> res(96..112) -> aligned 112
+    require_true(a64.valid && a64.has_lr_slot && a64.frame_bytes == 112u32 && a64.caller_stack_bytes == 112u64);
+
+    let x64_win: |fact|::FixedCallFrameSummary = |fact|::plan_fixed_call_frame(
+        |tp|::ARCH_X86_64,
+        |fact|::CALL_POLICY_MICROSOFT_X64,
+        16u32,
+        32u32,
+        true,
+        false,
+        @params[..],
+        true,
+        res_shape
+    );
+    // base=32, cursor=64 -> p0(64..72) -> p1(80..100) -> res(112..128) -> aligned=128 -> frame=136, caller_stack=144
+    require_true(x64_win.valid && !x64_win.has_lr_slot && x64_win.output_pointer == 32u32 && x64_win.frame_bytes == 136u32 && x64_win.caller_stack_bytes == 144u64);
+
+    // Wrong shadow bytes for Win64 rejected.
+    let bad_win: |fact|::FixedCallFrameSummary = |fact|::plan_fixed_call_frame(
+        |tp|::ARCH_X86_64,
+        |fact|::CALL_POLICY_MICROSOFT_X64,
+        16u32,
+        0u32,
+        true,
+        false,
+        @params[..],
+        true,
+        res_shape
+    );
+    require_true(!bad_win.valid);
 }

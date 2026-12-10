@@ -364,67 +364,20 @@ pub struct FixedCallFrame {
 }
 impl FixedCallFrame {
     pub fn for_binding(binding: &crate::NormalizedForeignCallBinding) -> Option<Self> {
-        let fixed = binding.fixed_activation()?;
-        let target = fixed.target.native_target();
-        let call = &binding.boundary_entry_plan.call;
-        let expected_policy = calling_conventions::CallingPolicy::native_for_target(target);
-        let expected_shadow = match expected_policy {
-            calling_conventions::CallingPolicy::MicrosoftX64 => 32,
-            _ => 0,
-        };
-        if call.policy != expected_policy
-            || call.stack_alignment != 16
-            || call.shadow_bytes != expected_shadow
-            || call.entry_control != calling_conventions::EntryControl::CallReturn
-            || !call.callback_materializations.is_empty()
-        {
-            return None;
-        }
+        let (target, call) = validated_fixed_call(binding)?;
         let (lr_slot, output_pointer, input_pointer, backing, mut cursor) =
-            match target.architecture {
-                target::Architecture::X86_64 => {
-                    let base = u32::from(call.shadow_bytes);
-                    (None, base, base + 8, base + 16, base + 32)
-                }
-                target::Architecture::Aarch64 => (Some(0), 16, 24, 32, 48),
-                target::Architecture::Wasm32 | target::Architecture::Wasm64 => (None, 0, 8, 16, 32),
-            };
-        let mut home = |shape: calling_conventions::ValueShape| {
-            let width = match shape.class {
-                calling_conventions::ValueClass::BorrowedReference
-                | calling_conventions::ValueClass::BorrowedScalarReference => 8,
-                _ => shape.byte_size,
-            };
-            let start = cursor.checked_next_multiple_of(16)?;
-            cursor = start.checked_add(width)?;
-            Some((start, width))
-        };
-        let inputs = call
-            .parameters
-            .iter()
-            .map(|p| home(p.shape))
-            .collect::<Option<Vec<_>>>()?;
+            fixed_frame_header(target.architecture, call.shadow_bytes);
+        let mut inputs = Vec::with_capacity(call.parameters.len());
+        for parameter in &call.parameters {
+            inputs.push(place_fixed_home(&mut cursor, parameter.shape)?);
+        }
         let result = match &call.result {
-            Some(r) => home(r.shape)?,
+            Some(r) => place_fixed_home(&mut cursor, r.shape)?,
             None => (cursor, 0),
         };
-        let aligned = cursor.checked_next_multiple_of(16)?;
-        let (frame_bytes, stack_bias, caller_stack_bytes) = match target.architecture {
-            target::Architecture::X86_64 => {
-                let frame_bytes = aligned.checked_add(8)?;
-                // The ordinary call-site measurement already includes entry linkage.
-                // The helper call adds one return address below the wrapper frame.
-                (
-                    frame_bytes,
-                    frame_bytes.checked_add(8)?,
-                    u64::from(frame_bytes) + 8,
-                )
-            }
-            target::Architecture::Aarch64
-            | target::Architecture::Wasm32
-            | target::Architecture::Wasm64 => (aligned, aligned, u64::from(aligned)),
-        };
-        (frame_bytes <= i32::MAX as u32 - 16).then_some(Self {
+        let (frame_bytes, stack_bias, caller_stack_bytes) =
+            finalize_fixed_frame(target.architecture, cursor)?;
+        Some(Self {
             lr_slot,
             output_pointer,
             input_pointer,
@@ -437,12 +390,95 @@ impl FixedCallFrame {
         })
     }
 
-    pub fn caller_stack_bytes(&self) -> u64 {
+    pub const fn caller_stack_bytes(&self) -> u64 {
         self.caller_stack_bytes
     }
 }
+
+fn validated_fixed_call(
+    binding: &crate::NormalizedForeignCallBinding,
+) -> Option<(target::NativeTarget, &calling_conventions::CallPlan)> {
+    let fixed = binding.fixed_activation()?;
+    let target = fixed.target.native_target();
+    let call = &binding.boundary_entry_plan.call;
+    let expected_policy = calling_conventions::CallingPolicy::native_for_target(target);
+    let expected_shadow = match expected_policy {
+        calling_conventions::CallingPolicy::MicrosoftX64 => 32,
+        _ => 0,
+    };
+    if call.policy != expected_policy
+        || call.stack_alignment != 16
+        || call.shadow_bytes != expected_shadow
+        || call.entry_control != calling_conventions::EntryControl::CallReturn
+        || !call.callback_materializations.is_empty()
+    {
+        return None;
+    }
+    Some((target, call))
+}
+
+const fn fixed_frame_header(
+    architecture: target::Architecture,
+    shadow_bytes: u16,
+) -> (Option<u32>, u32, u32, u32, u32) {
+    match architecture {
+        target::Architecture::X86_64 => {
+            let base = shadow_bytes as u32;
+            (None, base, base + 8, base + 16, base + 32)
+        }
+        target::Architecture::Aarch64 => (Some(0), 16, 24, 32, 48),
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => (None, 0, 8, 16, 32),
+    }
+}
+
+fn place_fixed_home(
+    cursor: &mut u32,
+    shape: calling_conventions::ValueShape,
+) -> Option<(u32, u32)> {
+    let width = match shape.class {
+        calling_conventions::ValueClass::BorrowedReference
+        | calling_conventions::ValueClass::BorrowedScalarReference => 8,
+        _ => shape.byte_size,
+    };
+    let start = cursor.checked_next_multiple_of(16)?;
+    *cursor = start.checked_add(width)?;
+    Some((start, width))
+}
+
+fn finalize_fixed_frame(
+    architecture: target::Architecture,
+    cursor: u32,
+) -> Option<(u32, u32, u64)> {
+    let aligned = cursor.checked_next_multiple_of(16)?;
+    let (frame_bytes, stack_bias, caller_stack_bytes) = match architecture {
+        target::Architecture::X86_64 => {
+            let frame_bytes = aligned.checked_add(8)?;
+            // The ordinary call-site measurement already includes entry linkage.
+            // The helper call adds one return address below the wrapper frame.
+            (
+                frame_bytes,
+                frame_bytes.checked_add(8)?,
+                u64::from(frame_bytes) + 8,
+            )
+        }
+        target::Architecture::Aarch64
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64 => (aligned, aligned, u64::from(aligned)),
+    };
+    (frame_bytes <= i32::MAX as u32 - 16).then_some((frame_bytes, stack_bias, caller_stack_bytes))
+}
+
 impl crate::NormalizedForeignCallBinding {
     pub fn fixed_activation_stack_bytes(&self) -> Option<u64> {
-        Some(FixedCallFrame::for_binding(self)?.caller_stack_bytes())
+        let (target, call) = validated_fixed_call(self)?;
+        let (_, _, _, _, mut cursor) = fixed_frame_header(target.architecture, call.shadow_bytes);
+        for parameter in &call.parameters {
+            place_fixed_home(&mut cursor, parameter.shape)?;
+        }
+        if let Some(result) = &call.result {
+            place_fixed_home(&mut cursor, result.shape)?;
+        }
+        let (_, _, caller_stack_bytes) = finalize_fixed_frame(target.architecture, cursor)?;
+        Some(caller_stack_bytes)
     }
 }
