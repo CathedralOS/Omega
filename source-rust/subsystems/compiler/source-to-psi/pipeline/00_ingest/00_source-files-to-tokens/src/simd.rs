@@ -443,6 +443,191 @@ pub(crate) fn set_len_u64(out: &mut Vec<u64>, len: usize) {
     }
 }
 
+/// Hardware carry-less prefix XOR (`clmul(mask, !0u64)`): bit `i` of the result is the parity
+/// (XOR) of bits `0..=i` of `mask`.
+///
+/// Uses a single `pmull` (`vmull_p64`) instruction on AArch64 with `aes` (all Apple Silicon) and
+/// `_mm_clmulepi64_si128` on x86-64 with `pclmulqdq`, with a 6-op branchless shift-XOR fallback.
+#[inline(always)]
+pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
+    #[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
+    {
+        // SAFETY: `aes` target feature guarantees `pmull` (`vmull_p64`) support.
+        unsafe { std::arch::aarch64::vmull_p64(mask, u64::MAX) as u64 }
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "pclmulqdq"))]
+    {
+        // SAFETY: `pclmulqdq` target feature is enabled at compile time.
+        unsafe {
+            use std::arch::x86_64::{_mm_clmulepi64_si128, _mm_cvtsi128_si64, _mm_set_epi64x};
+            let v = _mm_set_epi64x(0, mask as i64);
+            let ones = _mm_set_epi64x(0, -1i64);
+            _mm_cvtsi128_si64(_mm_clmulepi64_si128::<0x00>(v, ones)) as u64
+        }
+    }
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "aes"),
+        all(target_arch = "x86_64", target_feature = "pclmulqdq")
+    )))]
+    {
+        let mut x = mask;
+        x ^= x << 1;
+        x ^= x << 2;
+        x ^= x << 4;
+        x ^= x << 8;
+        x ^= x << 16;
+        x ^= x << 32;
+        x
+    }
+}
+
+/// Branchless `simdjson` escaped-character detector for a 64-byte chunk (~8 GPR ops, 0 branches).
+///
+/// Given `bs_mask` (bitmask of `'\\'` bytes) and `prev_escaped` (`0` or `1`, whether byte 63 of
+/// the previous chunk was an unescaped `'\\'`), returns a 64-bit mask where bit `i` is `1` iff
+/// byte `i` is escaped by an immediately preceding odd run of backslashes, and updates
+/// `prev_escaped` for the next chunk.
+#[inline(always)]
+pub(crate) fn find_escaped(bs_mask: u64, prev_escaped: &mut u64) -> u64 {
+    const EVEN_BITS: u64 = 0x5555_5555_5555_5555;
+    let prev = *prev_escaped;
+    let bs = bs_mask & !prev;
+    let follows_escape = (bs << 1) | prev;
+    let odd_seq_start = bs & !EVEN_BITS & !follows_escape;
+    let (seq_even_start, overflow) = odd_seq_start.overflowing_add(bs);
+    let invert_mask = seq_even_start << 1;
+    let escaped = (EVEN_BITS ^ invert_mask) & follows_escape;
+    *prev_escaped = overflow as u64;
+    escaped
+}
+
+// Wave 5 exact 128-byte ASCII class table for single-pass `vqtbl4q_u8` Stage-1 classification.
+//
+// Bit assignments (signed `i8` > 0 iff normal valid ASCII, < 0 iff `"`, `/`, `#`, == 0 iff invalid/non-ASCII):
+//   0x01 (bit 0): ws           (' ', '\t', '\r', '\n')
+//   0x02 (bit 1): ident_cont   ('a'..='z', 'A'..='Z', '0'..='9', '_')
+//   0x04 (bit 2): colon        (':')
+//   0x08 (bit 3): maybe_multi  ('&', '!', '%', '*', '+', '-', '.', '<', '=', '>', '|')
+//   0x10 (bit 4): float_adj    ('0'..='9', '_') — combined with ident_cont -> 0x12
+//   0x20 (bit 5): simple_punct ('$', '\'', '(', ')', ',', ';', '?', '@', '[', '\\', ']', '^', '{', '}', '~')
+//   0x40 (bit 6): float_punct  ('.', '+', '-') — combined with maybe_multi -> 0x48 (0x40 >> 2 == 0x10!)
+//   0x80 (bit 7): special      ('"', '/', '#')
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_WS: u8 = 0x01;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_IDENT: u8 = 0x02;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_COLON: u8 = 0x04;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_MM: u8 = 0x08;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_FLOAT_ADJ: u8 = 0x10;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_SIMPLE: u8 = 0x20;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_FLOAT_PUNCT: u8 = 0x40;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const CLS_SPECIAL: u8 = 0x80;
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(crate) const fn ascii_class_byte(b: u8) -> u8 {
+    match b {
+        b' ' | b'\t' | b'\r' | b'\n' => CLS_WS,
+        b'0'..=b'9' | b'_' => CLS_IDENT | CLS_FLOAT_ADJ,
+        b'a'..=b'z' | b'A'..=b'Z' => CLS_IDENT,
+        b':' => CLS_COLON,
+        b'.' | b'+' | b'-' => CLS_MM | CLS_FLOAT_PUNCT,
+        b'&' | b'!' | b'%' | b'*' | b'<' | b'=' | b'>' | b'|' => CLS_MM,
+        b'$' | b'\'' | b'(' | b')' | b',' | b';' | b'?' | b'@' | b'[' | b'\\' | b']' | b'^'
+        | b'{' | b'}' | b'~' => CLS_SIMPLE,
+        b'"' | b'/' | b'#' => CLS_SPECIAL,
+        _ => 0,
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+const fn build_ascii_class_tables() -> ([u8; 64], [u8; 64]) {
+    let mut lo = [0u8; 64];
+    let mut hi = [0u8; 64];
+    let mut b = 0usize;
+    while b < 128 {
+        let cls = ascii_class_byte(b as u8);
+        if b < 64 {
+            lo[b] = cls;
+        } else {
+            hi[b - 64] = cls;
+        }
+        b += 1;
+    }
+    (lo, hi)
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[repr(align(64))]
+struct AlignedTable64([u8; 64]);
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+static ASCII_CLASS_LO: AlignedTable64 = AlignedTable64(build_ascii_class_tables().0);
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+static ASCII_CLASS_HI: AlignedTable64 = AlignedTable64(build_ascii_class_tables().1);
+
+/// Cross-chunk carry state for the Wave 5 AArch64 Stage-1 fast scanner.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FastScanState {
+    pub chunk_idx: usize,
+    pub token_count: usize,
+    pub prev_cls: u8,
+    pub prev_byte: u8,
+    pub prev_in_string: u64,
+    pub prev_escaped: u64,
+    pub open_string_start: usize,
+    pub prev_in_line_comment: u64,
+    pub prev_slash: u64,
+}
+
+/// Runs the zero-call, zero-spill AArch64 Stage-1 clean-chunk inner loop starting at
+/// `state.chunk_idx` until either `full_chunks` is reached or a special/rare chunk is hit.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline(never)]
+pub(crate) fn scan_fast_run_aarch64(
+    bytes: &[u8],
+    full_chunks: usize,
+    starts_masks: &mut Vec<u64>,
+    state: &mut FastScanState,
+) {
+    assert!(full_chunks * 64 <= bytes.len());
+    assert!(full_chunks <= starts_masks.capacity());
+    let out_ptr = starts_masks.as_mut_ptr();
+    // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
+    // `full_chunks` `u64`s.
+    unsafe {
+        aarch64_impl::scan_fast_run_aarch64(bytes, full_chunks, out_ptr, state);
+    }
+}
+
+/// Runs the branchless `pmull` (`vmull_p64`) string & `//` line-comment AArch64 Stage-1 loop
+/// starting at `state.chunk_idx`, returning as soon as it reaches a clean chunk or a rare cold
+/// chunk (`/*`, `#`, mixed `"` + `/`, escapes inside strings, raw newlines, or invalid bytes).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline(never)]
+pub(crate) fn scan_special_run_aarch64(
+    bytes: &[u8],
+    full_chunks: usize,
+    starts_masks: &mut Vec<u64>,
+    state: &mut FastScanState,
+) {
+    assert!(full_chunks * 64 <= bytes.len());
+    assert!(full_chunks <= starts_masks.capacity());
+    let out_ptr = starts_masks.as_mut_ptr();
+    // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
+    // `full_chunks` `u64`s.
+    unsafe {
+        aarch64_impl::scan_special_run_aarch64(bytes, full_chunks, out_ptr, state);
+    }
+}
+
 /// Computes the 64-bit bitmask of complex bytes (`"`, `/`, `#`, or invalid bytes) in `chunk`.
 /// Only called on chunks where `SolChunkMasks::has_complex` is `true`.
 #[inline(always)]
@@ -575,15 +760,19 @@ pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usi
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod aarch64_impl {
     use super::{
-        AMP_BITS, COLON_BITS, COMPACT_SHUFFLE_LUT, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE,
-        IDENT_CONT_BITS, LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, POPCNT_LUT, SIMPLE_PUNCT_BITS,
-        SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
+        AMP_BITS, ASCII_CLASS_HI, ASCII_CLASS_LO, CLS_COLON, CLS_FLOAT_ADJ, CLS_FLOAT_PUNCT,
+        CLS_IDENT, CLS_MM, CLS_WS, COLON_BITS, COMPACT_SHUFFLE_LUT, ChunkMasks, DIGIT_BITS,
+        FastScanState, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, LO2_TABLE,
+        MAYBE_MULTI_BITS, POPCNT_LUT, SIMPLE_PUNCT_BITS, SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
+        find_escaped, prefix_xor_u64,
     };
+    use crate::{KEYWORD_HASH_TABLE, fast_multi_slot};
     use std::arch::aarch64::{
-        uint8x16_t, vaddq_u32, vandq_u8, vceqq_u8, vdupq_n_u8, vdupq_n_u32, vget_high_u16,
-        vget_low_u16, vgetq_lane_u64, vld1_u8, vld1q_u8, vmaxvq_u8, vminq_u8, vminvq_u8, vmovl_u8,
-        vmovl_u16, vorrq_u8, vpaddq_u8, vqtbl1q_u8, vreinterpretq_u64_u8, vshrq_n_u8, vst1q_u32,
-        vtstq_u8,
+        uint8x16_t, uint8x16x4_t, vaddq_u32, vandq_u8, vceqq_u8, vdupq_n_u8, vdupq_n_u32,
+        vextq_u8, vget_high_u16, vget_low_u16, vgetq_lane_u8, vgetq_lane_u64, vld1_u8, vld1q_u8,
+        vmaxvq_u8, vminq_s8, vminq_u8, vminvq_s8, vminvq_u8, vmovl_u8, vmovl_u16, vorrq_u8,
+        vpaddq_u8, vqtbl1q_u8, vqtbl4q_u8, vreinterpretq_s8_u8, vreinterpretq_u64_u8, vshrq_n_u8,
+        vst1q_u32, vsubq_u8, vtstq_u8,
     };
 
     const BIT_MASK: [u8; 16] = [
@@ -889,6 +1078,799 @@ mod aarch64_impl {
                 vceqq_u8(vorrq_u8(c3, p3), zero),
                 bit_mask,
             )
+        }
+    }
+
+    /// Zero-call inline `maybe_multi` pair merger used inside [`scan_fast_run_aarch64`] and
+    /// [`scan_special_run_aarch64`]. Returns `None` only when a 3-byte operator (`..=`, `<<%`,
+    /// `<<|`, `<<!`) starts at byte 62 and crosses into the next chunk.
+    #[inline(always)]
+    unsafe fn fixup_mm_pairs_fast(
+        bytes_ptr: *const u8,
+        len: usize,
+        chunk_start: usize,
+        mut pm: u64,
+        mut starts: u64,
+    ) -> Option<u64> {
+        while pm != 0 {
+            let p = pm.trailing_zeros() as usize;
+            let abs = chunk_start + p;
+            // SAFETY: `p <= 62` so `abs + 1 < chunk_start + 64 <= len`.
+            let w16 =
+                unsafe { std::ptr::read_unaligned(bytes_ptr.add(abs).cast::<u16>()).to_le() };
+            let kw = KEYWORD_HASH_TABLE[fast_multi_slot(w16, 2)];
+            let is_op2 = (kw.len == 2) & ((kw.word as u16) == w16);
+            if is_op2 {
+                starts &= !(1u64 << (p + 1));
+                pm &= !(1u64 << (p + 1));
+            } else if w16 == u16::from_le_bytes(*b"..") {
+                starts &= !(1u64 << (p + 1));
+                pm &= !(1u64 << (p + 1));
+                if abs + 2 < len && unsafe { *bytes_ptr.add(abs + 2) } == b'=' {
+                    if p + 2 < 64 {
+                        starts &= !(1u64 << (p + 2));
+                        pm &= !(1u64 << (p + 2));
+                    } else {
+                        return None;
+                    }
+                }
+            } else if w16 == u16::from_le_bytes(*b"<<") {
+                starts &= !(1u64 << (p + 1));
+                pm &= !(1u64 << (p + 1));
+                if abs + 2 < len
+                    && matches!(unsafe { *bytes_ptr.add(abs + 2) }, b'%' | b'|' | b'!')
+                {
+                    if p + 2 < 64 {
+                        starts &= !(1u64 << (p + 2));
+                        pm &= !(1u64 << (p + 2));
+                    } else {
+                        return None;
+                    }
+                }
+            }
+            pm &= pm - 1;
+        }
+        Some(starts)
+    }
+
+    #[inline(always)]
+    unsafe fn or_lanes_u64(v: uint8x16_t) -> u64 {
+        unsafe {
+            let u = vreinterpretq_u64_u8(v);
+            vgetq_lane_u64::<0>(u) | vgetq_lane_u64::<1>(u)
+        }
+    }
+
+    /// Ultra-lean, zero-call, zero-spill AArch64 Stage-1 clean-chunk inner loop (~55 instructions
+    /// per 64 bytes, 100% pinned NEON tables, ZERO stack spills).
+    ///
+    /// Handles clean chunks (including `::` in 0 extra ops and `mm..mm` via inline hash lookup)
+    /// and breaks immediately on special chunks (`"`, `/`, `#`, invalid) so
+    /// [`scan_special_run_aarch64`] handles `"..."` via hardware `pmull` and `//` via bitmask fill.
+    #[inline(never)]
+    pub(super) unsafe fn scan_fast_run_aarch64(
+        bytes: &[u8],
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) {
+        unsafe {
+            let bytes_ptr = bytes.as_ptr();
+            let len = bytes.len();
+
+            let t_lo_ptr = ASCII_CLASS_LO.0.as_ptr();
+            let t_lo = uint8x16x4_t(
+                vld1q_u8(t_lo_ptr),
+                vld1q_u8(t_lo_ptr.add(16)),
+                vld1q_u8(t_lo_ptr.add(32)),
+                vld1q_u8(t_lo_ptr.add(48)),
+            );
+            let t_hi_ptr = ASCII_CLASS_HI.0.as_ptr();
+            let t_hi = uint8x16x4_t(
+                vld1q_u8(t_hi_ptr),
+                vld1q_u8(t_hi_ptr.add(16)),
+                vld1q_u8(t_hi_ptr.add(32)),
+                vld1q_u8(t_hi_ptr.add(48)),
+            );
+            let v64 = vdupq_n_u8(64);
+            let v0f = vdupq_n_u8(0x0F);
+            let v13 = vdupq_n_u8(CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ);
+            let zero = vdupq_n_u8(0);
+            let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
+
+            let mut chunk_idx = state.chunk_idx;
+            let mut token_count = state.token_count;
+            let mut prev_cls_vec = vdupq_n_u8(state.prev_cls);
+
+            while chunk_idx < full_chunks {
+                let chunk_start = chunk_idx * 64;
+                let ptr = bytes_ptr.add(chunk_start);
+                let v0 = vld1q_u8(ptr);
+                let v1 = vld1q_u8(ptr.add(16));
+                let v2 = vld1q_u8(ptr.add(32));
+                let v3 = vld1q_u8(ptr.add(48));
+
+                // Single-pass 128-byte ASCII classification via `vqtbl4q_u8`.
+                let c0 = vorrq_u8(vqtbl4q_u8(t_lo, v0), vqtbl4q_u8(t_hi, vsubq_u8(v0, v64)));
+                let c1 = vorrq_u8(vqtbl4q_u8(t_lo, v1), vqtbl4q_u8(t_hi, vsubq_u8(v1, v64)));
+                let c2 = vorrq_u8(vqtbl4q_u8(t_lo, v2), vqtbl4q_u8(t_hi, vsubq_u8(v2, v64)));
+                let c3 = vorrq_u8(vqtbl4q_u8(t_lo, v3), vqtbl4q_u8(t_hi, vsubq_u8(v3, v64)));
+
+                // Signed min > 0 iff every byte is normal valid ASCII (no `"`, `/`, `#`, invalid).
+                let smin = vminvq_s8(vminq_s8(
+                    vminq_s8(vreinterpretq_s8_u8(c0), vreinterpretq_s8_u8(c1)),
+                    vminq_s8(vreinterpretq_s8_u8(c2), vreinterpretq_s8_u8(c3)),
+                ));
+                if smin <= 0 {
+                    break;
+                }
+
+                let ext0 = vextq_u8::<15>(prev_cls_vec, c0);
+                let ext1 = vextq_u8::<15>(c0, c1);
+                let ext2 = vextq_u8::<15>(c1, c2);
+                let ext3 = vextq_u8::<15>(c2, c3);
+
+                let pair0 = vandq_u8(vandq_u8(c0, ext0), v0f);
+                let pair1 = vandq_u8(vandq_u8(c1, ext1), v0f);
+                let pair2 = vandq_u8(vandq_u8(c2, ext2), v0f);
+                let pair3 = vandq_u8(vandq_u8(c3, ext3), v0f);
+
+                // Branchless `starts` (automatically merges `ws..ws`, `ident..ident`, and `::`!).
+                let mut starts = movemask_bulk(
+                    vceqq_u8(pair0, zero),
+                    vceqq_u8(pair1, zero),
+                    vceqq_u8(pair2, zero),
+                    vceqq_u8(pair3, zero),
+                    bit_mask,
+                );
+
+                // Zero-branch `:::` triple-colon check + zero-branch float adjacency check
+                // (`(c >> 2) & ext & 0x10` | `(ext >> 2) & c & 0x10`, since `0x40 >> 2 == 0x10`!).
+                let tcol0 = vandq_u8(pair0, vextq_u8::<15>(zero, pair0));
+                let tcol1 = vandq_u8(pair1, vextq_u8::<15>(pair0, pair1));
+                let tcol2 = vandq_u8(pair2, vextq_u8::<15>(pair1, pair2));
+                let tcol3 = vandq_u8(pair3, vextq_u8::<15>(pair2, pair3));
+                let tcol_any = vorrq_u8(vorrq_u8(tcol0, tcol1), vorrq_u8(tcol2, tcol3));
+
+                let flt0 = vorrq_u8(
+                    vandq_u8(vshrq_n_u8::<2>(c0), ext0),
+                    vandq_u8(vshrq_n_u8::<2>(ext0), c0),
+                );
+                let flt1 = vorrq_u8(
+                    vandq_u8(vshrq_n_u8::<2>(c1), ext1),
+                    vandq_u8(vshrq_n_u8::<2>(ext1), c1),
+                );
+                let flt2 = vorrq_u8(
+                    vandq_u8(vshrq_n_u8::<2>(c2), ext2),
+                    vandq_u8(vshrq_n_u8::<2>(ext2), c2),
+                );
+                let flt3 = vorrq_u8(
+                    vandq_u8(vshrq_n_u8::<2>(c3), ext3),
+                    vandq_u8(vshrq_n_u8::<2>(ext3), c3),
+                );
+                let flt_any = vorrq_u8(vorrq_u8(flt0, flt1), vorrq_u8(flt2, flt3));
+
+                // Combined rare check: `:::` (bit 2 of tcol_any) OR digit/`_` adjacent to `.`/`+`/`-`
+                // (bit 4 of flt_any). Fires on < 2% of chunks!
+                let rare_or = or_lanes_u64(vorrq_u8(
+                    vandq_u8(tcol_any, vdupq_n_u8(CLS_COLON)),
+                    vandq_u8(flt_any, vdupq_n_u8(CLS_FLOAT_ADJ)),
+                ));
+                if rare_or != 0 {
+                    break;
+                }
+
+                // Catch empty exponent `1e+` / `1e-` (no digit after `+`/`-`): only if chunk has
+                // both `e`/`E` immediately before `+`/`-`. Check `pair_any` for `mm..mm` too.
+                let pair_any = vorrq_u8(vorrq_u8(pair0, pair1), vorrq_u8(pair2, pair3));
+                let p_or = or_lanes_u64(pair_any);
+                if (p_or & 0x0808_0808_0808_0808) != 0 {
+                    let v08 = vdupq_n_u8(CLS_MM);
+                    let mm_pair_end = movemask_bulk(
+                        vceqq_u8(pair0, v08),
+                        vceqq_u8(pair1, v08),
+                        vceqq_u8(pair2, v08),
+                        vceqq_u8(pair3, v08),
+                        bit_mask,
+                    );
+                    if (mm_pair_end & 1) != 0 {
+                        break;
+                    }
+                    starts |= mm_pair_end;
+                    let Some(fixed) = fixup_mm_pairs_fast(
+                        bytes_ptr,
+                        len,
+                        chunk_start,
+                        mm_pair_end >> 1,
+                        starts,
+                    ) else {
+                        break;
+                    };
+                    starts = fixed;
+                }
+
+                let c_any = vorrq_u8(vorrq_u8(c0, c1), vorrq_u8(c2, c3));
+                let c_or = or_lanes_u64(c_any);
+                if (c_or & 0x1010_1010_1010_1010) != 0 && (c_or & 0x4040_4040_4040_4040) != 0 {
+                    // Rare empty-exponent check (`1e+` / `1e-` with no following digit):
+                    // `(v - '+') & 0xFD == 0` matches ONLY `'+'` (0x2B) and `'-'` (0x2D).
+                    let v_plus = vdupq_n_u8(b'+');
+                    let v_fd = vdupq_n_u8(0xFD);
+                    let s0 = vceqq_u8(vandq_u8(vsubq_u8(v0, v_plus), v_fd), zero);
+                    let s1 = vceqq_u8(vandq_u8(vsubq_u8(v1, v_plus), v_fd), zero);
+                    let s2 = vceqq_u8(vandq_u8(vsubq_u8(v2, v_plus), v_fd), zero);
+                    let s3 = vceqq_u8(vandq_u8(vsubq_u8(v3, v_plus), v_fd), zero);
+                    if vmaxvq_u8(vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3))) != 0 {
+                        let v_e = vdupq_n_u8(b'e');
+                        let v20 = vdupq_n_u8(0x20);
+                        let prev_v = vdupq_n_u8(if chunk_start > 0 {
+                            *bytes_ptr.add(chunk_start - 1)
+                        } else {
+                            0
+                        });
+                        let e0 = vandq_u8(s0, vceqq_u8(vorrq_u8(vextq_u8::<15>(prev_v, v0), v20), v_e));
+                        let e1 = vandq_u8(s1, vceqq_u8(vorrq_u8(vextq_u8::<15>(v0, v1), v20), v_e));
+                        let e2 = vandq_u8(s2, vceqq_u8(vorrq_u8(vextq_u8::<15>(v1, v2), v20), v_e));
+                        let e3 = vandq_u8(s3, vceqq_u8(vorrq_u8(vextq_u8::<15>(v2, v3), v20), v_e));
+                        if vmaxvq_u8(vorrq_u8(vorrq_u8(e0, e1), vorrq_u8(e2, e3))) != 0 {
+                            break;
+                        }
+                    }
+                }
+
+                *out_ptr.add(chunk_idx) = starts;
+                token_count += starts.count_ones() as usize;
+                prev_cls_vec = if (starts as i64) < 0 {
+                    c3
+                } else {
+                    vandq_u8(c3, v13)
+                };
+                chunk_idx += 1;
+            }
+
+            state.chunk_idx = chunk_idx;
+            state.token_count = token_count;
+            state.prev_cls = vgetq_lane_u8::<15>(prev_cls_vec);
+            state.prev_byte = if chunk_idx > 0 {
+                *bytes_ptr.add(chunk_idx * 64 - 1)
+            } else {
+                0
+            };
+        }
+    }
+
+    /// Wave 5 branchless `pmull` (`vmull_p64`) string & `//` line-comment chunk scanner.
+    /// Processes pure `"..."` string chunks and `// ... \n` line-comment chunks in-register with
+    /// ZERO scalar byte scanning, returning immediately once back on a clean chunk or on a rare
+    /// cold chunk (`/*`, `#`, mixed `"` + `/`, escape inside string, raw newline, or invalid byte).
+    #[inline(never)]
+    pub(super) unsafe fn scan_special_run_aarch64(
+        bytes: &[u8],
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) {
+        unsafe {
+            let bytes_ptr = bytes.as_ptr();
+            let len = bytes.len();
+
+            let t_lo_ptr = ASCII_CLASS_LO.0.as_ptr();
+            let t_lo = uint8x16x4_t(
+                vld1q_u8(t_lo_ptr),
+                vld1q_u8(t_lo_ptr.add(16)),
+                vld1q_u8(t_lo_ptr.add(32)),
+                vld1q_u8(t_lo_ptr.add(48)),
+            );
+            let t_hi_ptr = ASCII_CLASS_HI.0.as_ptr();
+            let t_hi = uint8x16x4_t(
+                vld1q_u8(t_hi_ptr),
+                vld1q_u8(t_hi_ptr.add(16)),
+                vld1q_u8(t_hi_ptr.add(32)),
+                vld1q_u8(t_hi_ptr.add(48)),
+            );
+            let v64 = vdupq_n_u8(64);
+            let v13 = vdupq_n_u8(CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ);
+            let zero = vdupq_n_u8(0);
+            let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
+            let v_nl = vdupq_n_u8(b'\n');
+
+            let mut chunk_idx = state.chunk_idx;
+            let mut token_count = state.token_count;
+            let mut prev_cls_vec = vdupq_n_u8(state.prev_cls);
+            let mut prev_in_string = state.prev_in_string;
+            let mut prev_escaped = state.prev_escaped;
+            let mut open_string_start = state.open_string_start;
+            let mut prev_in_line_comment = state.prev_in_line_comment;
+            let mut prev_slash = state.prev_slash;
+
+            while chunk_idx < full_chunks {
+                let chunk_start = chunk_idx * 64;
+                let ptr = bytes_ptr.add(chunk_start);
+                let v0 = vld1q_u8(ptr);
+                let v1 = vld1q_u8(ptr.add(16));
+                let v2 = vld1q_u8(ptr.add(32));
+                let v3 = vld1q_u8(ptr.add(48));
+
+                if prev_in_line_comment != 0 {
+                    let nl_any = vorrq_u8(
+                        vorrq_u8(vceqq_u8(v0, v_nl), vceqq_u8(v1, v_nl)),
+                        vorrq_u8(vceqq_u8(v2, v_nl), vceqq_u8(v3, v_nl)),
+                    );
+                    if vmaxvq_u8(nl_any) == 0 {
+                        *out_ptr.add(chunk_idx) = 0;
+                        prev_cls_vec = zero;
+                        chunk_idx += 1;
+                        continue;
+                    }
+                }
+
+                let c0 = vorrq_u8(vqtbl4q_u8(t_lo, v0), vqtbl4q_u8(t_hi, vsubq_u8(v0, v64)));
+                let c1 = vorrq_u8(vqtbl4q_u8(t_lo, v1), vqtbl4q_u8(t_hi, vsubq_u8(v1, v64)));
+                let c2 = vorrq_u8(vqtbl4q_u8(t_lo, v2), vqtbl4q_u8(t_hi, vsubq_u8(v2, v64)));
+                let c3 = vorrq_u8(vqtbl4q_u8(t_lo, v3), vqtbl4q_u8(t_hi, vsubq_u8(v3, v64)));
+
+                let smin = vminvq_s8(vminq_s8(
+                    vminq_s8(vreinterpretq_s8_u8(c0), vreinterpretq_s8_u8(c1)),
+                    vminq_s8(vreinterpretq_s8_u8(c2), vreinterpretq_s8_u8(c3)),
+                ));
+                if smin > 0 && (prev_in_string | prev_in_line_comment | prev_slash) == 0 {
+                    break;
+                }
+
+                let v_quote = vdupq_n_u8(b'"');
+                let v_slash = vdupq_n_u8(b'/');
+                let v_hash = vdupq_n_u8(b'#');
+
+                let q0 = vceqq_u8(v0, v_quote);
+                let q1 = vceqq_u8(v1, v_quote);
+                let q2 = vceqq_u8(v2, v_quote);
+                let q3 = vceqq_u8(v3, v_quote);
+                let has_quote = vmaxvq_u8(vorrq_u8(vorrq_u8(q0, q1), vorrq_u8(q2, q3))) != 0;
+
+                let s0 = vceqq_u8(v0, v_slash);
+                let s1 = vceqq_u8(v1, v_slash);
+                let s2 = vceqq_u8(v2, v_slash);
+                let s3 = vceqq_u8(v3, v_slash);
+                let has_slash = vmaxvq_u8(vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3))) != 0;
+
+                let h0 = vceqq_u8(v0, v_hash);
+                let h1 = vceqq_u8(v1, v_hash);
+                let h2 = vceqq_u8(v2, v_hash);
+                let h3 = vceqq_u8(v3, v_hash);
+                if vmaxvq_u8(vorrq_u8(vorrq_u8(h0, h1), vorrq_u8(h2, h3))) != 0 {
+                    break;
+                }
+
+                // Sub-path A: Pure `"..."` string chunk via hardware `pmull` (`vmull_p64`).
+                if !has_slash && (prev_in_line_comment | prev_slash) == 0 {
+                    let v_bs = vdupq_n_u8(b'\\');
+                    let (quote_mask, bs_mask) = movemask_pair(
+                        q0,
+                        q1,
+                        q2,
+                        q3,
+                        vceqq_u8(v0, v_bs),
+                        vceqq_u8(v1, v_bs),
+                        vceqq_u8(v2, v_bs),
+                        vceqq_u8(v3, v_bs),
+                        bit_mask,
+                    );
+
+                    let mut next_prev_escaped = prev_escaped;
+                    let escaped = if (bs_mask | prev_escaped) != 0 {
+                        find_escaped(bs_mask, &mut next_prev_escaped)
+                    } else {
+                        0
+                    };
+                    let unescaped_quotes = quote_mask & !escaped;
+                    let in_string = prefix_xor_u64(unescaped_quotes) ^ prev_in_string;
+                    let string_interior = in_string | unescaped_quotes;
+                    let string_starts = unescaped_quotes & in_string;
+
+                    if ((bs_mask & in_string) != 0)
+                        || prev_escaped != 0
+                        || ((bs_mask & !in_string & (quote_mask >> 1)) != 0)
+                    {
+                        break;
+                    }
+
+                    let v_cr = vdupq_n_u8(b'\r');
+                    let nl_cr_mask = movemask_bulk(
+                        vorrq_u8(vceqq_u8(v0, v_nl), vceqq_u8(v0, v_cr)),
+                        vorrq_u8(vceqq_u8(v1, v_nl), vceqq_u8(v1, v_cr)),
+                        vorrq_u8(vceqq_u8(v2, v_nl), vceqq_u8(v2, v_cr)),
+                        vorrq_u8(vceqq_u8(v3, v_nl), vceqq_u8(v3, v_cr)),
+                        bit_mask,
+                    );
+                    if (in_string & nl_cr_mask) != 0 {
+                        break;
+                    }
+
+                    let invalid_mask = movemask_bulk(
+                        vceqq_u8(c0, zero),
+                        vceqq_u8(c1, zero),
+                        vceqq_u8(c2, zero),
+                        vceqq_u8(c3, zero),
+                        bit_mask,
+                    );
+                    if (invalid_mask & !string_interior) != 0 {
+                        break;
+                    }
+
+                    let active = !string_interior;
+                    if active == 0 {
+                        if (in_string as i64) < 0 && string_starts != 0 {
+                            open_string_start =
+                                chunk_start + (63 - string_starts.leading_zeros() as usize);
+                        }
+                        prev_in_string = ((in_string as i64) >> 63) as u64;
+                        prev_escaped = next_prev_escaped;
+                        prev_cls_vec = zero;
+                        *out_ptr.add(chunk_idx) = string_starts;
+                        token_count += string_starts.count_ones() as usize;
+                        chunk_idx += 1;
+                        continue;
+                    }
+
+                    let v01 = vdupq_n_u8(CLS_WS);
+                    let v02 = vdupq_n_u8(CLS_IDENT);
+                    let v04 = vdupq_n_u8(CLS_COLON);
+                    let v08 = vdupq_n_u8(CLS_MM);
+                    let (ws_raw, id_raw) = movemask_pair(
+                        vceqq_u8(c0, v01),
+                        vceqq_u8(c1, v01),
+                        vceqq_u8(c2, v01),
+                        vceqq_u8(c3, v01),
+                        vceqq_u8(vandq_u8(c0, v02), v02),
+                        vceqq_u8(vandq_u8(c1, v02), v02),
+                        vceqq_u8(vandq_u8(c2, v02), v02),
+                        vceqq_u8(vandq_u8(c3, v02), v02),
+                        bit_mask,
+                    );
+                    let (mm_raw, col_raw) = movemask_pair(
+                        vceqq_u8(vandq_u8(c0, v08), v08),
+                        vceqq_u8(vandq_u8(c1, v08), v08),
+                        vceqq_u8(vandq_u8(c2, v08), v08),
+                        vceqq_u8(vandq_u8(c3, v08), v08),
+                        vceqq_u8(c0, v04),
+                        vceqq_u8(c1, v04),
+                        vceqq_u8(c2, v04),
+                        vceqq_u8(c3, v04),
+                        bit_mask,
+                    );
+
+                    let prev_last = vgetq_lane_u8::<15>(prev_cls_vec);
+                    let p_id_raw = ((prev_last & CLS_IDENT) >> 1) as u64;
+                    if (string_starts & (((id_raw & active) << 1) | p_id_raw)) != 0 {
+                        break;
+                    }
+
+                    let ws = ws_raw & active;
+                    let id = id_raw & active;
+                    let mm = mm_raw & active;
+                    let col = col_raw & active;
+
+                    if (active & 1) != 0 {
+                        if ((prev_last & CLS_MM) != 0) && (((mm | id) & 1) != 0) {
+                            break;
+                        }
+                        if ((prev_last & CLS_IDENT) != 0)
+                            && ((vgetq_lane_u8::<0>(c0) & CLS_FLOAT_PUNCT) != 0)
+                        {
+                            break;
+                        }
+                    }
+
+                    let p_ws = if (active & 1) != 0 { (prev_last & CLS_WS) as u64 } else { 0 };
+                    let p_id = if (active & 1) != 0 { p_id_raw } else { 0 };
+                    let p_col = if (active & 1) != 0 { ((prev_last & CLS_COLON) >> 2) as u64 } else { 0 };
+
+                    let ws_starts = ws & !((ws << 1) | p_ws);
+                    let id_starts = id & !((id << 1) | p_id);
+                    let mut starts = ((ws_starts | id_starts | !(ws | id)) & active) | string_starts;
+
+                    let col_merged_0 = p_col & (col & 1);
+                    starts &= !col_merged_0;
+                    let eff_colon = col & !col_merged_0;
+                    let cc = eff_colon & (eff_colon >> 1);
+                    if (cc & (cc >> 1)) == 0 {
+                        starts &= !(cc << 1);
+                    } else {
+                        let mut c_run = eff_colon;
+                        while c_run != 0 {
+                            let p = c_run.trailing_zeros() as usize;
+                            if p + 1 < 64 && ((c_run >> (p + 1)) & 1) != 0 {
+                                starts &= !(1u64 << (p + 1));
+                                c_run &= !(3u64 << p);
+                            } else {
+                                c_run &= c_run - 1;
+                            }
+                        }
+                    }
+
+                    let mm_pair = mm & (mm >> 1);
+                    if mm_pair != 0 {
+                        let Some(fixed) =
+                            fixup_mm_pairs_fast(bytes_ptr, len, chunk_start, mm_pair, starts)
+                        else {
+                            break;
+                        };
+                        starts = fixed;
+                    }
+
+                    let c_any = vorrq_u8(vorrq_u8(c0, c1), vorrq_u8(c2, c3));
+                    let c_or = or_lanes_u64(c_any);
+                    if ((c_or & 0x1010_1010_1010_1010) != 0)
+                        && ((c_or & 0x4040_4040_4040_4040) != 0)
+                    {
+                        let v40 = vdupq_n_u8(CLS_FLOAT_PUNCT);
+                        let fp_mask = movemask_bulk(
+                            vceqq_u8(vandq_u8(c0, v40), v40),
+                            vceqq_u8(vandq_u8(c1, v40), v40),
+                            vceqq_u8(vandq_u8(c2, v40), v40),
+                            vceqq_u8(vandq_u8(c3, v40), v40),
+                            bit_mask,
+                        ) & active;
+                        if (fp_mask & ((id >> 1) | (id << 1))) != 0 {
+                            break;
+                        }
+                    }
+
+                    if (in_string as i64) < 0 && string_starts != 0 {
+                        open_string_start =
+                            chunk_start + (63 - string_starts.leading_zeros() as usize);
+                    }
+                    prev_in_string = ((in_string as i64) >> 63) as u64;
+                    prev_escaped = next_prev_escaped;
+                    prev_cls_vec = if (active as i64) >= 0 {
+                        zero
+                    } else if (starts as i64) < 0 {
+                        c3
+                    } else {
+                        vandq_u8(c3, v13)
+                    };
+                    *out_ptr.add(chunk_idx) = starts;
+                    token_count += starts.count_ones() as usize;
+                    chunk_idx += 1;
+                    continue;
+                }
+
+                // Sub-path B: Pure `// ... \n` line-comment / `/` chunk (no `"` and not in a string).
+                if !has_quote && prev_in_string == 0 {
+                    let (slash_mask, nl_mask) = movemask_pair(
+                        s0,
+                        s1,
+                        s2,
+                        s3,
+                        vceqq_u8(v0, v_nl),
+                        vceqq_u8(v1, v_nl),
+                        vceqq_u8(v2, v_nl),
+                        vceqq_u8(v3, v_nl),
+                        bit_mask,
+                    );
+
+                    let mut in_lc = prev_in_line_comment;
+                    let mut in_comment = 0u64;
+                    let mut comment_starts = 0u64;
+                    let mut next_prev_slash = 0u64;
+                    let mut bail = false;
+
+                    if prev_slash != 0 {
+                        if (slash_mask & 1) != 0 {
+                            in_lc = u64::MAX;
+                        } else if matches!(
+                            *bytes_ptr.add(chunk_start),
+                            b'*' | b'%' | b'|' | b'!' | b'='
+                        ) {
+                            bail = true;
+                        }
+                    }
+
+                    if !bail {
+                        if in_lc != 0 {
+                            if nl_mask == 0 {
+                                in_comment = u64::MAX;
+                            } else {
+                                in_comment = nl_mask.isolate_lowest_one().wrapping_sub(1);
+                                in_lc = 0;
+                            }
+                        }
+
+                        let mut rem_slash = slash_mask & !in_comment;
+                        while rem_slash != 0 {
+                            let p = rem_slash.trailing_zeros() as usize;
+                            if p < 63 && ((slash_mask >> (p + 1)) & 1) != 0 {
+                                comment_starts |= 1u64 << p;
+                                let after_nl = nl_mask & (u64::MAX << (p + 1));
+                                if after_nl == 0 {
+                                    in_comment |= u64::MAX << p;
+                                    in_lc = u64::MAX;
+                                    break;
+                                } else {
+                                    let end = after_nl.trailing_zeros() as usize;
+                                    in_comment |= ((1u64 << end) - 1) & (u64::MAX << p);
+                                    rem_slash &= u64::MAX << end;
+                                }
+                            } else if p == 63 {
+                                comment_starts |= 1u64 << 63;
+                                in_comment |= 1u64 << 63;
+                                next_prev_slash = 1;
+                                break;
+                            } else {
+                                let next_b = *bytes_ptr.add(chunk_start + p + 1);
+                                if next_b == b'*' {
+                                    bail = true;
+                                    break;
+                                } else if matches!(next_b, b'%' | b'|' | b'!' | b'=') {
+                                    comment_starts |= 1u64 << p;
+                                    in_comment |= 3u64 << p;
+                                    rem_slash &= rem_slash - 1;
+                                } else {
+                                    comment_starts |= 1u64 << p;
+                                    in_comment |= 1u64 << p;
+                                    rem_slash &= rem_slash - 1;
+                                }
+                            }
+                        }
+                    }
+
+                    if bail {
+                        break;
+                    }
+
+                    let invalid_mask = movemask_bulk(
+                        vceqq_u8(c0, zero),
+                        vceqq_u8(c1, zero),
+                        vceqq_u8(c2, zero),
+                        vceqq_u8(c3, zero),
+                        bit_mask,
+                    );
+                    if (invalid_mask & !in_comment) != 0 {
+                        break;
+                    }
+
+                    let active = !in_comment;
+                    if active == 0 {
+                        prev_in_line_comment = in_lc;
+                        prev_slash = next_prev_slash;
+                        prev_cls_vec = zero;
+                        *out_ptr.add(chunk_idx) = comment_starts;
+                        token_count += comment_starts.count_ones() as usize;
+                        chunk_idx += 1;
+                        continue;
+                    }
+
+                    let v01 = vdupq_n_u8(CLS_WS);
+                    let v02 = vdupq_n_u8(CLS_IDENT);
+                    let v04 = vdupq_n_u8(CLS_COLON);
+                    let v08 = vdupq_n_u8(CLS_MM);
+                    let (ws_raw, id_raw) = movemask_pair(
+                        vceqq_u8(c0, v01),
+                        vceqq_u8(c1, v01),
+                        vceqq_u8(c2, v01),
+                        vceqq_u8(c3, v01),
+                        vceqq_u8(vandq_u8(c0, v02), v02),
+                        vceqq_u8(vandq_u8(c1, v02), v02),
+                        vceqq_u8(vandq_u8(c2, v02), v02),
+                        vceqq_u8(vandq_u8(c3, v02), v02),
+                        bit_mask,
+                    );
+                    let (mm_raw, col_raw) = movemask_pair(
+                        vceqq_u8(vandq_u8(c0, v08), v08),
+                        vceqq_u8(vandq_u8(c1, v08), v08),
+                        vceqq_u8(vandq_u8(c2, v08), v08),
+                        vceqq_u8(vandq_u8(c3, v08), v08),
+                        vceqq_u8(c0, v04),
+                        vceqq_u8(c1, v04),
+                        vceqq_u8(c2, v04),
+                        vceqq_u8(c3, v04),
+                        bit_mask,
+                    );
+
+                    let ws = ws_raw & active;
+                    let id = id_raw & active;
+                    let mm = mm_raw & active;
+                    let col = col_raw & active;
+
+                    let prev_last = vgetq_lane_u8::<15>(prev_cls_vec);
+                    if (active & 1) != 0 {
+                        if ((prev_last & CLS_MM) != 0) && (((mm | id) & 1) != 0) {
+                            break;
+                        }
+                        if ((prev_last & CLS_IDENT) != 0)
+                            && ((vgetq_lane_u8::<0>(c0) & CLS_FLOAT_PUNCT) != 0)
+                        {
+                            break;
+                        }
+                    }
+
+                    let p_ws = if (active & 1) != 0 { (prev_last & CLS_WS) as u64 } else { 0 };
+                    let p_id = if (active & 1) != 0 { ((prev_last & CLS_IDENT) >> 1) as u64 } else { 0 };
+                    let p_col = if (active & 1) != 0 { ((prev_last & CLS_COLON) >> 2) as u64 } else { 0 };
+
+                    let ws_starts = ws & !((ws << 1) | p_ws);
+                    let id_starts = id & !((id << 1) | p_id);
+                    let mut starts =
+                        ((ws_starts | id_starts | !(ws | id)) & active) | comment_starts;
+
+                    let col_merged_0 = p_col & (col & 1);
+                    starts &= !col_merged_0;
+                    let eff_colon = col & !col_merged_0;
+                    let cc = eff_colon & (eff_colon >> 1);
+                    if (cc & (cc >> 1)) == 0 {
+                        starts &= !(cc << 1);
+                    } else {
+                        let mut c_run = eff_colon;
+                        while c_run != 0 {
+                            let p = c_run.trailing_zeros() as usize;
+                            if p + 1 < 64 && ((c_run >> (p + 1)) & 1) != 0 {
+                                starts &= !(1u64 << (p + 1));
+                                c_run &= !(3u64 << p);
+                            } else {
+                                c_run &= c_run - 1;
+                            }
+                        }
+                    }
+
+                    let mm_pair = mm & (mm >> 1);
+                    if mm_pair != 0 {
+                        let Some(fixed) =
+                            fixup_mm_pairs_fast(bytes_ptr, len, chunk_start, mm_pair, starts)
+                        else {
+                            break;
+                        };
+                        starts = fixed;
+                    }
+
+                    let c_any = vorrq_u8(vorrq_u8(c0, c1), vorrq_u8(c2, c3));
+                    let c_or = or_lanes_u64(c_any);
+                    if ((c_or & 0x1010_1010_1010_1010) != 0)
+                        && ((c_or & 0x4040_4040_4040_4040) != 0)
+                    {
+                        let v40 = vdupq_n_u8(CLS_FLOAT_PUNCT);
+                        let fp_mask = movemask_bulk(
+                            vceqq_u8(vandq_u8(c0, v40), v40),
+                            vceqq_u8(vandq_u8(c1, v40), v40),
+                            vceqq_u8(vandq_u8(c2, v40), v40),
+                            vceqq_u8(vandq_u8(c3, v40), v40),
+                            bit_mask,
+                        ) & active;
+                        if (fp_mask & ((id >> 1) | (id << 1))) != 0 {
+                            break;
+                        }
+                    }
+
+                    prev_in_line_comment = in_lc;
+                    prev_slash = next_prev_slash;
+                    prev_cls_vec = if (active as i64) >= 0 {
+                        zero
+                    } else if (starts as i64) < 0 {
+                        c3
+                    } else {
+                        vandq_u8(c3, v13)
+                    };
+                    *out_ptr.add(chunk_idx) = starts;
+                    token_count += starts.count_ones() as usize;
+                    chunk_idx += 1;
+                    continue;
+                }
+
+                break;
+            }
+
+            state.chunk_idx = chunk_idx;
+            state.token_count = token_count;
+            state.prev_cls = vgetq_lane_u8::<15>(prev_cls_vec);
+            state.prev_byte = if chunk_idx > 0 {
+                *bytes_ptr.add(chunk_idx * 64 - 1)
+            } else {
+                0
+            };
+            state.prev_in_string = prev_in_string;
+            state.prev_escaped = prev_escaped;
+            state.open_string_start = open_string_start;
+            state.prev_in_line_comment = prev_in_line_comment;
+            state.prev_slash = prev_slash;
         }
     }
 

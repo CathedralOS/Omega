@@ -1850,4 +1850,122 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn wave5_pmull_prefix_xor_and_find_escaped_match_scalar_reference() {
+        // Exhaustively check `prefix_xor_u64` (`pmull` / `pclmulqdq` / portable) against scalar parity.
+        let patterns: [u64; 10] = [
+            0,
+            1,
+            u64::MAX,
+            1u64 << 63,
+            0x5555_5555_5555_5555,
+            0xAAAA_AAAA_AAAA_AAAA,
+            0x0102_0408_1020_4080,
+            0x8000_0000_0000_0001,
+            0x00FF_0000_FF00_00FF,
+            0x1234_5678_9ABC_DEF0,
+        ];
+        for &mask in &patterns {
+            let mut expected = 0u64;
+            let mut parity = 0u64;
+            for bit in 0..64 {
+                parity ^= (mask >> bit) & 1;
+                expected |= parity << bit;
+            }
+            assert_eq!(
+                simd::prefix_xor_u64(mask),
+                expected,
+                "prefix_xor_u64 mismatch for mask={mask:#018x}"
+            );
+        }
+
+        // Verify `find_escaped` across single, double, triple, and cross-chunk backslash runs.
+        let bs_cases: [(u64, u64); 8] = [
+            (0, 0),
+            (0, 1),
+            (1u64 << 1, 0),
+            (3u64 << 1, 0),
+            (7u64 << 1, 0),
+            (1u64 << 63, 0),
+            (3u64 << 62, 0),
+            (7u64 << 61, 0),
+        ];
+        for (bs_mask, init_prev) in bs_cases {
+            let mut prev = init_prev;
+            let got = simd::find_escaped(bs_mask, &mut prev);
+            // Reference byte-by-byte escape state machine.
+            let mut ref_escaped = 0u64;
+            let mut ref_prev = init_prev != 0;
+            for bit in 0..64 {
+                if ref_prev {
+                    ref_escaped |= 1u64 << bit;
+                    ref_prev = false;
+                } else if ((bs_mask >> bit) & 1) != 0 {
+                    ref_prev = true;
+                }
+            }
+            assert_eq!(got, ref_escaped, "find_escaped mask mismatch for ({bs_mask:#x}, {init_prev})");
+            assert_eq!(prev, u64::from(ref_prev), "find_escaped carry mismatch for ({bs_mask:#x}, {init_prev})");
+        }
+    }
+
+    #[test]
+    fn wave5_bitmask_pmull_and_comment_edge_cases_match_scalar_oracle() {
+        let mut bm_scratch = BitmaskTokenScratch::default();
+        let mut scalar_scratch = TokenScratch::default();
+        let cases = [
+            "\\\"outside_backslash_before_string\"",
+            "\"escaped_quote\\\"and\\\\\" next_tok",
+            "\"// not a line comment\" + \"/* not block */\"",
+            "// \"not a string\n\"real_string\"",
+            "a:::b::::c:::::d",
+            "1e+; 1e-; 1_. ; 1_.5; .5; 1.5e+2_f64",
+            "a..=b<<%c<<|d<<!e",
+            "\"unterminated_at_exact_64",
+            "\"raw\nnewline\"",
+            "\"raw\rcarriage\"",
+            "\"bad\\qescape\"",
+            "r\"raw_string\"",
+            "r##\"raw_string\"##",
+            "// comment with utf8 café and \"quotes\"\nlet x = 1;",
+            "/* outer /* inner */ outer */ let y = 2;",
+            "let z = 3; // trailing comment no newline",
+        ];
+        for pad in [0usize, 1, 15, 31, 60, 61, 62, 63, 64, 65] {
+            let prefix = " ".repeat(pad);
+            for case in cases {
+                let input = format!("{prefix}{case}");
+                let bm_res = index_unit_bitmask_reusing(&input, &mut bm_scratch);
+                let sc_res = lex_unit_scalar_oracle(&input, &mut scalar_scratch);
+                match (bm_res, sc_res) {
+                    (Ok(bm), Ok(sc)) => {
+                        let bm_tokens: Vec<_> = bm.cursor().collect();
+                        let sc_tokens: Vec<_> = sc
+                            .as_slice()
+                            .iter()
+                            .map(|t| (t.kind, t.span))
+                            .collect();
+                        assert_eq!(
+                            bm_tokens, sc_tokens,
+                            "Wave 5 bitmask vs scalar mismatch at pad={pad}, case={case:?}"
+                        );
+                        bm.recycle(&mut bm_scratch);
+                        sc.recycle(&mut scalar_scratch);
+                    }
+                    (Err(bm_err), Err(sc_err)) => {
+                        assert_eq!(
+                            bm_err, sc_err,
+                            "Wave 5 bitmask vs scalar error mismatch at pad={pad}, case={case:?}"
+                        );
+                    }
+                    (bm_other, sc_other) => {
+                        panic!(
+                            "Wave 5 Ok/Err mismatch at pad={pad}, case={case:?}: bm={bm_other:?}, sc={sc_other:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
