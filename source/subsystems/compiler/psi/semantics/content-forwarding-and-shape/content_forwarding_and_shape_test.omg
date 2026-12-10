@@ -1,0 +1,229 @@
+use content_forwarding.omg as fwd;
+use content_shape_and_memberships.omg as shape;
+
+public trait ContentForwardingAndShapeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_forwarding_projection_and_call_input()
+    satisfies ContentForwardingAndShapeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Reversed equation: Current on left, Entry on right — still normalizes cleanly.
+    let law: |fwd|::ContentLaw = |fwd|::ContentLaw {
+        algebra: 1u64,
+        left: |fwd|::ContentLawSide {
+            is_projection: true,
+            projection: 42u64,
+            root_place: 2u64,
+            version: 1u64,
+            path_tag: 10u64,
+            has_case_step: false
+        },
+        right: |fwd|::ContentLawSide {
+            is_projection: true,
+            projection: 42u64,
+            root_place: 1u64,
+            version: 0u64,
+            path_tag: 0u64,
+            has_case_step: false
+        }
+    };
+
+    mutable claims: [|fwd|::EntryClaimRow; 1];
+    claims[0u64] = |fwd|::EntryClaimRow {
+        claim: 7u64,
+        input_place: 1u64,
+        path_tag: 0u64,
+        projection: 42u64,
+        algebra: 1u64,
+        owned_entry_matches: true
+    };
+    mutable ops: [|fwd|::ForwardingOp; 2];
+    ops[0u64] = |fwd|::ForwardingOp {
+        kind: 0u64,
+        has_structural_result: true,
+        all_structural_args_owned: true
+    };
+    ops[1u64] = |fwd|::ForwardingOp {
+        kind: 1u64,
+        has_structural_result: true,
+        all_structural_args_owned: true
+    };
+
+    mutable blocks: [|fwd|::ForwardingBlockTerm; 2];
+    blocks[0u64] = |fwd|::ForwardingBlockTerm {
+        kind: 0u64,
+        has_invoked_cleanup: false,
+        has_unique_returned_claim_at_path: false,
+        returned_single_root_claim: 0u64
+    };
+    blocks[1u64] = |fwd|::ForwardingBlockTerm {
+        kind: 1u64,
+        has_invoked_cleanup: false,
+        has_unique_returned_claim_at_path: true,
+        returned_single_root_claim: 7u64
+    };
+
+    let ok_out: |fwd|::ForwardingOutcome = |fwd|::check_forwarding_body(law, 2u64, true, @claims[..], @ops[..], @blocks[..]);
+    assert_true(ok_out.ok && ok_out.claim == 7u64);
+
+    // Unexamined cleanup call on a block refuses forwarding (code 7).
+    mutable bad_blocks: [|fwd|::ForwardingBlockTerm; 1];
+    bad_blocks[0u64] = |fwd|::ForwardingBlockTerm {
+        kind: 1u64,
+        has_invoked_cleanup: true,
+        has_unique_returned_claim_at_path: true,
+        returned_single_root_claim: 7u64
+    };
+    let cleanup_out: |fwd|::ForwardingOutcome = |fwd|::check_forwarding_body(law, 2u64, true, @claims[..], @ops[..], @bad_blocks[..]);
+    assert_true((!cleanup_out.ok) && cleanup_out.code == 7u64);
+
+    // Mutating op outside forwarding whitelist refuses forwarding (code 12).
+    mutable bad_ops: [|fwd|::ForwardingOp; 1];
+    bad_ops[0u64] = |fwd|::ForwardingOp {
+        kind: 2u64,
+        has_structural_result: true,
+        all_structural_args_owned: true
+    };
+    let mut_out: |fwd|::ForwardingOutcome = |fwd|::check_forwarding_body(law, 2u64, true, @claims[..], @bad_ops[..], @blocks[..]);
+    assert_true((!mut_out.ok) && mut_out.code == 12u64);
+
+    // Callee call_input selects agreeing guarantees and rejects conflicting claims.
+    mutable g_ok: [|fwd|::CalleeGuaranteeRow; 2];
+    g_ok[0u64] = |fwd|::CalleeGuaranteeRow { is_conservation: true, law: law, proved_claim: 7u64 };
+    g_ok[1u64] = |fwd|::CalleeGuaranteeRow { is_conservation: true, law: law, proved_claim: 7u64 };
+    let sel_ok: |fwd|::ForwardingOutcome = |fwd|::select_call_input(@g_ok[..], 2u64, 10u64, 42u64);
+    assert_true(sel_ok.ok && sel_ok.claim == 7u64);
+
+    mutable g_conflict: [|fwd|::CalleeGuaranteeRow; 2];
+    g_conflict[0u64] = |fwd|::CalleeGuaranteeRow { is_conservation: true, law: law, proved_claim: 7u64 };
+    g_conflict[1u64] = |fwd|::CalleeGuaranteeRow { is_conservation: true, law: law, proved_claim: 8u64 };
+    let sel_bad: |fwd|::ForwardingOutcome = |fwd|::select_call_input(@g_conflict[..], 2u64, 10u64, 42u64);
+    assert_true((!sel_bad.ok) && sel_bad.code == 21u64);
+}
+
+public machine test_contract_disjoint_operands_and_rosters()
+    satisfies ContentForwardingAndShapeTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: |shape|::OperandArg = |shape|::OperandArg {
+        place: 1u64,
+        access_owned: true,
+        path_len: 1u64,
+        seg0: 10u64,
+        seg1: 0u64
+    };
+    mutable parents: [|shape|::OperandArg; 2];
+    parents[0u64] = |shape|::OperandArg {
+        place: 1u64,
+        access_owned: true,
+        path_len: 1u64,
+        seg0: 20u64,
+        seg1: 0u64
+    };
+    parents[1u64] = |shape|::OperandArg {
+        place: 2u64,
+        access_owned: true,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+    assert_true(|shape|::validate_disjoint_owned_operands(src, @parents[..], 3u64));
+
+    // Overlapping source & parent on same field path is refused.
+    mutable overlap_parents: [|shape|::OperandArg; 1];
+    overlap_parents[0u64] = |shape|::OperandArg {
+        place: 1u64,
+        access_owned: true,
+        path_len: 2u64,
+        seg0: 10u64,
+        seg1: 99u64
+    };
+    assert_true(!|shape|::validate_disjoint_owned_operands(src, @overlap_parents[..], 3u64));
+
+    // Parent colliding with result place is refused.
+    assert_true(!|shape|::validate_disjoint_owned_operands(src, @parents[..], 2u64));
+
+    // Canonical roster checks.
+    mutable asc: [u64; 3];
+    asc[0u64] = 1u64;
+    asc[1u64] = 5u64;
+    asc[2u64] = 9u64;
+    assert_true(|shape|::roster_is_strictly_canonical(@asc[..]));
+
+    mutable dup: [u64; 2];
+    dup[0u64] = 5u64;
+    dup[1u64] = 5u64;
+    assert_true(!|shape|::roster_is_strictly_canonical(@dup[..]));
+}
+
+public machine test_result_memberships_and_claim_terms()
+    satisfies ContentForwardingAndShapeTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable single_bind: [|shape|::ClaimBindingRow; 1];
+    single_bind[0u64] = |shape|::ClaimBindingRow {
+        claim: 1u64,
+        projection: 5u64,
+        place: 1u64,
+        path_tag: 0u64,
+        is_current: true
+    };
+    assert_true(|shape|::claim_term_is_valid(@single_bind[..]));
+
+    mutable dup_bind: [|shape|::ClaimBindingRow; 2];
+    dup_bind[0u64] = |shape|::ClaimBindingRow {
+        claim: 1u64,
+        projection: 5u64,
+        place: 1u64,
+        path_tag: 0u64,
+        is_current: true
+    };
+    dup_bind[1u64] = |shape|::ClaimBindingRow {
+        claim: 2u64,
+        projection: 5u64,
+        place: 1u64,
+        path_tag: 0u64,
+        is_current: true
+    };
+    assert_true(!|shape|::claim_term_is_valid(@dup_bind[..]));
+
+    mutable inh: [|shape|::PathMembership; 1];
+    inh[0u64] = |shape|::PathMembership { path_tag: 1u64, domain: 10u64 };
+
+    mutable der: [|shape|::PathMembership; 2];
+    der[0u64] = |shape|::PathMembership { path_tag: 0u64, domain: 5u64 };
+    der[1u64] = |shape|::PathMembership { path_tag: 2u64, domain: 20u64 };
+
+    mutable decl: [|shape|::PathMembership; 3];
+    decl[0u64] = |shape|::PathMembership { path_tag: 0u64, domain: 5u64 };
+    decl[1u64] = |shape|::PathMembership { path_tag: 1u64, domain: 10u64 };
+    decl[2u64] = |shape|::PathMembership { path_tag: 2u64, domain: 20u64 };
+
+    assert_true(|shape|::validate_result_memberships(@inh[..], @der[..], @decl[..]));
+
+    // Derived membership duplicating an inherited one is refused.
+    mutable colliding_der: [|shape|::PathMembership; 1];
+    colliding_der[0u64] = |shape|::PathMembership { path_tag: 1u64, domain: 10u64 };
+    assert_true(!|shape|::validate_result_memberships(@inh[..], @colliding_der[..], @decl[..]));
+}
