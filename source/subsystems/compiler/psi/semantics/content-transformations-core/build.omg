@@ -1,0 +1,8 @@
+use content_transformations_core_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_content_transformations_core" };
+    _ = builder.tests.group::<|tests|::ContentTransformationsCoreTests::run>();
+}

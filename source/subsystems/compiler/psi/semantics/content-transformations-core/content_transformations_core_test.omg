@@ -1,0 +1,156 @@
+use forwarding_and_declarations.omg as fd;
+use entry_claims_and_boundary_calls.omg as ec;
+
+public trait ContentTransformationsCoreTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_forwarding_subjects_and_ops()
+    satisfies ContentTransformationsCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let entry_p: |fd|::ProjectionEnd = |fd|::ProjectionEnd {
+        is_projection: true,
+        projection_id: 7u64,
+        place_id: 10u64,
+        version: 0u64
+    };
+    let out_p: |fd|::ProjectionEnd = |fd|::ProjectionEnd {
+        is_projection: true,
+        projection_id: 7u64,
+        place_id: 20u64,
+        version: 1u64
+    };
+    let diff_p: |fd|::ProjectionEnd = |fd|::ProjectionEnd {
+        is_projection: true,
+        projection_id: 9u64,
+        place_id: 20u64,
+        version: 1u64
+    };
+    let forward: |fd|::ProjectionSubjectPair = |fd|::projection_subjects(entry_p, out_p);
+    let swapped: |fd|::ProjectionSubjectPair = |fd|::projection_subjects(out_p, entry_p);
+    let changed: |fd|::ProjectionSubjectPair = |fd|::projection_subjects(entry_p, diff_p);
+    let same_ver: |fd|::ProjectionSubjectPair = |fd|::projection_subjects(entry_p, entry_p);
+
+    assert_true(forward.status == 0u64 && forward.entry_place == 10u64 && forward.output_place == 20u64);
+    assert_true(swapped.status == 0u64 && swapped.entry_place == 10u64 && swapped.output_place == 20u64);
+    assert_true(changed.status == 3u64);
+    assert_true(same_ver.status == 2u64);
+
+    assert_true(|fd|::forwarding_operation_admitted(0u64, true, true));
+    assert_true(!|fd|::forwarding_operation_admitted(0u64, true, false));
+    assert_true(|fd|::forwarding_operation_admitted(4u64, false, false));
+    assert_true(!|fd|::forwarding_operation_admitted(9u64, true, true));
+    assert_true(|fd|::forwarding_terminator_admitted(0u64, false));
+    assert_true(!|fd|::forwarding_terminator_admitted(0u64, true));
+    assert_true(!|fd|::forwarding_terminator_admitted(6u64, false));
+}
+
+public machine test_declarations_result_domains()
+    satisfies ContentTransformationsCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable facts: [|fd|::MembershipFact; 2];
+    facts[0u64] = |fd|::MembershipFact { root: 5u64, version: 0u64, domain: 42u64, path_hash: 111u64 };
+    facts[1u64] = |fd|::MembershipFact { root: 5u64, version: 1u64, domain: 42u64, path_hash: 222u64 };
+
+    // Declared short-circuits even when facts don't match; promised requires Current(1) + matching hash.
+    assert_true(|fd|::boundary_has_result_domain(true, 5u64, true, @facts[..], 2u64, 99u64, 0u64));
+    assert_true(|fd|::boundary_has_result_domain(true, 5u64, false, @facts[..], 2u64, 42u64, 222u64));
+    assert_true(!|fd|::boundary_has_result_domain(true, 5u64, false, @facts[..], 2u64, 42u64, 111u64));
+    assert_true(!|fd|::boundary_has_result_domain(false, 5u64, true, @facts[..], 2u64, 42u64, 222u64));
+
+    // Entry(0) requires declared; Current(1) accepts promised or boundary_promised.
+    assert_true(|fd|::header_form_qualification_satisfied(0u64, true, false, false));
+    assert_true(!|fd|::header_form_qualification_satisfied(0u64, false, true, true));
+    assert_true(|fd|::header_form_qualification_satisfied(1u64, false, true, false));
+    assert_true(|fd|::header_form_qualification_satisfied(1u64, false, false, true));
+}
+
+public machine test_entry_claims_and_boundary_calls()
+    satisfies ContentTransformationsCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_owner: |ec|::OwnerProjectionSpec = |ec|::OwnerProjectionSpec {
+        owner_domain: 3u64,
+        semantic_domain: 3u64,
+        algebra_param_non_empty: true,
+        expr_fingerprint: 777u64,
+        identity_fingerprint: 777u64,
+        expr_kind: 2u64,
+        algebra_kind: 2u64
+    };
+    let bad_alg: |ec|::OwnerProjectionSpec = |ec|::OwnerProjectionSpec {
+        owner_domain: 3u64,
+        semantic_domain: 3u64,
+        algebra_param_non_empty: true,
+        expr_fingerprint: 777u64,
+        identity_fingerprint: 777u64,
+        expr_kind: 2u64,
+        algebra_kind: 1u64
+    };
+    assert_true(|ec|::content_projection_owner_valid(good_owner));
+    assert_true(!|ec|::content_projection_owner_valid(bad_alg));
+
+    mutable claims: [|ec|::EntryClaimKey; 3];
+    claims[0u64] = |ec|::EntryClaimKey { claim_id: 10u64, input_place: 1u64, path_hash: 100u64 };
+    claims[1u64] = |ec|::EntryClaimKey { claim_id: 20u64, input_place: 1u64, path_hash: 200u64 };
+    claims[2u64] = |ec|::EntryClaimKey { claim_id: 30u64, input_place: 2u64, path_hash: 50u64 };
+    assert_true(|ec|::claims_strictly_sorted_by_place(@claims[..], 3u64));
+    assert_true(|ec|::find_entry_claim_by_id(@claims[..], 3u64, 20u64) == 1u64);
+    assert_true(|ec|::find_entry_claim_by_id(@claims[..], 3u64, 25u64) == 999u64);
+
+    let ok_call: |ec|::BoundaryCompositionCheck = |ec|::BoundaryCompositionCheck {
+        role: 0u64,
+        completion: 0u64,
+        has_structural_result: true,
+        formal_is_owned: true,
+        actual_is_owned: true,
+        carrier_matches: true,
+        actual_place_kind: 0u64,
+        has_case_segment: false,
+        input_count: 1u64,
+        has_output: true
+    };
+    let unstable_call: |ec|::BoundaryCompositionCheck = |ec|::BoundaryCompositionCheck {
+        role: 0u64,
+        completion: 0u64,
+        has_structural_result: true,
+        formal_is_owned: true,
+        actual_is_owned: true,
+        carrier_matches: true,
+        actual_place_kind: 1u64,
+        has_case_segment: false,
+        input_count: 1u64,
+        has_output: true
+    };
+    assert_true(|ec|::validate_boundary_composition(ok_call) == 0u64);
+    assert_true(|ec|::validate_boundary_composition(unstable_call) == 3u64);
+
+    mutable fps: [u64; 3];
+    fps[0u64] = 10u64;
+    fps[1u64] = 20u64;
+    fps[2u64] = 30u64;
+    assert_true(!|ec|::has_duplicate_composition_row(@fps[..], 3u64));
+    fps[1u64] = 10u64;
+    assert_true(|ec|::has_duplicate_composition_row(@fps[..], 3u64));
+}

@@ -25,12 +25,18 @@ fn declared_entry_contents(
         return Ok(bindings);
     }
     let mut claims_by_place = contract.entry_claims.iter().collect::<Vec<_>>();
-    claims_by_place.sort_unstable_by_key(|entry| (entry.input, entry.path.as_slice()));
-    if claims_by_place
-        .windows(2)
-        .any(|pair| pair[0].input == pair[1].input && pair[0].path == pair[1].path)
+    if claims_by_place.len() > 1
+        && !claims_by_place.windows(2).all(|pair| {
+            (pair[0].input, pair[0].path.as_slice()) < (pair[1].input, pair[1].path.as_slice())
+        })
     {
-        return Err("different structural claims name the same input path");
+        claims_by_place.sort_unstable_by_key(|entry| (entry.input, entry.path.as_slice()));
+        if claims_by_place
+            .windows(2)
+            .any(|pair| pair[0].input == pair[1].input && pair[0].path == pair[1].path)
+        {
+            return Err("different structural claims name the same input path");
+        }
     }
     let mut claim_types = None;
     for formal in contract
@@ -108,8 +114,10 @@ fn declared_entry_contents(
             if projections.is_empty() {
                 continue;
             }
-            projections.sort_unstable();
-            projections.dedup();
+            if projections.len() > 1 {
+                projections.sort_unstable();
+                projections.dedup();
+            }
             let position = claims_by_place
                 .binary_search_by_key(&(formal.place, path.as_slice()), |entry| {
                     (entry.input, entry.path.as_slice())
@@ -133,12 +141,14 @@ fn declared_entry_contents(
             });
         }
     }
-    bindings.sort_unstable_by_key(|binding| binding.claim);
-    if bindings
-        .windows(2)
-        .any(|pair| pair[0].claim == pair[1].claim)
-    {
-        return Err("different qualified input claims share an identity");
+    if bindings.len() > 1 {
+        bindings.sort_unstable_by_key(|binding| binding.claim);
+        if bindings
+            .windows(2)
+            .any(|pair| pair[0].claim == pair[1].claim)
+        {
+            return Err("different qualified input claims share an identity");
+        }
     }
     Ok(bindings)
 }
@@ -152,20 +162,27 @@ pub fn publish_declared_entry_contents(
     contract: &mut MachineContract,
 ) -> Result<(), &'static str> {
     let mut entries = declared_entry_contents(types, domains, identities, contract)?;
+    let declared_len = entries.len();
     for old in &contract.content_entry_claims {
         if contract
             .entry_claims
             .binary_search_by_key(&old.claim, |entry| entry.claim)
             .is_ok()
         {
-            if !entries.iter().any(|entry| entry == old) {
+            if entries[..declared_len]
+                .binary_search_by_key(&old.claim, |entry| entry.claim)
+                .ok()
+                .is_none_or(|idx| entries[idx] != *old)
+            {
                 return Err("retained content conflicts with its structural entry claim");
             }
         } else {
             entries.push(old.clone());
         }
     }
-    entries.sort_unstable_by_key(|entry| entry.claim);
+    if entries.len() > declared_len && entries.len() > 1 {
+        entries.sort_unstable_by_key(|entry| entry.claim);
+    }
     contract.content_entry_claims = entries;
     Ok(())
 }

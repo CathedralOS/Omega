@@ -84,9 +84,11 @@ pub(super) fn compositions_with(
         };
         rows.push(call.instantiate(operation, guarantee)?);
     }
-    rows.sort_unstable();
-    if rows.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("boundary call repeats a conservation guarantee");
+    if rows.len() > 1 {
+        rows.sort_unstable();
+        if rows.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("boundary call repeats a conservation guarantee");
+        }
     }
     Ok(rows)
 }
@@ -102,7 +104,9 @@ fn for_machine(
     for operation in machine.operations() {
         rows.extend(compositions_with(module, analyses, machine, operation)?);
     }
-    rows.sort_unstable();
+    if rows.len() > 1 {
+        rows.sort_unstable();
+    }
     Ok(rows)
 }
 
@@ -205,7 +209,8 @@ impl Call<'_, '_> {
         {
             return Err("content call needs a stable argument revision");
         }
-        let mut actual_path = argument.path.clone();
+        let mut actual_path = Vec::with_capacity(argument.path.len() + path.len());
+        actual_path.extend_from_slice(&argument.path);
         actual_path.extend(path);
         if actual_path
             .iter()
