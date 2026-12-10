@@ -291,6 +291,9 @@ impl<T> TableChildren<'_, T> {
 
     /// Reads `count` handles and returns the entries they name, in order.
     pub fn take(&mut self, reader: &mut Reader<'_>, count: usize) -> Result<Vec<T>, CodecError> {
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         let base = self.validate_handles(reader, count)?;
         Ok(self.pending.drain(base..).map(|(_, term)| term).collect())
     }
@@ -389,6 +392,7 @@ pub fn encode_term_table<E: TermEncoding>(
 }
 
 /// Decodes a table into its roots, in order.
+#[cfg(test)]
 fn decode_term_forest<E: TermEncoding>(
     reader: &mut Reader<'_>,
 ) -> Result<Vec<E::Term>, CodecError> {
@@ -405,6 +409,9 @@ pub fn decode_rows<T>(
     mut read_row: impl FnMut(&mut Reader<'_>, &mut TableChildren<'_, T>) -> Result<T, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
     let count = bounded_count(reader, minimum_row_bytes)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let mut pending: Vec<(u32, T)> = Vec::new();
     for row in 0..count {
         let row = u32::try_from(row).map_err(|_| CodecError::CollectionTooLong(label))?;
@@ -421,9 +428,31 @@ pub fn decode_rows<T>(
 
 /// Decodes a table that must hold exactly one root.
 pub fn decode_term_table<E: TermEncoding>(reader: &mut Reader<'_>) -> Result<E::Term, CodecError> {
-    let mut roots = decode_term_forest::<E>(reader)?;
-    match (roots.pop(), roots.is_empty()) {
-        (Some(root), true) => Ok(root),
+    let count = bounded_count(reader, 1)?;
+    if count == 0 {
+        return Err(CodecError::NonCanonicalTermTable(E::LABEL));
+    }
+    let mut pending: Vec<(u32, E::Term)> = Vec::new();
+    if count == 1 {
+        let mut children = TableChildren {
+            pending: &mut pending,
+            row: 0,
+            label: E::LABEL,
+        };
+        return E::read_row(reader, &mut children);
+    }
+    for row in 0..count {
+        let row = u32::try_from(row).map_err(|_| CodecError::CollectionTooLong(E::LABEL))?;
+        let mut children = TableChildren {
+            pending: &mut pending,
+            row,
+            label: E::LABEL,
+        };
+        let term = E::read_row(reader, &mut children)?;
+        pending.push((row, term));
+    }
+    match (pending.pop(), pending.is_empty()) {
+        (Some((_, root)), true) => Ok(root),
         _ => Err(CodecError::NonCanonicalTermTable(E::LABEL)),
     }
 }

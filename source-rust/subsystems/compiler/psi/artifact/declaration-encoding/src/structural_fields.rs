@@ -76,6 +76,7 @@ pub fn encode_canonical_structural_path(
     length_label: &'static str,
 ) -> Result<(), CodecError> {
     writer.len(length_label, path.len())?;
+    writer.reserve(path.len());
     for segment in path {
         match segment {
             CanonicalStructuralPathSegment::Referent => writer.u8(4),

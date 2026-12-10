@@ -1,0 +1,199 @@
+// Pure Omega port of declaration-encoding canonical postorder term tables:
+// single-root leaf fast path, forward-reference and canonical-stack validation,
+// and iterative postorder handle emission.
+// Mirrors: `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/terms/table.rs`
+
+public data EncodedTermRow [copy] {
+    tag: u8;
+    first_handle: u64;
+    handle_count: u64;
+}
+
+// Validate a postorder term table that must decode to exactly one root.
+// Fast-paths count == 1 (leaf term) without touching `pending_stack`.
+// Status: 0 = Ok, 1 = NonCanonicalEmptyOrMultiRoot, 2 = ForwardReference,
+// 3 = NonCanonicalHandleOrder, 4 = OutOfBounds, 5 = StackOverflow.
+public machine validate_single_root_term_table(
+    rows: @[EncodedTermRow],
+    handles: @[u32],
+    pending_stack: @mutable [u32]
+) -> u8 {
+    match rows.length == 0u64 {
+        true -> 1u8,
+        false ->
+            match rows.length == 1u64 {
+                true -> {
+                    // Single-row leaf fast path: zero stack touches!
+                    let r0: EncodedTermRow = rows[0u64];
+                    match r0.handle_count == 0u64 {
+                        true -> 0u8,
+                        false -> check_leaf_handles(handles, r0.first_handle, r0.handle_count)
+                    }
+                },
+                false -> walk_rows(rows, handles, pending_stack, 0u64, rows.length)
+            }
+    }
+
+    machine check_leaf_handles(
+        handles: @[u32],
+        start: u64,
+        count: u64
+    ) -> u8 {
+        match start >= handles.length || count == 0u64 {
+            true -> 4u8,
+            false -> {
+                // Row 0 has no earlier entries, so any handle >= 0 is a forward reference.
+                let _h: u32 = handles[start];
+                2u8
+            }
+        }
+    }
+
+    machine walk_rows(
+        rows: @[EncodedTermRow],
+        handles: @[u32],
+        pending: @mutable [u32],
+        sp: u64,
+        remaining: u64
+    ) -> u8
+        requires remaining <= rows.length
+        requires sp <= pending.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false ->
+                match sp == 1u64 {
+                    true -> 0u8,
+                    false -> 1u8
+                },
+            true -> {
+                let row_idx: u64 = rows.length - remaining;
+                match row_idx > 4294967295u64 {
+                    true -> 4u8,
+                    false -> {
+                        let row_u32: u32 = row_idx as u32;
+                        let r: EncodedTermRow = rows[row_idx];
+                        match r.handle_count == 0u64 {
+                            true ->
+                                match sp >= pending.length {
+                                    true -> 5u8,
+                                    false -> {
+                                        pending[sp] = row_u32;
+                                        walk_rows(rows, handles, pending, sp + 1u64, remaining - 1u64)
+                                    }
+                                },
+                            false ->
+                                match r.first_handle > handles.length || handles.length - r.first_handle < r.handle_count {
+                                    true -> 4u8,
+                                    false -> {
+                                        let val_st: u8 = validate_handles(handles, r.first_handle, r.handle_count, row_u32, pending, sp);
+                                        match val_st != 0u8 {
+                                            true -> val_st,
+                                            false -> {
+                                                // Consume top `handle_count` and push `row_u32`.
+                                                match sp < r.handle_count {
+                                                    true -> 3u8,
+                                                    false -> {
+                                                        let base: u64 = sp - r.handle_count;
+                                                        match base >= pending.length {
+                                                            true -> 5u8,
+                                                            false -> {
+                                                                pending[base] = row_u32;
+                                                                walk_rows(rows, handles, pending, base + 1u64, remaining - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_handles(
+        handles: @[u32],
+        start: u64,
+        count: u64,
+        cur_row: u32,
+        pending: @[u32],
+        sp: u64
+    ) -> u8
+        requires sp <= pending.length
+    {
+        let has_base: bool = sp >= count;
+        let base: u64 = match has_base {
+            true -> sp - count,
+            false -> 0u64
+        };
+        scan(handles, start, cur_row, pending, has_base, base, 0u64, count)
+
+        machine scan(
+            handles: @[u32],
+            h_cur: u64,
+            cur_row: u32,
+            pending: @[u32],
+            has_base: bool,
+            base: u64,
+            pos: u64,
+            remaining: u64
+        ) -> u8
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false ->
+                    match has_base {
+                        true -> 0u8,
+                        false -> 3u8
+                    },
+                true ->
+                    match h_cur >= handles.length {
+                        true -> 4u8,
+                        false -> {
+                            let h: u32 = handles[h_cur];
+                            match h >= cur_row {
+                                true -> 2u8,
+                                false ->
+                                    match !has_base {
+                                        true -> 3u8,
+                                        false -> {
+                                            let p_idx_ok: bool = check_pending_at(pending, base, pos, h);
+                                            match !p_idx_ok {
+                                                true -> 3u8,
+                                                false ->
+                                                    match pos == 18446744073709551615u64 {
+                                                        true -> 4u8,
+                                                        false -> scan(handles, h_cur + 1u64, cur_row, pending, has_base, base, pos + 1u64, remaining - 1u64)
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine check_pending_at(
+            pending: @[u32],
+            base: u64,
+            pos: u64,
+            expected_handle: u32
+        ) -> bool {
+            match base > 4294967295u64 || pos > 4294967295u64 {
+                true -> false,
+                false -> {
+                    let idx: u64 = base + pos;
+                    match idx >= pending.length {
+                        true -> false,
+                        false -> pending[idx] == expected_handle
+                    }
+                }
+            }
+        }
+    }
+}
