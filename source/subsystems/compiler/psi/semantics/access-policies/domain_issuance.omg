@@ -1,0 +1,241 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/domain_issuance.rs`.
+
+public const ROUTE_EXACT_MACHINE: u8 = 0u8;
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+
+public data CheckedMachineInfo [copy] {
+    machine_id: u64;
+    has_declaration: bool;
+    semantic_declaration: u64;
+    callable: u64;
+    callable_text_present: bool;
+    evidence_matches_route: bool;
+    has_specialization: bool;
+    template_callable: u64;
+    template_semantic_declaration: u64;
+    template_text_non_empty: bool;
+}
+
+public data EstablishmentRoute [copy] {
+    kind: u8;
+    issuer_decl: u64;
+    identity: u64;
+}
+
+public data ConformanceRow [copy] {
+    app_id: u32;
+    public_requirement_identity: u64;
+    requirement_declaration: u64;
+    has_realization_callable: bool;
+    realization_callable_identity: u64;
+}
+
+public data RealizationCallableRow [copy] {
+    app_id: u32;
+    source_callable_identity: u64;
+    target_machine_id: u64;
+    is_machine_target: bool;
+}
+
+public data ProviderCandidateRow [copy] {
+    candidate_machine_id: u64;
+    source_requirement_identity: u64;
+    has_boundary_decl: bool;
+    boundary_state: u64;
+    boundary_callable: u64;
+    boundary_has_spec: bool;
+    boundary_spec_template: u64;
+}
+
+machine app_has_matching_row_loop(
+    rows: @[ConformanceRow],
+    idx: u64,
+    app_id: u32,
+    issuer: u64,
+    req_id: u64,
+    callable: u64
+) -> bool
+    requires idx <= rows.length
+    terminates?
+{
+    transition idx < rows.length {
+        true -> {
+            let r: ConformanceRow = rows[idx];
+            let matched: bool = r.app_id == app_id && r.public_requirement_identity == req_id && r.requirement_declaration == issuer && r.has_realization_callable
+                && r.realization_callable_identity == callable;
+            transition matched {
+                true -> true,
+                false -> app_has_matching_row_loop(rows, idx + 1u64, app_id, issuer, req_id, callable)
+            }
+        },
+        false -> false
+    }
+}
+
+machine app_has_matching_callable_loop(
+    callables: @[RealizationCallableRow],
+    idx: u64,
+    app_id: u32,
+    callable: u64,
+    machine_id: u64
+) -> bool
+    requires idx <= callables.length
+    terminates?
+{
+    transition idx < callables.length {
+        true -> {
+            let c: RealizationCallableRow = callables[idx];
+            transition c.app_id == app_id && c.source_callable_identity == callable && c.is_machine_target && c.target_machine_id == machine_id {
+                true -> true,
+                false -> app_has_matching_callable_loop(callables, idx + 1u64, app_id, callable, machine_id)
+            }
+        },
+        false -> false
+    }
+}
+
+machine closed_conformance_apps_loop(
+    app_ids: @[u32],
+    idx: u64,
+    rows: @[ConformanceRow],
+    callables: @[RealizationCallableRow],
+    machine_id: u64,
+    callable: u64,
+    issuer: u64,
+    req_id: u64
+) -> bool
+    requires idx <= app_ids.length
+    terminates?
+{
+    transition idx < app_ids.length {
+        true -> {
+            let aid: u32 = app_ids[idx];
+            let ok: bool = app_has_matching_row_loop(rows, 0u64, aid, issuer, req_id, callable) && app_has_matching_callable_loop(
+                callables,
+                0u64,
+                aid,
+                callable,
+                machine_id
+            );
+            transition ok {
+                true -> true,
+                false -> closed_conformance_apps_loop(app_ids, idx + 1u64, rows, callables, machine_id, callable, issuer, req_id)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine closed_conformance_authorizes(
+    app_ids: @[u32],
+    rows: @[ConformanceRow],
+    callables: @[RealizationCallableRow],
+    machine_id: u64,
+    callable: u64,
+    issuer: u64,
+    req_id: u64
+) -> bool
+    terminates?
+{
+    closed_conformance_apps_loop(app_ids, 0u64, rows, callables, machine_id, callable, issuer, req_id)
+}
+
+machine provider_candidates_authorize_loop(
+    candidates: @[ProviderCandidateRow],
+    idx: u64,
+    machine_id: u64,
+    issuer: u64,
+    req_id: u64
+) -> bool
+    requires idx <= candidates.length
+    terminates?
+{
+    transition idx < candidates.length {
+        true -> {
+            let c: ProviderCandidateRow = candidates[idx];
+            let same_direct: bool = c.has_boundary_decl && c.boundary_state == issuer && c.boundary_callable == req_id;
+            let same_spec: bool = c.has_boundary_decl && c.boundary_has_spec && c.boundary_spec_template == req_id;
+            let ok: bool = c.candidate_machine_id == machine_id && (c.source_requirement_identity == req_id || same_direct || same_spec);
+            transition ok {
+                true -> true,
+                false -> provider_candidates_authorize_loop(candidates, idx + 1u64, machine_id, issuer, req_id)
+            }
+        },
+        false -> false
+    }
+}
+
+// 1:1 with `domain_issuance::issuer_route_authorizes`.
+public machine issuer_route_authorizes(
+    info: CheckedMachineInfo,
+    route: EstablishmentRoute,
+    app_ids: @[u32],
+    rows: @[ConformanceRow],
+    callables: @[RealizationCallableRow],
+    candidates: @[ProviderCandidateRow]
+) -> bool
+    terminates?
+{
+    transition route.kind {
+        0u8 -> {
+            let direct_fast: bool = !info.has_specialization && route.issuer_decl == info.semantic_declaration && route.identity == info.callable
+                && info.callable_text_present;
+            let direct_evidence: bool = route.issuer_decl == info.semantic_declaration && info.evidence_matches_route;
+            let spec_match: bool = info.has_specialization && route.identity == info.template_callable && route.issuer_decl == info.template_semantic_declaration
+                && info.template_text_non_empty;
+            direct_fast || direct_evidence || spec_match
+        },
+        1u8 -> closed_conformance_authorizes(app_ids, rows, callables, info.machine_id, info.callable, route.issuer_decl, route.identity),
+        2u8 -> {
+            let via_cand: bool = provider_candidates_authorize_loop(candidates, 0u64, info.machine_id, route.issuer_decl, route.identity);
+            transition via_cand {
+                true -> true,
+                false -> closed_conformance_authorizes(app_ids, rows, callables, info.machine_id, info.callable, route.issuer_decl, route.identity)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine any_route_authorizes_loop(
+    info: CheckedMachineInfo,
+    routes: @[EstablishmentRoute],
+    idx: u64,
+    app_ids: @[u32],
+    rows: @[ConformanceRow],
+    callables: @[RealizationCallableRow],
+    candidates: @[ProviderCandidateRow]
+) -> bool
+    requires idx <= routes.length
+    terminates?
+{
+    transition idx < routes.length {
+        true -> {
+            transition issuer_route_authorizes(info, routes[idx], app_ids, rows, callables, candidates) {
+                true -> true,
+                false -> any_route_authorizes_loop(info, routes, idx + 1u64, app_ids, rows, callables, candidates)
+            }
+        },
+        false -> false
+    }
+}
+
+// 1:1 with `domain_issuance::excludes_machine`.
+public machine excludes_machine(
+    info: CheckedMachineInfo,
+    routes: @[EstablishmentRoute],
+    app_ids: @[u32],
+    rows: @[ConformanceRow],
+    callables: @[RealizationCallableRow],
+    candidates: @[ProviderCandidateRow]
+) -> bool
+    terminates?
+{
+    transition info.has_declaration {
+        false -> false,
+        true -> {
+            !any_route_authorizes_loop(info, routes, 0u64, app_ids, rows, callables, candidates)
+        }
+    }
+}

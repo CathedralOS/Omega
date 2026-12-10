@@ -1,0 +1,174 @@
+// Tests for `domain_issuance.omg` and `access_policies.omg`.
+
+use access_policies.omg as ap;
+use domain_issuance.omg as iss;
+
+public trait PsiSemanticsAccessPoliciesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine domain_issuance_routes_test()
+    satisfies PsiSemanticsAccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let app_ids: [u32; 1] = [1u32];
+    let conf_rows: [|iss|::ConformanceRow; 1] = [|iss|::ConformanceRow { app_id: 1u32, public_requirement_identity: 500u64, requirement_declaration: 400u64, has_realization_callable: true, realization_callable_identity: 200u64 }];
+    let real_callables: [|iss|::RealizationCallableRow; 1] = [|iss|::RealizationCallableRow { app_id: 1u32, source_callable_identity: 200u64, target_machine_id: 7u64, is_machine_target: true }];
+    let candidates: [|iss|::ProviderCandidateRow; 1] = [|iss|::ProviderCandidateRow { candidate_machine_id: 7u64, source_requirement_identity: 800u64, has_boundary_decl: true, boundary_state: 401u64, boundary_callable: 801u64, boundary_has_spec: true, boundary_spec_template: 802u64 }];
+
+    // Non-specialized machine matches ExactMachine fast path and CheckedRequirement.
+    let m: |iss|::CheckedMachineInfo = |iss|::CheckedMachineInfo {
+        machine_id: 7u64,
+        has_declaration: true,
+        semantic_declaration: 100u64,
+        callable: 200u64,
+        callable_text_present: true,
+        evidence_matches_route: false,
+        has_specialization: false,
+        template_callable: 0u64,
+        template_semantic_declaration: 0u64,
+        template_text_non_empty: false
+    };
+    let r_exact: [|iss|::EstablishmentRoute; 1] = [|iss|::EstablishmentRoute { kind: |iss|::ROUTE_EXACT_MACHINE, issuer_decl: 100u64, identity: 200u64 }];
+    assert_true(!|iss|::excludes_machine(m, @r_exact[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
+
+    let r_checked: [|iss|::EstablishmentRoute; 1] = [|iss|::EstablishmentRoute { kind: |iss|::ROUTE_CHECKED_REQUIREMENT, issuer_decl: 400u64, identity: 500u64 }];
+    assert_true(!|iss|::excludes_machine(m, @r_checked[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
+
+    // BoundaryRequirement authorizes via provider candidate template match.
+    let r_bnd: [|iss|::EstablishmentRoute; 1] = [|iss|::EstablishmentRoute { kind: |iss|::ROUTE_BOUNDARY_REQUIREMENT, issuer_decl: 999u64, identity: 802u64 }];
+    assert_true(!|iss|::excludes_machine(m, @r_bnd[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
+
+    // Unrelated route excludes the machine; machine without declaration is never excluded.
+    let r_other: [|iss|::EstablishmentRoute; 1] = [|iss|::EstablishmentRoute { kind: |iss|::ROUTE_EXACT_MACHINE, issuer_decl: 100u64, identity: 999u64 }];
+    assert_true(|iss|::excludes_machine(m, @r_other[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
+
+    let no_decl: |iss|::CheckedMachineInfo = |iss|::CheckedMachineInfo {
+        machine_id: 7u64,
+        has_declaration: false,
+        semantic_declaration: 0u64,
+        callable: 0u64,
+        callable_text_present: false,
+        evidence_matches_route: false,
+        has_specialization: false,
+        template_callable: 0u64,
+        template_semantic_declaration: 0u64,
+        template_text_non_empty: false
+    };
+    assert_true(!|iss|::excludes_machine(no_decl, @r_other[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
+}
+
+machine access_policy_schema_and_regions_test()
+    satisfies PsiSemanticsAccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_cases: [u64; 2] = [30u64, 10u64];
+    let members_ok: [|ap|::SchemaMemberRow; 3] = [
+        |ap|::SchemaMemberRow { kind: |ap|::MEMBER_CASE, identity: 10u64 },
+        |ap|::SchemaMemberRow { kind: |ap|::MEMBER_OTHER, identity: 99u64 },
+        |ap|::SchemaMemberRow { kind: |ap|::MEMBER_CASE, identity: 30u64 }
+    ];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|ap|::validate_cases_against_schema(false, @src_cases[..], @members_ok[..], @mutable scratch[..]) == |ap|::CASE_CHECK_OK);
+
+    // Opaque subject rejects non-empty schema cases.
+    assert_true(|ap|::validate_cases_against_schema(true, @src_cases[..], @members_ok[..], @mutable scratch[..]) == |ap|::CASE_CHECK_SCHEMA_MISMATCH);
+
+    // Duplicate source cases are rejected.
+    let dup_cases: [u64; 2] = [10u64, 10u64];
+    assert_true(|ap|::validate_cases_against_schema(false, @dup_cases[..], @members_ok[..], @mutable scratch[..]) == |ap|::CASE_CHECK_DUPLICATE_SOURCE);
+
+    // Region coordinate rules: root empty path, erased None, sum Case+Field.
+    let root_ok: |ap|::RegionCoordinate = |ap|::RegionCoordinate {
+        is_root: true,
+        in_governed_fields: false,
+        is_erased: false,
+        has_owner_case: false,
+        owner_case_id: 0u64,
+        field_identity: 0u64,
+        path_kind: |ap|::PATH_EMPTY,
+        path_case_id: 0u64,
+        path_field_identity: 0u64
+    };
+    assert_true(|ap|::validate_region_coordinate(root_ok));
+
+    let erased_bad: |ap|::RegionCoordinate = |ap|::RegionCoordinate {
+        is_root: false,
+        in_governed_fields: true,
+        is_erased: true,
+        has_owner_case: false,
+        owner_case_id: 0u64,
+        field_identity: 5u64,
+        path_kind: |ap|::PATH_FIELD,
+        path_case_id: 0u64,
+        path_field_identity: 5u64
+    };
+    assert_true(!|ap|::validate_region_coordinate(erased_bad));
+
+    let sum_field_ok: |ap|::RegionCoordinate = |ap|::RegionCoordinate {
+        is_root: false,
+        in_governed_fields: true,
+        is_erased: false,
+        has_owner_case: true,
+        owner_case_id: 10u64,
+        field_identity: 42u64,
+        path_kind: |ap|::PATH_CASE_FIELD,
+        path_case_id: 10u64,
+        path_field_identity: 42u64
+    };
+    assert_true(|ap|::validate_region_coordinate(sum_field_ok));
+
+    // Caller route description polarity check.
+    let exact_caller: |ap|::CallerRouteRow = |ap|::CallerRouteRow {
+        is_exact_machine: true,
+        description_is_requirement: false,
+        route_identity_non_empty: true,
+        decl_identity_non_empty: true,
+        exact_machine_decl_valid: true,
+        is_invocation_local: false
+    };
+    assert_true(|ap|::validate_caller_route_entry(exact_caller));
+}
+
+machine scalar_access_policy_and_equality_test()
+    satisfies PsiSemanticsAccessPoliciesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_BOOL, false, false, false, 0u16) == |ap|::ATOM_BOOL);
+    assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_INT, true, false, false, 0u16) == |ap|::ATOM_ADDRESS);
+    assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_INT, true, true, false, 0u16) == |ap|::ATOM_UNSUPPORTED);
+    assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_INT, false, true, true, 32u16) == |ap|::ATOM_FIXED_SIGNED);
+    assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_F64, false, false, false, 0u16) == |ap|::ATOM_F64);
+    assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_CALLABLE, false, false, false, 0u16) == |ap|::ATOM_UNSUPPORTED);
+
+    let root_only: [|ap|::RegionCoordinate; 1] = [|ap|::RegionCoordinate { is_root: true, in_governed_fields: false, is_erased: false, has_owner_case: false, owner_case_id: 0u64, field_identity: 0u64, path_kind: |ap|::PATH_EMPTY, path_case_id: 0u64, path_field_identity: 0u64 }];
+    assert_true(|ap|::validate_scalar_policy_coordinates(0u64, 0u64, @root_only[..]));
+    assert_true(!|ap|::validate_scalar_policy_coordinates(1u64, 0u64, @root_only[..]));
+
+    assert_true(!|ap|::policy_requires_unimplemented_memory_checks(true, false, 0u64));
+    assert_true(|ap|::policy_requires_unimplemented_memory_checks(true, true, 0u64));
+    assert_true(|ap|::policy_requires_unimplemented_memory_checks(true, false, 1u64));
+
+    assert_true(|ap|::same_access_policy_caller(false, false, 1u8, 1u8, 50u64, 50u64, 60u64, 60u64));
+    assert_true(!|ap|::same_access_policy_caller(true, false, 1u8, 1u8, 50u64, 50u64, 60u64, 60u64));
+}

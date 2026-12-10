@@ -109,30 +109,30 @@ pub fn validate_access_policy(
         })
         .collect::<Judged<Vec<_>>>()?;
     if cases.len() > 1 {
-        cases.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        if !cases.is_sorted_by(|left, right| left.0 <= right.0) {
+            cases.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        }
         if cases.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(error(
                 "domain access carrier repeats a source case declaration",
             ));
         }
     }
-    let described_cases = plan
-        .schema
-        .declaration()
-        .members
-        .iter()
-        .filter_map(|member| match plan.schema.node(*member) {
-            schema_reflection::SchemaNode::Case(case) => Some(case),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    if described_cases.len() != cases.len()
-        || described_cases.iter().any(|case| {
-            cases
+    let mut described_cases = 0usize;
+    for member in &plan.schema.declaration().members {
+        if let schema_reflection::SchemaNode::Case(case) = plan.schema.node(*member) {
+            described_cases += 1;
+            if cases
                 .binary_search_by(|(identity, _)| identity.cmp(&case.member_identity.as_str()))
                 .is_err()
-        })
-    {
+            {
+                return Err(error(
+                    "domain access schema differs from its carrier's source cases",
+                ));
+            }
+        }
+    }
+    if described_cases != cases.len() {
         return Err(error(
             "domain access schema differs from its carrier's source cases",
         ));
@@ -153,7 +153,9 @@ pub fn validate_access_policy(
         })
         .collect::<Judged<Vec<_>>>()?;
     if fields.len() > 1 {
-        fields.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        if !fields.is_sorted_by(|left, right| left.0 <= right.0) {
+            fields.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        }
         if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(error(
                 "domain access carrier repeats a source field declaration",

@@ -1,0 +1,438 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/access_policies.rs`.
+
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_INT: u8 = 1u8;
+public const SCALAR_F32: u8 = 2u8;
+public const SCALAR_F64: u8 = 3u8;
+public const SCALAR_CALLABLE: u8 = 4u8;
+
+public const ATOM_UNSUPPORTED: u8 = 0u8;
+public const ATOM_BOOL: u8 = 1u8;
+public const ATOM_ADDRESS: u8 = 2u8;
+public const ATOM_FIXED_SIGNED: u8 = 3u8;
+public const ATOM_FIXED_UNSIGNED: u8 = 4u8;
+public const ATOM_F32: u8 = 5u8;
+public const ATOM_F64: u8 = 6u8;
+
+public const MEMBER_OTHER: u8 = 0u8;
+public const MEMBER_CASE: u8 = 1u8;
+
+public const CASE_CHECK_OK: u8 = 0u8;
+public const CASE_CHECK_DUPLICATE_SOURCE: u8 = 1u8;
+public const CASE_CHECK_SCHEMA_MISMATCH: u8 = 2u8;
+
+public const PATH_NONE: u8 = 0u8;
+public const PATH_EMPTY: u8 = 1u8;
+public const PATH_FIELD: u8 = 2u8;
+public const PATH_CASE_FIELD: u8 = 3u8;
+public const PATH_OTHER: u8 = 4u8;
+
+public data SchemaMemberRow [copy] {
+    kind: u8;
+    identity: u64;
+}
+
+public data RegionCoordinate [copy] {
+    is_root: bool;
+    in_governed_fields: bool;
+    is_erased: bool;
+    has_owner_case: bool;
+    owner_case_id: u64;
+    field_identity: u64;
+    path_kind: u8;
+    path_case_id: u64;
+    path_field_identity: u64;
+}
+
+public data CallerRouteRow [copy] {
+    is_exact_machine: bool;
+    description_is_requirement: bool;
+    route_identity_non_empty: bool;
+    decl_identity_non_empty: bool;
+    exact_machine_decl_valid: bool;
+    is_invocation_local: bool;
+}
+
+// 1:1 with `access_policies::scalar_type_atom`.
+public machine scalar_type_atom(
+    scalar_kind: u8,
+    is_address: bool,
+    is_signed: bool,
+    has_bit_width: bool,
+    bit_width: u16
+) -> u8
+    terminates?
+{
+    transition scalar_kind {
+        0u8 -> ATOM_BOOL,
+        1u8 -> {
+            transition is_address {
+                true -> {
+                    transition !is_signed {
+                        true -> ATOM_ADDRESS,
+                        false -> ATOM_UNSUPPORTED
+                    }
+                },
+                false -> {
+                    transition has_bit_width && (bit_width == 8u16 || bit_width == 16u16 || bit_width == 32u16 || bit_width == 64u16) {
+                        true -> {
+                            transition is_signed {
+                                true -> ATOM_FIXED_SIGNED,
+                                false -> ATOM_FIXED_UNSIGNED
+                            }
+                        },
+                        false -> ATOM_UNSUPPORTED
+                    }
+                }
+            }
+        },
+        2u8 -> ATOM_F32,
+        3u8 -> ATOM_F64,
+        _ -> ATOM_UNSUPPORTED
+    }
+}
+
+machine copy_u64_loop(
+    src: @[u64],
+    count: u64,
+    idx: u64,
+    dst: @mutable [u64]
+)
+    requires count <= src.length
+    requires count <= dst.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_loop(src, count, idx + 1u64, dst)
+        },
+        false -> {
+        }
+    }
+}
+
+machine insert_u64_loop(
+    values: @mutable [u64],
+    pos: u64,
+    key: u64
+)
+    requires pos < values.length
+    terminates?
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: u64 = values[prev_idx];
+            transition prev > key {
+                true -> {
+                    values[pos] = prev;
+                    insert_u64_loop(values, prev_idx, key)
+                },
+                false -> {
+                    values[pos] = key;
+                }
+            }
+        },
+        false -> {
+            values[0u64] = key;
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let key: u64 = values[idx];
+            insert_u64_loop(values, idx, key);
+            sort_u64_loop(values, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine is_sorted_u64_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    transition values[idx - 1u64] <= values[idx] {
+                        true -> is_sorted_u64_loop(values, count, idx + 1u64),
+                        false -> false
+                    }
+                },
+                false -> is_sorted_u64_loop(values, count, idx + 1u64)
+            }
+        },
+        false -> true
+    }
+}
+
+machine has_adjacent_duplicate_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    transition values[idx - 1u64] == values[idx] {
+                        true -> true,
+                        false -> has_adjacent_duplicate_loop(values, count, idx + 1u64)
+                    }
+                },
+                false -> has_adjacent_duplicate_loop(values, count, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine binary_search_u64_loop(
+    values: @[u64],
+    count: u64,
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires count <= values.length
+    requires lo <= hi
+    requires hi <= count
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u64 = values[mid];
+            transition v == target {
+                true -> true,
+                false -> {
+                    transition v < target {
+                        true -> binary_search_u64_loop(values, count, target, mid + 1u64, hi),
+                        false -> binary_search_u64_loop(values, count, target, lo, mid)
+                    }
+                }
+            }
+        },
+        false -> false
+    }
+}
+
+machine sort_if_unsorted(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= values.length
+    terminates?
+{
+    transition count > 1u64 {
+        true -> {
+            transition is_sorted_u64_loop(@values[..], count, 0u64) {
+                true -> {
+                },
+                false -> {
+                    sort_u64_loop(values, count, 1u64);
+                }
+            }
+        },
+        false -> {
+        }
+    }
+}
+
+machine verify_schema_case_members_loop(
+    members: @[SchemaMemberRow],
+    idx: u64,
+    sorted_cases: @[u64],
+    case_count: u64,
+    matched_count: u64
+) -> bool
+    requires idx <= members.length
+    requires case_count <= sorted_cases.length
+    requires matched_count <= idx
+    terminates?
+{
+    transition idx < members.length {
+        true -> {
+            let m: SchemaMemberRow = members[idx];
+            transition m.kind == MEMBER_CASE {
+                true -> {
+                    transition binary_search_u64_loop(sorted_cases, case_count, m.identity, 0u64, case_count) {
+                        true -> verify_schema_case_members_loop(members, idx + 1u64, sorted_cases, case_count, matched_count + 1u64),
+                        false -> false
+                    }
+                },
+                false -> verify_schema_case_members_loop(members, idx + 1u64, sorted_cases, case_count, matched_count)
+            }
+        },
+        false -> {
+            matched_count == case_count
+        }
+    }
+}
+
+// Zero-allocation schema-case validation (1:1 with `validate_access_policy`
+// case roster check, including opaque-subject zero-case forcing).
+public machine validate_cases_against_schema(
+    opaque_subject: bool,
+    source_cases: @[u64],
+    members: @[SchemaMemberRow],
+    scratch: @mutable [u64]
+) -> u8
+    requires source_cases.length <= scratch.length
+    terminates?
+{
+    let effective_count: u64 = transition_effective_case_count(opaque_subject, source_cases.length);
+    copy_u64_loop(source_cases, effective_count, 0u64, scratch);
+    sort_if_unsorted(scratch, effective_count);
+    transition effective_count > 1u64 && has_adjacent_duplicate_loop(@scratch[..], effective_count, 0u64) {
+        true -> CASE_CHECK_DUPLICATE_SOURCE,
+        false -> {
+            transition verify_schema_case_members_loop(members, 0u64, @scratch[..], effective_count, 0u64) {
+                true -> CASE_CHECK_OK,
+                false -> CASE_CHECK_SCHEMA_MISMATCH
+            }
+        }
+    }
+}
+
+machine transition_effective_case_count(
+    opaque_subject: bool,
+    raw_len: u64
+) -> u64
+    ensures result <= raw_len
+    terminates?
+{
+    transition opaque_subject {
+        true -> 0u64,
+        false -> raw_len
+    }
+}
+
+// 1:1 with `region` coordinate check in `validate_access_policy`.
+public machine validate_region_coordinate(
+    coord: RegionCoordinate
+) -> bool
+    terminates?
+{
+    transition coord.is_root {
+        true -> {
+            coord.path_kind == PATH_EMPTY
+        },
+        false -> {
+            transition coord.in_governed_fields {
+                false -> false,
+                true -> {
+                    transition coord.is_erased {
+                        true -> {
+                            coord.path_kind == PATH_NONE
+                        },
+                        false -> {
+                            transition coord.has_owner_case {
+                                false -> {
+                                    coord.path_kind == PATH_FIELD && coord.path_field_identity == coord.field_identity
+                                },
+                                true -> {
+                                    coord.path_kind == PATH_CASE_FIELD && coord.path_case_id == coord.owner_case_id && coord.path_field_identity == coord.field_identity
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `validate_access_callers` single-entry check.
+public machine validate_caller_route_entry(
+    row: CallerRouteRow
+) -> bool
+    terminates?
+{
+    let exact_ok: bool = !row.is_exact_machine || row.exact_machine_decl_valid;
+    exact_ok && (row.description_is_requirement == !row.is_exact_machine) && row.route_identity_non_empty && row.decl_identity_non_empty
+}
+
+// 1:1 with `validate_scalar_access_plan_normalized` whole-subject enforcement.
+public machine validate_scalar_policy_coordinates(
+    governed_count: u64,
+    member_count: u64,
+    coords: @[RegionCoordinate]
+) -> bool
+    terminates?
+{
+    transition governed_count == 0u64 && member_count == 0u64 {
+        true -> all_whole_root_loop(coords, 0u64),
+        false -> false
+    }
+}
+
+machine all_whole_root_loop(
+    coords: @[RegionCoordinate],
+    idx: u64
+) -> bool
+    requires idx <= coords.length
+    terminates?
+{
+    transition idx < coords.length {
+        true -> {
+            let c: RegionCoordinate = coords[idx];
+            transition c.is_root && c.path_kind == PATH_EMPTY {
+                true -> all_whole_root_loop(coords, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+// 1:1 with `validate_access_policies` unimplemented memory-check gate.
+public machine policy_requires_unimplemented_memory_checks(
+    has_policy: bool,
+    requires_observation_backing: bool,
+    reach_service_count: u64
+) -> bool
+    terminates?
+{
+    has_policy && (requires_observation_backing || reach_service_count != 0u64)
+}
+
+// 1:1 with `same_access_policy` invocation-local rejection and resolved-identity comparison.
+public machine same_access_policy_caller(
+    left_local: bool,
+    right_local: bool,
+    left_kind: u8,
+    right_kind: u8,
+    left_owner: u64,
+    right_owner: u64,
+    left_callable: u64,
+    right_callable: u64
+) -> bool
+    terminates?
+{
+    !left_local && !right_local && left_kind == right_kind && left_owner == right_owner && left_callable == right_callable
+}
