@@ -34,6 +34,7 @@ impl Measurements {
                 *remaining = remaining
                     .checked_sub(members.len())
                     .ok_or("content partition exceeds its receiving work budget")?;
+                values.reserve(members.len());
                 for (start, end) in members {
                     values.push((
                         flow.coordinate(module, types, record, start, 0)?,

@@ -1,0 +1,384 @@
+// 1:1 port of `structural/content_transformations/partition/returns/measurements.rs`
+// and `partition/returns/returns.rs` (`opens_parameter` + return custody/restatement).
+
+public data BudgetResult [copy] {
+    ok: bool;
+    remaining: u64;
+}
+
+// Mirrors `Measurements::observe` budget debit on IntervalSet members.
+public machine observe_interval_set_budget(
+    remaining: u64,
+    member_count: u64
+) -> BudgetResult {
+    transition (member_count > remaining) {
+        true -> BudgetResult { ok: false, remaining: remaining },
+        false -> BudgetResult { ok: true, remaining: remaining - member_count }
+    }
+}
+
+public data SignedQuantity [copy] {
+    nonnegative: bool;
+    magnitude: u64;
+}
+
+data SumResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine sum_natural_quantities_loop(
+    values: @[SignedQuantity],
+    idx: u64,
+    acc: u64
+) -> SumResult
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition (idx >= values.length) {
+        true -> SumResult { ok: true, total: acc },
+        false -> {
+            let q: SignedQuantity = values[idx];
+            transition (q.nonnegative && q.magnitude <= 1000000u64 && acc <= 1000000000u64) {
+                false -> SumResult { ok: false, total: 0u64 },
+                true -> sum_natural_quantities_loop(values, idx + 1u64, acc + q.magnitude)
+            }
+        }
+    }
+}
+
+// Mirrors `Measurements::conserve` for CountedQuantity:
+// every occurrence must have a proof-natural magnitude and totals must agree.
+// Codes: 0 = Ok, 1 = NonNaturalMagnitude, 2 = TotalMismatch
+public data ConserveOutcome [copy] {
+    ok: bool;
+    code: u64;
+}
+
+public machine conserve_counted_quantities(
+    inputs: @[SignedQuantity],
+    outputs: @[SignedQuantity]
+) -> ConserveOutcome {
+    let in_sum: SumResult = sum_natural_quantities_loop(inputs, 0u64, 0u64);
+    let out_sum: SumResult = sum_natural_quantities_loop(outputs, 0u64, 0u64);
+    transition (in_sum.ok && out_sum.ok) {
+        false -> ConserveOutcome { ok: false, code: 1u64 },
+        true -> {
+            transition (in_sum.total == out_sum.total) {
+                true -> ConserveOutcome { ok: true, code: 0u64 },
+                false -> ConserveOutcome { ok: false, code: 2u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `opens_parameter` in `returns.rs`:
+// checks whether `machine_id` decomposes `place` in its entry block, or has an
+// empty entry block returning via an `InvokeOwned` cleanup machine that opens
+// its sole formal (bounded to call depth <= 16).
+public data DisposalMachineRow [copy] {
+    machine_id: u64;
+    formal_count: u64;
+    sole_formal_place: u64;
+    entry_decomposes_place: u64;
+    entry_ops_empty: bool;
+    entry_returns_cleanly: bool;
+    has_invoke_owned_cleanup: bool;
+    cleanup_subject_place: u64;
+    cleanup_target_machine: u64;
+}
+
+data MachineLookup [copy] {
+    found: bool;
+    idx: u64;
+}
+
+machine find_disposal_machine_loop(
+    machines: @[DisposalMachineRow],
+    machine_id: u64,
+    idx: u64
+) -> MachineLookup
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition (idx >= machines.length) {
+        true -> MachineLookup { found: false, idx: 0u64 },
+        false -> {
+            transition (machines[idx].machine_id == machine_id) {
+                true -> MachineLookup { found: true, idx: idx },
+                false -> find_disposal_machine_loop(machines, machine_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Codes: 0 = Opens(true), 1 = DoesNotOpen(false), 2 = DepthExceededOrMissing
+public data OpensResult [copy] {
+    ok: bool;
+    opens: bool;
+}
+
+machine opens_parameter_loop(
+    machines: @[DisposalMachineRow],
+    machine_id: u64,
+    place: u64,
+    fuel: u64
+) -> OpensResult
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> OpensResult { ok: false, opens: false },
+        false -> {
+            let lu: MachineLookup = find_disposal_machine_loop(machines, machine_id, 0u64);
+            transition (lu.found) {
+                false -> OpensResult { ok: false, opens: false },
+                true -> {
+                    transition (lu.idx < machines.length) {
+                        false -> OpensResult { ok: false, opens: false },
+                        true -> {
+                            let m: DisposalMachineRow = machines[lu.idx];
+                            transition (m.entry_decomposes_place == place) {
+                                true -> OpensResult { ok: true, opens: true },
+                                false -> {
+                                    transition (m.entry_ops_empty && m.entry_returns_cleanly && m.has_invoke_owned_cleanup && m.cleanup_subject_place == place) {
+                                        false -> OpensResult { ok: true, opens: false },
+                                        true -> {
+                                            let tlu: MachineLookup = find_disposal_machine_loop(machines, m.cleanup_target_machine, 0u64);
+                                            transition (tlu.found) {
+                                                false -> OpensResult { ok: false, opens: false },
+                                                true -> {
+                                                    transition (tlu.idx < machines.length) {
+                                                        false -> OpensResult { ok: false, opens: false },
+                                                        true -> {
+                                                            let target: DisposalMachineRow = machines[tlu.idx];
+                                                            transition (target.formal_count == 1u64) {
+                                                                false -> OpensResult { ok: true, opens: false },
+                                                                true -> opens_parameter_loop(machines, target.machine_id, target.sole_formal_place, fuel - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine opens_parameter(
+    machines: @[DisposalMachineRow],
+    machine_id: u64,
+    place: u64
+) -> OpensResult {
+    opens_parameter_loop(machines, machine_id, place, 17u64)
+}
+
+// Mirrors return-site custody verification in `returns::check`:
+// tracks held keys, built origins, forwarded keys, and restatement detection.
+public data HeldEntry [copy] {
+    key: u64;
+    projection: u64;
+}
+
+public data ReturnOutputRow [copy] {
+    is_built: bool;
+    origin_or_key: u64;
+    expected_projection: u64;
+    has_unique_returned_claim: bool;
+}
+
+// Codes:
+//   0 = Valid
+//   1 = MissingReturnedClaim
+//   2 = DuplicateBuiltOrigin
+//   3 = StoredOutputNotHeld
+//   4 = ForwardedProjectionMismatch
+//   5 = UnconsumedHeldInput
+public data ReturnCustodyResult [copy] {
+    ok: bool;
+    code: u64;
+    is_restated: bool;
+    built_count: u64;
+    forwarded_count: u64;
+}
+
+machine find_held_loop(
+    held: @[HeldEntry],
+    key: u64,
+    idx: u64
+) -> MachineLookup
+    requires idx <= held.length
+    terminates by held.length - idx
+{
+    transition (idx >= held.length) {
+        true -> MachineLookup { found: false, idx: 0u64 },
+        false -> {
+            transition (held[idx].key == key) {
+                true -> MachineLookup { found: true, idx: idx },
+                false -> find_held_loop(held, key, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine earlier_same_origin_or_key(
+    outputs: @[ReturnOutputRow],
+    idx: u64,
+    prior: u64,
+    want_built: bool
+) -> bool
+    requires idx < outputs.length
+    requires prior <= idx
+    terminates by idx - prior
+{
+    transition (prior >= idx) {
+        true -> false,
+        false -> {
+            let p: ReturnOutputRow = outputs[prior];
+            let cur: ReturnOutputRow = outputs[idx];
+            transition (p.is_built == want_built && p.origin_or_key == cur.origin_or_key) {
+                true -> true,
+                false -> earlier_same_origin_or_key(outputs, idx, prior + 1u64, want_built)
+            }
+        }
+    }
+}
+
+machine check_return_outputs_loop(
+    held: @[HeldEntry],
+    outputs: @[ReturnOutputRow],
+    idx: u64,
+    built_count: u64,
+    forwarded_count: u64
+) -> ReturnCustodyResult
+    requires idx <= outputs.length
+    requires built_count <= idx
+    requires forwarded_count <= idx
+    terminates by outputs.length - idx
+{
+    transition (idx >= outputs.length) {
+        true -> {
+            transition (forwarded_count == held.length) {
+                true -> ReturnCustodyResult {
+                        ok: true,
+                        code: 0u64,
+                        is_restated: false,
+                        built_count: built_count,
+                        forwarded_count: forwarded_count
+                    },
+                false -> ReturnCustodyResult {
+                        ok: false,
+                        code: 5u64,
+                        is_restated: false,
+                        built_count: built_count,
+                        forwarded_count: forwarded_count
+                    }
+            }
+        },
+        false -> {
+            let out: ReturnOutputRow = outputs[idx];
+            transition (out.has_unique_returned_claim) {
+                false -> ReturnCustodyResult {
+                        ok: false,
+                        code: 1u64,
+                        is_restated: false,
+                        built_count: built_count,
+                        forwarded_count: forwarded_count
+                    },
+                true -> {
+                    transition (out.is_built) {
+                        true -> {
+                            transition (earlier_same_origin_or_key(outputs, idx, 0u64, true)) {
+                                true ->
+                                    ReturnCustodyResult {
+                                        ok: false,
+                                        code: 2u64,
+                                        is_restated: false,
+                                        built_count: built_count,
+                                        forwarded_count: forwarded_count
+                                    },
+                                false -> check_return_outputs_loop(held, outputs, idx + 1u64, built_count + 1u64, forwarded_count)
+                            }
+                        },
+                        false -> {
+                            transition (earlier_same_origin_or_key(outputs, idx, 0u64, false)) {
+                                true ->
+                                    ReturnCustodyResult {
+                                        ok: false,
+                                        code: 3u64,
+                                        is_restated: false,
+                                        built_count: built_count,
+                                        forwarded_count: forwarded_count
+                                    },
+                                false -> {
+                                    let lu: MachineLookup = find_held_loop(held, out.origin_or_key, 0u64);
+                                    transition (lu.found) {
+                                        false ->
+                                            ReturnCustodyResult {
+                                                ok: false,
+                                                code: 3u64,
+                                                is_restated: false,
+                                                built_count: built_count,
+                                                forwarded_count: forwarded_count
+                                            },
+                                        true -> {
+                                            transition (lu.idx < held.length) {
+                                                false ->
+                                                    ReturnCustodyResult {
+                                                        ok: false,
+                                                        code: 3u64,
+                                                        is_restated: false,
+                                                        built_count: built_count,
+                                                        forwarded_count: forwarded_count
+                                                    },
+                                                true -> {
+                                                    transition (held[lu.idx].projection == out.expected_projection) {
+                                                        false ->
+                                                            ReturnCustodyResult {
+                                                                ok: false,
+                                                                code: 4u64,
+                                                                is_restated: false,
+                                                                built_count: built_count,
+                                                                forwarded_count: forwarded_count
+                                                            },
+                                                        true -> check_return_outputs_loop(held, outputs, idx + 1u64, built_count, forwarded_count + 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_partition_return_custody(
+    held: @[HeldEntry],
+    outputs: @[ReturnOutputRow],
+    consumed_empty: bool,
+    forwarded_matches_separated: bool
+) -> ReturnCustodyResult {
+    let base: ReturnCustodyResult = check_return_outputs_loop(held, outputs, 0u64, 0u64, 0u64);
+    transition (base.ok) {
+        false -> base,
+        true ->
+            ReturnCustodyResult {
+                ok: true,
+                code: 0u64,
+                is_restated: consumed_empty && base.built_count == 0u64 && forwarded_matches_separated,
+                built_count: base.built_count,
+                forwarded_count: base.forwarded_count
+            }
+    }
+}

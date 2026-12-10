@@ -311,7 +311,7 @@ impl Flow {
         let callee = op
             .kind
             .direct_callee()
-            .and_then(|id| module.machines.iter().find(|machine| machine.id == id))
+            .and_then(|id| module.machine(id))
             .ok_or("partition call names an absent machine")?;
         let arguments = op.kind.structural_arguments();
         if arguments.len() != callee.structural_parameters.len() {
@@ -858,8 +858,11 @@ fn assume(
         Proposition::Falsehood => Ok(Vec::new()),
         Proposition::Disjunction(arms) => {
             let mut cases = Vec::new();
-            for arm in arms {
-                cases.extend(assume(flow.clone(), arm, depth + 1, remaining)?);
+            if let Some((last, rest)) = arms.split_last() {
+                for arm in rest {
+                    cases.extend(assume(flow.clone(), arm, depth + 1, remaining)?);
+                }
+                cases.extend(assume(flow, last, depth + 1, remaining)?);
             }
             Ok(cases)
         }
@@ -982,8 +985,8 @@ pub(super) fn check(
                         // A held record returned whole keeps its claim and
                         // fields, so it stands on both sides of the equation.
                         Fields::Stored(root, stored) => {
-                            let Some(held_projection) = flow.held.remove(&(*root, stored.clone()))
-                            else {
+                            let key = (*root, stored.clone());
+                            let Some(held_projection) = flow.held.remove(&key) else {
                                 return Err(
                                     "partition output is neither built here nor held content"
                                         .into(),
@@ -995,7 +998,7 @@ pub(super) fn check(
                                         .into(),
                                 );
                             }
-                            forwarded.push((*root, stored.clone()));
+                            forwarded.push(key);
                             leaving.push((record.clone(), held_projection));
                         }
                     }
@@ -1016,7 +1019,9 @@ pub(super) fn check(
                 // Returning exactly the pieces one conserving call produced
                 // restates that call's law: the same records stand on both
                 // sides, and the callee proved them separate.
-                forwarded.sort();
+                if forwarded.len() > 1 {
+                    forwarded.sort();
+                }
                 let restated = flow.consumed.is_empty()
                     && origins.is_empty()
                     && flow.separated.contains(&forwarded);
@@ -1088,8 +1093,7 @@ pub(super) fn check(
                                 + flow.bounds.len(),
                         )
                         .ok_or("content partition exceeds its receiving work budget")?;
-                    let mut next = flow.clone();
-                    if let Terminator::Conditional {
+                    let branch_condition = if let Terminator::Conditional {
                         condition,
                         when_true,
                         ..
@@ -1103,8 +1107,16 @@ pub(super) fn check(
                             {
                                 continue;
                             }
-                            test.assume(truth, &mut next.bounds);
+                            Some((test, truth))
+                        } else {
+                            None
                         }
+                    } else {
+                        None
+                    };
+                    let mut next = flow.clone();
+                    if let Some((test, truth)) = branch_condition {
+                        test.assume(truth, &mut next.bounds);
                     }
                     for (formal, actual) in dest.parameters.iter().zip(scalars) {
                         // An unknown scalar stays unknown at its destination;
