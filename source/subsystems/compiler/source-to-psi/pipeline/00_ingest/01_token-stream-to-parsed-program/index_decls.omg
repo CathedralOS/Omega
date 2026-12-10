@@ -2912,9 +2912,10 @@ machine step_contract_token(
             true -> eff.must_flags & (~must_bit),
             _ -> eff.must_flags | must_bit
         };
-        let adv: u64 = match is_q || is_never {
-            true -> next_i + 1,
-            _ -> match nk == |lex|::TOK_TRUE || nk == |lex|::TOK_FALSE { true -> 0, _ -> next_i }
+        let invalid: bool = nk == |lex|::TOK_TRUE || (nk == |lex|::TOK_FALSE && !is_never) || (is_refinement && (eff.op_flags & has_bit) != 0);
+        let adv: u64 = match invalid {
+            true -> 0,
+            _ -> match is_q || is_never { true -> next_i + 1, _ -> next_i }
         };
         let ne: |icor|::EffectClauseData = |icor|::EffectClauseData {
             op_flags: nf,
@@ -4047,7 +4048,6 @@ public machine scan_trait_op(
                     name_idx,
                     trait_did,
                     is_boundary,
-                    is_refinement,
                     next_fl,
                     gp_res.first_lt,
                     gp_res.lt_count,
@@ -4085,7 +4085,6 @@ public machine scan_trait_op(
         name_idx: u64,
         trait_did: u64,
         is_boundary: u8,
-        is_refinement: bool,
         flags: u8,
         flt: u64,
         ltc: u64,
@@ -4097,7 +4096,7 @@ public machine scan_trait_op(
     {
         let pl: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, i, prog);
         transition pl.next_tok > 0 {
-            true -> after_params(src, ts, pl.next_tok, name_idx, trait_did, is_boundary, is_refinement, flags, pl.first_p, pl.p_cnt, flt, ltc, fgp, gpc, prog),
+            true -> after_params(src, ts, pl.next_tok, name_idx, trait_did, is_boundary, false, flags, pl.first_p, pl.p_cnt, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -5598,40 +5597,27 @@ public machine validate_one_conformance(
     terminates?
 {
     transition sat_did > 0 && sat_did <= prog.decl_count && sat_did < |arena|::MAX_DECLS {
-        true -> start_v(src, prog, sat_did),
+        true -> {
+            let sd: |ptab|::Decl = prog.decls[sat_did];
+            validate_conformance_rows(src, prog, sat_did, sd)
+                && |ilay|::validate_sat_trait_args(src, prog, sat_did, sd.const_val, sd.alias_type_start, sd.alias_type_len)
+        },
         _ -> false
     }
+}
 
-    machine start_v(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        sat_did: u64
-    ) -> bool
-        requires sat_did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let sd: |ptab|::Decl = prog.decls[sat_did];
-        transition |ilay|::validate_sat_trait_args(src, prog, sat_did, sd.const_val, sd.alias_type_start, sd.alias_type_len) {
-            true -> check_ancestors(src, prog, sat_did, sd.const_val, sd.alias_type_start, sd.alias_type_len),
-            _ -> false
-        }
-    }
-
-    machine check_ancestors(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        sat_did: u64,
-        tdid: u64,
-        a_s: u64,
-        a_l: u64
-    ) -> bool
-        requires sat_did < |arena|::MAX_DECLS
-        terminates?
-    {
-        mutable anc: |ptab|::TraitAncestorList;
-        |arena|::collect_trait_ancestors(prog, tdid, a_s, a_l, @mutable anc);
-        walk_traits(src, prog, sat_did, @anc, 0)
-    }
+machine validate_conformance_rows(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    sat_did: u64,
+    declaration: |ptab|::Decl
+) -> bool
+    requires sat_did < |arena|::MAX_DECLS
+    terminates?
+{
+    mutable anc: |ptab|::TraitAncestorList;
+    |arena|::collect_trait_ancestors(prog, declaration.const_val, declaration.alias_type_start, declaration.alias_type_len, @mutable anc);
+    walk_traits(src, prog, sat_did, @anc, 0)
 
     machine walk_traits(
         src: @[u8],
@@ -5727,26 +5713,29 @@ public machine validate_conformances(
 ) -> bool
     terminates?
 {
+    // A refinement binder can name a later conformance with selected or default members.
     transition prog.decl_count == 0 {
         true -> true,
-        _ -> walk(src, prog, 1)
+        _ -> walk(src, prog, 1, false) && walk(src, prog, 1, true)
     }
     machine walk(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
-        i: u64
+        i: u64,
+        check_arguments: bool
     ) -> bool
         terminates?
     {
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
-            true -> step(src, prog, i),
+            true -> step(src, prog, i, check_arguments),
             _ -> true
         }
     }
     machine step(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
-        i: u64
+        i: u64,
+        check_arguments: bool
     ) -> bool
         requires i < |arena|::MAX_DECLS
         terminates?
@@ -5754,11 +5743,17 @@ public machine validate_conformances(
         let is_concrete_sat: bool = prog.decls[i].kind == |arena|::DECL_SATISFIES && (prog.decls[i].flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
             && prog.decls[i].const_val > 0;
         let ok: bool = match is_concrete_sat {
-            true -> validate_one_conformance(src, prog, i),
+            true -> {
+                let sd: |ptab|::Decl = prog.decls[i];
+                match check_arguments {
+                    true -> |ilay|::validate_sat_trait_args(src, prog, i, sd.const_val, sd.alias_type_start, sd.alias_type_len),
+                    _ -> validate_conformance_rows(src, prog, i, sd)
+                }
+            },
             _ -> true
         };
         transition ok {
-            true -> walk(src, prog, i + 1),
+            true -> walk(src, prog, i + 1, check_arguments),
             _ -> false
         }
     }

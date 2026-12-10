@@ -334,6 +334,11 @@ fn transparent_refinement_removes_only_the_authored_operational_possibilities() 
     check("* blocks false", "", "blocks?", false);
     check("slow suspends false", "suspends?", "", false);
 
+    let forward = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine may_block() blocks? {} Choice satisfies Base { slow = may_block; } machine main() {}";
+    let (output, report) = program::invoke(forward, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("outside the callable contract"), "{report}");
+
     for ordinary in [
         "trait Base { machine slow() blocks false; }",
         "machine slow() suspends false {}",

@@ -628,7 +628,9 @@ public machine test_refinement_never(ts: @mutable |lex|::TokenStream, prog: @mut
     let refinement_true_ok: bool = !|index|::scan_file(refinement_true, ts, prog);
     let inherited: @[u8] = "trait Base { machine slow() blocks? suspends?; machine fast() blocks? suspends?; } trait Refined = Base { machine slow reaches none; } trait Needs<const Impl: Refined> {} Choice satisfies Base { machine slow() suspends? blocks? {} machine fast()  {} } Chosen satisfies Needs<Choice> {}";
     let inherited_ok: bool = |index|::scan_file(inherited, ts, prog);
-    local_ok && named_inherits_ok && wild_block_ok && named_suspend_ok && ordinary_method_ok && ordinary_machine_ok && refinement_true_ok && inherited_ok
+    let forward_select: @[u8] = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine may_block() blocks? {} Choice satisfies Base { slow = may_block; }";
+    let forward_select_ok: bool = !|index|::scan_file(forward_select, ts, prog) && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+    forward_select_ok && local_ok && named_inherits_ok && wild_block_ok && named_suspend_ok && ordinary_method_ok && ordinary_machine_ok && refinement_true_ok && inherited_ok
 }
 
 machine index_refinement_never(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
