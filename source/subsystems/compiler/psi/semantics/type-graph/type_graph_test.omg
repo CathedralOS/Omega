@@ -1,0 +1,83 @@
+use type_graph.omg as tg;
+
+public trait TypeGraphTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_sparse_catalog_and_reachability()
+    satisfies TypeGraphTests::run
+    crashes? Trap
+{
+    // Replicate Rust test `sparse_shared_children_are_not_cycles_and_roots_limit_storage`:
+    // Sorted row IDs: [10, 20, 900]; edges: 10 -> [20], 20 -> [], 900 -> [20].
+    let ids: [u64; 3] = [10u64, 20u64, 900u64];
+    let offsets: [u64; 4] = [0u64, 1u64, 1u64, 2u64];
+    let children: [u64; 2] = [20u64, 20u64];
+
+    let dup_check: |tg|::GraphCheckResult = |tg|::validate_sorted_unique_ids(@ids[..], 3u64);
+    require_true(dup_check.status == |tg|::GRAPH_OK);
+    let bad_ids: [u64; 2] = [1u64, 1u64];
+    let dup_fail: |tg|::GraphCheckResult = |tg|::validate_sorted_unique_ids(@bad_ids[..], 2u64);
+    require_true(dup_fail.status == |tg|::GRAPH_ERR_DUPLICATE && dup_fail.offending_id == 1u64);
+
+    let acyc: |tg|::GraphCheckResult = |tg|::validate_acyclic(@ids[..], 3u64, @offsets[..], @children[..]);
+    require_true(acyc.status == |tg|::GRAPH_OK);
+
+    let root10: [u64; 1] = [10u64];
+    let reach10: |tg|::ReachResult = |tg|::storage_reachable_from(@ids[..], 3u64, @offsets[..], @children[..], @root10[..]);
+    require_true(reach10.status == |tg|::GRAPH_OK);
+    // Rows 0 (id 10) and 1 (id 20) reachable; row 2 (id 900) not reachable.
+    require_true(reach10.mask == (|tg|::bit_u64(0u64) | |tg|::bit_u64(1u64)));
+
+    let root999: [u64; 1] = [999u64];
+    let reach_miss: |tg|::ReachResult = |tg|::storage_reachable_from(@ids[..], 3u64, @offsets[..], @children[..], @root999[..]);
+    require_true(reach_miss.status == |tg|::GRAPH_ERR_MISSING && reach_miss.offending_id == 999u64);
+}
+
+public machine test_cycles_and_missing_children()
+    satisfies TypeGraphTests::run
+    crashes? Trap
+{
+    // Replicate `records_and_case_payloads_share_the_owned_storage_rule`:
+    // Dense IDs 1..=5: 1 -> [2], 2 -> [3], 3 -> [4, 5], 4 -> [], 5 -> [] (reference breaks cycle).
+    let ids: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];
+    let offsets_ok: [u64; 6] = [0u64, 1u64, 2u64, 4u64, 4u64, 4u64];
+    let children_ok: [u64; 4] = [2u64, 3u64, 4u64, 5u64];
+    let ok_res: |tg|::GraphCheckResult = |tg|::validate_acyclic(@ids[..], 5u64, @offsets_ok[..], @children_ok[..]);
+    require_true(ok_res.status == |tg|::GRAPH_OK);
+
+    // Turning 5 into an owned array of 1 creates cycle 1 -> 2 -> 3 -> 5 -> 1!
+    let offsets_cyc: [u64; 6] = [0u64, 1u64, 2u64, 4u64, 4u64, 5u64];
+    let children_cyc: [u64; 5] = [2u64, 3u64, 4u64, 5u64, 1u64];
+    let cyc_res: |tg|::GraphCheckResult = |tg|::validate_acyclic(@ids[..], 5u64, @offsets_cyc[..], @children_cyc[..]);
+    require_true(cyc_res.status == |tg|::GRAPH_ERR_CYCLE && cyc_res.offending_id == 1u64);
+
+    // Missing child rejects with GRAPH_ERR_MISSING(2).
+    let one_id: [u64; 1] = [1u64];
+    let one_off: [u64; 2] = [0u64, 1u64];
+    let miss_child: [u64; 1] = [2u64];
+    let miss_res: |tg|::GraphCheckResult = |tg|::validate_acyclic(@one_id[..], 1u64, @one_off[..], @miss_child[..]);
+    require_true(miss_res.status == |tg|::GRAPH_ERR_MISSING && miss_res.offending_id == 2u64);
+}
