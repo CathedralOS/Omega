@@ -693,7 +693,7 @@ pub enum TargetUnitOperation {
 }
 
 impl TargetUnitOperation {
-    pub fn installation_operation(&self) -> Option<OperationId> {
+    pub const fn installation_operation(&self) -> Option<OperationId> {
         match self {
             Self::InstallStaticInterrupt { psi_operation, .. } => Some(*psi_operation),
             _ => None,

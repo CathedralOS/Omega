@@ -1,0 +1,250 @@
+// Target control-flow graphs, basic blocks, terminators, case/return sources,
+// and function-level descriptors.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/src/control_flow.rs` 1:1.
+
+use {target_vocabulary}/operations.omg as tvops;
+
+// TargetStructuralReturnSource tags.
+public const RETURN_SRC_SHARED_DESCRIPTOR: u8 = 0u8;
+public const RETURN_SRC_HOME: u8 = 1u8;
+public const RETURN_SRC_PARAMETER: u8 = 2u8;
+
+// TargetStructuralCaseSource tags.
+public const CASE_SRC_HOME: u8 = 0u8;
+public const CASE_SRC_PARAMETER: u8 = 1u8;
+public const CASE_SRC_BORROWED_PARAMETER: u8 = 2u8;
+public const CASE_SRC_BORROWED_BLOCK_PARAM: u8 = 3u8;
+
+// TargetControlTerminator tags.
+public const TERM_ELIMINATE_EMPTY: u8 = 0u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 1u8;
+public const TERM_EXTERNAL_COMPLETION: u8 = 2u8;
+public const TERM_CRASH: u8 = 3u8;
+public const TERM_PRIVILEGE_EXIT: u8 = 4u8;
+public const TERM_RETURN_STRUCTURAL: u8 = 5u8;
+public const TERM_RETURN_SCALAR: u8 = 6u8;
+public const TERM_STRUCTURAL_CASE: u8 = 7u8;
+public const TERM_RETURN: u8 = 8u8;
+public const TERM_JUMP: u8 = 9u8;
+public const TERM_CONDITIONAL: u8 = 10u8;
+
+public data TargetScalarBlockParameter [copy] {
+    value: u64;
+    scalar_kind: u8;
+    scalar_bits: u16;
+}
+
+public data StructuralParameterDesc [copy] {
+    place: u64;
+    position: u32;
+    structural_type: u64;
+    multiplicity: u8;
+    access: u8;
+}
+
+public data StructuralBindingDesc [copy] {
+    parameter: u64;
+    source_place: u64;
+    access: u8;
+}
+
+public data TargetStructuralReturnSource [copy] {
+    kind: u8;
+    place: u64;
+    home: |tvops|::TargetStructuralHomeRequirement;
+    param_structural_type: u64;
+}
+
+public data TargetStructuralCaseSource [copy] {
+    kind: u8;
+    home: |tvops|::TargetStructuralHomeRequirement;
+    param_place: u64;
+    param_structural_type: u64;
+    param_layout: |tvops|::TargetStructuralHomeLayout;
+}
+
+public data TargetControlCasePayload [copy] {
+    field: u64;
+    field_byte_offset: u32;
+    param_value: u64;
+    param_scalar_kind: u8;
+}
+
+public data TargetControlSuccessor [copy] {
+    psi_edge: u64;
+    target: u64;
+    binding_start: u64;
+    binding_len: u64;
+}
+
+public data TargetControlBlock [copy] {
+    block: u64;
+    struct_param_start: u64;
+    struct_param_len: u64;
+    op_start: u64;
+    op_len: u64;
+    terminator_kind: u8;
+}
+
+public data TargetFunctionDesc [copy] {
+    machine_id: u64;
+    has_attachment: bool;
+    attachment: u64;
+    entry_block: u64;
+    block_start: u64;
+    block_len: u64;
+}
+
+public data LookupIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+// Mirrors `TargetStructuralCaseSource::place`.
+public machine case_source_place(
+    src: TargetStructuralCaseSource
+) -> u64 {
+    match src.kind == CASE_SRC_HOME {
+        true -> src.home.place_id,
+        _ -> src.param_place
+    }
+}
+
+// Mirrors `TargetStructuralCaseSource::structural_type`.
+public machine case_source_structural_type(
+    src: TargetStructuralCaseSource
+) -> u64 {
+    match src.kind == CASE_SRC_HOME {
+        true -> src.home.structural_type_id,
+        _ -> src.param_structural_type
+    }
+}
+
+// Mirrors `TargetStructuralCaseSource::layout`.
+public machine case_source_layout(
+    src: TargetStructuralCaseSource
+) -> |tvops|::TargetStructuralHomeLayout {
+    match src.kind == CASE_SRC_HOME {
+        true -> src.home.layout,
+        _ -> src.param_layout
+    }
+}
+
+// Mirrors `TargetControlBlock::structural_parameter`.
+public machine find_structural_parameter(
+    block: TargetControlBlock,
+    params: @[StructuralParameterDesc],
+    place: u64
+) -> LookupIndex
+    terminates?
+{
+    transition block.struct_param_start > params.length {
+        true -> LookupIndex { found: false, index: 0u64 },
+        _ -> {
+            transition block.struct_param_len > params.length - block.struct_param_start {
+                true -> LookupIndex { found: false, index: 0u64 },
+                _ -> scan(params, block.struct_param_start, block.struct_param_start + block.struct_param_len, place)
+            }
+        }
+    }
+
+    machine scan(
+        params: @[StructuralParameterDesc],
+        i: u64,
+        end: u64,
+        place: u64
+    ) -> LookupIndex
+        requires i <= end && end <= params.length
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                transition params[i].place == place {
+                    true -> LookupIndex { found: true, index: i },
+                    _ -> scan(params, i + 1u64, end, place)
+                }
+            },
+            _ -> LookupIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `TargetControlSuccessor::structural_binding`.
+public machine find_structural_binding(
+    succ: TargetControlSuccessor,
+    bindings: @[StructuralBindingDesc],
+    parameter: u64
+) -> LookupIndex
+    terminates?
+{
+    transition succ.binding_start > bindings.length {
+        true -> LookupIndex { found: false, index: 0u64 },
+        _ -> {
+            transition succ.binding_len > bindings.length - succ.binding_start {
+                true -> LookupIndex { found: false, index: 0u64 },
+                _ -> scan(bindings, succ.binding_start, succ.binding_start + succ.binding_len, parameter)
+            }
+        }
+    }
+
+    machine scan(
+        bindings: @[StructuralBindingDesc],
+        i: u64,
+        end: u64,
+        parameter: u64
+    ) -> LookupIndex
+        requires i <= end && end <= bindings.length
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                transition bindings[i].parameter == parameter {
+                    true -> LookupIndex { found: true, index: i },
+                    _ -> scan(bindings, i + 1u64, end, parameter)
+                }
+            },
+            _ -> LookupIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `TargetControlGraph::operations().count()`.
+public machine graph_operation_count(
+    blocks: @[TargetControlBlock],
+    block_start: u64,
+    block_len: u64
+) -> u64
+    terminates?
+{
+    transition block_start > blocks.length {
+        true -> 0u64,
+        _ -> {
+            transition block_len > blocks.length - block_start {
+                true -> 0u64,
+                _ -> sum_ops(blocks, block_start, block_start + block_len, 0u64)
+            }
+        }
+    }
+
+    machine sum_ops(
+        blocks: @[TargetControlBlock],
+        i: u64,
+        end: u64,
+        acc: u64
+    ) -> u64
+        requires i <= end && end <=
+        blocks.length
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                let n: u64 = blocks[i].op_len;
+                transition n > 18446744073709551615u64 - acc {
+                    true -> 18446744073709551615u64,
+                    _ -> sum_ops(blocks, i + 1u64, end, acc + n)
+                }
+            },
+            _ -> acc
+        }
+    }
+}
