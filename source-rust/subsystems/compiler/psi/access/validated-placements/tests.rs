@@ -171,7 +171,7 @@ fn stable_transfer_permissions_survive_placement_and_require_mutable_backing() {
         Some(8),
         8,
     );
-    let mut commitments = std::collections::BTreeSet::new();
+    let mut commitments = Vec::with_capacity(6);
     for is_region in [false, true] {
         for (take, swap) in [(true, false), (false, true), (true, true)] {
             let operations = StablePermissions {
@@ -208,7 +208,9 @@ fn stable_transfer_permissions_survive_placement_and_require_mutable_backing() {
                 issued.content_interpretation(),
                 restored.content_interpretation()
             );
-            assert!(commitments.insert(restored.content_interpretation().commitment()));
+            let commitment = restored.content_interpretation().commitment();
+            assert!(!commitments.contains(&commitment));
+            commitments.push(commitment);
             for supply in [
                 StableCapability::Read,
                 StableCapability::Write,
