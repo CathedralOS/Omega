@@ -1,4 +1,4 @@
-﻿//! Wasm Component Model (`.wasm` + `.wit`) builder for `wasm32_wasi_p2`.
+//! Wasm Component Model (`.wasm` + `.wit`) builder for `wasm32_wasi_p2`.
 //!
 //! Wraps an emitted core Wasm module in a zero-external-dependency Component Model
 //! binary (`\0asm\x0d\x00\x01\x00`), binding ONLY the WASI 0.2.0 interfaces
@@ -10,7 +10,7 @@ pub mod model;
 pub mod wasi_p2;
 pub mod wit;
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::wasm::id_table::{FlatMap, FlatSet};
 
 use crate::wasm::codec::{
     ConstExpr, DefinedFunction, ElemSegment, Export, ExportKind, FuncType, Import, ImportDesc,
@@ -160,7 +160,7 @@ pub fn emit_component_and_wit(
     }
 
     // Step 4: Group core imports by their core module string into `CoreInstanceDef::FromExports`.
-    let mut by_core_mod = BTreeMap::<String, Vec<(String, u32)>>::new();
+    let mut by_core_mod = FlatMap::<String, Vec<(String, u32)>>::new();
     for (slot_idx, slot) in planned.iter().enumerate() {
         let core_fn_idx = match slot.kind {
             LoweringKind::ScalarFunc | LoweringKind::ResourceDrop => {
@@ -171,8 +171,7 @@ pub fn emit_component_and_wit(
             }
         };
         by_core_mod
-            .entry(slot.module.clone())
-            .or_default()
+            .or_insert_with(slot.module.clone(), Vec::new)
             .push((slot.name.clone(), core_fn_idx));
     }
     for ((mod_name, field_name, _), &core_fn_idx) in cabi_mem_imports
@@ -180,8 +179,7 @@ pub fn emit_component_and_wit(
         .zip(shim_cabi_mem_core_indices.iter())
     {
         by_core_mod
-            .entry(mod_name.clone())
-            .or_default()
+            .or_insert_with(mod_name.clone(), Vec::new)
             .push((field_name.clone(), core_fn_idx));
     }
 
@@ -332,7 +330,7 @@ pub fn emit_component_and_wit(
 
     // Step 8: Define WIT types (`list<u8>`, records) and lift/export `wit_exports`.
     if !wit_exports.is_empty() {
-        let mut defined_type_indices = BTreeMap::<String, u32>::new();
+        let mut defined_type_indices = FlatMap::<String, u32>::new();
         let needs_list_u8 = wit_exports.iter().any(|e| {
             e.params.iter().any(|p| uses_list_u8(&p.ty))
                 || e.result.as_ref().is_some_and(|(t, _)| uses_list_u8(t))
@@ -344,7 +342,7 @@ pub fn emit_component_and_wit(
             defined_type_indices.insert("__list_u8".to_owned(), list_ty_idx);
         }
 
-        let mut records = BTreeMap::<String, &[WitRecordField]>::new();
+        let mut records = FlatMap::<String, &[WitRecordField]>::new();
         for exp in wit_exports {
             for p in &exp.params {
                 p.ty.collect_records(&mut records);
@@ -353,7 +351,7 @@ pub fn emit_component_and_wit(
                 ret.collect_records(&mut records);
             }
         }
-        let mut emitted_records = BTreeSet::<String>::new();
+        let mut emitted_records = FlatSet::<String>::new();
         while emitted_records.len() < records.len() {
             let mut progressed = false;
             for (rec_name, fields) in &records {
@@ -449,7 +447,7 @@ fn uses_list_u8(ty: &WitType) -> bool {
     }
 }
 
-fn record_deps_satisfied(ty: &WitType, defined: &BTreeMap<String, u32>) -> bool {
+fn record_deps_satisfied(ty: &WitType, defined: &FlatMap<String, u32>) -> bool {
     match ty {
         WitType::Record { name, fields } => {
             defined.contains_key(name)

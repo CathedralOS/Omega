@@ -4,7 +4,7 @@
 //! signatures, synthesizes Canonical ABI core adapter wrappers when exports use
 //! strings, `list<u8>`, or records, and formats companion `.wit` text.
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::wasm::id_table::{FlatMap, FlatSet};
 
 use abstract_operations::{AbstractFunction, AbstractFunctionResult, AbstractOperationPlan};
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralTypeId};
@@ -139,12 +139,12 @@ impl WitType {
         }
     }
 
-    pub fn collect_records<'a>(&'a self, out: &mut BTreeMap<String, &'a [WitRecordField]>) {
+    pub fn collect_records<'a>(&'a self, out: &mut FlatMap<String, &'a [WitRecordField]>) {
         if let Self::Record { name, fields } = self {
             for f in fields {
                 f.ty.collect_records(out);
             }
-            out.entry(name.clone()).or_insert(fields.as_slice());
+            out.or_insert_with(name.clone(), || fields.as_slice());
         }
     }
 }
@@ -175,7 +175,7 @@ pub struct WitExportSpec {
 impl WitExportSpec {
     pub fn to_component_func_type(
         &self,
-        defined_type_indices: &BTreeMap<String, u32>,
+        defined_type_indices: &FlatMap<String, u32>,
     ) -> ComponentFuncType {
         let params = self
             .params
@@ -197,7 +197,7 @@ impl WitExportSpec {
 
 pub fn wit_to_component_val_type(
     ty: &WitType,
-    defined_type_indices: &BTreeMap<String, u32>,
+    defined_type_indices: &FlatMap<String, u32>,
 ) -> ComponentValType {
     match ty {
         WitType::Bool => ComponentValType::Primitive(ComponentPrimType::Bool),
@@ -326,7 +326,7 @@ pub fn structural_to_wit_type(
         WasmTypeLayoutKind::Record { fields } => {
             visiting.push(struct_id);
             let mut wit_fields = Vec::with_capacity(fields.len());
-            let mut used_names = BTreeSet::new();
+            let mut used_names = FlatSet::new();
             let decl_fields = decl.and_then(|d| match &d.shape {
                 StructuralTypeShape::Record { fields, .. } => Some(fields.as_slice()),
                 _ => None,
@@ -408,10 +408,10 @@ pub(crate) fn prepare_wit_exports(
     types: &mut Vec<FuncType>,
     functions: &mut Vec<DefinedFunction>,
     core_exports: &mut Vec<crate::wasm::codec::Export>,
-    exported_names: &mut BTreeSet<String>,
+    exported_names: &mut FlatSet<String>,
 ) -> Vec<WitExportSpec> {
     let mut out = Vec::new();
-    let mut used_wit_names = BTreeSet::new();
+    let mut used_wit_names = FlatSet::new();
 
     for spec in export_specs {
         let Some(meta) = fn_metas.get(&spec.machine_id) else {
@@ -651,7 +651,7 @@ fn synthesize_wit_export_adapter(
     types: &mut Vec<FuncType>,
     functions: &mut Vec<DefinedFunction>,
     core_exports: &mut Vec<crate::wasm::codec::Export>,
-    exported_names: &mut BTreeSet<String>,
+    exported_names: &mut FlatSet<String>,
 ) -> (String, u32) {
     let mut flat_params = Vec::new();
     for p in wit_params {
@@ -1215,7 +1215,7 @@ pub fn render_wit_document(
     wit_exports: &[WitExportSpec],
 ) -> String {
     let pkg = to_kebab_ident(package_name, "component");
-    let mut records = BTreeMap::<String, &[WitRecordField]>::new();
+    let mut records = FlatMap::<String, &[WitRecordField]>::new();
     for exp in wit_exports {
         for p in &exp.params {
             p.ty.collect_records(&mut records);

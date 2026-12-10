@@ -80,7 +80,7 @@ pub fn emit_wasm_module(
 
     let imported_count = import_plan.imports.len() as u32;
     let mut exports = Vec::new();
-    let mut exported_names = BTreeSet::new();
+    let mut exported_names = crate::wasm::id_table::FlatSet::new();
     let mut exported_symbols = Vec::new();
 
     exports.push(Export {
