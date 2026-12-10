@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use proposal_test.omg as pt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "target_bound_proposal" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|pt|::ProposalTests::run, |pt|::with_proposal_bufs>();
+}

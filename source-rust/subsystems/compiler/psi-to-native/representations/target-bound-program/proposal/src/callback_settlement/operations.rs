@@ -23,8 +23,10 @@ impl<'terminal> CallbackTerminalOperations<'terminal> {
                 match_count: 0,
             })
             .collect::<Vec<_>>();
-        requested.sort_unstable_by_key(|entry| entry.identity);
-        requested.dedup_by_key(|entry| entry.identity);
+        if requested.len() > 1 {
+            requested.sort_unstable_by_key(|entry| entry.identity);
+            requested.dedup_by_key(|entry| entry.identity);
+        }
         if !requested.is_empty() {
             for (machine, operation) in operations {
                 if let Ok(position) =

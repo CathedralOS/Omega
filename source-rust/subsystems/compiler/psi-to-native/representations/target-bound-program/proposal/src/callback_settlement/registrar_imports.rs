@@ -34,21 +34,6 @@ pub fn settle_callback_registrar_imports(
                 .map(move |operation| (machine.id, operation))
         }),
     );
-    let declarations = terminal_module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .map(|declaration| {
-            (
-                declaration.id,
-                terminal_module
-                    .identities
-                    .text(declaration.identity)
-                    .unwrap_or_default(),
-            )
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-
     for occurrence in callback_occurrences {
         let placement = callback_placements
             .get(occurrence.placement_index)
@@ -70,9 +55,13 @@ pub fn settle_callback_registrar_imports(
                     .to_owned(),
             );
         };
-        let requirement = declarations.get(boundary).copied().ok_or_else(|| {
+        let declaration = terminal_module.boundary_machine(*boundary).ok_or_else(|| {
             "callback registrar import closure names an absent Terminal boundary".to_owned()
         })?;
+        let requirement = terminal_module
+            .identities
+            .text(declaration.identity)
+            .unwrap_or_default();
         let selected_requirement = selected.selected_requirement_identity(requirement);
         let calling_boundary = *boundary;
         let abi = terminal_module.calling_abi_identity(calling_boundary)?;
@@ -82,34 +71,38 @@ pub fn settle_callback_registrar_imports(
             .filter(|realization| {
                 realization.abi == abi
                     && realization.callback_context_closed
-                    && realization == &&materialization.registrar_application
+                    && *realization == &materialization.registrar_application
             })
-            .collect::<Vec<_>>();
-        let [_] = matching_realizations.as_slice() else {
+            .count();
+        if matching_realizations != 1 {
             return Err(format!(
-                "callback registrar `{requirement}` rejoins {} exact target-closed calling-plan realizations",
-                matching_realizations.len(),
+                "callback registrar `{requirement}` rejoins {matching_realizations} exact target-closed calling-plan realizations",
             ));
-        };
-        let mut matching_rows = rows
-            .iter_mut()
-            .filter(|row| {
-                row.requirement_identity == selected_requirement
-                    && matches!(
-                        row.binding,
-                        calling_conventions::ExternalBindingKind::Import { .. }
-                    )
-            })
-            .collect::<Vec<_>>();
-        if matching_rows.is_empty() {
+        }
+        let mut matched_row = None;
+        let mut matched_row_count = 0usize;
+        for row in &mut rows {
+            if row.requirement_identity == selected_requirement
+                && matches!(
+                    row.binding,
+                    calling_conventions::ExternalBindingKind::Import { .. }
+                )
+            {
+                matched_row_count += 1;
+                if matched_row_count == 1 {
+                    matched_row = Some(row);
+                }
+            }
+        }
+        if matched_row_count == 0 {
             continue;
         }
-        let [row] = matching_rows.as_mut_slice() else {
+        if matched_row_count != 1 {
             return Err(format!(
-                "callback registrar `{requirement}` rejoins {} retained external import rows",
-                matching_rows.len(),
+                "callback registrar `{requirement}` rejoins {matched_row_count} retained external import rows",
             ));
-        };
+        }
+        let row = matched_row.expect("matched_row_count == 1");
         let mut applications = row
             .calling_applications
             .iter_mut()

@@ -125,16 +125,18 @@ impl super::RetainedTerminalArtifact {
         .with_cohort_extra_roots(&authorization, cohort_extra_roots)?;
         let mut permissions = request.package_terminal_authority_permissions;
         let identities = request.package_terminal_authority_permission_identities;
-        permissions.sort_by(|left, right| {
-            left.service_schema()
-                .as_bytes()
-                .cmp(right.service_schema().as_bytes())
-                .then_with(|| {
-                    identities
-                        .text(left.requirement_identity())
-                        .cmp(&identities.text(right.requirement_identity()))
-                })
-        });
+        if permissions.len() > 1 {
+            permissions.sort_by(|left, right| {
+                left.service_schema()
+                    .as_bytes()
+                    .cmp(right.service_schema().as_bytes())
+                    .then_with(|| {
+                        identities
+                            .text(left.requirement_identity())
+                            .cmp(&identities.text(right.requirement_identity()))
+                    })
+            });
+        }
         Ok(Self {
             artifact: authorization,
             native_realization_proposal: TerminalNativeRealizationProposal {
@@ -473,11 +475,16 @@ fn project_callback_occurrences(
 ) -> Result<Vec<crate::TerminalCallbackOccurrenceProposal>, Vec<Diagnostic>> {
     let caller = artifact.view();
     let module = caller.module();
+    if module.interfaces.callback_applications.is_empty() && callback_placements.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut application_indices = callback_placements
         .iter()
         .map(|placement| placement.application_index)
         .collect::<Vec<_>>();
-    application_indices.sort_unstable();
+    if application_indices.len() > 1 {
+        application_indices.sort_unstable();
+    }
     if !module.interfaces.callback_applications.is_empty() {
         let operations = crate::settlement::callback_settlement::CallbackTerminalOperations::new(
             module
@@ -495,9 +502,10 @@ fn project_callback_occurrences(
             let first = application_indices.partition_point(|application_index| {
                 *application_index < application.application_index
             });
-            let last = application_indices.partition_point(|application_index| {
-                *application_index <= application.application_index
-            });
+            let last = first
+                + application_indices[first..].partition_point(|application_index| {
+                    *application_index <= application.application_index
+                });
             let operation = operations
                 .find((application.registrar_machine, application.registrar))
                 .map_err(|_| {

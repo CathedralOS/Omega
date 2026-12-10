@@ -31,7 +31,7 @@ pub(super) fn selected_plan_export_positions(
                 plan: plan.name.clone(),
                 detail,
             })?;
-    let mut exports = Vec::new();
+    let mut exports = Vec::with_capacity(rows.len());
     for projected in rows {
         if projected.candidate_positions.is_empty() {
             return Err(IndependentRealizationMismatch::MissingRealization {
@@ -55,22 +55,23 @@ pub(super) fn selected_plan_export_positions(
             exports.push(position);
         }
     }
-    let unresolved: Vec<String> = component
+    let dependencies = &component
         .module()
         .interfaces
         .root_service_reach
-        .installation_dependencies
-        .iter()
-        .map(|dependency| {
-            component
-                .module()
-                .identities
-                .text(dependency.requirement_identity)
-                .unwrap_or_default()
-                .to_string()
-        })
-        .collect();
-    if !unresolved.is_empty() {
+        .installation_dependencies;
+    if !dependencies.is_empty() {
+        let unresolved: Vec<String> = dependencies
+            .iter()
+            .map(|dependency| {
+                component
+                    .module()
+                    .identities
+                    .text(dependency.requirement_identity)
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
         return Err(IndependentRealizationMismatch::UnresolvedInstallationRows {
             requirement_identities: unresolved,
         });

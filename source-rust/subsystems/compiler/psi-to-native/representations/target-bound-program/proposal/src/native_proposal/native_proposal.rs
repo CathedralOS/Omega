@@ -69,7 +69,7 @@ impl TerminalNativeRealizationProposal {
         std::slice::from_ref(&self.target_provider)
     }
 
-    pub fn x86_scalar_fma(&self) -> Option<target::AdmittedX86ScalarFmaProvider> {
+    pub const fn x86_scalar_fma(&self) -> Option<target::AdmittedX86ScalarFmaProvider> {
         self.providers.x86_scalar_fma
     }
 
@@ -90,7 +90,7 @@ impl TerminalNativeRealizationProposal {
         self.scope_source.root().callable()
     }
 
-    pub fn scope_source(&self) -> &std::sync::Arc<target_bound_program::NativeScopeSource> {
+    pub const fn scope_source(&self) -> &std::sync::Arc<target_bound_program::NativeScopeSource> {
         &self.scope_source
     }
 

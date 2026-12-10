@@ -16,6 +16,9 @@ pub fn settle_native_callback_placements(
     native_bindings: &native_binding_admission::RetainedNativeBindings,
     calling: &[BoundaryCallingApplication],
 ) -> Result<Vec<NativeCallbackPlacement>, String> {
+    if module.interfaces.callback_applications.is_empty() {
+        return Ok(Vec::new());
+    }
     let operations = CallbackTerminalOperations::new(
         module
             .interfaces

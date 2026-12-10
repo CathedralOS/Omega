@@ -1,0 +1,1222 @@
+// Callback terminal operation lookup, native & installed callback placement settlement,
+// and callback registrar import closure settlement.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal/src/callback_settlement/{operations.rs,placement.rs,installed_placement.rs,registrar_imports.rs}` 1:1.
+
+public const CB_OK: u32 = 0u32;
+public const CB_ERR_REGISTRAR_OP_MULTIPLICITY: u32 = 1u32;
+public const CB_ERR_REGISTRAR_NOT_BOUNDARY: u32 = 2u32;
+public const CB_ERR_MISSING_BOUNDARY_DECL: u32 = 3u32;
+public const CB_ERR_ENTRY_NOT_ADMITTED: u32 = 4u32;
+public const CB_ERR_NO_INBOUND_BOUNDARY: u32 = 5u32;
+public const CB_ERR_DISPATCH_ONLY_FORMAL: u32 = 6u32;
+public const CB_ERR_NO_UNIQUE_CALLING_APP: u32 = 7u32;
+public const CB_ERR_BINDER_NOT_UNIQUE: u32 = 8u32;
+public const CB_ERR_UNCLOSED_HAS_MATERIALIZATIONS: u32 = 9u32;
+public const CB_ERR_DESTINATION_NOT_UNIQUE: u32 = 10u32;
+public const CB_ERR_DEMAND_NOT_UNIQUE: u32 = 11u32;
+public const CB_ERR_DIRECT_ORIGIN_MISMATCH: u32 = 12u32;
+public const CB_ERR_DIRECT_GEOMETRY_MISMATCH: u32 = 13u32;
+public const CB_ERR_FIELD_LAYOUT_MISMATCH: u32 = 14u32;
+public const CB_ERR_INSTALLED_TARGET_MISMATCH: u32 = 15u32;
+public const CB_ERR_INSTALLED_OCCURRENCE_DRIFT: u32 = 16u32;
+public const CB_ERR_INSTALLED_NO_MATERIALIZATION: u32 = 17u32;
+public const CB_ERR_INSTALLED_TIMER_SLOT_COUNT: u32 = 18u32;
+public const CB_ERR_INSTALLED_TIMER_ENCODING: u32 = 19u32;
+public const CB_ERR_IMPORT_ABSENT_PLACEMENT: u32 = 20u32;
+public const CB_ERR_IMPORT_REALIZATION_COUNT: u32 = 21u32;
+public const CB_ERR_IMPORT_ROW_COUNT: u32 = 22u32;
+public const CB_ERR_IMPORT_ABI_COUNT: u32 = 23u32;
+public const CB_ERR_CAPACITY: u32 = 24u32;
+
+public const CB_BINDING_NONE: u8 = 0u8;
+public const CB_BINDING_CHECKED_ADAPTER: u8 = 1u8;
+public const CB_BINDING_IMPORT: u8 = 2u8;
+public const CB_BINDING_INTRINSIC: u8 = 3u8;
+
+public const CB_DEST_NONE: u8 = 0u8;
+public const CB_DEST_DIRECT_PARAM: u8 = 1u8;
+public const CB_DEST_FIELD: u8 = 2u8;
+
+public const CB_OP_OTHER: u8 = 0u8;
+public const CB_OP_BOUNDARY_CALL: u8 = 1u8;
+
+public data CallbackOpKey [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data RequestedCallbackOp [copy] {
+    key: CallbackOpKey;
+    has_first: bool;
+    first_index: u64;
+    match_count: u64;
+}
+
+public data TerminalOpEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    kind: u8;
+    boundary_id: u64;
+}
+
+public data CallbackOpLookupResult [copy] {
+    found: bool;
+    op_index: u64;
+    match_count: u64;
+}
+
+public data CallingAppSummary [copy] {
+    abi_hash: u64;
+    target_id: u32;
+    calling_owner_hash: u64;
+    has_calling_owner: bool;
+    commitment: u64;
+    report_fingerprint: u64;
+    dispatch_only_formal: bool;
+    callback_context_closed: bool;
+    has_materializations: bool;
+    binder_id: u64;
+    binder_static_ordinal: u32;
+    binder_requirement_hash: u64;
+    destination_kind: u8;
+    demand_matches: bool;
+    param_origin_matches: bool;
+    param_geometry_matches: bool;
+    field_layout_matches: bool;
+    timer_slot_commitment: u64;
+    timer_slot_encoding: u64;
+}
+
+public data CallbackApplicationSummary [copy] {
+    application_index: u32;
+    static_machine_ordinal: u32;
+    requirement_hash: u64;
+    contract_commitment: u64;
+    registrar_machine: u64;
+    registrar_op: u64;
+    entry_admitted: bool;
+    has_inbound_boundary: bool;
+    inbound_boundary_id: u64;
+    inbound_abi_hash: u64;
+    calling_owner_hash: u64;
+}
+
+public data RegistrarSelectionInfo [copy] {
+    boundary_id: u64;
+    requirement_hash: u64;
+    selected_requirement_hash: u64;
+    registrar_abi_hash: u64;
+    binding_kind: u8;
+    has_native_binding: bool;
+    expected_commitment: u64;
+    expected_report_fingerprint: u64;
+}
+
+public data NativeCallbackPlacement [copy] {
+    application_index: u32;
+    static_machine_ordinal: u32;
+    requirement_hash: u64;
+    contract_commitment: u64;
+    inbound_calling_index: u64;
+    has_private_materialization: bool;
+    destination_kind: u8;
+    registrar_calling_index: u64;
+    registrar_abi_hash: u64;
+    registrar_commitment: u64;
+}
+
+public data CallbackPlacementOutcome [copy] {
+    status: u32;
+    len: u64;
+}
+
+public data InstalledInterruptRegistration [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    registrar_boundary: u64;
+    registrar_abi_hash: u64;
+    registrar_application_hash: u64;
+    slot_commitment: u64;
+    slot_encoding: u64;
+    first_callback: u64;
+    callback_count: u64;
+}
+
+public data CallbackRegistrarOccurrence [copy] {
+    placement_index: u64;
+    registrar_machine: u64;
+    terminal_operation: u64;
+}
+
+public data ExternalImportRow [copy] {
+    requirement_hash: u64;
+    is_import: bool;
+    abi_hash: u64;
+    abi_match_count: u32;
+    applied_commitment: u64;
+}
+
+public machine key_less(
+    a: CallbackOpKey,
+    b: CallbackOpKey
+) -> bool {
+    transition (a.machine_id < b.machine_id) {
+        true -> true,
+        false -> {
+            transition (a.machine_id > b.machine_id) {
+                true -> false,
+                false -> {
+                    a.operation_id < b.operation_id
+                }
+            }
+        }
+    }
+}
+
+public machine key_eq(
+    a: CallbackOpKey,
+    b: CallbackOpKey
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+}
+
+machine find_requested_key(
+    entries: @[RequestedCallbackOp],
+    len: u64,
+    key: CallbackOpKey,
+    idx: u64
+) -> u64
+    requires len <= entries.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> len,
+        false -> {
+            transition (key_eq(entries[idx].key, key)) {
+                true -> idx,
+                false -> find_requested_key(entries, len, key, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_key_step(
+    entries: @mutable [RequestedCallbackOp],
+    pos: u64
+)
+    requires pos < entries.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: RequestedCallbackOp = entries[pos - 1u64];
+            let cur: RequestedCallbackOp = entries[pos];
+            transition (key_less(cur.key, prev.key)) {
+                true -> {
+                    entries[pos - 1u64] = cur;
+                    entries[pos] = prev;
+                    insert_key_step(entries, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine append_unique_key(
+    entries: @mutable [RequestedCallbackOp],
+    cur_len: u64,
+    key: CallbackOpKey
+) -> u64
+    requires cur_len < entries.length
+    terminates?
+{
+    let existing: u64 = find_requested_key(entries, cur_len, key, 0u64);
+    transition (existing < cur_len) {
+        true -> cur_len,
+        false -> {
+            entries[cur_len] = RequestedCallbackOp {
+                key: key,
+                has_first: false,
+                first_index: 0u64,
+                match_count: 0u64
+            };
+            insert_key_step(entries, cur_len);
+            cur_len + 1u64
+        }
+    }
+}
+
+machine build_requested_keys_loop(
+    keys: @[CallbackOpKey],
+    key_count: u64,
+    idx: u64,
+    cur_len: u64,
+    entries: @mutable [RequestedCallbackOp]
+) -> u64
+    requires key_count <= keys.length && idx <= key_count && cur_len <= entries.length
+    terminates?
+{
+    transition (idx >= key_count || cur_len >= entries.length) {
+        true -> cur_len,
+        false -> {
+            let next_len: u64 = append_unique_key(entries, cur_len, keys[idx]);
+            transition (next_len > entries.length) {
+                true -> entries.length,
+                false -> build_requested_keys_loop(keys, key_count, idx + 1u64, next_len, entries)
+            }
+        }
+    }
+}
+
+machine record_op_match(
+    entries: @mutable [RequestedCallbackOp],
+    table_len: u64,
+    pos: u64,
+    op_index: u64
+)
+    requires table_len <= entries.length
+{
+    transition (pos < table_len) {
+        true -> {
+            let prev: RequestedCallbackOp = entries[pos];
+            let first_idx: u64 = match prev.has_first {
+                true -> prev.first_index,
+                false -> op_index
+            };
+            let next_count: u64 = match prev.match_count < 1000000u64 {
+                true -> prev.match_count + 1u64,
+                false -> prev.match_count
+            };
+            entries[pos] = RequestedCallbackOp {
+                key: prev.key,
+                has_first: true,
+                first_index: first_idx,
+                match_count: next_count
+            };
+        },
+        false -> {
+        }
+    }
+}
+
+machine scan_terminal_ops_loop(
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    idx: u64,
+    table_len: u64,
+    entries: @mutable [RequestedCallbackOp]
+)
+    requires op_count <= ops.length && idx <= op_count && table_len <= entries.length
+    terminates?
+{
+    transition (idx >= op_count) {
+        true -> {
+        },
+        false -> {
+            let op: TerminalOpEntry = ops[idx];
+            let key: CallbackOpKey = CallbackOpKey { machine_id: op.machine_id, operation_id: op.operation_id };
+            let pos: u64 = find_requested_key(entries, table_len, key, 0u64);
+            record_op_match(entries, table_len, pos, idx);
+            scan_terminal_ops_loop(ops, op_count, idx + 1u64, table_len, entries)
+        }
+    }
+}
+
+public machine build_callback_terminal_operations(
+    keys: @[CallbackOpKey],
+    key_count: u64,
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    out_entries: @mutable [RequestedCallbackOp]
+) -> u64
+    requires key_count <= keys.length && op_count <= ops.length
+    terminates?
+{
+    let len: u64 = build_requested_keys_loop(keys, key_count, 0u64, 0u64, out_entries);
+    transition (len <= out_entries.length) {
+        true -> {
+            scan_terminal_ops_loop(ops, op_count, 0u64, len, out_entries);
+            len
+        },
+        false -> out_entries.length
+    }
+}
+
+public machine find_callback_operation(
+    entries: @[RequestedCallbackOp],
+    table_len: u64,
+    machine_id: u64,
+    operation_id: u64
+) -> CallbackOpLookupResult
+    requires table_len <= entries.length
+    terminates?
+{
+    let key: CallbackOpKey = CallbackOpKey { machine_id: machine_id, operation_id: operation_id };
+    let pos: u64 = find_requested_key(entries, table_len, key, 0u64);
+    transition (pos >= table_len) {
+        true -> CallbackOpLookupResult { found: false, op_index: 0u64, match_count: 0u64 },
+        false -> {
+            let entry: RequestedCallbackOp = entries[pos];
+            transition (entry.match_count == 1u64 && entry.has_first) {
+                true -> CallbackOpLookupResult { found: true, op_index: entry.first_index, match_count: 1u64 },
+                false -> CallbackOpLookupResult { found: false, op_index: 0u64, match_count: entry.match_count }
+            }
+        }
+    }
+}
+
+machine find_selection_for_boundary(
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    boundary_id: u64,
+    idx: u64
+) -> u64
+    requires sel_count <= selections.length && idx <= sel_count
+    terminates?
+{
+    transition (idx >= sel_count) {
+        true -> sel_count,
+        false -> {
+            transition (selections[idx].boundary_id == boundary_id) {
+                true -> idx,
+                false -> find_selection_for_boundary(selections, sel_count, boundary_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine match_calling_app(
+    app: CallingAppSummary,
+    abi_hash: u64,
+    check_owner: bool,
+    owner_hash: u64,
+    check_expected: bool,
+    expected_commitment: u64
+) -> bool {
+    let abi_ok: bool = app.abi_hash == abi_hash;
+    let owner_ok: bool = match check_owner {
+        true -> app.has_calling_owner && app.calling_owner_hash == owner_hash,
+        false -> true
+    };
+    let commit_ok: bool = match check_expected {
+        true -> app.commitment == expected_commitment,
+        false -> true
+    };
+    abi_ok && owner_ok && commit_ok
+}
+
+machine find_unique_calling_app_loop(
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    abi_hash: u64,
+    check_owner: bool,
+    owner_hash: u64,
+    check_expected: bool,
+    expected_commitment: u64,
+    expected_fingerprint: u64,
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
+) -> u64
+    requires calling_count <= calling.length && idx <= calling_count && found_idx <= calling_count
+    terminates?
+{
+    transition (idx >= calling_count) {
+        true -> {
+            transition (found_count == 1u64 && found_idx < calling_count) {
+                true -> {
+                    transition (check_expected) {
+                        true -> {
+                            transition (calling[found_idx].report_fingerprint == expected_fingerprint) {
+                                true -> found_idx,
+                                false -> calling_count
+                            }
+                        },
+                        false -> found_idx
+                    }
+                },
+                false -> calling_count
+            }
+        },
+        false -> {
+            let matches: bool = match_calling_app(calling[idx], abi_hash, check_owner, owner_hash, check_expected, expected_commitment);
+            transition (matches) {
+                true -> {
+                    let next_count: u64 = match found_count < 1000u64 {
+                        true -> found_count + 1u64,
+                        false -> found_count
+                    };
+                    find_unique_calling_app_loop(
+                        calling,
+                        calling_count,
+                        abi_hash,
+                        check_owner,
+                        owner_hash,
+                        check_expected,
+                        expected_commitment,
+                        expected_fingerprint,
+                        idx + 1u64,
+                        next_count,
+                        idx
+                    )
+                },
+                false ->
+                    find_unique_calling_app_loop(
+                        calling,
+                        calling_count,
+                        abi_hash,
+                        check_owner,
+                        owner_hash,
+                        check_expected,
+                        expected_commitment,
+                        expected_fingerprint,
+                        idx + 1u64,
+                        found_count,
+                        found_idx
+                    )
+            }
+        }
+    }
+}
+
+public machine validate_private_materialization(
+    app: CallbackApplicationSummary,
+    registrar: CallingAppSummary
+) -> u32 {
+    transition (registrar.binder_static_ordinal != app.static_machine_ordinal || registrar.binder_requirement_hash != app.requirement_hash) {
+        true -> CB_ERR_BINDER_NOT_UNIQUE,
+        false -> {
+            transition (!registrar.callback_context_closed) {
+                true -> {
+                    transition (registrar.has_materializations) {
+                        true -> CB_ERR_UNCLOSED_HAS_MATERIALIZATIONS,
+                        false -> CB_OK
+                    }
+                },
+                false -> {
+                    transition (!registrar.has_materializations || registrar.destination_kind == CB_DEST_NONE) {
+                        true -> CB_ERR_DESTINATION_NOT_UNIQUE,
+                        false -> {
+                            transition (!registrar.demand_matches) {
+                                true -> CB_ERR_DEMAND_NOT_UNIQUE,
+                                false -> {
+                                    transition (registrar.destination_kind == CB_DEST_DIRECT_PARAM) {
+                                        true -> {
+                                            transition (!registrar.param_origin_matches) {
+                                                true -> CB_ERR_DIRECT_ORIGIN_MISMATCH,
+                                                false -> {
+                                                    transition (!registrar.param_geometry_matches) {
+                                                        true -> CB_ERR_DIRECT_GEOMETRY_MISMATCH,
+                                                        false -> CB_OK
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (!registrar.field_layout_matches) {
+                                                true -> CB_ERR_FIELD_LAYOUT_MISMATCH,
+                                                false -> CB_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_app_keys_loop(
+    apps: @[CallbackApplicationSummary],
+    app_count: u64,
+    idx: u64,
+    keys: @mutable [CallbackOpKey]
+)
+    requires app_count <= apps.length && app_count <= keys.length && idx <= app_count
+    terminates?
+{
+    transition (idx >= app_count) {
+        true -> {
+        },
+        false -> {
+            keys[idx] = CallbackOpKey {
+                machine_id: apps[idx].registrar_machine,
+                operation_id: apps[idx].registrar_op
+            };
+            collect_app_keys_loop(apps, app_count, idx + 1u64, keys)
+        }
+    }
+}
+
+machine settle_one_native_callback(
+    app: CallbackApplicationSummary,
+    sel: RegistrarSelectionInfo,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    out_len: u64,
+    out: @mutable [NativeCallbackPlacement]
+) -> CallbackPlacementOutcome
+    requires calling_count <= calling.length && out_len <= out.length
+    terminates?
+{
+    transition (!app.entry_admitted) {
+        true -> CallbackPlacementOutcome { status: CB_ERR_ENTRY_NOT_ADMITTED, len: out_len },
+        false -> {
+            transition (!app.has_inbound_boundary) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: out_len },
+                false -> {
+                    let inbound_idx: u64 = find_unique_calling_app_loop(
+                        calling,
+                        calling_count,
+                        app.inbound_abi_hash,
+                        true,
+                        app.calling_owner_hash,
+                        false,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        calling_count
+                    );
+                    transition (inbound_idx >= calling_count) {
+                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
+                        false -> {
+                            transition (calling[inbound_idx].dispatch_only_formal) {
+                                true -> CallbackPlacementOutcome { status: CB_ERR_DISPATCH_ONLY_FORMAL, len: out_len },
+                                false -> {
+                                    let reg_idx: u64 = find_unique_calling_app_loop(
+                                        calling,
+                                        calling_count,
+                                        sel.registrar_abi_hash,
+                                        false,
+                                        0u64,
+                                        true,
+                                        sel.expected_commitment,
+                                        sel.expected_report_fingerprint,
+                                        0u64,
+                                        0u64,
+                                        calling_count
+                                    );
+                                    transition (reg_idx >= calling_count) {
+                                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
+                                        false -> {
+                                            let reg: CallingAppSummary = calling[reg_idx];
+                                            let mat_status: u32 = validate_private_materialization(app, reg);
+                                            transition (mat_status != CB_OK) {
+                                                true -> CallbackPlacementOutcome { status: mat_status, len: out_len },
+                                                false -> {
+                                                    transition (out_len >= out.length) {
+                                                        true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: out_len },
+                                                        false -> {
+                                                            out[out_len] = NativeCallbackPlacement {
+                                                                application_index: app.application_index,
+                                                                static_machine_ordinal: app.static_machine_ordinal,
+                                                                requirement_hash: app.requirement_hash,
+                                                                contract_commitment: app.contract_commitment,
+                                                                inbound_calling_index: inbound_idx,
+                                                                has_private_materialization: reg.callback_context_closed,
+                                                                destination_kind: reg.destination_kind,
+                                                                registrar_calling_index: reg_idx,
+                                                                registrar_abi_hash: reg.abi_hash,
+                                                                registrar_commitment: reg.commitment
+                                                            };
+                                                            CallbackPlacementOutcome { status: CB_OK, len: out_len + 1u64 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine settle_native_callbacks_loop(
+    apps: @[CallbackApplicationSummary],
+    app_count: u64,
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    table: @[RequestedCallbackOp],
+    table_len: u64,
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    idx: u64,
+    out_len: u64,
+    out: @mutable [NativeCallbackPlacement]
+) -> CallbackPlacementOutcome
+    requires app_count <= apps.length
+        && op_count <= ops.length
+        && table_len <= table.length
+        && sel_count <= selections.length
+        && calling_count <= calling.length
+        && idx <= app_count
+        && out_len <= out.length
+    terminates?
+{
+    transition (idx >= app_count) {
+        true -> CallbackPlacementOutcome { status: CB_OK, len: out_len },
+        false -> {
+            let app: CallbackApplicationSummary = apps[idx];
+            let lookup: CallbackOpLookupResult = find_callback_operation(table, table_len, app.registrar_machine, app.registrar_op);
+            transition (!lookup.found || lookup.op_index >= op_count) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_REGISTRAR_OP_MULTIPLICITY, len: out_len },
+                false -> {
+                    let op: TerminalOpEntry = ops[lookup.op_index];
+                    transition (op.kind != CB_OP_BOUNDARY_CALL) {
+                        true -> CallbackPlacementOutcome { status: CB_ERR_REGISTRAR_NOT_BOUNDARY, len: out_len },
+                        false -> {
+                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, op.boundary_id, 0u64);
+                            transition (sel_idx >= sel_count) {
+                                true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: out_len },
+                                false -> {
+                                    let sel: RegistrarSelectionInfo = selections[sel_idx];
+                                    let skip_checked: bool = sel.binding_kind == CB_BINDING_CHECKED_ADAPTER;
+                                    let skip_unselected: bool = sel.binding_kind == CB_BINDING_NONE && !sel.has_native_binding;
+                                    transition (skip_checked || skip_unselected) {
+                                        true ->
+                                            settle_native_callbacks_loop(
+                                                apps,
+                                                app_count,
+                                                ops,
+                                                op_count,
+                                                table,
+                                                table_len,
+                                                selections,
+                                                sel_count,
+                                                calling,
+                                                calling_count,
+                                                idx + 1u64,
+                                                out_len,
+                                                out
+                                            ),
+                                        false -> {
+                                            let step: CallbackPlacementOutcome = settle_one_native_callback(app, sel, calling, calling_count, out_len, out);
+                                            transition (step.status != CB_OK || step.len > out.length) {
+                                                true -> step,
+                                                false ->
+                                                    settle_native_callbacks_loop(
+                                                        apps,
+                                                        app_count,
+                                                        ops,
+                                                        op_count,
+                                                        table,
+                                                        table_len,
+                                                        selections,
+                                                        sel_count,
+                                                        calling,
+                                                        calling_count,
+                                                        idx + 1u64,
+                                                        step.len,
+                                                        out
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine settle_native_callback_placements(
+    apps: @[CallbackApplicationSummary],
+    app_count: u64,
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    out: @mutable [NativeCallbackPlacement]
+) -> CallbackPlacementOutcome
+    requires app_count <= apps.length && app_count <= 16u64 && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
+    terminates?
+{
+    transition (app_count == 0u64) {
+        true -> CallbackPlacementOutcome { status: CB_OK, len: 0u64 },
+        false -> {
+            mutable keys: [CallbackOpKey; 16];
+            collect_app_keys_loop(apps, app_count, 0u64, @mutable keys[..]);
+            mutable table: [RequestedCallbackOp; 16];
+            let table_len: u64 = build_callback_terminal_operations(@keys[..], app_count, ops, op_count, @mutable table[..]);
+            transition (table_len > 16u64) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: 0u64 },
+                false ->
+                    settle_native_callbacks_loop(
+                        apps,
+                        app_count,
+                        ops,
+                        op_count,
+                        @table[..],
+                        table_len,
+                        selections,
+                        sel_count,
+                        calling,
+                        calling_count,
+                        0u64,
+                        0u64,
+                        out
+                    )
+            }
+        }
+    }
+}
+
+machine settle_installed_reg_callbacks_loop(
+    reg: InstalledInterruptRegistration,
+    target_id: u32,
+    reg_idx: u64,
+    apps: @[CallbackApplicationSummary],
+    app_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    cb_offset: u64,
+    timer_count: u64,
+    out_len: u64,
+    out: @mutable [NativeCallbackPlacement]
+) -> CallbackPlacementOutcome
+    requires app_count <= apps.length
+        && calling_count <= calling.length
+        && reg_idx < calling_count
+        && reg.first_callback <= app_count
+        && reg.callback_count <= app_count - reg.first_callback
+        && cb_offset <= reg.callback_count
+        && out_len <= out.length
+    terminates?
+{
+    transition (cb_offset >= reg.callback_count) {
+        true -> {
+            transition (timer_count != 1u64) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TIMER_SLOT_COUNT, len: out_len },
+                false -> CallbackPlacementOutcome { status: CB_OK, len: out_len }
+            }
+        },
+        false -> {
+            let app: CallbackApplicationSummary = apps[reg.first_callback + cb_offset];
+            transition (app.registrar_machine != reg.machine_id || app.registrar_op != reg.operation_id || !app.entry_admitted) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_OCCURRENCE_DRIFT, len: out_len },
+                false -> {
+                    transition (!app.has_inbound_boundary) {
+                        true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: out_len },
+                        false -> {
+                            let inbound_idx: u64 = find_unique_calling_app_loop(
+                                calling,
+                                calling_count,
+                                app.inbound_abi_hash,
+                                true,
+                                app.calling_owner_hash,
+                                false,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                calling_count
+                            );
+                            transition (inbound_idx >= calling_count) {
+                                true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
+                                false -> {
+                                    let inbound: CallingAppSummary = calling[inbound_idx];
+                                    let registrar: CallingAppSummary = calling[reg_idx];
+                                    transition (inbound.dispatch_only_formal) {
+                                        true -> CallbackPlacementOutcome { status: CB_ERR_DISPATCH_ONLY_FORMAL, len: out_len },
+                                        false -> {
+                                            transition (inbound.target_id != target_id) {
+                                                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TARGET_MISMATCH, len: out_len },
+                                                false -> {
+                                                    let mat_status: u32 = validate_private_materialization(app, registrar);
+                                                    transition (mat_status != CB_OK) {
+                                                        true -> CallbackPlacementOutcome { status: mat_status, len: out_len },
+                                                        false -> {
+                                                            transition (!registrar.callback_context_closed) {
+                                                                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_NO_MATERIALIZATION, len: out_len },
+                                                                false -> {
+                                                                    let is_timer: bool = registrar.destination_kind == CB_DEST_FIELD && registrar.timer_slot_commitment == reg.slot_commitment;
+                                                                    let bad_encoding: bool = is_timer && registrar.timer_slot_encoding != reg.slot_encoding;
+                                                                    transition (bad_encoding) {
+                                                                        true ->
+                                                                            CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TIMER_ENCODING, len: out_len },
+                                                                        false -> {
+                                                                            transition (out_len >= out.length) {
+                                                                                true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: out_len },
+                                                                                false -> {
+                                                                                    out[out_len] = NativeCallbackPlacement {
+                                                                                        application_index: app.application_index,
+                                                                                        static_machine_ordinal: app.static_machine_ordinal,
+                                                                                        requirement_hash: app.requirement_hash,
+                                                                                        contract_commitment: app.contract_commitment,
+                                                                                        inbound_calling_index: inbound_idx,
+                                                                                        has_private_materialization: true,
+                                                                                        destination_kind: registrar.destination_kind,
+                                                                                        registrar_calling_index: reg_idx,
+                                                                                        registrar_abi_hash: registrar.abi_hash,
+                                                                                        registrar_commitment: registrar.commitment
+                                                                                    };
+                                                                                    let next_timer: u64 = match is_timer && timer_count < 1000u64 {
+                                                                                        true -> timer_count + 1u64,
+                                                                                        false -> timer_count
+                                                                                    };
+                                                                                    settle_installed_reg_callbacks_loop(
+                                                                                        reg,
+                                                                                        target_id,
+                                                                                        reg_idx,
+                                                                                        apps,
+                                                                                        app_count,
+                                                                                        calling,
+                                                                                        calling_count,
+                                                                                        cb_offset + 1u64,
+                                                                                        next_timer,
+                                                                                        out_len + 1u64,
+                                                                                        out
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine settle_installed_callback_placements(
+    reg: InstalledInterruptRegistration,
+    target_id: u32,
+    apps: @[CallbackApplicationSummary],
+    app_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    out: @mutable [NativeCallbackPlacement]
+) -> CallbackPlacementOutcome
+    requires app_count <= apps.length
+        && calling_count <= calling.length
+        && reg.first_callback <= app_count
+        && reg.callback_count <= app_count - reg.first_callback
+    terminates?
+{
+    let reg_idx: u64 = find_unique_calling_app_loop(
+        calling,
+        calling_count,
+        reg.registrar_abi_hash,
+        true,
+        reg.registrar_application_hash,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        calling_count
+    );
+    transition (reg_idx >= calling_count) {
+        true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: 0u64 },
+        false -> {
+            transition (calling[reg_idx].target_id != target_id) {
+                true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TARGET_MISMATCH, len: 0u64 },
+                false -> settle_installed_reg_callbacks_loop(reg, target_id, reg_idx, apps, app_count, calling, calling_count, 0u64, 0u64, 0u64, out)
+            }
+        }
+    }
+}
+
+machine count_closed_realizations_loop(
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    abi_hash: u64,
+    commitment: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires calling_count <= calling.length && idx <= calling_count && acc <= idx
+    terminates?
+{
+    transition (idx >= calling_count) {
+        true -> acc,
+        false -> {
+            let c: CallingAppSummary = calling[idx];
+            let matched: bool = c.abi_hash == abi_hash && c.callback_context_closed && c.commitment == commitment;
+            let next_acc: u64 = match matched {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_closed_realizations_loop(calling, calling_count, abi_hash, commitment, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine find_matching_import_row_loop(
+    rows: @[ExternalImportRow],
+    row_count: u64,
+    selected_req_hash: u64,
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
+) -> CallbackOpLookupResult
+    requires row_count <= rows.length && idx <= row_count && found_count <= idx && found_idx <= row_count
+    terminates?
+{
+    transition (idx >= row_count) {
+        true -> CallbackOpLookupResult {
+                found: found_count == 1u64,
+                op_index: found_idx,
+                match_count: found_count
+            },
+        false -> {
+            let row: ExternalImportRow = rows[idx];
+            let matched: bool = row.is_import && row.requirement_hash == selected_req_hash;
+            transition (matched) {
+                true -> find_matching_import_row_loop(rows, row_count, selected_req_hash, idx + 1u64, found_count + 1u64, idx),
+                false -> find_matching_import_row_loop(rows, row_count, selected_req_hash, idx + 1u64, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine collect_occ_keys_loop(
+    occs: @[CallbackRegistrarOccurrence],
+    occ_count: u64,
+    idx: u64,
+    keys: @mutable [CallbackOpKey]
+)
+    requires occ_count <= occs.length && occ_count <= keys.length && idx <= occ_count
+    terminates?
+{
+    transition (idx >= occ_count) {
+        true -> {
+        },
+        false -> {
+            keys[idx] = CallbackOpKey {
+                machine_id: occs[idx].registrar_machine,
+                operation_id: occs[idx].terminal_operation
+            };
+            collect_occ_keys_loop(occs, occ_count, idx + 1u64, keys)
+        }
+    }
+}
+
+machine settle_registrar_imports_loop(
+    placements: @[NativeCallbackPlacement],
+    placement_count: u64,
+    occs: @[CallbackRegistrarOccurrence],
+    occ_count: u64,
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    table: @[RequestedCallbackOp],
+    table_len: u64,
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    idx: u64,
+    row_count: u64,
+    rows: @mutable [ExternalImportRow]
+) -> u32
+    requires placement_count <= placements.length
+        && occ_count <= occs.length
+        && op_count <= ops.length
+        && table_len <= table.length
+        && sel_count <= selections.length
+        && calling_count <= calling.length
+        && idx <= occ_count
+        && row_count <= rows.length
+    terminates?
+{
+    transition (idx >= occ_count) {
+        true -> CB_OK,
+        false -> {
+            let occ: CallbackRegistrarOccurrence = occs[idx];
+            transition (occ.placement_index >= placement_count) {
+                true -> CB_ERR_IMPORT_ABSENT_PLACEMENT,
+                false -> {
+                    let placement: NativeCallbackPlacement = placements[occ.placement_index];
+                    transition (!placement.has_private_materialization) {
+                        true -> CB_ERR_INSTALLED_NO_MATERIALIZATION,
+                        false -> {
+                            let lookup: CallbackOpLookupResult = find_callback_operation(table, table_len, occ.registrar_machine, occ.terminal_operation);
+                            transition (!lookup.found || lookup.op_index >= op_count) {
+                                true -> CB_ERR_REGISTRAR_OP_MULTIPLICITY,
+                                false -> {
+                                    let op: TerminalOpEntry = ops[lookup.op_index];
+                                    transition (op.kind != CB_OP_BOUNDARY_CALL) {
+                                        true -> CB_ERR_REGISTRAR_NOT_BOUNDARY,
+                                        false -> {
+                                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, op.boundary_id, 0u64);
+                                            transition (sel_idx >= sel_count) {
+                                                true -> CB_ERR_MISSING_BOUNDARY_DECL,
+                                                false -> {
+                                                    let sel: RegistrarSelectionInfo = selections[sel_idx];
+                                                    let real_count: u64 = count_closed_realizations_loop(
+                                                        calling,
+                                                        calling_count,
+                                                        sel.registrar_abi_hash,
+                                                        placement.registrar_commitment,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    transition (real_count != 1u64) {
+                                                        true -> CB_ERR_IMPORT_REALIZATION_COUNT,
+                                                        false -> {
+                                                            let row_match: CallbackOpLookupResult = find_matching_import_row_loop(
+                                                                rows,
+                                                                row_count,
+                                                                sel.selected_requirement_hash,
+                                                                0u64,
+                                                                0u64,
+                                                                row_count
+                                                            );
+                                                            transition (row_match.match_count == 0u64) {
+                                                                true ->
+                                                                    settle_registrar_imports_loop(
+                                                                        placements,
+                                                                        placement_count,
+                                                                        occs,
+                                                                        occ_count,
+                                                                        ops,
+                                                                        op_count,
+                                                                        table,
+                                                                        table_len,
+                                                                        selections,
+                                                                        sel_count,
+                                                                        calling,
+                                                                        calling_count,
+                                                                        idx + 1u64,
+                                                                        row_count,
+                                                                        rows
+                                                                    ),
+                                                                false -> {
+                                                                    transition (row_match.match_count != 1u64 || row_match.op_index >= row_count) {
+                                                                        true -> CB_ERR_IMPORT_ROW_COUNT,
+                                                                        false -> {
+                                                                            let cur: ExternalImportRow = rows[row_match.op_index];
+                                                                            transition (cur.abi_hash != sel.registrar_abi_hash || cur.abi_match_count != 1u32) {
+                                                                                true -> CB_ERR_IMPORT_ABI_COUNT,
+                                                                                false -> {
+                                                                                    rows[row_match.op_index] = ExternalImportRow {
+                                                                                        requirement_hash: cur.requirement_hash,
+                                                                                        is_import: cur.is_import,
+                                                                                        abi_hash: cur.abi_hash,
+                                                                                        abi_match_count: cur.abi_match_count,
+                                                                                        applied_commitment: placement.registrar_commitment
+                                                                                    };
+                                                                                    settle_registrar_imports_loop(
+                                                                                        placements,
+                                                                                        placement_count,
+                                                                                        occs,
+                                                                                        occ_count,
+                                                                                        ops,
+                                                                                        op_count,
+                                                                                        table,
+                                                                                        table_len,
+                                                                                        selections,
+                                                                                        sel_count,
+                                                                                        calling,
+                                                                                        calling_count,
+                                                                                        idx + 1u64,
+                                                                                        row_count,
+                                                                                        rows
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine settle_callback_registrar_imports(
+    placements: @[NativeCallbackPlacement],
+    placement_count: u64,
+    occs: @[CallbackRegistrarOccurrence],
+    occ_count: u64,
+    ops: @[TerminalOpEntry],
+    op_count: u64,
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    row_count: u64,
+    rows: @mutable [ExternalImportRow]
+) -> u32
+    requires placement_count <= placements.length
+        && occ_count <= occs.length
+        && occ_count <= 16u64
+        && op_count <= ops.length
+        && sel_count <= selections.length
+        && calling_count <= calling.length
+        && row_count <= rows.length
+    terminates?
+{
+    transition (occ_count == 0u64) {
+        true -> CB_OK,
+        false -> {
+            mutable keys: [CallbackOpKey; 16];
+            collect_occ_keys_loop(occs, occ_count, 0u64, @mutable keys[..]);
+            mutable table: [RequestedCallbackOp; 16];
+            let table_len: u64 = build_callback_terminal_operations(@keys[..], occ_count, ops, op_count, @mutable table[..]);
+            transition (table_len > 16u64) {
+                true -> CB_ERR_CAPACITY,
+                false ->
+                    settle_registrar_imports_loop(
+                        placements,
+                        placement_count,
+                        occs,
+                        occ_count,
+                        ops,
+                        op_count,
+                        @table[..],
+                        table_len,
+                        selections,
+                        sel_count,
+                        calling,
+                        calling_count,
+                        0u64,
+                        row_count,
+                        rows
+                    )
+            }
+        }
+    }
+}

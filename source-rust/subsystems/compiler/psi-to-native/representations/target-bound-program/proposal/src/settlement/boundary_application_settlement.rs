@@ -54,75 +54,110 @@ pub fn settle(
         )
         .collect::<Vec<_>>();
     let module = artifact.semantic_module();
-    let mut provider_demands = Vec::new();
-    let mut native_realizations = Vec::new();
-    for demand in demands.rows() {
-        let mut candidates = native_bindings.rows.iter().filter(|row| {
-            module
-                .boundary_machine(row.boundary)
-                .and_then(|boundary| boundary.declaration.as_ref())
-                .is_some_and(|declaration| {
-                    declaration.source.state.same_identity_as(
-                        &module.identities,
-                        demand.requirement().declaration(),
-                        &module.identities,
+    let native_realizations = if native_bindings.rows.is_empty() {
+        let provider_realizations = provider_correspondence::select_boundary_applications(
+            &provenance,
+            selected,
+            module,
+            demands,
+        )?;
+        provider_realizations.rows().to_vec()
+    } else {
+        let mut provider_demands = Vec::new();
+        let mut native_realizations = Vec::new();
+        for demand in demands.rows() {
+            let mut candidates = native_bindings.rows.iter().filter(|row| {
+                module
+                    .boundary_machine(row.boundary)
+                    .and_then(|boundary| boundary.declaration.as_ref())
+                    .is_some_and(|declaration| {
+                        declaration.source.state.same_identity_as(
+                            &module.identities,
+                            demand.requirement().declaration(),
+                            &module.identities,
+                        )
+                    })
+            });
+            let first = candidates.next();
+            if candidates.next().is_some() {
+                return Err(vec![
+                    Diagnostic::error("native boundary application has competing receipts")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]);
+            }
+            let Some(row) = first else {
+                provider_demands.push(demand.clone());
+                continue;
+            };
+            if !matches!(
+                demand.application(),
+                terminal_psi::BoundaryApplication::Empty
+            ) {
+                return Err(vec![
+                    Diagnostic::error(
+                        "native binding application needs its complete applied requirement",
                     )
-                })
-        });
-        let first = candidates.next();
-        if candidates.next().is_some() {
-            return Err(vec![
-                Diagnostic::error("native boundary application has competing receipts")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]);
-        }
-        let Some(row) = first else {
-            provider_demands.push(demand.clone());
-            continue;
-        };
-        if !matches!(
-            demand.application(),
-            terminal_psi::BoundaryApplication::Empty
-        ) {
-            return Err(vec![
-                Diagnostic::error(
-                    "native binding application needs its complete applied requirement",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]);
-        }
-        let abi = module
-            .calling_abi_identity(row.boundary)
+                ]);
+            }
+            let abi =
+                module
+                    .calling_abi_identity(row.boundary)
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                        )]
+                    })?;
+            let mut applications = calling.iter().filter(|application| application.abi == abi);
+            let application = applications
+                .next()
+                .filter(|_| applications.next().is_none())
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(
+                            "native boundary application has no unique calling application",
+                        )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                    ]
+                })?;
+            let profile = profile.ok_or_else(|| {
+                vec![
+                    Diagnostic::error("native boundary application has no target")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
+            })?;
+            let execution = native_binding_admission::validate_native_binding_execution(
+                row,
+                native_bindings,
+                module,
+                profile,
+                application,
+            )
             .map_err(|reason| {
                 vec![
                     Diagnostic::error(reason)
                         .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                 ]
             })?;
-        let mut applications = calling.iter().filter(|application| application.abi == abi);
-        let application = applications
-            .next()
-            .filter(|_| applications.next().is_none())
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(
-                        "native boundary application has no unique calling application",
-                    )
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-                ]
-            })?;
-        let profile = profile.ok_or_else(|| {
-            vec![
-                Diagnostic::error("native boundary application has no target")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]
-        })?;
-        let execution = native_binding_admission::validate_native_binding_execution(
-            row,
-            native_bindings,
-            module,
-            profile,
-            application,
+            native_realizations.push(
+                boundary_applications::BoundaryApplicationRealizationCompanion::native_binding(
+                    demand.terminal_operation(),
+                    execution.receipt(),
+                    execution.contract(),
+                    execution.calling(),
+                )
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                        ),
+                    ]
+                })?,
+            );
+        }
+        let provider_demands = terminal_psi::TerminalBoundaryApplicationDemands::new(
+            demands.terminal_psi(),
+            provider_demands,
         )
         .map_err(|reason| {
             vec![
@@ -130,38 +165,15 @@ pub fn settle(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
             ]
         })?;
-        native_realizations.push(
-            boundary_applications::BoundaryApplicationRealizationCompanion::native_binding(
-                demand.terminal_operation(),
-                execution.receipt(),
-                execution.contract(),
-                execution.calling(),
-            )
-            .map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-                ]
-            })?,
-        );
-    }
-    let provider_demands = terminal_psi::TerminalBoundaryApplicationDemands::new(
-        demands.terminal_psi(),
-        provider_demands,
-    )
-    .map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-        ]
-    })?;
-    let provider_realizations = provider_correspondence::select_boundary_applications(
-        &provenance,
-        selected,
-        module,
-        &provider_demands,
-    )?;
-    native_realizations.extend_from_slice(provider_realizations.rows());
+        let provider_realizations = provider_correspondence::select_boundary_applications(
+            &provenance,
+            selected,
+            module,
+            &provider_demands,
+        )?;
+        native_realizations.extend_from_slice(provider_realizations.rows());
+        native_realizations
+    };
     let realizations = boundary_applications::TerminalBoundaryApplicationRealizations::new(
         demands,
         native_realizations,

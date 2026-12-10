@@ -26,7 +26,9 @@ pub fn settle_comparison_occurrences(
         .enumerate()
         .map(|(index, digest)| (*digest.as_bytes(), index))
         .collect::<Vec<_>>();
-    plan_indices.sort_unstable_by_key(|(identity, _)| *identity);
+    if plan_indices.len() > 1 {
+        plan_indices.sort_unstable_by_key(|(identity, _)| *identity);
+    }
     let realizations = coverage.realizations().rows();
     let mut occurrences = SelectedComparisonOccurrences {
         ieee_float: Vec::new(),
