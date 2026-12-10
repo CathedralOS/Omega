@@ -20,14 +20,26 @@ impl TiedRegisters {
         mut edges: Vec<(VirtualRegisterId, VirtualRegisterId)>,
         early_definitions: impl IntoIterator<Item = VirtualRegisterId>,
     ) -> Self {
-        edges.sort_unstable();
-        edges.dedup();
-        let mut registers: Vec<_> = edges
-            .iter()
-            .flat_map(|&(source, definition)| [source, definition])
-            .collect();
-        registers.sort_unstable();
-        registers.dedup();
+        if edges.is_empty() {
+            return Self {
+                edges,
+                registers: Vec::new(),
+                components: Vec::new(),
+            };
+        }
+        if edges.len() > 1 {
+            edges.sort_unstable();
+            edges.dedup();
+        }
+        let mut registers = Vec::with_capacity(edges.len() * 2);
+        for &(source, definition) in &edges {
+            registers.push(source);
+            registers.push(definition);
+        }
+        if registers.len() > 1 {
+            registers.sort_unstable();
+            registers.dedup();
+        }
         let mut components: Vec<_> = (0..registers.len())
             .map(|root| Component {
                 root,

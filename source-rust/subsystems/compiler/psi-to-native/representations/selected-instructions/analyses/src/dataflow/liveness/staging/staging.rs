@@ -18,7 +18,9 @@ pub fn admit_optimized_liveness(
     selected: SelectedOptimizationInput,
     liveness: ValidatedLiveness,
 ) -> Result<StagedOptimizedLiveness, OptimizedLivenessCustodyError> {
-    if *liveness.plan().selected != *selected.program.plan {
+    if !std::sync::Arc::ptr_eq(&liveness.plan().selected, &selected.program.plan)
+        && *liveness.plan().selected != *selected.program.plan
+    {
         return Err(OptimizedLivenessCustodyError::ProgramMismatch);
     }
     let custody = StagedOptimizedLivenessCustodyReceipt {

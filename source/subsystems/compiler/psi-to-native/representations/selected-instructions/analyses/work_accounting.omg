@@ -1,0 +1,118 @@
+// Bounded optimization work-usage accounting shared across selected-instruction analyses.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/inputs/work_accounting.rs` 1:1.
+
+public const WORK_OK: u32 = 0u32;
+public const WORK_ERR_OVERFLOW: u32 = 1u32;
+public const WORK_ERR_BUDGET_EXCEEDED: u32 = 2u32;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data WorkUsage [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public data WorkBudget [copy] {
+    max_rule_evaluations: u64;
+    max_candidates: u64;
+    max_validation_steps: u64;
+    max_commits: u64;
+    max_iterations: u64;
+}
+
+public data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data WorkOutcome [copy] {
+    status: u32;
+    usage: WorkUsage;
+}
+
+public machine zero_work_usage(
+) -> WorkUsage {
+    WorkUsage {
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    }
+}
+
+public machine checked_add_u64(
+    left: u64,
+    right: u64
+) -> CheckedU64 {
+    transition (left > U64_MAX - right) {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        false -> CheckedU64 { ok: true, value: left + right }
+    }
+}
+
+public machine work_within(
+    usage: WorkUsage,
+    budget: WorkBudget
+) -> bool {
+    usage.rule_evaluations <= budget.max_rule_evaluations && usage.candidates <= budget.max_candidates && usage.validation_steps <= budget.max_validation_steps
+        && usage.commits <= budget.max_commits && usage.iterations <= budget.max_iterations
+}
+
+public machine work_combine(
+    left: WorkUsage,
+    right: WorkUsage
+) -> WorkOutcome {
+    let r: CheckedU64 = checked_add_u64(left.rule_evaluations, right.rule_evaluations);
+    let c: CheckedU64 = checked_add_u64(left.candidates, right.candidates);
+    let v: CheckedU64 = checked_add_u64(left.validation_steps, right.validation_steps);
+    let m: CheckedU64 = checked_add_u64(left.commits, right.commits);
+    let i: CheckedU64 = checked_add_u64(left.iterations, right.iterations);
+    transition (!r.ok || !c.ok || !v.ok || !m.ok || !i.ok) {
+        true -> WorkOutcome { status: WORK_ERR_OVERFLOW, usage: zero_work_usage() },
+        false ->
+            WorkOutcome {
+                status: WORK_OK,
+                usage: WorkUsage {
+                    rule_evaluations: r.value,
+                    candidates: c.value,
+                    validation_steps: v.value,
+                    commits: m.value,
+                    iterations: i.value
+                }
+            }
+    }
+}
+
+public machine work_admit(
+    usage: WorkUsage,
+    budget: WorkBudget
+) -> WorkOutcome {
+    transition (work_within(usage, budget)) {
+        true -> WorkOutcome { status: WORK_OK, usage: usage },
+        false -> WorkOutcome { status: WORK_ERR_BUDGET_EXCEEDED, usage: usage }
+    }
+}
+
+public machine charge_work_step(
+    current: WorkOutcome,
+    delta: WorkUsage
+) -> WorkOutcome {
+    transition (current.status != WORK_OK) {
+        true -> current,
+        false -> work_combine(current.usage, delta)
+    }
+}
+
+public machine finish_work(
+    current: WorkOutcome,
+    budget: WorkBudget
+) -> WorkOutcome {
+    transition (current.status != WORK_OK) {
+        true -> current,
+        false -> work_admit(current.usage, budget)
+    }
+}

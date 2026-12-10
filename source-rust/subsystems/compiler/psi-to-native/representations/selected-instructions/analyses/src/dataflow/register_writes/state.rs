@@ -17,15 +17,17 @@ impl<'homes> HomeIndex<'homes> {
         homes: &'homes register_homes::FunctionRegisterHomes,
     ) -> Result<Self, AllocatedCalleeSavedRequirementError> {
         let mut sorted = homes.assignments.iter().collect::<Vec<_>>();
-        sorted.sort_by_key(|home| home.virtual_register);
-        if let Some(repeated) = sorted
-            .windows(2)
-            .find(|pair| pair[0].virtual_register == pair[1].virtual_register)
-        {
-            return Err(AllocatedCalleeSavedRequirementError::DuplicateHome {
-                function: homes.machine,
-                virtual_register: repeated[0].virtual_register,
-            });
+        if sorted.len() > 1 {
+            sorted.sort_unstable_by_key(|home| home.virtual_register);
+            if let Some(repeated) = sorted
+                .windows(2)
+                .find(|pair| pair[0].virtual_register == pair[1].virtual_register)
+            {
+                return Err(AllocatedCalleeSavedRequirementError::DuplicateHome {
+                    function: homes.machine,
+                    virtual_register: repeated[0].virtual_register,
+                });
+            }
         }
         Ok(Self { sorted })
     }
@@ -52,6 +54,8 @@ impl<'homes> HomeIndex<'homes> {
 pub struct DirectTraversal<'model> {
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,
     pub(crate) callee_saved: &'model BTreeSet<RegisterUnitId>,
+    callee_saved_mask: u128,
+    has_high_callee_saved: bool,
     pub(crate) functions: Vec<FunctionAllocatedCalleeSavedRequirements>,
     pub(crate) function_count: u64,
     pub(crate) block_count: u64,
@@ -66,9 +70,20 @@ impl<'model> DirectTraversal<'model> {
         physical: &'model ValidatedPhysicalRegisterModel,
         callee_saved: &'model BTreeSet<RegisterUnitId>,
     ) -> Self {
+        let mut callee_saved_mask = 0u128;
+        let mut has_high_callee_saved = false;
+        for &unit in callee_saved {
+            if (unit.0 as usize) < 128 {
+                callee_saved_mask |= 1u128 << unit.0;
+            } else {
+                has_high_callee_saved = true;
+            }
+        }
         Self {
             physical,
             callee_saved,
+            callee_saved_mask,
+            has_high_callee_saved,
             functions: Vec::new(),
             function_count: 0,
             block_count: 0,
@@ -76,6 +91,15 @@ impl<'model> DirectTraversal<'model> {
             operand_count: 0,
             write_count: 0,
             witness_count: 0,
+        }
+    }
+
+    #[inline]
+    fn is_callee_saved(&self, unit: RegisterUnitId) -> bool {
+        if (unit.0 as usize) < 128 {
+            (self.callee_saved_mask & (1u128 << unit.0)) != 0
+        } else {
+            self.has_high_callee_saved && self.callee_saved.contains(&unit)
         }
     }
 
@@ -161,24 +185,23 @@ impl<'model> DirectTraversal<'model> {
                 continue;
             }
             let home = homes.unique(machine, operand.virtual_register)?;
-            let view = self
-                .physical
-                .model()
-                .views
-                .iter()
-                .find(|view| {
-                    home.class == operand.class
-                        && operand.fixed_view.is_none_or(|fixed| fixed == home.view)
-                        && view.id == home.view
-                        && view.class == operand.class
-                })
-                .ok_or(
-                    AllocatedCalleeSavedRequirementError::UnknownOrIncompatibleView {
-                        function: machine,
-                        virtual_register: operand.virtual_register,
-                        view: home.view,
-                    },
-                )?;
+            let view = if home.class == operand.class
+                && operand.fixed_view.is_none_or(|fixed| fixed == home.view)
+            {
+                self.physical
+                    .model()
+                    .view(home.view)
+                    .filter(|view| view.class == operand.class)
+            } else {
+                None
+            }
+            .ok_or(
+                AllocatedCalleeSavedRequirementError::UnknownOrIncompatibleView {
+                    function: machine,
+                    virtual_register: operand.virtual_register,
+                    view: home.view,
+                },
+            )?;
             let witness = CalleeSavedModificationWitness::OperandDefinition {
                 block,
                 instruction: instruction.id,
@@ -224,11 +247,11 @@ impl<'model> DirectTraversal<'model> {
         witness: CalleeSavedModificationWitness,
         units: &mut BTreeMap<RegisterUnitId, Vec<CalleeSavedModificationWitness>>,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
-        for unit in writes {
+        for &unit in writes {
             self.write_count = add(self.write_count, 1)?;
-            if self.callee_saved.contains(unit) {
+            if self.is_callee_saved(unit) {
                 self.witness_count = add(self.witness_count, 1)?;
-                units.entry(*unit).or_default().push(witness);
+                units.entry(unit).or_default().push(witness);
             }
         }
         Ok(())

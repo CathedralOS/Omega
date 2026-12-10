@@ -57,6 +57,9 @@ fn catalog_handoff_keeps_supplied_catalogs_on_the_validation_path() {
                 target_aarch64::validate_aarch64_machine_effect_catalog(target, environment.constraints(), changed),
                 Err(target_aarch64::Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
             )),
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                unreachable!("hosted_targets() only contains native x86_64/aarch64 targets")
+            }
         }
     }
 }

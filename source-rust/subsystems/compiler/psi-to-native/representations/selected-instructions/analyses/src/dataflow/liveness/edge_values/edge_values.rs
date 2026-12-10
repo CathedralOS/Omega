@@ -28,7 +28,9 @@ impl<'function> FunctionIndex<'function> {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        parameters.sort_unstable();
+        if parameters.len() > 1 {
+            parameters.sort_unstable();
+        }
         Self {
             function,
             ids_are_positions: function.ids_are_positions(),
@@ -58,7 +60,9 @@ impl<'function> FunctionIndex<'function> {
                         .map(move |(position, instruction)| (instruction.id, block, position))
                 })
                 .collect::<Vec<_>>();
-            list.sort_unstable();
+            if list.len() > 1 {
+                list.sort_unstable();
+            }
             list
         });
         let start = instructions.partition_point(|(other, _, _)| *other < id);
@@ -106,40 +110,22 @@ impl<'function> FunctionIndex<'function> {
 
 pub(crate) fn has_edge_use(function: &SelectedFunction, register: VirtualRegisterId) -> bool {
     function.blocks.iter().any(|block| {
-        let edges = match &block.terminator {
-            SelectedTerminator::Jump { successor, .. } => vec![successor],
-            SelectedTerminator::ConditionalBranch {
-                when_nonzero,
-                when_zero,
-                ..
-            } => vec![when_nonzero, when_zero],
-            SelectedTerminator::ConditionalBranchZero {
-                when_zero,
-                when_nonzero,
-                ..
-            } => vec![when_zero, when_nonzero],
-            selected_instructions::conditional_branch_less_pair_pattern!(when_less,when_not_less, ..) => vec![when_less, when_not_less],
-            selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(when_not_less,when_less, ..) => vec![when_not_less, when_less],
-            SelectedTerminator::ConditionalBranchU64LessOrEqual {
-                when_less_or_equal,
-                when_greater,
-                ..
-            } => vec![when_less_or_equal, when_greater],
-            SelectedTerminator::ConditionalBranchU64GreaterThan {
-                when_greater,
-                when_less_or_equal,
-                ..
-            } => vec![when_greater, when_less_or_equal],
-            selected_instructions::terminator_no_successor_pattern!(..) => {
-                Vec::new()
-            }
-        };
-        edges.iter().any(|edge| {
-            edge.structural_case.as_ref().is_some_and(|case| case.payloads.iter().any(|payload| matches!(payload.transport,
-                selected_instructions::SelectedCasePayloadTransport::Registers { argument, .. } if argument == register)))
-            || edge.bindings.iter().any(|binding| {
-                matches!(binding.transport,
-            SelectedValueTransport::Registers {argument,..} if argument == register)
+        terminator_successors(&block.terminator).iter().any(|edge| {
+            edge.structural_case.as_ref().is_some_and(|case| {
+                case.payloads.iter().any(|payload| {
+                    matches!(
+                        payload.transport,
+                        selected_instructions::SelectedCasePayloadTransport::Registers {
+                            argument,
+                            ..
+                        } if argument == register
+                    )
+                })
+            }) || edge.bindings.iter().any(|binding| {
+                matches!(
+                    binding.transport,
+                    SelectedValueTransport::Registers { argument, .. } if argument == register
+                )
             })
         })
     })
@@ -174,7 +160,9 @@ pub(crate) fn validate_transports(
             && (provenance_operations
                 .get_or_insert_with(|| {
                     let mut operations = function.provenance.operations.clone();
-                    operations.sort_unstable();
+                    if operations.len() > 1 {
+                        operations.sort_unstable();
+                    }
                     operations
                 })
                 .binary_search(&operation)
@@ -194,7 +182,9 @@ pub(crate) fn validate_transports(
                     .iter()
                     .map(|row| (row.instruction, row))
                     .collect::<Vec<_>>();
-                calls.sort_unstable_by_key(|(instruction, _)| *instruction);
+                if calls.len() > 1 {
+                    calls.sort_unstable_by_key(|(instruction, _)| *instruction);
+                }
                 calls
             });
             let start = calls.partition_point(|(other, _)| *other < instruction.id);
@@ -549,19 +539,17 @@ fn validate_case_transport(
         {
             return Err(mismatch());
         }
-        let destinations = index
-            .parameters_of(edge.block)
-            .filter(|register| {
-                matches!(register.origin, VirtualRegisterOrigin::BlockParameter { source_value, .. }
-                if source_value == payload.semantic.parameter.value)
-            })
-            .collect::<Vec<_>>();
+        let mut destinations = index.parameters_of(edge.block).filter(|register| {
+            matches!(register.origin, VirtualRegisterOrigin::BlockParameter { source_value, .. }
+            if source_value == payload.semantic.parameter.value)
+        });
+        let first_dest = destinations.next();
         match payload.transport {
-            SelectedCasePayloadTransport::Unused if destinations.is_empty() => {}
+            SelectedCasePayloadTransport::Unused if first_dest.is_none() => {}
             SelectedCasePayloadTransport::Registers { parameter, .. }
                 if edge.role == SelectedSuccessorRole::EdgeTransferContinuation
-                    && destinations.len() == 1
-                    && destinations[0].id == parameter =>
+                    && first_dest.is_some_and(|dest| dest.id == parameter)
+                    && destinations.next().is_none() =>
             {
                 incoming_argument(function_index, index, edge, parameter)?;
             }
