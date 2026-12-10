@@ -54,13 +54,14 @@ pub(crate) fn validate_retained_provider_owners(
 ) -> Result<(), String> {
     let requires_declaration =
         |plan: &ProviderPlan, row: &build_providers::plans::ProviderPlanRow| {
-            retained.iter().any(|requirement| {
-                facts.selected_row_matches_requirement(
-                    requirement,
-                    plan.identities.text(row.requirement_identity),
-                    plan.report_fingerprint(),
-                )
-            })
+            !retained.is_empty()
+                && retained.iter().any(|requirement| {
+                    facts.selected_row_matches_requirement(
+                        requirement,
+                        plan.identities.text(row.requirement_identity),
+                        plan.report_fingerprint(),
+                    )
+                })
         };
     for selected in facts.plans() {
         if selected.row_numeric_realizations.len() != selected.rows.len() {

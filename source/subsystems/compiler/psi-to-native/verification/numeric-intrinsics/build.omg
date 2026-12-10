@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use numeric_intrinsics_test.omg as nit;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_numeric_intrinsics" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = builder.tests.group::<|nit|::NumericIntrinsicsTests::run>();
+}

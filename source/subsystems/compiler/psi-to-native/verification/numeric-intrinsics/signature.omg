@@ -1,0 +1,216 @@
+// Validate Terminal boundary contracts and IEEE float arithmetic signatures
+// against selected provider schema methods.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/numeric-intrinsics/signature.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use catalog.omg as cat;
+
+public const COMPLETION_NORMAL_RETURN: u8 = 1u8;
+public const COMPLETION_OTHER: u8 = 2u8;
+
+public const RESULT_KIND_SCALAR: u8 = 1u8;
+public const RESULT_KIND_STRUCTURAL: u8 = 2u8;
+
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_OTHER: u8 = 2u8;
+
+public const SIG_OK: u8 = 0u8;
+public const SIG_ERR_CLASSIFY_RESULT: u8 = 1u8;
+public const SIG_ERR_BOUNDARY_SIGNATURE: u8 = 2u8;
+
+public data PlanRowContract [copy] {
+    requirement_id: u64;
+    declared_requirement_id: u64;
+}
+
+public data SchemaMethodContract [copy] {
+    requirement_id: u64;
+    completion: u8;
+    terminates_guarantee: bool;
+    termination_premises_empty: bool;
+    memberships_valid: bool;
+}
+
+public data StructuralTypeSummary [copy] {
+    id: u64;
+    is_conventional_float_class: bool;
+}
+
+public data BoundaryDeclSummary [copy] {
+    id: u64;
+    completion: u8;
+    unconditional_termination: bool;
+    result_kind: u8;
+    result_scalar: |sc|::ScalarTypeDesc;
+    result_has_qualifications: bool;
+    result_structural_type: u64;
+    result_multiplicity: u8;
+    result_has_projected_qualifications: bool;
+    structural_param_count: u64;
+    has_numeric_realization: bool;
+    numeric_realization: |cat|::NearestIeeeFloatArithmeticRealization;
+    retained_in_module: bool;
+}
+
+public data SignatureResult [copy] {
+    error: u8;
+    realization: |cat|::NearestIeeeFloatArithmeticRealization;
+}
+
+public machine boundary_contract_matches_selected_schema(
+    boundary_completion: u8,
+    boundary_unconditional_termination: bool,
+    plan_rows: @[PlanRowContract],
+    schema_methods: @[SchemaMethodContract],
+    requirement_id: u64
+) -> bool
+    terminates?
+{
+    let row_idx: u64 = find_unique_row(plan_rows, requirement_id, 0u64, plan_rows.length);
+    transition row_idx >= plan_rows.length {
+        true -> false,
+        _ -> {
+            let declared_id: u64 = plan_rows[row_idx].declared_requirement_id;
+            let method_idx: u64 = find_unique_method(schema_methods, declared_id, 0u64, schema_methods.length);
+            transition method_idx >= schema_methods.length {
+                true -> false,
+                _ -> {
+                    let m: SchemaMethodContract = schema_methods[method_idx];
+                    m.completion == boundary_completion && boundary_unconditional_termination == (m.terminates_guarantee && m.termination_premises_empty)
+                        && m.memberships_valid
+                }
+            }
+        }
+    }
+
+    machine find_unique_row(
+        rows: @[PlanRowContract],
+        req: u64,
+        i: u64,
+        found: u64
+    ) -> u64
+        requires i <= rows.length
+        requires found <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i].requirement_id == req {
+                    true -> {
+                        transition found < rows.length {
+                            true -> rows.length,
+                            _ -> find_unique_row(rows, req, i + 1u64, i)
+                        }
+                    },
+                    _ -> find_unique_row(rows, req, i + 1u64, found)
+                }
+            },
+            _ -> found
+        }
+    }
+
+    machine find_unique_method(
+        methods: @[SchemaMethodContract],
+        req: u64,
+        i: u64,
+        found: u64
+    ) -> u64
+        requires i <= methods.length
+        requires found <= methods.length
+        terminates?
+    {
+        transition i < methods.length {
+            true -> {
+                transition methods[i].requirement_id == req {
+                    true -> {
+                        transition found < methods.length {
+                            true -> methods.length,
+                            _ -> find_unique_method(methods, req, i + 1u64, i)
+                        }
+                    },
+                    _ -> find_unique_method(methods, req, i + 1u64, found)
+                }
+            },
+            _ -> found
+        }
+    }
+}
+
+public machine float_arithmetic_signature(
+    realization: |cat|::NearestIeeeFloatArithmeticRealization,
+    boundary: BoundaryDeclSummary,
+    scalar_params: @[|sc|::ScalarTypeDesc],
+    structural_types: @[StructuralTypeSummary]
+) -> SignatureResult
+    terminates?
+{
+    transition realization.operation == |cat|::OP_CLASSIFY {
+        true -> {
+            let cheap_ok: bool = boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
+                scalar_params[0],
+                |cat|::scalar_float(realization.format)
+            ) && boundary.structural_param_count == 0u64 && boundary.result_multiplicity == MULT_UNRESTRICTED && !boundary.result_has_qualifications
+                && !boundary.result_has_projected_qualifications;
+            transition !cheap_ok {
+                true -> SignatureResult { error: SIG_ERR_CLASSIFY_RESULT, realization: realization },
+                _ -> {
+                    let st_idx: u64 = find_unique_struct(structural_types, boundary.result_structural_type, 0u64, structural_types.length);
+                    transition st_idx < structural_types.length && structural_types[st_idx].is_conventional_float_class {
+                        true -> SignatureResult { error: SIG_OK, realization: realization },
+                        _ -> SignatureResult { error: SIG_ERR_CLASSIFY_RESULT, realization: realization }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let cheap_ok: bool = boundary.result_kind == RESULT_KIND_SCALAR && boundary.structural_param_count == 0u64 && |cat|::realization_signature_matches(
+                realization,
+                scalar_params,
+                boundary.result_scalar
+            );
+            transition !cheap_ok {
+                true -> SignatureResult { error: SIG_ERR_BOUNDARY_SIGNATURE, realization: realization },
+                _ -> {
+                    let qual_ok: bool = match !boundary.result_has_qualifications {
+                        true -> true,
+                        _ ->
+                            boundary.retained_in_module && boundary.has_numeric_realization && |cat|::realization_op_eq(
+                                boundary.numeric_realization,
+                                realization
+                            )
+                    };
+                    transition qual_ok {
+                        true -> SignatureResult { error: SIG_OK, realization: realization },
+                        _ -> SignatureResult { error: SIG_ERR_BOUNDARY_SIGNATURE, realization: realization }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_unique_struct(
+        types: @[StructuralTypeSummary],
+        id: u64,
+        i: u64,
+        found: u64
+    ) -> u64
+        requires i <= types.length
+        requires found <= types.length
+        terminates?
+    {
+        transition i < types.length {
+            true -> {
+                transition types[i].id == id {
+                    true -> {
+                        transition found < types.length {
+                            true -> types.length,
+                            _ -> find_unique_struct(types, id, i + 1u64, i)
+                        }
+                    },
+                    _ -> find_unique_struct(types, id, i + 1u64, found)
+                }
+            },
+            _ -> found
+        }
+    }
+}

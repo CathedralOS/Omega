@@ -63,6 +63,17 @@ pub fn float_arithmetic_signature(
         let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result else {
             return Err("does not match its structural classification result".to_owned());
         };
+        if boundary.scalar_parameters
+            != [semantic_vocabulary::ScalarType::IeeeFloat(
+                realization.format,
+            )]
+            || !boundary.structural_parameters.is_empty()
+            || result.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+            || !result.qualifications.is_empty()
+            || !result.projected_qualifications.is_empty()
+        {
+            return Err("does not match its structural classification result".to_owned());
+        }
         let mut declarations = module
             .types
             .structural_types
@@ -73,14 +84,6 @@ pub fn float_arithmetic_signature(
             .and_then(target_vocabulary::conventional_float_class_layout)
             .is_none()
             || declarations.next().is_some()
-            || boundary.scalar_parameters
-                != [semantic_vocabulary::ScalarType::IeeeFloat(
-                    realization.format,
-                )]
-            || !boundary.structural_parameters.is_empty()
-            || result.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
-            || !result.qualifications.is_empty()
-            || !result.projected_qualifications.is_empty()
         {
             return Err("does not match its structural classification result".to_owned());
         }
@@ -89,6 +92,11 @@ pub fn float_arithmetic_signature(
     let terminal_psi::BoundaryMachineResult::Scalar(result) = boundary.result else {
         return Err("does not match its Terminal boundary signature".to_owned());
     };
+    if !boundary.structural_parameters.is_empty()
+        || !realization.signature_matches(&boundary.scalar_parameters, result.scalar_type)
+    {
+        return Err("does not match its Terminal boundary signature".to_owned());
+    }
     let result_matches = if result.qualifications.is_empty() {
         true
     } else {
@@ -98,10 +106,7 @@ pub fn float_arithmetic_signature(
                 required.operation == realization.operation && required.format == realization.format
             })
     };
-    if !result_matches
-        || !realization.signature_matches(&boundary.scalar_parameters, result.scalar_type)
-        || !boundary.structural_parameters.is_empty()
-    {
+    if !result_matches {
         return Err("does not match its Terminal boundary signature".to_owned());
     }
     Ok(realization)

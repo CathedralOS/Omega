@@ -1,0 +1,92 @@
+// Direct compiler-owned float declaration admission and x86 AVX+FMA3
+// deployment verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/numeric-intrinsics/direct.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use catalog.omg as cat;
+
+// TargetProfile tags matching `target_profile.omg`.
+public const PROFILE_LINUX_ARM64: u8 = 1u8;
+public const PROFILE_LINUX_X64: u8 = 2u8;
+public const PROFILE_MACOS_ARM64: u8 = 3u8;
+public const PROFILE_WINDOWS_X64: u8 = 4u8;
+public const PROFILE_UEFI_X64: u8 = 5u8;
+public const PROFILE_MACOS_X64: u8 = 9u8;
+public const PROFILE_WINDOWS_ARM64: u8 = 10u8;
+
+// DeployedFmaResult error codes.
+public const FMA_OK: u8 = 0u8;
+public const FMA_ERR_NOT_X86_PROFILE: u8 = 1u8;
+public const FMA_ERR_REQUIRES_AVX_AND_FMA3: u8 = 2u8;
+
+public data X86ScalarFmaProvider [copy] {
+    present: bool;
+    profile: u8;
+    has_avx: bool;
+    has_fma3: bool;
+}
+
+public data DeployedFmaResult [copy] {
+    error: u8;
+    provider: X86ScalarFmaProvider;
+}
+
+public machine profile_is_x86_64(
+    profile: u8
+) -> bool {
+    profile == PROFILE_LINUX_X64 || profile == PROFILE_WINDOWS_X64 || profile == PROFILE_MACOS_X64 || profile == PROFILE_UEFI_X64
+}
+
+public machine deployed_fma(
+    profile: u8,
+    format: u8,
+    deployment: X86ScalarFmaProvider
+) -> DeployedFmaResult {
+    let empty: X86ScalarFmaProvider = X86ScalarFmaProvider {
+        present: false,
+        profile: 0u8,
+        has_avx: false,
+        has_fma3: false
+    };
+    let valid_fmt: bool = format == |sc|::IEEE_FMT_BINARY32 || format == |sc|::IEEE_FMT_BINARY64;
+    match !profile_is_x86_64(profile) || !valid_fmt {
+        true -> DeployedFmaResult { error: FMA_ERR_NOT_X86_PROFILE, provider: empty },
+        _ ->
+            match deployment.present && deployment.profile == profile && deployment.has_avx && deployment.has_fma3 {
+                true -> DeployedFmaResult { error: FMA_OK, provider: deployment },
+                _ -> DeployedFmaResult { error: FMA_ERR_REQUIRES_AVX_AND_FMA3, provider: empty }
+            }
+    }
+}
+
+public machine attach_deployed_fma(
+    realization: |cat|::NearestIeeeFloatArithmeticRealization,
+    requires_x86_fma3: bool,
+    profile: u8,
+    deployment: X86ScalarFmaProvider
+) -> |cat|::OptRealization {
+    match !requires_x86_fma3 {
+        true -> |cat|::OptRealization { some: true, value: realization },
+        _ -> {
+            let fma: DeployedFmaResult = deployed_fma(profile, realization.format, deployment);
+            match fma.error != FMA_OK {
+                true -> |cat|::OptRealization { some: false, value: |cat|::empty_realization() },
+                _ ->
+                    |cat|::OptRealization {
+                        some: true,
+                        value: |cat|::NearestIeeeFloatArithmeticRealization {
+                            operation: realization.operation,
+                            binary_op: realization.binary_op,
+                            compare_rel: realization.compare_rel,
+                            rounding: realization.rounding,
+                            carrier: realization.carrier,
+                            trunc_domain: realization.trunc_domain,
+                            format: realization.format,
+                            has_x86_fma: true,
+                            x86_fma_profile: fma.provider.profile
+                        }
+                    }
+            }
+        }
+    }
+}

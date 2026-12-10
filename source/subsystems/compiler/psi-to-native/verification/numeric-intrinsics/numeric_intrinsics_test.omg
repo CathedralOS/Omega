@@ -1,0 +1,361 @@
+use {compiler_foundation}/language-core/builtin_function.omg as bf;
+use {compiler_foundation}/numerics/arithmetic.omg as arith;
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+
+use catalog.omg as cat;
+use signature.omg as sig;
+use selection.omg as sel;
+use direct.omg as dir;
+use admission.omg as adm;
+
+public data Trap [copy] {}
+
+public trait NumericIntrinsicsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine repeat32(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+machine builtin_id(
+    ord: u64
+) -> |cat|::CompilerIntrinsicExecutionIdentity {
+    |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_BUILTIN_FUNCTION,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: ord,
+        conv_source: |cat|::empty_numeric_type(),
+        conv_target: |cat|::empty_numeric_type(),
+        conv_domain: 0u8
+    }
+}
+
+machine test_catalog_realization_complete()
+    satisfies NumericIntrinsicsTests::run
+    crashes? Trap
+    terminates?
+{
+    let f32: u8 = |sc|::IEEE_FMT_BINARY32;
+    let f64: u8 = |sc|::IEEE_FMT_BINARY64;
+
+    // Primitive float binary operations (arithmetic + comparisons).
+    let add_f64: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_PRIMITIVE_FLOAT_BINARY,
+        primitive_op: |cat|::PRIM_FBIN_ADD,
+        format: f64,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::empty_numeric_type(),
+        conv_target: |cat|::empty_numeric_type(),
+        conv_domain: 0u8
+    };
+    let r_add: |cat|::OptRealization = |cat|::catalog_realization(add_f64, false, 0u8);
+    require_true(r_add.some && r_add.value.operation == |cat|::OP_ADD && r_add.value.format == f64);
+
+    let lt_f32: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_PRIMITIVE_FLOAT_BINARY,
+        primitive_op: |cat|::PRIM_FBIN_LESS,
+        format: f32,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::empty_numeric_type(),
+        conv_target: |cat|::empty_numeric_type(),
+        conv_domain: 0u8
+    };
+    let r_lt: |cat|::OptRealization = |cat|::catalog_realization(lt_f32, false, 0u8);
+    require_true(r_lt.some && r_lt.value.operation == |cat|::OP_COMPARE && r_lt.value.compare_rel == |sc|::IEEE_CMP_LESS && r_lt.value.format == f32);
+
+    // Format-bearing builtins: Classify, directed Add/Div/Sqrt/FMA, FMA, MulAdd.
+    let r_cls32: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_CLASSIFY_F32), false, 0u8);
+    require_true(r_cls32.some && r_cls32.value.operation == |cat|::OP_CLASSIFY && r_cls32.value.format == f32);
+
+    let r_dadd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_ADD_TOWARD_ZERO_F64), false, 0u8);
+    require_true(r_dadd.some && r_dadd.value.operation == |cat|::OP_DIRECTED_BINARY && r_dadd.value.binary_op == |cat|::FBIN_ADD && r_dadd.value.rounding == |cat|::ROUND_TOWARD_ZERO
+        && r_dadd.value.format == f64);
+
+    let r_dsqrt: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_SQRT_TOWARD_POSITIVE_F32), false, 0u8);
+    require_true(r_dsqrt.some && r_dsqrt.value.operation == |cat|::OP_DIRECTED_SQUARE_ROOT && r_dsqrt.value.rounding == |cat|::ROUND_TOWARD_POSITIVE
+        && r_dsqrt.value.format == f32);
+
+    let r_dfma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FMA_TOWARD_NEGATIVE_F64), false, 0u8);
+    require_true(r_dfma.some && r_dfma.value.operation == |cat|::OP_DIRECTED_FMA && r_dfma.value.rounding == |cat|::ROUND_TOWARD_NEGATIVE && r_dfma.value.format == f64);
+
+    // Format-free builtins require boundary_format.
+    require_true(!|cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_IS_NAN), false, 0u8).some);
+    let r_isnan: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_IS_NAN), true, f64);
+    require_true(r_isnan.some && r_isnan.value.operation == |cat|::OP_IS_NAN && r_isnan.value.format == f64);
+
+    // Non-numeric builtin rejected.
+    require_true(!|cat|::catalog_realization(builtin_id(|bf|::BF_ASM_NOP), true, f64).some);
+
+    // Named float negation.
+    let neg_f32: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NAMED_FLOAT_NEGATION,
+        primitive_op: 0u8,
+        format: f32,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::empty_numeric_type(),
+        conv_target: |cat|::empty_numeric_type(),
+        conv_domain: 0u8
+    };
+    let r_neg: |cat|::OptRealization = |cat|::catalog_realization(neg_f32, false, 0u8);
+    require_true(r_neg.some && r_neg.value.operation == |cat|::OP_NEGATE && r_neg.value.format == f32);
+
+    // Conversions: format-to-format, int-to-float, float-to-int (exact/saturating/trapping), rejected wrapping & odd widths.
+    let conv_fmt: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NAMED_FLOAT_CONVERSION,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::numeric_f32(),
+        conv_target: |cat|::numeric_f64(),
+        conv_domain: |arith|::ARITH_EXACT
+    };
+    let r_cf: |cat|::OptRealization = |cat|::catalog_realization(conv_fmt, false, 0u8);
+    require_true(r_cf.some && r_cf.value.operation == |cat|::OP_CONVERT_FORMAT && r_cf.value.format == f64);
+
+    let conv_same_fmt: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NAMED_FLOAT_CONVERSION,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::numeric_f64(),
+        conv_target: |cat|::numeric_f64(),
+        conv_domain: |arith|::ARITH_EXACT
+    };
+    require_true(!|cat|::catalog_realization(conv_same_fmt, false, 0u8).some);
+
+    let conv_i32_f64: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NAMED_FLOAT_CONVERSION,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::numeric_int(true, 32u64),
+        conv_target: |cat|::numeric_f64(),
+        conv_domain: |arith|::ARITH_EXACT
+    };
+    let r_i2f: |cat|::OptRealization = |cat|::catalog_realization(conv_i32_f64, false, 0u8);
+    require_true(r_i2f.some && r_i2f.value.operation == |cat|::OP_FROM_INTEGER && r_i2f.value.carrier == |cat|::CARRIER_I32 && r_i2f.value.format == f64);
+
+    let conv_f64_u16_sat: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NAMED_FLOAT_CONVERSION,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::numeric_f64(),
+        conv_target: |cat|::numeric_int(false, 16u64),
+        conv_domain: |arith|::ARITH_SATURATING
+    };
+    let r_f2i: |cat|::OptRealization = |cat|::catalog_realization(conv_f64_u16_sat, false, 0u8);
+    require_true(r_f2i.some && r_f2i.value.operation == |cat|::OP_TRUNCATE_TO_INTEGER && r_f2i.value.carrier == |cat|::CARRIER_U16 && r_f2i.value.trunc_domain == |cat|::F2I_SATURATING
+        && r_f2i.value.format == f64);
+
+    // Wrapping float-to-int and non-catalog integer width (13 bits) rejected.
+    let bad_wrap: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NAMED_FLOAT_CONVERSION,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::numeric_f64(),
+        conv_target: |cat|::numeric_int(false, 32u64),
+        conv_domain: |arith|::ARITH_WRAPPING
+    };
+    require_true(!|cat|::catalog_realization(bad_wrap, false, 0u8).some);
+
+    let bad_width: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NAMED_FLOAT_CONVERSION,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::numeric_int(true, 13u64),
+        conv_target: |cat|::numeric_f64(),
+        conv_domain: |arith|::ARITH_EXACT
+    };
+    require_true(!|cat|::catalog_realization(bad_width, false, 0u8).some);
+}
+
+machine test_custody_and_reconcile_numeric_meaning()
+    satisfies NumericIntrinsicsTests::run
+    crashes? Trap
+    terminates?
+{
+    let exec1: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(1u8) };
+    let exec2: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(2u8) };
+    require_true(|adm|::operations_for_artifact(exec1, exec1) == |adm|::ADMIT_OK);
+    require_true(|adm|::operations_for_artifact(exec1, exec2) == |adm|::ADMIT_ERR_ANOTHER_ARTIFACT);
+
+    let meaning: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|bf|::BF_FLOAT_IS_NAN);
+    let other: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|bf|::BF_FLOAT_IS_FINITE);
+    let hosted_exit: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_HOSTED_EXIT_PROCESS_I32,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::empty_numeric_type(),
+        conv_target: |cat|::empty_numeric_type(),
+        conv_domain: 0u8
+    };
+    let none_id: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
+        kind: |cat|::EXEC_ID_NONE,
+        primitive_op: 0u8,
+        format: 0u8,
+        builtin_ordinal: 0u64,
+        conv_source: |cat|::empty_numeric_type(),
+        conv_target: |cat|::empty_numeric_type(),
+        conv_domain: 0u8
+    };
+
+    require_true(|adm|::reconcile_numeric_meaning(true, meaning, true, meaning) == |adm|::ADMIT_OK);
+    require_true(|adm|::reconcile_numeric_meaning(true, meaning, false, none_id) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, meaning) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|adm|::reconcile_numeric_meaning(true, other, true, meaning) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|adm|::reconcile_numeric_meaning(true, meaning, true, hosted_exit) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, hosted_exit) == |adm|::ADMIT_OK);
+    require_true(|adm|::reconcile_numeric_meaning(false, none_id, false, none_id) == |adm|::ADMIT_OK);
+
+    // Competing selected execution rejected; direct numeric merge updates FMA if op matches, refuses mismatch.
+    mutable ops: [|adm|::AdmittedOperation; 4] = [
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() }
+    ];
+    mutable count: u64 = 0u64;
+    let r_fma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
+    let r_muladd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
+    require_true(r_fma.some && r_muladd.some);
+    require_true(|adm|::record_admitted_operation(@mutable ops[..], @mutable count, 10u64, r_fma.value) == |adm|::ADMIT_OK);
+    require_true(|adm|::record_admitted_operation(@mutable ops[..], @mutable count, 10u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|adm|::merge_direct_numeric_operation(@mutable ops[..], @mutable count, 10u64, r_muladd.value) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);
+    require_true(|adm|::merge_direct_numeric_operation(@mutable ops[..], @mutable count, 10u64, r_fma.value) == |adm|::ADMIT_OK);
+    require_true(count == 1u64 && |adm|::realizes_boundary(@ops[..], 1u64, 10u64));
+}
+
+machine test_retained_provider_owners_and_signatures()
+    satisfies NumericIntrinsicsTests::run
+    crashes? Trap
+    terminates?
+{
+    let plans: [|sel|::PlanOwnerView; 1] = [|sel|::PlanOwnerView { rows_count: 1u64, realizations_count: 1u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
+    let rows: [|sel|::SelectedRowOwnerView; 1] = [|sel|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: true, realization_empty: false, realization_id: 900u64, has_sealed_supply: false, sealed_requirement_id: 0u64, sealed_package_id: 0u64, sealed_owner_id: 0u64 }];
+    let empty_ext: [|sel|::ExternalProviderRow; 0] = [];
+    let empty_ret: [u64; 0] = [];
+    let unrelated_ret: [u64; 1] = [200u64];
+    let retained_match: [u64; 1] = [100u64];
+
+    // Unretained or unrelated requirement passes with no external declaration.
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @empty_ret[..]) == |sel|::SEL_OK);
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @unrelated_ret[..]) == |sel|::SEL_OK);
+    // Retained requirement demands external declaration.
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @retained_match[..]) == |sel|::SEL_ERR_MISSING_RETAINED_IMPLEMENTATION);
+
+    // Matching external declaration with right owner passes; wrong owner fails.
+    let ok_ext: [|sel|::ExternalProviderRow; 1] = [|sel|::ExternalProviderRow { matches_plan_index: 0u64, matches_requirement_id: 100u64, realization_id: 900u64, owner_id: 500u64 }];
+    let bad_owner_ext: [|sel|::ExternalProviderRow; 1] = [|sel|::ExternalProviderRow { matches_plan_index: 0u64, matches_requirement_id: 100u64, realization_id: 900u64, owner_id: 501u64 }];
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @ok_ext[..], @retained_match[..]) == |sel|::SEL_OK);
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @bad_owner_ext[..], @retained_match[..]) == |sel|::SEL_ERR_WRONG_DECLARING_OWNER);
+
+    // Contract matching & float arithmetic signature checks.
+    let p_rows: [|sig|::PlanRowContract; 1] = [|sig|::PlanRowContract { requirement_id: 100u64, declared_requirement_id: 10u64 }];
+    let s_methods: [|sig|::SchemaMethodContract; 1] = [|sig|::SchemaMethodContract { requirement_id: 10u64, completion: |sig|::COMPLETION_NORMAL_RETURN, terminates_guarantee: true, termination_premises_empty: true, memberships_valid: true }];
+    require_true(|sig|::boundary_contract_matches_selected_schema(|sig|::COMPLETION_NORMAL_RETURN, true, @p_rows[..], @s_methods[..], 100u64));
+    require_true(!|sig|::boundary_contract_matches_selected_schema(|sig|::COMPLETION_NORMAL_RETURN, false, @p_rows[..], @s_methods[..], 100u64));
+
+    let r_cls: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_CLASSIFY_F64), false, 0u8);
+    require_true(r_cls.some);
+    let cls_params: [|sc|::ScalarTypeDesc; 1] = [|cat|::scalar_float(|sc|::IEEE_FMT_BINARY64)];
+    let st_types: [|sig|::StructuralTypeSummary; 1] = [|sig|::StructuralTypeSummary { id: 9u64, is_conventional_float_class: true }];
+    let cls_boundary: |sig|::BoundaryDeclSummary = |sig|::BoundaryDeclSummary {
+        id: 1u64,
+        completion: |sig|::COMPLETION_NORMAL_RETURN,
+        unconditional_termination: true,
+        result_kind: |sig|::RESULT_KIND_STRUCTURAL,
+        result_scalar: |cat|::scalar_bool(),
+        result_has_qualifications: false,
+        result_structural_type: 9u64,
+        result_multiplicity: |sig|::MULT_UNRESTRICTED,
+        result_has_projected_qualifications: false,
+        structural_param_count: 0u64,
+        has_numeric_realization: true,
+        numeric_realization: r_cls.value,
+        retained_in_module: true
+    };
+    require_true(|sig|::float_arithmetic_signature(r_cls.value, cls_boundary, @cls_params[..], @st_types[..]).error == |sig|::SIG_OK);
+}
+
+machine test_deployed_fma_requires_exact_features()
+    satisfies NumericIntrinsicsTests::run
+    crashes? Trap
+    terminates?
+{
+    let linux_fma: |dir|::X86ScalarFmaProvider = |dir|::X86ScalarFmaProvider {
+        present: true,
+        profile: |dir|::PROFILE_LINUX_X64,
+        has_avx: true,
+        has_fma3: true
+    };
+    let absent: |dir|::X86ScalarFmaProvider = |dir|::X86ScalarFmaProvider {
+        present: false,
+        profile: 0u8,
+        has_avx: false,
+        has_fma3: false
+    };
+
+    // Binary32 and Binary64 pass on LinuxX64 with AVX+FMA3, fail without provider or on WindowsX64 / LinuxArm64.
+    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY32, linux_fma).error == |dir|::FMA_OK);
+    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_OK);
+    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY32, absent).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
+    require_true(|dir|::deployed_fma(|dir|::PROFILE_WINDOWS_X64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
+    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_ARM64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_NOT_X86_PROFILE);
+}
