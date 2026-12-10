@@ -42,11 +42,9 @@ fn closed_conformance_authorizes(
                 row.public_requirement_identity == requirement_identity
                     && row.requirement_declaration == *issuer
                     && row.realization_callable_identity == Some(declaration.callable)
-                    && application.realization_callables.iter().any(|callable| {
-                        callable.source_callable_identity == declaration.callable
-                            && callable.callable
-                                == terminal_psi::TargetMachineCallable::Machine(machine.id)
-                    })
+            }) && application.realization_callables.iter().any(|callable| {
+                callable.source_callable_identity == declaration.callable
+                    && callable.callable == terminal_psi::TargetMachineCallable::Machine(machine.id)
             })
         })
 }
@@ -64,9 +62,11 @@ pub(crate) fn issuer_route_authorizes(
         StructuralEstablishmentRoute::ExactMachine {
             declaration: issuer,
             machine_identity,
-        } => {
-            (issuer.identity() == declaration.semantic_declaration
-                && module
+        } => (issuer.identity() == declaration.semantic_declaration
+            && ((declaration.specialization.is_none()
+                && *machine_identity == declaration.callable
+                && module.identities.text(*machine_identity).is_some())
+                || module
                     .identities
                     .text(*machine_identity)
                     .zip(module.identities.text(declaration.callable))
@@ -79,19 +79,18 @@ pub(crate) fn issuer_route_authorizes(
                                     .as_ref()
                                     .map(|application| &application.commitment),
                             )
-                    }))
-                || declaration
-                    .specialization
-                    .as_ref()
-                    .is_some_and(|specialization| {
-                        *machine_identity == specialization.template_callable
-                            && issuer.identity() == specialization.template_semantic_declaration
-                            && module
-                                .identities
-                                .text(specialization.template_callable)
-                                .is_some_and(|identity| !identity.is_empty())
-                    })
-        }
+                    })))
+            || declaration
+                .specialization
+                .as_ref()
+                .is_some_and(|specialization| {
+                    *machine_identity == specialization.template_callable
+                        && issuer.identity() == specialization.template_semantic_declaration
+                        && module
+                            .identities
+                            .text(specialization.template_callable)
+                            .is_some_and(|identity| !identity.is_empty())
+                }),
         StructuralEstablishmentRoute::CheckedRequirement {
             declaration: issuer,
             requirement_identity,
