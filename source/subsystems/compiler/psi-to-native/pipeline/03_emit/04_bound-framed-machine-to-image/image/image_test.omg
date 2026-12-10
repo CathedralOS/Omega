@@ -2,6 +2,8 @@ use {wire}/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use relocations.omg as rel;
 use region_extent.omg as re;
+use imports_and_thunks.omg as it;
+use symbol_digest_and_builder.omg as sdb;
 
 public data ImageTestBufs {
     enc: |de|::DomainDigestEncoder;
@@ -10,6 +12,12 @@ public data ImageTestBufs {
     text_b: [u8; 64];
     data_a: [u8; 32];
     data_b: [u8; 32];
+    digest_a: [u8; 32];
+    digest_b: [u8; 32];
+    seen_slots: [u8; 8];
+    norm_slots: [u32; 8];
+    out_imports: [|it|::ImageImportRecord; 8];
+    out_relocs: [|sdb|::ObjectRelocInput; 8];
 }
 
 public data ImageTestFn = machine(bufs: @mutable ImageTestBufs) crashes? Trap terminates?;
@@ -294,4 +302,197 @@ public machine test_region_extent_place_replay_and_exports(
     // NUL byte inside export name is refused.
     let nul_export: [|re|::SharedLibraryExport; 1] = [|re|::SharedLibraryExport { symbol_index: 0u64, name_start: 0u64, name_len: 4u64, has_ordinal: false, ordinal: 0u16 }];
     require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @nul_export[..], false) == |re|::EXP_ERR_NUL_IN_NAME);
+}
+
+public machine test_imports_thunks_digest_and_builder(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. x86-64 and AArch64 slot-branch thunk patching and validation.
+    zero_buf(@mutable bufs.text_a[..], 0u64);
+    bufs.text_a[0u64] = 0xffu8;
+    bufs.text_a[1u64] = 0x25u8;
+    require_ok(|it|::is_canonical_slot_thunk(|tp|::ARCH_X86_64, @bufs.text_a[..], 0u64));
+    require_ok(|it|::patch_slot_thunk(|tp|::ARCH_X86_64, @mutable bufs.text_a[..], 0u64, 0x401000u64, 0x402010u64) == |it|::THUNK_OK);
+    // disp32 = 0x402010 - (0x401000 + 6) = 0x100a
+    require_ok(bufs.text_a[2u64] == 0x0au8 && bufs.text_a[3u64] == 0x10u8 && bufs.text_a[4u64] == 0u8 && bufs.text_a[5u64] == 0u8);
+    let regs_x64: [|it|::ThunkRegionRecord; 1] = [|it|::ThunkRegionRecord { origin: |it|::EXEC_ORIGIN_IMPORT_THUNK, section_offset: 0u64, byte_count: 6u64, symbol_id: 7u32, footprint_hash: 0xabcdu64, has_footprint: true }];
+    require_ok(|it|::validate_slot_thunk(|tp|::ARCH_X86_64, @bufs.text_a[..], 0u64, 7u32, 0xabcdu64, @regs_x64[..]) == |it|::THUNK_OK);
+    require_ok(|it|::validate_slot_thunk(|tp|::ARCH_X86_64, @bufs.text_a[..], 0u64, 7u32, 0x1234u64, @regs_x64[..]) == |it|::THUNK_ERR_FOOTPRINT_MISMATCH);
+    require_ok(|it|::validate_slot_thunk(|tp|::ARCH_X86_64, @bufs.text_a[..], 0u64, 8u32, 0xabcdu64, @regs_x64[..]) == |it|::THUNK_ERR_MISSING_REGION);
+
+    // AArch64 ADRP x16 (0x9000_0010), LDR x16, [x16, #0] (0xf940_0210), BR x16 (0xd61f_0200).
+    bufs.text_a[16u64] = 0x10u8;
+    bufs.text_a[17u64] = 0x00u8;
+    bufs.text_a[18u64] = 0x00u8;
+    bufs.text_a[19u64] = 0x90u8;
+    bufs.text_a[20u64] = 0x10u8;
+    bufs.text_a[21u64] = 0x02u8;
+    bufs.text_a[22u64] = 0x40u8;
+    bufs.text_a[23u64] = 0xf9u8;
+    bufs.text_a[24u64] = 0x00u8;
+    bufs.text_a[25u64] = 0x02u8;
+    bufs.text_a[26u64] = 0x1fu8;
+    bufs.text_a[27u64] = 0xd6u8;
+    require_ok(|it|::is_canonical_slot_thunk(|tp|::ARCH_AARCH64, @bufs.text_a[..], 16u64));
+    require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401000u64, 0x402018u64) == |it|::THUNK_OK);
+    require_ok(|it|::is_canonical_slot_thunk(|tp|::ARCH_AARCH64, @bufs.text_a[..], 16u64));
+    // Unaligned slot address rejects on AArch64.
+    require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401000u64, 0x402014u64) == |it|::THUNK_ERR_ALIGNMENT);
+
+    // 2. Closed import program validation (ELF requires resolver when non-empty; duplicate/missing reject).
+    let isyms: [|it|::ImportSymbolEntry; 3] = [
+        |it|::ImportSymbolEntry { alive: true, generation: 1u32 },
+        |it|::ImportSymbolEntry { alive: true, generation: 2u32 },
+        |it|::ImportSymbolEntry { alive: false, generation: 1u32 }
+    ];
+    let irows: [|it|::ImageImportRecord; 2] = [
+        |it|::ImageImportRecord {
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 0u32, generation: 1u32 },
+            has_plan: true,
+            locator_id: 100u64
+        },
+        |it|::ImageImportRecord {
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 },
+            has_plan: true,
+            locator_id: 200u64
+        }
+    ];
+    let locs: [u64; 2] = [100u64, 200u64];
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_ELF,
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_ELF,
+        true,
+        @isyms[..],
+        @irows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_OK);
+    // ELF with non-empty imports and no resolver rejects.
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_ELF,
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_ELF,
+        false,
+        @isyms[..],
+        @irows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_RESOLVER_MISMATCH);
+    // Duplicate import row for slot 0 rejects.
+    let dup_rows: [|it|::ImageImportRecord; 2] = [irows[0u64], irows[0u64]];
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        false,
+        @isyms[..],
+        @dup_rows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_DUPLICATE_IMPORT);
+
+    // 3. Strong BLAKE3 symbol-table digest detects same-handle name or offset substitution.
+    let pool: [u8; 20] = "mainstateother_entry";
+    let entry_h: |it|::ImportSymbolHandle = |it|::ImportSymbolHandle { valid: true, slot: 0u32, generation: 1u32 };
+    let dsyms_a: [|sdb|::DigestSymbolRow; 2] = [
+        |sdb|::DigestSymbolRow {
+            handle: entry_h,
+            name_start: 0u64,
+            name_len: 4u64,
+            section: |sdb|::BUILD_SEC_TEXT,
+            offset: 0u64,
+            size: 8u64,
+            kind: |sdb|::BUILD_SYM_FUNCTION
+        },
+        |sdb|::DigestSymbolRow {
+            handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 1u32 },
+            name_start: 4u64,
+            name_len: 5u64,
+            section: |sdb|::BUILD_SEC_DATA,
+            offset: 0u64,
+            size: 8u64,
+            kind: |sdb|::BUILD_SYM_OBJECT
+        }
+    ];
+    let dsyms_b: [|sdb|::DigestSymbolRow; 2] = [
+        |sdb|::DigestSymbolRow {
+            handle: entry_h,
+            name_start: 9u64,
+            name_len: 11u64,
+            section: |sdb|::BUILD_SEC_TEXT,
+            offset: 0u64,
+            size: 8u64,
+            kind: |sdb|::BUILD_SYM_FUNCTION
+        },
+        dsyms_a[1u64]
+    ];
+    require_ok(|sdb|::final_image_symbol_digest(@mutable bufs.enc, 2u8, 1u8, 8u64, 8u64, entry_h, @dsyms_a[..], @pool[..], @mutable bufs.digest_a[..]));
+    require_ok(|sdb|::final_image_symbol_digest(@mutable bufs.enc, 2u8, 1u8, 8u64, 8u64, entry_h, @dsyms_b[..], @pool[..], @mutable bufs.digest_b[..]));
+    require_ok(bufs.digest_a[0u64] != bufs.digest_b[0u64] || bufs.digest_a[1u64] != bufs.digest_b[1u64]);
+
+    // 4. Dense builder helpers: section_size_and_alignment, copy_object_imports_dense, copy_object_relocations_validated.
+    let secs: [|sdb|::ObjectSectionRow; 2] = [
+        |sdb|::ObjectSectionRow { kind: |sdb|::BUILD_SEC_TEXT, size: 64u64, alignment: 16u64 },
+        |sdb|::ObjectSectionRow { kind: |sdb|::BUILD_SEC_BSS, size: 128u64, alignment: 32u64 }
+    ];
+    let bss_st: |sdb|::SectionStats = |sdb|::section_size_and_alignment(@secs[..], |sdb|::BUILD_SEC_BSS);
+    require_ok(bss_st.size == 128u64 && bss_st.alignment == 32u64);
+    let data_st: |sdb|::SectionStats = |sdb|::section_size_and_alignment(@secs[..], |sdb|::BUILD_SEC_DATA);
+    require_ok(data_st.size == 0u64 && data_st.alignment == 1u64);
+
+    let obj_syms: [|sdb|::DigestSymbolRow; 3] = [
+        dsyms_a[0u64],
+        |sdb|::DigestSymbolRow {
+            handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 },
+            name_start: 0u64,
+            name_len: 4u64,
+            section: |sdb|::BUILD_SEC_NONE,
+            offset: 0u64,
+            size: 0u64,
+            kind: |sdb|::BUILD_SYM_IMPORT
+        },
+        |sdb|::DigestSymbolRow {
+            handle: |it|::ImportSymbolHandle { valid: true, slot: 2u32, generation: 1u32 },
+            name_start: 4u64,
+            name_len: 5u64,
+            section: |sdb|::BUILD_SEC_NONE,
+            offset: 0u64,
+            size: 0u64,
+            kind: |sdb|::BUILD_SYM_IMPORT
+        }
+    ];
+    let norms: [|sdb|::NormalizedImportEntry; 1] = [|sdb|::NormalizedImportEntry { symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 }, locator_id: 999u64 }];
+    let imp_count: u64 = |sdb|::copy_object_imports_dense(@obj_syms[..], @norms[..], @mutable bufs.norm_slots[..], @mutable bufs.out_imports[..]);
+    require_ok(imp_count == 2u64);
+    require_ok(bufs.out_imports[0u64].has_plan && bufs.out_imports[0u64].locator_id == 999u64);
+    require_ok(!bufs.out_imports[1u64].has_plan);
+
+    let raw_rels: [|sdb|::ObjectRelocInput; 2] = [
+        |sdb|::ObjectRelocInput {
+            section: |sdb|::BUILD_SEC_TEXT,
+            offset: 4u64,
+            byte_width: 4u64,
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 },
+            addend: 0i64,
+            kind: 1u8
+        },
+        |sdb|::ObjectRelocInput {
+            section: |sdb|::BUILD_SEC_TEXT,
+            offset: 12u64,
+            byte_width: 4u64,
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 1u32 },
+            addend: 0i64,
+            kind: 1u8
+        }
+    ];
+    let rel_count: u64 = |sdb|::copy_object_relocations_validated(@isyms[..], @raw_rels[..], @mutable bufs.out_relocs[..]);
+    require_ok(rel_count == 2u64 && bufs.out_relocs[0u64].symbol_handle.valid && !bufs.out_relocs[1u64].symbol_handle.valid);
 }
