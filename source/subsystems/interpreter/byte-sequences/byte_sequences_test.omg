@@ -4,6 +4,8 @@
 use storage.omg as st;
 use byte_sequences.omg as bs;
 use read.omg as rd;
+use field_store.omg as fs;
+use write.omg as wr;
 
 public trait InterpreterByteSequencesTests {
     machine run()
@@ -145,4 +147,82 @@ machine test_byte_read_contiguous_and_cells()
     // Component byte loan window validation.
     assert_true(|rd|::validate_component_loan_window(16u64, 4u64, 2u64, 10u64));
     assert_true(!|rd|::validate_component_loan_window(16u64, 4u64, 2u64, 11u64));
+}
+
+machine test_byte_field_capacity_store_and_access_policy()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let r_owned: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_NONE, 32u64);
+    let r_shared: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BORROWED_VIEW, |fs|::ACCESS_SHARED, 0u64);
+    let r_wo_bad: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_VIEW, |fs|::ACCESS_WRITE_ONLY, 16u64);
+
+    let store_ok: |fs|::ByteFieldStoreInput = |fs|::ByteFieldStoreInput {
+        dest_place: 1u64,
+        src_place: 2u64,
+        source_is_claimed: false,
+        claimed_length: 8u64,
+        capacity: 16u64,
+        snapshot_length: 8u64,
+        source_has_projected_quals: false,
+        source_shape_valid: true,
+        matches_shared_home: true
+    };
+    let store_self_bad: |fs|::ByteFieldStoreInput = |fs|::ByteFieldStoreInput {
+        dest_place: 1u64,
+        src_place: 1u64,
+        source_is_claimed: false,
+        claimed_length: 8u64,
+        capacity: 16u64,
+        snapshot_length: 8u64,
+        source_has_projected_quals: false,
+        source_shape_valid: true,
+        matches_shared_home: true
+    };
+
+    assert_true(r_owned.ok && r_owned.has_capacity && r_owned.capacity == 32u64 && r_shared.ok && !r_shared.has_capacity && !r_wo_bad.ok && |fs|::byte_field_store_check(store_ok)
+        && !|fs|::byte_field_store_check(store_self_bad) && !|fs|::byte_field_access_policy(|fs|::ACCESS_WRITE_ONLY, true, false, false, true, true)
+        && |fs|::byte_field_access_policy(|fs|::ACCESS_WRITE_ONLY, true, false, false, true, false) && !|fs|::byte_field_access_policy(
+        |fs|::ACCESS_SHARED,
+        true,
+        true,
+        true,
+        false,
+        false
+    ) && |fs|::byte_field_access_policy(|fs|::ACCESS_MUTABLE, true, true, true, false, false));
+}
+
+machine test_le_byte_write_and_mutable_storage_eligibility()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let w8: u64 = |wr|::write_width_for_bits(true, false, 8u64);
+    let w32: u64 = |wr|::write_width_for_bits(true, false, 32u64);
+    let w16_bad: u64 = |wr|::write_width_for_bits(true, false, 16u64);
+    let addr_bad: u64 = |wr|::write_width_for_bits(true, true, 64u64);
+
+    let init: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    // Write 0x04030201u32 at offset 2 into length-6 buffer -> bytes[2..6] = [1, 2, 3, 4].
+    let res: |wr|::ByteWriteResult = |wr|::apply_le_byte_write(init, 6u64, 6u64, 2u64, w32, 67305985u64);
+    let oob: |wr|::ByteWriteResult = |wr|::apply_le_byte_write(init, 6u64, 6u64, 3u64, w32, 67305985u64);
+    let len_mismatch: |wr|::ByteWriteResult = |wr|::apply_le_byte_write(init, 6u64, 5u64, 0u64, w8, 42u64);
+
+    assert_true(w8 == 1u64 && w32 == 4u64 && w16_bad == 0u64 && addr_bad == 0u64 && res.ok && res.bytes[2u64] == 1u8 && res.bytes[3u64] == 2u8
+        && res.bytes[4u64] == 3u8 && res.bytes[5u64] == 4u8 && !oob.ok && !len_mismatch.ok && |wr|::mutable_storage_eligible(
+        |wr|::STORAGE_OWNED,
+        false,
+        false,
+        false,
+        true,
+        false
+    ) && !|wr|::mutable_storage_eligible(|wr|::STORAGE_OWNED, false, false, true, true, false) && |wr|::mutable_storage_eligible(
+        |wr|::STORAGE_AFFINE_RESULT,
+        false,
+        false,
+        true,
+        true,
+        true
+    ) && !|wr|::mutable_storage_eligible(|wr|::STORAGE_AFFINE_RESULT, false, false, false, true, true));
 }
