@@ -1,0 +1,352 @@
+use scalar_array.omg as sa;
+use scalar_observations.omg as so;
+
+public trait PsiSemanticsScalarArraysTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine packed_simd_lane_and_plain_type_test()
+    satisfies PsiSemanticsScalarArraysTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable types: [|sa|::ScalarArrayTypeRow; 6];
+    // 1: u8 primitive
+    types[0u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 1u32,
+        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        element_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        scalar_kind: |sa|::SCALAR_INTEGER,
+        int_sign: |sa|::SIGN_UNSIGNED,
+        int_bits: 8u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    // 2: [u8; 16] plain
+    types[1u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 2u32,
+        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        element_type: 1u32,
+        has_literal_len: true,
+        literal_len: 16u64,
+        scalar_kind: |sa|::SCALAR_NONE,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    // 3: u32 primitive
+    types[2u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 3u32,
+        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        element_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        scalar_kind: |sa|::SCALAR_INTEGER,
+        int_sign: |sa|::SIGN_UNSIGNED,
+        int_bits: 32u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    // 4: [u32; 4] plain
+    types[3u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 4u32,
+        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        element_type: 3u32,
+        has_literal_len: true,
+        literal_len: 4u64,
+        scalar_kind: |sa|::SCALAR_NONE,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    // 5: [u8; 16] with scalar restriction (non-plain -> refused)
+    types[4u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 5u32,
+        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        element_type: 1u32,
+        has_literal_len: true,
+        literal_len: 16u64,
+        scalar_kind: |sa|::SCALAR_NONE,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: true,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    // 6: f32 primitive
+    types[5u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 6u32,
+        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        element_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        scalar_kind: |sa|::SCALAR_F32,
+        int_sign: 0u8,
+        int_bits: 32u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+
+    // UdotAddU8x16ToU32x4: inputs are [u8; 16], third/result are [u32; 4].
+    expect(|sa|::validate_packed_array_role(@types[..], 2u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_INPUT));
+    expect(|sa|::validate_packed_array_role(@types[..], 4u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_THIRD_INPUT));
+    expect(|sa|::validate_packed_array_role(@types[..], 4u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_RESULT));
+    expect(!|sa|::validate_packed_array_role(@types[..], 2u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_RESULT));
+
+    // BitSelectF32x4 takes [u32; 4] mask as first input.
+    expect(|sa|::validate_packed_array_role(@types[..], 4u32, |sa|::PACK_F_TERN_BITSELECT_F32X4, |sa|::ROLE_INPUT));
+
+    // Non-plain array rejected before leaf lookup.
+    expect(!|sa|::validate_packed_array_role(@types[..], 5u32, |sa|::PACK_BIN_ADD_U8X16, |sa|::ROLE_INPUT));
+}
+
+machine scalar_array_leaf_count_and_path_test()
+    satisfies PsiSemanticsScalarArraysTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1: u8 primitive; 2: [u8; 4]; 3: [[u8; 4]; 3] (12 leaves); 4: [[u8; 4]; 0] (0 leaves)
+    mutable types: [|sa|::ScalarArrayTypeRow; 4];
+    types[0u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 1u32,
+        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        element_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        scalar_kind: |sa|::SCALAR_INTEGER,
+        int_sign: |sa|::SIGN_UNSIGNED,
+        int_bits: 8u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    types[1u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 2u32,
+        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        element_type: 1u32,
+        has_literal_len: true,
+        literal_len: 4u64,
+        scalar_kind: |sa|::SCALAR_NONE,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    types[2u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 3u32,
+        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        element_type: 2u32,
+        has_literal_len: true,
+        literal_len: 3u64,
+        scalar_kind: |sa|::SCALAR_NONE,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+    types[3u64] = |sa|::ScalarArrayTypeRow {
+        type_id: 4u32,
+        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        element_type: 2u32,
+        has_literal_len: true,
+        literal_len: 0u64,
+        scalar_kind: |sa|::SCALAR_NONE,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        is_copyable: true,
+        owns_linear_claim: false,
+        has_restriction: false,
+        has_requires: false,
+        has_quotient: false,
+        has_cleanup: false
+    };
+
+    mutable dims: [u64; 4];
+    dims[0u64] = 0u64;
+    dims[1u64] = 0u64;
+    dims[2u64] = 0u64;
+    dims[3u64] = 0u64;
+
+    mutable out: [u64; 4];
+    out[0u64] = 0u64;
+    out[1u64] = 0u64;
+    out[2u64] = 0u64;
+    out[3u64] = 0u64;
+
+    // 2D array [[u8; 4]; 3]: 12 leaves, ordinal 9 -> [2, 1].
+    let cnt2d: |sa|::LeafCountResult = |sa|::scalar_array_leaf_count(@types[..], 3u32, @mutable dims[..]);
+    expect(cnt2d.valid && cnt2d.leaf_type_id == 1u32 && cnt2d.count == 12u64);
+
+    let p2d: |sa|::LeafPathResult = |sa|::scalar_array_leaf_path(@types[..], 3u32, 9u64, @mutable dims[..], @mutable out[..]);
+    expect(p2d.valid && p2d.depth == 2u64 && out[0u64] == 2u64 && out[1u64] == 1u64);
+
+    // 1D fast-path: [u8; 4], ordinal 3 -> [3].
+    let p1d: |sa|::LeafPathResult = |sa|::scalar_array_leaf_path(@types[..], 2u32, 3u64, @mutable dims[..], @mutable out[..]);
+    expect(p1d.valid && p1d.depth == 1u64 && out[0u64] == 3u64);
+
+    // Out-of-bounds ordinal and zero-length array rejected for path, 0 count for empty array.
+    let oob: |sa|::LeafPathResult = |sa|::scalar_array_leaf_path(@types[..], 3u32, 12u64, @mutable dims[..], @mutable out[..]);
+    expect(!oob.valid);
+
+    let zero_cnt: |sa|::LeafCountResult = |sa|::scalar_array_leaf_count(@types[..], 4u32, @mutable dims[..]);
+    expect(zero_cnt.valid && zero_cnt.count == 0u64);
+}
+
+machine scalar_read_endpoint_and_alignment_test()
+    satisfies PsiSemanticsScalarArraysTests::run
+    crashes? Trap
+    terminates?
+{
+    // Alignment bounds: fresh inline clamps floor to cap; exact match gives known alignment.
+    let eq: |so|::KnownAlignment = |so|::known_storage_alignment(true, 16u64, true, 8u64);
+    expect(eq.known && eq.alignment == 8u64);
+
+    let range: |so|::AlignmentBounds = |so|::storage_alignment_bounds(true, 4u64, true, 8u64);
+    expect(range.minimum == 4u64 && range.has_maximum && range.maximum == 8u64);
+    expect(!|so|::known_storage_alignment(true, 4u64, true, 8u64).known);
+
+    let non_fresh: |so|::AlignmentBounds = |so|::storage_alignment_bounds(false, 8u64, true, 8u64);
+    expect(non_fresh.minimum == 1u64 && non_fresh.maximum == 8u64);
+
+    // Types: 1 = shared ref -> 2; 2 = FixedArray[4] of 3; 3 = bounded byte view(cap=8, shared);
+    // 4 = write-only byte view.
+    mutable types: [|so|::ObsTypeRow; 4];
+    types[0u64] = |so|::ObsTypeRow {
+        type_id: 1u32,
+        shape: |so|::OBS_SHAPE_REFERENCE,
+        access: |so|::OBS_ACCESS_SHARED,
+        child_type: 2u32,
+        extent: 0u64,
+        scalar_kind: |so|::OBS_SCALAR_NONE
+    };
+    types[1u64] = |so|::ObsTypeRow {
+        type_id: 2u32,
+        shape: |so|::OBS_SHAPE_FIXED_ARRAY,
+        access: |so|::OBS_ACCESS_NONE,
+        child_type: 3u32,
+        extent: 4u64,
+        scalar_kind: |so|::OBS_SCALAR_NONE
+    };
+    types[2u64] = |so|::ObsTypeRow {
+        type_id: 3u32,
+        shape: |so|::OBS_SHAPE_BYTE_BOUNDED,
+        access: |so|::OBS_ACCESS_SHARED,
+        child_type: 0u32,
+        extent: 8u64,
+        scalar_kind: |so|::OBS_SCALAR_NONE
+    };
+    types[3u64] = |so|::ObsTypeRow {
+        type_id: 4u32,
+        shape: |so|::OBS_SHAPE_BYTE_VIEW,
+        access: |so|::OBS_ACCESS_WRITE_ONLY,
+        child_type: 0u32,
+        extent: 0u64,
+        scalar_kind: |so|::OBS_SCALAR_NONE
+    };
+
+    mutable steps: [|so|::ReadProjStep; 3];
+    steps[0u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_REFERENT,
+        index_value: 0u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+    steps[1u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_FIXED_INDEX,
+        index_value: 2u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+    steps[2u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_FIXED_INDEX,
+        index_value: 7u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+
+    // Referent -> FixedIndex(2) -> FixedIndex(7) on bounded byte view yields u8 with 1 crossing.
+    let ep: |so|::EndpointResult = |so|::scalar_read_endpoint(@types[..], 1u32, @steps[..], 3u64);
+    expect(ep.valid && ep.scalar_kind == |so|::OBS_SCALAR_U8 && ep.crossings == 1u64);
+
+    // Out-of-bounds byte index (8 >= cap 8) rejected.
+    steps[2u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_FIXED_INDEX,
+        index_value: 8u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+    expect(!|so|::scalar_read_endpoint(@types[..], 1u32, @steps[..], 3u64).valid);
+
+    // Extent on shared bounded byte view yields u64; write-only byte view rejects Extent.
+    steps[2u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_EXTENT,
+        index_value: 0u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+    let ext: |so|::EndpointResult = |so|::scalar_read_endpoint(@types[..], 1u32, @steps[..], 3u64);
+    expect(ext.valid && ext.scalar_kind == |so|::OBS_SCALAR_U64);
+
+    mutable wo_steps: [|so|::ReadProjStep; 1];
+    wo_steps[0u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_EXTENT,
+        index_value: 0u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
+}

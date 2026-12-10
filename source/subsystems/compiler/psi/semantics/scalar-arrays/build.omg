@@ -1,0 +1,8 @@
+use scalar_arrays_test.omg as satest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_scalar_arrays" };
+    _ = builder.tests.group::<|satest|::PsiSemanticsScalarArraysTests::run>();
+}
