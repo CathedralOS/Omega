@@ -1,0 +1,432 @@
+// Ordered retained row roster backed by generation-checked handles.
+// Mirrors `source-rust/foundation/arena/src/retained_rows.rs` 1:1.
+
+use handles.omg as h;
+
+public const ROWS_OK: u8 = 0u8;
+public const ROWS_ERR_OUT_OF_RANGE: u8 = 1u8;
+public const ROWS_ERR_CAPACITY: u8 = 2u8;
+
+public data RowEntry [copy] {
+    handle: |h|::Handle;
+    value: u64;
+    cell_identity: u64;
+    live: bool;
+}
+
+public data SearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data RetainResult [copy] {
+    kept_count: u64;
+    removed_count: u64;
+}
+
+public machine init_dense_roster(
+    order: @mutable [|h|::Handle],
+    count: u64
+) -> u8
+    terminates?
+{
+    match count <= order.length {
+        false -> ROWS_ERR_CAPACITY,
+        true ->
+            match count <= 4294967295u64 {
+                false -> ROWS_ERR_OUT_OF_RANGE,
+                true -> {
+                    fill_dense_loop(order, count, 0u64);
+                    ROWS_OK
+                }
+            }
+    }
+
+    machine fill_dense_loop(
+        order: @mutable [|h|::Handle],
+        count: u64,
+        idx: u64
+    )
+        requires count <= order.length
+        requires count <= 4294967295u64
+        terminates?
+    {
+        match idx < count {
+            true -> {
+                order[idx] = |h|::handle_from_parts((idx + 1u64) as u32, 1u32);
+                fill_dense_loop(order, count, idx + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+machine shift_roster_right_loop(
+    order: @mutable [|h|::Handle],
+    pos: u64,
+    cur: u64
+)
+    requires cur < order.length
+    terminates?
+{
+    match cur > pos {
+        true -> {
+            order[cur] = order[cur - 1u64];
+            shift_roster_right_loop(order, pos, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine roster_insert_handle(
+    order: @mutable [|h|::Handle],
+    len: @mutable u64,
+    position: u64,
+    handle: |h|::Handle
+) -> u8
+    terminates?
+{
+    let cur_len: u64 = $len;
+    match position > cur_len {
+        true -> ROWS_ERR_OUT_OF_RANGE,
+        false ->
+            match cur_len < order.length {
+                false -> ROWS_ERR_CAPACITY,
+                true -> {
+                    shift_roster_right_loop(order, position, cur_len);
+                    order[position] = handle;
+                    $len = cur_len + 1u64;
+                    ROWS_OK
+                }
+            }
+    }
+}
+
+machine resolve_row_value(
+    records: @[RowEntry],
+    handle: |h|::Handle
+) -> u64 {
+    let raw_idx: u64 = handle.arena_index as u64;
+    match raw_idx > 0u64 {
+        false -> 0u64,
+        true -> {
+            let slot: u64 = raw_idx - 1u64;
+            match slot < records.length {
+                true -> records[slot].value,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine resolve_row_cell_id(
+    records: @[RowEntry],
+    handle: |h|::Handle
+) -> u64 {
+    let raw_idx: u64 = handle.arena_index as u64;
+    match raw_idx > 0u64 {
+        false -> 0u64,
+        true -> {
+            let slot: u64 = raw_idx - 1u64;
+            match slot < records.length {
+                true -> records[slot].cell_identity,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine bsearch_roster_loop(
+    records: @[RowEntry],
+    order: @[|h|::Handle],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> SearchResult
+    requires hi <= order.length
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u64 = resolve_row_value(records, order[mid]);
+            match v == key {
+                true -> SearchResult { found: true, index: mid },
+                false ->
+                    match v < key {
+                        true -> bsearch_roster_loop(records, order, mid + 1u64, hi, key),
+                        false -> bsearch_roster_loop(records, order, lo, mid, key)
+                    }
+            }
+        },
+        false -> SearchResult { found: false, index: lo }
+    }
+}
+
+public machine roster_binary_search(
+    records: @[RowEntry],
+    order: @[|h|::Handle],
+    len: u64,
+    key: u64
+) -> SearchResult
+    terminates?
+{
+    match len <= order.length {
+        true -> bsearch_roster_loop(records, order, 0u64, len, key),
+        false -> SearchResult { found: false, index: 0u64 }
+    }
+}
+
+machine starts_with_shared_loop(
+    left_records: @[RowEntry],
+    left_order: @[|h|::Handle],
+    right_records: @[RowEntry],
+    right_order: @[|h|::Handle],
+    prefix_len: u64,
+    idx: u64,
+    comparisons: @mutable u64
+) -> bool
+    requires prefix_len <= left_order.length
+    requires prefix_len <= right_order.length
+    terminates?
+{
+    match idx < prefix_len {
+        true -> {
+            let lh: |h|::Handle = left_order[idx];
+            let rh: |h|::Handle = right_order[idx];
+            let lid: u64 = resolve_row_cell_id(left_records, lh);
+            let rid: u64 = resolve_row_cell_id(right_records, rh);
+            let same_cell: bool = lid != 0u64 && lid == rid;
+            match same_cell {
+                true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, prefix_len, idx + 1u64, comparisons),
+                false -> {
+                    let cur_cmp: u64 = $comparisons;
+                    match cur_cmp < 18446744073709551615u64 {
+                        true -> {
+                            $comparisons = cur_cmp + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    let lv: u64 = resolve_row_value(left_records, lh);
+                    let rv: u64 = resolve_row_value(right_records, rh);
+                    match lv == rv {
+                        true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, prefix_len, idx + 1u64, comparisons),
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+// Mirrors `RetainedRows::starts_with_shared`: skips element comparison when
+// roster + backing identities match or individual cell identities agree.
+public machine roster_starts_with_shared(
+    left_roster_id: u64,
+    left_records_id: u64,
+    left_records: @[RowEntry],
+    left_order: @[|h|::Handle],
+    left_len: u64,
+    right_roster_id: u64,
+    right_records_id: u64,
+    right_records: @[RowEntry],
+    right_order: @[|h|::Handle],
+    right_len: u64,
+    comparisons: @mutable u64
+) -> bool
+    terminates?
+{
+    match left_len < right_len {
+        true -> false,
+        false -> {
+            let shared_all: bool = left_roster_id != 0u64 && left_roster_id == right_roster_id && left_records_id != 0u64 && left_records_id == right_records_id;
+            match shared_all {
+                true -> true,
+                false ->
+                    match right_len <= left_order.length {
+                        true ->
+                            match right_len <= right_order.length {
+                                true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, right_len, 0u64, comparisons),
+                                false -> false
+                            },
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine retire_tail_loop(
+    records: @mutable [RowEntry],
+    order: @[|h|::Handle],
+    new_len: u64,
+    old_len: u64,
+    idx: u64
+)
+    requires old_len <= order.length
+    terminates?
+{
+    match idx < old_len {
+        true -> {
+            let hnd: |h|::Handle = order[idx];
+            let raw_idx: u64 = hnd.arena_index as u64;
+            match raw_idx > 0u64 {
+                true -> {
+                    let slot: u64 = raw_idx - 1u64;
+                    match slot < records.length {
+                        true -> {
+                            records[slot].live = false;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            retire_tail_loop(records, order, new_len, old_len, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+// Mirrors `RetainedRows::truncate` bulk tail retirement with O(1) empty fast path.
+public machine roster_truncate(
+    records: @mutable [RowEntry],
+    order: @[|h|::Handle],
+    len: @mutable u64,
+    new_len: u64
+)
+    terminates?
+{
+    let cur_len: u64 = $len;
+    match new_len < cur_len {
+        true ->
+            match cur_len <= order.length {
+                true -> {
+                    retire_tail_loop(records, order, new_len, cur_len, new_len);
+                    $len = new_len;
+                },
+                false -> {
+                }
+            },
+        false -> {
+        }
+    }
+}
+
+// Compact roster keeping only entries with `value != exclude_value` and
+// retiring removed handles in a second phase (matching panic-safe `retain`).
+public machine roster_retain_excluding(
+    records: @mutable [RowEntry],
+    order: @mutable [|h|::Handle],
+    len: @mutable u64,
+    exclude_value: u64,
+    removed_out: @mutable [|h|::Handle]
+) -> RetainResult
+    terminates?
+{
+    let cur_len: u64 = $len;
+    match cur_len <= order.length {
+        false -> RetainResult { kept_count: 0u64, removed_count: 0u64 },
+        true -> {
+            mutable kept: u64 = 0u64;
+            mutable rem: u64 = 0u64;
+            partition_loop(@records[..], order, cur_len, exclude_value, removed_out, 0u64, @mutable kept, @mutable rem);
+            retire_removed_loop(records, @removed_out[..], rem, 0u64);
+            $len = kept;
+            RetainResult { kept_count: kept, removed_count: rem }
+        }
+    }
+
+    machine partition_loop(
+        records: @[RowEntry],
+        order: @mutable [|h|::Handle],
+        cur_len: u64,
+        exclude_value: u64,
+        removed_out: @mutable [|h|::Handle],
+        idx: u64,
+        kept: @mutable u64,
+        rem: @mutable u64
+    )
+        requires cur_len <= order.length
+        terminates?
+    {
+        match idx < cur_len {
+            true -> {
+                let hnd: |h|::Handle = order[idx];
+                let v: u64 = resolve_row_value(records, hnd);
+                match v == exclude_value {
+                    true -> {
+                        let r: u64 = $rem;
+                        match r < removed_out.length {
+                            true -> {
+                                removed_out[r] = hnd;
+                                $rem = r + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                        let k: u64 = $kept;
+                        match k < order.length {
+                            true -> {
+                                order[k] = hnd;
+                                $kept = k + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    }
+                };
+                partition_loop(records, order, cur_len, exclude_value, removed_out, idx + 1u64, kept, rem)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine retire_removed_loop(
+        records: @mutable [RowEntry],
+        removed: @[|h|::Handle],
+        rem_count: u64,
+        idx: u64
+    )
+        terminates?
+    {
+        match idx < rem_count {
+            true ->
+                match idx < removed.length {
+                    true -> {
+                        let hnd: |h|::Handle = removed[idx];
+                        let raw_idx: u64 = hnd.arena_index as u64;
+                        match raw_idx > 0u64 {
+                            true -> {
+                                let slot: u64 = raw_idx - 1u64;
+                                match slot < records.length {
+                                    true -> {
+                                        records[slot].live = false;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                        retire_removed_loop(records, removed, rem_count, idx + 1u64)
+                    },
+                    false -> {
+                    }
+                },
+            false -> {
+            }
+        }
+    }
+}

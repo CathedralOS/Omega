@@ -173,10 +173,17 @@ impl<T> RetainedRows<T> {
     }
 
     pub fn truncate(&mut self, length: usize) {
-        while self.len() > length {
-            let handle = Arc::make_mut(&mut self.order)
-                .pop()
-                .expect("nonempty retained roster");
+        if length == 0 {
+            if !self.is_empty() {
+                self.clear();
+            }
+            return;
+        }
+        if self.len() <= length {
+            return;
+        }
+        let order = Arc::make_mut(&mut self.order);
+        for handle in order.drain(length..) {
             assert!(self.records.free(handle));
         }
     }
@@ -184,9 +191,15 @@ impl<T> RetainedRows<T> {
         *self = Self::default();
     }
     pub fn resize_with(&mut self, length: usize, mut create: impl FnMut() -> T) {
-        self.truncate(length);
-        while self.len() < length {
-            self.push(create());
+        if length <= self.len() {
+            self.truncate(length);
+            return;
+        }
+        let additional = length - self.len();
+        let order = Arc::make_mut(&mut self.order);
+        order.reserve(additional);
+        for _ in 0..additional {
+            order.push(self.records.insert(Some(create())));
         }
     }
 }
@@ -222,8 +235,15 @@ impl<T: Clone> IndexMut<usize> for RetainedRows<T> {
 }
 impl<T> Extend<T> for RetainedRows<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
-        for value in values {
-            self.push(value);
+        let mut iter = values.into_iter();
+        let Some(first) = iter.next() else {
+            return;
+        };
+        let order = Arc::make_mut(&mut self.order);
+        order.reserve(1 + iter.size_hint().0);
+        order.push(self.records.insert(Some(first)));
+        for value in iter {
+            order.push(self.records.insert(Some(value)));
         }
     }
 }
@@ -532,5 +552,35 @@ mod tests {
         extended[42].value = 999;
         assert!(!extended.starts_with_shared(&base));
         assert!(!extended.eq_shared(&base));
+    }
+
+    #[test]
+    fn truncate_resize_and_extend_keep_predecessor_intact() {
+        let mut rows = RetainedRows::from(vec![1u32, 2, 3, 4, 5]);
+        let snapshot = rows.clone();
+        rows.truncate(2);
+        assert_eq!(rows.iter().copied().collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            snapshot.iter().copied().collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5]
+        );
+        rows.extend([10, 20, 30]);
+        assert_eq!(
+            rows.iter().copied().collect::<Vec<_>>(),
+            vec![1, 2, 10, 20, 30]
+        );
+        let mut next = 100u32;
+        rows.resize_with(7, || {
+            let v = next;
+            next += 1;
+            v
+        });
+        assert_eq!(
+            rows.iter().copied().collect::<Vec<_>>(),
+            vec![1, 2, 10, 20, 30, 100, 101]
+        );
+        rows.truncate(0);
+        assert!(rows.is_empty());
+        assert_eq!(snapshot.len(), 5);
     }
 }

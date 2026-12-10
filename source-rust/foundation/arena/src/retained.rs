@@ -90,6 +90,20 @@ pub struct RetainedArenaSplitHeader<T> {
     start: usize,
 }
 
+fn write_option_ref<T: record_storage::Record>(
+    value: Option<&T>,
+    output: &mut record_storage::RecordWriter,
+) -> Result<(), record_storage::RecordError> {
+    use record_storage::Record;
+    output.record(|output| match value {
+        None => 0u8.write(output),
+        Some(value) => {
+            1u8.write(output)?;
+            value.write(output)
+        }
+    })
+}
+
 impl<T: Default + record_storage::Record> RetainedArena<T> {
     pub fn split_item_count(&self) -> usize {
         self.start + self.appended.storage_slice().len()
@@ -105,14 +119,14 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
             let view = page.rows.storage_view();
             page.start.write(output)?;
             view.dummy.write(output)?;
-            view.slots.cloned().write(output)?;
+            write_option_ref(view.slots, output)?;
             view.fresh_generation.write(output)?;
             view.fresh.write(output)?;
             view.items.len().write(output)?;
         }
         let view = self.appended.storage_view();
         view.dummy.write(output)?;
-        view.slots.cloned().write(output)?;
+        write_option_ref(view.slots, output)?;
         view.fresh_generation.write(output)?;
         view.fresh.write(output)?;
         view.items.len().write(output)?;
@@ -127,26 +141,34 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         use record_storage::Record;
         let count = range.end.saturating_sub(range.start);
         count.write(output)?;
-        let mut cursor = 0usize;
-        for page in &self.directory.pages {
+        if count == 0 {
+            return Ok(());
+        }
+        let first_page = self
+            .directory
+            .pages
+            .partition_point(|page| page.start + page.rows.storage_slice().len() <= range.start);
+        for page in &self.directory.pages[first_page..] {
+            if page.start >= range.end {
+                break;
+            }
             let slice = page.rows.storage_slice();
-            let end = cursor + slice.len();
-            let lo = range.start.max(cursor);
-            let hi = range.end.min(end);
+            let lo = range.start.max(page.start);
+            let hi = range.end.min(page.start + slice.len());
             if lo < hi {
-                for item in &slice[lo - cursor..hi - cursor] {
+                for item in &slice[lo - page.start..hi - page.start] {
                     item.write(output)?;
                 }
             }
-            cursor = end;
         }
-        let slice = self.appended.storage_slice();
-        let end = cursor + slice.len();
-        let lo = range.start.max(cursor);
-        let hi = range.end.min(end);
-        if lo < hi {
-            for item in &slice[lo - cursor..hi - cursor] {
-                item.write(output)?;
+        if range.end > self.start {
+            let slice = self.appended.storage_slice();
+            let lo = range.start.max(self.start);
+            let hi = range.end.min(self.start + slice.len());
+            if lo < hi {
+                for item in &slice[lo - self.start..hi - self.start] {
+                    item.write(output)?;
+                }
             }
         }
         Ok(())
@@ -172,25 +194,29 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         if items.len() != total_expected {
             return Err("retained arena split item count mismatch");
         }
-        let mut drain = items.drain(..);
         let mut pages = Vec::with_capacity(header.pages.len());
         let mut expected = 0usize;
-        for (start, dummy, slots, fresh_gen, fresh, len) in header.pages {
-            if start != expected || len == 0 {
-                return Err("retained arena pages have invalid slot ranges");
-            }
-            let page_items: Vec<T> = drain.by_ref().take(len).collect();
-            let arena = Arena::from_storage(dummy, page_items, slots, fresh_gen, fresh)?;
-            expected = expected
-                .checked_add(len)
-                .ok_or("retained arena slot overflow")?;
-            pages.push(RetainedPage {
-                start,
-                rows: Arc::new(arena),
-            });
-        }
         let (dummy, slots, fresh_gen, fresh, appended_len) = header.appended;
-        let appended_items: Vec<T> = drain.by_ref().take(appended_len).collect();
+        let appended_items = if header.pages.is_empty() {
+            items
+        } else {
+            let mut drain = items.drain(..);
+            for (start, dummy, slots, fresh_gen, fresh, len) in header.pages {
+                if start != expected || len == 0 {
+                    return Err("retained arena pages have invalid slot ranges");
+                }
+                let page_items: Vec<T> = drain.by_ref().take(len).collect();
+                let arena = Arena::from_storage(dummy, page_items, slots, fresh_gen, fresh)?;
+                expected = expected
+                    .checked_add(len)
+                    .ok_or("retained arena slot overflow")?;
+                pages.push(RetainedPage {
+                    start,
+                    rows: Arc::new(arena),
+                });
+            }
+            drain.by_ref().take(appended_len).collect()
+        };
         let appended = Arc::new(Arena::from_storage(
             dummy,
             appended_items,
@@ -670,12 +696,11 @@ impl<T: Default + Clone> RetainedArena<T> {
     }
 
     pub fn copy_span_pair(&mut self, first: HandleSpan<T>, second: HandleSpan<T>) -> HandleSpan<T> {
-        let values = self
-            .span_or_empty(first)
-            .iter()
-            .chain(self.span_or_empty(second))
-            .cloned()
-            .collect::<Vec<_>>();
+        let first_rows = self.span_or_empty(first);
+        let second_rows = self.span_or_empty(second);
+        let mut values = Vec::with_capacity(first_rows.len() + second_rows.len());
+        values.extend_from_slice(first_rows);
+        values.extend_from_slice(second_rows);
         self.insert_many(values)
     }
 
