@@ -1,0 +1,599 @@
+// Windows PE32+ shared-component / foreign-library export directory layout,
+// deterministic ordinal assignment, and minimal Windows internet provider DLL emitter.
+// Mirrors `shared_component.rs` and `windows_provider.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use headers.omg as hdr;
+use sections.omg as sec;
+
+public const EXPORT_DIRECTORY_HEADER_SIZE: u64 = 40u64;
+
+public data OrdinalAssignResult [copy] {
+    ok: bool;
+    ordinal_base: u16;
+    max_ordinal: u16;
+    function_slots: u64;
+}
+
+public data ExportDirectoryLayout [copy] {
+    ok: bool;
+    functions_at: u64;
+    names_at: u64;
+    ordinals_at: u64;
+    strings_at: u64;
+    functions_rva: u32;
+    names_rva: u32;
+    ordinals_rva: u32;
+}
+
+public data ProviderEmitResult [copy] {
+    ok: bool;
+    written: u64;
+    text_raw_len: u64;
+    rdata_len: u64;
+    rdata_raw_len: u64;
+}
+
+// Mirrors `directory_rva_of(directory_rva, offset)`.
+public machine directory_rva_of(
+    directory_rva: u32,
+    offset: u64
+) -> |sec|::OptU32 {
+    transition offset > 4294967295u64 {
+        true -> |sec|::OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let off32: u32 = offset as u32;
+            transition directory_rva > 4294967295u32 - off32 {
+                true -> |sec|::OptU32 { some: false, value: 0u32 },
+                _ -> |sec|::OptU32 { some: true, value: directory_rva + off32 }
+            }
+        }
+    }
+}
+
+// Mirrors `foreign_export_directory_bytes` deterministic ordinal assignment:
+// explicit ordinals stay fixed; entries in `named_order` with 0 fill sequentially
+// from 1 upward skipping any already-used ordinal.
+public machine assign_export_ordinals(
+    explicit_ordinals: @[u16],
+    named_order: @[u64],
+    out_ordinals: @mutable [u16]
+) -> OrdinalAssignResult
+    requires explicit_ordinals.length == out_ordinals.length
+    terminates?
+{
+    let fail_res: OrdinalAssignResult = OrdinalAssignResult {
+        ok: false,
+        ordinal_base: 0u16,
+        max_ordinal: 0u16,
+        function_slots: 0u64
+    };
+    transition explicit_ordinals.length == 0u64 {
+        true -> fail_res,
+        _ -> {
+            copy_explicit(explicit_ordinals, out_ordinals, 0u64);
+            let assigned: bool = fill_named(named_order, 0u64, out_ordinals, 1u16);
+            transition assigned {
+                false -> fail_res,
+                _ -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
+            }
+        }
+    }
+
+    machine copy_explicit(
+        src: @[u16],
+        dst: @mutable [u16],
+        i: u64
+    )
+        requires i <= src.length && src.length == dst.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_explicit(src, dst, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine contains_ord(
+        ords: @[u16],
+        i: u64,
+        needle: u16
+    ) -> bool
+        requires i <= ords.length
+        terminates?
+    {
+        transition i < ords.length {
+            true -> {
+                transition ords[i] == needle {
+                    true -> true,
+                    _ -> contains_ord(ords, i + 1u64, needle)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine find_free_ord(
+        ords: @[u16],
+        candidate: u16
+    ) -> u32
+        terminates?
+    {
+        transition contains_ord(ords, 0u64, candidate) {
+            false -> candidate as u32,
+            _ -> {
+                transition candidate == 65535u16 {
+                    true -> 65536u32, // exhausted sentinel
+                    _ -> find_free_ord(ords, candidate + 1u16)
+                }
+            }
+        }
+    }
+
+    machine fill_named(
+        named_order: @[u64],
+        i: u64,
+        ords: @mutable [u16],
+        next_ord: u16
+    ) -> bool
+        requires i <= named_order.length
+        terminates?
+    {
+        transition i < named_order.length {
+            true -> {
+                let idx: u64 = named_order[i];
+                transition idx >= ords.length {
+                    true -> false,
+                    _ -> {
+                        transition ords[idx] != 0u16 {
+                            true -> fill_named(named_order, i + 1u64, ords, next_ord),
+                            _ -> {
+                                let chosen: u32 = find_free_ord(ords, next_ord);
+                                transition chosen > 65535u32 {
+                                    true -> false,
+                                    _ -> {
+                                        let ord16: u16 = chosen as u16;
+                                        ords[idx] = ord16;
+                                        let next_after: u16 = match ord16 == 65535u16 {
+                                            true -> 65535u16,
+                                            _ -> ord16 + 1u16
+                                        };
+                                        fill_named(named_order, i + 1u64, ords, next_after)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine summarize(
+        ords: @[u16],
+        i: u64,
+        min_v: u16,
+        max_v: u16
+    ) -> OrdinalAssignResult
+        requires i <= ords.length
+        terminates?
+    {
+        transition i < ords.length {
+            true -> {
+                let v: u16 = ords[i];
+                transition v == 0u16 {
+                    true -> OrdinalAssignResult {
+                            ok: false,
+                            ordinal_base: 0u16,
+                            max_ordinal: 0u16,
+                            function_slots: 0u64
+                        },
+                    _ -> {
+                        let next_min: u16 = match v < min_v {
+                            true -> v,
+                            _ -> min_v
+                        };
+                        let next_max: u16 = match v > max_v {
+                            true -> v,
+                            _ -> max_v
+                        };
+                        summarize(ords, i + 1u64, next_min, next_max)
+                    }
+                }
+            },
+            _ -> {
+                transition max_v < min_v {
+                    true -> OrdinalAssignResult {
+                            ok: false,
+                            ordinal_base: 0u16,
+                            max_ordinal: 0u16,
+                            function_slots: 0u64
+                        },
+                    _ -> {
+                        let span: u64 = (max_v - min_v) as u64;
+                        OrdinalAssignResult {
+                            ok: true,
+                            ordinal_base: min_v,
+                            max_ordinal: max_v,
+                            function_slots: span + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine done() {
+    }
+}
+
+// Mirrors `IMAGE_EXPORT_DIRECTORY` table offset and RVA calculation.
+public machine plan_export_directory_layout(
+    function_slots: u64,
+    named_count: u64,
+    directory_rva: u32
+) -> ExportDirectoryLayout {
+    let fail_res: ExportDirectoryLayout = ExportDirectoryLayout {
+        ok: false,
+        functions_at: 0u64,
+        names_at: 0u64,
+        ordinals_at: 0u64,
+        strings_at: 0u64,
+        functions_rva: 0u32,
+        names_rva: 0u32,
+        ordinals_rva: 0u32
+    };
+    transition function_slots > 1000000u64 || named_count > 1000000u64 {
+        true -> fail_res,
+        _ -> compute_layout(function_slots, named_count, directory_rva, fail_res)
+    }
+
+    machine compute_layout(
+        function_slots: u64,
+        named_count: u64,
+        directory_rva: u32,
+        fail_res: ExportDirectoryLayout
+    ) -> ExportDirectoryLayout
+        requires function_slots <= 1000000u64 && named_count <= 1000000u64
+    {
+        let functions_at: u64 = EXPORT_DIRECTORY_HEADER_SIZE;
+        let eat_bytes: u64 = function_slots + function_slots + function_slots + function_slots;
+        let names_at: u64 = functions_at + eat_bytes;
+        let name_ptr_bytes: u64 = named_count + named_count + named_count + named_count;
+        let ordinals_at: u64 = names_at + name_ptr_bytes;
+        let ord_bytes: u64 = named_count + named_count;
+        let strings_at: u64 = ordinals_at + ord_bytes;
+        let f_rva: |sec|::OptU32 = directory_rva_of(directory_rva, functions_at);
+        let n_rva: |sec|::OptU32 = match named_count == 0u64 {
+            true -> |sec|::OptU32 { some: true, value: 0u32 },
+            _ -> directory_rva_of(directory_rva, names_at)
+        };
+        let o_rva: |sec|::OptU32 = match named_count == 0u64 {
+            true -> |sec|::OptU32 { some: true, value: 0u32 },
+            _ -> directory_rva_of(directory_rva, ordinals_at)
+        };
+        transition !f_rva.some || !n_rva.some || !o_rva.some {
+            true -> fail_res,
+            _ ->
+                ExportDirectoryLayout {
+                    ok: true,
+                    functions_at: functions_at,
+                    names_at: names_at,
+                    ordinals_at: ordinals_at,
+                    strings_at: strings_at,
+                    functions_rva: f_rva.value,
+                    names_rva: n_rva.value,
+                    ordinals_rva: o_rva.value
+                }
+        }
+    }
+}
+
+// Writes the 40-byte `IMAGE_EXPORT_DIRECTORY` header.
+public machine write_export_directory_header(
+    buf: @mutable [u8],
+    pos: u64,
+    dll_name_rva: u32,
+    ordinal_base: u32,
+    function_count: u32,
+    name_count: u32,
+    functions_rva: u32,
+    names_rva: u32,
+    ordinals_rva: u32
+) -> |cb|::WriteResult
+    terminates?
+{
+    let r0: |cb|::WriteResult = |cb|::write_u32(buf, pos, 0u32);
+    transition r0.ok {
+        false -> r0,
+        _ -> {
+            let r1: |cb|::WriteResult = |cb|::write_u32(buf, r0.next_pos, 0u32);
+            transition r1.ok {
+                false -> r1,
+                _ -> {
+                    let r2: |cb|::WriteResult = |cb|::write_u16(buf, r1.next_pos, 0u16);
+                    transition r2.ok {
+                        false -> r2,
+                        _ -> {
+                            let r3: |cb|::WriteResult = |cb|::write_u16(buf, r2.next_pos, 0u16);
+                            transition r3.ok {
+                                false -> r3,
+                                _ -> {
+                                    let r4: |cb|::WriteResult = |cb|::write_u32(buf, r3.next_pos, dll_name_rva);
+                                    transition r4.ok {
+                                        false -> r4,
+                                        _ -> {
+                                            let r5: |cb|::WriteResult = |cb|::write_u32(buf, r4.next_pos, ordinal_base);
+                                            transition r5.ok {
+                                                false -> r5,
+                                                _ -> {
+                                                    let r6: |cb|::WriteResult = |cb|::write_u32(buf, r5.next_pos, function_count);
+                                                    transition r6.ok {
+                                                        false -> r6,
+                                                        _ -> {
+                                                            let r7: |cb|::WriteResult = |cb|::write_u32(buf, r6.next_pos, name_count);
+                                                            transition r7.ok {
+                                                                false -> r7,
+                                                                _ -> {
+                                                                    let r8: |cb|::WriteResult = |cb|::write_u32(buf, r7.next_pos, functions_rva);
+                                                                    transition r8.ok {
+                                                                        false -> r8,
+                                                                        _ -> {
+                                                                            let r9: |cb|::WriteResult = |cb|::write_u32(buf, r8.next_pos, names_rva);
+                                                                            transition r9.ok {
+                                                                                false -> r9,
+                                                                                _ -> |cb|::write_u32(buf, r9.next_pos, ordinals_rva)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `windows_provider::emit_windows_internet_provider`: lays out the minimal
+// Windows x64 DLL (`omega_host.dll`) exporting `inet_lnaof` and `inet_makeaddr`.
+public machine emit_windows_internet_provider(
+    make_bytes: @[u8],
+    host_bytes: @[u8],
+    out: @mutable [u8]
+) -> ProviderEmitResult
+    terminates?
+{
+    let fail_res: ProviderEmitResult = ProviderEmitResult {
+        ok: false,
+        written: 0u64,
+        text_raw_len: 0u64,
+        rdata_len: 0u64,
+        rdata_raw_len: 0u64
+    };
+    transition make_bytes.length > 4096u64 || host_bytes.length > 4096u64 {
+        true -> fail_res,
+        _ -> emit_checked(make_bytes, host_bytes, out, fail_res)
+    }
+
+    machine emit_checked(
+        make_bytes: @[u8],
+        host_bytes: @[u8],
+        out: @mutable [u8],
+        fail_res: ProviderEmitResult
+    ) -> ProviderEmitResult
+        requires make_bytes.length <= 4096u64 && host_bytes.length <= 4096u64
+        terminates?
+    {
+        let text_len: u64 = make_bytes.length + host_bytes.length;
+        let text_raw_opt: |sec|::OptU64 = |sec|::align_to_u64(text_len, 512u64);
+        // "inet_lnaof\0" (11) + "inet_makeaddr\0" (14) + "omega_host.dll\0" (15) = 40 -> 60 + 40 = 100B
+        let rdata_len: u64 = 100u64;
+        let rdata_raw_len: u64 = 512u64;
+        transition !text_raw_opt.some {
+            true -> fail_res,
+            _ -> {
+                let text_raw_len: u64 = text_raw_opt.value;
+                transition text_raw_len > 8192u64 {
+                    true -> fail_res,
+                    _ -> emit_sized(make_bytes, host_bytes, text_len, text_raw_len, rdata_len, rdata_raw_len, out, fail_res)
+                }
+            }
+        }
+    }
+
+    machine zero_range(
+        out: @mutable [u8],
+        i: u64,
+        end: u64
+    )
+        requires i <= end && end <= out.length
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                out[i] = 0u8;
+                zero_range(out, i + 1u64, end)
+            },
+            _ -> done()
+        }
+    }
+
+    machine emit_sized(
+        make_bytes: @[u8],
+        host_bytes: @[u8],
+        text_len: u64,
+        text_raw_len: u64,
+        rdata_len: u64,
+        rdata_raw_len: u64,
+        out: @mutable [u8],
+        fail_res: ProviderEmitResult
+    ) -> ProviderEmitResult
+        requires make_bytes.length <= 4096u64 && host_bytes.length <= 4096u64
+        requires text_len <= 8192u64 && text_raw_len <= 8192u64 && rdata_len == 100u64 && rdata_raw_len == 512u64
+        terminates?
+    {
+        let total_size: u64 = 512u64 + text_raw_len + rdata_raw_len;
+        transition total_size > out.length {
+            true -> fail_res,
+            _ -> {
+                zero_range(out, 0u64, total_size);
+                // DOS + PE + Optional + 2 section headers (512 bytes)
+                let mz: [u8; 2] = [77u8, 90u8];
+                let _r0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @mz[..]);
+                let _r1: |cb|::WriteResult = |cb|::write_u32(out, 60u64, 128u32);
+                let pe_sig: [u8; 4] = [80u8, 69u8, 0u8, 0u8];
+                let _r2: |cb|::WriteResult = |cb|::write_bytes(out, 128u64, @pe_sig[..]);
+                let _r3: |cb|::WriteResult = |cb|::write_u16(out, 132u64, |hdr|::IMAGE_FILE_MACHINE_AMD64);
+                let _r4: |cb|::WriteResult = |cb|::write_u16(out, 134u64, 2u16);
+                let _r5: |cb|::WriteResult = |cb|::write_u16(out, 148u64, 240u16);
+                let _r6: |cb|::WriteResult = |cb|::write_u16(out, 150u64, |hdr|::FILE_CHAR_DLL);
+                // Optional header at 0x98 (152)
+                let _o0: |cb|::WriteResult = |cb|::write_u16(out, 152u64, |hdr|::PE32_PLUS_MAGIC);
+                let _o1: |cb|::WriteResult = |cb|::write_byte(out, 154u64, 14u8);
+                let _o2: |cb|::WriteResult = |cb|::write_u32(out, 156u64, text_raw_len as u32);
+                let _o3: |cb|::WriteResult = |cb|::write_u32(out, 160u64, rdata_raw_len as u32);
+                let _o4: |cb|::WriteResult = |cb|::write_u32(out, 172u64, 4096u32);
+                let _o5: |cb|::WriteResult = |cb|::write_u64(out, 176u64, 6442450944u64); // 0x1_8000_0000
+                let _o6: |cb|::WriteResult = |cb|::write_u32(out, 184u64, 4096u32);
+                let _o7: |cb|::WriteResult = |cb|::write_u32(out, 188u64, 512u32);
+                let _o8: |cb|::WriteResult = |cb|::write_u16(out, 192u64, 6u16);
+                let _o9: |cb|::WriteResult = |cb|::write_u16(out, 200u64, 6u16);
+                let _o10: |cb|::WriteResult = |cb|::write_u32(out, 208u64, 12288u32); // 0x3000
+                let _o11: |cb|::WriteResult = |cb|::write_u32(out, 212u64, 512u32);
+                let _o12: |cb|::WriteResult = |cb|::write_u16(out, 220u64, 3u16);
+                let _o13: |cb|::WriteResult = |cb|::write_u16(out, 222u64, 352u16); // 0x0160
+                let _o14: |cb|::WriteResult = |cb|::write_u64(out, 224u64, 1048576u64);
+                let _o15: |cb|::WriteResult = |cb|::write_u64(out, 232u64, 4096u64);
+                let _o16: |cb|::WriteResult = |cb|::write_u64(out, 240u64, 1048576u64);
+                let _o17: |cb|::WriteResult = |cb|::write_u64(out, 248u64, 4096u64);
+                let _o18: |cb|::WriteResult = |cb|::write_u32(out, 260u64, 16u32);
+                let _o19: |cb|::WriteResult = |cb|::write_u32(out, 264u64, 8192u32); // export dir RVA 0x2000
+                let _o20: |cb|::WriteResult = |cb|::write_u32(out, 268u64, rdata_len as u32);
+                // Section headers at 0x188 (392) and 0x188 + 40 (432)
+                let text_nm: [u8; 5] = [46u8, 116u8, 101u8, 120u8, 116u8];
+                let rdata_nm: [u8; 6] = [46u8, 114u8, 100u8, 97u8, 116u8, 97u8];
+                let _s0: |cb|::WriteResult = |hdr|::write_section_header(
+                    out,
+                    392u64,
+                    @text_nm[..],
+                    text_len as u32,
+                    4096u32,
+                    text_raw_len as u32,
+                    512u32,
+                    |hdr|::SEC_CHAR_TEXT
+                );
+                let _s1: |cb|::WriteResult = |hdr|::write_section_header(
+                    out,
+                    432u64,
+                    @rdata_nm[..],
+                    rdata_len as u32,
+                    8192u32,
+                    rdata_raw_len as u32,
+                    (512u64 + text_raw_len) as u32,
+                    |hdr|::SEC_CHAR_RDATA
+                );
+                // .text payload at 0x200 (512)
+                let _t0: |cb|::WriteResult = |cb|::write_bytes(out, 512u64, make_bytes);
+                let _t1: |cb|::WriteResult = |cb|::write_bytes(out, 512u64 + make_bytes.length, host_bytes);
+                // .rdata export directory at 512 + text_raw_len
+                let rd: u64 = 512u64 + text_raw_len;
+                let text_rva_make: u32 = 4096u32;
+                let text_rva_host: u32 = 4096u32 + (make_bytes.length as u32);
+                // str_lna = 60, str_make = 71, str_dll = 85
+                let _ed: |cb|::WriteResult = write_export_directory_header(
+                    out,
+                    rd,
+                    8192u32 + 85u32,
+                    1u32,
+                    2u32,
+                    2u32,
+                    8192u32 + 40u32,
+                    8192u32 + 48u32,
+                    8192u32 + 56u32
+                );
+                let _eat0: |cb|::WriteResult = |cb|::write_u32(out, rd + 40u64, text_rva_host);
+                let _eat1: |cb|::WriteResult = |cb|::write_u32(out, rd + 44u64, text_rva_make);
+                let _nm0: |cb|::WriteResult = |cb|::write_u32(out, rd + 48u64, 8192u32 + 60u32);
+                let _nm1: |cb|::WriteResult = |cb|::write_u32(out, rd + 52u64, 8192u32 + 71u32);
+                let _ord0: |cb|::WriteResult = |cb|::write_u16(out, rd + 56u64, 0u16);
+                let _ord1: |cb|::WriteResult = |cb|::write_u16(out, rd + 58u64, 1u16);
+                // "inet_lnaof\0"
+                let s_lna: [u8; 11] = [
+                    105u8,
+                    110u8,
+                    101u8,
+                    116u8,
+                    95u8,
+                    108u8,
+                    110u8,
+                    97u8,
+                    111u8,
+                    102u8,
+                    0u8
+                ];
+                // "inet_makeaddr\0"
+                let s_make: [u8; 14] = [
+                    105u8,
+                    110u8,
+                    101u8,
+                    116u8,
+                    95u8,
+                    109u8,
+                    97u8,
+                    107u8,
+                    101u8,
+                    97u8,
+                    100u8,
+                    100u8,
+                    114u8,
+                    0u8
+                ];
+                // "omega_host.dll\0"
+                let s_dll: [u8; 15] = [
+                    111u8,
+                    109u8,
+                    101u8,
+                    103u8,
+                    97u8,
+                    95u8,
+                    104u8,
+                    111u8,
+                    115u8,
+                    116u8,
+                    46u8,
+                    100u8,
+                    108u8,
+                    108u8,
+                    0u8
+                ];
+                let _sl: |cb|::WriteResult = |cb|::write_bytes(out, rd + 60u64, @s_lna[..]);
+                let _sm: |cb|::WriteResult = |cb|::write_bytes(out, rd + 71u64, @s_make[..]);
+                let _sd: |cb|::WriteResult = |cb|::write_bytes(out, rd + 85u64, @s_dll[..]);
+                ProviderEmitResult {
+                    ok: true,
+                    written: total_size,
+                    text_raw_len: text_raw_len,
+                    rdata_len: rdata_len,
+                    rdata_raw_len: rdata_raw_len
+                }
+            }
+        }
+    }
+
+    machine done() {
+    }
+}
