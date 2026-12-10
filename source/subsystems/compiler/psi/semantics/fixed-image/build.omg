@@ -1,0 +1,8 @@
+use fixed_image_test.omg as fitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_fixed_image" };
+    _ = builder.tests.group::<|fitest|::PsiSemanticsFixedImageTests::run>();
+}

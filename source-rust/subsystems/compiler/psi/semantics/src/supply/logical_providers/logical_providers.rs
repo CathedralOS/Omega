@@ -301,24 +301,28 @@ fn selected_logical_providers(
             }) {
                 Some(first) => first,
                 None => {
-                    let is_generic_template = requirement.contains("$T");
-                    let method_reached = reached.iter().any(|&boundary| {
-                        module
-                            .boundary_machine(boundary)
-                            .and_then(|decl| module.identities.text(decl.identity))
-                            .is_some_and(|identity| identity == requirement)
-                    });
-                    let has_required_instance = module
-                        .interfaces
-                        .provider_instance_requirements
-                        .iter()
-                        .any(|obligations| {
-                            obligations.package == method.requirement_owner_package_identity
-                                && module.identities.text(obligations.template) == Some(requirement)
-                                && !obligations.required_instances.is_empty()
+                    if requirement.contains("$T") {
+                        let method_reached = reached.iter().any(|&boundary| {
+                            module
+                                .boundary_machine(boundary)
+                                .and_then(|decl| module.identities.text(decl.identity))
+                                .is_some_and(|identity| identity == requirement)
                         });
-                    if is_generic_template && !method_reached && !has_required_instance {
-                        continue;
+                        if !method_reached {
+                            let has_required_instance = module
+                                .interfaces
+                                .provider_instance_requirements
+                                .iter()
+                                .any(|obligations| {
+                                    obligations.package == method.requirement_owner_package_identity
+                                        && module.identities.text(obligations.template)
+                                            == Some(requirement)
+                                        && !obligations.required_instances.is_empty()
+                                });
+                            if !has_required_instance {
+                                continue;
+                            }
+                        }
                     }
                     return Err(ProviderSelectionError::MissingCheckedRow {
                         provider_declaration: choice.provider_declaration,
@@ -329,15 +333,12 @@ fn selected_logical_providers(
                     });
                 }
             };
-            if selected
-                .iter()
-                .filter(|candidate| {
-                    boundary_belongs_to_schema(module, schema, candidate.row.boundary)
-                })
-                .any(|row| {
-                    row.source_callable != first.source_callable
+            if selected.len() > 1
+                && selected.iter().any(|row| {
+                    (row.source_callable != first.source_callable
                         || row.row.source_candidate_package_identity
-                            != first.row.source_candidate_package_identity
+                            != first.row.source_candidate_package_identity)
+                        && boundary_belongs_to_schema(module, schema, row.row.boundary)
                 })
             {
                 return Err(format!("chosen provider `{provider}` has competing exact realizations for `{requirement}`").into());

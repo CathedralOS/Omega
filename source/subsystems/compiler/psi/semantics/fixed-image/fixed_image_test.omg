@@ -1,0 +1,334 @@
+// Tests for `fixed_image.omg`.
+
+use fixed_image.omg as fi;
+
+public trait PsiSemanticsFixedImageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine clean_obligations(
+) -> |fi|::ObligationFlags
+    terminates?
+{
+    |fi|::ObligationFlags {
+        unconditional_termination: true,
+        has_numeric_intrinsic: false,
+        has_attachment: false,
+        result_lifetimes_empty_some: true,
+        result_reference_regions_empty: true,
+        scalar_ensures_empty: true,
+        normal_qualifications_empty: true,
+        scalar_domain_requirements_empty: true,
+        membership_requires_empty: true,
+        membership_ensures_empty: true,
+        reference_outputs_empty: true,
+        content_guarantees_empty: true,
+        program_local_root_introductions_empty: true,
+        fixed_service_reach_empty: true,
+        published_service_ceiling_empty: true,
+        published_synchronous_entries_empty: true,
+        service_reach_is_installation_bound: false
+    }
+}
+
+machine clean_header(
+) -> |fi|::FixedImageHeaderFlags
+    terminates?
+{
+    |fi|::FixedImageHeaderFlags {
+        binding_is_compiler_intrinsic: true,
+        has_numeric_intrinsic: false,
+        has_requirement_schema: false,
+        has_owner_package: false,
+        has_realization_package: false,
+        has_requirement_package: false,
+        declared_machine_eq_req: true,
+        boundary_owner_eq_req: true,
+        declared_callable_eq_boundary: true,
+        execution_is_provider: true,
+        method_arguments_empty: true,
+        declared_has_specialization: false,
+        declared_may_suspend: false,
+        declared_may_block: false,
+        boundary_is_trait: true,
+        boundary_is_callable: true,
+        boundary_is_normal_return: true,
+        scalar_parameters_empty: true,
+        leaf_params_eq_declared: true,
+        leaf_result_eq_declared: true,
+        leaf_has_specialization: false,
+        leaf_may_suspend: false,
+        leaf_may_block: false
+    }
+}
+
+machine fixed_image_selection_and_custody_test()
+    satisfies PsiSemanticsFixedImageTests::run
+    crashes? Trap
+    terminates?
+{
+    let uefi_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
+        provider_declaration: 10u64,
+        provider_identity: 20u64,
+        has_provider_package: false,
+        provider_package: 0u64,
+        requirement_id: 30u64,
+        custody_is_toolchain: true,
+        has_provider_application: false,
+        composition_is_fused: true,
+        target_is_uefi_x86_64: true,
+        target_is_wasm: false
+    };
+
+    // Non-sealed row is skipped, sealed UEFI fixed-image row matches at position 1.
+    let rows_ok: [|fi|::ExternalSupplyRow; 2] = [
+        |fi|::ExternalSupplyRow {
+            has_owner: true,
+            owner_declaration: 10u64,
+            owner_identity: 20u64,
+            has_owner_package: false,
+            owner_package: 0u64,
+            requirement_id: 30u64,
+            sealed_kind: |fi|::SEALED_NONE,
+            has_supply_target: false,
+            supply_target_is_uefi_x86_64: false,
+            member_verified: false
+        },
+        |fi|::ExternalSupplyRow {
+            has_owner: true,
+            owner_declaration: 10u64,
+            owner_identity: 20u64,
+            has_owner_package: false,
+            owner_package: 0u64,
+            requirement_id: 30u64,
+            sealed_kind: |fi|::SEALED_FIXED_IMAGE,
+            has_supply_target: true,
+            supply_target_is_uefi_x86_64: true,
+            member_verified: true
+        }
+    ];
+    let r1: |fi|::SelectionResult = |fi|::select_sealed_supply(uefi_choice, @rows_ok[..]);
+    assert_true(r1.status == |fi|::SEL_MATCHED && r1.matched_position == 1u64);
+
+    // Non-fused choice is refused for bundled custody.
+    let bad_custody: |fi|::ProviderChoice = |fi|::ProviderChoice {
+        provider_declaration: 10u64,
+        provider_identity: 20u64,
+        has_provider_package: false,
+        provider_package: 0u64,
+        requirement_id: 30u64,
+        custody_is_toolchain: true,
+        has_provider_application: false,
+        composition_is_fused: false,
+        target_is_uefi_x86_64: true,
+        target_is_wasm: false
+    };
+    assert_true(|fi|::select_sealed_supply(bad_custody, @rows_ok[..]).status == |fi|::SEL_ERR_BUNDLED_CUSTODY);
+
+    // Competing fixed-image conformances are refused.
+    let competing: [|fi|::ExternalSupplyRow; 2] = [rows_ok[1u64], rows_ok[1u64]];
+    assert_true(|fi|::select_sealed_supply(uefi_choice, @competing[..]).status == |fi|::SEL_ERR_COMPETING_FIXED_IMAGE);
+
+    // Hosted sealed intrinsic has no admitted logical provider realization.
+    let hosted: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_HOSTED, has_supply_target: false, supply_target_is_uefi_x86_64: false, member_verified: true }];
+    assert_true(|fi|::select_sealed_supply(uefi_choice, @hosted[..]).status == |fi|::SEL_ERR_HOSTED_UNADMITTED);
+
+    // Wasm primitive requires a WebAssembly target and no supply target override.
+    let wasm_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
+        provider_declaration: 10u64,
+        provider_identity: 20u64,
+        has_provider_package: false,
+        provider_package: 0u64,
+        requirement_id: 30u64,
+        custody_is_toolchain: true,
+        has_provider_application: false,
+        composition_is_fused: true,
+        target_is_uefi_x86_64: false,
+        target_is_wasm: true
+    };
+    let wasm_row: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_WASM, has_supply_target: false, supply_target_is_uefi_x86_64: false, member_verified: true }];
+    let rw: |fi|::SelectionResult = |fi|::select_sealed_supply(wasm_choice, @wasm_row[..]);
+    assert_true(rw.status == |fi|::SEL_MATCHED && rw.matched_position == 0u64);
+    assert_true(|fi|::select_sealed_supply(uefi_choice, @wasm_row[..]).status == |fi|::SEL_ERR_WASM_TARGET);
+}
+
+machine fixed_image_obligations_and_operations_test()
+    satisfies PsiSemanticsFixedImageTests::run
+    crashes? Trap
+    terminates?
+{
+    let obs: |fi|::ObligationFlags = clean_obligations();
+    let hdr: |fi|::FixedImageHeaderFlags = clean_header();
+    assert_true(|fi|::no_additional_obligations(obs));
+    assert_true(|fi|::fixed_image_cheap_header_ok(hdr, obs));
+
+    // Installation-bound service reach violates no_additional_obligations.
+    let bad_obs: |fi|::ObligationFlags = |fi|::ObligationFlags {
+        unconditional_termination: true,
+        has_numeric_intrinsic: false,
+        has_attachment: false,
+        result_lifetimes_empty_some: true,
+        result_reference_regions_empty: true,
+        scalar_ensures_empty: true,
+        normal_qualifications_empty: true,
+        scalar_domain_requirements_empty: true,
+        membership_requires_empty: true,
+        membership_ensures_empty: true,
+        reference_outputs_empty: true,
+        content_guarantees_empty: true,
+        program_local_root_introductions_empty: true,
+        fixed_service_reach_empty: true,
+        published_service_ceiling_empty: true,
+        published_synchronous_entries_empty: true,
+        service_reach_is_installation_bound: true
+    };
+    assert_true(!|fi|::no_additional_obligations(bad_obs));
+    assert_true(!|fi|::fixed_image_cheap_header_ok(hdr, bad_obs));
+
+    // ProgramImageRetainedSuffixStart shape check.
+    let suffix_shape: |fi|::FixedImageOpShape = |fi|::FixedImageOpShape {
+        declared_param_count: 0u64,
+        param_order_count: 0u64,
+        structural_param_count: 0u64,
+        requires_empty: true,
+        scalar_requires_empty: true,
+        crash_route_count: 0u64,
+        result_is_addr64_scalar: true,
+        result_type_is_address: true,
+        image_place: 0u64,
+        storage_place: 0u64,
+        grant_accepts_image: false,
+        grant_accepts_storage: false,
+        declared_params_match_grant: false,
+        param_order_both_structural: false,
+        scalar_requires_no_wrap: false,
+        requires_declared_roots: false,
+        has_trap_truth_route: false,
+        has_abort_truth_route: false,
+        result_is_unit: false,
+        result_type_is_unit: false
+    };
+    assert_true(|fi|::fixed_image_operation_matches(|fi|::OP_RETAINED_SUFFIX_START, suffix_shape));
+    assert_true(!|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, suffix_shape));
+
+    // ProgramStorageEntry requires distinct places, Trap+Abort routes, and unit result.
+    let storage_ok: |fi|::FixedImageOpShape = |fi|::FixedImageOpShape {
+        declared_param_count: 2u64,
+        param_order_count: 2u64,
+        structural_param_count: 2u64,
+        requires_empty: false,
+        scalar_requires_empty: false,
+        crash_route_count: 2u64,
+        result_is_addr64_scalar: false,
+        result_type_is_address: false,
+        image_place: 1u64,
+        storage_place: 2u64,
+        grant_accepts_image: true,
+        grant_accepts_storage: true,
+        declared_params_match_grant: true,
+        param_order_both_structural: true,
+        scalar_requires_no_wrap: true,
+        requires_declared_roots: true,
+        has_trap_truth_route: true,
+        has_abort_truth_route: true,
+        result_is_unit: true,
+        result_type_is_unit: true
+    };
+    assert_true(|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, storage_ok));
+
+    let storage_aliased: |fi|::FixedImageOpShape = |fi|::FixedImageOpShape {
+        declared_param_count: 2u64,
+        param_order_count: 2u64,
+        structural_param_count: 2u64,
+        requires_empty: false,
+        scalar_requires_empty: false,
+        crash_route_count: 2u64,
+        result_is_addr64_scalar: false,
+        result_type_is_address: false,
+        image_place: 1u64,
+        storage_place: 1u64,
+        grant_accepts_image: true,
+        grant_accepts_storage: true,
+        declared_params_match_grant: true,
+        param_order_both_structural: true,
+        scalar_requires_no_wrap: true,
+        requires_declared_roots: true,
+        has_trap_truth_route: true,
+        has_abort_truth_route: true,
+        result_is_unit: true,
+        result_type_is_unit: true
+    };
+    assert_true(!|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, storage_aliased));
+}
+
+machine wasm_primitive_signatures_test()
+    satisfies PsiSemanticsFixedImageTests::run
+    crashes? Trap
+    terminates?
+{
+    let grow_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+        structural_param_count: 0u64,
+        scalar_param_count: 1u64,
+        scalar_param0: |fi|::SCALAR_U64,
+        scalar_param1: |fi|::SCALAR_OTHER,
+        result_is_scalar: true,
+        result_scalar: |fi|::SCALAR_I64,
+        published_may_block: false
+    };
+    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_MEMORY_GROW, grow_sig));
+    assert_true(!|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_NOTIFY, grow_sig));
+
+    let wait32_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+        structural_param_count: 1u64,
+        scalar_param_count: 2u64,
+        scalar_param0: |fi|::SCALAR_U32,
+        scalar_param1: |fi|::SCALAR_I64,
+        result_is_scalar: true,
+        result_scalar: |fi|::SCALAR_I32,
+        published_may_block: true
+    };
+    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT32, wait32_sig));
+    assert_true(!|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT64, wait32_sig));
+
+    let wait64_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+        structural_param_count: 1u64,
+        scalar_param_count: 2u64,
+        scalar_param0: |fi|::SCALAR_U64,
+        scalar_param1: |fi|::SCALAR_I64,
+        result_is_scalar: true,
+        result_scalar: |fi|::SCALAR_I32,
+        published_may_block: true
+    };
+    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT64, wait64_sig));
+    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_CELL_WAIT64, wait64_sig));
+
+    let notify_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+        structural_param_count: 1u64,
+        scalar_param_count: 1u64,
+        scalar_param0: |fi|::SCALAR_U32,
+        scalar_param1: |fi|::SCALAR_OTHER,
+        result_is_scalar: true,
+        result_scalar: |fi|::SCALAR_I32,
+        published_may_block: false
+    };
+    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_NOTIFY, notify_sig));
+    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_CELL_NOTIFY, notify_sig));
+    assert_true(!|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT32, notify_sig));
+}
