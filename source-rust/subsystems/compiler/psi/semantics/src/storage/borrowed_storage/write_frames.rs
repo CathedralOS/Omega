@@ -453,7 +453,7 @@ fn write_frame_rows(
             machine_slots.as_ref(),
         )
     };
-    let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 2 {
+    let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 16 {
         use worker_budget::prelude::*;
         roster
             .par_iter()

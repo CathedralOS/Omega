@@ -688,10 +688,12 @@ impl<'a> Replay<'a> {
             return Some((summary, true));
         }
         let mut result_cases: Option<super::super::case_flow::ResultCases> = None;
-        let mut unknown_results: BTreeSet<Vec<DescriptorPathSegment>> = BTreeSet::new();
+        let mut unknown_results: Vec<Vec<DescriptorPathSegment>> = Vec::new();
         let mut result_contents: Option<Vec<DescriptorResultSlot>> = None;
+        let mut has_borrow_source: Option<bool> = None;
         let result = if let Some(returns) = &machine.returns {
             let mut slots: Option<Vec<DescriptorResultSlot>> = None;
+            let mut unknown_slot_flags: Vec<bool> = Vec::new();
             let mut result_type = None;
             for (position, location) in returns {
                 if !location.path.is_empty() {
@@ -738,24 +740,26 @@ impl<'a> Replay<'a> {
                     let origins = match self.read(machine, state, &returned.location) {
                         Some(origins) if !origins.is_empty() => origins,
                         _ => {
-                            let has_borrow_source = machine.places.iter().any(|row| {
-                                matches!(
-                                    row.definition,
-                                    DescriptorDefinition::Parameter {
-                                        access: StructuralAccess::SharedBorrow
-                                            | StructuralAccess::MutableBorrow
-                                            | StructuralAccess::WriteOnlyBorrow,
-                                        structural_type,
-                                        ..
-                                    } if terminal_psi::structural_type_contains_reference_by(
-                                        |id| {
-                                            self.type_index
-                                                .position(id)
-                                                .map(|pos| self.type_index.get(pos))
-                                        },
-                                        structural_type,
+                            let has_borrow_source = *has_borrow_source.get_or_insert_with(|| {
+                                machine.places.iter().any(|row| {
+                                    matches!(
+                                        row.definition,
+                                        DescriptorDefinition::Parameter {
+                                            access: StructuralAccess::SharedBorrow
+                                                | StructuralAccess::MutableBorrow
+                                                | StructuralAccess::WriteOnlyBorrow,
+                                            structural_type,
+                                            ..
+                                        } if terminal_psi::structural_type_contains_reference_by(
+                                            |id| {
+                                                self.type_index
+                                                    .position(id)
+                                                    .map(|pos| self.type_index.get(pos))
+                                            },
+                                            structural_type,
+                                        )
                                     )
-                                )
+                                })
                             });
                             if !state.contents_invalidated || !has_borrow_source {
                                 packet.origins.push(DescriptorStoredOrigin::Empty);
@@ -770,6 +774,7 @@ impl<'a> Replay<'a> {
                 }
                 let returned = inventory.slots;
                 let accumulated = slots.get_or_insert_with(|| {
+                    unknown_slot_flags.resize(returned.len(), false);
                     returned
                         .iter()
                         .map(|slot| DescriptorResultSlot {
@@ -781,7 +786,9 @@ impl<'a> Replay<'a> {
                 if accumulated.len() != returned.len() {
                     return None;
                 }
-                for (slot, location) in accumulated.iter_mut().zip(returned) {
+                for (slot_idx, (slot, location)) in
+                    accumulated.iter_mut().zip(returned).enumerate()
+                {
                     if slot.path != location.path {
                         return None;
                     }
@@ -791,7 +798,7 @@ impl<'a> Replay<'a> {
                     // of the body: its effects are known, and only what
                     // backs this one slot is not.
                     let Some(origins) = self.read(machine, state, &location) else {
-                        unknown_results.insert(slot.path.clone());
+                        unknown_slot_flags[slot_idx] = true;
                         continue;
                     };
                     if origins.is_empty() {
@@ -840,8 +847,16 @@ impl<'a> Replay<'a> {
                 return None;
             }
             let mut slots = slots?;
-            if !unknown_results.is_empty() {
-                slots.retain(|slot| !unknown_results.contains(&slot.path));
+            if unknown_slot_flags.iter().any(|&unknown| unknown) {
+                let mut kept = Vec::with_capacity(slots.len());
+                for (slot, unknown) in slots.into_iter().zip(unknown_slot_flags) {
+                    if unknown {
+                        unknown_results.push(slot.path);
+                    } else {
+                        kept.push(slot);
+                    }
+                }
+                slots = kept;
             }
             for slot in &mut slots {
                 if slot.origins.is_empty() {
@@ -1005,7 +1020,9 @@ impl<'a> Replay<'a> {
                 if origins.is_empty() {
                     continue;
                 }
-                if origins == OriginSet::singleton(Origin::Incoming(slot.clone())) {
+                if origins.len() == 1
+                    && matches!(origins.iter().next(), Some(Origin::Incoming(loc)) if loc == &slot)
+                {
                     continue;
                 }
                 written.push((
@@ -1084,7 +1101,7 @@ impl<'a> Replay<'a> {
             result: ResultObservations::Observed {
                 slots: result,
                 contents,
-                unknown: unknown_results.into_iter().collect(),
+                unknown: unknown_results,
             },
             result_cases,
             effects: if unobserved.is_empty() {

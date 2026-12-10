@@ -409,6 +409,9 @@ impl Program<'_> {
         Vec<SymbolHandle>,
         Vec<arena::Handle<crate::source_state::data::DataDefinition>>,
     )> {
+        if subjects.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let typed = self.typed;
         let mut machines = Vec::new();
         for machine in typed.machines() {

@@ -1029,8 +1029,22 @@ fn prepare_witnesses<'source>(
             for (offset, result) in stubbed_results {
                 ordered[offset] = Some(result);
             }
-            for offset in concrete_indices {
-                ordered[offset] = Some(prepare_one(&rows[next + offset], concrete_ref));
+            let concrete_results: Vec<_> =
+                if worker_budget::current_workers() == 1 || concrete_indices.len() < 2 {
+                    concrete_indices
+                        .into_iter()
+                        .map(|offset| (offset, prepare_one(&rows[next + offset], concrete_ref)))
+                        .collect()
+                } else {
+                    use worker_budget::prelude::*;
+                    concrete_indices
+                        .into_par_iter()
+                        .with_max_len(1)
+                        .map(|offset| (offset, prepare_one(&rows[next + offset], concrete_ref)))
+                        .collect()
+                };
+            for (offset, result) in concrete_results {
+                ordered[offset] = Some(result);
             }
             ordered
                 .into_iter()

@@ -207,6 +207,7 @@ fn candidates_with(
         sorted.dedup();
         sorted
     });
+    let type_index = rows.type_index();
     let has_borrowed_storage = |machine: &terminal_psi::TerminalMachine| {
         machine
             .structural_parameters
@@ -224,12 +225,7 @@ fn candidates_with(
                     .as_structural()
                     .map(|result| result.structural_type)
             }))
-            .any(|ty| {
-                terminal_psi::structural_type_has_borrowed_storage_by(
-                    |id| module.structural_type(id),
-                    ty,
-                )
-            })
+            .any(|ty| type_index.has_borrowed_storage(ty))
     };
     let needs_analysis: Vec<bool> = module
         .machines
@@ -742,7 +738,7 @@ fn validate_call_owners(
 }
 
 fn required_contents(
-    module: &TerminalModule,
+    _module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     prepared: &crate::descriptor_results::DescriptorMachine,
@@ -760,12 +756,9 @@ fn required_contents(
             .flat_map(|actual| &actual.sources);
         for actual in observed {
             if !actual.storage_address
-                || !actual.pointee.is_some_and(|ty| {
-                    terminal_psi::structural_type_has_borrowed_storage_by(
-                        |id| module.structural_type(id),
-                        ty,
-                    )
-                })
+                || !actual
+                    .pointee
+                    .is_some_and(|ty| type_index.has_borrowed_storage(ty))
             {
                 continue;
             }
