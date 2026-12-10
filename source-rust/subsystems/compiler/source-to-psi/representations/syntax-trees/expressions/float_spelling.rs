@@ -84,15 +84,20 @@ impl FloatSpelling {
 
 impl crate::SyntaxEquivalent for FloatSpelling {
     fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool {
-        self.as_str(left) == other.as_str(right)
-            && match (&self.text, &other.text) {
-                (FloatSpellingText::Materialized(left), FloatSpellingText::Materialized(right)) => {
-                    left == right
-                }
-                (FloatSpellingText::Materialized(_), _)
-                | (_, FloatSpellingText::Materialized(_)) => false,
-                _ => true,
+        match (&self.text, &other.text) {
+            (FloatSpellingText::Materialized(l), FloatSpellingText::Materialized(r)) => l == r,
+            (FloatSpellingText::Materialized(_), _) | (_, FloatSpellingText::Materialized(_)) => {
+                false
             }
+            (FloatSpellingText::SourceBacked(ls), FloatSpellingText::SourceBacked(rs))
+                if std::ptr::eq(left, right)
+                    && ls == rs
+                    && self.source_span.span == other.source_span.span =>
+            {
+                true
+            }
+            _ => self.as_str(left) == other.as_str(right),
+        }
     }
 }
 
