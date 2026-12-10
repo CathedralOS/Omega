@@ -1073,35 +1073,35 @@ impl<'a> Printer<'a> {
 
     fn format_assembly_statement(
         &mut self,
-        start_token_index: usize,
-        end_token_index: usize,
+        statement_start_index: usize,
+        statement_limit_index: usize,
         indent: usize,
     ) -> usize {
         self.start_line(indent);
         let Some(open_brace_index) = self.find_top_level(
-            start_token_index + 1,
-            end_token_index,
+            statement_start_index + 1,
+            statement_limit_index,
             PunctuationKind::LeftBrace,
         ) else {
-            return self.format_statement(start_token_index, end_token_index, indent);
+            return self.format_statement(statement_start_index, statement_limit_index, indent);
         };
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, end_token_index)
-            .unwrap_or(end_token_index - 1);
-        self.format_inline_tokens(start_token_index, open_brace_index, indent);
+            .find_matching_delimiter(open_brace_index, statement_limit_index)
+            .unwrap_or(statement_limit_index - 1);
+        self.format_inline_tokens(statement_start_index, open_brace_index, indent);
         self.emit_token_gap(Some(open_brace_index - 1), open_brace_index, indent, false);
 
         let inline_body_width = self.measure_inline_width(open_brace_index + 1, close_brace_index);
-        let has_comments =
+        let has_assembly_comments =
             self.range_has_internal_comments(open_brace_index, close_brace_index + 1);
-        let originally_multiline = self.tokens[open_brace_index].span.end
+        let has_original_assembly_blank_line = self.tokens[open_brace_index].span.end
             < self.tokens[close_brace_index].span.start
             && self.tokens[open_brace_index + 1..=close_brace_index]
                 .iter()
                 .any(CodeToken::blank_line_before);
 
-        if !has_comments
-            && !originally_multiline
+        if !has_assembly_comments
+            && !has_original_assembly_blank_line
             && self.output_byte_column() + 4 + inline_body_width <= self.rules.max_width
         {
             self.emit_token_text(open_brace_index);
@@ -1130,20 +1130,20 @@ impl<'a> Printer<'a> {
         }
 
         let mut after_statement_index = close_brace_index + 1;
-        if after_statement_index < end_token_index
+        if after_statement_index < statement_limit_index
             && self.tokens[after_statement_index].kind
                 == TokenKind::Punctuation(PunctuationKind::Semicolon)
         {
-            let mut needs_line_break = false;
+            let mut needs_line_break_before_semicolon = false;
             if self.tokens[close_brace_index].has_trailing_comment() {
                 self.emit_trailing_comment(close_brace_index);
-                needs_line_break = true;
+                needs_line_break_before_semicolon = true;
             }
             if self.tokens[after_statement_index].has_leading_comments() {
                 self.emit_leading_comments_and_blank_lines(after_statement_index, indent, false);
-                needs_line_break = true;
+                needs_line_break_before_semicolon = true;
             }
-            if needs_line_break {
+            if needs_line_break_before_semicolon {
                 self.start_line(indent);
             }
             self.emit_token_text(after_statement_index);
@@ -1158,26 +1158,33 @@ impl<'a> Printer<'a> {
 
     fn format_assembly_body(
         &mut self,
-        start_token_index: usize,
-        end_token_index: usize,
+        body_start_index: usize,
+        body_end_index: usize,
         indent: usize,
     ) {
-        let mut token_index = start_token_index;
+        let mut instruction_start_index = body_start_index;
         let mut is_first_instruction = true;
-        while token_index < end_token_index {
-            self.emit_leading_comments_and_blank_lines(token_index, indent, !is_first_instruction);
+        while instruction_start_index < body_end_index {
+            self.emit_leading_comments_and_blank_lines(
+                instruction_start_index,
+                indent,
+                !is_first_instruction,
+            );
             is_first_instruction = false;
             self.start_line(indent);
-            let semicolon_index =
-                self.find_top_level(token_index, end_token_index, PunctuationKind::Semicolon);
+            let semicolon_index = self.find_top_level(
+                instruction_start_index,
+                body_end_index,
+                PunctuationKind::Semicolon,
+            );
             let instruction_end_index =
-                semicolon_index.map_or(end_token_index, |semicolon| semicolon + 1);
-            self.format_inline_tokens(token_index, instruction_end_index, indent);
-            if instruction_end_index > token_index {
+                semicolon_index.map_or(body_end_index, |semicolon_index| semicolon_index + 1);
+            self.format_inline_tokens(instruction_start_index, instruction_end_index, indent);
+            if instruction_end_index > instruction_start_index {
                 self.emit_trailing_comment(instruction_end_index - 1);
             }
             self.push_newline();
-            token_index = instruction_end_index;
+            instruction_start_index = instruction_end_index;
         }
     }
 
