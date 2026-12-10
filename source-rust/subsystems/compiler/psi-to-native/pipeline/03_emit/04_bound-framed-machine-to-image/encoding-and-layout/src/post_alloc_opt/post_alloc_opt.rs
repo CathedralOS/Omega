@@ -18,6 +18,7 @@ use machine_code::{
     FunctionFragmentInstructionSpan,
 };
 use scheduler::{MAX_SCHED_REGION, schedule_region_into};
+use semantic_vocabulary::{EdgeId, OperationId};
 use target::Architecture;
 use x86_decode::decode_x86_64;
 
@@ -56,12 +57,56 @@ pub(crate) fn replay_optimized_source(
     Ok(optimized)
 }
 
-fn is_region_eligible(row: &FunctionFragmentInstructionSpan, architecture: Architecture) -> bool {
+fn is_foreign_call_anchor(row: &FunctionFragmentInstructionSpan, architecture: Architecture) -> bool {
+    if row.normalized_foreign_call_fixup.is_some() {
+        return true;
+    }
+    let bytes = &row.bytes;
+    match architecture {
+        Architecture::X86_64 => {
+            let mut idx = 0;
+            if bytes.get(idx).is_some_and(|&b| (b & 0xf0) == 0x40) {
+                idx += 1;
+            }
+            bytes.get(idx) == Some(&0xff)
+                && bytes.get(idx + 1).is_some_and(|&modrm| ((modrm >> 3) & 7) == 2)
+        }
+        Architecture::Aarch64 => {
+            read_u32_le(bytes).is_some_and(|word| (word & 0xffff_fc1f) == 0xd63f_0000)
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => false,
+    }
+}
+
+fn is_pinned_foreign_transport(
+    row: &FunctionFragmentInstructionSpan,
+    pinned_ops: &[OperationId],
+    pinned_edges: &[EdgeId],
+) -> bool {
+    if pinned_ops.is_empty() && pinned_edges.is_empty() {
+        return false;
+    }
+    let prov = row.provenance.as_data();
+    (prov.edges.is_empty()
+        && prov
+            .operations
+            .last()
+            .is_some_and(|op| pinned_ops.contains(op)))
+        || (prov.edges.len() == 1 && pinned_edges.contains(&prov.edges[0]))
+}
+
+fn is_region_eligible(
+    row: &FunctionFragmentInstructionSpan,
+    architecture: Architecture,
+    pinned_ops: &[OperationId],
+    pinned_edges: &[EdgeId],
+) -> bool {
     if row.branch.is_some()
         || row.internal_machine_fixup.is_some()
         || row.normalized_foreign_call_fixup.is_some()
         || row.image_address_fixup.is_some()
         || !matches!(row.control, FunctionFragmentControlProvenance::None)
+        || is_pinned_foreign_transport(row, pinned_ops, pinned_edges)
     {
         return false;
     }
@@ -76,17 +121,43 @@ fn optimize_block(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
 ) -> bool {
+    // Foreign-call plans require exact contiguous / ordered instruction spans
+    // (e.g. `FrameAddress(Outgoing)` + `Store`, result normalization, floating
+    // control) sharing the call's invocation-site provenance. Pin those rows
+    // out of scheduling and pairing so `published-object` projection stays exact.
+    let mut pinned_ops = Vec::new();
+    let mut pinned_edges = Vec::new();
+    for row in rows.iter() {
+        if is_foreign_call_anchor(row, architecture) {
+            let prov = row.provenance.as_data();
+            if prov.edges.is_empty() {
+                if let Some(&op) = prov.operations.last()
+                    && !pinned_ops.contains(&op)
+                {
+                    pinned_ops.push(op);
+                }
+            } else if prov.edges.len() == 1 {
+                let edge = prov.edges[0];
+                if !pinned_edges.contains(&edge) {
+                    pinned_edges.push(edge);
+                }
+            }
+        }
+    }
+
     let mut changed = false;
     let len = rows.len();
     let mut start = 0;
 
     while start < len {
-        if !is_region_eligible(&rows[start], architecture) {
+        if !is_region_eligible(&rows[start], architecture, &pinned_ops, &pinned_edges) {
             start += 1;
             continue;
         }
         let mut end = start + 1;
-        while end < len && is_region_eligible(&rows[end], architecture) {
+        while end < len
+            && is_region_eligible(&rows[end], architecture, &pinned_ops, &pinned_edges)
+        {
             end += 1;
         }
         changed |= optimize_region(&mut rows[start..end], architecture);
