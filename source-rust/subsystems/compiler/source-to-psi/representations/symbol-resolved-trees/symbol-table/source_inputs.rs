@@ -7,9 +7,115 @@ use source_admission::SourceResolutionStratum;
 use source_provenance::DependencyScope;
 use source_provenance::PackageKeyIdentity;
 use source_text::{SourceId, SourceSpan};
-use std::collections::BTreeMap;
+use std::borrow::Borrow;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SortedKeyMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> Default for SortedKeyMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<K: Ord, V> SortedKeyMap<K, V> {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn get<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.entries
+            .binary_search_by(|(entry_key, _)| entry_key.borrow().cmp(key))
+            .ok()
+            .map(|slot| &self.entries[slot].1)
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        match self
+            .entries
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
+            Ok(slot) => Some(std::mem::replace(&mut self.entries[slot].1, value)),
+            Err(slot) => {
+                self.entries.insert(slot, (key, value));
+                None
+            }
+        }
+    }
+
+    fn get_or_default(&mut self, key: K) -> &mut V
+    where
+        V: Default,
+    {
+        match self
+            .entries
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
+            Ok(slot) => &mut self.entries[slot].1,
+            Err(slot) => {
+                self.entries.insert(slot, (key, V::default()));
+                &mut self.entries[slot].1
+            }
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+
+    pub(super) fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.iter().map(|(_, v)| v)
+    }
+}
+
+impl<K: Record + Ord, V: Record> Record for SortedKeyMap<K, V> {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.sequence(self.entries.len())?;
+        for (key, value) in &self.entries {
+            key.write(output)?;
+            value.write(output)?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        let length = input.sequence::<(K, V)>()?;
+        let mut values = Self {
+            entries: Vec::with_capacity(length),
+        };
+        for _ in 0..length {
+            let key = K::read(input)?;
+            let value = V::read(input)?;
+            if values.insert(key, value).is_some() {
+                return Err(input.error("duplicate map key"));
+            }
+        }
+        Ok(values)
+    }
+}
+
+impl<K: Ord, V> FromIterator<(K, V)> for SortedKeyMap<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+        let mut map = Self::new();
+        for (key, value) in iter {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+pub(super) type DependencyEdges = SortedKeyMap<String, PackageKeyIdentity>;
+type ProductDependencies = SortedKeyMap<PackageKeyIdentity, DependencyEdges>;
 
 /// Controls private source access inside a captured Build invocation.
 /// Grants no ownership, dependency edges, or effects; execution checks still apply.
@@ -42,8 +148,8 @@ pub struct SourceMap {
     selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order.
     selection: SourceSelection,
     source_rejoins: Vec<(SourceId, SourceId)>, // Producer-issued correspondence when an anonymous Build capture becomes a Product instance.
-    product_dependencies: BTreeMap<PackageKeyIdentity, BTreeMap<String, PackageKeyIdentity>>, // Authorized `DependencyPurpose::Product` alias edges by requester.
-    query_dependencies: Option<(PathBuf, BTreeMap<String, PackageKeyIdentity>)>, // Invocation-local routing before Build has a final declaration owner.
+    product_dependencies: ProductDependencies, // Authorized `DependencyPurpose::Product` alias edges by requester.
+    query_dependencies: Option<(PathBuf, DependencyEdges)>, // Invocation-local routing before Build has a final declaration owner.
     returned_product: Option<ReturnedBuildProduct>,
 }
 
@@ -57,7 +163,7 @@ impl Default for SourceMap {
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::default(),
             source_rejoins: Vec::new(),
-            product_dependencies: BTreeMap::new(),
+            product_dependencies: ProductDependencies::new(),
             query_dependencies: None,
             returned_product: None,
         }
@@ -82,10 +188,8 @@ impl Record for SourceMap {
             let files = Vec::<SourceFile>::read(input)?;
             let selection = SourceSelection::read(input)?;
             let source_rejoins = Vec::<(SourceId, SourceId)>::read(input)?;
-            let product_dependencies =
-                BTreeMap::<PackageKeyIdentity, BTreeMap<String, PackageKeyIdentity>>::read(input)?;
-            let query_dependencies =
-                Option::<(PathBuf, BTreeMap<String, PackageKeyIdentity>)>::read(input)?;
+            let product_dependencies = ProductDependencies::read(input)?;
+            let query_dependencies = Option::<(PathBuf, DependencyEdges)>::read(input)?;
             let returned_product = Option::<ReturnedBuildProduct>::read(input)?;
             // Re-verify bundled files and toolchain digests against admitted bytes on decode.
             let bundled_files = files.iter().map(recognize_bundled_file).collect();
@@ -194,7 +298,7 @@ impl SourceCatalogue {
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::Explicit(vec![false; self.backing.files.len()]),
             source_rejoins: Vec::new(),
-            product_dependencies: BTreeMap::new(),
+            product_dependencies: ProductDependencies::new(),
             query_dependencies: None,
             returned_product: None,
         }
@@ -352,7 +456,7 @@ impl SourceMap {
             selected_toolchain_identities,
             selection,
             source_rejoins: Vec::new(),
-            product_dependencies: BTreeMap::new(),
+            product_dependencies: ProductDependencies::new(),
             query_dependencies: None,
             returned_product: None,
         }
@@ -361,7 +465,7 @@ impl SourceMap {
     /// Checks that every selected file has a unique logical filename within its
     /// package and dependency scope.
     pub fn validate_logical_filenames(&self) -> Result<(), String> {
-        let mut names = std::collections::HashSet::new();
+        let mut names = Vec::new();
         for file in self.selected_files() {
             // Skip in-memory Build prelude/default entries that reuse the root path.
             if file.origin.is_toolchain() && file.path == file.package_root {
@@ -380,11 +484,25 @@ impl SourceMap {
                 .package_identity
                 .is_none()
                 .then_some((file.package_root.as_path(), file.origin));
-            if !names.insert((file.package_identity, unnamed, file.dependency_scope, name)) {
+            let key = (file.package_identity, unnamed, file.dependency_scope, name);
+            let start = names.partition_point(
+                |existing: &(
+                    Option<PackageKeyIdentity>,
+                    Option<(&std::path::Path, SourceOrigin)>,
+                    DependencyScope,
+                    &str,
+                )| existing.3 < name,
+            );
+            if names[start..]
+                .iter()
+                .take_while(|existing| existing.3 == name)
+                .any(|existing| existing == &key)
+            {
                 return Err(format!(
                     "more than one source was admitted as logical file `{name}` in the same package and source context"
                 ));
             }
+            names.insert(start, key);
         }
         Ok(())
     }
@@ -463,10 +581,7 @@ impl SourceMap {
         fn scope(
             sources: &SourceMap,
             requester: PackageKeyIdentity,
-        ) -> (
-            Option<&ReturnedBuildProduct>,
-            Option<&BTreeMap<String, PackageKeyIdentity>>,
-        ) {
+        ) -> (Option<&ReturnedBuildProduct>, Option<&DependencyEdges>) {
             let returned = sources
                 .returned_product
                 .as_ref()
@@ -615,8 +730,7 @@ impl SourceMap {
     ) {
         for (requester, alias, target) in edges {
             self.product_dependencies
-                .entry(requester)
-                .or_default()
+                .get_or_default(requester)
                 .insert(alias.to_owned(), target);
         }
     }
@@ -706,7 +820,7 @@ impl SourceMap {
         if self.query_dependencies.is_some() {
             return Err("Product query source scope was already supplied".into());
         }
-        let mut edges = BTreeMap::new();
+        let mut edges = DependencyEdges::new();
         for (alias, target) in dependencies {
             if edges.insert(alias, target).is_some() {
                 return Err("Product query dependency alias is repeated".into());
@@ -736,7 +850,7 @@ impl SourceMap {
     pub(super) fn product_dependencies_at(
         &self,
         occurrence: SourceSpan,
-    ) -> Option<&BTreeMap<String, PackageKeyIdentity>> {
+    ) -> Option<&DependencyEdges> {
         let file = self.file_at(occurrence)?;
         if let Some(owner) = self.product_owner_at(occurrence) {
             return self.product_dependencies.get(&owner);
@@ -1126,9 +1240,8 @@ impl SourceMap {
             files: Vec<CanonicalFile>,
             selection: SourceSelection,
             source_rejoins: Vec<(SourceId, SourceId)>,
-            product_dependencies:
-                BTreeMap<PackageKeyIdentity, BTreeMap<String, PackageKeyIdentity>>,
-            query_dependencies: Option<(CanonicalRoot, BTreeMap<String, PackageKeyIdentity>)>,
+            product_dependencies: ProductDependencies,
+            query_dependencies: Option<(CanonicalRoot, DependencyEdges)>,
             returned_product: Option<(CanonicalRoot, PackageKeyIdentity, PackageKeyIdentity)>,
         }
 
@@ -1401,12 +1514,12 @@ impl SourceMap {
                 kept_packages.push(pkg);
             }
         }
-        let matching_dependencies: BTreeMap<_, _> = other
-            .product_dependencies
-            .iter()
-            .filter(|(pkg, _)| kept_packages.contains(pkg))
-            .map(|(pkg, edges)| (*pkg, edges.clone()))
-            .collect();
+        let mut matching_dependencies = ProductDependencies::new();
+        for (pkg, edges) in other.product_dependencies.iter() {
+            if kept_packages.contains(pkg) {
+                matching_dependencies.insert(*pkg, edges.clone());
+            }
+        }
         self.product_dependencies == matching_dependencies
     }
 }

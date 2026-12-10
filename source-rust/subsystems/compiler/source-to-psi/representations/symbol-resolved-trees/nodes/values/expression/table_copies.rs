@@ -11,15 +11,26 @@ use arena::{Handle, HandleSpan};
 
 const SMALL_COPY_MAP_INLINE: usize = 16;
 
+trait HandleOrder: Copy + Eq {
+    fn order_key(self) -> (u32, u32);
+}
+
+impl<T> HandleOrder for Handle<T> {
+    #[inline]
+    fn order_key(self) -> (u32, u32) {
+        (self.arena_index(), self.generation())
+    }
+}
+
 enum SmallHandleMap<H> {
     Inline {
         entries: [(H, H); SMALL_COPY_MAP_INLINE],
         len: usize,
     },
-    Spilled(std::collections::HashMap<H, H, arena::BuildIndexHasher>),
+    Spilled(Vec<(H, H)>),
 }
 
-impl<H: Copy + Eq + std::hash::Hash> SmallHandleMap<H> {
+impl<H: HandleOrder> SmallHandleMap<H> {
     fn new(empty: H) -> Self {
         Self::Inline {
             entries: [(empty, empty); SMALL_COPY_MAP_INLINE],
@@ -32,7 +43,10 @@ impl<H: Copy + Eq + std::hash::Hash> SmallHandleMap<H> {
             Self::Inline { entries, len } => entries[..*len]
                 .iter()
                 .find_map(|(original, copied)| (*original == key).then_some(*copied)),
-            Self::Spilled(map) => map.get(&key).copied(),
+            Self::Spilled(entries) => entries
+                .binary_search_by_key(&key.order_key(), |&(original, _)| original.order_key())
+                .ok()
+                .map(|slot| entries[slot].1),
         }
     }
 
@@ -49,19 +63,20 @@ impl<H: Copy + Eq + std::hash::Hash> SmallHandleMap<H> {
                     entries[*len] = (key, value);
                     *len += 1;
                 } else {
-                    let mut map = std::collections::HashMap::with_capacity_and_hasher(
-                        SMALL_COPY_MAP_INLINE * 2,
-                        arena::BuildIndexHasher,
-                    );
-                    for &(original, copied) in &entries[..] {
-                        map.insert(original, copied);
-                    }
-                    map.insert(key, value);
-                    *self = Self::Spilled(map);
+                    let mut spilled = Vec::with_capacity(SMALL_COPY_MAP_INLINE * 2);
+                    spilled.extend_from_slice(&entries[..*len]);
+                    spilled.push((key, value));
+                    spilled.sort_unstable_by_key(|&(original, _)| original.order_key());
+                    *self = Self::Spilled(spilled);
                 }
             }
-            Self::Spilled(map) => {
-                map.insert(key, value);
+            Self::Spilled(entries) => {
+                match entries
+                    .binary_search_by_key(&key.order_key(), |&(original, _)| original.order_key())
+                {
+                    Ok(slot) => entries[slot].1 = value,
+                    Err(slot) => entries.insert(slot, (key, value)),
+                }
             }
         }
     }
