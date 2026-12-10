@@ -2,7 +2,7 @@
 //! that implement a consuming record pattern. Each link must be the reaching
 //! definition on every path to its next use.
 use super::*;
-use crate::descriptor_lifetimes::DescriptorPosition;
+use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptor_results::{
     DescriptorAnalysis, terminal_borrowed_storage_graph_from,
     unchanged_stored_projection_sources_in,
@@ -91,14 +91,15 @@ pub(super) fn origin(
 ) -> Option<(u32, OperationId)> {
     let graph = terminal_borrowed_storage_graph_from(module, [machine.id], &[]).ok()?;
     let types = &module.types.structural_types;
-    let type_index = StructuralTypeIndex::new(types);
     let mut analysis = DescriptorAnalysis::with_reference_slots(types, &graph);
     let mut cut = machine.blocks.iter().find_map(|block| {
         let index = block.operations.iter().position(|op| op.id == use_site)?;
         Some((block.id, u32::try_from(index).ok()?))
     })?;
     let location = |root| {
-        type_index.descriptor_location(root, machine.structural_place_type(root)?, &[], None)
+        machine
+            .structural_place_type(root)
+            .map(|_| DescriptorLocation::whole(root))
     };
     let mut seen = Vec::new();
     while !seen.contains(&(place, cut)) {

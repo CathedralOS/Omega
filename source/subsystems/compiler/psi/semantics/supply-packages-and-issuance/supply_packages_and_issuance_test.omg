@@ -1,0 +1,147 @@
+use domain_issuance_and_conservation.omg as dic;
+use package_requirements_and_owned.omg as pro;
+
+public trait SupplyPackagesAndIssuanceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_issuance_and_conservation()
+    satisfies SupplyPackagesAndIssuanceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable routes: [|dic|::IssuerRouteCheck; 2];
+    // Specialized ExactMachine authorized via template identity
+    routes[0u64] = |dic|::IssuerRouteCheck {
+        route_kind: 0u64,
+        issuer_identity: 50u64,
+        route_target_identity: 70u64,
+        machine_semantic_decl: 99u64,
+        machine_callable_id: 98u64,
+        has_specialization: true,
+        template_callable_id: 70u64,
+        template_semantic_decl: 50u64,
+        template_text_non_empty: true,
+        evidence_matches: false,
+        closed_conformance_matches: false,
+        provider_candidate_matches: false
+    };
+    // Unmatched CheckedRequirement
+    routes[1u64] = |dic|::IssuerRouteCheck {
+        route_kind: 1u64,
+        issuer_identity: 1u64,
+        route_target_identity: 2u64,
+        machine_semantic_decl: 3u64,
+        machine_callable_id: 4u64,
+        has_specialization: false,
+        template_callable_id: 0u64,
+        template_semantic_decl: 0u64,
+        template_text_non_empty: false,
+        evidence_matches: false,
+        closed_conformance_matches: false,
+        provider_candidate_matches: false
+    };
+    assert_true(|dic|::issuer_route_authorizes(routes[0u64]));
+    assert_true(!|dic|::excludes_machine(true, @routes[..], 2u64));
+    assert_true(|dic|::excludes_machine(true, @routes[..], 0u64));
+    assert_true(!|dic|::excludes_machine(false, @routes[..], 0u64));
+
+    // Provider conservation formal places mapping
+    mutable params: [|dic|::FormalParamRow; 2];
+    params[0u64] = |dic|::FormalParamRow {
+        boundary_index: 0u64,
+        candidate_index: 0u64,
+        boundary_place: 10u64,
+        boundary_type: 100u64,
+        boundary_position: 0u64,
+        actual_type: 100u64,
+        actual_position: 0u64
+    };
+    params[1u64] = |dic|::FormalParamRow {
+        boundary_index: 1u64,
+        candidate_index: 1u64,
+        boundary_place: 20u64,
+        boundary_type: 200u64,
+        boundary_position: 1u64,
+        actual_type: 200u64,
+        actual_position: 1u64
+    };
+    assert_true(|dic|::validate_formal_places_mapping(@params[..], 2u64, 30u64, 300u64, 300u64) == 0u64);
+    // Result place duplicating param place 20 is rejected (code 4)
+    assert_true(|dic|::validate_formal_places_mapping(@params[..], 2u64, 20u64, 300u64, 300u64) == 4u64);
+    // Permuted candidate_index rejected (code 1)
+    params[1u64] = |dic|::FormalParamRow {
+        boundary_index: 1u64,
+        candidate_index: 0u64,
+        boundary_place: 20u64,
+        boundary_type: 200u64,
+        boundary_position: 1u64,
+        actual_type: 200u64,
+        actual_position: 1u64
+    };
+    assert_true(|dic|::validate_formal_places_mapping(@params[..], 2u64, 30u64, 300u64, 300u64) == 1u64);
+}
+
+public machine test_package_requirements_remapping()
+    satisfies SupplyPackagesAndIssuanceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pub_f: [u64; 2];
+    pub_f[0u64] = 10u64;
+    pub_f[1u64] = 20u64;
+    mutable sup_f: [u64; 2];
+    sup_f[0u64] = 110u64;
+    sup_f[1u64] = 120u64;
+
+    assert_true(|pro|::fields_are_identical(@pub_f[..], 2u64, @pub_f[..], 2u64));
+    assert_true(!|pro|::fields_are_identical(@pub_f[..], 2u64, @sup_f[..], 2u64));
+    assert_true(|pro|::remap_self_field_id(1u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 120u64);
+    assert_true(|pro|::remap_self_field_id(2u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 20u64);
+
+    // Multiset match in reversed order after self-field remapping
+    mutable pub_c: [|pro|::FieldClause; 2];
+    pub_c[0u64] = |pro|::FieldClause { root: 1u64, field_id: 10u64, rhs_const: 5u64 };
+    pub_c[1u64] = |pro|::FieldClause { root: 1u64, field_id: 20u64, rhs_const: 9u64 };
+    mutable act_c: [|pro|::FieldClause; 2];
+    act_c[0u64] = |pro|::FieldClause { root: 1u64, field_id: 120u64, rhs_const: 9u64 };
+    act_c[1u64] = |pro|::FieldClause { root: 1u64, field_id: 110u64, rhs_const: 5u64 };
+
+    assert_true(|pro|::requirements_same(@pub_c[..], 2u64, @act_c[..], 2u64, @pub_f[..], 2u64, @sup_f[..], 2u64));
+    act_c[1u64] = |pro|::FieldClause { root: 1u64, field_id: 110u64, rhs_const: 6u64 };
+    assert_true(!|pro|::requirements_same(@pub_c[..], 2u64, @act_c[..], 2u64, @pub_f[..], 2u64, @sup_f[..], 2u64));
+}
+
+public machine test_owned_origin_chain_and_cycle()
+    satisfies SupplyPackagesAndIssuanceTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1: Opening(77), 2: Move(1), 3: Move(2), 4: Move(4) (self-cycle)
+    mutable nodes: [|pro|::OwnedOriginNode; 4];
+    nodes[0u64] = |pro|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 77u64 };
+    nodes[1u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 1u64 };
+    nodes[2u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 2u64 };
+    nodes[3u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 4u64 };
+
+    let ok: |pro|::OwnedOriginResult = |pro|::follow_owned_origin(@nodes[..], 4u64, 3u64);
+    let cyc: |pro|::OwnedOriginResult = |pro|::follow_owned_origin(@nodes[..], 4u64, 4u64);
+    assert_true(ok.found && ok.opening_id == 77u64);
+    assert_true(!cyc.found);
+}
