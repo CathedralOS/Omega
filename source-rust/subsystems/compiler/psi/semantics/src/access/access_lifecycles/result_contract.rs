@@ -1,3 +1,4 @@
+use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use semantic_vocabulary::{IntegerSign, StructuralDomainId, StructuralTypeId};
 use terminal_psi::{
     BoundaryMachineResult, BoundaryStructuralResultDeclaration, StructuralCaseDeclaration,
@@ -70,13 +71,23 @@ pub fn access_result_contract<'module>(
     let boundary = module
         .boundary_machine(plan.boundary)
         .ok_or("placement result lost its boundary declaration")?;
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    access_result_contract_with(module, plan, boundary, &type_index)
+}
+
+pub(crate) fn access_result_contract_with<'module>(
+    module: &'module TerminalModule,
+    plan: &TerminalAccessLifecyclePlan,
+    boundary: &'module terminal_psi::BoundaryMachineDeclaration,
+    type_index: &StructuralTypeIndex<'module>,
+) -> Result<AccessResultContract<'module>, &'static str> {
     let BoundaryMachineResult::Structural(result) = &boundary.result else {
         return Err("access lifecycle must return its owned structural outcome");
     };
     if result.multiplicity != StructuralMultiplicity::Affine || !result.qualifications.is_empty() {
         return Err("placement outcome changed its core ownership or root qualifications");
     }
-    let cases = sum_cases(module, result.structural_type)?;
+    let cases = sum_cases(type_index, result.structural_type)?;
     match plan.operation {
         TerminalAccessLifecycleOperation::View => {
             let [ready, rejected] = cases else {
@@ -85,8 +96,8 @@ pub fn access_result_contract<'module>(
             let [view] = ready.fields.as_slice() else {
                 return Err("borrowed placement Ready must carry one reference");
             };
-            let Some(StructuralTypeShape::Reference { referent, access }) = module
-                .structural_type(structural_type(view)?)
+            let Some(StructuralTypeShape::Reference { referent, access }) = type_index
+                .find(structural_type(view)?)
                 .map(|declaration| &declaration.shape)
             else {
                 return Err("borrowed placement Ready does not retain its reference carrier");
@@ -106,8 +117,8 @@ pub fn access_result_contract<'module>(
             let [returned, reason] = rejected.fields.as_slice() else {
                 return Err("borrowed placement Rejected must retain its empty return and reason");
             };
-            let returned = module
-                .structural_type(structural_type(returned)?)
+            let returned = type_index
+                .find(structural_type(returned)?)
                 .ok_or("borrowed placement return record is absent")?;
             if returned.owns_linear_claim
                 || !matches!(&returned.shape, StructuralTypeShape::Record { fields, .. } if fields.is_empty())
@@ -121,7 +132,7 @@ pub fn access_result_contract<'module>(
                 result,
                 ready,
                 rejected,
-                failures: failure_cases(module, reason)?,
+                failures: failure_cases(type_index, reason)?,
                 carrier: *referent,
                 access: *access,
             })
@@ -141,8 +152,8 @@ pub fn access_result_contract<'module>(
             };
             require_type(resident, plan.storage.owner_carrier())?;
             let returned_type = structural_type(returned_field)?;
-            let Some(StructuralTypeShape::Record { fields, .. }) = module
-                .structural_type(returned_type)
+            let Some(StructuralTypeShape::Record { fields, .. }) = type_index
+                .find(returned_type)
                 .map(|declaration| &declaration.shape)
             else {
                 return Err("placement rejection lost its returned-input record");
@@ -153,7 +164,7 @@ pub fn access_result_contract<'module>(
                 .map_err(|_| "placement rejection must return exactly storage and value")?;
             require_type(&returned[0], plan.storage.carrier)?;
             require_type(&returned[1], plan.schema)?;
-            let failures = failure_cases(module, reason)?;
+            let failures = failure_cases(type_index, reason)?;
             let owner_path = [
                 StructuralPathSegment::Case(ready.id),
                 StructuralPathSegment::Field(resident.identity),
@@ -178,8 +189,8 @@ pub fn access_result_contract<'module>(
                         &result.projected_qualifications,
                         &owner_path,
                     );
-                    let Some(StructuralTypeShape::Record { fields, .. }) = module
-                        .structural_type(carrier)
+                    let Some(StructuralTypeShape::Record { fields, .. }) = type_index
+                        .find(carrier)
                         .map(|declaration| &declaration.shape)
                     else {
                         return Err("typed run initialization lost its owner record");
@@ -251,8 +262,8 @@ pub fn access_result_contract<'module>(
             let [returned_field, reason] = rejected.fields.as_slice() else {
                 return Err("run relocation Rejected must retain both inputs and a reason");
             };
-            let moved = record_pair(module, moved_field)?;
-            let returned = record_pair(module, returned_field)?;
+            let moved = record_pair(type_index, moved_field)?;
+            let returned = record_pair(type_index, returned_field)?;
             require_type(&moved[0], plan.storage.owner_carrier())?;
             require_type(&moved[1], plan.storage.carrier)?;
             require_type(&returned[0], plan.storage.owner_carrier())?;
@@ -321,7 +332,7 @@ pub fn access_result_contract<'module>(
                 rejected,
                 moved,
                 returned,
-                failures: failure_cases(module, reason)?,
+                failures: failure_cases(type_index, reason)?,
             })
         }
         TerminalAccessLifecycleOperation::MoveOut => {
@@ -349,11 +360,11 @@ pub fn access_result_contract<'module>(
 }
 
 fn record_pair<'module>(
-    module: &'module TerminalModule,
+    type_index: &StructuralTypeIndex<'module>,
     field: &StructuralFieldDeclaration,
 ) -> Result<&'module [StructuralFieldDeclaration; 2], &'static str> {
-    let Some(StructuralTypeShape::Record { fields, .. }) = module
-        .structural_type(structural_type(field)?)
+    let Some(StructuralTypeShape::Record { fields, .. }) = type_index
+        .find(structural_type(field)?)
         .map(|declaration| &declaration.shape)
     else {
         return Err("relocation result must retain its two-owner record");
@@ -365,12 +376,13 @@ fn record_pair<'module>(
 }
 
 fn failure_cases<'module>(
-    module: &'module TerminalModule,
+    type_index: &StructuralTypeIndex<'module>,
     reason: &StructuralFieldDeclaration,
 ) -> Result<&'module [StructuralCaseDeclaration; 3], &'static str> {
-    let failures: &[StructuralCaseDeclaration; 3] = sum_cases(module, structural_type(reason)?)?
-        .try_into()
-        .map_err(|_| "placement rejection lost its three core failure cases")?;
+    let failures: &[StructuralCaseDeclaration; 3] =
+        sum_cases(type_index, structural_type(reason)?)?
+            .try_into()
+            .map_err(|_| "placement rejection lost its three core failure cases")?;
     let [range, alignment, incompatible] = failures;
     for case in [range, alignment] {
         let [first, second] = case.fields.as_slice() else {
@@ -398,11 +410,11 @@ fn failure_cases<'module>(
     Ok(failures)
 }
 
-fn sum_cases(
-    module: &TerminalModule,
+fn sum_cases<'module>(
+    type_index: &StructuralTypeIndex<'module>,
     structural_type: StructuralTypeId,
-) -> Result<&[StructuralCaseDeclaration], &'static str> {
-    match module.structural_type(structural_type) {
+) -> Result<&'module [StructuralCaseDeclaration], &'static str> {
+    match type_index.find(structural_type) {
         Some(declaration) if !declaration.owns_linear_claim => match &declaration.shape {
             StructuralTypeShape::Sum { cases } => Ok(cases),
             _ => Err("placement result requires its exact core sum declaration"),

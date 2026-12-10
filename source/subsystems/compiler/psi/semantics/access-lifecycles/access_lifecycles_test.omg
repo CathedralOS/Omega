@@ -1,0 +1,447 @@
+// Tests for `access_lifecycles.omg` and `result_contract.omg`.
+
+use access_lifecycles.omg;
+use result_contract.omg;
+
+public trait PsiSemanticsAccessLifecyclesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine lifecycle_ordering_signatures_and_target_storage_test()
+    satisfies PsiSemanticsAccessLifecyclesTests::run
+    crashes? Trap
+    terminates?
+{
+    let ordered: [|access_lifecycles|::PlanOrderKey; 3] = [
+        |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 },
+        |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: true, target_rank: 1u32 },
+        |access_lifecycles|::PlanOrderKey { boundary: 2u32, has_target: false, target_rank: 0u32 }
+    ];
+    assert_true(|access_lifecycles|::validate_plan_ordering(@ordered[..]));
+
+    let dup: [|access_lifecycles|::PlanOrderKey; 2] = [
+        |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: true, target_rank: 2u32 },
+        |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: true, target_rank: 2u32 }
+    ];
+    assert_true(!|access_lifecycles|::validate_plan_ordering(@dup[..]));
+
+    // Signatures for Relocate, View, Initialize, MoveOut.
+    assert_true(|access_lifecycles|::validate_operation_signature(
+        |access_lifecycles|::OP_RELOCATE,
+        true,
+        4u64,
+        |access_lifecycles|::ACCESS_OWNED,
+        |access_lifecycles|::ACCESS_OWNED,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        true,
+        false,
+        true
+    ));
+    assert_true(!|access_lifecycles|::validate_operation_signature(
+        |access_lifecycles|::OP_RELOCATE,
+        true,
+        4u64,
+        |access_lifecycles|::ACCESS_OWNED,
+        |access_lifecycles|::ACCESS_OWNED,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        false,
+        false,
+        true
+    ));
+    assert_true(|access_lifecycles|::validate_operation_signature(
+        |access_lifecycles|::OP_VIEW,
+        true,
+        2u64,
+        |access_lifecycles|::ACCESS_MUTABLE_BORROW,
+        |access_lifecycles|::ACCESS_SHARED_BORROW,
+        0u8,
+        0u8,
+        false,
+        false,
+        true
+    ));
+    assert_true(|access_lifecycles|::validate_operation_signature(
+        |access_lifecycles|::OP_INITIALIZE,
+        false,
+        2u64,
+        |access_lifecycles|::ACCESS_OWNED,
+        |access_lifecycles|::ACCESS_OWNED,
+        0u8,
+        0u8,
+        false,
+        true,
+        false
+    ));
+    assert_true(|access_lifecycles|::validate_operation_signature(
+        |access_lifecycles|::OP_MOVE_OUT,
+        false,
+        1u64,
+        |access_lifecycles|::ACCESS_OWNED,
+        0u8,
+        0u8,
+        0u8,
+        false,
+        false,
+        false
+    ));
+
+    // Target realizations: exact match and target-agnostic agreement.
+    let same_size: [|access_lifecycles|::TargetRealizationRow; 2] = [
+        |access_lifecycles|::TargetRealizationRow {
+            target_id: 1u32,
+            pointer_size: 8u64,
+            pointer_alignment: 8u64,
+            case_tag_size: 1u64,
+            case_tag_alignment: 1u64,
+            little_endian: true,
+            byte_size: 16u64,
+            byte_alignment: 8u64
+        },
+        |access_lifecycles|::TargetRealizationRow {
+            target_id: 2u32,
+            pointer_size: 4u64,
+            pointer_alignment: 4u64,
+            case_tag_size: 1u64,
+            case_tag_alignment: 1u64,
+            little_endian: false,
+            byte_size: 16u64,
+            byte_alignment: 8u64
+        }
+    ];
+    assert_true(|access_lifecycles|::resolve_target_realization(@same_size[..], true, 2u32, 4u64, 4u64, 1u64, 1u64, false) == 1u64);
+    assert_true(|access_lifecycles|::resolve_target_realization(@same_size[..], false, 0u32, 0u64, 0u64, 0u64, 0u64, false) == 0u64);
+
+    let diff_size: [|access_lifecycles|::TargetRealizationRow; 2] = [
+        same_size[0u64],
+        |access_lifecycles|::TargetRealizationRow {
+            target_id: 2u32,
+            pointer_size: 4u64,
+            pointer_alignment: 4u64,
+            case_tag_size: 1u64,
+            case_tag_alignment: 1u64,
+            little_endian: false,
+            byte_size: 12u64,
+            byte_alignment: 4u64
+        }
+    ];
+    assert_true(|access_lifecycles|::resolve_target_realization(@diff_size[..], false, 0u32, 0u64, 0u64, 0u64, 0u64, false) == 2u64);
+}
+
+machine view_content_dfs_and_storage_roles_test()
+    satisfies PsiSemanticsAccessLifecyclesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Types:
+    // 1: PrimitiveInt
+    // 2: FixedArray of 1
+    // 3: Record with [Int, Float, Erased(Other), Structural(2)] -> OK
+    // 4: PrimitiveOther (bool) -> VC_ERR_SCALAR
+    // 5: Linear Record -> VC_ERR_CUSTODY
+    // 6: Cyclic Record referencing 6 -> VC_ERR_CYCLE
+    let types: [|access_lifecycles|::ViewContentTypeRow; 6] = [
+        |access_lifecycles|::ViewContentTypeRow {
+            type_id: 1u32,
+            shape: |access_lifecycles|::VC_SHAPE_PRIMITIVE_INT,
+            is_linear: false,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |access_lifecycles|::ViewContentTypeRow {
+            type_id: 2u32,
+            shape: |access_lifecycles|::VC_SHAPE_FIXED_ARRAY,
+            is_linear: false,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 1u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |access_lifecycles|::ViewContentTypeRow {
+            type_id: 3u32,
+            shape: |access_lifecycles|::VC_SHAPE_RECORD,
+            is_linear: false,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 0u32,
+            fields_start: 0u64,
+            fields_len: 4u64
+        },
+        |access_lifecycles|::ViewContentTypeRow {
+            type_id: 4u32,
+            shape: |access_lifecycles|::VC_SHAPE_PRIMITIVE_OTHER,
+            is_linear: false,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |access_lifecycles|::ViewContentTypeRow {
+            type_id: 5u32,
+            shape: |access_lifecycles|::VC_SHAPE_RECORD,
+            is_linear: true,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |access_lifecycles|::ViewContentTypeRow {
+            type_id: 6u32,
+            shape: |access_lifecycles|::VC_SHAPE_RECORD,
+            is_linear: false,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 0u32,
+            fields_start: 4u64,
+            fields_len: 1u64
+        }
+    ];
+    let fields: [|access_lifecycles|::ViewContentFieldRow; 5] = [
+        |access_lifecycles|::ViewContentFieldRow {
+            is_erased: false,
+            field_kind: |access_lifecycles|::VC_FIELD_INT,
+            nested_type: 0u32
+        },
+        |access_lifecycles|::ViewContentFieldRow {
+            is_erased: false,
+            field_kind: |access_lifecycles|::VC_FIELD_FLOAT,
+            nested_type: 0u32
+        },
+        |access_lifecycles|::ViewContentFieldRow {
+            is_erased: true,
+            field_kind: |access_lifecycles|::VC_FIELD_OTHER,
+            nested_type: 0u32
+        },
+        |access_lifecycles|::ViewContentFieldRow {
+            is_erased: false,
+            field_kind: |access_lifecycles|::VC_FIELD_STRUCTURAL,
+            nested_type: 2u32
+        },
+        |access_lifecycles|::ViewContentFieldRow {
+            is_erased: false,
+            field_kind: |access_lifecycles|::VC_FIELD_STRUCTURAL,
+            nested_type: 6u32
+        }
+    ];
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 3u32) == |access_lifecycles|::VC_OK);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 4u32) == |access_lifecycles|::VC_ERR_SCALAR);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 5u32) == |access_lifecycles|::VC_ERR_CUSTODY);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 6u32) == |access_lifecycles|::VC_ERR_CYCLE);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 99u32) == |access_lifecycles|::VC_ERR_MISSING);
+
+    let domains: [|access_lifecycles|::DomainDeclRow; 4] = [
+        |access_lifecycles|::DomainDeclRow { domain_id: 10u32, carrier: 100u32 },
+        |access_lifecycles|::DomainDeclRow { domain_id: 11u32, carrier: 100u32 },
+        |access_lifecycles|::DomainDeclRow { domain_id: 12u32, carrier: 200u32 },
+        |access_lifecycles|::DomainDeclRow { domain_id: 13u32, carrier: 200u32 }
+    ];
+    assert_true(|access_lifecycles|::validate_storage_roles(
+        |access_lifecycles|::OP_VIEW,
+        false,
+        false,
+        0u32,
+        10u32,
+        false,
+        0u32,
+        false,
+        0u32,
+        100u32,
+        100u32,
+        @domains[..]
+    ));
+    assert_true(|access_lifecycles|::validate_storage_roles(
+        |access_lifecycles|::OP_INITIALIZE,
+        true,
+        true,
+        13u32,
+        10u32,
+        true,
+        11u32,
+        true,
+        12u32,
+        100u32,
+        200u32,
+        @domains[..]
+    ));
+    // Aliased granted == vacant must fail.
+    assert_true(!|access_lifecycles|::validate_storage_roles(
+        |access_lifecycles|::OP_INITIALIZE,
+        true,
+        true,
+        13u32,
+        10u32,
+        true,
+        10u32,
+        true,
+        12u32,
+        100u32,
+        200u32,
+        @domains[..]
+    ));
+    // Run owner on View must fail.
+    assert_true(!|access_lifecycles|::validate_storage_roles(
+        |access_lifecycles|::OP_VIEW,
+        true,
+        false,
+        0u32,
+        10u32,
+        false,
+        0u32,
+        false,
+        0u32,
+        100u32,
+        200u32,
+        @domains[..]
+    ));
+}
+
+machine result_contract_and_view_slot_test()
+    satisfies PsiSemanticsAccessLifecyclesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Types:
+    // 10: Sum(2 cases at 0..2) -> View result
+    // 11: Ref(referent=42, shared_borrow)
+    // 20: Sum(3 cases at 2..5) -> Failure reason sum
+    let types: [|result_contract|::RcTypeRow; 3] = [
+        |result_contract|::RcTypeRow {
+            type_id: 10u32,
+            shape: |result_contract|::RC_SHAPE_SUM,
+            owns_linear_claim: false,
+            referent: 0u32,
+            ref_access: 0u8,
+            items_start: 0u64,
+            items_len: 2u64
+        },
+        |result_contract|::RcTypeRow {
+            type_id: 11u32,
+            shape: |result_contract|::RC_SHAPE_REF,
+            owns_linear_claim: false,
+            referent: 42u32,
+            ref_access: |result_contract|::RC_ACCESS_SHARED_BORROW,
+            items_start: 0u64,
+            items_len: 0u64
+        },
+        |result_contract|::RcTypeRow {
+            type_id: 20u32,
+            shape: |result_contract|::RC_SHAPE_SUM,
+            owns_linear_claim: false,
+            referent: 0u32,
+            ref_access: 0u8,
+            items_start: 2u64,
+            items_len: 3u64
+        }
+    ];
+    let cases: [|result_contract|::RcCaseRow; 5] = [
+        |result_contract|::RcCaseRow { case_id: 100u32, fields_start: 0u64, fields_len: 1u64 },
+        |result_contract|::RcCaseRow { case_id: 101u32, fields_start: 0u64, fields_len: 0u64 },
+        |result_contract|::RcCaseRow { case_id: 200u32, fields_start: 1u64, fields_len: 2u64 },
+        |result_contract|::RcCaseRow { case_id: 201u32, fields_start: 3u64, fields_len: 2u64 },
+        |result_contract|::RcCaseRow { case_id: 202u32, fields_start: 5u64, fields_len: 0u64 }
+    ];
+    let fields: [|result_contract|::RcFieldRow; 5] = [
+        |result_contract|::RcFieldRow {
+            field_id: 500u32,
+            is_erased: false,
+            is_structural: true,
+            structural_type: 11u32,
+            is_u64_scalar: false
+        },
+        |result_contract|::RcFieldRow {
+            field_id: 601u32,
+            is_erased: false,
+            is_structural: false,
+            structural_type: 0u32,
+            is_u64_scalar: true
+        },
+        |result_contract|::RcFieldRow {
+            field_id: 602u32,
+            is_erased: false,
+            is_structural: false,
+            structural_type: 0u32,
+            is_u64_scalar: true
+        },
+        |result_contract|::RcFieldRow {
+            field_id: 603u32,
+            is_erased: false,
+            is_structural: false,
+            structural_type: 0u32,
+            is_u64_scalar: true
+        },
+        |result_contract|::RcFieldRow {
+            field_id: 604u32,
+            is_erased: false,
+            is_structural: false,
+            structural_type: 0u32,
+            is_u64_scalar: true
+        }
+    ];
+    let slot: |result_contract|::ViewRefSlotResult = |result_contract|::access_view_reference_slot(@types[..], @cases[..], @fields[..], 10u32);
+    assert_true(slot.found && slot.case_id == 100u32 && slot.field_id == 500u32 && slot.referent == 42u32);
+    assert_true(|result_contract|::validate_failure_cases(@types[..], @cases[..], @fields[..], 20u32));
+    assert_true(!|result_contract|::validate_failure_cases(@types[..], @cases[..], @fields[..], 10u32));
+
+    let quals: [u32; 2] = [10u32, 12u32];
+    assert_true(|result_contract|::validate_storage_qualifications(@quals[..], 0u64, 10u32, 12u32));
+    assert_true(!|result_contract|::validate_storage_qualifications(@quals[..], 1u64, 10u32, 12u32));
+
+    assert_true(|result_contract|::validate_result_contract_shape(
+        |result_contract|::RC_OP_VIEW,
+        true,
+        true,
+        2u64,
+        1u64,
+        2u64,
+        |result_contract|::RC_ACCESS_SHARED_BORROW,
+        |result_contract|::RC_ACCESS_SHARED_BORROW,
+        true,
+        true,
+        true,
+        false
+    ));
+    assert_true(|result_contract|::validate_result_contract_shape(
+        |result_contract|::RC_OP_MOVE_OUT,
+        true,
+        true,
+        1u64,
+        2u64,
+        0u64,
+        0u8,
+        0u8,
+        false,
+        false,
+        false,
+        false
+    ));
+}
