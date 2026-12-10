@@ -1,5 +1,6 @@
 use symbol_table_test.omg as sttest;
 use hierarchy_selection_test.omg as hstest;
+use indices_modules_test.omg as imtest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "symbol_table" };
     _ = builder.tests.group::<|sttest|::SymbolTableTests::run, |sttest|::with_symbol_table_bufs>();
     _ = builder.tests.group::<|hstest|::HierarchySelectionTests::run, |hstest|::with_hierarchy_selection_bufs>();
+    _ = builder.tests.group::<|imtest|::IndicesModulesTests::run, |imtest|::with_indices_modules_bufs>();
 }

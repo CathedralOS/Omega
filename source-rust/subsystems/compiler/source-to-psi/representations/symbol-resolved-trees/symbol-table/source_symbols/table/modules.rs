@@ -199,33 +199,41 @@ impl SymbolTable {
                 (Owner::Dependency(target), path)
             }
         };
-        let candidates = sources
-            .selected_files()
-            .filter(|file| {
-                let owned = match owner {
-                    Owner::Package => {
-                        file.package_root == importer.package_root
-                            && file.package_identity == importer.package_identity
-                    }
-                    Owner::Core => {
-                        file.origin == source_admission::SourceOrigin::Toolchain
-                            && file.path != file.package_root
-                    }
-                    Owner::Dependency(target) => file.package_identity == Some(target),
+        // `None` = 0 matches, `Some(Some(id))` = 1 match, `Some(None)` = 2+ matches.
+        let mut any_match: Option<Option<SourceId>> = None;
+        let mut same_scope: Option<Option<SourceId>> = None;
+        for file in sources.selected_files() {
+            let owned = match owner {
+                Owner::Package => {
+                    file.package_root == importer.package_root
+                        && file.package_identity == importer.package_identity
+                }
+                Owner::Core => {
+                    file.origin == source_admission::SourceOrigin::Toolchain
+                        && file.path != file.package_root
+                }
+                Owner::Dependency(target) => file.package_identity == Some(target),
+            };
+            if !owned
+                || !sources
+                    .logical_filename(file.source_id)
+                    .is_some_and(|name| name.is_ok_and(|name| name == relative))
+            {
+                continue;
+            }
+            any_match = match any_match {
+                None => Some(Some(file.source_id)),
+                Some(_) => Some(None),
+            };
+            if file.dependency_scope == importer.dependency_scope {
+                same_scope = match same_scope {
+                    None => Some(Some(file.source_id)),
+                    Some(_) => Some(None),
                 };
-                owned
-                    && sources
-                        .logical_filename(file.source_id)
-                        .is_some_and(|name| name.is_ok_and(|name| name == relative))
-            })
-            .collect::<Vec<_>>();
-        let same_scope = candidates
-            .iter()
-            .filter(|file| file.dependency_scope == importer.dependency_scope)
-            .collect::<Vec<_>>();
-        let target = match (same_scope.as_slice(), candidates.as_slice()) {
-            ([file], _) => file.source_id,
-            ([], [file]) => file.source_id,
+            }
+        }
+        let target = match (same_scope, any_match) {
+            (Some(Some(source_id)), _) | (None, Some(Some(source_id))) => source_id,
             _ => return None,
         };
         let mut binding = SourceScopedTopLevelBinding::file_import(reference_source, target, alias);

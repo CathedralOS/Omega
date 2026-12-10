@@ -1,0 +1,331 @@
+// Module child CSR roster and single-pass file-import candidate selector, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/{indices.rs,modules.rs}`.
+
+use owner_rows.omg as osr;
+
+public const MCR_MAX_MODULES: u64 = 32u64;
+public const MCR_MAX_CHILDREN: u64 = 64u64;
+public const IMPORT_MAX_FILES: u64 = 64u64;
+
+public const MODULE_ORDER_BIT: u32 = 2147483648u32;
+
+public const IMPORT_OWNER_PACKAGE: u8 = 0u8;
+public const IMPORT_OWNER_CORE: u8 = 1u8;
+public const IMPORT_OWNER_DEPENDENCY: u8 = 2u8;
+
+public const IMPORT_MATCH_NONE: u8 = 0u8;
+public const IMPORT_MATCH_ONE: u8 = 1u8;
+public const IMPORT_MATCH_MANY: u8 = 2u8;
+
+public data ModuleRun [copy] {
+    module_key: |osr|::OwnerKey;
+    start: u64;
+    end: u64;
+}
+
+public data ModuleMemberPair [copy] {
+    module_key: |osr|::OwnerKey;
+    member_key: |osr|::OwnerKey;
+}
+
+public data ModuleChildRoster {
+    module_len: u64;
+    modules: [ModuleRun; 32];
+    child_len: u64;
+    children: [|osr|::OwnerKey; 64];
+}
+
+public data ImportCandidateFile [copy] {
+    source_id: u32;
+    selected: bool;
+    owner_kind: u8;
+    package_id: u64;
+    dependency_scope: u8;
+    logical_name_hash: u64;
+    is_package_root: bool;
+}
+
+public data ImportSelectResult [copy] {
+    found: bool;
+    source_id: u32;
+}
+
+public machine mcr_init(
+    roster: @mutable ModuleChildRoster
+) {
+    roster.module_len = 0u64;
+    roster.child_len = 0u64;
+}
+
+// Stable insertion sort of `(module_key, member_key)` pairs by `module_key` (preserving
+// original roster order within each module), with an O(N) early exit when already sorted.
+machine mcr_is_sorted(
+    pairs: @[ModuleMemberPair; 64],
+    i: u64,
+    lim: u64
+) -> bool
+    requires i >= 1u64 && i <= lim && lim <= MCR_MAX_CHILDREN
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            transition |osr|::owner_key_le(pairs[i - 1u64].module_key, pairs[i].module_key) {
+                true -> mcr_is_sorted(pairs, i + 1u64, lim),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine mcr_insert_sorted_one(
+    pairs: @mutable [ModuleMemberPair; 64],
+    j: u64,
+    item: ModuleMemberPair
+)
+    requires j < MCR_MAX_CHILDREN
+    terminates?
+{
+    transition j == 0u64 {
+        true -> {
+            pairs[0u64] = item;
+        },
+        _ -> {
+            let prev: ModuleMemberPair = pairs[j - 1u64];
+            transition |osr|::owner_key_le(prev.module_key, item.module_key) {
+                true -> {
+                    pairs[j] = item;
+                },
+                _ -> {
+                    pairs[j] = prev;
+                    mcr_insert_sorted_one(pairs, j - 1u64, item)
+                }
+            }
+        }
+    }
+}
+
+machine mcr_stable_sort(
+    pairs: @mutable [ModuleMemberPair; 64],
+    i: u64,
+    lim: u64
+)
+    requires i <= lim && lim <= MCR_MAX_CHILDREN
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            let item: ModuleMemberPair = pairs[i];
+            mcr_insert_sorted_one(pairs, i, item);
+            mcr_stable_sort(pairs, i + 1u64, lim)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mcr_build_runs(
+    pairs: @[ModuleMemberPair; 64],
+    i: u64,
+    lim: u64,
+    roster: @mutable ModuleChildRoster
+)
+    requires i <= lim && lim <= MCR_MAX_CHILDREN
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            let cur: ModuleMemberPair = pairs[i];
+            let start: u64 = roster.child_len;
+            match start < MCR_MAX_CHILDREN {
+                true -> {
+                    roster.children[start] = cur.member_key;
+                    roster.child_len = start + 1u64;
+                    let mlen: u64 = roster.module_len;
+                    let extend_last: bool = match mlen > 0u64 && mlen <= MCR_MAX_MODULES {
+                        true -> |osr|::owner_key_eq(roster.modules[mlen - 1u64].module_key, cur.module_key),
+                        _ -> false
+                    };
+                    match extend_last && mlen > 0u64 && mlen <= MCR_MAX_MODULES {
+                        true -> {
+                            roster.modules[mlen - 1u64].end = start + 1u64;
+                        },
+                        _ -> {
+                            match mlen < MCR_MAX_MODULES {
+                                true -> {
+                                    roster.modules[mlen] = ModuleRun { module_key: cur.module_key, start: start, end: start + 1u64 };
+                                    roster.module_len = mlen + 1u64;
+                                },
+                                _ -> {
+                                }
+                            };
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            mcr_build_runs(pairs, i + 1u64, lim, roster)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Groups `(module, member)` pairs into a CSR `ModuleChildRoster` preserving roster order per module.
+public machine mcr_from_members(
+    pairs: @mutable [ModuleMemberPair; 64],
+    count: u64,
+    roster: @mutable ModuleChildRoster
+)
+    terminates?
+{
+    mcr_init(roster);
+    let lim: u64 = match count <= MCR_MAX_CHILDREN {
+        true -> count,
+        _ -> MCR_MAX_CHILDREN
+    };
+    match lim > 1u64 {
+        true -> {
+            match mcr_is_sorted(pairs, 1u64, lim) {
+                true -> {
+                },
+                _ -> {
+                    mcr_stable_sort(pairs, 1u64, lim);
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+    mcr_build_runs(pairs, 0u64, lim, roster)
+}
+
+machine mcr_bsearch_module(
+    roster: @ModuleChildRoster,
+    lo: u64,
+    hi: u64,
+    module_key: |osr|::OwnerKey
+) -> |osr|::OwnerRange
+    requires lo <= hi && hi <= MCR_MAX_MODULES
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let run: ModuleRun = roster.modules[mid];
+            transition |osr|::owner_key_eq(run.module_key, module_key) {
+                true -> |osr|::OwnerRange { start: run.start, end: run.end },
+                _ -> {
+                    transition |osr|::owner_key_lt(run.module_key, module_key) {
+                        true -> mcr_bsearch_module(roster, mid + 1u64, hi, module_key),
+                        _ -> mcr_bsearch_module(roster, lo, mid, module_key)
+                    }
+                }
+            }
+        },
+        _ -> |osr|::OwnerRange { start: 0u64, end: 0u64 }
+    }
+}
+
+public machine mcr_members_range(
+    roster: @ModuleChildRoster,
+    module_key: |osr|::OwnerKey
+) -> |osr|::OwnerRange
+    terminates?
+{
+    let lim: u64 = match roster.module_len <= MCR_MAX_MODULES {
+        true -> roster.module_len,
+        _ -> MCR_MAX_MODULES
+    };
+    mcr_bsearch_module(roster, 0u64, lim, module_key)
+}
+
+// Single-pass zero-allocation file import target selector matching
+// `table/modules.rs::register_source_file_import_raw`:
+// prefers a unique match in `importer_scope`, otherwise a unique match across scopes;
+// refuses missing or ambiguous (2+) matches.
+public machine select_file_import_target(
+    files: @[ImportCandidateFile; 64],
+    file_len: u64,
+    owner_kind: u8,
+    target_package_id: u64,
+    importer_scope: u8,
+    relative_name_hash: u64
+) -> ImportSelectResult
+    terminates?
+{
+    let lim: u64 = match file_len <= IMPORT_MAX_FILES {
+        true -> file_len,
+        _ -> IMPORT_MAX_FILES
+    };
+    scan(files, 0u64, lim, owner_kind, target_package_id, importer_scope, relative_name_hash, IMPORT_MATCH_NONE, 0u32, IMPORT_MATCH_NONE, 0u32)
+
+    machine scan(
+        fs: @[ImportCandidateFile; 64],
+        i: u64,
+        n: u64,
+        okind: u8,
+        tpkg: u64,
+        iscope: u8,
+        rhash: u64,
+        any_state: u8,
+        any_id: u32,
+        same_state: u8,
+        same_id: u32
+    ) -> ImportSelectResult
+        requires i <= n && n <= IMPORT_MAX_FILES
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let f: ImportCandidateFile = fs[i];
+                let owned: bool = match okind == IMPORT_OWNER_PACKAGE {
+                    true -> f.owner_kind == IMPORT_OWNER_PACKAGE && f.package_id == tpkg,
+                    _ ->
+                        match okind == IMPORT_OWNER_CORE {
+                            true -> f.owner_kind == IMPORT_OWNER_CORE && !f.is_package_root,
+                            _ -> f.package_id == tpkg
+                        }
+                };
+                let matched: bool = f.selected && owned && f.logical_name_hash == rhash;
+                let next_any_state: u8 = match matched {
+                    false -> any_state,
+                    true ->
+                        match any_state == IMPORT_MATCH_NONE {
+                            true -> IMPORT_MATCH_ONE,
+                            _ -> IMPORT_MATCH_MANY
+                        }
+                };
+                let next_any_id: u32 = match matched && any_state == IMPORT_MATCH_NONE {
+                    true -> f.source_id,
+                    _ -> any_id
+                };
+                let same_matched: bool = matched && f.dependency_scope == iscope;
+                let next_same_state: u8 = match same_matched {
+                    false -> same_state,
+                    true ->
+                        match same_state == IMPORT_MATCH_NONE {
+                            true -> IMPORT_MATCH_ONE,
+                            _ -> IMPORT_MATCH_MANY
+                        }
+                };
+                let next_same_id: u32 = match same_matched && same_state == IMPORT_MATCH_NONE {
+                    true -> f.source_id,
+                    _ -> same_id
+                };
+                scan(fs, i + 1u64, n, okind, tpkg, iscope, rhash, next_any_state, next_any_id, next_same_state, next_same_id)
+            },
+            _ -> {
+                match same_state == IMPORT_MATCH_ONE {
+                    true -> ImportSelectResult { found: true, source_id: same_id },
+                    _ ->
+                        match same_state == IMPORT_MATCH_NONE && any_state == IMPORT_MATCH_ONE {
+                            true -> ImportSelectResult { found: true, source_id: any_id },
+                            _ -> ImportSelectResult { found: false, source_id: 0u32 }
+                        }
+                }
+            }
+        }
+    }
+}

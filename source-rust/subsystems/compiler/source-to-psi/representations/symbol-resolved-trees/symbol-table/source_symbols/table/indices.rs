@@ -57,8 +57,10 @@ impl ModuleChildRoster {
             .into_iter()
             .map(|(module, member)| (key(module), member))
             .collect::<Vec<_>>();
-        // Stable, so each module keeps its members in roster order.
-        members.sort_by_key(|(module, _)| *module);
+        if !members.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+            // Stable, so each module keeps its members in roster order.
+            members.sort_by_key(|(module, _)| *module);
+        }
         let mut roster = Self {
             modules: Vec::new(),
             children: Vec::with_capacity(members.len()),
