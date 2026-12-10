@@ -826,10 +826,11 @@ machine OmegaScalarCompiler::expr_const_pos_i32(@mutable self, expression: i32) 
 // the current branch guard and active operand facts without recursing into
 // prove_word_ceiling.
 machine OmegaScalarCompiler::place_guard_upper(
-    @mutable self, root: i32, offset: i32, guard: i32, truth: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, offset: i32, guard: i32, truth: i32, depth: i32
 ) -> OmegaWordUpper {
-    let direct: OmegaWordUpper = self.predicate_word_upper(root, offset, guard, truth,
-        (guard >= 0) && (self.pure_value(guard) == 0));
+    let direct: OmegaWordUpper = self.predicate_word_upper(source, state_index, before,
+        root, offset, guard, truth, (guard >= 0) && (self.pure_value(guard) == 0), depth);
     transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
         true -> next(self.operand_fact_count, direct)
         _ -> return direct
@@ -844,13 +845,15 @@ machine OmegaScalarCompiler::place_guard_upper(
         let stable: i32 = (row.condition >= 0) && (self.pure_value(row.condition) == 0);
         transition true {
             true -> next(index, omega_word_upper_min(best,
-                self.predicate_word_upper(root, offset, row.condition, row.truth, stable)))
+                self.predicate_word_upper(source, state_index, before,
+                    root, offset, row.condition, row.truth, stable, depth)))
         }
     }
 }
 
 machine OmegaScalarCompiler::predicate_word_upper(
-    @mutable self, root: i32, offset: i32, expression: i32, truth: i32, stable_only: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, offset: i32, expression: i32, truth: i32, stable_only: i32, depth: i32
 ) -> OmegaWordUpper {
     transition expression >= 0 {
         true -> kind()
@@ -860,7 +863,8 @@ machine OmegaScalarCompiler::predicate_word_upper(
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Place -> snapshot()
             OmegaCheckedValueKind::LogicalNot -> return self.predicate_word_upper(
-                root, offset, self.value_payloads[expression], 1 - truth, stable_only)
+                source, state_index, before,
+                root, offset, self.value_payloads[expression], 1 - truth, stable_only, depth)
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return OmegaWordUpper::Unbounded
         }
@@ -873,7 +877,8 @@ machine OmegaScalarCompiler::predicate_word_upper(
     }
     machine unfold(origin: i32) {
         transition (origin != expression) && (self.cell_types[49152 + origin] == 1) {
-            true -> return self.predicate_word_upper(root, offset, origin, truth, 1)
+            true -> return self.predicate_word_upper(source, state_index, before,
+                root, offset, origin, truth, 1, depth)
             _ -> return OmegaWordUpper::Unbounded
         }
     }
@@ -893,48 +898,49 @@ machine OmegaScalarCompiler::predicate_word_upper(
     machine conj(row: OmegaBinaryExpressionSyntax, active: i32) {
         transition active {
             1 -> return omega_word_upper_min(
-                self.predicate_word_upper(root, offset, row.left, truth, stable_only),
-                self.predicate_word_upper(root, offset, row.right, truth, stable_only))
+                self.predicate_word_upper(source, state_index, before, root, offset, row.left, truth, stable_only, depth),
+                self.predicate_word_upper(source, state_index, before, root, offset, row.right, truth, stable_only, depth))
             _ -> return OmegaWordUpper::Unbounded
         }
     }
     machine less(row: OmegaBinaryExpressionSyntax) {
         transition truth {
-            1 -> return self.compare_word_upper(root, offset, expression, row.left, row.right, 1, stable_only)
-            _ -> return self.compare_word_upper(root, offset, expression, row.right, row.left, 0, stable_only)
+            1 -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.left, row.right, 1, stable_only, depth)
+            _ -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.right, row.left, 0, stable_only, depth)
         }
     }
     machine less_equal(row: OmegaBinaryExpressionSyntax) {
         transition truth {
-            1 -> return self.compare_word_upper(root, offset, expression, row.left, row.right, 0, stable_only)
-            _ -> return self.compare_word_upper(root, offset, expression, row.right, row.left, 1, stable_only)
+            1 -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.left, row.right, 0, stable_only, depth)
+            _ -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.right, row.left, 1, stable_only, depth)
         }
     }
     machine greater(row: OmegaBinaryExpressionSyntax) {
         transition truth {
-            1 -> return self.compare_word_upper(root, offset, expression, row.right, row.left, 1, stable_only)
-            _ -> return self.compare_word_upper(root, offset, expression, row.left, row.right, 0, stable_only)
+            1 -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.right, row.left, 1, stable_only, depth)
+            _ -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.left, row.right, 0, stable_only, depth)
         }
     }
     machine greater_equal(row: OmegaBinaryExpressionSyntax) {
         transition truth {
-            1 -> return self.compare_word_upper(root, offset, expression, row.right, row.left, 0, stable_only)
-            _ -> return self.compare_word_upper(root, offset, expression, row.left, row.right, 1, stable_only)
+            1 -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.right, row.left, 0, stable_only, depth)
+            _ -> return self.compare_word_upper(source, state_index, before, root, offset, expression, row.left, row.right, 1, stable_only, depth)
         }
     }
     machine equality(row: OmegaBinaryExpressionSyntax, matched: i32) {
         transition matched {
             1 -> return omega_word_upper_min(
-                self.compare_word_upper(root, offset, expression, row.left, row.right, 0, stable_only),
-                self.compare_word_upper(root, offset, expression, row.right, row.left, 0, stable_only))
+                self.compare_word_upper(source, state_index, before, root, offset, expression, row.left, row.right, 0, stable_only, depth),
+                self.compare_word_upper(source, state_index, before, root, offset, expression, row.right, row.left, 0, stable_only, depth))
             _ -> return OmegaWordUpper::Unbounded
         }
     }
 }
 
 machine OmegaScalarCompiler::compare_word_upper(
-    @mutable self, root: i32, offset: i32, expression: i32,
-    subject: i32, other: i32, strict: i32, stable_only: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, offset: i32, expression: i32,
+    subject: i32, other: i32, strict: i32, stable_only: i32, depth: i32
 ) -> OmegaWordUpper {
     transition ((stable_only == 0) ||
         ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1))) &&
@@ -947,6 +953,19 @@ machine OmegaScalarCompiler::compare_word_upper(
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::Literal -> bound(self.value_payloads[origin], 0)
             OmegaCheckedValueKind::WideLiteral -> bound(self.value_payloads[origin], self.wide_literal_highs[origin])
+            _ -> expr_bound()
+        }
+    }
+    machine expr_bound() {
+        transition (depth > 0) && (self.pure_value(other) == 1) &&
+            (omega_unsigned_width(self.cell_types[49152 + other]) > 0) {
+            true -> upper(self.expr_u64_upper(source, state_index, before, other, -1, 0, depth - 1))
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine upper(value: OmegaWordUpper) {
+        transition value {
+            OmegaWordUpper::AtMost{low, high} -> bound(low, high)
             _ -> return OmegaWordUpper::Unbounded
         }
     }
@@ -1004,7 +1023,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
         let root: i32 = self.place_roots[expression];
         let offset: i32 = self.place_offsets[expression];
         let guarded: OmegaWordUpper = omega_word_upper_min(carrier,
-            self.place_guard_upper(root, offset, guard, truth));
+            self.place_guard_upper(source, state_index, before, root, offset, guard, truth, depth - 1));
         transition self.preserve_entry_place(state_index, before, root, offset) {
             1 -> entry_next(root, offset, 0, guarded)
             _ -> local(root, guarded)

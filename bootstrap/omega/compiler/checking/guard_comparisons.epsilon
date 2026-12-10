@@ -480,6 +480,24 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
         transition (self.place_offsets[a] == 0) && (self.place_fields[a] < 0) &&
             (self.place_indirect[a] == 0) && (omega_unsigned_width(self.place_types[a]) > 0) {
             true -> return self.ordered_cell_read(b, self.place_roots[a])
+            _ -> field_place(a, b)
+        }
+    }
+    machine field_place(a: i32, b: i32) {
+        transition (self.place_fields[a] >= 0) && (self.place_offsets[a] >= 0) &&
+            (omega_unsigned_width(self.place_types[a]) > 0) &&
+            (self.immutable_integer_place(self.value_states[a], a) == 1) {
+            true -> match_field(a, b)
+            _ -> return 0
+        }
+    }
+    machine match_field(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Place -> return (self.place_roots[a] == self.place_roots[b]) &&
+                (self.place_offsets[a] == self.place_offsets[b]) &&
+                (self.place_fields[a] == self.place_fields[b]) &&
+                (self.place_indirect[a] == self.place_indirect[b]) &&
+                (self.place_types[a] == self.place_types[b])
             _ -> return 0
         }
     }
