@@ -1,5 +1,6 @@
 //! Block order, value demand, parameter sharing, place declarations, and foreign backings.
 
+pub(crate) mod auto_vectorize;
 pub(crate) mod block_order;
 pub(crate) mod foreign_scalar_backings;
 pub(crate) mod jump_contraction;

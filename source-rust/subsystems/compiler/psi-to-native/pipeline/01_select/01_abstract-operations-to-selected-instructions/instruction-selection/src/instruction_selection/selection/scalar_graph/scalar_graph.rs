@@ -1279,6 +1279,13 @@ pub(crate) fn select_function(
         constraints,
         catalog,
     )?;
+    crate::instruction_selection::selection::auto_vectorize::vectorize_scalar_loops(
+        &mut selected,
+        source,
+        input,
+        constraints,
+        catalog,
+    )?;
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
             "selected block or virtual register ID differs from its position",

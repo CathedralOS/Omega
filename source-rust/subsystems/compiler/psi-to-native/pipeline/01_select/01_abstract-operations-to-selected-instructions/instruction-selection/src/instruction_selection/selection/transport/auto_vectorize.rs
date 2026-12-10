@@ -1,0 +1,2693 @@
+//! Proof-driven auto-vectorization (v1) for canonical counted scalar loops.
+//!
+//! Transforms plain unit-stride elementwise scalar loops over disjoint slices
+//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into a 16-byte SIMD main loop
+//! (`PackedLoad128` -> `Packed*Reg` -> `PackedStore128`, stepping `i += VL`)
+//! followed by the original scalar tail loop for the remaining `0..VL-1`
+//! elements.
+//!
+//! Every transformation is strictly fail-closed on four Stage-03 proof
+//! guarantees:
+//! 1. **Disjointness / non-aliasing:** The single written slice (`dst`) is a
+//!    distinct, Stage-03 exclusively borrowed or owned `PlaceId` from every read
+//!    slice, with a distinct loop-invariant base pointer.
+//! 2. **Proved bounds:** Every load and store in the loop body is a unit-stride
+//!    `slice[i]` access with zero inner-loop bounds traps, guarded by the
+//!    overflow-free vector condition `i < n && (n - i) >= VL`.
+//! 3. **Pure vectorizable element ops:** Every element computation is a pure
+//!    DAG of 128-bit encodable elementwise ops (`u8` add/sub/and/or/xor,
+//!    `i16`/`u16` add/sub/mul/and/or/xor, `i32`/`u32` add/sub/mul/and/or/xor,
+//!    `f32` nearest-even add/sub/mul).
+//! 4. **No side effects / calls / traps:** The loop body contains zero calls,
+//!    traps, atomics, barriers, work settlements, or loop-carried values other
+//!    than the unit-stride induction variable.
+
+use crate::input::BoundExecutionPlan;
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::constraints::row;
+use legalized_operations::LegalizedScalarFunction;
+use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey};
+use selected_instructions::{
+    FrameStorageSlotId, IeeeFloatArithmeticOperation, LocalStorageSlotId, SelectedBlock,
+    SelectedBlockId, SelectedBlockOrigin, SelectedFunction, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+    SelectedInstructionProvenanceData, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+    SelectedMemoryAccessRole, SelectedOperand, SelectedSelectionConstraints, SelectedSuccessor,
+    SelectedSuccessorRole, SelectedTerminator, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+};
+use semantic_vocabulary::{
+    IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType,
+};
+use terminal_psi::StructuralAccess;
+
+/// Dense bitset indexed by `SelectedBlockId`.
+struct BlockSet(Vec<bool>);
+
+impl BlockSet {
+    fn new(len: usize) -> Self {
+        Self(vec![false; len])
+    }
+    fn insert(&mut self, id: SelectedBlockId) {
+        if let Some(slot) = self.0.get_mut(id.0 as usize) {
+            *slot = true;
+        }
+    }
+    fn contains(&self, id: &SelectedBlockId) -> bool {
+        self.0.get(id.0 as usize).copied().unwrap_or(false)
+    }
+}
+
+/// Dense bitset indexed by `VirtualRegisterId`.
+struct VregSet(Vec<bool>);
+
+impl VregSet {
+    fn new(len: usize) -> Self {
+        Self(vec![false; len])
+    }
+    fn insert(&mut self, id: VirtualRegisterId) {
+        if let Some(slot) = self.0.get_mut(id.0 as usize) {
+            *slot = true;
+        }
+    }
+    fn contains(&self, id: &VirtualRegisterId) -> bool {
+        self.0.get(id.0 as usize).copied().unwrap_or(false)
+    }
+}
+
+/// Dense flat table indexed by `VirtualRegisterId`.
+struct VregTable<T>(Vec<Option<T>>);
+
+impl<T: Copy> VregTable<T> {
+    fn new(len: usize) -> Self {
+        Self(vec![None; len])
+    }
+    fn insert(&mut self, id: VirtualRegisterId, value: T) {
+        if let Some(slot) = self.0.get_mut(id.0 as usize) {
+            *slot = Some(value);
+        }
+    }
+    fn get(&self, id: &VirtualRegisterId) -> Option<&T> {
+        self.0.get(id.0 as usize).and_then(Option::as_ref)
+    }
+    fn contains_key(&self, id: &VirtualRegisterId) -> bool {
+        self.get(id).is_some()
+    }
+}
+
+/// Small linear-scan associative table for non-dense keys (typically 1..4 entries).
+struct SmallMap<K, V>(Vec<(K, V)>);
+
+impl<K: PartialEq, V> SmallMap<K, V> {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+    fn insert(&mut self, key: K, value: V) {
+        if let Some(entry) = self.0.iter_mut().find(|(k, _)| *k == key) {
+            entry.1 = value;
+        } else {
+            self.0.push((key, value));
+        }
+    }
+    fn get(&self, key: &K) -> Option<&V> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ElementDomain {
+    Int { elem_size: u8 },
+    Float32,
+}
+
+impl ElementDomain {
+    fn elem_size(self) -> u8 {
+        match self {
+            Self::Int { elem_size } => elem_size,
+            Self::Float32 => 4,
+        }
+    }
+
+    fn vector_lanes(self) -> u64 {
+        16 / u64::from(self.elem_size())
+    }
+
+    fn index_shift(self) -> u8 {
+        match self.elem_size() {
+            1 => 0,
+            2 => 1,
+            4 => 2,
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VectorBinaryOp {
+    AddU8x16,
+    SubU8x16,
+    BitAndU8x16,
+    BitOrU8x16,
+    BitXorU8x16,
+    AddI16x8,
+    SubI16x8,
+    MulI16x8,
+    AddU32x4,
+    SubI32x4,
+    MulI32x4,
+    BitAndU32x4,
+    BitOrU32x4,
+    BitXorU32x4,
+    AddF32x4,
+    SubF32x4,
+    MulF32x4,
+}
+
+impl VectorBinaryOp {
+    fn kind_and_key(
+        self,
+        constraints: &SelectedSelectionConstraints,
+    ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
+        let keys = &constraints.keys;
+        match self {
+            Self::AddU8x16 => Some((
+                SelectedInstructionKind::PackedAddU8x16Reg,
+                keys.packed_add_u8x16_reg?,
+            )),
+            Self::SubU8x16 => Some((
+                SelectedInstructionKind::PackedSubU8x16Reg,
+                keys.packed_sub_u8x16_reg?,
+            )),
+            Self::BitAndU8x16 => Some((
+                SelectedInstructionKind::PackedBitAndU8x16Reg,
+                keys.packed_bit_and_u8x16_reg?,
+            )),
+            Self::BitOrU8x16 => Some((
+                SelectedInstructionKind::PackedBitOrU8x16Reg,
+                keys.packed_bit_or_u8x16_reg?,
+            )),
+            Self::BitXorU8x16 => Some((
+                SelectedInstructionKind::PackedBitXorU64x2Reg,
+                keys.packed_bit_xor_u64x2_reg?,
+            )),
+            Self::AddI16x8 => Some((
+                SelectedInstructionKind::PackedAddI16x8Reg,
+                keys.packed_add_i16x8_reg?,
+            )),
+            Self::SubI16x8 => Some((
+                SelectedInstructionKind::PackedSubI16x8Reg,
+                keys.packed_sub_i16x8_reg?,
+            )),
+            Self::MulI16x8 => Some((
+                SelectedInstructionKind::PackedMulI16x8Reg,
+                keys.packed_mul_i16x8_reg?,
+            )),
+            Self::AddU32x4 => Some((
+                SelectedInstructionKind::PackedAddU32x4Reg,
+                keys.packed_add_u32x4_reg?,
+            )),
+            Self::SubI32x4 => Some((
+                SelectedInstructionKind::PackedSubI32x4Reg,
+                keys.packed_sub_i32x4_reg?,
+            )),
+            Self::MulI32x4 => Some((
+                SelectedInstructionKind::PackedMulI32x4Reg,
+                keys.packed_mul_i32x4_reg?,
+            )),
+            Self::BitAndU32x4 => Some((
+                SelectedInstructionKind::PackedBitAndU32x4Reg,
+                keys.packed_bit_and_u32x4_reg?,
+            )),
+            Self::BitOrU32x4 => Some((
+                SelectedInstructionKind::PackedBitOrU32x4Reg,
+                keys.packed_bit_or_u32x4_reg?,
+            )),
+            Self::BitXorU32x4 => Some((
+                SelectedInstructionKind::PackedBitXorU32x4Reg,
+                keys.packed_bit_xor_u32x4_reg?,
+            )),
+            Self::AddF32x4 => Some((
+                SelectedInstructionKind::PackedAddF32x4Reg,
+                keys.packed_add_f32x4_reg?,
+            )),
+            Self::SubF32x4 => Some((
+                SelectedInstructionKind::PackedSubF32x4Reg,
+                keys.packed_sub_f32x4_reg?,
+            )),
+            Self::MulF32x4 => Some((
+                SelectedInstructionKind::PackedMulF32x4Reg,
+                keys.packed_mul_f32x4_reg?,
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum BasePointerSource {
+    /// Load base pointer from a loop-invariant slice view descriptor (`[desc + 0]`).
+    Descriptor { desc_vreg: VirtualRegisterId },
+    /// Base pointer is already in a loop-invariant GPR.
+    Direct { ptr_vreg: VirtualRegisterId },
+}
+
+impl BasePointerSource {
+    fn root_vreg(self) -> VirtualRegisterId {
+        match self {
+            Self::Descriptor { desc_vreg } => desc_vreg,
+            Self::Direct { ptr_vreg } => ptr_vreg,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum VecDagNode {
+    Load {
+        base: BasePointerSource,
+        place: PlaceId,
+    },
+    Binary {
+        op: VectorBinaryOp,
+        lhs: usize,
+        rhs: usize,
+    },
+}
+
+struct VectorizableLoop {
+    header_block: SelectedBlockId,
+    header_src_block: semantic_vocabulary::BlockId,
+    owner_op: OperationId,
+    iv: VirtualRegisterId,
+    limit: VirtualRegisterId,
+    domain: ElementDomain,
+    dst_base: BasePointerSource,
+    dst_place: PlaceId,
+    dag: Vec<VecDagNode>,
+    store_root: usize,
+}
+
+/// Analyze and auto-vectorize canonical counted scalar loops in `function`.
+pub(crate) fn vectorize_scalar_loops(
+    function: &mut SelectedFunction,
+    source: &LegalizedScalarFunction,
+    legalized: &BoundExecutionPlan<'_>,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    vectorize_scalar_loops_with_policy(
+        function,
+        source.structural.as_ref(),
+        legalized.allow_opportunistic_vector_registers,
+        constraints,
+        catalog,
+    )
+}
+
+fn vectorize_scalar_loops_with_policy(
+    function: &mut SelectedFunction,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    allow_opportunistic_vector_registers: bool,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    if !allow_opportunistic_vector_registers {
+        return Ok(());
+    }
+    let Some(load128_key) = constraints.keys.packed_load_128 else {
+        return Ok(());
+    };
+    let Some(store128_key) = constraints.keys.packed_store_128 else {
+        return Ok(());
+    };
+    let load128_row = row(catalog, load128_key)?;
+    let store128_row = row(catalog, store128_key)?;
+    if load128_row.operands.len() != 2 || store128_row.operands.len() != 2 {
+        return Ok(());
+    }
+    let gpr_class = load128_row.operands[0].class;
+    let vec128_class = load128_row.operands[1].class;
+
+    let initial_block_count = function.blocks.len();
+    let mut candidates = Vec::new();
+    for block_idx in 0..initial_block_count {
+        if let Ok(candidate) = analyze_loop_at_header(function, structural, block_idx, constraints)
+        {
+            candidates.push(candidate);
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(());
+    }
+
+    let mut next_inst_id = function
+        .instructions_and_terminators()
+        .map(|inst| inst.id.0)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+
+    for candidate in candidates {
+        transform_loop(
+            function,
+            &candidate,
+            constraints,
+            catalog,
+            load128_key,
+            store128_key,
+            gpr_class,
+            vec128_class,
+            &mut next_inst_id,
+        )?;
+    }
+
+    Ok(())
+}
+
+/// Extract `(iv, limit, body_edge, exit_edge)` from a counted loop header block.
+fn match_header_branch(
+    block: &SelectedBlock,
+) -> Option<(
+    VirtualRegisterId,
+    VirtualRegisterId,
+    &SelectedSuccessor,
+    &SelectedSuccessor,
+)> {
+    let cmp = block.instructions.last()?;
+    if cmp.kind != SelectedInstructionKind::CompareI64 || cmp.operands.len() != 2 {
+        return None;
+    }
+    let lhs = cmp.operands[0].virtual_register;
+    let rhs = cmp.operands[1].virtual_register;
+    match &block.terminator {
+        SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        } => Some((lhs, rhs, when_less, when_not_less)),
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        } => Some((lhs, rhs, when_less, when_not_less)),
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => Some((rhs, lhs, when_greater, when_less_or_equal)),
+        _ => None,
+    }
+}
+
+/// Verify Stage-03 non-aliasing / disjointness between `dst_place` and all `src_places`.
+fn proves_stage03_disjointness(
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    dst_place: PlaceId,
+    src_places: &[PlaceId],
+) -> bool {
+    if src_places.is_empty() {
+        return false;
+    }
+    // 1. Written place must be strictly distinct from every read place.
+    if src_places.contains(&dst_place) {
+        return false;
+    }
+    let Some(structural) = structural else {
+        return false;
+    };
+
+    // 2. Written place must be a Stage-03 exclusively borrowed or owned parameter
+    //    (either direct MutableBorrow/WriteOnlyBorrow/Owned access, or a mutable
+    //    view descriptor whose structural type carries MutableBorrow/WriteOnlyBorrow).
+    let dst_param = structural
+        .parameters
+        .iter()
+        .find(|p| p.semantic.place == dst_place);
+    let dst_is_exclusive_param = dst_param.is_some_and(|p| {
+        if matches!(
+            p.semantic.access,
+            StructuralAccess::MutableBorrow
+                | StructuralAccess::WriteOnlyBorrow
+                | StructuralAccess::Owned
+        ) {
+            return true;
+        }
+        structural
+            .structural_type(p.semantic.structural_type)
+            .is_some_and(|decl| {
+                matches!(
+                    decl.shape,
+                    terminal_psi::StructuralTypeShape::ElementView {
+                        access: Some(
+                            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                        ),
+                        ..
+                    } | terminal_psi::StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(
+                                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                            ),
+                        } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                            access: Some(
+                                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                            ),
+                            ..
+                        }
+                    )
+                )
+            })
+    });
+    if !dst_is_exclusive_param {
+        return false;
+    }
+
+    // 3. Every read place must be a distinct structural parameter (guaranteed
+    //    non-aliasing with an ExclusiveBorrow/Owned parameter by Stage 03) or
+    //    a distinct declared local place.
+    for &src_place in src_places {
+        let is_param = structural
+            .parameters
+            .iter()
+            .any(|p| p.semantic.place == src_place);
+        let is_local = structural
+            .structural_places
+            .iter()
+            .any(|p| p.id == src_place);
+        if !is_param && !is_local {
+            return false;
+        }
+    }
+    true
+}
+
+/// Resolve the `PlaceId` associated with a memory instruction or its descriptor vreg
+/// (following `CopyI64` forwarding chains across blocks).
+fn resolve_memory_place(
+    function: &SelectedFunction,
+    inst_id: SelectedInstructionId,
+    base: BasePointerSource,
+) -> Option<PlaceId> {
+    if let Some(access) = function.memory_access(inst_id) {
+        return Some(access.place);
+    }
+    let mut cur = base.root_vreg();
+    for _ in 0..8 {
+        if let Some(vreg) = function.virtual_register(cur) {
+            match vreg.origin {
+                VirtualRegisterOrigin::StructuralParameter { place, .. }
+                | VirtualRegisterOrigin::StructuralObservation { place, .. }
+                | VirtualRegisterOrigin::AbiTransport { place, .. } => return Some(place),
+                _ => {}
+            }
+        }
+        // Check if `cur` was defined by a unique `CopyI64` or `Load64 { byte_offset: 0 }`.
+        let mut next = None;
+        for block in function.blocks.iter() {
+            for inst in &block.instructions {
+                if inst.operands.len() == 2
+                    && inst.operands[1].virtual_register == cur
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::Load64 { byte_offset: 0 }
+                    )
+                {
+                    if let Some(access) = function.memory_access(inst.id) {
+                        return Some(access.place);
+                    }
+                    next = Some(inst.operands[0].virtual_register);
+                    break;
+                }
+            }
+            if next.is_some() {
+                break;
+            }
+        }
+        if let Some(n) = next
+            && n != cur
+        {
+            cur = n;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+fn analyze_loop_at_header(
+    function: &SelectedFunction,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    header_idx: usize,
+    constraints: &SelectedSelectionConstraints,
+) -> Result<VectorizableLoop, &'static str> {
+    let header = &function.blocks[header_idx];
+    let SelectedBlockOrigin::Source(header_src_block) = header.origin else {
+        return Err("header_not_source");
+    };
+    let (iv, limit, body_edge, _exit_edge) =
+        match_header_branch(header).ok_or("no_header_branch")?;
+    if iv == limit {
+        return Err("iv_eq_limit");
+    }
+
+    // `iv` and `limit` must be live-in to `header` (not defined inside `header`).
+    for inst in &header.instructions {
+        if inst.vreg_defs().any(|d| d == iv || d == limit) {
+            return Err("iv_or_limit_defined_in_header");
+        }
+    }
+
+    // Walk a linear, branch-free chain of loop body blocks from `body_edge.block`
+    // back to `header.id` (handles both single-block loops and element-view
+    // `body1 -> EdgeTransfer -> body2 -> EdgeTransfer -> header` chains).
+    let mut loop_blocks: Vec<SelectedBlockId> = Vec::new();
+    let mut cur_id = body_edge.block;
+    let mut prev_id = header.id;
+    const MAX_CHAIN_BLOCKS: usize = 8;
+    loop {
+        if cur_id == header.id {
+            break;
+        }
+        if loop_blocks.len() >= MAX_CHAIN_BLOCKS || loop_blocks.contains(&cur_id) {
+            return Err("chain_too_long_or_cycle");
+        }
+        // Verify `cur_id` has a single predecessor (`prev_id`).
+        for block in function.blocks.iter() {
+            for succ in terminator_successors(&block.terminator) {
+                if succ.block == cur_id && block.id != prev_id {
+                    return Err("chain_multi_pred");
+                }
+            }
+        }
+        let blk = function.block(cur_id).ok_or("missing_block")?;
+        let next_id = match &blk.terminator {
+            SelectedTerminator::Jump { successor, .. } => successor.block,
+            _ => return Err("chain_non_jump"),
+        };
+        loop_blocks.push(cur_id);
+        prev_id = cur_id;
+        cur_id = next_id;
+    }
+    if loop_blocks.is_empty() {
+        return Err("empty_chain");
+    }
+
+    let mut loop_block_set = BlockSet::new(function.blocks.len());
+    for &bid in &loop_blocks {
+        loop_block_set.insert(bid);
+    }
+
+    // Collect all virtual registers defined in loop blocks (excluding `iv` itself),
+    // and verify:
+    // - `limit` is never redefined inside the loop,
+    // - NO register defined inside the loop (other than `iv`) is used outside the loop.
+    let vreg_len = function.virtual_registers.len();
+    let mut loop_defs = VregSet::new(vreg_len);
+    for &bid in &loop_blocks {
+        let blk = function.block(bid).ok_or("missing_loop_block")?;
+        for inst in &blk.instructions {
+            for def in inst.vreg_defs() {
+                if def == limit {
+                    return Err("limit_modified");
+                }
+                loop_defs.insert(def);
+            }
+        }
+        let term = terminator_instruction(&blk.terminator);
+        if term.vreg_defs().next().is_some() {
+            return Err("term_defs");
+        }
+    }
+    for block in function.blocks.iter() {
+        if loop_block_set.contains(&block.id) {
+            continue;
+        }
+        for inst in &block.instructions {
+            for used in inst.vreg_uses() {
+                if used != iv && loop_defs.contains(&used) {
+                    return Err("loop_def_live_out");
+                }
+            }
+        }
+        let term = terminator_instruction(&block.terminator);
+        for used in term.vreg_uses() {
+            if used != iv && loop_defs.contains(&used) {
+                return Err("loop_def_live_out_term");
+            }
+        }
+    }
+
+    // Identify loop-local dead stack slots (referenced ONLY inside `loop_block_set`,
+    // never referenced in any block outside the loop).
+    let mut slots_used_outside_loop: Vec<LocalStorageSlotId> = Vec::new();
+    for block in function.blocks.iter() {
+        if loop_block_set.contains(&block.id) {
+            continue;
+        }
+        for inst in &block.instructions {
+            if let Some(slot_ref) = inst.kind.slot_ref() {
+                match slot_ref {
+                    selected_instructions::InstructionSlotRef::Frame(access) => {
+                        if let FrameStorageSlotId::Local(local) = access.slot
+                            && !slots_used_outside_loop.contains(&local)
+                        {
+                            slots_used_outside_loop.push(local);
+                        }
+                    }
+                    selected_instructions::InstructionSlotRef::DedicatedLocal { slot, .. } => {
+                        if !slots_used_outside_loop.contains(&slot) {
+                            slots_used_outside_loop.push(slot);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Collect instructions across the entire linear loop body chain in execution order,
+    // and inspect the backedge `Jump` bindings into `header`.
+    let mut body_insts: Vec<&SelectedInstruction> = Vec::new();
+    for &bid in &loop_blocks {
+        body_insts.extend(
+            function
+                .block(bid)
+                .ok_or("missing_body_blk")?
+                .instructions
+                .iter(),
+        );
+    }
+    let backedge_bindings = match &function
+        .block(*loop_blocks.last().ok_or("empty_chain")?)
+        .ok_or("missing_backedge_blk")?
+        .terminator
+    {
+        SelectedTerminator::Jump { successor, .. } => &successor.bindings,
+        _ => return Err("backedge_not_jump"),
+    };
+
+    // Symbolic tracking across the linear loop body chain:
+    let mut iv_aliases = VregSet::new(vreg_len);
+    iv_aliases.insert(iv);
+    let mut const_vals: VregTable<u64> = VregTable::new(vreg_len);
+    let mut desc_loads: VregTable<(BasePointerSource, Option<PlaceId>)> = VregTable::new(vreg_len);
+    let mut scaled_iv: VregTable<u8> = VregTable::new(vreg_len);
+    let mut indexed_addr: VregTable<(BasePointerSource, Option<PlaceId>, u8)> =
+        VregTable::new(vreg_len);
+    let mut slot_ptr_vregs: VregTable<(LocalStorageSlotId, u32)> = VregTable::new(vreg_len);
+    let mut local_slot_addr: SmallMap<
+        LocalStorageSlotId,
+        (BasePointerSource, Option<PlaceId>, u8),
+    > = SmallMap::new();
+    let mut dag: Vec<VecDagNode> = Vec::new();
+    let mut dag_of: VregTable<usize> = VregTable::new(vreg_len);
+    let mut inferred_elem_size: Option<u8> = None;
+    let mut saw_float_op = false;
+    let mut saw_int_op = false;
+
+    let mut store_info: Option<(BasePointerSource, PlaceId, usize, u8, SelectedInstructionId)> =
+        None;
+    let mut iv_incremented_to: Option<VirtualRegisterId> = None;
+    let mut iv_updated_in_place = false;
+
+    let resolve_base = |vreg: VirtualRegisterId,
+                        desc_loads: &VregTable<(BasePointerSource, Option<PlaceId>)>|
+     -> Option<(BasePointerSource, Option<PlaceId>)> {
+        if let Some(&entry) = desc_loads.get(&vreg) {
+            Some(entry)
+        } else if !loop_defs.contains(&vreg) && vreg != iv {
+            Some((BasePointerSource::Direct { ptr_vreg: vreg }, None))
+        } else {
+            None
+        }
+    };
+
+    let check_elem_size = |inferred: &mut Option<u8>, size: u8| -> bool {
+        if !matches!(size, 1 | 2 | 4) {
+            return false;
+        }
+        if let Some(prev) = *inferred {
+            prev == size
+        } else {
+            *inferred = Some(size);
+            true
+        }
+    };
+
+    let shift_for_size = |size: u8| -> Option<u8> {
+        match size {
+            1 => Some(0),
+            2 => Some(1),
+            4 => Some(2),
+            _ => None,
+        }
+    };
+
+    let body_ok: Option<()> = (|| {
+        for inst in &body_insts {
+            match inst.kind {
+                // 1. CopyI64: track iv aliases, iv backedge update, or transparent value copy.
+                SelectedInstructionKind::CopyI64 => {
+                    if inst.operands.len() != 2 {
+                        return None;
+                    }
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if dst == iv {
+                        if iv_incremented_to == Some(src) && !iv_updated_in_place {
+                            iv_updated_in_place = true;
+                            continue;
+                        }
+                        return None;
+                    }
+                    if iv_aliases.contains(&src) {
+                        iv_aliases.insert(dst);
+                    } else if iv_incremented_to == Some(src) {
+                        iv_incremented_to = Some(dst);
+                    } else if let Some(&node) = dag_of.get(&src) {
+                        dag_of.insert(dst, node);
+                    } else if let Some(&entry) = desc_loads.get(&src) {
+                        desc_loads.insert(dst, entry);
+                    } else if let Some(&entry) = indexed_addr.get(&src) {
+                        indexed_addr.insert(dst, entry);
+                    } else if let Some(&entry) = slot_ptr_vregs.get(&src) {
+                        slot_ptr_vregs.insert(dst, entry);
+                    } else if let Some(&c) = const_vals.get(&src) {
+                        const_vals.insert(dst, c);
+                    } else if !loop_defs.contains(&src) {
+                        // Loop-invariant copy (e.g., parameter forwarding) — harmless if unused or used as base.
+                    } else {
+                        return None;
+                    }
+                }
+
+                // 2. MaterializeI64: track constants (e.g. `1` for `i + 1` or element-ref meta tags).
+                SelectedInstructionKind::MaterializeI64 { value } => {
+                    if inst.operands.len() != 1 {
+                        return None;
+                    }
+                    let dst = inst.operands[0].virtual_register;
+                    let val = match value {
+                        IntegerValue::Unsigned(v) => u64::try_from(v).ok()?,
+                        IntegerValue::Signed(v) if v >= 0 => u64::try_from(v).ok()?,
+                        _ => return None,
+                    };
+                    const_vals.insert(dst, val);
+                }
+
+                // 3. Descriptor base pointer load (`ptr = Load64 { byte_offset: 0 }(desc)`)
+                //    OR reload from a loop-local element-ref slot pointer (`Load64 { 0 }(slot_ptr)`).
+                SelectedInstructionKind::Load64 { byte_offset: 0 } => {
+                    if inst.operands.len() != 2 {
+                        return None;
+                    }
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if let Some(&(local, 0)) = slot_ptr_vregs.get(&src) {
+                        let entry = *local_slot_addr.get(&local)?;
+                        indexed_addr.insert(dst, entry);
+                        continue;
+                    }
+                    if loop_defs.contains(&src) || src == iv {
+                        return None;
+                    }
+                    let base = BasePointerSource::Descriptor { desc_vreg: src };
+                    let place = resolve_memory_place(function, inst.id, base);
+                    desc_loads.insert(dst, (base, place));
+                }
+
+                // 4. Induction variable increment (`i + 1`).
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 } => {
+                    if inst.operands.len() != 2 {
+                        return None;
+                    }
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if iv_aliases.contains(&src) {
+                        if dst == iv {
+                            if iv_updated_in_place {
+                                return None;
+                            }
+                            iv_updated_in_place = true;
+                        } else if iv_incremented_to.is_none() {
+                            iv_incremented_to = Some(dst);
+                        } else {
+                            return None;
+                        }
+                    } else {
+                        return None;
+                    }
+                }
+                SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
+                    if inst.operands.len() != 2 {
+                        return None;
+                    }
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    let is_one = matches!(
+                        immediate,
+                        IntegerValue::Unsigned(1) | IntegerValue::Signed(1)
+                    );
+                    if is_one && iv_aliases.contains(&src) {
+                        if dst == iv {
+                            if iv_updated_in_place {
+                                return None;
+                            }
+                            iv_updated_in_place = true;
+                        } else if iv_incremented_to.is_none() {
+                            iv_incremented_to = Some(dst);
+                        } else {
+                            return None;
+                        }
+                    } else {
+                        return None;
+                    }
+                }
+
+                // 5. Index scaling (`iv << shift`).
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+                    if matches!(shift, 1 | 2)
+                        && inst.operands.len() == 2
+                        && iv_aliases.contains(&inst.operands[0].virtual_register) =>
+                {
+                    scaled_iv.insert(inst.operands[1].virtual_register, shift);
+                }
+
+                // 6. Address arithmetic (`base + (iv << shift)`).
+                SelectedInstructionKind::AddShiftedLeftI64 { shift }
+                    if matches!(shift, 1 | 2) && inst.operands.len() == 3 =>
+                {
+                    let base_reg = inst.operands[0].virtual_register;
+                    let idx_reg = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if !iv_aliases.contains(&idx_reg) {
+                        return None;
+                    }
+                    let (base, place) = resolve_base(base_reg, &desc_loads)?;
+                    indexed_addr.insert(dst, (base, place, shift));
+                }
+                SelectedInstructionKind::ShiftedAluI64 {
+                    op: selected_instructions::ShiftedAluOp::Add,
+                    shift_kind: selected_instructions::ShiftDirection::Left,
+                    shift,
+                } if matches!(shift, 1 | 2) && inst.operands.len() == 3 => {
+                    let base_reg = inst.operands[0].virtual_register;
+                    let idx_reg = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if !iv_aliases.contains(&idx_reg) {
+                        return None;
+                    }
+                    let (base, place) = resolve_base(base_reg, &desc_loads)?;
+                    indexed_addr.insert(dst, (base, place, shift));
+                }
+                SelectedInstructionKind::ByteViewAddress if inst.operands.len() == 3 => {
+                    let lhs = inst.operands[0].virtual_register;
+                    let rhs = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if let Some((base, place, shift)) = match_base_plus_index(
+                        lhs,
+                        rhs,
+                        &iv_aliases,
+                        &scaled_iv,
+                        &desc_loads,
+                        &loop_defs,
+                        iv,
+                    ) {
+                        indexed_addr.insert(dst, (base, place, shift));
+                    } else {
+                        return None;
+                    }
+                }
+
+                // 7. Loop-local dead element-reference stack slot addressing, writes, and reads.
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(local),
+                    byte_offset,
+                } if !slots_used_outside_loop.contains(&local) && inst.operands.len() == 1 => {
+                    slot_ptr_vregs.insert(inst.operands[0].virtual_register, (local, byte_offset));
+                }
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(local),
+                    byte_offset,
+                } if !slots_used_outside_loop.contains(&local) && !inst.operands.is_empty() => {
+                    let val = inst.operands[0].virtual_register;
+                    if byte_offset == 0 {
+                        let entry = *indexed_addr.get(&val)?;
+                        local_slot_addr.insert(local, entry);
+                    } else if byte_offset == 8 && const_vals.contains_key(&val) {
+                        // Metadata word of temporary element-reference descriptor — dead outside loop.
+                    } else {
+                        return None;
+                    }
+                }
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size: 8,
+                } if inst.operands.len() == 2
+                    && slot_ptr_vregs.contains_key(&inst.operands[0].virtual_register) =>
+                {
+                    let (local, base_off) =
+                        *slot_ptr_vregs.get(&inst.operands[0].virtual_register)?;
+                    let total_off = base_off.checked_add(byte_offset)?;
+                    let val = inst.operands[1].virtual_register;
+                    if total_off == 0 {
+                        let entry = *indexed_addr.get(&val)?;
+                        local_slot_addr.insert(local, entry);
+                    } else if total_off == 8 && const_vals.contains_key(&val) {
+                        // Metadata word of temporary element-reference descriptor — dead outside loop.
+                    } else {
+                        return None;
+                    }
+                }
+                SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(local),
+                    byte_offset: 0,
+                } if !slots_used_outside_loop.contains(&local) && inst.operands.len() == 1 => {
+                    let dst = inst.operands[0].virtual_register;
+                    let entry = *local_slot_addr.get(&local)?;
+                    indexed_addr.insert(dst, entry);
+                }
+
+                // 8. Unit-stride element loads.
+                SelectedInstructionKind::Load8Indexed
+                | SelectedInstructionKind::Load16Indexed
+                | SelectedInstructionKind::Load32Indexed => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    let elem_size = match inst.kind {
+                        SelectedInstructionKind::Load8Indexed => 1,
+                        SelectedInstructionKind::Load16Indexed => 2,
+                        SelectedInstructionKind::Load32Indexed => 4,
+                        _ => unreachable!(),
+                    };
+                    if !check_elem_size(&mut inferred_elem_size, elem_size) {
+                        return None;
+                    }
+                    let base_reg = inst.operands[0].virtual_register;
+                    let idx_reg = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if !iv_aliases.contains(&idx_reg) {
+                        return None;
+                    }
+                    let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                    let place =
+                        desc_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Load { base, place });
+                    dag_of.insert(dst, node_idx);
+                }
+                SelectedInstructionKind::LoadIndexed {
+                    byte_offset: 0,
+                    byte_size,
+                    scale,
+                    ..
+                } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    if !check_elem_size(&mut inferred_elem_size, byte_size) {
+                        return None;
+                    }
+                    let base_reg = inst.operands[0].virtual_register;
+                    let idx_reg = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if !iv_aliases.contains(&idx_reg) {
+                        return None;
+                    }
+                    let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                    let place =
+                        desc_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Load { base, place });
+                    dag_of.insert(dst, node_idx);
+                }
+                SelectedInstructionKind::Load8 { byte_offset: 0 }
+                | SelectedInstructionKind::Load16 { byte_offset: 0 }
+                | SelectedInstructionKind::Load32 { byte_offset: 0 } => {
+                    if inst.operands.len() != 2 {
+                        return None;
+                    }
+                    let elem_size = match inst.kind {
+                        SelectedInstructionKind::Load8 { .. } => 1,
+                        SelectedInstructionKind::Load16 { .. } => 2,
+                        SelectedInstructionKind::Load32 { .. } => 4,
+                        _ => unreachable!(),
+                    };
+                    if !check_elem_size(&mut inferred_elem_size, elem_size) {
+                        return None;
+                    }
+                    let addr = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    let (base, addr_place, shift) = *indexed_addr.get(&addr)?;
+                    if Some(shift) != shift_for_size(elem_size) {
+                        return None;
+                    }
+                    let place =
+                        addr_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Load { base, place });
+                    dag_of.insert(dst, node_idx);
+                }
+
+                // 9. Transparent extensions and float register bridges.
+                SelectedInstructionKind::ZeroExtendU8
+                | SelectedInstructionKind::SignExtendI8
+                | SelectedInstructionKind::ZeroExtendU16
+                | SelectedInstructionKind::SignExtendI16
+                | SelectedInstructionKind::ZeroExtendU32
+                | SelectedInstructionKind::SignExtendI32
+                | SelectedInstructionKind::ExtendIntegerWord(_)
+                | SelectedInstructionKind::BitsToFloat32
+                | SelectedInstructionKind::Float32ToBits
+                | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                | SelectedInstructionKind::PackedToGpr64
+                | SelectedInstructionKind::CopyFloat64
+                | SelectedInstructionKind::Float64ToVector128
+                | SelectedInstructionKind::Vector128ToFloat64 => {
+                    if inst.operands.len() != 2 {
+                        return None;
+                    }
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    let node = *dag_of.get(&src)?;
+                    dag_of.insert(dst, node);
+                }
+                SelectedInstructionKind::BitwiseAndI64Mask { width }
+                    if inst.operands.len() == 2
+                        && inferred_elem_size
+                            .is_some_and(|e| u16::from(width) == u16::from(e) * 8) =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    let node = *dag_of.get(&src)?;
+                    dag_of.insert(dst, node);
+                }
+
+                // 10. Pure integer binary operations (also handle address add and `iv + 1`).
+                SelectedInstructionKind::WrappingAddI64
+                | SelectedInstructionKind::ExactAddI64 { .. } => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    let lhs = inst.operands[0].virtual_register;
+                    let rhs = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    // Case A: `iv + 1`
+                    if (iv_aliases.contains(&lhs) && const_vals.get(&rhs) == Some(&1))
+                        || (iv_aliases.contains(&rhs) && const_vals.get(&lhs) == Some(&1))
+                    {
+                        if dst == iv {
+                            if iv_updated_in_place {
+                                return None;
+                            }
+                            iv_updated_in_place = true;
+                        } else if iv_incremented_to.is_none() {
+                            iv_incremented_to = Some(dst);
+                        } else {
+                            return None;
+                        }
+                        continue;
+                    }
+                    // Case B: address calculation `base + iv` or `base + (iv << shift)`
+                    if let Some((base, place, shift)) = match_base_plus_index(
+                        lhs,
+                        rhs,
+                        &iv_aliases,
+                        &scaled_iv,
+                        &desc_loads,
+                        &loop_defs,
+                        iv,
+                    ) {
+                        indexed_addr.insert(dst, (base, place, shift));
+                        continue;
+                    }
+                    // Case C: elementwise vector addition
+                    let (&l_node, &r_node) = (dag_of.get(&lhs)?, dag_of.get(&rhs)?);
+                    let elem_size = inferred_elem_size?;
+                    let op = match elem_size {
+                        1 => VectorBinaryOp::AddU8x16,
+                        2 => VectorBinaryOp::AddI16x8,
+                        4 => VectorBinaryOp::AddU32x4,
+                        _ => return None,
+                    };
+                    saw_int_op = true;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Binary {
+                        op,
+                        lhs: l_node,
+                        rhs: r_node,
+                    });
+                    dag_of.insert(dst, node_idx);
+                }
+                SelectedInstructionKind::WrappingSubtractI64
+                | SelectedInstructionKind::ExactSubtractI64 { .. } => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    let (&l_node, &r_node) = (
+                        dag_of.get(&inst.operands[0].virtual_register)?,
+                        dag_of.get(&inst.operands[1].virtual_register)?,
+                    );
+                    let dst = inst.operands[2].virtual_register;
+                    let elem_size = inferred_elem_size?;
+                    let op = match elem_size {
+                        1 => VectorBinaryOp::SubU8x16,
+                        2 => VectorBinaryOp::SubI16x8,
+                        4 => VectorBinaryOp::SubI32x4,
+                        _ => return None,
+                    };
+                    saw_int_op = true;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Binary {
+                        op,
+                        lhs: l_node,
+                        rhs: r_node,
+                    });
+                    dag_of.insert(dst, node_idx);
+                }
+                SelectedInstructionKind::WrappingMultiplyI64
+                | SelectedInstructionKind::ExactMultiplyI64 { .. } => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    let (&l_node, &r_node) = (
+                        dag_of.get(&inst.operands[0].virtual_register)?,
+                        dag_of.get(&inst.operands[1].virtual_register)?,
+                    );
+                    let dst = inst.operands[2].virtual_register;
+                    let elem_size = inferred_elem_size?;
+                    let op = match elem_size {
+                        2 => VectorBinaryOp::MulI16x8,
+                        4 => VectorBinaryOp::MulI32x4,
+                        _ => return None,
+                    };
+                    saw_int_op = true;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Binary {
+                        op,
+                        lhs: l_node,
+                        rhs: r_node,
+                    });
+                    dag_of.insert(dst, node_idx);
+                }
+                SelectedInstructionKind::BitwiseAndI64 => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    let (&l_node, &r_node) = (
+                        dag_of.get(&inst.operands[0].virtual_register)?,
+                        dag_of.get(&inst.operands[1].virtual_register)?,
+                    );
+                    let dst = inst.operands[2].virtual_register;
+                    let elem_size = inferred_elem_size?;
+                    let op = match elem_size {
+                        1 | 2 => VectorBinaryOp::BitAndU8x16,
+                        4 => VectorBinaryOp::BitAndU32x4,
+                        _ => return None,
+                    };
+                    saw_int_op = true;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Binary {
+                        op,
+                        lhs: l_node,
+                        rhs: r_node,
+                    });
+                    dag_of.insert(dst, node_idx);
+                }
+                SelectedInstructionKind::BitwiseOrI64 => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    let (&l_node, &r_node) = (
+                        dag_of.get(&inst.operands[0].virtual_register)?,
+                        dag_of.get(&inst.operands[1].virtual_register)?,
+                    );
+                    let dst = inst.operands[2].virtual_register;
+                    let elem_size = inferred_elem_size?;
+                    let op = match elem_size {
+                        1 | 2 => VectorBinaryOp::BitOrU8x16,
+                        4 => VectorBinaryOp::BitOrU32x4,
+                        _ => return None,
+                    };
+                    saw_int_op = true;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Binary {
+                        op,
+                        lhs: l_node,
+                        rhs: r_node,
+                    });
+                    dag_of.insert(dst, node_idx);
+                }
+                SelectedInstructionKind::BitwiseXorI64 => {
+                    if inst.operands.len() != 3 {
+                        return None;
+                    }
+                    let (&l_node, &r_node) = (
+                        dag_of.get(&inst.operands[0].virtual_register)?,
+                        dag_of.get(&inst.operands[1].virtual_register)?,
+                    );
+                    let dst = inst.operands[2].virtual_register;
+                    let elem_size = inferred_elem_size?;
+                    let op = match elem_size {
+                        1 | 2 => VectorBinaryOp::BitXorU8x16,
+                        4 => VectorBinaryOp::BitXorU32x4,
+                        _ => return None,
+                    };
+                    saw_int_op = true;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Binary {
+                        op,
+                        lhs: l_node,
+                        rhs: r_node,
+                    });
+                    dag_of.insert(dst, node_idx);
+                }
+
+                // 11. Pure IEEE-754 f32 binary operations.
+                SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
+                | SelectedInstructionKind::ScalarFloatBinaryReg { form }
+                    if form.format == IeeeFloatFormat::Binary32 =>
+                {
+                    if inst.operands.len() != 3 || inferred_elem_size != Some(4) {
+                        return None;
+                    }
+                    let (&l_node, &r_node) = (
+                        dag_of.get(&inst.operands[0].virtual_register)?,
+                        dag_of.get(&inst.operands[1].virtual_register)?,
+                    );
+                    let dst = inst.operands[2].virtual_register;
+                    let op = match form.operation {
+                        IeeeFloatArithmeticOperation::Add => VectorBinaryOp::AddF32x4,
+                        IeeeFloatArithmeticOperation::Subtract => VectorBinaryOp::SubF32x4,
+                        IeeeFloatArithmeticOperation::Multiply => VectorBinaryOp::MulF32x4,
+                        _ => return None,
+                    };
+                    saw_float_op = true;
+                    let node_idx = dag.len();
+                    dag.push(VecDagNode::Binary {
+                        op,
+                        lhs: l_node,
+                        rhs: r_node,
+                    });
+                    dag_of.insert(dst, node_idx);
+                }
+
+                // 12. Single unit-stride element store.
+                SelectedInstructionKind::StoreIndexed {
+                    byte_offset: 0,
+                    byte_size,
+                    scale,
+                } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
+                    if store_info.is_some() || inst.operands.len() != 3 {
+                        return None;
+                    }
+                    if !check_elem_size(&mut inferred_elem_size, byte_size) {
+                        return None;
+                    }
+                    let base_reg = inst.operands[0].virtual_register;
+                    let idx_reg = inst.operands[1].virtual_register;
+                    let val_reg = inst.operands[2].virtual_register;
+                    if !iv_aliases.contains(&idx_reg) {
+                        return None;
+                    }
+                    let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                    let place =
+                        desc_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let val_node = *dag_of.get(&val_reg)?;
+                    store_info = Some((base, place, val_node, byte_size, inst.id));
+                }
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size,
+                } if matches!(byte_size, 1 | 2 | 4) => {
+                    if store_info.is_some() || inst.operands.len() != 2 {
+                        return None;
+                    }
+                    if !check_elem_size(&mut inferred_elem_size, byte_size) {
+                        return None;
+                    }
+                    let addr = inst.operands[0].virtual_register;
+                    let val_reg = inst.operands[1].virtual_register;
+                    let (base, addr_place, shift) = *indexed_addr.get(&addr)?;
+                    if Some(shift) != shift_for_size(byte_size) {
+                        return None;
+                    }
+                    let place =
+                        addr_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let val_node = *dag_of.get(&val_reg)?;
+                    store_info = Some((base, place, val_node, byte_size, inst.id));
+                }
+
+                // Anything else (calls, traps, atomics, barriers, unknown ops): fail closed!
+                _ => return None,
+            }
+        }
+        Some(())
+    })();
+    if body_ok.is_none() {
+        return Err("body_inst_rejected");
+    }
+
+    // Check backedge `Jump` value-transport bindings (SSA block-parameter handoff
+    // for `iv`, and reject any other loop-carried mutated parameter).
+    for binding in backedge_bindings {
+        if let selected_instructions::SelectedValueTransport::Registers {
+            parameter,
+            argument,
+        } = binding.transport
+        {
+            if parameter == iv {
+                if iv_incremented_to == Some(argument) && !iv_updated_in_place {
+                    iv_updated_in_place = true;
+                } else {
+                    return Err("backedge_iv_mismatch");
+                }
+            } else if parameter != argument {
+                return Err("extra_loop_carried_param");
+            }
+        }
+    }
+
+    // Must have updated `iv` exactly once by `+1`, have exactly one store, and at least one op.
+    if !iv_updated_in_place {
+        return Err("iv_not_updated_in_place");
+    }
+    let (dst_base, dst_place, store_root, elem_size, _store_inst_id) =
+        store_info.ok_or("no_store")?;
+    if saw_float_op && saw_int_op {
+        return Err("mixed_float_int");
+    }
+    let domain = if saw_float_op {
+        if elem_size != 4 {
+            return Err("float_non_4byte");
+        }
+        ElementDomain::Float32
+    } else {
+        ElementDomain::Int { elem_size }
+    };
+
+    // Require at least one binary vector op (or pure memcpy-like copy is also fine if needed,
+    // but verify every op in the DAG is encodable on this target).
+    let mut src_places = Vec::new();
+    let mut has_binary_op = false;
+    for node in &dag {
+        match node {
+            VecDagNode::Load { base, place } => {
+                if base.root_vreg() == dst_base.root_vreg() {
+                    return Err("same_base_vreg");
+                }
+                src_places.push(*place);
+            }
+            VecDagNode::Binary { op, .. } => {
+                op.kind_and_key(constraints).ok_or("missing_simd_key")?;
+                has_binary_op = true;
+            }
+        }
+    }
+    if !has_binary_op {
+        return Err("no_binary_op");
+    }
+
+    // Guarantee 1: Stage-03 non-aliasing / disjointness proof.
+    if !proves_stage03_disjointness(structural, dst_place, &src_places) {
+        return Err("disjointness_unproven");
+    }
+
+    // Pick a valid `OperationId` for `SelectedBlockOrigin::Operation` / `OperationContinuation`.
+    let owner_op = header
+        .instructions
+        .iter()
+        .chain(std::iter::once(terminator_instruction(&header.terminator)))
+        .chain(body_insts.iter().copied())
+        .find_map(|inst| inst.provenance.operations.first().copied())
+        .ok_or("no_owner_op")?;
+
+    Ok(VectorizableLoop {
+        header_block: header.id,
+        header_src_block,
+        owner_op,
+        iv,
+        limit,
+        domain,
+        dst_base,
+        dst_place,
+        dag,
+        store_root,
+    })
+}
+
+fn match_base_plus_index(
+    lhs: VirtualRegisterId,
+    rhs: VirtualRegisterId,
+    iv_aliases: &VregSet,
+    scaled_iv: &VregTable<u8>,
+    desc_loads: &VregTable<(BasePointerSource, Option<PlaceId>)>,
+    loop_defs: &VregSet,
+    iv: VirtualRegisterId,
+) -> Option<(BasePointerSource, Option<PlaceId>, u8)> {
+    let try_pair = |base_reg: VirtualRegisterId, idx_reg: VirtualRegisterId| {
+        let shift = if iv_aliases.contains(&idx_reg) {
+            0
+        } else {
+            *scaled_iv.get(&idx_reg)?
+        };
+        let (base, place) = if let Some(&entry) = desc_loads.get(&base_reg) {
+            entry
+        } else if !loop_defs.contains(&base_reg) && base_reg != iv {
+            (BasePointerSource::Direct { ptr_vreg: base_reg }, None)
+        } else {
+            return None;
+        };
+        Some((base, place, shift))
+    };
+    try_pair(lhs, rhs).or_else(|| try_pair(rhs, lhs))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transform_loop(
+    function: &mut SelectedFunction,
+    lp: &VectorizableLoop,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    load128_key: RegisterConstraintKey,
+    store128_key: RegisterConstraintKey,
+    gpr_class: RegisterClassId,
+    vec128_class: RegisterClassId,
+    next_inst_id: &mut u32,
+) -> Result<(), SelectedInstructionError> {
+    let vl = lp.domain.vector_lanes();
+    let shift = lp.domain.index_shift();
+    let op_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        operations: vec![lp.owner_op],
+        edges: Vec::new(),
+        work: Vec::new(),
+        obligations: Vec::new(),
+        values: Vec::new(),
+    });
+
+    let u64_ty = ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 64)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let vec128_ty = ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 128)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+
+    let alloc_inst = |next_id: &mut u32| -> SelectedInstructionId {
+        let id = SelectedInstructionId(*next_id);
+        *next_id = next_id.saturating_add(1);
+        id
+    };
+    let push_vreg = |function: &mut SelectedFunction,
+                     class: RegisterClassId,
+                     scalar_type: ScalarType,
+                     instruction: SelectedInstructionId,
+                     operand: u16|
+     -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let id = VirtualRegisterId(
+            function
+                .virtual_registers
+                .len()
+                .try_into()
+                .map_err(|_| SelectedInstructionError::custody())?,
+        );
+        function.virtual_registers.push(VirtualRegister {
+            id,
+            scalar_type,
+            class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        Ok(id)
+    };
+
+    let op_cont_edge = |target_block: SelectedBlockId| SelectedSuccessor {
+        block: target_block,
+        source_target: lp.header_src_block,
+        psi_edge: None,
+        role: SelectedSuccessorRole::OperationContinuation {
+            operation: lp.owner_op,
+        },
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+
+    // Reserve block IDs in dense order:
+    //   scalar_header = base + 0
+    //   vec_guard     = base + 1
+    //   vec_preheader = base + 2
+    //   vec_body      = base + 3
+    let base_block_idx = function.blocks.len();
+    let scalar_header_id = SelectedBlockId(
+        base_block_idx
+            .try_into()
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let vec_guard_id = SelectedBlockId(scalar_header_id.0 + 1);
+    let vec_preheader_id = SelectedBlockId(scalar_header_id.0 + 2);
+    let vec_body_id = SelectedBlockId(scalar_header_id.0 + 3);
+
+    // 1. Move original `header` contents into `scalar_header`, and rewrite `header`
+    //    to branch to `scalar_header` when `iv >= limit`, falling through to `vec_guard`.
+    let header_cmp_id = alloc_inst(next_inst_id);
+    let header_cmp = build_inst(
+        header_cmp_id,
+        SelectedInstructionKind::CompareI64,
+        constraints.keys.compare_i64,
+        &[lp.iv, lp.limit],
+        catalog,
+        op_prov.clone(),
+    )?;
+    let header_br_id = alloc_inst(next_inst_id);
+    let header_br = build_inst(
+        header_br_id,
+        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+        constraints.keys.conditional_branch,
+        &[],
+        catalog,
+        op_prov.clone(),
+    )?;
+    let new_header_term = SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+        instruction: header_br,
+        when_not_less: op_cont_edge(scalar_header_id),
+        when_less: op_cont_edge(vec_guard_id),
+    };
+
+    let header_mut = function
+        .block_mut(lp.header_block)
+        .ok_or_else(SelectedInstructionError::custody)?;
+    let orig_header_insts = std::mem::replace(&mut header_mut.instructions, vec![header_cmp]);
+    let orig_header_term = std::mem::replace(&mut header_mut.terminator, new_header_term);
+
+    let op_origin = SelectedBlockOrigin::Operation {
+        source: lp.header_src_block,
+        operation: lp.owner_op,
+    };
+
+    let scalar_header = SelectedBlock {
+        id: scalar_header_id,
+        origin: op_origin,
+        instructions: orig_header_insts,
+        terminator: orig_header_term,
+    };
+
+    // 2. Build `vec_guard`: since `iv < limit`, `rem = limit - iv` cannot underflow;
+    //    if `rem >= VL` enter `vec_preheader`, else jump to `scalar_header`.
+    let rem_id = alloc_inst(next_inst_id);
+    let rem_vreg = push_vreg(function, gpr_class, u64_ty, rem_id, 2)?;
+    let rem_inst = build_inst(
+        rem_id,
+        SelectedInstructionKind::WrappingSubtractI64,
+        constraints.keys.subtract_i64,
+        &[lp.limit, lp.iv, rem_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    let guard_cmp_id = alloc_inst(next_inst_id);
+    let guard_cmp = build_inst(
+        guard_cmp_id,
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(u128::from(vl)),
+        },
+        constraints.keys.compare_i64_immediate,
+        &[rem_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    let guard_br_id = alloc_inst(next_inst_id);
+    let guard_br = build_inst(
+        guard_br_id,
+        SelectedInstructionKind::ConditionalBranchU64LessThan,
+        constraints.keys.conditional_branch,
+        &[],
+        catalog,
+        op_prov.clone(),
+    )?;
+    let vec_guard = SelectedBlock {
+        id: vec_guard_id,
+        origin: op_origin,
+        instructions: vec![rem_inst, guard_cmp],
+        terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+            instruction: guard_br,
+            when_less: op_cont_edge(scalar_header_id),
+            when_not_less: op_cont_edge(vec_preheader_id),
+        },
+    };
+
+    // 3. Build `vec_preheader`: materialize `VL` once and load each distinct slice
+    //    descriptor base pointer ONCE before entering `vec_body`.
+    let mut preheader_insts = Vec::new();
+    let vl_mat_id = alloc_inst(next_inst_id);
+    let vl_vreg = push_vreg(function, gpr_class, u64_ty, vl_mat_id, 0)?;
+    let vl_mat_inst = build_inst(
+        vl_mat_id,
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(u128::from(vl)),
+        },
+        constraints.keys.materialize_i64,
+        &[vl_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    preheader_insts.push(vl_mat_inst);
+    let mut base_ptr_map: SmallMap<BasePointerSource, VirtualRegisterId> = SmallMap::new();
+    let mut needed_bases: Vec<BasePointerSource> = Vec::new();
+    for node in &lp.dag {
+        if let VecDagNode::Load { base, .. } = node
+            && !needed_bases.contains(base)
+        {
+            needed_bases.push(*base);
+        }
+    }
+    if !needed_bases.contains(&lp.dst_base) {
+        needed_bases.push(lp.dst_base);
+    }
+    for base in needed_bases {
+        match base {
+            BasePointerSource::Direct { ptr_vreg } => {
+                base_ptr_map.insert(base, ptr_vreg);
+            }
+            BasePointerSource::Descriptor { desc_vreg } => {
+                let load64_key = constraints
+                    .keys
+                    .load64
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                let ld_id = alloc_inst(next_inst_id);
+                let ptr_vreg = push_vreg(function, gpr_class, u64_ty, ld_id, 1)?;
+                let ld_inst = build_inst(
+                    ld_id,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    load64_key,
+                    &[desc_vreg, ptr_vreg],
+                    catalog,
+                    op_prov.clone(),
+                )?;
+                preheader_insts.push(ld_inst);
+                base_ptr_map.insert(base, ptr_vreg);
+            }
+        }
+    }
+    let preheader_jmp_id = alloc_inst(next_inst_id);
+    let preheader_jmp = build_inst(
+        preheader_jmp_id,
+        SelectedInstructionKind::Jump,
+        constraints.keys.jump,
+        &[],
+        catalog,
+        op_prov.clone(),
+    )?;
+    let vec_preheader = SelectedBlock {
+        id: vec_preheader_id,
+        origin: op_origin,
+        instructions: preheader_insts,
+        terminator: SelectedTerminator::Jump {
+            instruction: preheader_jmp,
+            successor: op_cont_edge(vec_body_id),
+        },
+    };
+
+    // 4. Build `vec_body`: 16-byte SIMD load -> elementwise op DAG -> 16-byte SIMD store,
+    //    then `iv += VL` and branch back to `vec_body` while `limit - iv >= VL`.
+    let mut body_insts = Vec::new();
+    let byte_off_vreg = if shift == 0 {
+        lp.iv
+    } else {
+        let shl_id = alloc_inst(next_inst_id);
+        let off_vreg = push_vreg(function, gpr_class, u64_ty, shl_id, 1)?;
+        let shl_inst = build_inst(
+            shl_id,
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+            constraints.keys.extend_integer_word,
+            &[lp.iv, off_vreg],
+            catalog,
+            op_prov.clone(),
+        )?;
+        body_insts.push(shl_inst);
+        off_vreg
+    };
+
+    let mut dag_vregs: Vec<VirtualRegisterId> = Vec::with_capacity(lp.dag.len());
+    for node in &lp.dag {
+        match node {
+            VecDagNode::Load { base, place } => {
+                let base_ptr = *base_ptr_map
+                    .get(base)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                let addr_id = alloc_inst(next_inst_id);
+                let addr_vreg = push_vreg(function, gpr_class, u64_ty, addr_id, 2)?;
+                let addr_inst = build_inst(
+                    addr_id,
+                    SelectedInstructionKind::WrappingAddI64,
+                    constraints.keys.add_i64,
+                    &[base_ptr, byte_off_vreg, addr_vreg],
+                    catalog,
+                    op_prov.clone(),
+                )?;
+                body_insts.push(addr_inst);
+
+                let ld_id = alloc_inst(next_inst_id);
+                let vec_vreg = push_vreg(function, vec128_class, vec128_ty, ld_id, 1)?;
+                let ld_inst = build_inst(
+                    ld_id,
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                    load128_key,
+                    &[addr_vreg, vec_vreg],
+                    catalog,
+                    op_prov.clone(),
+                )?;
+                body_insts.push(ld_inst);
+                function.memory_accesses.push(SelectedMemoryAccess {
+                    instruction: ld_id,
+                    origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
+                    place: *place,
+                    byte_offset: 0,
+                    byte_count: 16,
+                    role: SelectedMemoryAccessRole::ReadPlace,
+                });
+                dag_vregs.push(vec_vreg);
+            }
+            VecDagNode::Binary { op, lhs, rhs } => {
+                let (kind, key) = op
+                    .kind_and_key(constraints)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                let vlhs = dag_vregs[*lhs];
+                let vrhs = dag_vregs[*rhs];
+                let op_id = alloc_inst(next_inst_id);
+                let vres = push_vreg(function, vec128_class, vec128_ty, op_id, 2)?;
+                let op_inst = build_inst(
+                    op_id,
+                    kind,
+                    key,
+                    &[vlhs, vrhs, vres],
+                    catalog,
+                    op_prov.clone(),
+                )?;
+                body_insts.push(op_inst);
+                dag_vregs.push(vres);
+            }
+        }
+    }
+
+    let dst_base_ptr = *base_ptr_map
+        .get(&lp.dst_base)
+        .ok_or_else(SelectedInstructionError::custody)?;
+    let dst_addr_id = alloc_inst(next_inst_id);
+    let dst_addr_vreg = push_vreg(function, gpr_class, u64_ty, dst_addr_id, 2)?;
+    let dst_addr_inst = build_inst(
+        dst_addr_id,
+        SelectedInstructionKind::WrappingAddI64,
+        constraints.keys.add_i64,
+        &[dst_base_ptr, byte_off_vreg, dst_addr_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    body_insts.push(dst_addr_inst);
+
+    let store_val_vreg = dag_vregs[lp.store_root];
+    let st_id = alloc_inst(next_inst_id);
+    let st_inst = build_inst(
+        st_id,
+        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+        store128_key,
+        &[dst_addr_vreg, store_val_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    body_insts.push(st_inst);
+    function.memory_accesses.push(SelectedMemoryAccess {
+        instruction: st_id,
+        origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
+        place: lp.dst_place,
+        byte_offset: 0,
+        byte_count: 16,
+        role: SelectedMemoryAccessRole::WritePlace,
+    });
+
+    // Advance `iv += VL`.
+    let iv_add_id = alloc_inst(next_inst_id);
+    let iv_next_vreg = push_vreg(function, gpr_class, u64_ty, iv_add_id, 2)?;
+    let iv_add_inst = build_inst(
+        iv_add_id,
+        SelectedInstructionKind::WrappingAddI64,
+        constraints.keys.add_i64,
+        &[lp.iv, vl_vreg, iv_next_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    body_insts.push(iv_add_inst);
+
+    let iv_copy_id = alloc_inst(next_inst_id);
+    let iv_copy_inst = build_inst(
+        iv_copy_id,
+        SelectedInstructionKind::CopyI64,
+        constraints.keys.copy_i64,
+        &[iv_next_vreg, lp.iv],
+        catalog,
+        op_prov.clone(),
+    )?;
+    body_insts.push(iv_copy_inst);
+
+    // Overflow-free loop check: `rem_next = limit - iv; rem_next >= VL`.
+    let rem_next_id = alloc_inst(next_inst_id);
+    let rem_next_vreg = push_vreg(function, gpr_class, u64_ty, rem_next_id, 2)?;
+    let rem_next_inst = build_inst(
+        rem_next_id,
+        SelectedInstructionKind::WrappingSubtractI64,
+        constraints.keys.subtract_i64,
+        &[lp.limit, lp.iv, rem_next_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    body_insts.push(rem_next_inst);
+
+    let loop_cmp_id = alloc_inst(next_inst_id);
+    let loop_cmp = build_inst(
+        loop_cmp_id,
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(u128::from(vl)),
+        },
+        constraints.keys.compare_i64_immediate,
+        &[rem_next_vreg],
+        catalog,
+        op_prov.clone(),
+    )?;
+    body_insts.push(loop_cmp);
+
+    let loop_br_id = alloc_inst(next_inst_id);
+    let loop_br = build_inst(
+        loop_br_id,
+        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+        constraints.keys.conditional_branch,
+        &[],
+        catalog,
+        op_prov,
+    )?;
+    let vec_body = SelectedBlock {
+        id: vec_body_id,
+        origin: op_origin,
+        instructions: body_insts,
+        terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            instruction: loop_br,
+            when_not_less: op_cont_edge(vec_body_id),
+            when_less: op_cont_edge(scalar_header_id),
+        },
+    };
+
+    function.blocks.push(scalar_header);
+    function.blocks.push(vec_guard);
+    function.blocks.push(vec_preheader);
+    function.blocks.push(vec_body);
+
+    Ok(())
+}
+
+fn build_inst(
+    id: SelectedInstructionId,
+    kind: SelectedInstructionKind,
+    key: RegisterConstraintKey,
+    vregs: &[VirtualRegisterId],
+    catalog: &PreparedRegisterConstraintCatalog,
+    provenance: SelectedInstructionProvenance,
+) -> Result<SelectedInstruction, SelectedInstructionError> {
+    let constraint_row = row(catalog, key)?;
+    if constraint_row.operands.len() != vregs.len() {
+        return Err(SelectedInstructionError::custody());
+    }
+    let operands = constraint_row
+        .operands
+        .iter()
+        .zip(vregs.iter())
+        .map(|(spec, &virtual_register)| SelectedOperand {
+            operand: spec.operand,
+            virtual_register,
+            access: spec.access,
+            class: spec.class,
+            fixed_view: spec.fixed_view,
+            early_clobber: spec.early_clobber,
+            tied_to: spec.tied_to,
+        })
+        .collect();
+    Ok(SelectedInstruction {
+        id,
+        kind,
+        constraint: key,
+        operands,
+        implicit_uses: constraint_row.implicit_uses.clone(),
+        implicit_defs: constraint_row.implicit_defs.clone(),
+        clobbers: constraint_row.clobbers.clone(),
+        provenance,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_operands::values::ValueBinding;
+    use selected_instructions::{
+        IeeeFloatArithmeticForm, SelectedFunctionContracts, SelectedInvariantScratch,
+        SelectedValueBinding, SelectedValueTransport,
+        verify_selected_function_invariants_with_scratch,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, StructuralTypeId, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use target_vocabulary::{
+        LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
+    };
+    use terminal_psi::{StructuralMultiplicity, StructuralParameterDeclaration};
+
+    #[derive(Clone, Copy)]
+    enum TestLoopKind {
+        U8Add,
+        I16Add,
+        I32Mul,
+        F32Add,
+        AliasingDstSrc,
+        RecurrenceSubOne,
+        NonUnitStride,
+        CallInsideBody,
+    }
+
+    fn make_structural_param(
+        place_id: u64,
+        position: u32,
+        access: StructuralAccess,
+        ty_id: u64,
+    ) -> LegalizedCallUnitParameter {
+        let place = PlaceId::new(place_id).unwrap();
+        let structural_type = StructuralTypeId::new(ty_id).unwrap();
+        let shape = calling_conventions::ValueShape::for_integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+        )
+        .unwrap();
+        LegalizedCallUnitParameter {
+            semantic: StructuralParameterDeclaration {
+                place,
+                position,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            },
+            target: TargetStructuralParameter {
+                place,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access,
+                projected_qualifications: Vec::new(),
+                shape,
+                placement: calling_conventions::ValuePlacement {
+                    shape,
+                    locations: Vec::new(),
+                },
+            },
+        }
+    }
+
+    fn build_loop_fixture(
+        target: NativeTarget,
+        kind: TestLoopKind,
+    ) -> (
+        SelectedFunction,
+        LegalizedStructuralContract,
+        SelectedSelectionConstraints,
+        PreparedRegisterConstraintCatalog,
+    ) {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let constraints = SelectedSelectionConstraints {
+            keys: keys.clone(),
+            fixed_inputs: Vec::new(),
+        };
+        let catalog = env.constraints().clone();
+        let gpr_class = row(&catalog, keys.add_i64).unwrap().operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let op1 = OperationId::new(1).unwrap();
+        let op_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            operations: vec![op1],
+            edges: Vec::new(),
+            work: Vec::new(),
+            obligations: Vec::new(),
+            values: Vec::new(),
+        });
+
+        let place_dst = PlaceId::new(1).unwrap();
+        let place_a = if matches!(
+            kind,
+            TestLoopKind::AliasingDstSrc | TestLoopKind::RecurrenceSubOne
+        ) {
+            place_dst
+        } else {
+            PlaceId::new(2).unwrap()
+        };
+        let place_b = PlaceId::new(3).unwrap();
+
+        // Virtual registers:
+        // v0 = dst_ptr (param 1), v1 = a_ptr (param 2), v2 = b_ptr (param 3)
+        // v3 = limit (n), v4 = iv (block param at header block 0)
+        // v5.. = body temporaries
+        let mut vregs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: place_dst,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: place_a,
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: place_b,
+                    parameter_index: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 3,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(4),
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    block: SelectedBlockId(0),
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let mut next_id = 1u32;
+        let mut alloc = || {
+            let id = SelectedInstructionId(next_id);
+            next_id += 1;
+            id
+        };
+        let push_gpr = |vregs: &mut Vec<VirtualRegister>, inst: SelectedInstructionId, op: u16| {
+            let id = VirtualRegisterId(vregs.len() as u32);
+            vregs.push(VirtualRegister {
+                id,
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: inst,
+                    operand: op,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+            id
+        };
+
+        let blk_hdr = BlockId::new(1).unwrap();
+        let blk_body = BlockId::new(2).unwrap();
+        let blk_exit = BlockId::new(3).unwrap();
+        let edge_enter = EdgeId::new(1).unwrap();
+        let edge_exit = EdgeId::new(2).unwrap();
+        let edge_back = EdgeId::new(3).unwrap();
+        let edge_ret = EdgeId::new(4).unwrap();
+
+        // Header block (SelectedBlockId(0)): cmp iv, limit; br_u64_lt body, exit
+        let cmp_id = alloc();
+        let cmp_inst = build_inst(
+            cmp_id,
+            SelectedInstructionKind::CompareI64,
+            keys.compare_i64,
+            &[VirtualRegisterId(4), VirtualRegisterId(3)],
+            &catalog,
+            op_prov.clone(),
+        )
+        .unwrap();
+        let br_id = alloc();
+        let br_inst = build_inst(
+            br_id,
+            SelectedInstructionKind::ConditionalBranchU64LessThan,
+            keys.conditional_branch,
+            &[],
+            &catalog,
+            op_prov.clone(),
+        )
+        .unwrap();
+        let header_block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(blk_hdr),
+            instructions: vec![cmp_inst],
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: br_inst,
+                when_less: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    source_target: blk_body,
+                    psi_edge: Some(edge_enter),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_not_less: SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    source_target: blk_exit,
+                    psi_edge: Some(edge_exit),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        };
+
+        // Body block (SelectedBlockId(1))
+        let mut body_insts = Vec::new();
+        let mut memory_accesses = Vec::new();
+        let iv = VirtualRegisterId(4);
+        let dst_ptr = VirtualRegisterId(0);
+        let a_ptr = if matches!(
+            kind,
+            TestLoopKind::AliasingDstSrc | TestLoopKind::RecurrenceSubOne
+        ) {
+            VirtualRegisterId(0)
+        } else {
+            VirtualRegisterId(1)
+        };
+        let b_ptr = VirtualRegisterId(2);
+
+        let (elem_size, load_kind, op_kind, op_key, step) = match kind {
+            TestLoopKind::U8Add | TestLoopKind::AliasingDstSrc | TestLoopKind::CallInsideBody => (
+                1u8,
+                SelectedInstructionKind::Load8 { byte_offset: 0 },
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                1i32,
+            ),
+            TestLoopKind::RecurrenceSubOne => (
+                1u8,
+                SelectedInstructionKind::Load8 { byte_offset: 0 },
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                1i32,
+            ),
+            TestLoopKind::NonUnitStride => (
+                1u8,
+                SelectedInstructionKind::Load8 { byte_offset: 0 },
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                2i32,
+            ),
+            TestLoopKind::I16Add => (
+                2u8,
+                SelectedInstructionKind::Load16 { byte_offset: 0 },
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                1i32,
+            ),
+            TestLoopKind::I32Mul => (
+                4u8,
+                SelectedInstructionKind::Load32 { byte_offset: 0 },
+                SelectedInstructionKind::WrappingMultiplyI64,
+                keys.multiply_i64,
+                1i32,
+            ),
+            TestLoopKind::F32Add => (
+                4u8,
+                SelectedInstructionKind::Load32 { byte_offset: 0 },
+                SelectedInstructionKind::NearestIeeeFloatArithmetic {
+                    form: IeeeFloatArithmeticForm {
+                        operation: IeeeFloatArithmeticOperation::Add,
+                        format: IeeeFloatFormat::Binary32,
+                    },
+                },
+                keys.ieee_float_arithmetic.unwrap(),
+                1i32,
+            ),
+        };
+        let load_key = match elem_size {
+            1 => keys.load8.unwrap(),
+            2 => keys.load16.unwrap(),
+            4 => keys.load32.unwrap(),
+            _ => unreachable!(),
+        };
+        let shift = match elem_size {
+            1 => 0u8,
+            2 => 1u8,
+            4 => 2u8,
+            _ => unreachable!(),
+        };
+
+        let idx_for_a = if matches!(kind, TestLoopKind::RecurrenceSubOne) {
+            let sub_id = alloc();
+            let v_sub = push_gpr(&mut vregs, sub_id, 1);
+            body_insts.push(
+                build_inst(
+                    sub_id,
+                    SelectedInstructionKind::WrappingSubtractI64Immediate {
+                        immediate: IntegerValue::Unsigned(1),
+                    },
+                    keys.subtract_i64_immediate,
+                    &[iv, v_sub],
+                    &catalog,
+                    op_prov.clone(),
+                )
+                .unwrap(),
+            );
+            v_sub
+        } else {
+            iv
+        };
+
+        let byte_off_a = if shift == 0 {
+            idx_for_a
+        } else {
+            let s_id = alloc();
+            let v_s = push_gpr(&mut vregs, s_id, 1);
+            body_insts.push(
+                build_inst(
+                    s_id,
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+                    keys.extend_integer_word,
+                    &[idx_for_a, v_s],
+                    &catalog,
+                    op_prov.clone(),
+                )
+                .unwrap(),
+            );
+            v_s
+        };
+
+        let addr_a_id = alloc();
+        let addr_a = push_gpr(&mut vregs, addr_a_id, 2);
+        body_insts.push(
+            build_inst(
+                addr_a_id,
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                &[a_ptr, byte_off_a, addr_a],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+        let ld_a_id = alloc();
+        let val_a = push_gpr(&mut vregs, ld_a_id, 1);
+        body_insts.push(
+            build_inst(
+                ld_a_id,
+                load_kind,
+                load_key,
+                &[addr_a, val_a],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+        memory_accesses.push(SelectedMemoryAccess {
+            instruction: ld_a_id,
+            origin: SelectedMemoryAccessOrigin::Operation(op1),
+            place: place_a,
+            byte_offset: 0,
+            byte_count: u32::from(elem_size),
+            role: SelectedMemoryAccessRole::ReadPlace,
+        });
+
+        let addr_b_id = alloc();
+        let addr_b = push_gpr(&mut vregs, addr_b_id, 2);
+        body_insts.push(
+            build_inst(
+                addr_b_id,
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                &[b_ptr, byte_off_a, addr_b],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+        let ld_b_id = alloc();
+        let val_b = push_gpr(&mut vregs, ld_b_id, 1);
+        body_insts.push(
+            build_inst(
+                ld_b_id,
+                load_kind,
+                load_key,
+                &[addr_b, val_b],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+        memory_accesses.push(SelectedMemoryAccess {
+            instruction: ld_b_id,
+            origin: SelectedMemoryAccessOrigin::Operation(op1),
+            place: place_b,
+            byte_offset: 0,
+            byte_count: u32::from(elem_size),
+            role: SelectedMemoryAccessRole::ReadPlace,
+        });
+
+        if matches!(kind, TestLoopKind::CallInsideBody) {
+            let call_id = alloc();
+            body_insts.push(
+                build_inst(
+                    call_id,
+                    SelectedInstructionKind::CallUnit {
+                        target: selected_instructions::SelectedCallTarget::Machine(
+                            MachineId::new(99).unwrap(),
+                        ),
+                    },
+                    keys.call_unit[0],
+                    &[],
+                    &catalog,
+                    op_prov.clone(),
+                )
+                .unwrap(),
+            );
+        }
+
+        let op_id = alloc();
+        let val_res = push_gpr(&mut vregs, op_id, 2);
+        body_insts.push(
+            build_inst(
+                op_id,
+                op_kind,
+                op_key,
+                &[val_a, val_b, val_res],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+
+        let byte_off_dst = if shift == 0 {
+            iv
+        } else {
+            let s_id = alloc();
+            let v_s = push_gpr(&mut vregs, s_id, 1);
+            body_insts.push(
+                build_inst(
+                    s_id,
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+                    keys.extend_integer_word,
+                    &[iv, v_s],
+                    &catalog,
+                    op_prov.clone(),
+                )
+                .unwrap(),
+            );
+            v_s
+        };
+        let addr_dst_id = alloc();
+        let addr_dst = push_gpr(&mut vregs, addr_dst_id, 2);
+        body_insts.push(
+            build_inst(
+                addr_dst_id,
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                &[dst_ptr, byte_off_dst, addr_dst],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+        let st_id = alloc();
+        body_insts.push(
+            build_inst(
+                st_id,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: elem_size,
+                },
+                keys.store.unwrap(),
+                &[addr_dst, val_res],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+        memory_accesses.push(SelectedMemoryAccess {
+            instruction: st_id,
+            origin: SelectedMemoryAccessOrigin::Operation(op1),
+            place: place_dst,
+            byte_offset: 0,
+            byte_count: u32::from(elem_size),
+            role: SelectedMemoryAccessRole::WritePlace,
+        });
+
+        let inc_id = alloc();
+        let iv_next = push_gpr(&mut vregs, inc_id, 1);
+        body_insts.push(
+            build_inst(
+                inc_id,
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: step },
+                keys.add_i64_immediate,
+                &[iv, iv_next],
+                &catalog,
+                op_prov.clone(),
+            )
+            .unwrap(),
+        );
+        let jmp_id = alloc();
+        let jmp_inst = build_inst(
+            jmp_id,
+            SelectedInstructionKind::Jump,
+            keys.jump,
+            &[],
+            &catalog,
+            op_prov.clone(),
+        )
+        .unwrap();
+        let body_block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(blk_body),
+            instructions: body_insts,
+            terminator: SelectedTerminator::Jump {
+                instruction: jmp_inst,
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(0),
+                    source_target: blk_hdr,
+                    psi_edge: Some(edge_back),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: vec![SelectedValueBinding {
+                        semantic: ValueBinding {
+                            parameter: ValueId::new(2).unwrap(),
+                            argument: ValueId::new(3).unwrap(),
+                            scalar_type: u64_ty,
+                        },
+                        transport: SelectedValueTransport::Registers {
+                            parameter: iv,
+                            argument: iv_next,
+                        },
+                    }],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        };
+
+        let ret_id = alloc();
+        let ret_inst = build_inst(
+            ret_id,
+            SelectedInstructionKind::ReturnUnit,
+            keys.return_unit,
+            &[],
+            &catalog,
+            op_prov,
+        )
+        .unwrap();
+        let exit_block = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(blk_exit),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: ret_inst,
+                psi_return_edge: edge_ret,
+            },
+        };
+
+        let structural = LegalizedStructuralContract {
+            result: None,
+            structural_types: Default::default(),
+            parameters: vec![
+                make_structural_param(1, 0, StructuralAccess::MutableBorrow, 1),
+                make_structural_param(2, 1, StructuralAccess::SharedBorrow, 2),
+                make_structural_param(3, 2, StructuralAccess::SharedBorrow, 2),
+            ],
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        };
+
+        let func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: Some(structural.clone()),
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses,
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![header_block, body_block, exit_block].into(),
+        };
+
+        (func, structural, constraints, catalog)
+    }
+
+    fn has_instruction(
+        func: &SelectedFunction,
+        pred: impl Fn(SelectedInstructionKind) -> bool,
+    ) -> bool {
+        func.instructions().any(|inst| pred(inst.kind))
+    }
+
+    #[test]
+    fn vectorizes_positive_twins_on_macos_arm64_and_linux_x86_64() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            for (kind, expected_op) in [
+                (
+                    TestLoopKind::U8Add,
+                    SelectedInstructionKind::PackedAddU8x16Reg,
+                ),
+                (
+                    TestLoopKind::I16Add,
+                    SelectedInstructionKind::PackedAddI16x8Reg,
+                ),
+                (
+                    TestLoopKind::I32Mul,
+                    SelectedInstructionKind::PackedMulI32x4Reg,
+                ),
+                (
+                    TestLoopKind::F32Add,
+                    SelectedInstructionKind::PackedAddF32x4Reg,
+                ),
+            ] {
+                let (mut func, structural, constraints, catalog) = build_loop_fixture(target, kind);
+                vectorize_scalar_loops_with_policy(
+                    &mut func,
+                    Some(&structural),
+                    true,
+                    &constraints,
+                    &catalog,
+                )
+                .unwrap();
+                assert!(
+                    func.ids_are_positions(),
+                    "IDs must stay dense positions after vectorization"
+                );
+                let mut scratch = SelectedInvariantScratch::new();
+                verify_selected_function_invariants_with_scratch(&func, &mut scratch)
+                    .expect("vectorized function must satisfy all selected-function invariants");
+                assert!(
+                    has_instruction(&func, |k| matches!(
+                        k,
+                        SelectedInstructionKind::PackedLoad128 { .. }
+                    )),
+                    "expected PackedLoad128 on {target:?}"
+                );
+                assert!(
+                    has_instruction(&func, |k| k == expected_op),
+                    "expected {expected_op:?} on {target:?}"
+                );
+                assert!(
+                    has_instruction(&func, |k| matches!(
+                        k,
+                        SelectedInstructionKind::PackedStore128 { .. }
+                    )),
+                    "expected PackedStore128 on {target:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            for kind in [
+                TestLoopKind::AliasingDstSrc,
+                TestLoopKind::RecurrenceSubOne,
+                TestLoopKind::NonUnitStride,
+                TestLoopKind::CallInsideBody,
+            ] {
+                let (mut func, structural, constraints, catalog) = build_loop_fixture(target, kind);
+                let before = func.clone();
+                vectorize_scalar_loops_with_policy(
+                    &mut func,
+                    Some(&structural),
+                    true,
+                    &constraints,
+                    &catalog,
+                )
+                .unwrap();
+                assert_eq!(
+                    func, before,
+                    "negative twin must remain untouched on {target:?}"
+                );
+                assert!(!has_instruction(&func, |k| {
+                    matches!(
+                        k,
+                        SelectedInstructionKind::PackedLoad128 { .. }
+                            | SelectedInstructionKind::PackedStore128 { .. }
+                    )
+                }));
+            }
+
+            // Policy negative twin: opportunistic vector registers disabled (e.g. UefiX64).
+            let (mut func, structural, constraints, catalog) =
+                build_loop_fixture(target, TestLoopKind::U8Add);
+            let before = func.clone();
+            vectorize_scalar_loops_with_policy(
+                &mut func,
+                Some(&structural),
+                false,
+                &constraints,
+                &catalog,
+            )
+            .unwrap();
+            assert_eq!(
+                func, before,
+                "disabled vector-register policy must leave scalar loop untouched"
+            );
+        }
+    }
+}

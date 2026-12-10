@@ -31,8 +31,9 @@ pub(crate) use inputs::{
     zeroed_structural_input,
 };
 pub(crate) use transport::{
-    block_order, foreign_scalar_backings, jump_contraction, parameter_use, place_declaration,
-    shared_parameters, shifted_alu_fusion, value_transport, view_descriptor_loads,
+    auto_vectorize, block_order, foreign_scalar_backings, jump_contraction, parameter_use,
+    place_declaration, shared_parameters, shifted_alu_fusion, value_transport,
+    view_descriptor_loads,
 };
 
 /// Edges in target order, including each arm of a structural case.
