@@ -22,7 +22,7 @@ fn fuse(ops: &[(K, [u32; 3])], multi_def: Option<u32>) -> SelectedInstruction {
             let row = env.constraint(key).unwrap();
             SelectedInstruction {
                 id: SelectedInstructionId(i as u32),
-                kind: kind.clone(),
+                kind: *kind,
                 constraint: key,
                 operands: cleanup::make_operands(row, &regs.map(VirtualRegisterId)),
                 implicit_uses: row.implicit_uses.clone(),
@@ -153,7 +153,7 @@ fn packed_clear_requires_all_one_bits() {
 fn packed_boolean_identities_hold_bit_by_bit() {
     // Each output bit depends only on the corresponding input bits. 0 and
     // MAX exhaust their truth table; the other vectors exercise mixed lanes.
-    let mut words = vec![0, 1, u128::MAX, u128::from(u64::MAX), 1 << 127];
+    let mut words = vec![0, 1, u128::MAX, u128::from(u64::MAX), 1 << 63, 1 << 127];
     for shift in [0, 1, 31, 32, 63] {
         words.push((1_u128 << shift) | (1_u128 << (64 + shift)));
     }
@@ -163,6 +163,32 @@ fn packed_boolean_identities_hold_bit_by_bit() {
             for &mask in &words {
                 assert_eq!(b ^ ((a ^ b) & mask), (a & mask) | (b & !mask));
             }
+        }
+    }
+}
+
+#[test]
+fn complementary_shifts_permute_every_input_bit_at_both_widths() {
+    // Test each basis bit: both sides are bit permutations, so this covers
+    // every word by OR-composition. Zero rotation uses wrapping shift counts.
+    for x in (0..64)
+        .map(|i| 1_u64 << i)
+        .chain([0, 1, u64::MAX, i64::MIN as u64])
+    {
+        for k in 0..64 {
+            assert_eq!(
+                x.wrapping_shr(k) | x.wrapping_shl(64 - k),
+                x.rotate_right(k)
+            );
+            assert_eq!(x.wrapping_shl(k) | x.wrapping_shr(64 - k), x.rotate_left(k));
+        }
+        let w = x as u32;
+        for k in 0..32 {
+            assert_eq!(
+                w.wrapping_shr(k) | w.wrapping_shl(32 - k),
+                w.rotate_right(k)
+            );
+            assert_eq!(w.wrapping_shl(k) | w.wrapping_shr(32 - k), w.rotate_left(k));
         }
     }
 }
