@@ -25,7 +25,6 @@ use crate::{
     ObservationModel,
 };
 use layout_plans::{LayoutPlanReport, normalized_layout_plan_report_fingerprint};
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub(crate) struct AccessLayoutCommitment(pub(crate) [u8; 32]);
@@ -84,10 +83,10 @@ impl AccessFields {
     pub fn inaccessible(layout: &LayoutPlanReport) -> Result<Self, AccessPlanDiagnostic> {
         let layout_report_fingerprint = normalized_layout_plan_report_fingerprint(layout);
         let layout_commitment = authoritative_access_layout_commitment(layout);
-        let mut canonical_fields: BTreeMap<CanonicalFieldIdentity<'_>, &str> = BTreeMap::new();
-        let mut presentation_names: BTreeMap<CanonicalFieldIdentity<'_>, &str> = BTreeMap::new();
-        let mut presentation_identities: BTreeMap<&str, CanonicalFieldIdentity<'_>> =
-            BTreeMap::new();
+        let mut canonical_fields: Vec<(CanonicalFieldIdentity<'_>, &str)> =
+            Vec::with_capacity(layout.entries.len());
+        let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> =
+            Vec::with_capacity(layout.entries.len());
         for entry in &layout.entries {
             reject_when! { entry.field.is_empty() => "layout field name cannot be empty" }
             let field_name = entry.field.as_str();
@@ -95,28 +94,35 @@ impl AccessFields {
                 Some(identity) => CanonicalFieldIdentity::Numbered(identity),
                 None => CanonicalFieldIdentity::Positional(field_name),
             };
-            if let Some(prior) = presentation_names.insert(identity, field_name)
-                && prior != field_name
-            {
-                return Err(AccessPlanDiagnostic(format!(
-                    "layout field identity names both `{prior}` and `{field_name}`"
-                )));
+            match canonical_fields.binary_search_by_key(&identity, |(key, _)| *key) {
+                Ok(slot) => {
+                    let prior = canonical_fields[slot].1;
+                    if prior != field_name {
+                        return Err(AccessPlanDiagnostic(format!(
+                            "layout field identity names both `{prior}` and `{field_name}`"
+                        )));
+                    }
+                }
+                Err(slot) => canonical_fields.insert(slot, (identity, field_name)),
             }
-            if let Some(prior) = presentation_identities.insert(field_name, identity)
-                && prior != identity
-            {
-                return Err(AccessPlanDiagnostic(format!(
-                    "layout field `{field_name}` identifies both {} and {}",
-                    canonical_field_identity_label(&prior),
-                    canonical_field_identity_label(&identity),
-                )));
+            match presentation_identities.binary_search_by_key(&field_name, |(name, _)| *name) {
+                Ok(slot) => {
+                    let prior = presentation_identities[slot].1;
+                    if prior != identity {
+                        return Err(AccessPlanDiagnostic(format!(
+                            "layout field `{field_name}` identifies both {} and {}",
+                            canonical_field_identity_label(&prior),
+                            canonical_field_identity_label(&identity),
+                        )));
+                    }
+                }
+                Err(slot) => presentation_identities.insert(slot, (field_name, identity)),
             }
-            canonical_fields.insert(identity, field_name);
         }
         let entries = canonical_fields
-            .into_values()
+            .into_iter()
             .enumerate()
-            .map(|(slot, field)| {
+            .map(|(slot, (_, field))| {
                 let slot = u32::try_from(slot).map_err(|_| {
                     AccessPlanDiagnostic("layout has more than u32::MAX schema fields".into())
                 })?;

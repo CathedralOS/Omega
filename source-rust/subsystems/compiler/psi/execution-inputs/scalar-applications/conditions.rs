@@ -360,10 +360,11 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
 
     pub fn applications(&self) -> Result<Vec<ScalarApplicationId>, String> {
         let mut applications = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = Vec::new();
         for row in self.rows() {
             visit_condition_applications(self.conditions, row, |application| {
-                if seen.insert(application) {
+                if let Err(slot) = seen.binary_search(&application) {
+                    seen.insert(slot, application);
                     applications.push(application);
                 }
             })?;

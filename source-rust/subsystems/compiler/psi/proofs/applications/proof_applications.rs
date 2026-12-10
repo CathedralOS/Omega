@@ -283,40 +283,51 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         &self,
         provider_edges: &[(Declaration, Declaration)],
         mut pending: Vec<Application<Declaration>>,
-        visited: &mut std::collections::BTreeMap<Calls::Order, Vec<Application<Declaration>>>,
+        visited: &mut Vec<(Calls::Order, Vec<Application<Declaration>>)>,
     ) -> ProofApplicationReachability<Declaration> {
         let mut machines = Vec::new();
-        let mut seen_machines = std::collections::BTreeSet::new();
+        let mut seen_machines = Vec::new();
         let mut calls = Vec::new();
-        let mut seen_calls = std::collections::BTreeSet::new();
+        let mut seen_calls = Vec::new();
         let mut invocations = Vec::new();
         while let Some(mut application) = pending.pop() {
-            if application.machine != Declaration::default()
-                && seen_calls.insert(Calls::declaration_order(application.machine))
-            {
-                calls.push(application.machine);
+            if application.machine != Declaration::default() {
+                let order = Calls::declaration_order(application.machine);
+                if let Err(slot) = seen_calls.binary_search(&order) {
+                    seen_calls.insert(slot, order);
+                    calls.push(application.machine);
+                }
             }
             let Some(machine) = self.called_machine(application.machine) else {
                 continue;
             };
             application.machine = machine.machine;
-            let same_machine = visited
-                .entry(Calls::declaration_order(application.machine))
-                .or_default();
+            let machine_order = Calls::declaration_order(application.machine);
+            let same_machine = match visited.binary_search_by(|(key, _)| key.cmp(&machine_order)) {
+                Ok(slot) => &mut visited[slot].1,
+                Err(slot) => {
+                    visited.insert(slot, (machine_order, Vec::new()));
+                    &mut visited[slot].1
+                }
+            };
             if same_machine.contains(&application) {
                 continue;
             }
             same_machine.push(application.clone());
-            if seen_machines.insert(Calls::declaration_order(machine.machine)) {
+            let seen_order = Calls::declaration_order(machine.machine);
+            if let Err(slot) = seen_machines.binary_search(&seen_order) {
+                seen_machines.insert(slot, seen_order);
                 machines.push(machine.machine);
             }
             let mut call_ordinal = 0;
             let has_summary = self.operational.visit_calls(machine.machine, |call| {
                 for coordinate in [call.state, call.operator] {
-                    if coordinate != Declaration::default()
-                        && seen_calls.insert(Calls::declaration_order(coordinate))
-                    {
-                        calls.push(coordinate);
+                    if coordinate != Declaration::default() {
+                        let order = Calls::declaration_order(coordinate);
+                        if let Err(slot) = seen_calls.binary_search(&order) {
+                            seen_calls.insert(slot, order);
+                            calls.push(coordinate);
+                        }
                     }
                 }
                 let selected = application
