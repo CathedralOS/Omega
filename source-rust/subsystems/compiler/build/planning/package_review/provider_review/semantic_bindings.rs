@@ -9,7 +9,6 @@ use review_evidence::record::SemanticBindingReviewCandidate;
 use super::super::declarations::unavailable;
 use build_providers::acceptance::AcceptedSemanticBindingRole as Role;
 use review_evidence::record::{PackagePolicyBaseline, PackagePolicyCallableRole};
-use std::collections::BTreeSet;
 
 /// Retain the declaration that actually supplies a proposed role. ProcessExit
 /// belongs to core, while the reviewed binding names its selected provider.
@@ -68,7 +67,7 @@ fn host_services(
     policy: &PackagePolicyBaseline,
     target: target::TargetProfile,
 ) -> Result<Vec<SemanticBindingReviewCandidate>, Vec<Diagnostic>> {
-    let mut services: BTreeSet<_> = policy
+    let mut services: Vec<_> = policy
         .callables
         .callables
         .iter()
@@ -103,6 +102,8 @@ fn host_services(
             )?);
         }
     }
+    services.sort_unstable();
+    services.dedup();
     let mut rows = Vec::new();
     for (path, role) in [
         ("FilesystemHost", Role::FilesystemHostService),
@@ -119,9 +120,11 @@ fn host_services(
             let Some(owner) = source.symbols.symbol_package_identity(slot.symbol) else {
                 continue;
             };
-            let Some(service) = services.get(&input.nominal(slot.symbol)?.into()) else {
+            let lookup = input.nominal(slot.symbol)?.into();
+            let Ok(slot_idx) = services.binary_search(&lookup) else {
                 continue;
             };
+            let service = &services[slot_idx];
             if referenced
                 .replace(service)
                 .is_some_and(|prior| prior != service)

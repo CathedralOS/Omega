@@ -1,0 +1,274 @@
+// Data-oriented provider review indexed lookups: zero-clone structural domain
+// qualification consumption, omitted generic method admission, unique service
+// application resolution, and callback binder index binary search.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/`:
+// `providers/structural_data.rs`, `providers/preparation.rs`, `providers.rs`, and `calling.rs`.
+
+public const CMP_LESS: i8 = -1i8;
+public const CMP_EQUAL: i8 = 0i8;
+public const CMP_GREATER: i8 = 1i8;
+
+public data DomainCoordinate [copy] {
+    arena_index: u32;
+    generation: u32;
+    semantic_id: u32;
+}
+
+public data PendingFieldDomain [copy] {
+    path_tag: u64;
+    coordinate: DomainCoordinate;
+}
+
+public data CallbackBinderEntry [copy] {
+    binder_id: u32;
+    binder_index: u32;
+}
+
+public data ServiceApplicationEntry [copy] {
+    identity_tag: u64;
+    service_id: u32;
+}
+
+public data OptU32 [copy] {
+    found: bool;
+    value: u32;
+}
+
+public machine domain_coord_cmp(
+    a: DomainCoordinate,
+    b: DomainCoordinate
+) -> i8 {
+    match a.arena_index < b.arena_index {
+        true -> CMP_LESS,
+        false ->
+            match a.arena_index > b.arena_index {
+                true -> CMP_GREATER,
+                false ->
+                    match a.generation < b.generation {
+                        true -> CMP_LESS,
+                        false ->
+                            match a.generation > b.generation {
+                                true -> CMP_GREATER,
+                                false ->
+                                    match a.semantic_id < b.semantic_id {
+                                        true -> CMP_LESS,
+                                        false ->
+                                            match a.semantic_id > b.semantic_id {
+                                                true -> CMP_GREATER,
+                                                false -> CMP_EQUAL
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine pending_field_domain_cmp(
+    a: PendingFieldDomain,
+    b: PendingFieldDomain
+) -> i8 {
+    match a.path_tag < b.path_tag {
+        true -> CMP_LESS,
+        false ->
+            match a.path_tag > b.path_tag {
+                true -> CMP_GREATER,
+                false -> domain_coord_cmp(a.coordinate, b.coordinate)
+            }
+    }
+}
+
+// Mirrors `preparation.rs::may_omit_unreached_generic_method`.
+// An omitted provider row is valid only when it is a generic template with
+// local type parameters and has neither required instances nor candidates.
+public machine may_omit_unreached_generic_method(
+    has_template_marker: bool,
+    has_type_parameters: bool,
+    has_required_instance: bool,
+    has_candidate: bool
+) -> bool {
+    has_template_marker && has_type_parameters && !has_required_instance && !has_candidate
+}
+
+// O(log N) binary search and single-use consumption of a sorted pending field-domain entry.
+// Mirrors `structural_data.rs::FieldDomains::consume_pending` without cloning paths.
+public machine consume_pending_field_domain(
+    pending: @[PendingFieldDomain],
+    consumed: @mutable [bool],
+    target: PendingFieldDomain
+) -> bool
+    requires pending.length == consumed.length
+{
+    let found: OptU32 = find_pending_range(pending, target, 0u64, pending.length);
+    match found.found {
+        false -> false,
+        true -> {
+            let idx: u64 = found.value as u64;
+            match idx < consumed.length {
+                false -> false,
+                true ->
+                    match consumed[idx] {
+                        true -> false,
+                        false -> {
+                            consumed[idx] = true;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_pending_range(
+    pending: @[PendingFieldDomain],
+    target: PendingFieldDomain,
+    lo: u64,
+    len: u64
+) -> OptU32
+    requires lo <= pending.length
+    requires len <= pending.length - lo
+    terminates by len
+{
+    match len > 0u64 {
+        false -> OptU32 { found: false, value: 0u32 },
+        true -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= pending.length - lo {
+                false -> OptU32 { found: false, value: 0u32 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = len - half;
+                    match rem >= 1u64 {
+                        false -> OptU32 { found: false, value: 0u32 },
+                        true -> {
+                            let ord: i8 = pending_field_domain_cmp(pending[mid], target);
+                            match ord == CMP_EQUAL {
+                                true ->
+                                    match mid <= 4294967295u64 {
+                                        true -> OptU32 { found: true, value: mid as u32 },
+                                        false -> OptU32 { found: false, value: 0u32 }
+                                    },
+                                false ->
+                                    match ord == CMP_LESS {
+                                        true -> find_pending_range(pending, target, mid + 1u64, rem - 1u64),
+                                        false -> find_pending_range(pending, target, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log N) binary search over a sorted `(binder_id, binder_index)` table.
+// Mirrors `calling.rs::project` callback binder lookup.
+public machine lookup_callback_binder(
+    entries: @[CallbackBinderEntry],
+    binder_id: u32
+) -> OptU32 {
+    lookup_callback_binder_range(entries, binder_id, 0u64, entries.length)
+}
+
+machine lookup_callback_binder_range(
+    entries: @[CallbackBinderEntry],
+    binder_id: u32,
+    lo: u64,
+    len: u64
+) -> OptU32
+    requires lo <= entries.length
+    requires len <= entries.length - lo
+    terminates by len
+{
+    match len > 0u64 {
+        false -> OptU32 { found: false, value: 0u32 },
+        true -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= entries.length - lo {
+                false -> OptU32 { found: false, value: 0u32 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = len - half;
+                    match rem >= 1u64 {
+                        false -> OptU32 { found: false, value: 0u32 },
+                        true -> {
+                            let row: CallbackBinderEntry = entries[mid];
+                            match row.binder_id == binder_id {
+                                true -> OptU32 { found: true, value: row.binder_index },
+                                false ->
+                                    match row.binder_id < binder_id {
+                                        true -> lookup_callback_binder_range(entries, binder_id, mid + 1u64, rem - 1u64),
+                                        false -> lookup_callback_binder_range(entries, binder_id, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify that a sorted flat slice of service applications maps `identity_tag`
+// to one unique `service_id` (returning `found: false` when absent or ambiguous).
+// Mirrors `providers.rs::validate_service_inventory` unique-application collapse.
+public machine lookup_unique_service_application(
+    rows: @[ServiceApplicationEntry],
+    identity_tag: u64
+) -> OptU32 {
+    let start: u64 = find_service_span_start(rows, identity_tag, 0u64, rows.length);
+    match start < rows.length {
+        false -> OptU32 { found: false, value: 0u32 },
+        true -> {
+            let first: ServiceApplicationEntry = rows[start];
+            match first.identity_tag == identity_tag {
+                false -> OptU32 { found: false, value: 0u32 },
+                true -> {
+                    let next_idx: u64 = start + 1u64;
+                    match next_idx < rows.length {
+                        false -> OptU32 { found: true, value: first.service_id },
+                        true ->
+                            match rows[next_idx].identity_tag == identity_tag {
+                                true -> OptU32 { found: false, value: 0u32 },
+                                false -> OptU32 { found: true, value: first.service_id }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_service_span_start(
+    rows: @[ServiceApplicationEntry],
+    identity_tag: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= rows.length
+    requires len <= rows.length - lo
+    terminates by len
+{
+    match len > 0u64 {
+        false -> lo,
+        true -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= rows.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = len - half;
+                    match rem >= 1u64 {
+                        false -> lo,
+                        true ->
+                            match rows[mid].identity_tag < identity_tag {
+                                true -> find_service_span_start(rows, identity_tag, mid + 1u64, rem - 1u64),
+                                false -> find_service_span_start(rows, identity_tag, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

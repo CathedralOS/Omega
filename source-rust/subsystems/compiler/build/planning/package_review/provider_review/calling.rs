@@ -136,24 +136,33 @@ pub(in crate::planning::package_review) fn project(
         ));
     }
     binder_entries.sort_by_key(|(_, _, binder)| binder.static_machine_ordinal);
-    let mut binder_indices = std::collections::BTreeMap::new();
-    let mut requirement_identities = std::collections::BTreeMap::new();
+    let mut binder_indices = Vec::with_capacity(binder_entries.len());
+    let mut requirement_identities = Vec::with_capacity(binder_entries.len());
     let mut binders = Vec::with_capacity(binder_entries.len());
     for (index, (binder_id, req_id, binder)) in binder_entries.into_iter().enumerate() {
         let index =
             u32::try_from(index).map_err(|_| unavailable("callback binder index overflow"))?;
-        binder_indices.insert(binder_id, index);
-        requirement_identities.insert(req_id, binder.requirement.clone());
+        match binder_indices.binary_search_by_key(&binder_id, |&(id, _)| id) {
+            Ok(slot) => binder_indices[slot].1 = index,
+            Err(slot) => binder_indices.insert(slot, (binder_id, index)),
+        }
+        match requirement_identities.binary_search_by_key(&req_id, |&(id, _)| id) {
+            Ok(slot) => requirement_identities[slot].1 = binder.requirement.clone(),
+            Err(slot) => requirement_identities.insert(slot, (req_id, binder.requirement.clone())),
+        }
         binders.push(binder);
     }
-    let mut parameter_ordinals = std::collections::BTreeMap::new();
+    let mut parameter_ordinals = Vec::new();
     let native_parameters = projection
         .parameters()
         .enumerate()
         .map(|(ordinal, parameter)| {
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| unavailable("native parameter ordinal overflow"))?;
-            parameter_ordinals.insert(parameter.identity, ordinal);
+            match parameter_ordinals.binary_search_by_key(&parameter.identity, |&(id, _)| id) {
+                Ok(slot) => parameter_ordinals[slot].1 = ordinal,
+                Err(slot) => parameter_ordinals.insert(slot, (parameter.identity, ordinal)),
+            }
             match (parameter.origin, parameter.shape) {
                 (
                     BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal },
@@ -190,10 +199,14 @@ pub(in crate::planning::package_review) fn project(
                         alignment,
                     },
                 ) => {
-                    let &binder_index = binder_indices.get(&binder).ok_or_else(|| {
-                        unavailable("the reviewed native callback's static binder")
-                    })?;
-                    if !requirement_identities.contains_key(&requirement) {
+                    let binder_index = binder_indices
+                        .binary_search_by_key(&binder, |&(id, _)| id)
+                        .map(|slot| binder_indices[slot].1)
+                        .map_err(|_| unavailable("the reviewed native callback's static binder"))?;
+                    if requirement_identities
+                        .binary_search_by_key(&requirement, |&(id, _)| id)
+                        .is_err()
+                    {
                         return Err(unavailable(
                             "the reviewed native callback's inbound requirement",
                         ));
@@ -231,13 +244,14 @@ pub(in crate::planning::package_review) fn project(
                 "the calling application's complete callback custody",
             ));
         };
-        let &native_ordinal = parameter_ordinals
-            .get(&param_id)
-            .ok_or_else(|| unavailable("the callback demand's native parameter"))?;
+        let native_ordinal = parameter_ordinals
+            .binary_search_by_key(&param_id, |&(id, _)| id)
+            .map(|slot| parameter_ordinals[slot].1)
+            .map_err(|_| unavailable("the callback demand's native parameter"))?;
         let requirement = requirement_identities
-            .get(&demand.requirement)
-            .cloned()
-            .ok_or_else(|| unavailable("the callback demand's inbound requirement"))?;
+            .binary_search_by_key(&demand.requirement, |&(id, _)| id)
+            .map(|slot| requirement_identities[slot].1.clone())
+            .map_err(|_| unavailable("the callback demand's inbound requirement"))?;
         demands.push(PackagePolicyCallbackDemand {
             destination: PackagePolicyCallbackDestination::Parameter { native_ordinal },
             requirement,
@@ -252,12 +266,14 @@ pub(in crate::planning::package_review) fn project(
                 "the calling application's complete callback custody",
             ));
         };
-        let &native_ordinal = parameter_ordinals
-            .get(&param_id)
-            .ok_or_else(|| unavailable("the callback materialization's native parameter"))?;
-        let &binder_index = binder_indices
-            .get(&row.binder)
-            .ok_or_else(|| unavailable("the callback materialization's static binder"))?;
+        let native_ordinal = parameter_ordinals
+            .binary_search_by_key(&param_id, |&(id, _)| id)
+            .map(|slot| parameter_ordinals[slot].1)
+            .map_err(|_| unavailable("the callback materialization's native parameter"))?;
+        let binder_index = binder_indices
+            .binary_search_by_key(&row.binder, |&(id, _)| id)
+            .map(|slot| binder_indices[slot].1)
+            .map_err(|_| unavailable("the callback materialization's static binder"))?;
         materializations.push(PackagePolicyCallbackMaterialization {
             binder_index,
             destination: PackagePolicyCallbackDestination::Parameter { native_ordinal },
@@ -329,13 +345,11 @@ fn project_opaque_uses(
     if application.opaque_applications.is_empty() {
         return Ok(Vec::new());
     }
-    let mut grouped = std::collections::BTreeMap::<
-        _,
-        (
-            &SelectedOpaqueRecord,
-            Vec<PackageReviewOpaqueRepresentationOccurrence>,
-        ),
-    >::new();
+    let mut grouped: Vec<(
+        &review_evidence::record::PackageReviewNominalIdentity,
+        &SelectedOpaqueRecord,
+        Vec<PackageReviewOpaqueRepresentationOccurrence>,
+    )> = Vec::new();
     for opaque_app in &application.opaque_applications {
         let mut matches = opaque_selections.iter().filter(|record| {
             record.selected_application_commitment == opaque_app.selected_application_commitment
@@ -353,10 +367,15 @@ fn project_opaque_uses(
                 "the calling application's exact selected opaque representation",
             ));
         };
-        let entry = grouped
-            .entry(&record.selection.opaque)
-            .or_insert_with(|| (record, Vec::new()));
-        if entry.0.selected_application_commitment != record.selected_application_commitment {
+        let slot = match grouped.binary_search_by(|entry| entry.0.cmp(&record.selection.opaque)) {
+            Ok(slot) => slot,
+            Err(slot) => {
+                grouped.insert(slot, (&record.selection.opaque, record, Vec::new()));
+                slot
+            }
+        };
+        if grouped[slot].1.selected_application_commitment != record.selected_application_commitment
+        {
             return Err(unavailable(
                 "one selected opaque representation per opaque declaration",
             ));
@@ -411,10 +430,10 @@ fn project_opaque_uses(
                 "the calling application's opaque representation shape occurrence",
             ));
         }
-        entry.1.extend(occurrences);
+        grouped[slot].2.extend(occurrences);
     }
     let mut uses = Vec::with_capacity(grouped.len());
-    for (_, (record, mut occurrences)) in grouped {
+    for (_, record, mut occurrences) in grouped {
         occurrences.sort();
         occurrences.dedup();
         let selection = &record.selection;

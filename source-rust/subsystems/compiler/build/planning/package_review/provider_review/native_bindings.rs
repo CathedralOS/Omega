@@ -71,17 +71,21 @@ pub(in crate::planning::package_review) fn prepare(
         .boundary_requirements_declared()
         .map_err(|reason| vec![reason])?;
     requirements.sort_unstable_by_key(|row| row.boundary);
-    let mut origins = std::collections::BTreeMap::<_, Vec<_>>::new();
-    for supply in supplies.clone() {
-        let selection = &supply.selection;
-        origins
-            .entry((
-                selection.supplier_package,
-                selection.source_occurrence_digest,
-            ))
-            .or_default()
-            .push((supply, false));
-    }
+    let mut origins: Vec<_> = supplies
+        .clone()
+        .map(|supply| {
+            let selection = &supply.selection;
+            (
+                (
+                    selection.supplier_package,
+                    selection.source_occurrence_digest,
+                ),
+                supply,
+                false,
+            )
+        })
+        .collect();
+    origins.sort_by_key(|row| row.0);
     let mut slots = supplies
         .clone()
         .map(|supply| supply.selection.subject)
@@ -120,12 +124,11 @@ pub(in crate::planning::package_review) fn prepare(
             .map_err(|_| unavailable("the reviewed native binding's checked declaration"))?;
         let declaration = &requirements[index];
         let origin = &reviewed_row.materialization;
+        let origin_key = (origin.supplier_package, origin.source_occurrence_digest);
+        let start = origins.partition_point(|row| row.0 < origin_key);
+        let end = origins.partition_point(|row| row.0 <= origin_key);
         let mut matched = None;
-        for (supply, represented) in origins
-            .get_mut(&(origin.supplier_package, origin.source_occurrence_digest))
-            .into_iter()
-            .flatten()
-        {
+        for (_, supply, represented) in &mut origins[start..end] {
             if supply.selection.subject == declaration.slot
                 && supply
                     .materialization_for(source, declaration.requirement)
@@ -278,16 +281,19 @@ pub(in crate::planning::package_review) fn prepare(
     }
     let mut unused = Vec::with_capacity(reviewed.unused_generic_imports.len());
     for (materialization, import) in &reviewed.unused_generic_imports {
-        let matches = origins
-            .get_mut(&(
-                materialization.supplier_package,
-                materialization.source_occurrence_digest,
-            ))
-            .ok_or_else(|| unavailable("the unused import's Build occurrence"))?;
-        let mut matching = matches
+        let origin_key = (
+            materialization.supplier_package,
+            materialization.source_occurrence_digest,
+        );
+        let start = origins.partition_point(|row| row.0 < origin_key);
+        let end = origins.partition_point(|row| row.0 <= origin_key);
+        if start == end {
+            return Err(unavailable("the unused import's Build occurrence"));
+        }
+        let mut matching = origins[start..end]
             .iter_mut()
-            .filter(|(supply, _)| supply.materialization() == *materialization);
-        let Some((supply, represented)) = matching.next() else {
+            .filter(|(_, supply, _)| supply.materialization() == *materialization);
+        let Some((_, supply, represented)) = matching.next() else {
             return Err(unavailable("the unused import's exact Build decision"));
         };
         if *represented || matching.next().is_some() || import.locator().target() != target {
@@ -314,11 +320,7 @@ pub(in crate::planning::package_review) fn prepare(
             )?);
         }
     }
-    if let Some((missing, _)) = origins
-        .values()
-        .flatten()
-        .find(|(_, represented)| !represented)
-    {
+    if let Some((_, missing, _)) = origins.iter().find(|(_, _, represented)| !represented) {
         let name = source
             .symbols
             .display_path(missing.selection.requirement, "::");
