@@ -33,7 +33,25 @@ machine OmegaScalarCompiler::prove_literal_sum(
                  OmegaGuardGoal::U64BelowMax(state_index, before, row.left, low)) == 1) ||
               (self.statement_arm_indexed_goal(state_index, before, row.left,
                  OmegaGuardGoal::U64BelowMax(state_index, before, row.left, low)) == 1) ||
+              (self.statement_arm_place_u64_below_max(state_index, before, row.left, low) == 1) ||
               ((carrier == 64) && (low == 1) && (self.strict_sum_below_max(source, state_index, before, row.left) == 1)))));
+    }
+}
+
+machine OmegaScalarCompiler::statement_arm_place_u64_below_max(
+    @mutable self, state_index: i32, before: i32, expression: i32, low: i32
+) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> place_check()
+        _ -> return 0
+    }
+    machine place_check() {
+        transition (self.place_roots[expression] >= 0) && (self.place_offsets[expression] >= 0) && (self.place_extent[expression] == 8) {
+            true -> return self.statement_arm_goal(state_index, before, self.place_roots[expression],
+                self.place_offsets[expression], self.place_fields[expression], self.place_types[expression],
+                OmegaGuardGoal::U64BelowMax(state_index, before, expression, low))
+            _ -> return 0
+        }
     }
 }
 

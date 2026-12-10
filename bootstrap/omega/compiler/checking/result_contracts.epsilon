@@ -133,8 +133,29 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     machine rhs(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
         transition right.kind {
             OmegaExpressionKind::Integer -> scan(kind, row, right)
+            OmegaExpressionKind::Path -> param_bound(kind, row)
             _ -> return
         }
+    }
+    machine param_bound(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> record_param(kind, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> record_param(kind, row.right, 1)
+            _ -> return
+        }
+    }
+    machine record_param(kind: i32, right_expr: i32, strict: i32) {
+        let slot: i32 = self.resolve_exit_upper_param(source, state_index, right_expr, kind);
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (slot >= first) && ((self.result_param_upper[state_index] < 0) ||
+            ((self.result_param_upper[state_index] == slot - first) && (strict > self.result_param_strict[state_index]))) {
+            true -> set_param(slot - first, strict)
+            _ -> return
+        }
+    }
+    machine set_param(offset: i32, strict: i32) {
+        self.result_param_upper[state_index] = offset;
+        self.result_param_strict[state_index] = strict;
     }
     machine scan(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
         self.scan_integer(source, right, kind);
@@ -177,6 +198,29 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine set_max(hi: i32) {
         self.result_bound_max[state_index] = hi;
+    }
+}
+
+machine OmegaScalarCompiler::resolve_exit_upper_param(
+    @mutable self, source: @[u8], state_index: i32, expr: i32, kind: i32
+) -> i32 {
+    let node: OmegaExpressionSyntax = self.parser.expressions[expr];
+    transition node.kind {
+        OmegaExpressionKind::Path -> path_check(node)
+        _ -> return -1
+    }
+    machine path_check(item: OmegaExpressionSyntax) {
+        transition item.payload1 == 1 {
+            true -> check_slot(self.pre_find_param(source, state_index, self.parser.members[item.payload0]))
+            _ -> return -1
+        }
+    }
+    machine check_slot(slot: i32) {
+        transition (slot >= 0) && (self.parameter_types[slot] == kind) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
+            true -> return slot
+            _ -> return -1
+        }
     }
 }
 
@@ -438,6 +482,27 @@ machine OmegaScalarCompiler::prove_result_predicate(
         is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         transition right.kind {
             OmegaExpressionKind::Integer -> scan(row, right, kind, is_result, root, off, ext, field)
+            OmegaExpressionKind::Path -> param_upper(row, kind, is_result)
+            _ -> unsupported()
+        }
+    }
+    machine param_upper(row: OmegaBinaryExpressionSyntax, kind: i32, is_result: i32) {
+        transition is_result {
+            1 -> param_upper_op(row, kind)
+            _ -> unsupported()
+        }
+    }
+    machine param_upper_op(row: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> param_upper_prove(row.right, kind, 0)
+            OmegaBinaryOperatorKind::Less -> param_upper_prove(row.right, kind, 1)
+            _ -> unsupported()
+        }
+    }
+    machine param_upper_prove(right_expr: i32, kind: i32, strict: i32) {
+        let slot: i32 = self.resolve_exit_upper_param(source, state_index, right_expr, kind);
+        transition (slot >= 0) && (self.prove_result_param_upper(source, state_index, before, result_expression, slot, strict, 8) == 1) {
+            true -> return 1
             _ -> unsupported()
         }
     }
@@ -496,6 +561,71 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine contradicted() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+// Prove `value <= param` (or `value < param` when `strict == 1`) against an
+// immutable unsigned parameter `param` of `state_index`.
+machine OmegaScalarCompiler::prove_result_param_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32, value: i32, param: i32, strict: i32, depth: i32
+) -> i32 {
+    transition (value >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::Literal -> lit(self.value_payloads[value])
+            OmegaCheckedValueKind::Call -> call(self.value_payloads[value],
+                self.parser.call_expressions[self.parser.expressions[value].payload0])
+            _ -> return 0
+        }
+    }
+    machine place() {
+        let root: i32 = self.place_roots[value];
+        transition (root >= 0) && (self.place_offsets[value] == 0) &&
+            (self.place_fields[value] < 0) && (self.place_indirect[value] == 0) &&
+            (self.place_extent[value] == 8) {
+            true -> place_order(root)
+            _ -> return 0
+        }
+    }
+    machine place_order(root: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::OrderedCells(root, 0, param, 0, strict);
+        transition ((root == param) && (strict == 0)) ||
+            ((self.preserve_entry_place(state_index, before, root, 0) == 1) &&
+                (self.entry_order_path(state_index, root, 0, param, 0, -1, strict) == 1)) ||
+            (self.guard_implies(goal, self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
+            true -> return 1
+            _ -> place_origin()
+        }
+    }
+    machine place_origin() {
+        let origin: i32 = self.immutable_value_source(value);
+        transition (origin >= 0) && (origin != value) {
+            true -> return self.prove_result_param_upper(source, state_index, before, origin, param, strict, depth - 1)
+            _ -> return 0
+        }
+    }
+    machine lit(v: i32) {
+        return ((v == 0) && (strict == 0)) ||
+            ((v >= 0) && (v <= 2147483647 - strict) &&
+                (self.entry_place_floor(state_index, before, param, 0, -1, v + strict) == 1));
+    }
+    machine call(callee: i32, row: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) &&
+            (self.result_param_upper[callee] >= 0) &&
+            (self.result_param_upper[callee] < row.argument_count) {
+            true -> call_arg(row, self.result_param_upper[callee],
+                (strict == 1) && (self.result_param_strict[callee] == 0))
+            _ -> return 0
+        }
+    }
+    machine call_arg(row: OmegaCallExpressionSyntax, arg_index: i32, need_strict: i32) {
+        return self.prove_result_param_upper(source, state_index, before,
+            self.parser.call_arguments[row.first_argument + arg_index], param, need_strict, depth - 1);
+    }
 }
 
 // Prove an exit bound on a parameter or field by walking straight-line

@@ -10,6 +10,7 @@ data OmegaCallEffect {
     size: i32;
     callee_param: i32;
     arg_offset: i32;
+    rewound: i32;
 }
 
 data OmegaCallEffects {
@@ -33,6 +34,7 @@ machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i
         event.size = size;
         event.callee_param = callee_param;
         event.arg_offset = arg_offset;
+        event.rewound = 0;
         self.events[index] = event;
         self.latest[state] = index + 1;
         self.count = index + 1;
@@ -46,7 +48,7 @@ machine OmegaCallEffects::preserves_range_since(@mutable self, state: i32, since
         transition link > 0 { true -> event(self.events[link - 1]) _ -> return 1 }
     }
     machine event(effect: OmegaCallEffect) {
-        transition (effect.before >= since) && (effect.before <= before) && (effect.root == root) &&
+        transition (effect.rewound == 0) && (effect.before >= since) && (effect.before <= before) && (effect.root == root) &&
             (effect.size > 0) && (effect.offset < offset + extent) && (offset < effect.offset + effect.size) {
             true -> return 0
             _ -> next(effect.previous)
@@ -62,8 +64,23 @@ machine OmegaCallEffects::preserves(@mutable self, state: i32, before: i32, root
     return self.preserves_since(state, 0, before, root, offset);
 }
 
-// Sibling terminal arms share the prefix that precedes their branch.
-// Pop in reverse insertion order to restore every affected state's head.
+// Sibling terminal arms share the prefix that precedes their branch, while
+// summarize_machine_writes still needs every call effect incurred by any arm.
+// Mark rewound arm events inactive for sibling preservation without removing
+// them from the state's effect chain.
+machine OmegaCallEffects::rewind_arm(@mutable self, mark: i32) {
+    transition true { true -> next(mark) }
+    machine next(index: i32) {
+        transition index < self.count { true -> mark_one(index) _ -> return }
+    }
+    machine mark_one(index: i32) {
+        self.events[index].rewound = 1;
+        transition true { true -> next(index + 1) }
+    }
+}
+
+// Pop in reverse insertion order to restore every affected state's head when
+// clearing the entire history between compilations.
 machine OmegaCallEffects::rewind(@mutable self, mark: i32) {
     transition true { true -> next(self.count) }
     machine next(count: i32) {
