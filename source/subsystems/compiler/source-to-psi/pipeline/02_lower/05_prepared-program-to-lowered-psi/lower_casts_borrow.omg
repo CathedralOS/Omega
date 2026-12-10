@@ -1936,6 +1936,63 @@ machine slice_record_type(
     }
 }
 
+// Selector calls use the ordinary checked call sequence. This acyclic entry
+// handles parameterless concrete machines without entering argument lowering.
+machine lower_borrow_index(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    transition i < 4091 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_RPAREN {
+        true -> {
+            let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+            let len: u64 = |lcor|::tok_len(ts, i);
+            let cid: u64 = |lcor|::lookup_machine_decl(src, prog, ir.decl_id, pos, len);
+            let end: u16 = |lcor|::tok_kind(ts, i + 3);
+            transition cid > 0 && cid < |arena|::MAX_DECLS && (end == |lex|::TOK_RBRACKET || end == |lex|::TOK_DOT2) && |lcor|::lookup_place(src, ir, pos, len) == 0 {
+                true -> emit_index_call(src, prog, cid, i + 3, pos, ir),
+                _ -> |lcor|::err_expr_d(ir, 125, pos)
+            }
+        },
+        _ -> |lidx|::lower_idx_expr(src, prog, ts, i, base, ir)
+    }
+
+    machine emit_index_call(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        cid: u64,
+        next: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires cid < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[cid];
+        let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
+        let eligible: bool = d.kind == |arena|::DECL_MACHINE && d.param_count == 0 && d.gparam_count == 0 && d.body_len > 0 && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
+            && (prog.decl_proof_flags[cid] & |arena|::FLAG_IS_THEOREM) == 0 && ty == |fir|::TY_U64;
+        // As in commit_call_args, slot one is the sentinel for an empty argument list.
+        let first: u64 = 1;
+        let required: bool = eligible && emit_decl_contracts(src, prog, cid, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, cid, first, 0, pos, ir)
+            && emit_call_rank_check(src, prog, cid, first, pos, ir);
+        let saved: u64 = ir.old_snap_count;
+        let captured: bool = required && capture_ensures_old_snaps(src, prog, cid, cid, first, ir);
+        let count: u64 = ir.inst_count;
+        let result: |lcor|::ExprResult = match captured && count < |fir|::MAX_INSTS - 1 {
+            true -> emit_call_val_inst(src, prog, next, count + 1, cid, cid, cid, first, 0, ty, |fir|::TY_NONE, |fir|::OP_CALL, |fir|::OP_ASSUME, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 125, pos)
+        };
+        ir.old_snap_count = saved;
+        result
+    }
+}
+
 public machine lower_borrow_expr(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2102,7 +2159,7 @@ public machine lower_borrow_expr(
             terminates?
         {
             let pid: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, tgt_i, base), |lcor|::tok_len(ts, tgt_i));
-            let idx_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, tgt_i + 2, base, ir);
+            let idx_r: |lcor|::ExprResult = lower_borrow_index(src, prog, ts, tgt_i + 2, base, ir);
             let rb_ok: bool = idx_r.val_id > 0 && idx_r.next_tok < 4094 && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET;
             transition pid > 0 && pid < 128 && rb_ok && idx_r.val_id < 1024 {
                 true -> finish_eb(prog, pid, idx_r.val_id, idx_r.next_tok + 1, access, bty, pos, ir),
@@ -2739,7 +2796,7 @@ public machine lower_borrow_expr(
             ) == |lex|::TOK_IDENT;
             let lo_r: |lcor|::ExprResult = match lo_is_fld {
                 true -> lower_field_read(src, prog, ts, lo_i, base, |fir|::TY_U64, ir),
-                _ -> |lidx|::lower_idx_expr(src, prog, ts, lo_i, base, ir)
+                _ -> lower_borrow_index(src, prog, ts, lo_i, base, ir)
             };
             transition lo_r.val_id > 0 && lo_r.next_tok < 4092 && |lcor|::tok_kind(ts, lo_r.next_tok) == |lex|::TOK_DOT2 {
                 true -> finish_ps_hi(src, prog, ts, lo_r.next_tok + 1, lo_r.val_id, tmp_p, hdr_p, arr_len, pos, base, ir),
@@ -2771,7 +2828,7 @@ public machine lower_borrow_expr(
                     |lcor|::ExprResult { val_id: cv, type_id: |fir|::TY_U64, next_tok: hi_i }
                 },
                 hi_is_fld -> lower_field_read(src, prog, ts, hi_i, base, |fir|::TY_U64, ir),
-                _ -> |lidx|::lower_idx_expr(src, prog, ts, hi_i, base, ir)
+                _ -> lower_borrow_index(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match lo_v < 65536 && hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
@@ -2845,7 +2902,7 @@ public machine lower_borrow_expr(
             ) == |lex|::TOK_IDENT;
             let hi_r: |lcor|::ExprResult = match is_fld {
                 true -> lower_field_read(src, prog, ts, hi_i, base, |fir|::TY_U64, ir),
-                _ -> |lidx|::lower_idx_expr(src, prog, ts, hi_i, base, ir)
+                _ -> lower_borrow_index(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match lo_v < 65536 && hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
@@ -3291,7 +3348,7 @@ public machine lower_borrow_expr(
                             type_id: |fir|::TY_U64,
                             next_tok: lo_i
                         },
-                    _ -> |lidx|::lower_idx_expr(src, prog, ts, lo_i, base, ir)
+                    _ -> lower_borrow_index(src, prog, ts, lo_i, base, ir)
                 },
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         };
@@ -3327,7 +3384,7 @@ public machine lower_borrow_expr(
                         type_id: |fir|::TY_U64,
                         next_tok: hi_i
                     },
-                _ -> |lidx|::lower_idx_expr(src, prog, ts, hi_i, base, ir)
+                _ -> lower_borrow_index(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
