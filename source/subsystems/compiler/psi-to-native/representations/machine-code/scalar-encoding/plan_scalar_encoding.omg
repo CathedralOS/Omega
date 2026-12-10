@@ -1,0 +1,444 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/scalar-encoding/src/plan_scalar_encoding.rs`.
+// Target-neutral byte-loop step program for variable-width encoded scalar loads and stores.
+
+public const LOAD_STEPS: u64 = 16u64;
+public const STORE_STEPS: u64 = 8u64;
+
+public const STEP_ZERO: u8 = 0u8;
+public const STEP_COPY: u8 = 1u8;
+public const STEP_BYTE_COUNT: u8 = 2u8;
+public const STEP_SUB_ONE: u8 = 3u8;
+public const STEP_ADD_ONE: u8 = 4u8;
+public const STEP_LOAD_BYTE: u8 = 5u8;
+public const STEP_STORE_BYTE: u8 = 6u8;
+public const STEP_SIGN_BYTE: u8 = 7u8;
+public const STEP_SHIFT_LEFT_8: u8 = 8u8;
+public const STEP_SHIFT_RIGHT_8: u8 = 9u8;
+public const STEP_OR: u8 = 10u8;
+public const STEP_COMPARE: u8 = 11u8;
+public const STEP_TEST_SIGNED: u8 = 12u8;
+public const STEP_ZERO_BRANCH: u8 = 13u8;
+public const STEP_LESS_BRANCH: u8 = 14u8;
+public const STEP_BRANCH: u8 = 15u8;
+
+public data Step [copy] {
+    op: u8;
+    a: u8;
+    b: u8;
+    c: u8;
+    target: u64;
+}
+
+public machine step_zero(
+    r: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_ZERO, a: r, b: 0u8, c: 0u8, target: 0u64 }
+}
+
+public machine step_copy(
+    dst: u8,
+    src: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_COPY, a: dst, b: src, c: 0u8, target: 0u64 }
+}
+
+public machine step_byte_count(
+    dst: u8,
+    codec: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_BYTE_COUNT, a: dst, b: codec, c: 0u8, target: 0u64 }
+}
+
+public machine step_sub_one(
+    r: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_SUB_ONE, a: r, b: 0u8, c: 0u8, target: 0u64 }
+}
+
+public machine step_add_one(
+    r: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_ADD_ONE, a: r, b: 0u8, c: 0u8, target: 0u64 }
+}
+
+public machine step_load_byte(
+    dst: u8,
+    addr: u8,
+    idx: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_LOAD_BYTE, a: dst, b: addr, c: idx, target: 0u64 }
+}
+
+public machine step_store_byte(
+    val: u8,
+    addr: u8,
+    idx: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_STORE_BYTE, a: val, b: addr, c: idx, target: 0u64 }
+}
+
+public machine step_sign_byte(
+    r: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_SIGN_BYTE, a: r, b: 0u8, c: 0u8, target: 0u64 }
+}
+
+public machine step_shift_left_8(
+    r: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_SHIFT_LEFT_8, a: r, b: 0u8, c: 0u8, target: 0u64 }
+}
+
+public machine step_shift_right_8(
+    r: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_SHIFT_RIGHT_8, a: r, b: 0u8, c: 0u8, target: 0u64 }
+}
+
+public machine step_or(
+    dst: u8,
+    src: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_OR, a: dst, b: src, c: 0u8, target: 0u64 }
+}
+
+public machine step_compare(
+    lhs: u8,
+    rhs: u8
+) -> Step
+    reaches none
+{
+    Step { op: STEP_COMPARE, a: lhs, b: rhs, c: 0u8, target: 0u64 }
+}
+
+public machine step_test_signed(
+    codec: u8,
+    target: u64
+) -> Step
+    reaches none
+{
+    Step {
+        op: STEP_TEST_SIGNED,
+        a: codec,
+        b: 0u8,
+        c: 0u8,
+        target: target
+    }
+}
+
+public machine step_zero_branch(
+    r: u8,
+    target: u64
+) -> Step
+    reaches none
+{
+    Step { op: STEP_ZERO_BRANCH, a: r, b: 0u8, c: 0u8, target: target }
+}
+
+public machine step_less_branch(
+    target: u64
+) -> Step
+    reaches none
+{
+    Step { op: STEP_LESS_BRANCH, a: 0u8, b: 0u8, c: 0u8, target: target }
+}
+
+public machine step_branch(
+    target: u64
+) -> Step
+    reaches none
+{
+    Step { op: STEP_BRANCH, a: 0u8, b: 0u8, c: 0u8, target: target }
+}
+
+// Zero-allocation fixed 16-step load plan.
+public machine load_plan(
+    registers: [u8; 6],
+    finish: Step
+) -> [Step; 16]
+    reaches none
+{
+    let address: u8 = registers[0];
+    let codec: u8 = registers[1];
+    let cursor: u8 = registers[2];
+    let count: u8 = registers[3];
+    let byte_reg: u8 = registers[4];
+    let result: u8 = registers[5];
+    mutable steps: [Step; 16];
+    steps[0] = step_byte_count(count, codec);
+    steps[1] = step_copy(cursor, count);
+    steps[2] = step_zero(byte_reg);
+    steps[3] = step_zero(result);
+    steps[4] = step_sub_one(cursor);
+    steps[5] = step_load_byte(result, address, cursor);
+    steps[6] = step_test_signed(codec, 8u64);
+    steps[7] = step_sign_byte(result);
+    steps[8] = step_zero_branch(cursor, 15u64);
+    steps[9] = step_sub_one(cursor);
+    steps[10] = step_shift_left_8(result);
+    steps[11] = step_load_byte(byte_reg, address, cursor);
+    steps[12] = step_or(result, byte_reg);
+    steps[13] = step_zero_branch(cursor, 15u64);
+    steps[14] = step_branch(9u64);
+    steps[15] = finish;
+    steps
+}
+
+// Zero-allocation fixed 8-step store plan.
+public machine store_plan(
+    registers: [u8; 6]
+) -> [Step; 8]
+    reaches none
+{
+    let address: u8 = registers[0];
+    let codec: u8 = registers[1];
+    let value: u8 = registers[2];
+    let cursor: u8 = registers[3];
+    let count: u8 = registers[4];
+    let payload: u8 = registers[5];
+    mutable steps: [Step; 8];
+    steps[0] = step_zero(cursor);
+    steps[1] = step_byte_count(count, codec);
+    steps[2] = step_copy(payload, value);
+    steps[3] = step_store_byte(payload, address, cursor);
+    steps[4] = step_shift_right_8(payload);
+    steps[5] = step_add_one(cursor);
+    steps[6] = step_compare(cursor, count);
+    steps[7] = step_less_branch(3u64);
+    steps
+}
+
+// Reference interpreter for the target-neutral step program (verifies exact byte walk & sign extension).
+// Codec word encoding: bits 0..7 = byte_count (1..=8), bit 8 (256) = signed flag.
+public machine run_step_plan(
+    steps: @[Step],
+    regs: @mutable [u64],
+    mem: @mutable [u8],
+    max_fuel: u64
+) -> bool
+    reaches none
+{
+    exec(steps, regs, mem, 0u64, false, max_fuel)
+
+    machine exec(
+        steps: @[Step],
+        regs: @mutable [u64],
+        mem: @mutable [u8],
+        pc: u64,
+        less_flag: bool,
+        fuel: u64
+    ) -> bool
+        reaches none
+        terminates by fuel
+    {
+        transition pc >= steps.length {
+            true -> true,
+            _ -> {
+                transition fuel == 0u64 {
+                    true -> false,
+                    _ -> {
+                        let s: Step = steps[pc];
+                        let a: u64 = s.a as u64;
+                        let b: u64 = s.b as u64;
+                        let c: u64 = s.c as u64;
+                        transition {
+                            s.op == STEP_ZERO -> {
+                                transition a < regs.length {
+                                    true -> {
+                                        regs[a] = 0u64;
+                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_COPY -> {
+                                transition a < regs.length && b < regs.length {
+                                    true -> {
+                                        regs[a] = regs[b];
+                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_BYTE_COUNT -> {
+                                transition a < regs.length && b < regs.length {
+                                    true -> {
+                                        regs[a] = regs[b] & 255u64;
+                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_SUB_ONE -> {
+                                transition a < regs.length {
+                                    true -> {
+                                        let cur: u64 = regs[a];
+                                        transition cur > 0u64 {
+                                            true -> {
+                                                regs[a] = cur - 1u64;
+                                                exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_ADD_ONE -> {
+                                transition a < regs.length {
+                                    true -> {
+                                        let cur: u64 = regs[a];
+                                        transition cur < 18446744073709551615u64 {
+                                            true -> {
+                                                regs[a] = cur + 1u64;
+                                                exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_LOAD_BYTE -> {
+                                transition a < regs.length && b < regs.length && c < regs.length {
+                                    false -> false,
+                                    true -> {
+                                        let base: u64 = regs[b];
+                                        let off: u64 = regs[c];
+                                        transition base <= mem.length && off < mem.length - base {
+                                            false -> false,
+                                            true -> {
+                                                regs[a] = mem[base + off] as u64;
+                                                exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            s.op == STEP_STORE_BYTE -> {
+                                transition a < regs.length && b < regs.length && c < regs.length {
+                                    false -> false,
+                                    true -> {
+                                        let base: u64 = regs[b];
+                                        let off: u64 = regs[c];
+                                        transition base <= mem.length && off < mem.length - base {
+                                            false -> false,
+                                            true -> {
+                                                mem[base + off] = (regs[a] & 255u64) as u8;
+                                                exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            s.op == STEP_SIGN_BYTE -> {
+                                transition a < regs.length {
+                                    false -> false,
+                                    true -> {
+                                        let low: u64 = regs[a] & 255u64;
+                                        regs[a] = match (low & 128u64) != 0u64 {
+                                            true -> (18446744073709551360u64 | low),
+                                            false -> low
+                                        };
+                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                    }
+                                }
+                            },
+                            s.op == STEP_SHIFT_LEFT_8 -> {
+                                transition a < regs.length {
+                                    true -> {
+                                        regs[a] = (regs[a] & 72057594037927935u64) << 8u64;
+                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_SHIFT_RIGHT_8 -> {
+                                transition a < regs.length {
+                                    true -> {
+                                        regs[a] = regs[a] >> 8u64;
+                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_OR -> {
+                                transition a < regs.length && b < regs.length {
+                                    true -> {
+                                        regs[a] = regs[a] | regs[b];
+                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_COMPARE -> {
+                                transition a < regs.length && b < regs.length {
+                                    true -> {
+                                        let is_less: bool = regs[a] < regs[b];
+                                        exec(steps, regs, mem, pc + 1u64, is_less, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_TEST_SIGNED -> {
+                                transition a < regs.length {
+                                    true -> {
+                                        let is_signed: bool = (regs[a] & 256u64) != 0u64;
+                                        let next_pc: u64 = match is_signed {
+                                            true -> pc + 1u64,
+                                            false -> s.target
+                                        };
+                                        exec(steps, regs, mem, next_pc, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_ZERO_BRANCH -> {
+                                transition a < regs.length {
+                                    true -> {
+                                        let next_pc: u64 = match regs[a] == 0u64 {
+                                            true -> s.target,
+                                            false -> pc + 1u64
+                                        };
+                                        exec(steps, regs, mem, next_pc, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            s.op == STEP_LESS_BRANCH -> {
+                                let next_pc: u64 = match less_flag {
+                                    true -> s.target,
+                                    false -> pc + 1u64
+                                };
+                                exec(steps, regs, mem, next_pc, less_flag, fuel - 1u64)
+                            },
+                            _ -> exec(steps, regs, mem, s.target, less_flag, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

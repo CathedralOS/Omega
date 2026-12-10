@@ -1,0 +1,8 @@
+use scalar_encoding_test.omg as setest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoded_scalar_plan" };
+    _ = builder.tests.group::<|setest|::EncodedScalarPlanTests::run>();
+}

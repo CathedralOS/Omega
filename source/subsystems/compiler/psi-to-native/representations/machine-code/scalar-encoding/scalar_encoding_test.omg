@@ -1,0 +1,97 @@
+// Requirement-based tests for `source/subsystems/compiler/psi-to-native/representations/machine-code/scalar-encoding/`.
+
+use plan_scalar_encoding.omg as se;
+
+public trait EncodedScalarPlanTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_load_and_store_plan_structure()
+    satisfies EncodedScalarPlanTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable regs: [u8; 6];
+    regs[0] = 0u8;
+    regs[1] = 1u8;
+    regs[2] = 2u8;
+    regs[3] = 3u8;
+    regs[4] = 4u8;
+    regs[5] = 5u8;
+
+    let lp: [|se|::Step; 16] = |se|::load_plan(regs, |se|::step_copy(0u8, 5u8));
+    let sp: [|se|::Step; 8] = |se|::store_plan(regs);
+
+    require_true(lp[0].op == |se|::STEP_BYTE_COUNT && lp[6].op == |se|::STEP_TEST_SIGNED && lp[6].target == 8u64 && lp[8].op == |se|::STEP_ZERO_BRANCH
+        && lp[8].target == 15u64 && lp[13].op == |se|::STEP_ZERO_BRANCH && lp[13].target == 15u64 && lp[14].op == |se|::STEP_BRANCH && lp[14].target == 9u64
+        && lp[15].op == |se|::STEP_COPY && lp[15].a == 0u8 && lp[15].b == 5u8 && sp[0].op == |se|::STEP_ZERO && sp[3].op == |se|::STEP_STORE_BYTE
+        && sp[7].op == |se|::STEP_LESS_BRANCH && sp[7].target == 3u64);
+}
+
+machine test_step_program_roundtrips_signed_and_unsigned_scalars()
+    satisfies EncodedScalarPlanTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable reg_ids: [u8; 6];
+    reg_ids[0] = 0u8;
+    reg_ids[1] = 1u8;
+    reg_ids[2] = 2u8;
+    reg_ids[3] = 3u8;
+    reg_ids[4] = 4u8;
+    reg_ids[5] = 5u8;
+
+    let store_steps: [|se|::Step; 8] = |se|::store_plan(reg_ids);
+    let load_steps: [|se|::Step; 16] = |se|::load_plan(reg_ids, |se|::step_copy(5u8, 5u8));
+
+    mutable mem: [u8; 16];
+    mutable regs: [u64; 6];
+
+    // 1) Store and reload a 3-byte signed negative scalar: -2 (0xFFFFFE -> LE bytes FE, FF, FF).
+    let neg2_u64: u64 = 18446744073709551614u64;
+    regs[0] = 4u64; // address
+    regs[1] = 259u64; // 3 bytes + signed (256 | 3)
+    regs[2] = neg2_u64; // value
+    regs[3] = 0u64;
+    regs[4] = 0u64;
+    regs[5] = 0u64;
+    let st_ok: bool = |se|::run_step_plan(@store_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let bytes_ok: bool = mem[4] == 254u8 && mem[5] == 255u8 && mem[6] == 255u8;
+
+    regs[0] = 4u64;
+    regs[1] = 259u64; // signed 3 bytes
+    let ld_signed_ok: bool = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let signed_val_ok: bool = regs[5] == neg2_u64;
+
+    // 2) Reload the same 3 bytes as UNSIGNED 3-byte integer -> 0xFFFFFE = 16777214.
+    regs[0] = 4u64;
+    regs[1] = 3u64; // unsigned 3 bytes
+    let ld_unsigned_ok: bool = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let unsigned_val_ok: bool = regs[5] == 16777214u64;
+
+    // 3) 1-byte signed -1 (0xFF) -> sign-extended to u64::MAX.
+    mem[0] = 255u8;
+    regs[0] = 0u64;
+    regs[1] = 257u64; // signed 1 byte
+    let ld_1b_ok: bool = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let neg1_ok: bool = regs[5] == 18446744073709551615u64;
+
+    require_true(st_ok && bytes_ok && ld_signed_ok && signed_val_ok && ld_unsigned_ok && unsigned_val_ok && ld_1b_ok && neg1_ok);
+}
