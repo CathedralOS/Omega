@@ -1,0 +1,8 @@
+use owned_structure_claims_test.omg as osctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_owned_structure_claims" };
+    _ = builder.tests.group::<|osctest|::PsiSemanticsOwnedStructureClaimsTests::run>();
+}

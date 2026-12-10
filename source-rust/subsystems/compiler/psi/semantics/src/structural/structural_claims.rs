@@ -101,7 +101,7 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     }
     // This is the guarded type catalogue, not evidence of a selected live
     // case. Every returning edge still proves its own active membership.
-    let claim_types = super::owned_structure::ClaimTypes::new(declarations.iter().copied())
+    let claim_types = super::owned_structure::ClaimTypes::from_sorted_unique(declarations)
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
     let expected = super::owned_structure::claim_catalogue(&claim_types, root, catalogue.len())
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;

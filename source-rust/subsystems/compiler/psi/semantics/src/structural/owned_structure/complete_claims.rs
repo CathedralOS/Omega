@@ -51,13 +51,21 @@ impl ClaimRoster {
         declarations: impl IntoIterator<Item = &'types StructuralTypeDeclaration>,
     ) -> Result<Self, &'static str> {
         let mut declarations = declarations.into_iter().collect::<Vec<_>>();
-        declarations.sort_unstable_by_key(|row| row.id);
+        if declarations.len() > 1 {
+            declarations.sort_unstable_by_key(|row| row.id);
+        }
+        Self::prepare_sorted(&declarations)
+    }
+
+    pub(super) fn prepare_sorted(
+        declarations: &[&StructuralTypeDeclaration],
+    ) -> Result<Self, &'static str> {
         if declarations.windows(2).any(|rows| rows[0].id == rows[1].id) {
             return Err("claim type roster repeats a declaration identity");
         }
         let mut states = vec![ClaimState::Unknown; declarations.len()];
         for slot in 0..declarations.len() {
-            compute_claim(declarations[slot].id, &declarations, &mut states)?;
+            compute_claim(declarations[slot].id, declarations, &mut states)?;
         }
         Ok(Self {
             present: declarations
@@ -97,8 +105,18 @@ impl<'types> ClaimTypes<'types> {
         declarations: impl IntoIterator<Item = &'types StructuralTypeDeclaration>,
     ) -> Result<Self, &'static str> {
         let mut rows = declarations.into_iter().collect::<Vec<_>>();
-        let roster = ClaimRoster::prepare(rows.iter().copied())?;
-        rows.sort_unstable_by_key(|row| row.id);
+        if rows.len() > 1 {
+            rows.sort_unstable_by_key(|row| row.id);
+        }
+        Self::from_sorted_unique(rows)
+    }
+
+    /// Build `ClaimTypes` from rows already sorted ascending by `id`, avoiding
+    /// a second collection and sort when callers already normalized them.
+    pub(crate) fn from_sorted_unique(
+        rows: Vec<&'types StructuralTypeDeclaration>,
+    ) -> Result<Self, &'static str> {
+        let roster = ClaimRoster::prepare_sorted(&rows)?;
         Ok(Self {
             declarations: ClaimDeclarations::Rows(rows),
             roster: std::borrow::Cow::Owned(roster),

@@ -37,40 +37,46 @@ pub fn validate_claim_transfers<'held, 'rows>(
             ))
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
-    arguments.sort_unstable();
+    if arguments.len() > 1 {
+        arguments.sort_unstable();
+    }
     let mut held = held.into_iter().collect::<Vec<_>>();
-    held.sort_unstable_by_key(|(identity, _, _)| *identity);
-    if held.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("current claim frontier repeats an identity");
+    if held.len() > 1 {
+        held.sort_unstable_by_key(|(identity, _, _)| *identity);
+        if held.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("current claim frontier repeats an identity");
+        }
     }
     let mut rows = rows.into_iter();
-    for (identity, home, path) in held {
-        let mut selected = None;
-        // Look up only the claim's prefixes. Unrelated arguments do not
-        // multiply the work for every held claim; overlapping owned
-        // arguments still cannot transfer the same obligation twice.
-        for depth in 0..=path.len() {
-            let prefix = &path[..depth];
-            let position =
-                arguments.partition_point(|(place, path, _)| (*place, *path) < (home, prefix));
-            if let Some(&(place, candidate, argument)) = arguments.get(position)
-                && place == home
-                && candidate == prefix
-            {
-                if selected.is_some()
-                    || arguments
-                        .get(position + 1)
-                        .is_some_and(|(next, path, _)| *next == home && *path == prefix)
+    if !arguments.is_empty() {
+        for (identity, home, path) in held {
+            let mut selected = None;
+            // Look up only the claim's prefixes. Unrelated arguments do not
+            // multiply the work for every held claim; overlapping owned
+            // arguments still cannot transfer the same obligation twice.
+            for depth in 0..=path.len() {
+                let prefix = &path[..depth];
+                let position =
+                    arguments.partition_point(|(place, path, _)| (*place, *path) < (home, prefix));
+                if let Some(&(place, candidate, argument)) = arguments.get(position)
+                    && place == home
+                    && candidate == prefix
                 {
-                    return Err("owned call arguments repeat a current claim");
+                    if selected.is_some()
+                        || arguments
+                            .get(position + 1)
+                            .is_some_and(|(next, path, _)| *next == home && *path == prefix)
+                    {
+                        return Err("owned call arguments repeat a current claim");
+                    }
+                    selected = Some((argument, depth));
                 }
-                selected = Some((argument, depth));
             }
-        }
-        if let Some((argument, depth)) = selected
-            && rows.next() != Some((identity, argument, &path[depth..]))
-        {
-            return Err("call claim rows omit, reorder or change the current owned frontier");
+            if let Some((argument, depth)) = selected
+                && rows.next() != Some((identity, argument, &path[depth..]))
+            {
+                return Err("call claim rows omit, reorder or change the current owned frontier");
+            }
         }
     }
     if rows.next().is_some() {
@@ -165,6 +171,9 @@ pub fn claim_catalogue(
     root: StructuralTypeId,
     maximum: usize,
 ) -> Result<BTreeSet<Vec<StructuralPathSegment>>, &'static str> {
+    if !complete_claims::contains_claim(root, possible)? {
+        return Ok(BTreeSet::new());
+    }
     let mut pending = vec![(root, Vec::new())];
     let mut paths = BTreeSet::new();
     while let Some((current, path)) = pending.pop() {
@@ -222,6 +231,9 @@ pub fn zero_establishes_linear_claim(
     possible: &ClaimTypes<'_>,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
+    if !complete_claims::contains_claim(root, possible)? {
+        return Ok(false);
+    }
     let mut visited = Vec::new();
     let mut pending = vec![root];
     while let Some(current) = pending.pop() {
@@ -383,33 +395,40 @@ pub fn validate_accounted_descendants(
             return Err("owned descendant graph is cyclic");
         }
         active.push(current);
+        let mut scratch_active = Vec::new();
         let mut relevant = false;
         for child in child_types(declaration) {
-            relevant |= contains_owned_boundary(types, boundaries, cache, &mut Vec::new(), child)
-                .ok_or("owned descendant graph is unresolved")?;
+            scratch_active.clear();
+            relevant |=
+                contains_owned_boundary(types, boundaries, cache, &mut scratch_active, child)
+                    .ok_or("owned descendant graph is unresolved")?;
         }
         if relevant {
-            let mut visit_child = |child_path: &[StructuralPathSegment], child| {
-                if !contains_owned_boundary(types, boundaries, cache, &mut Vec::new(), child)
-                    .ok_or("owned descendant graph is unresolved")?
-                {
-                    return Ok(());
-                }
-                visit(
-                    types, boundaries, child, child_path, accounted, selected, cache, active,
-                )
-            };
             if let StructuralTypeShape::FixedArray { element, length } = declaration.shape {
                 let length = length
                     .literal()
                     .ok_or("owned descendant accounting requires a closed array extent")?;
-                let mut child_path = path.to_vec();
-                child_path.push(StructuralPathSegment::FixedIndex(0));
-                for element_index in 0..length {
-                    if let Some(segment) = child_path.last_mut() {
-                        *segment = StructuralPathSegment::FixedIndex(element_index);
+                scratch_active.clear();
+                if contains_owned_boundary(types, boundaries, cache, &mut scratch_active, element)
+                    .ok_or("owned descendant graph is unresolved")?
+                {
+                    let mut child_path = path.to_vec();
+                    child_path.push(StructuralPathSegment::FixedIndex(0));
+                    for element_index in 0..length {
+                        if let Some(segment) = child_path.last_mut() {
+                            *segment = StructuralPathSegment::FixedIndex(element_index);
+                        }
+                        visit(
+                            types,
+                            boundaries,
+                            element,
+                            &child_path,
+                            accounted,
+                            selected,
+                            cache,
+                            active,
+                        )?;
                     }
-                    visit_child(&child_path, element)?;
                 }
             } else {
                 let mut case_payload_required = false;
@@ -420,11 +439,12 @@ pub fn validate_accounted_descendants(
                         .filter(|field| !field.relevance.is_erased())
                         .filter_map(|field| field.field_type.as_structural())
                     {
+                        scratch_active.clear();
                         case_payload_required |= contains_owned_boundary(
                             types,
                             boundaries,
-                            &mut Vec::new(),
-                            &mut Vec::new(),
+                            cache,
+                            &mut scratch_active,
                             child,
                         )
                         .ok_or("owned descendant graph is unresolved")?;
@@ -440,7 +460,21 @@ pub fn validate_accounted_descendants(
                 )
                 .ok_or("owned descendant occurrence or active case is unresolved")?;
                 for (child_path, child) in children {
-                    visit_child(&child_path, child)?;
+                    scratch_active.clear();
+                    if contains_owned_boundary(types, boundaries, cache, &mut scratch_active, child)
+                        .ok_or("owned descendant graph is unresolved")?
+                    {
+                        visit(
+                            types,
+                            boundaries,
+                            child,
+                            &child_path,
+                            accounted,
+                            selected,
+                            cache,
+                            active,
+                        )?;
+                    }
                 }
             }
         }
