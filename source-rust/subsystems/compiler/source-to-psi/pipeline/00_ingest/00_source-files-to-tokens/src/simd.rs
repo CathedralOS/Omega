@@ -17,7 +17,9 @@
 /// - `ident_cont`: ASCII identifier continuation (`'a'..='z'`, `'A'..='Z'`, `'0'..='9'`, `'_'`).
 /// - `digit`: ASCII decimal digits (`'0'..='9'`).
 /// - `simple_punct`: always-single-byte punctuation (`(),;{}[]@$^~?\'`).
-/// - `maybe_multi`: punctuation that is single-byte unless followed by `other | digit` (`:=!>&|+-*%<.`).
+/// - `maybe_multi`: punctuation that can start or continue a multi-byte op (`=!>|+-*%<.`).
+/// - `colon`: ASCII `:` (only ever forms `:` or `::`, never pairs with other punctuation).
+/// - `amp`: ASCII `&` (only ever forms `&` or `&&`, never pairs with other punctuation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChunkMasks {
     pub ws: u64,
@@ -25,6 +27,8 @@ pub(crate) struct ChunkMasks {
     pub digit: u64,
     pub simple_punct: u64,
     pub maybe_multi: u64,
+    pub colon: u64,
+    pub amp: u64,
 }
 
 // Primary nibble classification tables (`ws`, `digit`, `ident_cont`).
@@ -49,11 +53,11 @@ const LO_TABLE: [u8; 16] = [
     0x04 | 0x08 | 0x10,        // 0x_3: '3', 'C', 'S', 'c', 's'
     0x04 | 0x08 | 0x10,        // 0x_4: '4', 'D', 'T', 'd', 't'
     0x04 | 0x08 | 0x10,        // 0x_5: '5', 'E', 'U', 'e', 'u'
-    0x04 | 0x08 | 0x10,        // 0x_6: '6', 'F', 'V', 'f', 'v'
+    0x04 | 0x08 | 0x10 | 0x80, // 0x_6: '&', '6', 'F', 'V', 'f', 'v'
     0x04 | 0x08 | 0x10,        // 0x_7: '7', 'G', 'W', 'g', 'w'
     0x04 | 0x08 | 0x10,        // 0x_8: '8', 'H', 'X', 'h', 'x'
     0x01 | 0x04 | 0x08 | 0x10, // 0x_9: '\t', '9', 'I', 'Y', 'i', 'y'
-    0x01 | 0x08 | 0x10,        // 0x_A: '\n', 'J', 'Z', 'j', 'z'
+    0x01 | 0x08 | 0x10 | 0x40, // 0x_A: '\n', ':', 'J', 'Z', 'j', 'z'
     0x08,                      // 0x_B: 'K', 'k'
     0x08,                      // 0x_C: 'L', 'l'
     0x01 | 0x08,               // 0x_D: '\r', 'M', 'm'
@@ -68,8 +72,8 @@ const LO_TABLE: [u8; 16] = [
 const HI_TABLE: [u8; 16] = [
     0x01,        // 0x0_: \t, \n, \r
     0x00,        // 0x1_
-    0x02,        // 0x2_: ' '
-    0x04,        // 0x3_: '0'..='9'
+    0x02 | 0x80, // 0x2_: ' ', '&'
+    0x04 | 0x40, // 0x3_: '0'..='9', ':'
     0x08,        // 0x4_: 'A'..='O'
     0x10 | 0x20, // 0x5_: 'P'..='Z', '_'
     0x08,        // 0x6_: 'a'..='o'
@@ -92,7 +96,7 @@ const HI_TABLE: [u8; 16] = [
     target_arch = "x86_64"
 ))]
 const LO2_TABLE: [u8; 16] = [
-    0x04, 0x20, 0x00, 0x00, 0x01, 0x20, 0x20, 0x01, 0x01, 0x01, 0x60, 0x3a, 0xc9, 0x78, 0x78, 0x02,
+    0x04, 0x20, 0x00, 0x00, 0x01, 0x20, 0x00, 0x01, 0x01, 0x01, 0x20, 0x3a, 0xc9, 0x78, 0x78, 0x02,
 ];
 
 #[cfg(any(
@@ -132,6 +136,45 @@ const SIMPLE_PUNCT_BITS: u8 = 0x1F;
     target_arch = "x86_64"
 ))]
 const MAYBE_MULTI_BITS: u8 = 0xE0;
+
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
+const COLON_BITS: u8 = 0x40;
+
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
+const AMP_BITS: u8 = 0x80;
+
+/// Read an unaligned little-endian `u64` from `window[offset..offset + 8]` without bounds checks.
+/// Caller guarantees `offset <= 64` (so `offset + 8 <= 72`).
+#[inline(always)]
+pub(crate) fn load_u64_le(window: &[u8; 72], offset: usize) -> u64 {
+    debug_assert!(offset + 8 <= 72);
+    // SAFETY: `offset <= 64` so `window.as_ptr().add(offset)` has at least 8 readable bytes.
+    unsafe { std::ptr::read_unaligned(window.as_ptr().add(offset).cast::<u64>()).to_le() }
+}
+
+/// Read an unaligned little-endian `u16` from `window[offset..offset + 2]` without bounds checks.
+/// Caller guarantees `offset <= 70` (so `offset + 2 <= 72`).
+#[inline(always)]
+pub(crate) fn load_u16_le(window: &[u8; 72], offset: usize) -> u16 {
+    debug_assert!(offset + 2 <= 72);
+    // SAFETY: `offset <= 70` so `window.as_ptr().add(offset)` has at least 2 readable bytes.
+    unsafe { std::ptr::read_unaligned(window.as_ptr().add(offset).cast::<u16>()).to_le() }
+}
+
+/// Read a single byte from `window[offset]` without bounds checks.
+/// Caller guarantees `offset < 72`.
+#[inline(always)]
+pub(crate) fn load_u8(window: &[u8; 72], offset: usize) -> u8 {
+    debug_assert!(offset < 72);
+    // SAFETY: `offset < 72`.
+    unsafe { *window.as_ptr().add(offset) }
+}
 
 /// Classify a 64-byte slice into `ChunkMasks`.
 #[inline(always)]
@@ -220,8 +263,8 @@ pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usi
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod aarch64_impl {
     use super::{
-        ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, LO2_TABLE,
-        MAYBE_MULTI_BITS, SIMPLE_PUNCT_BITS, WS_BITS,
+        AMP_BITS, COLON_BITS, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS,
+        LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, SIMPLE_PUNCT_BITS, WS_BITS,
     };
     use std::arch::aarch64::{
         uint8x16_t, vandq_u8, vceqq_u8, vdupq_n_u8, vgetq_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8,
@@ -297,6 +340,8 @@ mod aarch64_impl {
             let ws_bits = vdupq_n_u8(WS_BITS);
             let id_bits = vdupq_n_u8(IDENT_CONT_BITS);
             let dig_bits = vdupq_n_u8(DIGIT_BITS);
+            let col_bits = vdupq_n_u8(COLON_BITS);
+            let amp_bits = vdupq_n_u8(AMP_BITS);
 
             let ws = movemask_bulk(
                 vtstq_u8(c0, ws_bits),
@@ -317,6 +362,20 @@ mod aarch64_impl {
                 vtstq_u8(c1, dig_bits),
                 vtstq_u8(c2, dig_bits),
                 vtstq_u8(c3, dig_bits),
+                bit_mask,
+            );
+            let colon = movemask_bulk(
+                vtstq_u8(c0, col_bits),
+                vtstq_u8(c1, col_bits),
+                vtstq_u8(c2, col_bits),
+                vtstq_u8(c3, col_bits),
+                bit_mask,
+            );
+            let amp = movemask_bulk(
+                vtstq_u8(c0, amp_bits),
+                vtstq_u8(c1, amp_bits),
+                vtstq_u8(c2, amp_bits),
+                vtstq_u8(c3, amp_bits),
                 bit_mask,
             );
 
@@ -351,6 +410,8 @@ mod aarch64_impl {
                 digit,
                 simple_punct,
                 maybe_multi,
+                colon,
+                amp,
             }
         }
     }
@@ -486,8 +547,8 @@ mod aarch64_impl {
 #[cfg(target_arch = "x86_64")]
 mod x86_64_impl {
     use super::{
-        ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, LO2_TABLE,
-        MAYBE_MULTI_BITS, SIMPLE_PUNCT_BITS, WS_BITS,
+        AMP_BITS, COLON_BITS, ChunkMasks, DIGIT_BITS, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS,
+        LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS, SIMPLE_PUNCT_BITS, WS_BITS,
     };
     use std::arch::x86_64::{
         __m128i, __m256i, _mm_and_si128, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8,
@@ -528,6 +589,8 @@ mod x86_64_impl {
             let dig_bits = _mm256_set1_epi8(DIGIT_BITS as i8);
             let sp_bits = _mm256_set1_epi8(SIMPLE_PUNCT_BITS as i8);
             let mm_bits = _mm256_set1_epi8(MAYBE_MULTI_BITS as i8);
+            let col_bits = _mm256_set1_epi8(COLON_BITS as i8);
+            let amp_bits = _mm256_set1_epi8(AMP_BITS as i8);
             let zero = _mm256_setzero_si256();
 
             let v0 = _mm256_loadu_si256(ptr.cast::<__m256i>());
@@ -569,6 +632,8 @@ mod x86_64_impl {
                 digit: m2(c0, c1, dig_bits),
                 simple_punct: m2(p0, p1, sp_bits),
                 maybe_multi: m2(p0, p1, mm_bits),
+                colon: m2(c0, c1, col_bits),
+                amp: m2(c0, c1, amp_bits),
             }
         }
     }
@@ -587,6 +652,8 @@ mod x86_64_impl {
             let dig_bits = _mm_set1_epi8(DIGIT_BITS as i8);
             let sp_bits = _mm_set1_epi8(SIMPLE_PUNCT_BITS as i8);
             let mm_bits = _mm_set1_epi8(MAYBE_MULTI_BITS as i8);
+            let col_bits = _mm_set1_epi8(COLON_BITS as i8);
+            let amp_bits = _mm_set1_epi8(AMP_BITS as i8);
             let zero = _mm_setzero_si128();
 
             let mut ws = 0u64;
@@ -594,6 +661,8 @@ mod x86_64_impl {
             let mut digit = 0u64;
             let mut simple_punct = 0u64;
             let mut maybe_multi = 0u64;
+            let mut colon = 0u64;
+            let mut amp = 0u64;
 
             for lane in 0..4usize {
                 let v = _mm_loadu_si128(ptr.add(lane * 16).cast::<__m128i>());
@@ -619,6 +688,12 @@ mod x86_64_impl {
                 maybe_multi |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(p, mm_bits), zero))
                     as u16) as u64)
                     << sh;
+                colon |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, col_bits), zero))
+                    as u16) as u64)
+                    << sh;
+                amp |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, amp_bits), zero))
+                    as u16) as u64)
+                    << sh;
             }
             ChunkMasks {
                 ws,
@@ -626,6 +701,8 @@ mod x86_64_impl {
                 digit,
                 simple_punct,
                 maybe_multi,
+                colon,
+                amp,
             }
         }
     }
@@ -738,6 +815,8 @@ pub(crate) mod scalar_impl {
         let mut digit = 0u64;
         let mut simple_punct = 0u64;
         let mut maybe_multi = 0u64;
+        let mut colon = 0u64;
+        let mut amp = 0u64;
         for (i, &b) in chunk.iter().enumerate() {
             let bit = 1u64 << i;
             match b {
@@ -749,8 +828,11 @@ pub(crate) mod scalar_impl {
                 b'a'..=b'z' | b'A'..=b'Z' | b'_' => ident_cont |= bit,
                 b'(' | b')' | b',' | b';' | b'{' | b'}' | b'[' | b']' | b'@' | b'$' | b'^'
                 | b'~' | b'?' | b'\\' | b'\'' => simple_punct |= bit,
-                b':' | b'=' | b'!' | b'>' | b'&' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<'
-                | b'.' => maybe_multi |= bit,
+                b':' => colon |= bit,
+                b'&' => amp |= bit,
+                b'=' | b'!' | b'>' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<' | b'.' => {
+                    maybe_multi |= bit
+                }
                 _ => {}
             }
         }
@@ -760,6 +842,8 @@ pub(crate) mod scalar_impl {
             digit,
             simple_punct,
             maybe_multi,
+            colon,
+            amp,
         }
     }
 
