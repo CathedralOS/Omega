@@ -66,6 +66,9 @@ impl TerminalPermissionAcceptance {
         &self,
         rows: Vec<crate::record::PackagePolicyRow>,
     ) -> Result<(), Vec<Diagnostic>> {
+        if rows.is_empty() && self.rows.is_empty() {
+            return Ok(());
+        }
         let mut unaccepted_components = Vec::new();
         let mut rows: Vec<_> = rows
             .into_iter()
@@ -103,7 +106,23 @@ impl TerminalPermissionAcceptance {
                 "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
             ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
         }
+        if rows == self.rows {
+            return Ok(());
+        }
+        if rows.len() <= 1 {
+            return Err(vec![Diagnostic::error(
+                "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
+            ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
+        }
         rows.sort_unstable();
+        if self.rows.is_sorted() {
+            if rows != self.rows {
+                return Err(vec![Diagnostic::error(
+                    "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
+                ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
+            }
+            return Ok(());
+        }
         let mut accepted: Vec<_> = self.rows.iter().collect();
         accepted.sort_unstable();
         if !rows.iter().eq(accepted) {

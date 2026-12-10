@@ -1,0 +1,187 @@
+use bounded_reader_and_escaped_atoms.omg as bre;
+use permission_acceptance_and_locators.omg as pal;
+
+public trait FramingAndPermissionAcceptanceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bounded_reader_accounting_and_escaped_atoms()
+    satisfies FramingAndPermissionAcceptanceTests::run
+    crashes? Trap
+{
+    // 1. Bounded reader: empty field fast-path, non-empty field, bool, zero-count sequence fast-path, nesting limits
+    // Buffer: [len=0 (8 bytes), len=3 (8 bytes), 'a', 'b', 'c', bool=1, seq_count=0 (8 bytes)]
+    let stream: [u8; 28] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        97u8,
+        98u8,
+        99u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let st0: |bre|::BoundedReaderState = |bre|::reader_new(28u64, 64u64, 16u64, 10u64, 32u64, 2u64);
+    require_true(st0.status == 0u8);
+
+    // Empty field fast path consumes 0 owned bytes
+    let f0: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], st0);
+    require_true(f0.state.status == 0u8);
+    require_true(f0.len == 0u64);
+    require_true(f0.state.remaining_owned_bytes == 32u64);
+
+    // 3-byte field consumes 3 owned bytes
+    let f1: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], f0.state);
+    require_true(f1.state.status == 0u8);
+    require_true(f1.start == 16u64);
+    require_true(f1.len == 3u64);
+    require_true(f1.state.remaining_owned_bytes == 29u64);
+
+    // Bool = true
+    let b1: |bre|::ReadBoolResult = |bre|::reader_read_bool(@stream[..], f1.state);
+    require_true(b1.state.status == 0u8);
+    require_true(b1.value);
+
+    // Zero-element sequence fast path leaves element and owned budgets intact
+    let seq0: |bre|::ReadU64Result = |bre|::reader_charge_sequence(@stream[..], b1.state, 4u64, 16u64);
+    require_true(seq0.state.status == 0u8);
+    require_true(seq0.value == 0u64);
+    require_true(seq0.state.remaining_elements == 10u64);
+    require_true(|bre|::reader_finish(seq0.state, 28u64) == 0u8);
+
+    // Nesting limit enforcement (max_depth = 2)
+    let n1: |bre|::BoundedReaderState = |bre|::reader_enter_nested(seq0.state);
+    let n2: |bre|::BoundedReaderState = |bre|::reader_enter_nested(n1);
+    let n3: |bre|::BoundedReaderState = |bre|::reader_enter_nested(n2);
+    require_true(n2.status == 0u8);
+    require_true(n3.status == 5u8);
+
+    // 2. Escaped atom body decoding: `a\,b\(1\))` -> `a,b(1)` with rest_offset == 10
+    let escaped_in: [u8; 10] = [97u8, 92u8, 44u8, 98u8, 92u8, 40u8, 49u8, 92u8, 41u8, 41u8];
+    mutable decoded_buf: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let dec: |bre|::DecodedAtomResult = |bre|::decode_escaped_atom_body(@escaped_in[..], @mutable decoded_buf[..]);
+    require_true(dec.ok);
+    require_true(dec.decoded_len == 6u64);
+    require_true(dec.rest_offset == 10u64);
+    require_true(decoded_buf[0u64] == 97u8);
+    require_true(decoded_buf[1u64] == 44u8);
+    require_true(decoded_buf[2u64] == 98u8);
+    require_true(decoded_buf[3u64] == 40u8);
+    require_true(decoded_buf[4u64] == 49u8);
+    require_true(decoded_buf[5u64] == 41u8);
+
+    // Unescaped comma must be rejected: `a,b)`
+    let bad_in: [u8; 4] = [97u8, 44u8, 98u8, 41u8];
+    let dec_bad: |bre|::DecodedAtomResult = |bre|::decode_escaped_atom_body(@bad_in[..], @mutable decoded_buf[..]);
+    require_true(!dec_bad.ok);
+
+    // Streaming zero-allocation escaped matcher: raw `a,b(1)` matches `a\,b\(1\)`
+    let raw_bytes: [u8; 6] = [97u8, 44u8, 98u8, 40u8, 49u8, 41u8];
+    let esc_bytes: [u8; 9] = [97u8, 92u8, 44u8, 98u8, 92u8, 40u8, 49u8, 92u8, 41u8];
+    require_true(|bre|::matches_escaped_bytes(@raw_bytes[..], @esc_bytes[..]));
+    require_true(!|bre|::matches_escaped_bytes(@raw_bytes[..], @bad_in[..]));
+}
+
+public machine test_foreign_locators_and_permission_acceptance()
+    satisfies FramingAndPermissionAcceptanceTests::run
+    crashes? Trap
+{
+    // 1. Foreign locator target/NUL validation
+    let lib: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
+    let sym: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
+    let ver: [u8; 4] = [71u8, 76u8, 73u8, 66u8];
+    let has_nul: [u8; 3] = [97u8, 0u8, 98u8];
+    let empty_b: [u8; 0] = [];
+
+    // ELF versioned on LinuxX64 (0) ok; on WindowsX64 (4) rejected; with NUL rejected
+    require_true(|pal|::validate_foreign_locator(0u8, 2u8, @lib[..], @sym[..], @ver[..], 0u16));
+    require_true(!|pal|::validate_foreign_locator(4u8, 2u8, @lib[..], @sym[..], @ver[..], 0u16));
+    require_true(!|pal|::validate_foreign_locator(0u8, 2u8, @has_nul[..], @sym[..], @ver[..], 0u16));
+
+    // PE by ordinal on WindowsX64 (4) requires nonzero ordinal
+    require_true(|pal|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 7u16));
+    require_true(!|pal|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 0u16));
+
+    // Mach-O dylib on MacosArm64 (3) ok; Wasm import on Wasm32 (6) ok
+    require_true(|pal|::validate_foreign_locator(3u8, 3u8, @lib[..], @sym[..], @empty_b[..], 0u16));
+    require_true(|pal|::validate_foreign_locator(6u8, 4u8, @lib[..], @sym[..], @empty_b[..], 0u16));
+
+    // 2. Permission acceptance comparison: ordered fast-path, sorted-accepted fast-path, unsorted fallback, missing component
+    let z: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 0u64, meaning_id: 0u64, is_component: false };
+    mutable s1: [|pal|::PermissionRowKey; 4] = [z, z, z, z];
+    mutable s2: [|pal|::PermissionRowKey; 4] = [z, z, z, z];
+
+    let r_a: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 10u64, meaning_id: 1u64, is_component: false };
+    let r_b: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 20u64, meaning_id: 2u64, is_component: true };
+    let r_c: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 30u64, meaning_id: 3u64, is_component: false };
+
+    let sorted_ab: [|pal|::PermissionRowKey; 2] = [r_a, r_b];
+    let reversed_ba: [|pal|::PermissionRowKey; 2] = [r_b, r_a];
+    let unsorted_cab: [|pal|::PermissionRowKey; 3] = [r_c, r_a, r_b];
+    let unsorted_bca: [|pal|::PermissionRowKey; 3] = [r_b, r_c, r_a];
+    let missing_comp: [|pal|::PermissionRowKey; 1] = [r_a];
+
+    // Exact-order fast path
+    require_true(|pal|::compare_permission_rows(@sorted_ab[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
+    // Sorted-accepted fast path (checked reversed, accepted sorted)
+    require_true(|pal|::compare_permission_rows(@reversed_ba[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
+    // Both unsorted fallback
+    require_true(|pal|::compare_permission_rows(@unsorted_cab[..], @unsorted_bca[..], @mutable s1[..], @mutable s2[..]) == 0u8);
+    // Missing component assumption reported as status 1
+    require_true(|pal|::compare_permission_rows(@sorted_ab[..], @missing_comp[..], @mutable s1[..], @mutable s2[..]) == 1u8);
+    // Non-component length mismatch reported as status 2
+    require_true(|pal|::compare_permission_rows(@missing_comp[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 2u8);
+}

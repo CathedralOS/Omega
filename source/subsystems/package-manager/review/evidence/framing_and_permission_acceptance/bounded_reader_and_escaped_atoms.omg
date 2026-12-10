@@ -1,0 +1,446 @@
+// Pure Omega port of review-evidence bounded binary policy reader accounting
+// and escaped-atom streaming matching / decoding.
+// Mirrors:
+//   - `review/evidence/src/encoding/recovery/policy/framing/reader.rs`
+//   - `review/evidence/src/record/contracts/expressions/operator_policy.rs`
+// Reader status codes:
+// 0 = Ok, 1 = InputTooLarge, 2 = FieldTooLarge, 3 = ElementLimitExceeded,
+// 4 = AllocationLimitExceeded, 5 = NestingLimitExceeded, 6 = UnexpectedEnd,
+// 7 = InvalidTag, 8 = TrailingBytes, 9 = LengthOverflow.
+public data BoundedReaderState [copy] {
+    offset: u64;
+    max_bytes: u64;
+    max_field_bytes: u64;
+    remaining_elements: u64;
+    remaining_owned_bytes: u64;
+    depth: u64;
+    max_depth: u64;
+    status: u8;
+}
+
+public data ReadU64Result [copy] {
+    state: BoundedReaderState;
+    value: u64;
+}
+
+public data ReadBoolResult [copy] {
+    state: BoundedReaderState;
+    value: bool;
+}
+
+public data FieldSliceResult [copy] {
+    state: BoundedReaderState;
+    start: u64;
+    len: u64;
+}
+
+public machine reader_new(
+    input_len: u64,
+    max_bytes: u64,
+    max_field_bytes: u64,
+    max_elements: u64,
+    max_owned_bytes: u64,
+    max_depth: u64
+) -> BoundedReaderState {
+    let st: u8 = match input_len > max_bytes {
+        true -> 1u8,
+        false -> 0u8
+    };
+    BoundedReaderState {
+        offset: 0u64,
+        max_bytes: max_bytes,
+        max_field_bytes: max_field_bytes,
+        remaining_elements: max_elements,
+        remaining_owned_bytes: max_owned_bytes,
+        depth: 0u64,
+        max_depth: max_depth,
+        status: st
+    }
+}
+
+public machine reader_finish(
+    state: BoundedReaderState,
+    input_len: u64
+) -> u8 {
+    match state.status != 0u8 {
+        true -> state.status,
+        false ->
+            match state.offset == input_len {
+                true -> 0u8,
+                false -> 8u8
+            }
+    }
+}
+
+public machine reader_read_bool(
+    bytes: @[u8],
+    state: BoundedReaderState
+) -> ReadBoolResult {
+    match state.status != 0u8 {
+        true -> ReadBoolResult { state: state, value: false },
+        false ->
+            match state.offset >= bytes.length {
+                true -> ReadBoolResult { state: set_status(state, 6u8), value: false },
+                false -> {
+                    let b: u8 = bytes[state.offset];
+                    match b == 0u8 {
+                        true -> ReadBoolResult { state: advance_offset(state, 1u64), value: false },
+                        false ->
+                            match b == 1u8 {
+                                true -> ReadBoolResult { state: advance_offset(state, 1u64), value: true },
+                                false -> ReadBoolResult { state: set_status(state, 7u8), value: false }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine reader_read_u64_le(
+    bytes: @[u8],
+    state: BoundedReaderState
+) -> ReadU64Result {
+    match state.status != 0u8 {
+        true -> ReadU64Result { state: state, value: 0u64 },
+        false ->
+            match state.offset > bytes.length || bytes.length - state.offset < 8u64 {
+                true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
+                false -> {
+                    let val: u64 = decode_u64_le(bytes, state.offset, 0u64, 0u64, 8u64);
+                    ReadU64Result { state: advance_offset(state, 8u64), value: val }
+                }
+            }
+    }
+
+    machine decode_u64_le(
+        bytes: @[u8],
+        cur: u64,
+        shift: u64,
+        acc: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> acc,
+            true ->
+                match cur < bytes.length && shift <= 56u64 {
+                    false -> acc,
+                    true -> {
+                        let b: u64 = bytes[cur] as u64;
+                        let part: u64 = b << shift;
+                        decode_u64_le(bytes, cur + 1u64, shift + 8u64, acc | part, remaining - 1u64)
+                    }
+                }
+        }
+    }
+}
+
+// Take a length-prefixed field slice with empty-field fast path and owned-byte charging.
+public machine reader_take_field(
+    bytes: @[u8],
+    state: BoundedReaderState
+) -> FieldSliceResult {
+    let len_res: ReadU64Result = reader_read_u64_le(bytes, state);
+    match len_res.state.status != 0u8 {
+        true -> FieldSliceResult { state: len_res.state, start: 0u64, len: 0u64 },
+        false -> {
+            let len: u64 = len_res.value;
+            let st1: BoundedReaderState = len_res.state;
+            match len > st1.max_field_bytes {
+                true -> FieldSliceResult { state: set_status(st1, 2u8), start: 0u64, len: 0u64 },
+                false ->
+                    match len == 0u64 {
+                        true -> FieldSliceResult { state: st1, start: st1.offset, len: 0u64 },
+                        false ->
+                            match st1.offset > bytes.length || bytes.length - st1.offset < len {
+                                true -> FieldSliceResult { state: set_status(st1, 6u8), start: 0u64, len: 0u64 },
+                                false ->
+                                    match len > st1.remaining_owned_bytes {
+                                        true -> FieldSliceResult { state: set_status(st1, 4u8), start: 0u64, len: 0u64 },
+                                        false -> {
+                                            let st2: BoundedReaderState = BoundedReaderState {
+                                                offset: st1.offset + len,
+                                                max_bytes: st1.max_bytes,
+                                                max_field_bytes: st1.max_field_bytes,
+                                                remaining_elements: st1.remaining_elements,
+                                                remaining_owned_bytes: st1.remaining_owned_bytes - len,
+                                                depth: st1.depth,
+                                                max_depth: st1.max_depth,
+                                                status: 0u8
+                                            };
+                                            FieldSliceResult { state: st2, start: st1.offset, len: len }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Charge a sequence header (count, element budget, minimum encoded size, owned element storage)
+// with zero-count fast path matching `Reader::sequence_buffer`.
+public machine reader_charge_sequence(
+    bytes: @[u8],
+    state: BoundedReaderState,
+    min_encoded_bytes: u64,
+    elem_owned_bytes: u64
+) -> ReadU64Result {
+    let cnt_res: ReadU64Result = reader_read_u64_le(bytes, state);
+    match cnt_res.state.status != 0u8 {
+        true -> cnt_res,
+        false ->
+            match min_encoded_bytes == 0u64 {
+                true -> ReadU64Result { state: set_status(cnt_res.state, 6u8), value: 0u64 },
+                false -> {
+                    let count: u64 = cnt_res.value;
+                    let st1: BoundedReaderState = cnt_res.state;
+                    match count == 0u64 {
+                        true -> ReadU64Result { state: st1, value: 0u64 },
+                        false ->
+                            match count > st1.remaining_elements {
+                                true -> ReadU64Result { state: set_status(st1, 3u8), value: 0u64 },
+                                false ->
+                                    match st1.offset > bytes.length {
+                                        true -> ReadU64Result { state: set_status(st1, 6u8), value: 0u64 },
+                                        false -> {
+                                            let avail: u64 = bytes.length - st1.offset;
+                                            let max_fit: u64 = avail / min_encoded_bytes;
+                                            match count > max_fit {
+                                                true -> ReadU64Result { state: set_status(st1, 6u8), value: 0u64 },
+                                                false ->
+                                                    match elem_owned_bytes > 0u64 && count > st1.remaining_owned_bytes / elem_owned_bytes {
+                                                        true -> ReadU64Result { state: set_status(st1, 4u8), value: 0u64 },
+                                                        false -> {
+                                                            let charge: u64 = checked_charge(count, elem_owned_bytes, st1.remaining_owned_bytes);
+                                                            let st2: BoundedReaderState = BoundedReaderState {
+                                                                offset: st1.offset,
+                                                                max_bytes: st1.max_bytes,
+                                                                max_field_bytes: st1.max_field_bytes,
+                                                                remaining_elements: st1.remaining_elements - count,
+                                                                remaining_owned_bytes: st1.remaining_owned_bytes - charge,
+                                                                depth: st1.depth,
+                                                                max_depth: st1.max_depth,
+                                                                status: 0u8
+                                                            };
+                                                            ReadU64Result { state: st2, value: count }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine checked_charge(
+        count: u64,
+        elem_bytes: u64,
+        budget: u64
+    ) -> u64
+        ensures result <= budget
+    {
+        match elem_bytes == 0u64 || count > 4294967295u64 || elem_bytes > 4294967295u64 {
+            true -> 0u64,
+            false -> {
+                let prod: u64 = count * elem_bytes;
+                match prod <= budget {
+                    true -> prod,
+                    false -> budget
+                }
+            }
+        }
+    }
+}
+
+public machine reader_enter_nested(
+    state: BoundedReaderState
+) -> BoundedReaderState {
+    match state.status != 0u8 {
+        true -> state,
+        false ->
+            match state.depth >= state.max_depth {
+                true -> set_status(state, 5u8),
+                false ->
+                    match state.remaining_elements == 0u64 {
+                        true -> set_status(state, 3u8),
+                        false ->
+                            BoundedReaderState {
+                                offset: state.offset,
+                                max_bytes: state.max_bytes,
+                                max_field_bytes: state.max_field_bytes,
+                                remaining_elements: state.remaining_elements - 1u64,
+                                remaining_owned_bytes: state.remaining_owned_bytes,
+                                depth: state.depth + 1u64,
+                                max_depth: state.max_depth,
+                                status: 0u8
+                            }
+                    }
+            }
+    }
+}
+
+machine set_status(
+    state: BoundedReaderState,
+    status: u8
+) -> BoundedReaderState {
+    BoundedReaderState {
+        offset: state.offset,
+        max_bytes: state.max_bytes,
+        max_field_bytes: state.max_field_bytes,
+        remaining_elements: state.remaining_elements,
+        remaining_owned_bytes: state.remaining_owned_bytes,
+        depth: state.depth,
+        max_depth: state.max_depth,
+        status: status
+    }
+}
+
+machine advance_offset(
+    state: BoundedReaderState,
+    delta: u64
+) -> BoundedReaderState {
+    match state.offset > 18446744073709551615u64 - delta {
+        true -> set_status(state, 9u8),
+        false ->
+            BoundedReaderState {
+                offset: state.offset + delta,
+                max_bytes: state.max_bytes,
+                max_field_bytes: state.max_field_bytes,
+                remaining_elements: state.remaining_elements,
+                remaining_owned_bytes: state.remaining_owned_bytes,
+                depth: state.depth,
+                max_depth: state.max_depth,
+                status: state.status
+            }
+    }
+}
+
+public data DecodedAtomResult [copy] {
+    ok: bool;
+    decoded_len: u64;
+    rest_offset: u64;
+}
+
+// Decode an escaped framed atom body terminated by `)` into `out`,
+// mirroring `operator_policy.rs::read_escaped_atom_body`.
+// Special bytes `\`, `(`, `)`, `,` must be escaped with `\`.
+public machine decode_escaped_atom_body(
+    input: @[u8],
+    out: @mutable [u8]
+) -> DecodedAtomResult {
+    walk(input, out, 0u64, 0u64, input.length)
+
+    machine walk(
+        input: @[u8],
+        out: @mutable [u8],
+        idx: u64,
+        out_len: u64,
+        budget: u64
+    ) -> DecodedAtomResult
+        requires out_len <= out.length
+        terminates by budget
+    {
+        transition budget > 0u64 {
+            false -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+            true ->
+                match idx >= input.length {
+                    true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+                    false -> {
+                        let b: u8 = input[idx];
+                        // 92 = '\\', 40 = '(', 41 = ')', 44 = ','
+                        match b == 92u8 {
+                            true -> {
+                                let next_idx: u64 = idx + 1u64;
+                                match next_idx >= input.length || out_len >= out.length {
+                                    true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+                                    false -> {
+                                        let esc: u8 = input[next_idx];
+                                        let valid_esc: bool = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
+                                        match !valid_esc {
+                                            true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+                                            false -> {
+                                                out[out_len] = esc;
+                                                walk(input, out, next_idx + 1u64, out_len + 1u64, budget - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                match b == 41u8 {
+                                    true -> DecodedAtomResult { ok: true, decoded_len: out_len, rest_offset: idx + 1u64 },
+                                    false ->
+                                        match b == 40u8 || b == 44u8 || out_len >= out.length {
+                                            true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+                                            false -> {
+                                                out[out_len] = b;
+                                                walk(input, out, idx + 1u64, out_len + 1u64, budget - 1u64)
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Streaming zero-allocation check that `escaped` equals `raw` after escaping `\`, `(`, `)`, `,`.
+// Mirrors `EscapingWriter` + `MatchingWriter` in `operator_policy.rs`.
+public machine matches_escaped_bytes(
+    raw: @[u8],
+    escaped: @[u8]
+) -> bool {
+    walk(raw, escaped, 0u64, 0u64, raw.length)
+
+    machine walk(
+        raw: @[u8],
+        escaped: @[u8],
+        r_idx: u64,
+        e_idx: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= raw.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {
+                e_idx == escaped.length
+            },
+            true ->
+                match r_idx >= raw.length {
+                    true -> false,
+                    false -> {
+                        let b: u8 = raw[r_idx];
+                        let needs_esc: bool = b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8;
+                        match needs_esc {
+                            true ->
+                                match e_idx < escaped.length {
+                                    false -> false,
+                                    true -> {
+                                        let e1: u64 = e_idx + 1u64;
+                                        match e1 < escaped.length {
+                                            false -> false,
+                                            true ->
+                                                match escaped[e_idx] != 92u8 || escaped[e1] != b {
+                                                    true -> false,
+                                                    false -> walk(raw, escaped, r_idx + 1u64, e1 + 1u64, remaining - 1u64)
+                                                }
+                                        }
+                                    }
+                                },
+                            false ->
+                                match e_idx >= escaped.length || escaped[e_idx] != b {
+                                    true -> false,
+                                    false -> walk(raw, escaped, r_idx + 1u64, e_idx + 1u64, remaining - 1u64)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}

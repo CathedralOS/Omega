@@ -1,0 +1,8 @@
+use framing_and_permission_acceptance_test.omg as fpatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "framing_and_permission_acceptance" };
+    _ = builder.tests.group::<|fpatest|::FramingAndPermissionAcceptanceTests::run>();
+}

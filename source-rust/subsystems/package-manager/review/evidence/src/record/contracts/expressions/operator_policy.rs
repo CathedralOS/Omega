@@ -244,20 +244,42 @@ impl Write for MatchingWriter<'_> {
 }
 
 fn read_escaped_atom_body(input: &str) -> Option<(String, &str)> {
-    let mut output = String::new();
-    let mut chars = input.char_indices();
-    while let Some((index, character)) = chars.next() {
-        match character {
-            '\\' => {
-                let (_, escaped) = chars.next()?;
-                if !matches!(escaped, '\\' | '(' | ')' | ',') {
+    let bytes = input.as_bytes();
+    let mut index = 0usize;
+    let mut chunk_start = 0usize;
+    let mut output: Option<String> = None;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                let escaped = *bytes.get(index + 1)?;
+                if !matches!(escaped, b'\\' | b'(' | b')' | b',') {
                     return None;
                 }
-                output.push(escaped);
+                let out = output.get_or_insert_with(|| String::with_capacity(bytes.len()));
+                if chunk_start < index {
+                    out.push_str(&input[chunk_start..index]);
+                }
+                out.push(escaped as char);
+                index += 2;
+                chunk_start = index;
             }
-            ')' => return Some((output, &input[index + 1..])),
-            '(' | ',' => return None,
-            other => output.push(other),
+            b')' => {
+                let rest = &input[index + 1..];
+                let decoded = match output {
+                    None => input[..index].to_owned(),
+                    Some(mut out) => {
+                        if chunk_start < index {
+                            out.push_str(&input[chunk_start..index]);
+                        }
+                        out
+                    }
+                };
+                return Some((decoded, rest));
+            }
+            b'(' | b',' => return None,
+            _ => {
+                index += 1;
+            }
         }
     }
     None
