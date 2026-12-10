@@ -2601,7 +2601,7 @@ fn x86_baseline_addressing_and_mem_alu_fold_preserves_soundness_boundaries() {
             &env,
             &keys,
             gpr,
-            &multi_def,
+            |v| multi_def.contains(&v),
             true,
         )
     );
@@ -2611,8 +2611,10 @@ fn x86_baseline_addressing_and_mem_alu_fold_preserves_soundness_boundaries() {
             &mut func,
             &env,
             &keys,
-            &multi_def,
-            &mut mem_remap,
+            |v| multi_def.contains(&v),
+            |load_id, consumer_id| {
+                mem_remap.insert(load_id, vec![(true, consumer_id)]);
+            },
         )
     );
     crate::selected_rewrites::vector_promotion::cleanup::reconcile_memory_accesses(
@@ -3216,7 +3218,7 @@ fn folds_incoming_loads_and_non_foreign_outgoing_slots_while_protecting_incoming
                 &env,
                 &keys,
                 gpr,
-                &multi_def,
+                |v| multi_def.contains(&v),
                 true,
             ),
             "expected incoming/outgoing folds on {target:?}"
@@ -3476,7 +3478,7 @@ fn x86_signed_indexed_load_scaled_add_and_redundant_sign_extend_fold() {
             &env,
             &keys,
             gpr,
-            &multi_def,
+            |v| multi_def.contains(&v),
             true,
         )
     );
@@ -4470,18 +4472,17 @@ fn coalesces_quad_external_load16_and_zeros_to_packed_load64_zero_extend() {
         let gpr_class = load16_row.operands[0].class;
         let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
-        let op_from =
-            |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-                SelectedOperand {
-                    operand: row.operands[idx].operand,
-                    virtual_register: vreg,
-                    access: row.operands[idx].access,
-                    class: row.operands[idx].class,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }
-            };
+        let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
+            SelectedOperand {
+                operand: row.operands[idx].operand,
+                virtual_register: vreg,
+                access: row.operands[idx].access,
+                class: row.operands[idx].class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }
+        };
 
         let p_src = VirtualRegisterId(0);
         let p_dst = VirtualRegisterId(1);
@@ -4639,12 +4640,16 @@ fn coalesces_quad_external_load16_and_zeros_to_packed_load64_zero_extend() {
         );
         promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
 
-        let kinds: Vec<&SelectedInstructionKind> =
-            func.blocks[0].instructions.iter().map(|i| &i.kind).collect();
+        let kinds: Vec<&SelectedInstructionKind> = func.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| &i.kind)
+            .collect();
         assert!(
-            kinds
-                .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 })),
+            kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 }
+            )),
             "{target:?}: expected 4x Load16 + zeros to coalesce to PackedLoad64ZeroExtend(0), got {kinds:?}"
         );
         assert!(
@@ -4689,18 +4694,17 @@ fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
         let copy_row = env.constraint(keys.copy_i64).unwrap();
         let gpr = copy_row.operands[0].class;
 
-        let mk_vreg = |id: u32, scalar_type: ScalarType, origin: VirtualRegisterOrigin| {
-            VirtualRegister {
+        let mk_vreg =
+            |id: u32, scalar_type: ScalarType, origin: VirtualRegisterOrigin| VirtualRegister {
                 id: VirtualRegisterId(id),
                 scalar_type,
                 class: gpr,
                 origin,
                 definition_site: None,
                 entry_fixed_view: None,
-            }
-        };
-        let mk_unary = |inst_id: u32, kind: SelectedInstructionKind, src: u32, dst: u32| {
-            SelectedInstruction {
+            };
+        let mk_unary =
+            |inst_id: u32, kind: SelectedInstructionKind, src: u32, dst: u32| SelectedInstruction {
                 id: SelectedInstructionId(inst_id),
                 kind,
                 constraint: keys.copy_i64,
@@ -4728,8 +4732,7 @@ fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
                 implicit_defs: Vec::new(),
                 clobbers: Vec::new(),
                 provenance: SelectedInstructionProvenance::default(),
-            }
-        };
+            };
 
         // v0: u64 in [0, 15] -> ZeroExtendU8, SignExtendI8, And(0xff), AndMask(4) all elided.
         // v1: u64 in [0, 300] -> ZeroExtendU8 & And(0xff) MUST remain; ZeroExtendU16 elided.
@@ -4843,7 +4846,12 @@ fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
                 0,
                 5,
             ),
-            mk_unary(4, SelectedInstructionKind::BitwiseAndI64Mask { width: 4 }, 0, 6),
+            mk_unary(
+                4,
+                SelectedInstructionKind::BitwiseAndI64Mask { width: 4 },
+                0,
+                6,
+            ),
             mk_unary(5, SelectedInstructionKind::ZeroExtendU8, 1, 7),
             mk_unary(
                 6,
@@ -4889,7 +4897,11 @@ fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
         assert_eq!(kinds[2], SelectedInstructionKind::CopyI64, "{target:?}");
         assert_eq!(kinds[3], SelectedInstructionKind::CopyI64, "{target:?}");
         // v1 ([0, 300]): u8 & 0xff kept; u16 elided
-        assert_eq!(kinds[4], SelectedInstructionKind::ZeroExtendU8, "{target:?}");
+        assert_eq!(
+            kinds[4],
+            SelectedInstructionKind::ZeroExtendU8,
+            "{target:?}"
+        );
         assert_eq!(
             kinds[5],
             SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xff },
@@ -4897,7 +4909,11 @@ fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
         );
         assert_eq!(kinds[6], SelectedInstructionKind::CopyI64, "{target:?}");
         // v2 (narrow u8 ABI entry in [0, 15]): entry normalization kept; downstream & 0xf elided
-        assert_eq!(kinds[7], SelectedInstructionKind::ZeroExtendU8, "{target:?}");
+        assert_eq!(
+            kinds[7],
+            SelectedInstructionKind::ZeroExtendU8,
+            "{target:?}"
+        );
         assert_eq!(kinds[8], SelectedInstructionKind::CopyI64, "{target:?}");
     }
 }

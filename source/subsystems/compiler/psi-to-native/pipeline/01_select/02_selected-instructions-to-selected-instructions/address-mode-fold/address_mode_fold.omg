@@ -1,0 +1,332 @@
+// Addressing-mode folding and x86-64 memory-operand fusion policies:
+// ISA offset admission, frame slot bounds, AArch64 pair-mate detection,
+// scaled indexed shift admission, x86-64 displacement accumulation, CopyI64
+// alias propagation, and RFLAGS liveness checks for CompareMem/AddMem fusion.
+// Mirrors `selected_rewrites/vector_promotion/address_mode_fold.rs`.
+
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM: u8 = 2u8;
+
+public const MEM_SCALAR_LOAD_1: u8 = 0u8;
+public const MEM_SCALAR_LOAD_2: u8 = 1u8;
+public const MEM_SCALAR_LOAD_4: u8 = 2u8;
+public const MEM_SCALAR_LOAD_8: u8 = 3u8;
+public const MEM_SCALAR_STORE_1: u8 = 4u8;
+public const MEM_SCALAR_STORE_2: u8 = 5u8;
+public const MEM_SCALAR_STORE_4: u8 = 6u8;
+public const MEM_SCALAR_STORE_8: u8 = 7u8;
+public const MEM_PACKED_LOAD_32: u8 = 8u8;
+public const MEM_PACKED_STORE_32: u8 = 9u8;
+public const MEM_PACKED_LOAD_128: u8 = 10u8;
+public const MEM_PACKED_STORE_128: u8 = 11u8;
+
+public const FLAG_READ_NONE: u8 = 0u8;
+public const FLAG_READ_UNSIGNED_OR_EQ: u8 = 1u8;
+public const FLAG_READ_OTHER: u8 = 2u8;
+
+public const I32_MAX_U32: u32 = 2147483647u32;
+
+public data DispFoldResult [copy] {
+    valid: bool;
+    disp: i32;
+}
+
+public data CopyEdge [copy] {
+    src: u32;
+    dst: u32;
+}
+
+public data AddrOffEntry [copy] {
+    known: bool;
+    base: u32;
+    byte_offset: u32;
+}
+
+public data FlagEffect [copy] {
+    removed: bool;
+    read_kind: u8;
+    writes_or_clobbers_flags: bool;
+}
+
+// Mirrors `offset_admitted` in `fold_load_store_addressing_modes_with_policy`.
+public machine offset_admitted(
+    arch: u8,
+    combined: u32,
+    scale: u32,
+    allow_unscaled_255: bool
+) -> bool
+    requires scale > 0u32
+{
+    match arch == ARCH_AARCH64 {
+        true -> ((combined % scale == 0u32) && (combined / scale <= 4095u32)) || (allow_unscaled_255 && combined <= 255u32),
+        _ ->
+            match arch == ARCH_X86_64 {
+                true -> combined <= I32_MAX_U32,
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `in_frame_range` in `fold_load_store_addressing_modes_with_policy`.
+public machine in_frame_range(
+    arch: u8,
+    has_slot_size: bool,
+    slot_size: u32,
+    sum: u32,
+    width: u32
+) -> bool {
+    let end64: u64 = (sum as u64) + (width as u64);
+    let within_size: bool = match has_slot_size {
+        true -> end64 <= (slot_size as u64),
+        _ -> end64 <= (I32_MAX_U32 as u64)
+    };
+    within_size && (arch != ARCH_X86_64 || sum <= I32_MAX_U32)
+}
+
+// Mirrors the 8-byte Store64 alignment and pair-preservation guard.
+public machine frame_store8_admitted(
+    arch: u8,
+    slot_align: u16,
+    sum: u32,
+    preserve_outgoing_for_pair: bool
+) -> bool {
+    match preserve_outgoing_for_pair {
+        true -> false,
+        _ ->
+            match arch == ARCH_X86_64 {
+                true -> slot_align <= 16u16,
+                _ -> arch == ARCH_AARCH64 && slot_align >= 8u16 && (sum % 8u32 == 0u32)
+            }
+    }
+}
+
+// Mirrors `shift_admitted` for indexed addressing mode folding.
+public machine indexed_shift_admitted(
+    arch: u8,
+    mem_kind: u8,
+    shift: u8
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true -> shift <= 3u8,
+        _ ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    match mem_kind == MEM_SCALAR_LOAD_1 || mem_kind == MEM_SCALAR_STORE_1 {
+                        true -> shift == 0u8,
+                        _ ->
+                            match mem_kind == MEM_SCALAR_LOAD_2 || mem_kind == MEM_SCALAR_STORE_2 {
+                                true -> shift == 1u8,
+                                _ ->
+                                    match mem_kind == MEM_SCALAR_LOAD_4 || mem_kind == MEM_SCALAR_STORE_4 || mem_kind == MEM_PACKED_LOAD_32 || mem_kind == MEM_PACKED_STORE_32 {
+                                        true -> shift == 2u8,
+                                        _ ->
+                                            match mem_kind == MEM_SCALAR_LOAD_8 || mem_kind == MEM_SCALAR_STORE_8 {
+                                                true -> shift == 3u8,
+                                                _ -> (mem_kind == MEM_PACKED_LOAD_128 || mem_kind == MEM_PACKED_STORE_128) && shift == 4u8
+                                            }
+                                    }
+                            }
+                    },
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `aarch64_pair_mate_mask` bit selection in `address_mode_fold.rs`.
+public machine aarch64_pair_mate_bit(
+    mem_kind: u8,
+    eff_base_off: u32,
+    byte_offset: u32
+) -> u8 {
+    let sum64: u64 = (eff_base_off as u64) + (byte_offset as u64);
+    match mem_kind == MEM_SCALAR_LOAD_8 && sum64 == 8u64 {
+        true -> 1u8,
+        _ ->
+            match mem_kind == MEM_SCALAR_STORE_8 && sum64 == 8u64 {
+                true -> 2u8,
+                _ ->
+                    match mem_kind == MEM_PACKED_LOAD_128 && sum64 == 16u64 {
+                        true -> 4u8,
+                        _ ->
+                            match mem_kind == MEM_PACKED_STORE_128 && sum64 == 16u64 {
+                                true -> 8u8,
+                                _ -> 0u8
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors rule 5 x86-64 indexed displacement accumulation:
+// `cur_disp + base_off + idx_delta * scale`, requiring exact i32 fit.
+public machine compute_x86_indexed_disp(
+    cur_disp: i32,
+    base_off: u32,
+    idx_delta: i32,
+    scale: u8
+) -> DispFoldResult
+    requires scale <= 8u8
+{
+    let scaled: i64 = (idx_delta as i64) * (scale as i64);
+    let total: i64 = (cur_disp as i64) + (base_off as i64) + scaled;
+    match total >= -2147483648i64 && total <= 2147483647i64 {
+        true -> DispFoldResult { valid: true, disp: total as i32 },
+        _ -> DispFoldResult { valid: false, disp: 0i32 }
+    }
+}
+
+// Mirrors 2-pass `CopyI64` alias propagation into `global_addr_off`.
+public machine propagate_copy_addr_off(
+    copies: @[CopyEdge],
+    copy_count: u64,
+    table: @mutable [AddrOffEntry]
+)
+    requires copy_count <= copies.length
+{
+    run_rounds(copies, copy_count, table, 2u64);
+
+    machine pass_once(
+        copies: @[CopyEdge],
+        n: u64,
+        table: @mutable [AddrOffEntry],
+        i: u64,
+        changed: bool
+    ) -> bool
+        requires n <= copies.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let edge: CopyEdge = copies[i];
+                let src_idx: u64 = edge.src as u64;
+                let dst_idx: u64 = edge.dst as u64;
+                let did_set: bool = match src_idx < table.length && dst_idx < table.length {
+                    true ->
+                        match !table[dst_idx].known && table[src_idx].known {
+                            true -> {
+                                let entry: AddrOffEntry = table[src_idx];
+                                match entry.base != edge.dst {
+                                    true -> {
+                                        table[dst_idx] = entry;
+                                        true
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        },
+                    _ -> false
+                };
+                pass_once(copies, n, table, i + 1u64, changed || did_set)
+            },
+            _ -> changed
+        }
+    }
+
+    machine run_rounds(
+        copies: @[CopyEdge],
+        n: u64,
+        table: @mutable [AddrOffEntry],
+        rem: u64
+    )
+        requires n <= copies.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true ->
+                match pass_once(copies, n, table, 0u64, false) {
+                    true -> run_rounds(copies, n, table, rem - 1u64),
+                    _ -> {
+                    }
+                },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors x86-64 `Load8 + CompareI64Immediate` 8-bit flag safety scan in
+// `fold_x86_scalar_memory_alu_operands`.
+public machine check_x86_load8_cmp_imm_flags_safe(
+    fits_u8: bool,
+    after_effects: @[FlagEffect],
+    start_idx: u64,
+    term_is_unsigned_or_eq_branch: bool
+) -> bool
+    requires start_idx <= after_effects.length
+{
+    match !fits_u8 {
+        true -> false,
+        _ -> scan(after_effects, start_idx, term_is_unsigned_or_eq_branch)
+    }
+
+    machine scan(
+        effects: @[FlagEffect],
+        i: u64,
+        term_ok: bool
+    ) -> bool
+        requires i <= effects.length
+        terminates by effects.length - i
+    {
+        transition i < effects.length {
+            true -> {
+                let row: FlagEffect = effects[i];
+                match row.removed {
+                    true -> scan(effects, i + 1u64, term_ok),
+                    _ ->
+                        match row.read_kind == FLAG_READ_OTHER {
+                            true -> false,
+                            _ ->
+                                match row.writes_or_clobbers_flags {
+                                    true -> true,
+                                    _ -> scan(effects, i + 1u64, term_ok)
+                                }
+                        }
+                }
+            },
+            _ -> term_ok
+        }
+    }
+}
+
+// Mirrors x86-64 `AddMemI64` dead-RFLAGS scan in `fold_x86_scalar_memory_alu_operands`.
+public machine check_x86_add_mem_flags_dead(
+    after_effects: @[FlagEffect],
+    start_idx: u64,
+    term_reads_flags: bool,
+    term_is_return: bool
+) -> bool
+    requires start_idx <= after_effects.length
+{
+    scan(after_effects, start_idx, term_reads_flags, term_is_return)
+
+    machine scan(
+        effects: @[FlagEffect],
+        i: u64,
+        term_reads: bool,
+        term_ret: bool
+    ) -> bool
+        requires i <= effects.length
+        terminates by effects.length - i
+    {
+        transition i < effects.length {
+            true -> {
+                let row: FlagEffect = effects[i];
+                match row.removed {
+                    true -> scan(effects, i + 1u64, term_reads, term_ret),
+                    _ ->
+                        match row.read_kind != FLAG_READ_NONE {
+                            true -> false,
+                            _ ->
+                                match row.writes_or_clobbers_flags {
+                                    true -> true,
+                                    _ -> scan(effects, i + 1u64, term_reads, term_ret)
+                                }
+                        }
+                }
+            },
+            _ -> !term_reads && term_ret
+        }
+    }
+}

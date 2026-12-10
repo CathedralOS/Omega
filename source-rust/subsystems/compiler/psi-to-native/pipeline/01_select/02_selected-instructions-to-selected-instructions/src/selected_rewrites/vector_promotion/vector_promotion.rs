@@ -2362,7 +2362,7 @@ fn promote_function(
         environment,
         keys,
         gpr64_class,
-        &post_addr_multi_def,
+        |v| post_addr_multi_def.contains(&v),
     ) | address_cse::split_aarch64_large_address_offsets(function, environment);
     let mut post_addr_mem_remap = HashMap::new();
     let post_mem_multi_def = collect_multi_def_vregs(function);
@@ -2370,8 +2370,10 @@ fn promote_function(
         function,
         environment,
         keys,
-        &post_mem_multi_def,
-        &mut post_addr_mem_remap,
+        |v| post_mem_multi_def.contains(&v),
+        |load_id, consumer_id| {
+            post_addr_mem_remap.insert(load_id, vec![(true, consumer_id)]);
+        },
     );
     let strength_reduced =
         crate::aegraph::optimize_function_aegraph(
@@ -2390,12 +2392,13 @@ fn promote_function(
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
     let mut post_fold = folded_addr | folded_mem_alu | strength_reduced | cse_addr;
     if cse_addr || strength_reduced {
+        let post_cse_multi_def = collect_multi_def_vregs(function);
         post_fold |= address_mode_fold::fold_load_store_addressing_modes(
             function,
             environment,
             keys,
             gpr64_class,
-            &collect_multi_def_vregs(function),
+            |v| post_cse_multi_def.contains(&v),
         );
     }
     for (old_id, entry) in
@@ -2557,7 +2560,7 @@ pub(crate) fn normalize_baseline_addressing(
             environment,
             &keys,
             gpr64_class,
-            &multi_def,
+            |v| multi_def.contains(&v),
             allow_address_offset_fold,
         ) {
             changed = true;
@@ -2573,8 +2576,10 @@ pub(crate) fn normalize_baseline_addressing(
             function,
             environment,
             &keys,
-            &post_addr_multi_def,
-            &mut mem_remap,
+            |v| post_addr_multi_def.contains(&v),
+            |load_id, consumer_id| {
+                mem_remap.insert(load_id, vec![(true, consumer_id)]);
+            },
         ) {
             changed = true;
         }

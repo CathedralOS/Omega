@@ -1,6 +1,71 @@
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
+/// Compact sorted vector map with O(1) in-order append, cache-friendly binary
+/// search, and contiguous `retain`.
+struct SortedFlatMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> SortedFlatMap<K, V> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn retain(&mut self, mut predicate: impl FnMut(&K, &mut V) -> bool) {
+        self.entries.retain_mut(|(k, v)| predicate(k, v));
+    }
+}
+
+impl<K: Ord, V> SortedFlatMap<K, V> {
+    fn get(&self, key: &K) -> Option<&V> {
+        let idx = self.entries.partition_point(|(k, _)| k < key);
+        self.entries
+            .get(idx)
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if let Some((last_key, last_value)) = self.entries.last_mut() {
+            match (*last_key).cmp(&key) {
+                std::cmp::Ordering::Less => {
+                    self.entries.push((key, value));
+                    return;
+                }
+                std::cmp::Ordering::Equal => {
+                    *last_value = value;
+                    return;
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.entries.push((key, value));
+            return;
+        }
+        let idx = self.entries.partition_point(|(k, _)| k < &key);
+        if let Some((existing_key, existing_value)) = self.entries.get_mut(idx)
+            && *existing_key == key
+        {
+            *existing_value = value;
+        } else {
+            self.entries.insert(idx, (key, value));
+        }
+    }
+}
+
 /// Fold addressing arithmetic directly into target Load/Store addressing modes:
 /// 1. `FrameAddress(Local(slot), off1)` + `AddressOffset(off2)` -> `FrameAddress(Local(slot), off1 + off2)`
 /// 2. `AddressOffset(base, off1)` + `Load*`/`Store`/`PackedLoad*`/`PackedStore*`/`AddressOffset`
@@ -20,14 +85,14 @@ pub(super) fn fold_load_store_addressing_modes(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
     fold_load_store_addressing_modes_with_policy(
         function,
         environment,
         keys,
         gpr64_class,
-        multi_def_vregs,
+        is_multi_def,
         true,
     )
 }
@@ -37,24 +102,25 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     allow_address_offset_fold: bool,
 ) -> bool {
     let arch = environment.physical().model().architecture;
     let is_aarch64 = arch == target::Architecture::Aarch64;
     let is_x86_64 = arch == target::Architecture::X86_64;
 
-    let local_slot_info: HashMap<LocalStorageSlotId, (u32, u16)> = function
-        .local_storage_slots
-        .iter()
-        .map(|s| (s.id, (s.byte_size, s.alignment)))
-        .collect();
-    let outgoing_slot_info: HashMap<selected_instructions::OutgoingArgumentSlotId, (u32, u16)> =
-        function
-            .outgoing_arguments
-            .iter()
-            .map(|s| (s.id, (s.byte_size, s.alignment)))
-            .collect();
+    let mut local_slot_info: SortedFlatMap<LocalStorageSlotId, (u32, u16)> =
+        SortedFlatMap::with_capacity(function.local_storage_slots.len());
+    for s in &function.local_storage_slots {
+        local_slot_info.insert(s.id, (s.byte_size, s.alignment));
+    }
+    let mut outgoing_slot_info: SortedFlatMap<
+        selected_instructions::OutgoingArgumentSlotId,
+        (u32, u16),
+    > = SortedFlatMap::with_capacity(function.outgoing_arguments.len());
+    for s in &function.outgoing_arguments {
+        outgoing_slot_info.insert(s.id, (s.byte_size, s.alignment));
+    }
     let mut protected_foreign_sites: Vec<semantic_vocabulary::InvocationSite> = function
         .normalized_foreign_calls
         .iter()
@@ -90,11 +156,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     // requires signed case-payload observation loads in `EdgeTransfer` blocks to
     // remain 2-operand `Load8`/`Load16`/`Load32` instructions rather than
     // `Load*Frame` or `Load*Indexed`.
-    let protected_structural_obs_insts: HashSet<SelectedInstructionId> = function
-        .virtual_registers
-        .iter()
-        .filter_map(|r| match r.origin {
-            VirtualRegisterOrigin::StructuralObservation { instruction, .. } => Some(instruction),
+    let mut protected_structural_obs_insts = StampSet::new();
+    for r in &function.virtual_registers {
+        match r.origin {
+            VirtualRegisterOrigin::StructuralObservation { instruction, .. } => {
+                protected_structural_obs_insts.insert(instruction.0);
+            }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::EntryParameter { .. }
             | VirtualRegisterOrigin::StructuralParameter { .. }
@@ -103,9 +170,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             | VirtualRegisterOrigin::ScalarAbiAddress { .. }
             | VirtualRegisterOrigin::SpillAddress { .. }
             | VirtualRegisterOrigin::AbiTransport { .. }
-            | VirtualRegisterOrigin::InstructionResult { .. } => None,
-        })
-        .collect();
+            | VirtualRegisterOrigin::InstructionResult { .. } => {}
+        }
+    }
 
     // Protect instructions touching `AbiTransport` registers that belong to a
     // `NormalizedForeignCall` structural result: foreign-call result capture in
@@ -117,32 +184,28 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         .collect();
     protected_foreign_places.sort_unstable();
     protected_foreign_places.dedup();
-    let protected_abi_transport_vregs: HashSet<VirtualRegisterId> =
-        if protected_foreign_places.is_empty() {
-            HashSet::new()
-        } else {
-            function
-                .virtual_registers
-                .iter()
-                .filter_map(|r| match r.origin {
-                    VirtualRegisterOrigin::AbiTransport { place, .. }
-                        if protected_foreign_places.binary_search(&place).is_ok() =>
-                    {
-                        Some(r.id)
-                    }
-                    VirtualRegisterOrigin::ActivationOwner
-                    | VirtualRegisterOrigin::EntryParameter { .. }
-                    | VirtualRegisterOrigin::StructuralParameter { .. }
-                    | VirtualRegisterOrigin::BlockParameter { .. }
-                    | VirtualRegisterOrigin::InstructionScratch { .. }
-                    | VirtualRegisterOrigin::StructuralObservation { .. }
-                    | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-                    | VirtualRegisterOrigin::SpillAddress { .. }
-                    | VirtualRegisterOrigin::AbiTransport { .. }
-                    | VirtualRegisterOrigin::InstructionResult { .. } => None,
-                })
-                .collect()
-        };
+    let mut protected_abi_transport_vregs = StampSet::new();
+    if !protected_foreign_places.is_empty() {
+        for r in &function.virtual_registers {
+            match r.origin {
+                VirtualRegisterOrigin::AbiTransport { place, .. }
+                    if protected_foreign_places.binary_search(&place).is_ok() =>
+                {
+                    protected_abi_transport_vregs.insert(r.id.0);
+                }
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => {}
+            }
+        }
+    }
 
     let mut next_vreg_id = function
         .virtual_registers
@@ -174,31 +237,48 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
 
     let mut changed = false;
 
+    // Hoisted global single-def SSA maps (cleared in O(1) per pass).
+    let mut global_frame_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+    let mut global_incoming_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+    let mut global_addr_off: StampMap<(VirtualRegisterId, u32)> = StampMap::new();
+    let mut global_exact_add_imm: StampMap<(VirtualRegisterId, i64)> = StampMap::new();
+    let mut global_shift_left: StampMap<(VirtualRegisterId, u8)> = StampMap::new();
+    let mut global_add_pair: StampMap<(VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
+    let mut global_shifted_add: StampMap<(VirtualRegisterId, VirtualRegisterId, u8)> =
+        StampMap::new();
+    let mut global_copies: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let mut aarch64_pair_mate_mask: StampMap<u8> = StampMap::new();
+    let mut keep_aarch64_outgoing_ptr = StampSet::new();
+
+    // Hoisted local per-block maps (cleared per block without releasing capacity).
+    let mut local_frame_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+    let mut local_incoming_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+    let mut local_addr_off: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
+        SortedFlatMap::new();
+    let mut local_exact_add_imm: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, i64)> =
+        SortedFlatMap::new();
+    let mut local_shift_left: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
+        SortedFlatMap::new();
+    let mut local_add_pair: SortedFlatMap<
+        VirtualRegisterId,
+        (VirtualRegisterId, VirtualRegisterId),
+    > = SortedFlatMap::new();
+    let mut local_shifted_add: SortedFlatMap<
+        VirtualRegisterId,
+        (VirtualRegisterId, VirtualRegisterId, u8),
+    > = SortedFlatMap::new();
+
     for _pass in 0..3 {
         let mut pass_changed = false;
 
-        // Global single-def SSA maps (safe across blocks because `!multi_def_vregs`
-        // guarantees single definition and SSA dominance guarantees the base register
-        // cannot be redefined on any path from the producer to any use of the result).
-        let mut global_frame_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
-            HashMap::new();
-        let mut global_incoming_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
-            HashMap::new();
-        let mut global_addr_off: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
-            HashMap::new();
-        let mut global_exact_add_imm: HashMap<VirtualRegisterId, (VirtualRegisterId, i64)> =
-            HashMap::new();
-        let mut global_shift_left: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
-            HashMap::new();
-        let mut global_add_pair: HashMap<
-            VirtualRegisterId,
-            (VirtualRegisterId, VirtualRegisterId),
-        > = HashMap::new();
-        let mut global_shifted_add: HashMap<
-            VirtualRegisterId,
-            (VirtualRegisterId, VirtualRegisterId, u8),
-        > = HashMap::new();
-        let mut global_copies: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+        global_frame_addr.clear();
+        global_incoming_addr.clear();
+        global_addr_off.clear();
+        global_exact_add_imm.clear();
+        global_shift_left.clear();
+        global_add_pair.clear();
+        global_shifted_add.clear();
+        global_copies.clear();
 
         for block in &function.blocks {
             for inst in &block.instructions {
@@ -217,8 +297,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             } =>
                     {
                         let dst = inst.operands[0].virtual_register;
-                        if !multi_def_vregs.contains(&dst) {
-                            global_frame_addr.insert(dst, (slot, byte_offset));
+                        if !is_multi_def(dst) {
+                            global_frame_addr.insert(dst.0, (slot, byte_offset));
                         }
                     }
                     SelectedInstructionKind::FrameAddress {
@@ -226,8 +306,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         byte_offset,
                     } if is_x86_64 && inst.operands.len() == 1 => {
                         let dst = inst.operands[0].virtual_register;
-                        if !multi_def_vregs.contains(&dst) {
-                            global_incoming_addr.insert(dst, (slot, byte_offset));
+                        if !is_multi_def(dst) {
+                            global_incoming_addr.insert(dst.0, (slot, byte_offset));
                         }
                     }
                     SelectedInstructionKind::AddressOffset { byte_offset }
@@ -235,11 +315,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     {
                         let base = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if base != dst
-                            && !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&base)
-                        {
-                            global_addr_off.insert(dst, (base, byte_offset));
+                        if base != dst && !is_multi_def(dst) && !is_multi_def(base) {
+                            global_addr_off.insert(dst.0, (base, byte_offset));
                         }
                     }
                     SelectedInstructionKind::WrappingAddI64Immediate { offset }
@@ -247,11 +324,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     {
                         let base = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if base != dst
-                            && !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&base)
-                        {
-                            global_addr_off.insert(dst, (base, offset as u32));
+                        if base != dst && !is_multi_def(dst) && !is_multi_def(base) {
+                            global_addr_off.insert(dst.0, (base, offset as u32));
                         }
                     }
                     SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
@@ -265,10 +339,10 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         };
                         if let Some(d) = delta
                             && base != dst
-                            && !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&base)
+                            && !is_multi_def(dst)
+                            && !is_multi_def(base)
                         {
-                            global_exact_add_imm.insert(dst, (base, d));
+                            global_exact_add_imm.insert(dst.0, (base, d));
                         }
                     }
                     SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
@@ -286,10 +360,10 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         };
                         if let Some(d) = delta
                             && base != dst
-                            && !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&base)
+                            && !is_multi_def(dst)
+                            && !is_multi_def(base)
                         {
-                            global_exact_add_imm.insert(dst, (base, d));
+                            global_exact_add_imm.insert(dst.0, (base, d));
                         }
                     }
                     SelectedInstructionKind::ShiftLeftI64Immediate { shift }
@@ -297,11 +371,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if src != dst
-                            && !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&src)
-                        {
-                            global_shift_left.insert(dst, (src, shift));
+                        if src != dst && !is_multi_def(dst) && !is_multi_def(src) {
+                            global_shift_left.insert(dst.0, (src, shift));
                         }
                     }
                     SelectedInstructionKind::WrappingAddI64
@@ -314,11 +385,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let dst = inst.operands[2].virtual_register;
                         if a != dst
                             && b != dst
-                            && !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&a)
-                            && !multi_def_vregs.contains(&b)
+                            && !is_multi_def(dst)
+                            && !is_multi_def(a)
+                            && !is_multi_def(b)
                         {
-                            global_add_pair.insert(dst, (a, b));
+                            global_add_pair.insert(dst.0, (a, b));
                         }
                     }
                     SelectedInstructionKind::AddShiftedLeftI64 { shift }
@@ -332,11 +403,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let dst = inst.operands[2].virtual_register;
                         if base != dst
                             && idx != dst
-                            && !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&base)
-                            && !multi_def_vregs.contains(&idx)
+                            && !is_multi_def(dst)
+                            && !is_multi_def(base)
+                            && !is_multi_def(idx)
                         {
-                            global_shifted_add.insert(dst, (base, idx, 1u8 << shift));
+                            global_shifted_add.insert(dst.0, (base, idx, 1u8 << shift));
                         }
                     }
                     SelectedInstructionKind::CopyI64
@@ -347,10 +418,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if src != dst
-                            && !multi_def_vregs.contains(&src)
-                            && !multi_def_vregs.contains(&dst)
-                        {
+                        if src != dst && !is_multi_def(src) && !is_multi_def(dst) {
                             global_copies.push((src, dst));
                         }
                     }
@@ -364,53 +432,53 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         for _ in 0..2 {
             let mut copy_changed = false;
             for &(src, dst) in &global_copies {
-                if !global_frame_addr.contains_key(&dst)
-                    && let Some(&entry) = global_frame_addr.get(&src)
+                if !global_frame_addr.contains_key(dst.0)
+                    && let Some(&entry) = global_frame_addr.get(src.0)
                 {
-                    global_frame_addr.insert(dst, entry);
+                    global_frame_addr.insert(dst.0, entry);
                     copy_changed = true;
                 }
-                if !global_incoming_addr.contains_key(&dst)
-                    && let Some(&entry) = global_incoming_addr.get(&src)
+                if !global_incoming_addr.contains_key(dst.0)
+                    && let Some(&entry) = global_incoming_addr.get(src.0)
                 {
-                    global_incoming_addr.insert(dst, entry);
+                    global_incoming_addr.insert(dst.0, entry);
                     copy_changed = true;
                 }
-                if !global_addr_off.contains_key(&dst)
-                    && let Some(&(base, off)) = global_addr_off.get(&src)
+                if !global_addr_off.contains_key(dst.0)
+                    && let Some(&(base, off)) = global_addr_off.get(src.0)
                     && base != dst
                 {
-                    global_addr_off.insert(dst, (base, off));
+                    global_addr_off.insert(dst.0, (base, off));
                     copy_changed = true;
                 }
-                if !global_exact_add_imm.contains_key(&dst)
-                    && let Some(&(base, delta)) = global_exact_add_imm.get(&src)
+                if !global_exact_add_imm.contains_key(dst.0)
+                    && let Some(&(base, delta)) = global_exact_add_imm.get(src.0)
                     && base != dst
                 {
-                    global_exact_add_imm.insert(dst, (base, delta));
+                    global_exact_add_imm.insert(dst.0, (base, delta));
                     copy_changed = true;
                 }
-                if !global_shift_left.contains_key(&dst)
-                    && let Some(&(orig, shift)) = global_shift_left.get(&src)
+                if !global_shift_left.contains_key(dst.0)
+                    && let Some(&(orig, shift)) = global_shift_left.get(src.0)
                     && orig != dst
                 {
-                    global_shift_left.insert(dst, (orig, shift));
+                    global_shift_left.insert(dst.0, (orig, shift));
                     copy_changed = true;
                 }
-                if !global_add_pair.contains_key(&dst)
-                    && let Some(&(a, b)) = global_add_pair.get(&src)
+                if !global_add_pair.contains_key(dst.0)
+                    && let Some(&(a, b)) = global_add_pair.get(src.0)
                     && a != dst
                     && b != dst
                 {
-                    global_add_pair.insert(dst, (a, b));
+                    global_add_pair.insert(dst.0, (a, b));
                     copy_changed = true;
                 }
-                if !global_shifted_add.contains_key(&dst)
-                    && let Some(&(base, idx, scale)) = global_shifted_add.get(&src)
+                if !global_shifted_add.contains_key(dst.0)
+                    && let Some(&(base, idx, scale)) = global_shifted_add.get(src.0)
                     && base != dst
                     && idx != dst
                 {
-                    global_shifted_add.insert(dst, (base, idx, scale));
+                    global_shifted_add.insert(dst.0, (base, idx, scale));
                     copy_changed = true;
                 }
             }
@@ -427,8 +495,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         // - `keep_aarch64_outgoing_ptr`: `FrameAddress(Outgoing, _)` pointers that are
         //   already live for a call; keeping 8/16-byte loads/stores on the base pointer
         //   lets them pair into `ldp`/`stp` without extra `FrameAddress` instructions.
-        let mut aarch64_pair_mate_mask: StampMap<u8> = StampMap::new();
-        let mut keep_aarch64_outgoing_ptr = StampSet::new();
+        aarch64_pair_mate_mask.clear();
+        keep_aarch64_outgoing_ptr.clear();
         if is_aarch64 {
             aarch64_pair_mate_mask.prepare_len(function.virtual_registers.len());
             keep_aarch64_outgoing_ptr.prepare_len(function.virtual_registers.len());
@@ -445,7 +513,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     if inst.operands.len() == 2 {
                         let ptr = inst.operands[0].virtual_register;
                         let (eff_base, eff_base_off) =
-                            global_addr_off.get(&ptr).copied().unwrap_or((ptr, 0));
+                            global_addr_off.get(ptr.0).copied().unwrap_or((ptr, 0));
                         #[allow(clippy::wildcard_enum_match_arm)]
                         // Pair-mate scanner only recognizes 8-byte scalar and 16-byte packed loads/stores at +16.
                         let mate_bit = match inst.kind {
@@ -484,7 +552,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                         if !(is_outgoing_mem_or_offset && pos == 0)
                             && matches!(
-                                global_frame_addr.get(&op.virtual_register),
+                                global_frame_addr.get(op.virtual_register.0),
                                 Some((FrameStorageSlotId::Outgoing(_), _))
                             )
                         {
@@ -495,7 +563,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 let term = terminator_instruction(&block.terminator);
                 for op in &term.operands {
                     if matches!(
-                        global_frame_addr.get(&op.virtual_register),
+                        global_frame_addr.get(op.virtual_register.0),
                         Some((FrameStorageSlotId::Outgoing(_), _))
                     ) {
                         keep_aarch64_outgoing_ptr.insert(op.virtual_register.0);
@@ -505,7 +573,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     successor_registers(succ, |role, reg| {
                         if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
                             && matches!(
-                                global_frame_addr.get(&reg),
+                                global_frame_addr.get(reg.0),
                                 Some((FrameStorageSlotId::Outgoing(_), _))
                             )
                         {
@@ -574,24 +642,13 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             }
 
             // Local per-block maps also cover multi-def vregs safely within one block.
-            let mut local_frame_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
-                HashMap::new();
-            let mut local_incoming_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
-                HashMap::new();
-            let mut local_addr_off: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
-                HashMap::new();
-            let mut local_exact_add_imm: HashMap<VirtualRegisterId, (VirtualRegisterId, i64)> =
-                HashMap::new();
-            let mut local_shift_left: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
-                HashMap::new();
-            let mut local_add_pair: HashMap<
-                VirtualRegisterId,
-                (VirtualRegisterId, VirtualRegisterId),
-            > = HashMap::new();
-            let mut local_shifted_add: HashMap<
-                VirtualRegisterId,
-                (VirtualRegisterId, VirtualRegisterId, u8),
-            > = HashMap::new();
+            local_frame_addr.clear();
+            local_incoming_addr.clear();
+            local_addr_off.clear();
+            local_exact_add_imm.clear();
+            local_shift_left.clear();
+            local_add_pair.clear();
+            local_shifted_add.clear();
 
             for (inst_idx, inst) in block.instructions.iter_mut().enumerate() {
                 let live_after = &live_implicit_after[inst_idx];
@@ -619,12 +676,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 let touches_abi_transport = inst
                     .operands
                     .iter()
-                    .any(|o| protected_abi_transport_vregs.contains(&o.virtual_register));
+                    .any(|o| protected_abi_transport_vregs.contains(o.virtual_register.0));
 
                 if !is_protected_foreign
                     && !has_fixed_or_tied
                     && !touches_abi_transport
-                    && !protected_structural_obs_insts.contains(&inst.id)
+                    && !protected_structural_obs_insts.contains(inst.id.0)
                 {
                     // 1. FrameAddress(Local/Outgoing(slot), off1) + AddressOffset(off2)
                     //    -> FrameAddress(slot, off1 + off2)
@@ -639,8 +696,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         if let Some(&(slot, off1)) = local_frame_addr
-                            .get(&ptr)
-                            .or_else(|| global_frame_addr.get(&ptr))
+                            .get(ptr.0)
+                            .or_else(|| global_frame_addr.get(ptr.0))
                             && !(is_aarch64
                                 && matches!(slot, FrameStorageSlotId::Outgoing(_))
                                 && keep_aarch64_outgoing_ptr.contains(ptr.0))
@@ -675,7 +732,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let ptr = inst.operands[0].virtual_register;
                         if let Some(&(base, off1)) = local_addr_off
                             .get(&ptr)
-                            .or_else(|| global_addr_off.get(&ptr))
+                            .or_else(|| global_addr_off.get(ptr.0))
                         {
                             #[allow(clippy::wildcard_enum_match_arm)]
                             // Targeted offset-folding consumer recognizer; other instructions are left unchanged.
@@ -797,8 +854,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let ptr = inst.operands[0].virtual_register;
                         let val_or_dst = inst.operands[1].virtual_register;
                         if let Some(&(slot, off1)) = local_frame_addr
-                            .get(&ptr)
-                            .or_else(|| global_frame_addr.get(&ptr))
+                            .get(ptr.0)
+                            .or_else(|| global_frame_addr.get(ptr.0))
                         {
                             let slot_bounds = match slot {
                                 FrameStorageSlotId::Local(local) => local_slot_info
@@ -1023,8 +1080,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         } else if is_x86_64
                             && !is_protected_addr_op
                             && let Some(&(slot, off1)) = local_incoming_addr
-                                .get(&ptr)
-                                .or_else(|| global_incoming_addr.get(&ptr))
+                                .get(ptr.0)
+                                .or_else(|| global_incoming_addr.get(ptr.0))
                         {
                             #[allow(clippy::wildcard_enum_match_arm)]
                             // Targeted incoming-slot load folding match; unmatched instructions are left unchanged.
@@ -1215,22 +1272,22 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             let base_idx_scale = if let Some(&(base, idx, scale)) =
                                 local_shifted_add
                                     .get(&ptr)
-                                    .or_else(|| global_shifted_add.get(&ptr))
+                                    .or_else(|| global_shifted_add.get(ptr.0))
                             {
                                 Some((base, idx, scale))
                             } else if let Some(&(a, b)) = local_add_pair
                                 .get(&ptr)
-                                .or_else(|| global_add_pair.get(&ptr))
+                                .or_else(|| global_add_pair.get(ptr.0))
                             {
                                 if let Some(&(idx, s)) = local_shift_left
                                     .get(&b)
-                                    .or_else(|| global_shift_left.get(&b))
+                                    .or_else(|| global_shift_left.get(b.0))
                                     && shift_admitted(s)
                                 {
                                     Some((a, idx, 1u8 << s))
                                 } else if let Some(&(idx, s)) = local_shift_left
                                     .get(&a)
-                                    .or_else(|| global_shift_left.get(&a))
+                                    .or_else(|| global_shift_left.get(a.0))
                                     && shift_admitted(s)
                                 {
                                     Some((b, idx, 1u8 << s))
@@ -1247,7 +1304,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                     && allow_address_offset_fold
                                     && let Some(&(orig_base, off1)) = local_addr_off
                                         .get(&raw_base)
-                                        .or_else(|| global_addr_off.get(&raw_base))
+                                        .or_else(|| global_addr_off.get(raw_base.0))
                                     && let Some(sum) = raw_offset.checked_add(off1)
                                 {
                                     (orig_base, sum)
@@ -1470,11 +1527,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let val_or_dst = inst.operands[2].virtual_register;
                         let base_fold = local_addr_off
                             .get(&raw_base)
-                            .or_else(|| global_addr_off.get(&raw_base))
+                            .or_else(|| global_addr_off.get(raw_base.0))
                             .copied();
                         let idx_fold = local_exact_add_imm
                             .get(&raw_idx)
-                            .or_else(|| global_exact_add_imm.get(&raw_idx))
+                            .or_else(|| global_exact_add_imm.get(raw_idx.0))
                             .copied();
                         if base_fold.is_some() || idx_fold.is_some() {
                             let (orig_base, base_off) = base_fold.unwrap_or((raw_base, 0));
@@ -1631,13 +1688,13 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let dst = inst.operands[2].virtual_register;
                         let folded = if let Some(&(idx, shift)) = local_shift_left
                             .get(&b)
-                            .or_else(|| global_shift_left.get(&b))
+                            .or_else(|| global_shift_left.get(b.0))
                             && (1..=max_add_shift).contains(&shift)
                         {
                             Some((a, idx, shift))
                         } else if let Some(&(idx, shift)) = local_shift_left
                             .get(&a)
-                            .or_else(|| global_shift_left.get(&a))
+                            .or_else(|| global_shift_left.get(a.0))
                             && (1..=max_add_shift).contains(&shift)
                         {
                             Some((b, idx, shift))
@@ -1663,8 +1720,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) {
                         let def = op.virtual_register;
-                        local_frame_addr.remove(&def);
-                        local_incoming_addr.remove(&def);
+                        local_frame_addr.remove(def.0);
+                        local_incoming_addr.remove(def.0);
                         local_addr_off.retain(|&k, &mut (b, _)| k != def && b != def);
                         local_exact_add_imm.retain(|&k, &mut (b, _)| k != def && b != def);
                         local_shift_left.retain(|&k, &mut (s, _)| k != def && s != def);
@@ -1690,14 +1747,14 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             } =>
                     {
                         local_frame_addr
-                            .insert(inst.operands[0].virtual_register, (slot, byte_offset));
+                            .insert(inst.operands[0].virtual_register.0, (slot, byte_offset));
                     }
                     SelectedInstructionKind::FrameAddress {
                         slot: slot @ FrameStorageSlotId::Incoming { .. },
                         byte_offset,
                     } if is_x86_64 && inst.operands.len() == 1 => {
                         local_incoming_addr
-                            .insert(inst.operands[0].virtual_register, (slot, byte_offset));
+                            .insert(inst.operands[0].virtual_register.0, (slot, byte_offset));
                     }
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2 =>
@@ -1795,41 +1852,41 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let dst = inst.operands[1].virtual_register;
                         if src != dst {
                             if let Some(&entry) = local_frame_addr
-                                .get(&src)
-                                .or_else(|| global_frame_addr.get(&src))
+                                .get(src.0)
+                                .or_else(|| global_frame_addr.get(src.0))
                             {
-                                local_frame_addr.insert(dst, entry);
+                                local_frame_addr.insert(dst.0, entry);
                             }
                             if let Some(&entry) = local_incoming_addr
-                                .get(&src)
-                                .or_else(|| global_incoming_addr.get(&src))
+                                .get(src.0)
+                                .or_else(|| global_incoming_addr.get(src.0))
                             {
-                                local_incoming_addr.insert(dst, entry);
+                                local_incoming_addr.insert(dst.0, entry);
                             }
                             if let Some(&(base, off)) = local_addr_off
                                 .get(&src)
-                                .or_else(|| global_addr_off.get(&src))
+                                .or_else(|| global_addr_off.get(src.0))
                                 && base != dst
                             {
                                 local_addr_off.insert(dst, (base, off));
                             }
                             if let Some(&(base, delta)) = local_exact_add_imm
                                 .get(&src)
-                                .or_else(|| global_exact_add_imm.get(&src))
+                                .or_else(|| global_exact_add_imm.get(src.0))
                                 && base != dst
                             {
                                 local_exact_add_imm.insert(dst, (base, delta));
                             }
                             if let Some(&(orig, shift)) = local_shift_left
                                 .get(&src)
-                                .or_else(|| global_shift_left.get(&src))
+                                .or_else(|| global_shift_left.get(src.0))
                                 && orig != dst
                             {
                                 local_shift_left.insert(dst, (orig, shift));
                             }
                             if let Some(&(a, b)) = local_add_pair
                                 .get(&src)
-                                .or_else(|| global_add_pair.get(&src))
+                                .or_else(|| global_add_pair.get(src.0))
                                 && a != dst
                                 && b != dst
                             {
@@ -1837,7 +1894,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             }
                             if let Some(&(base, idx, scale)) = local_shifted_add
                                 .get(&src)
-                                .or_else(|| global_shifted_add.get(&src))
+                                .or_else(|| global_shifted_add.get(src.0))
                                 && base != dst
                                 && idx != dst
                             {
@@ -1885,8 +1942,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 .then_some((k, row))
             })
         });
-        let mut bad_vregs: HashSet<VirtualRegisterId> = multi_def_vregs.clone();
-        let mut sext_width: HashMap<VirtualRegisterId, u8> = HashMap::new();
+        let mut bad_vregs = StampSet::new();
+        let mut sext_width: StampMap<u8> = StampMap::new();
         for block in &function.blocks {
             for inst in &block.instructions {
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -1907,12 +1964,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
                 {
                     let src = inst.operands[0].virtual_register;
-                    if let Some(&prev) = sext_width.get(&src) {
+                    if let Some(&prev) = sext_width.get(src.0) {
                         if prev != w {
-                            bad_vregs.insert(src);
+                            bad_vregs.insert(src.0);
                         }
                     } else {
-                        sext_width.insert(src, w);
+                        sext_width.insert(src.0, w);
                     }
                 } else {
                     for op in &inst.operands {
@@ -1920,7 +1977,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             op.access,
                             RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                         ) {
-                            bad_vregs.insert(op.virtual_register);
+                            bad_vregs.insert(op.virtual_register.0);
                         }
                     }
                 }
@@ -1931,16 +1988,17 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     op.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
-                    bad_vregs.insert(op.virtual_register);
+                    bad_vregs.insert(op.virtual_register.0);
                 }
             }
             for succ in terminator_successors(&block.terminator) {
                 successor_registers(succ, |_, r| {
-                    bad_vregs.insert(r);
+                    bad_vregs.insert(r.0);
                 });
             }
         }
-        let mut upgraded: HashSet<VirtualRegisterId> = HashSet::new();
+        let mut upgraded = StampSet::new();
+        let mut any_upgraded = false;
         for block in &mut function.blocks {
             for inst in &mut block.instructions {
                 if inst.operands.len() != 3
@@ -1954,10 +2012,10 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 let base = inst.operands[0].virtual_register;
                 let idx = inst.operands[1].virtual_register;
                 let dst = inst.operands[2].virtual_register;
-                if bad_vregs.contains(&dst) {
+                if is_multi_def(dst) || bad_vregs.contains(dst.0) {
                     continue;
                 }
-                let Some(&want_bytes) = sext_width.get(&dst) else {
+                let Some(&want_bytes) = sext_width.get(dst.0) else {
                     continue;
                 };
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -1975,7 +2033,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             scale,
                             signed: true,
                         };
-                        upgraded.insert(dst);
+                        upgraded.insert(dst.0);
+                        any_upgraded = true;
                     }
                     SelectedInstructionKind::Load8Indexed
                     | SelectedInstructionKind::Load16Indexed
@@ -2001,14 +2060,15 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             inst.implicit_uses = load_idx_row.implicit_uses.clone();
                             inst.implicit_defs = load_idx_row.implicit_defs.clone();
                             inst.clobbers = load_idx_row.clobbers.clone();
-                            upgraded.insert(dst);
+                            upgraded.insert(dst.0);
+                            any_upgraded = true;
                         }
                     }
                     _ => {}
                 }
             }
         }
-        if !upgraded.is_empty() {
+        if any_upgraded {
             for block in &mut function.blocks {
                 for inst in &mut block.instructions {
                     if matches!(
@@ -2017,7 +2077,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             | SelectedInstructionKind::SignExtendI16
                             | SelectedInstructionKind::SignExtendI32
                     ) && inst.operands.len() == 2
-                        && upgraded.contains(&inst.operands[0].virtual_register)
+                        && upgraded.contains(inst.operands[0].virtual_register.0)
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
@@ -2043,8 +2103,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
-    mem_remap: &mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    mut on_mem_remap: impl FnMut(SelectedInstructionId, SelectedInstructionId),
 ) -> bool {
     if environment.physical().model().architecture != target::Architecture::X86_64 {
         return false;
@@ -2060,7 +2120,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
     let touches_flags =
         |units: &[register_model::RegisterUnitId]| units.iter().any(|u| flags_units.contains(u));
 
-    let mut use_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    let mut use_counts: StampMap<usize> = StampMap::with_capacity(function.virtual_registers.len());
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -2068,7 +2128,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                     op.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
-                    *use_counts.entry(op.virtual_register).or_insert(0) += 1;
+                    *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
                 }
             }
         }
@@ -2077,13 +2137,13 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 op.access,
                 RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
             ) {
-                *use_counts.entry(op.virtual_register).or_insert(0) += 1;
+                *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    *use_counts.entry(reg).or_insert(0) += 1;
+                    *use_counts.get_or_insert_with(reg.0, || 0) += 1;
                 }
             });
         }
@@ -2199,9 +2259,9 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 continue;
             };
             if base == loaded
-                || multi_def_vregs.contains(&loaded)
-                || multi_def_vregs.contains(&base)
-                || use_counts.get(&loaded).copied().unwrap_or(0) != 1
+                || is_multi_def(loaded)
+                || is_multi_def(base)
+                || use_counts.get(loaded.0).copied().unwrap_or(0) != 1
             {
                 continue;
             }
@@ -2439,7 +2499,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 consumer.implicit_defs = new_row.implicit_defs.clone();
                 consumer.clobbers = new_row.clobbers.clone();
                 cleanup::merge_provenance_into(&mut consumer.provenance, load_prov);
-                mem_remap.insert(load_id, vec![(true, consumer.id)]);
+                on_mem_remap(load_id, consumer.id);
                 changed = true;
             }
         }
