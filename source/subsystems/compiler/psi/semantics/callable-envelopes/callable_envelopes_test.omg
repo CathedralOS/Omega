@@ -1,0 +1,410 @@
+use callable_envelopes.omg as ce;
+
+public trait CallableEnvelopesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_projected_and_named_invocation_paths()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let types: [|ce|::StructuralTypeDecl; 5] = [
+        |ce|::StructuralTypeDecl {
+            id: 1u32,
+            shape: |ce|::SHAPE_SUM,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 1u64,
+            child_type: 0u32,
+            array_length: 0u64,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        },
+        |ce|::StructuralTypeDecl {
+            id: 2u32,
+            shape: |ce|::SHAPE_FIXED_ARRAY,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            child_type: 3u32,
+            array_length: 3u64,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        },
+        |ce|::StructuralTypeDecl {
+            id: 3u32,
+            shape: |ce|::SHAPE_REFERENCE,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            child_type: 4u32,
+            array_length: 0u64,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        },
+        |ce|::StructuralTypeDecl {
+            id: 4u32,
+            shape: |ce|::SHAPE_ELEMENT_VIEW,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            child_type: 5u32,
+            array_length: 0u64,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        },
+        |ce|::StructuralTypeDecl {
+            id: 5u32,
+            shape: |ce|::SHAPE_RECORD,
+            fields_start: 1u64,
+            fields_len: 2u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            child_type: 0u32,
+            array_length: 0u64,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        }
+    ];
+
+    let cases: [|ce|::StructuralCaseDecl; 1] = [|ce|::StructuralCaseDecl { id: 10u32, identity: 100u32, fields_start: 0u64, fields_len: 1u64 }];
+
+    let fields: [|ce|::StructuralFieldDecl; 3] = [
+        |ce|::StructuralFieldDecl {
+            id: 20u32,
+            identity: 200u32,
+            erased: false,
+            field_kind: |ce|::FIELD_STRUCTURAL,
+            structural_target: 2u32,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        },
+        |ce|::StructuralFieldDecl {
+            id: 21u32,
+            identity: 201u32,
+            erased: false,
+            field_kind: |ce|::FIELD_SCALAR,
+            structural_target: 0u32,
+            scalar_kind: |ce|::SCALAR_CALLABLE,
+            callable_contract: 77u32
+        },
+        |ce|::StructuralFieldDecl {
+            id: 22u32,
+            identity: 202u32,
+            erased: true,
+            field_kind: |ce|::FIELD_SCALAR,
+            structural_target: 0u32,
+            scalar_kind: |ce|::SCALAR_CALLABLE,
+            callable_contract: 88u32
+        }
+    ];
+
+    mutable path: [|ce|::PathStep; 6] = [
+        |ce|::PathStep { kind: |ce|::STEP_CASE, id_or_name: 100u32, index: 0u64 },
+        |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 200u32, index: 0u64 },
+        |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, id_or_name: 0u32, index: 2u64 },
+        |ce|::PathStep { kind: |ce|::STEP_REFERENT, id_or_name: 0u32, index: 0u64 },
+        |ce|::PathStep { kind: |ce|::STEP_ELEMENT, id_or_name: 0u32, index: 0u64 },
+        |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 201u32, index: 0u64 }
+    ];
+
+    let z: |ce|::PathStep = |ce|::PathStep { kind: 0u32, id_or_name: 0u32, index: 0u64 };
+    mutable resolved: [|ce|::PathStep; 6] = [z, z, z, z, z, z];
+    mutable named_out: [|ce|::PathStep; 6] = [z, z, z, z, z, z];
+
+    let dense: bool = |ce|::types_are_dense(@types[..]);
+    require_true(dense);
+
+    let proj: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
+        @types[..],
+        dense,
+        @fields[..],
+        @cases[..],
+        1u32,
+        @path[..],
+        0u64,
+        6u64,
+        @mutable resolved[..]
+    );
+    require_true(proj.found);
+    require_true(proj.contract == 77u32);
+    require_true(proj.len == 6u64);
+    require_true(resolved[0].id_or_name == 10u32);
+    require_true(resolved[1].id_or_name == 20u32);
+    require_true(resolved[5].id_or_name == 21u32);
+
+    // Round-trip back to named steps.
+    let named: |ce|::NamedPathHeader = |ce|::named_invocation_path(
+        @types[..],
+        dense,
+        @fields[..],
+        @cases[..],
+        1u32,
+        @resolved[..],
+        proj.len,
+        @mutable named_out[..]
+    );
+    require_true(named.found);
+    require_true(named.len == 6u64);
+    require_true(named_out[0].id_or_name == 100u32);
+    require_true(named_out[1].id_or_name == 200u32);
+    require_true(named_out[2].index == 2u64);
+    require_true(named_out[5].id_or_name == 201u32);
+
+    // Out-of-bounds FixedIndex is refused.
+    path[2] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, id_or_name: 0u32, index: 3u64 };
+    let oob: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
+        @types[..],
+        dense,
+        @fields[..],
+        @cases[..],
+        1u32,
+        @path[..],
+        0u64,
+        6u64,
+        @mutable resolved[..]
+    );
+    require_true(!oob.found);
+
+    // Erased callable field is refused.
+    path[2] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, id_or_name: 0u32, index: 1u64 };
+    path[5] = |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 202u32, index: 0u64 };
+    let erased: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
+        @types[..],
+        dense,
+        @fields[..],
+        @cases[..],
+        1u32,
+        @path[..],
+        0u64,
+        6u64,
+        @mutable resolved[..]
+    );
+    require_true(!erased.found);
+
+    // Duplicate structural type ID disables dense path and is refused by unique lookup.
+    path[5] = |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 201u32, index: 0u64 };
+    let dup_types: [|ce|::StructuralTypeDecl; 6] = [types[0], types[1], types[2], types[3], types[4], types[4]];
+    require_true(!|ce|::types_are_dense(@dup_types[..]));
+    let dup: |ce|::ProjectedCallableHeader = |ce|::projected_callable(
+        @dup_types[..],
+        false,
+        @fields[..],
+        @cases[..],
+        1u32,
+        @path[..],
+        0u64,
+        6u64,
+        @mutable resolved[..]
+    );
+    require_true(!dup.found);
+}
+
+public machine test_validate_envelope_and_refinement()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let types: [|ce|::StructuralTypeDecl; 2] = [
+        |ce|::StructuralTypeDecl {
+            id: 1u32,
+            shape: |ce|::SHAPE_REFERENCE,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            child_type: 2u32,
+            array_length: 0u64,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        },
+        |ce|::StructuralTypeDecl {
+            id: 2u32,
+            shape: |ce|::SHAPE_RECORD,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            child_type: 0u32,
+            array_length: 0u64,
+            scalar_kind: |ce|::SCALAR_PLAIN,
+            callable_contract: 0u32
+        }
+    ];
+    let fields: [|ce|::StructuralFieldDecl; 1] = [|ce|::StructuralFieldDecl { id: 10u32, identity: 50u32, erased: false, field_kind: |ce|::FIELD_SCALAR, structural_target: 0u32, scalar_kind: |ce|::SCALAR_CALLABLE, callable_contract: 9u32 }];
+    let cases: [|ce|::StructuralCaseDecl; 0] = [];
+    let domains: [|ce|::StructuralDomainDecl; 1] = [|ce|::StructuralDomainDecl { id: 4u32, carrier: 2u32 }];
+    let services: [u32; 2] = [10u32, 20u32];
+
+    let order: [u32; 3] = [|ce|::PARAM_SCALAR, |ce|::PARAM_SCALAR, |ce|::PARAM_STRUCTURAL];
+    let scalar_kinds: [u32; 2] = [|ce|::SCALAR_PLAIN, |ce|::SCALAR_CALLABLE];
+    let struct_types: [u32; 1] = [1u32];
+
+    let inv_pool: [|ce|::PathStep; 2] = [
+        |ce|::PathStep { kind: |ce|::STEP_REFERENT, id_or_name: 0u32, index: 0u64 },
+        |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 50u32, index: 0u64 }
+    ];
+    let prem_pool: [|ce|::PathStep; 1] = [|ce|::PathStep { kind: |ce|::STEP_REFERENT, id_or_name: 0u32, index: 0u64 }];
+    let req_reach: [u32; 2] = [10u32, 20u32];
+    mutable invs: [|ce|::EnvelopeInvocation; 3] = [
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_SERVICE,
+            target: 10u32,
+            path_start: 0u64,
+            path_len: 0u64
+        },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PARAMETER,
+            target: 1u32,
+            path_start: 0u64,
+            path_len: 0u64
+        },
+        |ce|::EnvelopeInvocation {
+            kind: |ce|::INV_PROJECTED,
+            target: 2u32,
+            path_start: 0u64,
+            path_len: 2u64
+        }
+    ];
+    let prems: [|ce|::TerminationPremise; 1] = [|ce|::TerminationPremise { parameter: 2u32, domain: 4u32, path_start: 0u64, path_len: 1u64 }];
+    let req_flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: true, blocks: false, terminates: true };
+    let z: |ce|::PathStep = |ce|::PathStep { kind: 0u32, id_or_name: 0u32, index: 0u64 };
+    mutable scratch: [|ce|::PathStep; 4] = [z, z, z, z];
+
+    require_true(|ce|::validate_envelope(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @domains[..],
+        @services[..],
+        @order[..],
+        @scalar_kinds[..],
+        @struct_types[..],
+        @req_reach[..],
+        @invs[..],
+        req_flags,
+        @prems[..],
+        @inv_pool[..],
+        @prem_pool[..],
+        @mutable scratch[..]
+    ) == |ce|::ENV_OK);
+
+    // Non-callable scalar formal at position 0 is refused.
+    invs[1].target = 0u32;
+    require_true(|ce|::validate_envelope(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @domains[..],
+        @services[..],
+        @order[..],
+        @scalar_kinds[..],
+        @struct_types[..],
+        @req_reach[..],
+        @invs[..],
+        req_flags,
+        @prems[..],
+        @inv_pool[..],
+        @prem_pool[..],
+        @mutable scratch[..]
+    ) == |ce|::ENV_ERR_NON_CALLABLE_SCALAR);
+
+    // Out-of-range formal position is refused.
+    invs[1].target = 3u32;
+    require_true(|ce|::validate_envelope(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @domains[..],
+        @services[..],
+        @order[..],
+        @scalar_kinds[..],
+        @struct_types[..],
+        @req_reach[..],
+        @invs[..],
+        req_flags,
+        @prems[..],
+        @inv_pool[..],
+        @prem_pool[..],
+        @mutable scratch[..]
+    ) == |ce|::ENV_ERR_FORMAL_ESCAPE);
+
+    // Restore valid invs[1] and test refinement.
+    invs[1].target = 1u32;
+    let sel_reach: [u32; 1] = [10u32];
+    let sel_invs: [|ce|::EnvelopeInvocation; 1] = [invs[1]];
+    let sel_flags: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: false, blocks: false, terminates: true };
+    require_true(|ce|::callable_envelope_refines(
+        @req_reach[..],
+        @sel_reach[..],
+        @invs[..],
+        @inv_pool[..],
+        @sel_invs[..],
+        @inv_pool[..],
+        req_flags,
+        sel_flags,
+        @prems[..],
+        @prem_pool[..],
+        @prems[..],
+        @prem_pool[..]
+    ) == |ce|::ENV_OK);
+
+    // Selected blocking when required forbids blocking is refused.
+    let bad_blocks: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: false, blocks: true, terminates: true };
+    require_true(|ce|::callable_envelope_refines(
+        @req_reach[..],
+        @sel_reach[..],
+        @invs[..],
+        @inv_pool[..],
+        @sel_invs[..],
+        @inv_pool[..],
+        req_flags,
+        bad_blocks,
+        @prems[..],
+        @prem_pool[..],
+        @prems[..],
+        @prem_pool[..]
+    ) == |ce|::REFINE_ERR_BLOCKS);
+
+    // Selected without termination guarantee when required terminates is refused.
+    let bad_term: |ce|::EnvelopeFlags = |ce|::EnvelopeFlags { suspends: false, blocks: false, terminates: false };
+    require_true(|ce|::callable_envelope_refines(
+        @req_reach[..],
+        @sel_reach[..],
+        @invs[..],
+        @inv_pool[..],
+        @sel_invs[..],
+        @inv_pool[..],
+        req_flags,
+        bad_term,
+        @prems[..],
+        @prem_pool[..],
+        @prems[..],
+        @prem_pool[..]
+    ) == |ce|::REFINE_ERR_TERMINATION);
+}
