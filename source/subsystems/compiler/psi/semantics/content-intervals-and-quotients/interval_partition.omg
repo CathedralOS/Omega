@@ -1,0 +1,243 @@
+// 1:1 port of structural/content_transformations/partition/intervals.rs
+
+public data HalfOpenInterval [copy] {
+    start: u64;
+    end: u64;
+}
+
+// Single-comparison classification (mirrors our Bounds::nonempty single-compare optimization):
+// 0 = Invalid (start > end), 1 = Empty (start == end), 2 = NonEmpty (start < end)
+public machine classify_interval(
+    iv: HalfOpenInterval
+) -> u64 {
+    transition (iv.start > iv.end) {
+        true -> 0u64,
+        false -> {
+            transition (iv.start == iv.end) {
+                true -> 1u64,
+                false -> 2u64
+            }
+        }
+    }
+}
+
+machine all_ordered_loop(
+    ivs: @[HalfOpenInterval],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= ivs.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (classify_interval(ivs[idx]) == 0u64) {
+                true -> false,
+                false -> all_ordered_loop(ivs, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine disjoint_against_prefix_loop(
+    ivs: @[HalfOpenInterval],
+    cur: HalfOpenInterval,
+    j: u64,
+    limit: u64
+) -> bool
+    requires limit <= ivs.length
+    requires j <= limit
+    terminates by limit - j
+{
+    transition (j >= limit) {
+        true -> true,
+        false -> {
+            let other: HalfOpenInterval = ivs[j];
+            transition (other.start == other.end) {
+                true -> disjoint_against_prefix_loop(ivs, cur, j + 1u64, limit),
+                false -> {
+                    let sep: bool = cur.end <= other.start || other.end <= cur.start;
+                    transition (sep) {
+                        true -> disjoint_against_prefix_loop(ivs, cur, j + 1u64, limit),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pairwise_disjoint_loop(
+    ivs: @[HalfOpenInterval],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= ivs.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let cur: HalfOpenInterval = ivs[idx];
+            transition (cur.start == cur.end) {
+                true -> pairwise_disjoint_loop(ivs, len, idx + 1u64),
+                false -> {
+                    transition (disjoint_against_prefix_loop(ivs, cur, 0u64, idx)) {
+                        true -> pairwise_disjoint_loop(ivs, len, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine intervals_pairwise_disjoint(
+    ivs: @[HalfOpenInterval],
+    len: u64
+) -> bool
+    requires len <= ivs.length
+{
+    pairwise_disjoint_loop(ivs, len, 0u64)
+}
+
+// Signed endpoint cancellation check:
+// For every endpoint `e` appearing in inputs or outputs, count:
+//   rises(e) = #{nonempty input with start == e} + #{nonempty output with end == e}
+//   falls(e) = #{nonempty input with end == e} + #{nonempty output with start == e}
+// Coverage is identical iff rises(e) == falls(e) for every endpoint `e`.
+machine count_rises_inputs(
+    ivs: @[HalfOpenInterval],
+    len: u64,
+    idx: u64,
+    point: u64,
+    acc: u64
+) -> u64
+    requires len <= ivs.length
+    requires len <= 16u64
+    requires idx <= len
+    requires acc <= idx
+    ensures result <= 16u64
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> acc,
+        false -> {
+            let iv: HalfOpenInterval = ivs[idx];
+            transition (iv.start < iv.end && iv.start == point) {
+                true -> count_rises_inputs(ivs, len, idx + 1u64, point, acc + 1u64),
+                false -> count_rises_inputs(ivs, len, idx + 1u64, point, acc)
+            }
+        }
+    }
+}
+
+machine count_falls_inputs(
+    ivs: @[HalfOpenInterval],
+    len: u64,
+    idx: u64,
+    point: u64,
+    acc: u64
+) -> u64
+    requires len <= ivs.length
+    requires len <= 16u64
+    requires idx <= len
+    requires acc <= idx
+    ensures result <= 16u64
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> acc,
+        false -> {
+            let iv: HalfOpenInterval = ivs[idx];
+            transition (iv.start < iv.end && iv.end == point) {
+                true -> count_falls_inputs(ivs, len, idx + 1u64, point, acc + 1u64),
+                false -> count_falls_inputs(ivs, len, idx + 1u64, point, acc)
+            }
+        }
+    }
+}
+
+machine endpoint_balanced(
+    inputs: @[HalfOpenInterval],
+    in_len: u64,
+    outputs: @[HalfOpenInterval],
+    out_len: u64,
+    point: u64
+) -> bool
+    requires in_len <= inputs.length
+    requires in_len <= 16u64
+    requires out_len <= outputs.length
+    requires out_len <= 16u64
+{
+    let rises: u64 = count_rises_inputs(inputs, in_len, 0u64, point, 0u64) + count_falls_inputs(outputs, out_len, 0u64, point, 0u64);
+    let falls: u64 = count_falls_inputs(inputs, in_len, 0u64, point, 0u64) + count_rises_inputs(outputs, out_len, 0u64, point, 0u64);
+    rises == falls
+}
+
+machine check_side_balanced_loop(
+    side: @[HalfOpenInterval],
+    side_len: u64,
+    idx: u64,
+    inputs: @[HalfOpenInterval],
+    in_len: u64,
+    outputs: @[HalfOpenInterval],
+    out_len: u64
+) -> bool
+    requires side_len <= side.length
+    requires in_len <= inputs.length
+    requires in_len <= 16u64
+    requires out_len <= outputs.length
+    requires out_len <= 16u64
+    requires idx <= side_len
+    terminates by side_len - idx
+{
+    transition (idx >= side_len) {
+        true -> true,
+        false -> {
+            let iv: HalfOpenInterval = side[idx];
+            transition (iv.start == iv.end) {
+                true -> check_side_balanced_loop(side, side_len, idx + 1u64, inputs, in_len, outputs, out_len),
+                false -> {
+                    let ok: bool = endpoint_balanced(inputs, in_len, outputs, out_len, iv.start) && endpoint_balanced(inputs, in_len, outputs, out_len, iv.end);
+                    transition (ok) {
+                        true -> check_side_balanced_loop(side, side_len, idx + 1u64, inputs, in_len, outputs, out_len),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Bounds::conserve:
+// 1. All intervals ordered (empty intervals ignored),
+// 2. Disjointness holds on at least one side,
+// 3. Every rise/fall endpoint balances identically.
+public machine interval_partition_conserved(
+    inputs: @[HalfOpenInterval],
+    in_len: u64,
+    outputs: @[HalfOpenInterval],
+    out_len: u64
+) -> bool
+    requires in_len <= inputs.length
+    requires in_len <= 16u64
+    requires out_len <= outputs.length
+    requires out_len <= 16u64
+{
+    all_ordered_loop(inputs, in_len, 0u64) && all_ordered_loop(outputs, out_len, 0u64) && (intervals_pairwise_disjoint(inputs, in_len) || intervals_pairwise_disjoint(
+        outputs,
+        out_len
+    )) && check_side_balanced_loop(inputs, in_len, 0u64, inputs, in_len, outputs, out_len) && check_side_balanced_loop(
+        outputs,
+        out_len,
+        0u64,
+        inputs,
+        in_len,
+        outputs,
+        out_len
+    )
+}

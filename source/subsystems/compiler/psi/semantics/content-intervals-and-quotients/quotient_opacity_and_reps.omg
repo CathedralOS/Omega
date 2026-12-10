@@ -1,0 +1,296 @@
+// 1:1 port of structural/content_transformations/quotients/{opacity,representations}.rs
+// OpKind:
+//   0 = StructuralLeafCopy, 1 = MoveStructuralValue, 2 = StructuralCaseLeafCopy,
+//   3 = CallStructural, 4 = CallStructuralWithScalarArguments,
+//   5 = EstablishRecord, 6 = EstablishStructuralCase, 7 = EstablishStructuralArray,
+//   8 = CallStructuralScalar, 9 = CallUnit, 10 = OtherInspectingOp
+public machine quotient_transport_producer_allowed(
+    op_kind: u64
+) -> bool {
+    op_kind <= 4u64
+}
+
+public machine quotient_transport_observer_allowed(
+    op_kind: u64
+) -> bool {
+    op_kind <= 9u64 && op_kind != 2u64
+}
+
+// TypeShapeKind for contains_quotient_storage:
+//   0 = Leaf (Primitive/Reference/ElementView/ByteSeq/Atomic/Opaque)
+//   1 = TypeParameter
+//   2 = Container (Record/Sum/Mixed/FixedArray with up to 2 non-erased child types)
+public data QuotientTypeNode [copy] {
+    exists: bool;
+    has_quotient_carrier: bool;
+    shape_kind: u64;
+    child0: u64;
+    child1: u64;
+}
+
+data WorkStack8 [copy] {
+    len: u64;
+    s0: u64;
+    s1: u64;
+    s2: u64;
+    s3: u64;
+    s4: u64;
+    s5: u64;
+    s6: u64;
+    s7: u64;
+}
+
+machine stack_at(
+    st: WorkStack8,
+    idx: u64
+) -> u64
+    requires idx < 8u64
+{
+    transition (idx) {
+        0u64 -> st.s0,
+        1u64 -> st.s1,
+        2u64 -> st.s2,
+        3u64 -> st.s3,
+        4u64 -> st.s4,
+        5u64 -> st.s5,
+        6u64 -> st.s6,
+        _ -> st.s7
+    }
+}
+
+machine stack_push(
+    st: WorkStack8,
+    val: u64
+) -> WorkStack8
+    requires st.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (st.len) {
+        0u64 -> WorkStack8 {
+                len: 1u64,
+                s0: val,
+                s1: st.s1,
+                s2: st.s2,
+                s3: st.s3,
+                s4: st.s4,
+                s5: st.s5,
+                s6: st.s6,
+                s7: st.s7
+            },
+        1u64 -> WorkStack8 {
+                len: 2u64,
+                s0: st.s0,
+                s1: val,
+                s2: st.s2,
+                s3: st.s3,
+                s4: st.s4,
+                s5: st.s5,
+                s6: st.s6,
+                s7: st.s7
+            },
+        2u64 -> WorkStack8 {
+                len: 3u64,
+                s0: st.s0,
+                s1: st.s1,
+                s2: val,
+                s3: st.s3,
+                s4: st.s4,
+                s5: st.s5,
+                s6: st.s6,
+                s7: st.s7
+            },
+        3u64 -> WorkStack8 {
+                len: 4u64,
+                s0: st.s0,
+                s1: st.s1,
+                s2: st.s2,
+                s3: val,
+                s4: st.s4,
+                s5: st.s5,
+                s6: st.s6,
+                s7: st.s7
+            },
+        4u64 -> WorkStack8 {
+                len: 5u64,
+                s0: st.s0,
+                s1: st.s1,
+                s2: st.s2,
+                s3: st.s3,
+                s4: val,
+                s5: st.s5,
+                s6: st.s6,
+                s7: st.s7
+            },
+        5u64 -> WorkStack8 {
+                len: 6u64,
+                s0: st.s0,
+                s1: st.s1,
+                s2: st.s2,
+                s3: st.s3,
+                s4: st.s4,
+                s5: val,
+                s6: st.s6,
+                s7: st.s7
+            },
+        6u64 -> WorkStack8 {
+                len: 7u64,
+                s0: st.s0,
+                s1: st.s1,
+                s2: st.s2,
+                s3: st.s3,
+                s4: st.s4,
+                s5: st.s5,
+                s6: val,
+                s7: st.s7
+            },
+        7u64 -> WorkStack8 {
+                len: 8u64,
+                s0: st.s0,
+                s1: st.s1,
+                s2: st.s2,
+                s3: st.s3,
+                s4: st.s4,
+                s5: st.s5,
+                s6: st.s6,
+                s7: val
+            },
+        _ -> st
+    }
+}
+
+machine stack_pop(
+    st: WorkStack8
+) -> WorkStack8
+    requires st.len >= 1u64
+    requires st.len <= 8u64
+    ensures result.len <= 8u64
+{
+    WorkStack8 {
+        len: st.len - 1u64,
+        s0: st.s0,
+        s1: st.s1,
+        s2: st.s2,
+        s3: st.s3,
+        s4: st.s4,
+        s5: st.s5,
+        s6: st.s6,
+        s7: st.s7
+    }
+}
+
+machine push_child_if_nonzero(
+    st: WorkStack8,
+    child: u64
+) -> WorkStack8
+    requires st.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (child == 0u64) {
+        true -> st,
+        false -> stack_push(st, child)
+    }
+}
+
+// Tail-recursive iterative DFS mirroring opacity::contains_quotient_storage.
+// Node IDs are 1-based (0 = no child), table indexed by id - 1.
+machine contains_quotient_dfs(
+    nodes: @[QuotientTypeNode],
+    len: u64,
+    stack: WorkStack8,
+    seen_mask: u64,
+    fuel: u64
+) -> bool
+    requires len <= nodes.length
+    requires len <= 16u64
+    requires stack.len <= 8u64
+    terminates by fuel
+{
+    transition (stack.len == 0u64 || fuel == 0u64) {
+        true -> false,
+        false -> {
+            let id: u64 = stack_at(stack, stack.len - 1u64);
+            let popped: WorkStack8 = stack_pop(stack);
+            transition (id == 0u64 || id > len) {
+                true -> true,
+                false -> {
+                    let bit: u64 = 1u64 << (id - 1u64);
+                    transition ((seen_mask & bit) != 0u64) {
+                        true -> contains_quotient_dfs(nodes, len, popped, seen_mask, fuel - 1u64),
+                        false -> {
+                            let next_seen: u64 = seen_mask | bit;
+                            let node: QuotientTypeNode = nodes[id - 1u64];
+                            transition (!node.exists || node.has_quotient_carrier || node.shape_kind == 1u64) {
+                                true -> true,
+                                false -> {
+                                    transition (node.shape_kind == 2u64) {
+                                        true -> {
+                                            let s1: WorkStack8 = push_child_if_nonzero(popped, node.child0);
+                                            let s2: WorkStack8 = push_child_if_nonzero(s1, node.child1);
+                                            contains_quotient_dfs(nodes, len, s2, next_seen, fuel - 1u64)
+                                        },
+                                        false -> contains_quotient_dfs(nodes, len, popped, next_seen, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine contains_quotient_storage(
+    nodes: @[QuotientTypeNode],
+    len: u64,
+    root_id: u64
+) -> bool
+    requires len <= nodes.length
+    requires len <= 16u64
+{
+    let init: WorkStack8 = WorkStack8 {
+        len: 1u64,
+        s0: root_id,
+        s1: 0u64,
+        s2: 0u64,
+        s3: 0u64,
+        s4: 0u64,
+        s5: 0u64,
+        s6: 0u64,
+        s7: 0u64
+    };
+    contains_quotient_dfs(nodes, len, init, 0u64, 32u64)
+}
+
+// --- representations.rs ---
+
+public data QuotientRepCheck [copy] {
+    quotient_id: u64;
+    carrier_id: u64;
+    quotient_declared_carrier: u64;
+    has_formation_decl: bool;
+    has_formation_relation: bool;
+    same_shape: bool;
+    same_scalar_restriction: bool;
+    same_descriptor_cleanup: bool;
+    same_owns_linear_claim: bool;
+    same_no_code_affine_cleanup: bool;
+}
+
+public machine validate_quotient_rep_row(
+    r: QuotientRepCheck
+) -> bool {
+    r.quotient_id != r.carrier_id && r.quotient_declared_carrier == r.carrier_id && r.has_formation_decl && r.has_formation_relation && r.same_shape
+        && r.same_scalar_restriction && r.same_descriptor_cleanup && r.same_owns_linear_claim && r.same_no_code_affine_cleanup
+}
+
+// CarrierKind:
+//   0 = PlainScalarOrBoundedOwnedBytes, 1 = Container,
+//   2 = TypeParameter, 3 = Opaque, 4 = AtomicCell, 5 = ReferenceOrBorrowedView
+public machine validate_quotient_carrier_node(
+    owns_linear_claim: bool,
+    carrier_kind: u64,
+    has_custody_field: bool
+) -> bool {
+    !owns_linear_claim && carrier_kind <= 1u64 && !has_custody_field
+}
