@@ -6,8 +6,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
-
 pub const FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 
 pub fn canonical_filesystem_metadata_path_is_canonical(relative: &[u8], allow_empty: bool) -> bool {
@@ -46,7 +44,7 @@ pub enum SourceCaptureObligation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceCaptureRequest {
-    entries: BTreeMap<Vec<u8>, SourceCaptureObligation>, // Canonical relative paths mapped to their capture obligations.
+    entries: Vec<(Vec<u8>, SourceCaptureObligation)>, // Sorted canonical relative paths mapped to their capture obligations.
 }
 
 impl SourceCaptureRequest {
@@ -54,34 +52,39 @@ impl SourceCaptureRequest {
     /// User entries still go through `new`, which rejects an empty path.
     pub fn entire_tree() -> Self {
         Self {
-            entries: BTreeMap::from([(Vec::new(), SourceCaptureObligation::Required)]),
+            entries: vec![(Vec::new(), SourceCaptureObligation::Required)],
         }
     }
 
     pub fn new(
         entries: impl IntoIterator<Item = (Vec<u8>, SourceCaptureObligation)>,
     ) -> Result<Self, String> {
-        let mut request = BTreeMap::new();
+        let mut request: Vec<(Vec<u8>, SourceCaptureObligation)> = Vec::new();
         for (relative_path, obligation) in entries {
             if !source_snapshot_path_is_canonical(&relative_path, false) {
                 return Err(format!(
                     "source capture entry must be a normalized relative path: {relative_path:?}"
                 ));
             }
-            if request.insert(relative_path.clone(), obligation).is_some() {
-                return Err(format!("duplicate source entry: {relative_path:?}"));
+            match request.binary_search_by(|(existing, _)| existing.cmp(&relative_path)) {
+                Ok(_) => return Err(format!("duplicate source entry: {relative_path:?}")),
+                Err(index) => request.insert(index, (relative_path, obligation)),
             }
         }
-        for relative_path in request.keys() {
+        for (relative_path, _) in &request {
             for (end, _) in relative_path
                 .iter()
                 .enumerate()
                 .filter(|(_, byte)| **byte == b'/')
             {
-                if request.contains_key(&relative_path[..end]) {
+                let prefix = &relative_path[..end];
+                if request
+                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(prefix))
+                    .is_ok()
+                {
                     return Err(format!(
                         "source entry {relative_path:?} is nested inside declared entry {:?}",
-                        &relative_path[..end]
+                        prefix
                     ));
                 }
             }
@@ -146,6 +149,106 @@ impl std::fmt::Display for SourceSelectionError {
 
 impl std::error::Error for SourceSelectionError {}
 
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// Flat open-addressed path table backed by a dense `Vec<(Vec<u8>, Member)>` and
+/// a power-of-two FNV-1a index table (`u32::MAX` = empty slot).
+struct SelectedPathTable<Member> {
+    rows: Vec<(Vec<u8>, Member)>,
+    slots: Vec<u32>,
+}
+
+impl<Member> SelectedPathTable<Member> {
+    fn with_root(root: Member) -> Self {
+        let mut table = Self {
+            rows: Vec::with_capacity(8),
+            slots: vec![u32::MAX; 8],
+        };
+        let _ = table.insert(Vec::new(), root);
+        table
+    }
+
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn get(&self, path: &[u8]) -> Option<&Member> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = (fnv1a_64(path) as usize) & mask;
+        loop {
+            let slot = self.slots[index];
+            if slot == u32::MAX {
+                return None;
+            }
+            let row = &self.rows[slot as usize];
+            if row.0.as_slice() == path {
+                return Some(&row.1);
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    fn take_only_root(&mut self) -> Option<Member> {
+        if self.rows.len() == 1 && self.rows[0].0.is_empty() {
+            let (_, root) = self.rows.pop()?;
+            self.slots.fill(u32::MAX);
+            Some(root)
+        } else {
+            None
+        }
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(8);
+        self.slots.clear();
+        self.slots.resize(new_cap, u32::MAX);
+        let mask = new_cap - 1;
+        for (row_index, (path, _)) in self.rows.iter().enumerate() {
+            let mut slot_index = (fnv1a_64(path) as usize) & mask;
+            while self.slots[slot_index] != u32::MAX {
+                slot_index = (slot_index + 1) & mask;
+            }
+            self.slots[slot_index] = row_index as u32;
+        }
+    }
+
+    fn insert(&mut self, path: Vec<u8>, member: Member) -> Result<(), Vec<u8>> {
+        if (self.rows.len() + 1) * 2 > self.slots.len() {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = (fnv1a_64(&path) as usize) & mask;
+        loop {
+            let slot = self.slots[index];
+            if slot == u32::MAX {
+                let row_index = self.rows.len() as u32;
+                self.rows.push((path, member));
+                self.slots[index] = row_index;
+                return Ok(());
+            }
+            if self.rows[slot as usize].0 == path {
+                return Err(path);
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    fn into_sorted_vec(mut self) -> Vec<(Vec<u8>, Member)> {
+        self.rows.sort_by(|left, right| left.0.cmp(&right.0));
+        self.rows
+    }
+}
+
 /// Selects metadata without enumerating siblings of explicitly selected files.
 ///
 /// `children` supplies the direct canonical children of a selected directory;
@@ -163,7 +266,7 @@ pub fn select_source_members<Member, Error>(
     mut children: impl FnMut(&[u8]) -> Result<Vec<Vec<u8>>, Error>,
     validate_path: impl Fn(&[u8]) -> bool,
     selection_error: impl Fn(SourceSelectionError) -> Error,
-) -> Result<BTreeMap<Vec<u8>, Member>, Error> {
+) -> Result<Vec<(Vec<u8>, Member)>, Error> {
     let (row_limit, _) = limits;
     if row_limit == 0 {
         return Err(selection_error(SourceSelectionError::RowLimit { limit: 0 }));
@@ -171,14 +274,14 @@ pub fn select_source_members<Member, Error>(
     let root = lookup(&[])?
         .filter(&is_directory)
         .ok_or_else(|| selection_error(SourceSelectionError::RootNotDirectory))?;
-    let mut selected = BTreeMap::from([(Vec::new(), root)]);
+    let mut selected = SelectedPathTable::with_root(root);
     let mut pending = Vec::new();
     let mut aggregate_path_bytes = 0usize;
     for (declared, obligation) in request.entries() {
         if declared.is_empty() {
             // Only `entire_tree` constructs this entry. Move the retained root
             // into the ordinary traversal so it is looked up and retained once.
-            let root = selected.remove(declared).expect("root was retained above");
+            let root = selected.take_only_root().expect("root was retained above");
             pending.push((Vec::new(), root));
             continue;
         }
@@ -201,7 +304,7 @@ pub fn select_source_members<Member, Error>(
                 break;
             };
             charge_scoped_member(
-                &selected,
+                selected.len(),
                 limits,
                 pending.len(),
                 &mut aggregate_path_bytes,
@@ -209,13 +312,13 @@ pub fn select_source_members<Member, Error>(
                 &validate_path,
             )
             .map_err(&selection_error)?;
-            selected.insert(ancestor.to_vec(), member);
+            let _ = selected.insert(ancestor.to_vec(), member);
         }
         let member = if reachable { lookup(declared)? } else { None };
         match member {
             Some(member) => {
                 charge_scoped_member(
-                    &selected,
+                    selected.len(),
                     limits,
                     pending.len(),
                     &mut aggregate_path_bytes,
@@ -237,7 +340,7 @@ pub fn select_source_members<Member, Error>(
         if is_directory(&member) {
             for child in children(&path)? {
                 charge_scoped_member(
-                    &selected,
+                    selected.len(),
                     limits,
                     pending.len() + 1,
                     &mut aggregate_path_bytes,
@@ -253,17 +356,17 @@ pub fn select_source_members<Member, Error>(
                 pending.push((child, member));
             }
         }
-        if selected.insert(path.clone(), member).is_some() {
+        if let Err(path) = selected.insert(path, member) {
             return Err(selection_error(SourceSelectionError::DuplicatePath {
                 path,
             }));
         }
     }
-    Ok(selected)
+    Ok(selected.into_sorted_vec())
 }
 
-fn charge_scoped_member<Member>(
-    selected: &BTreeMap<Vec<u8>, Member>,
+fn charge_scoped_member(
+    selected_count: usize,
     limits: (usize, usize),
     pending_count: usize,
     aggregate_path_bytes: &mut usize,
@@ -271,8 +374,7 @@ fn charge_scoped_member<Member>(
     validate_path: &impl Fn(&[u8]) -> bool,
 ) -> Result<(), SourceSelectionError> {
     let (row_limit, path_byte_limit) = limits;
-    if selected
-        .len()
+    if selected_count
         .checked_add(pending_count)
         .is_none_or(|count| count >= row_limit)
     {
@@ -306,8 +408,8 @@ mod tests {
         .unwrap()
     }
 
-    fn tree() -> BTreeMap<Vec<u8>, bool> {
-        [
+    fn tree() -> Vec<(Vec<u8>, bool)> {
+        let mut entries: Vec<(Vec<u8>, bool)> = [
             (b"".as_slice(), true),
             (b"src".as_slice(), true),
             (b"src/main.omg".as_slice(), false),
@@ -317,19 +419,27 @@ mod tests {
         ]
         .into_iter()
         .map(|(path, directory)| (path.to_vec(), directory))
-        .collect()
+        .collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        entries
+    }
+
+    fn tree_get(tree: &[(Vec<u8>, bool)], path: &[u8]) -> Option<bool> {
+        tree.binary_search_by(|(entry, _)| entry.as_slice().cmp(path))
+            .ok()
+            .map(|index| tree[index].1)
     }
 
     fn select(
         request: &SourceCaptureRequest,
-        tree: &BTreeMap<Vec<u8>, bool>,
+        tree: &[(Vec<u8>, bool)],
         rows: usize,
         path_bytes: usize,
-    ) -> Result<BTreeMap<Vec<u8>, bool>, String> {
+    ) -> Result<Vec<(Vec<u8>, bool)>, String> {
         select_source_members(
             request,
             (rows, path_bytes),
-            |path| Ok(tree.get(path).copied()),
+            |path| Ok(tree_get(tree, path)),
             |directory| *directory,
             |path| {
                 let mut prefix = path.to_vec();
@@ -337,7 +447,8 @@ mod tests {
                     prefix.push(b'/');
                 }
                 Ok(tree
-                    .keys()
+                    .iter()
+                    .map(|(child, _)| child)
                     .filter(|child| {
                         child.starts_with(&prefix)
                             && child.len() > prefix.len()
@@ -360,7 +471,7 @@ mod tests {
             (3, 15),
             |path| {
                 looked_up.borrow_mut().push(path.to_vec());
-                Ok(tree.get(path).copied())
+                Ok(tree_get(&tree, path))
             },
             |directory| *directory,
             |_| panic!("a file selection must not enumerate its parent directory"),
@@ -369,7 +480,13 @@ mod tests {
         )
         .unwrap();
         let expected = [b"".to_vec(), b"src".to_vec(), b"src/main.omg".to_vec()];
-        assert_eq!(selected.into_keys().collect::<Vec<_>>(), expected);
+        assert_eq!(
+            selected
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect::<Vec<_>>(),
+            expected
+        );
         assert_eq!(*looked_up.borrow(), expected);
     }
 
@@ -383,8 +500,8 @@ mod tests {
             100,
         )
         .unwrap();
-        assert!(selected.contains_key(b"src/private/key".as_slice()));
-        assert!(!selected.contains_key(b"other.omg".as_slice()));
+        assert!(tree_get(&selected, b"src/private/key").is_some());
+        assert!(tree_get(&selected, b"other.omg").is_none());
         assert_eq!(selected.len(), 5);
     }
 
@@ -393,7 +510,7 @@ mod tests {
         let tree = tree();
         let selected = select(&SourceCaptureRequest::entire_tree(), &tree, 6, 100).unwrap();
         assert_eq!(selected, tree);
-        let root_only = BTreeMap::from([(Vec::new(), true)]);
+        let root_only = vec![(Vec::new(), true)];
         assert_eq!(
             select(&SourceCaptureRequest::entire_tree(), &root_only, 1, 0).unwrap(),
             root_only
@@ -419,7 +536,7 @@ mod tests {
                 100,
             )
             .unwrap();
-            assert_eq!(selected, BTreeMap::from([(Vec::new(), true)]));
+            assert_eq!(selected, vec![(Vec::new(), true)]);
             let error = select(
                 &request(&[(path, SourceCaptureObligation::Required)]),
                 &tree,
@@ -575,7 +692,7 @@ mod tests {
         let error = select_source_members(
             &request(&[(b"src/main.omg", SourceCaptureObligation::Required)]),
             (2, 100),
-            |path| Ok(tree.get(path).copied()),
+            |path| Ok(tree_get(&tree, path)),
             |directory| *directory,
             |_| unreachable!(),
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
@@ -591,16 +708,17 @@ mod tests {
     #[test]
     fn native_descendant_names_do_not_broaden_portable_user_requests() {
         let names = vec![b"literal\\name".to_vec(), vec![0xff]];
-        let tree = BTreeMap::from([
+        let mut tree = vec![
             (Vec::new(), true),
             (names[0].clone(), false),
             (names[1].clone(), false),
-        ]);
+        ];
+        tree.sort_by(|left, right| left.0.cmp(&right.0));
         let select = |validate_path: fn(&[u8]) -> bool| {
             select_source_members(
                 &SourceCaptureRequest::entire_tree(),
                 (3, 100),
-                |path| Ok(tree.get(path).copied()),
+                |path| Ok(tree_get(&tree, path)),
                 |directory| *directory,
                 |path| {
                     assert!(path.is_empty());
