@@ -5,6 +5,7 @@ data OmegaGuardGoal {
     case IndexedCeiling(expression: i32, maximum: i32);
     case IndexedFloor(expression: i32, minimum: i32);
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
+    case WordFloor(root: i32, offset: i32, low: i32, high: i32);
     case SumCeiling(left: i32, right: i32, low: i32, high: i32);
     case SumCeilingAt(left: i32, left_offset: i32, right: i32, right_offset: i32, low: i32, high: i32);
     case TermCeiling(state: i32, term: i32, bindings: OmegaEquationBindings, maximum: i32);
@@ -247,6 +248,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             return (self.guard_place(subject, root, offset) == 1) &&
                 ((self.literal_below_ceiling(other, low, high, strict) == 1) ||
                     ((depth > 0) && (self.transitive_guard_word_ceiling(other, low, high, strict, scope, scope_truth, use_active, stable_only) == 1)))
+        OmegaGuardGoal::WordFloor{root, offset, low, high} ->
+            return (self.guard_place(other, root, offset) == 1) &&
+                (self.literal_above_word_floor(subject, low, high, strict) == 1)
         OmegaGuardGoal::SumCeiling{left, right, low, high} ->
             return self.guard_sum_ceiling_at(left, 0, right, 0, low, high, subject, other, strict)
         OmegaGuardGoal::SumCeilingAt{left, left_offset, right, right_offset, low, high} ->

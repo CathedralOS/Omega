@@ -2554,11 +2554,12 @@ machine OmegaScalarCompiler::check_value(
         transition expected {
             64 -> wide_operator(row)
             65 -> signed_operator(row, left, right)
+            33 -> signed_operator(row, left, right)
             _ -> exact_operator_strict(row)
         }
     }
     machine signed_operator(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        transition ((left == 0) || (left == 65)) && ((right == 0) || (right == 65)) {
+        transition ((left == 0) || (left == expected)) && ((right == 0) || (right == expected)) {
             true -> signed_add_or_const(row)
             _ -> constant()
         }
@@ -2571,14 +2572,14 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_operands(row: OmegaBinaryExpressionSyntax) {
-        transition (self.check_value(source, owner, state_index, before, row.left, 65) == 1) &&
-            (self.check_value(source, owner, state_index, before, row.right, 65) == 1) {
+        transition (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
+            (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
             true -> signed_bounds(row)
             _ -> return 0
         }
     }
     machine signed_bounds(row: OmegaBinaryExpressionSyntax) {
-        transition self.prove_signed_binary_fits(source, state_index, before, row) {
+        transition self.prove_signed_binary_fits(source, state_index, before, row, expected) {
             1 -> retain(OmegaCheckedValueKind::ExactSignedArithmetic, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
         }
@@ -2794,7 +2795,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_subtraction(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        transition (expected == 65) && ((left == 0) || (left == 65)) && ((right == 0) || (right == 65)) {
+        transition ((expected == 65) || (expected == 33)) && ((left == 0) || (left == expected)) && ((right == 0) || (right == expected)) {
             true -> signed_operands(row)
             _ -> constant()
         }
