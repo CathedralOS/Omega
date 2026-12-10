@@ -25,12 +25,7 @@ impl AtomicWidth {
     pub const ALL: [Self; 4] = [Self::Bits8, Self::Bits16, Self::Bits32, Self::Bits64];
 
     pub const fn bytes(self) -> u8 {
-        match self {
-            Self::Bits8 => 1,
-            Self::Bits16 => 2,
-            Self::Bits32 => 4,
-            Self::Bits64 => 8,
-        }
+        1u8 << self.ordinal()
     }
 
     pub const fn ordinal(self) -> u8 {

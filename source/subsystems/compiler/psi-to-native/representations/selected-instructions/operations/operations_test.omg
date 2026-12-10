@@ -1,0 +1,179 @@
+// Unit & parity tests for `atomic.omg`, `instruction_forms.omg`, and `values.omg`.
+
+use atomic.omg as at;
+use instruction_forms.omg as forms;
+use values.omg as vals;
+
+public data OperationsTestBufs {
+    dummy: u8;
+}
+
+public trait OperationsTests {
+    machine run(
+        bufs: @mutable OperationsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data OperationsTestFn = machine(bufs: @mutable OperationsTestBufs) crashes? Trap terminates?;
+
+public machine with_operations_bufs<const Test: OperationsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: OperationsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine verify_all_atomic_forms(
+    ord: u8
+)
+    requires ord <= |at|::ATOMIC_FORM_COUNT
+    crashes? Trap
+    terminates?
+{
+    transition ord < |at|::ATOMIC_FORM_COUNT {
+        true -> {
+            let opt: |at|::OptionalAtomicForm = |at|::atomic_form_from_ordinal(ord);
+            require_true(opt.present);
+            let f: |at|::AtomicForm = opt.form;
+            require_true(|at|::atomic_form_ordinal(f) == ord);
+            let pay: |at|::OptionalU8 = |at|::atomic_form_machine_payload(f);
+            match pay.present {
+                true -> {
+                    let rt: |at|::OptionalAtomicForm = |at|::atomic_form_from_once_payload(pay.value);
+                    require_true(rt.present && rt.form.operation == f.operation && rt.form.width == f.width);
+                    require_true(|at|::atomic_form_machine_tag(f) == |at|::ATOMIC_ONCE_FAMILY_TAG);
+                    let outc: |at|::OptionalU16 = |at|::atomic_form_outcome_operand(f);
+                    require_true(outc.present && outc.value == 4u16);
+                },
+                _ -> {
+                    let tag: u8 = |at|::atomic_form_machine_tag(f);
+                    let rt: |at|::OptionalAtomicForm = |at|::atomic_form_from_machine_tag(tag);
+                    require_true(rt.present && rt.form.operation == f.operation && rt.form.width == f.width);
+                    require_true(!|at|::atomic_form_outcome_operand(f).present);
+                }
+            };
+            let expected_ops: u16 = match f.operation {
+                0u8 -> 2u16,
+                1u8 -> 2u16,
+                8u8 -> 4u16,
+                9u8 -> 5u16,
+                _ -> 3u16
+            };
+            require_true(|at|::atomic_form_operand_count(f) == expected_ops);
+            require_true(|at|::atomic_form_observed_operand(f).present == (f.operation != |at|::ATOMIC_OP_STORE));
+            verify_all_atomic_forms(ord + 1u8)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine test_atomic_forms_and_width_bytes(
+    bufs: @mutable OperationsTestBufs
+)
+    satisfies OperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 1u8;
+    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS8) == 1u8);
+    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS16) == 2u8);
+    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS32) == 4u8);
+    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS64) == 8u8);
+    require_true(|at|::atomic_width_from_bits(32u16).present);
+    require_true(!|at|::atomic_width_from_bits(13u16).present);
+    verify_all_atomic_forms(0u8);
+    require_true(!|at|::atomic_form_from_ordinal(|at|::ATOMIC_FORM_COUNT).present);
+    require_true(!|at|::atomic_form_from_machine_tag(193u8).present);
+    require_true(!|at|::atomic_form_from_machine_tag(230u8).present);
+    require_true(|at|::atomic_op_retries_until_commit(|at|::ATOMIC_OP_FETCH_AND, |at|::ARCH_X86_64));
+    require_true(!|at|::atomic_op_retries_until_commit(|at|::ATOMIC_OP_FETCH_ADD, |at|::ARCH_X86_64));
+    require_true(|at|::atomic_op_retries_until_commit(|at|::ATOMIC_OP_FETCH_ADD, |at|::ARCH_AARCH64));
+}
+
+public machine test_instruction_forms_and_origin_encoding(
+    bufs: @mutable OperationsTestBufs
+)
+    satisfies OperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 2u8;
+    // FloatResultPolicyForm
+    let f0: |forms|::OptionalFloatPolicyForm = |forms|::float_policy_from_payload(0u8);
+    let f6: |forms|::OptionalFloatPolicyForm = |forms|::float_policy_from_payload(6u8);
+    require_true(f0.present && |forms|::float_policy_can_trap(f0.form) && |forms|::float_policy_operand_count(f0.form) == 1u64);
+    require_true(f6.present && !|forms|::float_policy_can_trap(f6.form) && |forms|::float_policy_operand_count(f6.form) == 2u64);
+    require_true(|forms|::float_policy_ordinal(f6.form) == 6u8);
+    require_true(!|forms|::float_policy_from_payload(2u8).present);
+    require_true(!|forms|::float_policy_from_payload(8u8).present);
+
+    // PackedByteWidth
+    require_true(|forms|::packed_byte_width_from_size(3u8) == 3u8);
+    require_true(|forms|::packed_byte_width_from_size(5u8) == 5u8);
+    require_true(|forms|::packed_byte_width_from_size(6u8) == 6u8);
+    require_true(|forms|::packed_byte_width_from_size(7u8) == 7u8);
+    require_true(|forms|::packed_byte_width_from_size(4u8) == 0u8);
+
+    // AccessorScalarForm (including fail-closed invalid write width)
+    let a7: |forms|::OptionalAccessorScalarForm = |forms|::accessor_scalar_from_payload(7u8);
+    require_true(a7.present && a7.form.write && a7.form.bytes == 8u8);
+    require_true(|forms|::accessor_scalar_ordinal(a7.form) == 7u8);
+    require_true(|forms|::accessor_scalar_ordinary_kind(a7.form) == |forms|::ORDINARY_KIND_STORE);
+    require_true(|forms|::accessor_scalar_ordinary_kind(|forms|::AccessorScalarForm { write: true, bytes: 3u8 }) == |forms|::ORDINARY_KIND_NONE);
+    require_true(|forms|::accessor_scalar_ordinary_kind(|forms|::AccessorScalarForm { write: false, bytes: 4u8 }) == |forms|::ORDINARY_KIND_LOAD32);
+
+    // VirtualRegisterOrigin predicates & exact little-endian byte encoding
+    let owner: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
+        tag: |vals|::ORIGIN_ACTIVATION_OWNER,
+        inst_or_block: 0u32,
+        id_u64: 0u64,
+        extra_u64: 0u64
+    };
+    require_true(|vals|::origin_is_entry_defined(owner));
+    require_true(!|vals|::origin_instruction(owner).present);
+    let e_owner: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(owner);
+    require_true(e_owner.len == 1u64 && e_owner.bytes[0] == 10u8);
+
+    let blk: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
+        tag: |vals|::ORIGIN_BLOCK_PARAMETER,
+        inst_or_block: 2u32,
+        id_u64: 1u64,
+        extra_u64: 3u64
+    };
+    require_true(!|vals|::origin_is_entry_defined(blk));
+    require_true(|vals|::origin_block(blk).present && |vals|::origin_block(blk).value == 2u32);
+    let e_blk: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(blk);
+    require_true(e_blk.len == 21u64 && e_blk.bytes[0] == 3u8 && e_blk.bytes[1] == 1u8 && e_blk.bytes[9] == 2u8 && e_blk.bytes[13] == 3u8);
+
+    let res: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
+        tag: |vals|::ORIGIN_INSTRUCTION_RESULT,
+        inst_or_block: 258u32,
+        id_u64: 5u64,
+        extra_u64: 0u64
+    };
+    require_true(|vals|::origin_instruction(res).present && |vals|::origin_instruction(res).value == 258u32);
+    let e_res: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(res);
+    require_true(e_res.len == 13u64 && e_res.bytes[0] == 1u8 && e_res.bytes[1] == 2u8 && e_res.bytes[2] == 1u8 && e_res.bytes[5] == 5u8);
+}
