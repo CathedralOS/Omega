@@ -1053,11 +1053,13 @@ public const DECL_BUCKET_MASK: u64 = DECL_BUCKET_CAP - 1;
 
 public const CRASH_GUARD_EQ: u8 = 1;
 public const CRASH_GUARD_NE: u8 = 2;
+public const CRASH_GUARD_FLOAT_ZERO: u64 = 0;
+public const CRASH_GUARD_FLOAT_SELF: u64 = 1;
 
 public data CrashGuardSpan [copy] {
     start: u64;
     len: u64;
-    literal: u64;
+    literal: u64; // Literal value, or FLOAT_ZERO/FLOAT_SELF for a float carrier.
     parameter: u8; // One-based formal ordinal.
     operation: u8; // Zero when there is no supported checked predicate.
     carrier: u16;

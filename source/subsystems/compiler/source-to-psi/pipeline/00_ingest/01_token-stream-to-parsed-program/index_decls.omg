@@ -2772,6 +2772,71 @@ machine step_contract_token(
         terminates?
     {
         let kind: u16 = |icor|::tok_kind(ts, i);
+        let float_carrier: u16 = match {
+            |icor|::span_eq_lit(src, p.type_start, p.type_len, "f32") -> |fir|::TY_F32,
+            |icor|::span_eq_lit(src, p.type_start, p.type_len, "f64") -> |fir|::TY_F64,
+            _ -> 0
+        };
+        transition float_carrier != 0 {
+            true -> index_float_guard(src, ts, guard, i, p, param, operation, float_carrier),
+            _ -> index_int_guard(src, ts, guard, i, p, param, operation, kind)
+        }
+    }
+
+    machine index_float_guard(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        guard: |ptab|::CrashGuardSpan,
+        i: u64,
+        p: |ptab|::Param,
+        param: u8,
+        operation: u8,
+        carrier: u16
+    ) -> |ptab|::CrashGuardSpan
+        requires i < 4094
+        terminates?
+    {
+        let kind: u16 = |icor|::tok_kind(ts, i);
+        let s: u64 = |icor|::tok_start(ts, i);
+        let l: u64 = ts.tokens[i].len;
+        let is_f64: bool = carrier == |fir|::TY_F64;
+        let self_cmp: bool = kind == |lex|::TOK_IDENT && |icor|::spans_eq(src, p.name_start, p.name_len, s, l);
+        let n: |lex|::ParsedFloat = match kind == |lex|::TOK_FLOAT {
+            true -> |lex|::parse_float_span(src, s, l, is_f64),
+            _ -> |lex|::ParsedFloat { .. }
+        };
+        let zero_cmp: bool = n.ok && n.bits == 0 && (n.suf_kind == |lex|::FLT_SUF_NONE || (is_f64 && n.suf_kind == |lex|::FLT_SUF_F64) || (!is_f64
+            && n.suf_kind == |lex|::FLT_SUF_F32));
+        transition self_cmp || zero_cmp {
+            true ->
+                |ptab|::CrashGuardSpan {
+                    start: guard.start,
+                    len: guard.len,
+                    literal: match self_cmp {
+                        true -> |ptab|::CRASH_GUARD_FLOAT_SELF,
+                        _ -> |ptab|::CRASH_GUARD_FLOAT_ZERO
+                    },
+                    parameter: param,
+                    operation: operation,
+                    carrier: carrier
+                },
+            _ -> guard
+        }
+    }
+
+    machine index_int_guard(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        guard: |ptab|::CrashGuardSpan,
+        i: u64,
+        p: |ptab|::Param,
+        param: u8,
+        operation: u8,
+        kind: u16
+    ) -> |ptab|::CrashGuardSpan
+        requires i < 4094
+        terminates?
+    {
         let carrier: u16 = match {
             (kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE) && |icor|::span_eq_lit(src, p.type_start, p.type_len, "bool") -> |fir|::TY_BOOL,
             kind == |lex|::TOK_INT && |icor|::span_eq_lit(src, p.type_start, p.type_len, "u64") -> |fir|::TY_U64,
