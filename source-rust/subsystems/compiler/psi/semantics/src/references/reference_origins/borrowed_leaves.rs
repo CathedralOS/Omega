@@ -4,6 +4,7 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
 };
 
+#[derive(Clone, Copy)]
 pub enum BorrowedResultLeafKind {
     Reference(StructuralTypeId),
     View,
@@ -23,10 +24,14 @@ pub fn borrowed_result_leaves<'types>(
     maximum_leaves: usize,
 ) -> Result<Vec<BorrowedResultLeaf>, &'static str> {
     borrowed_result_leaves_with(
-        |id| match (types.unique(id), types.find_declaration(id)) {
-            (Some(declaration), _) => Ok(declaration),
-            (None, Some(_)) => Err("dynamic result has an ambiguous structural type"),
-            (None, None) => Err("dynamic result has an unknown structural type"),
+        |id| {
+            if let Some(declaration) = types.unique(id) {
+                Ok(declaration)
+            } else if types.find_declaration(id).is_some() {
+                Err("dynamic result has an ambiguous structural type")
+            } else {
+                Err("dynamic result has an unknown structural type")
+            }
         },
         root,
         multiplicity,
@@ -41,10 +46,14 @@ pub(crate) fn borrowed_result_leaves_indexed<'types>(
     maximum_leaves: usize,
 ) -> Result<Vec<BorrowedResultLeaf>, &'static str> {
     borrowed_result_leaves_with(
-        |id| match (types.unique(id), types.find(id)) {
-            (Some(declaration), _) => Ok(declaration),
-            (None, Some(_)) => Err("dynamic result has an ambiguous structural type"),
-            (None, None) => Err("dynamic result has an unknown structural type"),
+        |id| {
+            if let Some(declaration) = types.unique(id) {
+                Ok(declaration)
+            } else if types.find(id).is_some() {
+                Err("dynamic result has an ambiguous structural type")
+            } else {
+                Err("dynamic result has an unknown structural type")
+            }
         },
         root,
         multiplicity,
@@ -68,7 +77,7 @@ fn borrowed_result_leaves_with<'types>(
     roster.visit(root, &mut Vec::new())?;
     roster
         .leaves
-        .sort_by(|left, right| left.path.cmp(&right.path));
+        .sort_unstable_by(|left, right| left.path.cmp(&right.path));
     Ok(roster.leaves)
 }
 
@@ -145,6 +154,7 @@ impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration
         match &declaration.shape {
             StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
                 let first = self.leaves.len();
+                let depth = path.len();
                 path.push(StructuralPathSegment::FixedIndex(0));
                 self.visit(*element, path)?;
                 path.pop();
@@ -161,10 +171,21 @@ impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration
                     if count > self.maximum_leaves {
                         return Err("dynamic result has more borrowed leaves than public regions");
                     }
+                    let extra = count - self.leaves.len();
+                    self.leaves.reserve(extra);
                     for index in 1..length {
-                        path.push(StructuralPathSegment::FixedIndex(index));
-                        self.visit(*element, path)?;
-                        path.pop();
+                        for offset in 0..per_element {
+                            let template = &self.leaves[first + offset];
+                            let mut cloned_path = template.path.clone();
+                            cloned_path[depth] = StructuralPathSegment::FixedIndex(index);
+                            let access = template.access;
+                            let kind = template.kind;
+                            self.leaves.push(BorrowedResultLeaf {
+                                path: cloned_path,
+                                access,
+                                kind,
+                            });
+                        }
                     }
                 }
             }
