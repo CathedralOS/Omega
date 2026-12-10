@@ -16,8 +16,8 @@ pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
         model,
         tokens: &model.tokens,
         rules: *rules,
-        out: String::with_capacity(model.source_len + model.source_len / 8),
-        line_start: 0,
+        output: String::with_capacity(model.source_len + model.source_len / 8),
+        output_line_start_offset: 0,
         matching_delimiter_indexes,
         matching_generic_bracket_indexes,
         scratch_items: Vec::with_capacity(64),
@@ -26,10 +26,10 @@ pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
     printer.format_block_items(0, model.tokens.len(), 0, BlockKind::File);
     printer.emit_eof_comments(model.eof_leading_comments());
     printer.emit_eof_comments(model.eof_inline_comments());
-    if !printer.out.is_empty() && !printer.out.ends_with('\n') {
-        printer.out.push('\n');
+    if !printer.output.is_empty() && !printer.output.ends_with('\n') {
+        printer.output.push('\n');
     }
-    printer.out
+    printer.output
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +44,8 @@ struct Printer<'a> {
     model: &'a TokenModel<'a>,
     tokens: &'a [CodeToken<'a>],
     rules: FormatRules,
-    out: String,
-    line_start: usize,
+    output: String,
+    output_line_start_offset: usize,
     /// For each `(`, `[`, `{` (and its matching `)`, `]`, `}`), 1-based index of the
     /// matching delimiter (`0` = unmatched / not a delimiter).
     matching_delimiter_indexes: Vec<u32>,
@@ -61,41 +61,41 @@ struct Printer<'a> {
 }
 
 impl<'a> Printer<'a> {
-    fn col(&self) -> usize {
-        self.out.len() - self.line_start
+    fn output_byte_column(&self) -> usize {
+        self.output.len() - self.output_line_start_offset
     }
 
     fn push_newline(&mut self) {
-        while self.out.ends_with(' ') {
-            self.out.pop();
+        while self.output.ends_with(' ') {
+            self.output.pop();
         }
-        self.out.push('\n');
-        self.line_start = self.out.len();
+        self.output.push('\n');
+        self.output_line_start_offset = self.output.len();
     }
 
     fn push_indent(&mut self, indent: usize) {
         for _ in 0..indent {
-            self.out.push(' ');
+            self.output.push(' ');
         }
     }
 
     fn start_line(&mut self, indent: usize) {
-        if !self.out.is_empty() && !self.out.ends_with('\n') {
+        if !self.output.is_empty() && !self.output.ends_with('\n') {
             self.push_newline();
         }
         self.push_indent(indent);
     }
 
     fn ensure_blank_line(&mut self) {
-        if self.out.is_empty() || self.rules.max_blank_lines == 0 {
+        if self.output.is_empty() || self.rules.max_blank_lines == 0 {
             return;
         }
-        if !self.out.ends_with('\n') {
+        if !self.output.ends_with('\n') {
             self.push_newline();
         }
-        if !self.out.ends_with("\n\n") {
-            self.out.push('\n');
-            self.line_start = self.out.len();
+        if !self.output.ends_with("\n\n") {
+            self.output.push('\n');
+            self.output_line_start_offset = self.output.len();
         }
     }
 
@@ -113,7 +113,7 @@ impl<'a> Printer<'a> {
                     self.ensure_blank_line();
                 }
                 self.start_line(indent);
-                self.out.push_str(comment.text);
+                self.output.push_str(comment.text);
                 self.push_newline();
             }
             if token.blank_line_before() {
@@ -127,18 +127,18 @@ impl<'a> Printer<'a> {
     fn emit_inline_comments_before(&mut self, token_index: usize) {
         let comments = self.model.inline_comments_before(token_index);
         for comment in comments {
-            if !self.out.is_empty() && !self.out.ends_with([' ', '\n', '(', '[']) {
-                self.out.push(' ');
+            if !self.output.is_empty() && !self.output.ends_with([' ', '\n', '(', '[']) {
+                self.output.push(' ');
             }
-            self.out.push_str(comment.text);
-            self.out.push(' ');
+            self.output.push_str(comment.text);
+            self.output.push(' ');
         }
     }
 
     fn emit_trailing_comment(&mut self, token_index: usize) {
         if let Some(comment) = self.model.trailing_comment(token_index) {
-            self.out.push(' ');
-            self.out.push_str(comment.text);
+            self.output.push(' ');
+            self.output.push_str(comment.text);
         }
     }
 
@@ -146,10 +146,10 @@ impl<'a> Printer<'a> {
         for comment in comments {
             if comment.blank_line_before {
                 self.ensure_blank_line();
-            } else if !self.out.is_empty() && !self.out.ends_with('\n') {
+            } else if !self.output.is_empty() && !self.output.ends_with('\n') {
                 self.push_newline();
             }
-            self.out.push_str(comment.text);
+            self.output.push_str(comment.text);
             self.push_newline();
         }
     }
@@ -157,7 +157,7 @@ impl<'a> Printer<'a> {
     /// Emit a single code token's raw text plus any inline comments before it.
     fn emit_token_text(&mut self, token_index: usize) {
         self.emit_inline_comments_before(token_index);
-        self.out.push_str(self.tokens[token_index].text);
+        self.output.push_str(self.tokens[token_index].text);
     }
 
     /// Emit any trailing comment on `previous_token_index`, any leading comments on `token_index`,
@@ -185,7 +185,7 @@ impl<'a> Printer<'a> {
         } else if let Some(previous_index) = previous_token_index
             && self.needs_space(previous_index, token_index)
         {
-            self.out.push(' ');
+            self.output.push(' ');
         }
     }
 
@@ -358,7 +358,7 @@ impl<'a> Printer<'a> {
                         || self.tokens[previous_index].kind == TokenKind::Keyword(KeywordKind::Use)
                         || self.tokens[previous_index].kind == TokenKind::Keyword(KeywordKind::As))
                 {
-                    self.out.push(' ');
+                    self.output.push(' ');
                 }
                 self.emit_token_text(token_index);
             }
@@ -586,7 +586,7 @@ impl<'a> Printer<'a> {
                             self.emit_token_text(open_brace_index);
                         }
                         BraceStyle::HybridByClauses | BraceStyle::SameLine => {
-                            self.out.push(' ');
+                            self.output.push(' ');
                             self.emit_token_text(open_brace_index);
                         }
                     }
@@ -881,7 +881,7 @@ impl<'a> Printer<'a> {
         } else {
             match self.rules.control_flow_brace_style {
                 BraceStyle::SameLine | BraceStyle::HybridByClauses => {
-                    self.out.push(' ');
+                    self.output.push(' ');
                     self.emit_token_text(open_brace_index);
                 }
             }
@@ -949,15 +949,16 @@ impl<'a> Printer<'a> {
                     let arm_body_has_leading_comments =
                         self.tokens[arm_body_start_index].has_leading_comments();
                     if arm_body_is_block && !arrow_has_trailing && !arm_body_has_leading_comments {
-                        self.out.push(' ');
+                        self.output.push(' ');
                         self.format_inline_brace_block(arm_body_start_index, arm_end_index, indent);
                     } else if !arm_body_is_block
                         && !arm_body_is_multiline
                         && !arrow_has_trailing
                         && !arm_body_has_leading_comments
-                        && self.col() + 1 + inline_arm_body_width <= self.rules.max_width
+                        && self.output_byte_column() + 1 + inline_arm_body_width
+                            <= self.rules.max_width
                     {
-                        self.out.push(' ');
+                        self.output.push(' ');
                         self.format_expr_range(
                             arm_body_start_index,
                             arm_end_index,
@@ -1069,13 +1070,13 @@ impl<'a> Printer<'a> {
 
         if !has_comments
             && !originally_multiline
-            && self.col() + 4 + inline_body_width <= self.rules.max_width
+            && self.output_byte_column() + 4 + inline_body_width <= self.rules.max_width
         {
             self.emit_token_text(open_brace_index);
             if open_brace_index + 1 < close_brace_index {
-                self.out.push(' ');
+                self.output.push(' ');
                 self.format_inline_tokens(open_brace_index + 1, close_brace_index, indent);
-                self.out.push(' ');
+                self.output.push(' ');
             }
             self.emit_token_text(close_brace_index);
         } else {
@@ -1261,7 +1262,7 @@ impl<'a> Printer<'a> {
             && !self.tokens[open_brace_index].has_inline_comments()
             && !self.tokens[close_brace_index].has_inline_comments();
         if is_empty && !has_clauses {
-            self.out.push(' ');
+            self.output.push(' ');
             self.emit_token_text(open_brace_index);
             self.emit_token_text(close_brace_index);
             self.emit_trailing_comment(close_brace_index);
@@ -1284,7 +1285,7 @@ impl<'a> Printer<'a> {
                     self.emit_token_text(open_brace_index);
                 }
                 BraceStyle::HybridByClauses | BraceStyle::SameLine => {
-                    self.out.push(' ');
+                    self.output.push(' ');
                     self.emit_token_text(open_brace_index);
                 }
             }
@@ -1497,9 +1498,9 @@ impl<'a> Printer<'a> {
             }
 
             // Break long chains (`chain_wrap_width`) before `.` if we're already past `chain_wrap_width`
-            // on the current expression or if `col()` would exceed `max_width`.
+            // on the current expression or if `output_byte_column()` would exceed `max_width`.
             if token.kind == TokenKind::Punctuation(PunctuationKind::Dot)
-                && self.col() > indent + self.rules.chain_wrap_width
+                && self.output_byte_column() > indent + self.rules.chain_wrap_width
                 && token_index + 1 < end_token_index
                 && self.tokens[token_index + 1].kind == TokenKind::Identifier
             {
@@ -1537,7 +1538,7 @@ impl<'a> Printer<'a> {
                     token.kind,
                     TokenKind::Punctuation(PunctuationKind::AndAnd | PunctuationKind::PipePipe)
                 )
-                && self.col() > self.rules.max_width.saturating_sub(20)
+                && self.output_byte_column() > self.rules.max_width.saturating_sub(20)
             {
                 if let Some(previous_index) = previous_token_index {
                     self.emit_trailing_comment(previous_index);
@@ -1589,13 +1590,13 @@ impl<'a> Printer<'a> {
         if !has_comments
             && !has_multiline
             && inline_width <= self.rules.array_width
-            && self.col() + inline_width <= self.rules.max_width
+            && self.output_byte_column() + inline_width <= self.rules.max_width
         {
             self.emit_token_text(open_bracket_index);
             for item_index in first_item_index..end_item_index {
                 let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
                 if item_index > first_item_index {
-                    self.out.push(' ');
+                    self.output.push(' ');
                 }
                 self.format_inline_tokens(item_start_index, item_end_index, indent);
                 if let Some(comma_index) = comma
@@ -1678,14 +1679,14 @@ impl<'a> Printer<'a> {
         if !has_comments
             && !has_multiline
             && inline_width <= self.rules.array_width
-            && self.col() + inline_width <= self.rules.max_width
+            && self.output_byte_column() + inline_width <= self.rules.max_width
         {
             self.emit_token_text(open_brace_index);
-            self.out.push(' ');
+            self.output.push(' ');
             for item_index in first_item_index..end_item_index {
                 let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
                 if item_index > first_item_index {
-                    self.out.push(' ');
+                    self.output.push(' ');
                 }
                 self.format_inline_tokens(item_start_index, item_end_index, indent);
                 if let Some(comma_index) = comma
@@ -1695,7 +1696,7 @@ impl<'a> Printer<'a> {
                     self.emit_token_text(comma_index);
                 }
             }
-            self.out.push(' ');
+            self.output.push(' ');
             self.emit_token_text(close_brace_index);
             self.scratch_items.truncate(first_item_index);
             return;
@@ -1744,12 +1745,15 @@ impl<'a> Printer<'a> {
         let has_comments =
             self.range_has_internal_comments(open_paren_index, close_paren_index + 1);
         let has_multiline = self.expr_wants_multiline(open_paren_index + 1, close_paren_index);
-        if !has_comments && !has_multiline && self.col() + inline_width <= self.rules.max_width {
+        if !has_comments
+            && !has_multiline
+            && self.output_byte_column() + inline_width <= self.rules.max_width
+        {
             self.emit_token_text(open_paren_index);
             for item_index in first_item_index..end_item_index {
                 let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
                 if item_index > first_item_index {
-                    self.out.push(' ');
+                    self.output.push(' ');
                 }
                 self.format_inline_tokens(item_start_index, item_end_index, indent);
                 if let Some(comma_index) = comma
