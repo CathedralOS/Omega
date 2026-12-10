@@ -37,7 +37,7 @@ pub fn derive_provider_realization_inventory(
     candidate: semantic_vocabulary::MachineId,
 ) -> Result<ProviderRealizationInventory, String> {
     let (reached, callback_invocations) = calls.from_root_with_callback_invocations(candidate)?;
-    let mut provider_slots = Vec::new();
+    let mut provider_slots = Vec::with_capacity(reached.boundaries.len());
     let mut synchronous_entries = Vec::new();
     for machine in &reached.machines {
         for &service in &machine.contract.published_synchronous_entries {
@@ -61,10 +61,14 @@ pub fn derive_provider_realization_inventory(
             synchronous_entries.push(service_entry_identity(module, service)?);
         }
     }
-    provider_slots.sort();
-    provider_slots.dedup();
-    synchronous_entries.sort();
-    synchronous_entries.dedup();
+    if provider_slots.len() > 1 {
+        provider_slots.sort();
+        provider_slots.dedup();
+    }
+    if synchronous_entries.len() > 1 {
+        synchronous_entries.sort();
+        synchronous_entries.dedup();
+    }
     Ok(ProviderRealizationInventory {
         provider_slots,
         synchronous_entries,
@@ -150,12 +154,17 @@ pub fn validate_provider_composition_with_analyses(
     independent: &[IndependentProviderModule<'_>],
     analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
 ) -> Result<(), String> {
-    let independent_digests: Vec<_> = independent.iter().map(|entry| entry.plan_digest).collect();
-    let fused_plans = selected
-        .plans_with_digests()
-        .filter(|(_, digest)| !independent_digests.contains(digest))
-        .map(|(plan, _)| plan);
-    let candidates = selected_checked_candidates_for(fused_plans, module)?;
+    let candidates = if independent.is_empty() {
+        selected_checked_candidates_for(selected.plans().iter(), module)?
+    } else {
+        let independent_digests: Vec<_> =
+            independent.iter().map(|entry| entry.plan_digest).collect();
+        let fused_plans = selected
+            .plans_with_digests()
+            .filter(|(_, digest)| !independent_digests.contains(digest))
+            .map(|(plan, _)| plan);
+        selected_checked_candidates_for(fused_plans, module)?
+    };
     let calls = match analyses {
         Some(analyses) if std::ptr::eq(analyses.module(), module) => analyses.calls(),
         _ => terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)?,
@@ -188,28 +197,41 @@ pub fn validate_provider_composition_with_analyses(
             }
         }
     }
-    requirement_slots.sort_by_key(|(requirement, _)| *requirement);
-    requirement_slots.dedup_by(|left, right| left.0 == right.0 && std::ptr::eq(left.1, right.1));
+    if requirement_slots.len() > 1 {
+        requirement_slots.sort_by_key(|(requirement, _)| *requirement);
+        requirement_slots
+            .dedup_by(|left, right| left.0 == right.0 && std::ptr::eq(left.1, right.1));
+    }
 
     let resolve_slot = |requirement: &str| -> Result<Option<SynchronousBoundaryTarget>, String> {
         let first = requirement_slots.partition_point(|(text, _)| *text < requirement);
-        let mut slots = requirement_slots[first..]
+        let mut slot: Option<&ProviderPlan> = None;
+        for &(_, plan) in requirement_slots[first..]
             .iter()
             .take_while(|(text, _)| *text == requirement)
-            .map(|(_, plan)| *plan)
-            .collect::<Vec<_>>();
+        {
+            match slot {
+                None => slot = Some(plan),
+                Some(existing) if std::ptr::eq(existing, plan) => {}
+                Some(_) => {
+                    return Err(format!(
+                        "invoked requirement `{requirement}` has competing selected slots"
+                    ));
+                }
+            }
+        }
         if let Some((plan, _)) = selected.selected_requirement_row(requirement) {
-            slots.push(plan);
+            match slot {
+                None => slot = Some(plan),
+                Some(existing) if std::ptr::eq(existing, plan) => {}
+                Some(_) => {
+                    return Err(format!(
+                        "invoked requirement `{requirement}` has competing selected slots"
+                    ));
+                }
+            }
         }
-        slots.sort_by_key(|plan| *plan as *const ProviderPlan);
-        slots.dedup_by(|left, right| std::ptr::eq(*left, *right));
-        match slots.as_slice() {
-            [] => Ok(None),
-            [slot] => Ok(Some(slot_target(selected, slot, requirement))),
-            _ => Err(format!(
-                "invoked requirement `{requirement}` has competing selected slots"
-            )),
-        }
+        Ok(slot.map(|plan| slot_target(selected, plan, requirement)))
     };
 
     validate_selected_synchronous_composition(
@@ -345,6 +367,9 @@ pub fn matching_folded_constant_dependencies<'plan>(
             "folded constant target closure is `{required_target}`, not `{target}`"
         ));
     }
+    if closure.dependencies.is_empty() {
+        return Ok(Vec::new());
+    }
     let plans: Vec<_> = plans
         .into_iter()
         .filter(|plan| plan.target == target)
@@ -412,8 +437,10 @@ pub fn matching_folded_constant_dependencies<'plan>(
         }
         matched.push(preimage.expect("one matching normalized plan"));
     }
-    matched.sort();
-    matched.dedup();
+    if matched.len() > 1 {
+        matched.sort();
+        matched.dedup();
+    }
     Ok(matched)
 }
 
@@ -423,6 +450,9 @@ pub fn validate_selected_service_schemas(
     plans: &[ProviderPlan],
     module: &terminal_psi::TerminalModule,
 ) -> Result<(), String> {
+    if plans.is_empty() {
+        return Ok(());
+    }
     let mut selection_index: Vec<(
         (&str, Option<semantic_vocabulary::PackageKeyIdentity>),
         usize,

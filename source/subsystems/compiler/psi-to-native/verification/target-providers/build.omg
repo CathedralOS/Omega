@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use target_providers_test.omg as tpt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_providers" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = builder.tests.group::<|tpt|::TargetProvidersTests::run, |tpt|::with_target_providers_bufs>();
+}
