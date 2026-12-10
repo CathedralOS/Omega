@@ -44,13 +44,13 @@ fn each_declaration_writing_an_undeclared_type_name_holds_a_violation_at_the_nam
         .expect("typing records the missing type instead of refusing the whole program");
     let rows = undeclared(&program, UNDECLARED);
     let at = |declaration: &str, position| (declaration.to_owned(), position, "`Pick`".to_owned());
-    // One row per declaration, at its first written `Pick`: the payload of
-    // `Choice`, the parameter of `select`, the parameter of `second` and the
-    // local of `main`.
+    // Each declaration reports its first written `Pick`.
     assert_eq!(
         rows,
         [
             at("Choice", (5, 39)),
+            at("Reader::read", (25, 23)),
+            at("Reader::take", (24, 26)),
             at("main", (12, 17)),
             at("second", (9, 25)),
             at("select", (7, 19)),

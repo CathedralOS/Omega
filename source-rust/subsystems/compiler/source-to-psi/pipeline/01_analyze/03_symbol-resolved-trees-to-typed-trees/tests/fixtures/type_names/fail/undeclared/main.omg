@@ -19,3 +19,8 @@ machine main() crashes? Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
+
+public boundary trait Reader {
+    machine take(value: @Pick) reaches none;
+    machine read() -> Pick reaches none;
+}
