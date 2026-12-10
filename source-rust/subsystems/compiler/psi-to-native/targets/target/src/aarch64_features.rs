@@ -168,9 +168,8 @@ impl Aarch64FeatureRequirement {
 fn requirement_identity(profile: TargetProfile, features: Aarch64FeatureSet) -> [u8; 32] {
     let mut digest = DomainDigestEncoder::new(AARCH64_FEATURE_REQUIREMENT_SCHEMA);
     digest.bytes(profile.identity().as_str().as_bytes());
-    let list: Vec<Aarch64TargetFeature> = features.iter().collect();
-    digest.u64(list.len() as u64);
-    for feature in list {
+    digest.u64(u64::from(features.0.count_ones()));
+    for feature in features.iter() {
         digest.byte(feature.tag());
     }
     digest.finish()

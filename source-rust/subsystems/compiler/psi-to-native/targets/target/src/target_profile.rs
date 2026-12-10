@@ -186,9 +186,13 @@ impl HostedIntrinsicBundle {
     }
 
     pub fn from_target_name(target_name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|bundle| bundle.target_name() == target_name)
+        match target_name {
+            "linux_arm64" => Some(Self::LinuxArm64),
+            "linux_x86_64" => Some(Self::LinuxX64),
+            "macos_arm64" => Some(Self::MacosArm64),
+            "macos_x86_64" => Some(Self::MacosX64),
+            _ => None,
+        }
     }
 
     pub fn from_native_target(target: NativeTarget) -> Option<Self> {
@@ -438,13 +442,27 @@ impl TargetProfile {
     }
 
     pub fn from_canonical_target_name(target_name: &str) -> Result<Self, Diagnostic> {
-        Self::ALL
-            .into_iter()
-            .find(|profile| profile.target_name() == target_name)
-            .ok_or_else(|| {
-                Diagnostic::error(format!("unknown canonical target profile `{target_name}`"))
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
-            })
+        match target_name {
+            "linux_arm64" => Ok(Self::LinuxArm64),
+            "linux_x86_64" => Ok(Self::LinuxX64),
+            "macos_arm64" => Ok(Self::MacosArm64),
+            "macos_x86_64" => Ok(Self::MacosX64),
+            "windows_x86_64" => Ok(Self::WindowsX64),
+            "windows_arm64" => Ok(Self::WindowsArm64),
+            "uefi_x86_64" => Ok(Self::UefiX64),
+            "cross_platform_cli" => Ok(Self::CrossPlatformCli),
+            "local_unchecked" => Ok(Self::LocalUnchecked),
+            "alpha_bootstrap" => Ok(Self::AlphaBootstrap),
+            "wasm32_wasi" => Ok(Self::Wasm32Wasi),
+            "wasm32_freestanding" => Ok(Self::Wasm32Freestanding),
+            "wasm32_wasi_p2" => Ok(Self::Wasm32WasiP2),
+            "wasm64_wasi" => Ok(Self::Wasm64Wasi),
+            "wasm64_freestanding" => Ok(Self::Wasm64Freestanding),
+            _ => Err(Diagnostic::error(format!(
+                "unknown canonical target profile `{target_name}`"
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)),
+        }
     }
 
     pub fn from_root_slot_owner(owner: &str) -> Result<Self, Diagnostic> {
@@ -806,9 +824,12 @@ impl TargetProfile {
         self,
         boundary_schema: &str,
     ) -> Option<ProgramEntrySlotDeclaration> {
-        self.entry_slots()
-            .into_iter()
-            .find(|slot| slot.boundary_schema == Some(boundary_schema))
+        let primary = self.program_entry_slot();
+        if primary.boundary_schema == Some(boundary_schema) {
+            return Some(primary);
+        }
+        self.alternate_entry_slot()
+            .filter(|slot| slot.boundary_schema == Some(boundary_schema))
     }
 
     pub fn required_root_slots(
@@ -820,8 +841,13 @@ impl TargetProfile {
     }
 
     pub fn required_root_slot(self, slot_name: &str) -> Option<TargetRequiredRootSlotDeclaration> {
-        self.required_root_slots()
-            .find(|slot| slot.slot_name() == slot_name)
+        let primary = self.program_entry_slot();
+        if primary.slot_name == slot_name {
+            return Some(TargetRequiredRootSlotDeclaration::ProgramEntry(primary));
+        }
+        self.alternate_entry_slot()
+            .filter(|slot| slot.slot_name == slot_name)
+            .map(TargetRequiredRootSlotDeclaration::ProgramEntry)
     }
 }
 

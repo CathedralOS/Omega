@@ -19,19 +19,11 @@ impl ExplicitTargetSet {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let names = names.into_iter().collect::<Vec<_>>();
-        if names.is_empty() {
-            return Err(vec![
-                Diagnostic::error(
-                    "explicit target set must contain at least one exact target profile",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid),
-            ]);
-        }
-
-        let mut requested = Vec::new();
+        let mut any_input = false;
+        let mut requested_mask = 0u32;
         let mut diagnostics = Vec::new();
         for name in names {
+            any_input = true;
             let name = name.as_ref();
             if matches!(name, "all" | "*") {
                 diagnostics.push(Diagnostic::error(format!(
@@ -40,21 +32,31 @@ impl ExplicitTargetSet {
                 continue;
             }
             match TargetProfile::from_omega_target_name(Some(name)) {
-                Ok(profile) if !requested.contains(&profile) => requested.push(profile),
-                Ok(_) => {}
+                Ok(profile) => requested_mask |= 1u32 << profile.identity_tag(),
                 Err(diagnostic) => diagnostics.push(diagnostic),
             }
+        }
+        if !any_input {
+            return Err(vec![
+                Diagnostic::error(
+                    "explicit target set must contain at least one exact target profile",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid),
+            ]);
         }
         if !diagnostics.is_empty() {
             return Err(diagnostics);
         }
 
-        let profiles = TargetProfile::ALL
-            .into_iter()
-            .filter(|profile| requested.contains(profile))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        Ok(Self { profiles })
+        let mut profiles = Vec::with_capacity(requested_mask.count_ones() as usize);
+        for profile in TargetProfile::ALL {
+            if (requested_mask & (1u32 << profile.identity_tag())) != 0 {
+                profiles.push(profile);
+            }
+        }
+        Ok(Self {
+            profiles: profiles.into_boxed_slice(),
+        })
     }
 
     pub const fn profiles(&self) -> &[TargetProfile] {
