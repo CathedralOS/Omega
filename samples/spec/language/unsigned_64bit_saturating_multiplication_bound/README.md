@@ -72,7 +72,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 ## Requirements and Evidence
 
 - **Parent outcome:** `terminal integer arithmetic intervals` ([`TASKS.md`](../../../../../TASKS.md)).
-- **Requirement established:** End-to-end nine-place 64-bit unsigned (`u64`) bounded saturating multiplication ([numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer proof evidence records](../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)), product interval synthesis (`[50, 200]`), consuming exact subtractions (`200 - prod` and `prod - 50`), non-negative range verification, and native realization agreement.
+- **Requirement established:** End-to-end nine-place 64-bit unsigned (`u64`) bounded saturating multiplication ([numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)), product interval synthesis (`[50, 200]`), consuming exact subtractions (`200 - prod` and `prod - 50`), non-negative range verification, and native realization agreement.
 
 - **Obligations accounted for across the 8 specification and lowering layers:**
   - **Establishment:** Bounded entry contracts `requires lhs >= 10u64 && lhs <= 20u64` and `requires rhs >= 5u64 && rhs <= 10u64` establish non-overlapping unsigned operand bounds. Saturating multiplication `a * b` in domain `Saturating` synthesizes interval `[10 * 5, 20 * 10] = [50, 200]`, directly discharging consuming exact subtractions `200u64 - prod` and `prod - 50u64` without runtime checks or post-hoc equality guards.

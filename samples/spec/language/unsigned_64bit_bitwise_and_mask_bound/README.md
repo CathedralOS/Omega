@@ -3,7 +3,7 @@
 Fact: 64-bit unsigned bitwise AND mask raw & 63u64 with bounded interval 40u64 <= masked <= 63u64 establishes 40u64 <= masked <= 63u64 across all nine places so exact subtractions 63u64 - masked and masked - 40u64 are safe.
 
 Owning Task: `unsigned 64bit bitwise and mask`
-Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
+Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that 64-bit unsigned bitwise AND mask (`raw & 63u64`) combined with an explicit bounded interval guard (`40u64 <= masked <= 63u64`) establishes the exact interval (`40u64 <= masked <= 63u64`) across all nine standard places. The compiler statically derives that masking by `63u64` (bitmask `0x3F`) guarantees the result cannot exceed `63u64`, and the dominating guard constrains `masked` to `[40, 63]`. This directly discharges exact downstream 64-bit unsigned subtractions `headroom = 63u64 - masked` and `margin = masked - 40u64` and downstream contract `requires value >= 40u64 && value <= 63u64` of `verify_masked` without underflow, overflow, or runtime crash traps across both Terminal Psi and native targets.
 
@@ -96,7 +96,7 @@ Host: `windows_x86_64`. Each positive place was checked in the native/Psi compar
 
 - **Parent outcome:** `unsigned 64bit bitwise and mask` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for 64-bit unsigned bitwise AND mask (`u64`, `raw & 63u64`) constrained by a bounded interval guard (`40u64 <= masked <= 63u64`), discharging exact 64-bit unsigned subtractions `63u64 - masked` and `masked - 40u64` and downstream contract `requires value >= 40u64 && value <= 63u64` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
-- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
+- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
 Full 8-layer specification and lowering evidence:
 

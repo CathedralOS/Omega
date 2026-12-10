@@ -76,7 +76,7 @@ and not to `-0.0f64`. A float computed by arithmetic stays opaque, and IEEE
 ([float equality and source identity](../../../../../../wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)).
 Builtin `==` of two operands of one integer type is the kernel operation
 `IntegerEquality` at that type, and the
-[same-type integer identity](../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#same-type-integer-identity)
+[same-type integer identity](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#same-type-integer-identity)
 bridge is two signature declarations over it: a proof that `x == y` is true
 gives `Id T x y`, and `x == x` is true for every `x`. Before the goal is
 searched, each comparison a premise or the goal names is tried for a true
@@ -1347,7 +1347,7 @@ its machine publishes no route for its cause. When an order fact known at the
 point contradicts the bounds of its own endpoints (`requires count >= 10`
 under the guard `count < 5`), chaining the two gives a closed false relation
 between literals, whose denotation is `Falsehood`, and the goal follows
-([integer proof evidence records](../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#elementary-proof-evidence-rules):
+([integer proof evidence records](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#elementary-proof-evidence-rules):
 "closes an impossible arrival without pruning that arrival").
 
 Two orders between values with no literal contradict through the guard's own
@@ -1384,7 +1384,7 @@ exact cast into a polynomial where every term either has a coefficient
 divisible by that divisor or carries an independently checked zero-remainder
 premise for that same carrier and divisor (`multiple_remainder_bound`), resting
 on the provisional kernel rule `IntegerMultipleRemainder`
-([integer proof evidence records](../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#integeraffinebound)).
+([integer proof evidence records](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#integeraffinebound)).
 Under the [arithmetic rule freeze and retirement policy](../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule),
 no new provisional integer proof evidence rules may be added; wiring checked
 zero-remainder premises into `IntegerMultipleRemainder` and retiring all
@@ -1404,7 +1404,7 @@ the kernel refuses remains an unproved obligation.
 ### What the integer rules do not reach
 
 Each of these is true in the programs that need it and has no derivation in
-the rules of [integer proof evidence records](../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md),
+the rules of [integer proof evidence records](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md),
 so the obligation is `Unproved`. None is worked around here. The programs
 named below were in the deleted `tests/omega/` corpus.
 

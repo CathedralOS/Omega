@@ -3,7 +3,7 @@
 Fact: masking an unsigned 64-bit integer to its low byte (val & 255u64) establishes the exact byte-width upper bound (masked <= 255u64), discharging exact subtraction 255u64 - masked across all nine places.
 
 Owning Task: `integer truncation mask`
-Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
+Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that masking an unsigned 64-bit integer to its low byte (`val & 255u64`) establishes the exact byte-width upper bound (`masked <= 255u64`) across all nine standard places. The compiler statically derives that clearing the upper 56 bits constrains the scalar to the interval `[0, 255]`, discharging exact unsigned subtraction `255u64 - masked` without underflow or overflow across both Terminal Psi and native targets.
 
@@ -76,7 +76,7 @@ Every reject twin fails closed with:
 
 - **Parent outcome:** `integer truncation mask` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for byte-width integer truncation masking (`val & 255u64`) establishing the exact upper bound (`masked <= 255u64`), discharging exact subtraction `255u64 - masked` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
-- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
+- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
 Full 8-layer specification and lowering evidence:
 

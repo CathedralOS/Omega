@@ -73,7 +73,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 ## Requirements and Evidence
 
 - **Parent outcome:** `numeric values` / `integer proof evidence records` / `instruction selection` ([TASKS.md](../../../../../TASKS.md)).
-- **Requirement established:** 64-bit unsigned integer bitwise XOR arithmetic bounds proof and realization (`Psi 06–08` / `Omega 00–09`, [numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer proof evidence records](../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)), verifying that bitwise XOR `raw ^ 15u64` on a bounded input (`raw = 59u64`) produces a bounded result `40u64 <= xored <= 63u64` (`59 ^ 15 == 52u64`), which proves that exact 64-bit unsigned subtractions `63u64 - xored` and `xored - 40u64` are provably underflow-free across all nine standard places.
+- **Requirement established:** 64-bit unsigned integer bitwise XOR arithmetic bounds proof and realization (`Psi 06–08` / `Omega 00–09`, [numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)), verifying that bitwise XOR `raw ^ 15u64` on a bounded input (`raw = 59u64`) produces a bounded result `40u64 <= xored <= 63u64` (`59 ^ 15 == 52u64`), which proves that exact 64-bit unsigned subtractions `63u64 - xored` and `xored - 40u64` are provably underflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
 

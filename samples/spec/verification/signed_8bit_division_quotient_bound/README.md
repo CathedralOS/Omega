@@ -3,7 +3,7 @@
 Fact: an 8-bit signed i8 division of bounded inputs (dividend >= 90i8 && dividend <= 90i8, divisor >= 3i8 && divisor <= 3i8) establishes quotient >= 30i8 && quotient <= 30i8 so exact 8-bit signed subtraction quotient - 30i8 is proved overflow-free across all nine places.
 
 Owning Task: `scalar range contracts` ([`TASKS.md`](../../../../../TASKS.md))
-Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
+Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that an 8-bit signed `i8` division of bounded inputs (`dividend >= 90i8 && dividend <= 90i8` and `divisor >= 3i8 && divisor <= 3i8`) establishes the exact quotient interval (`quotient >= 30i8 && quotient <= 30i8`) across all nine standard places. The compiler statically derives interval division bounds (`[90, 90] / [3, 3] = [30, 30]`), which directly discharges exact downstream subtraction `quotient - 30i8 == 0i8` and the contract `requires q >= 30i8 && q <= 30i8` of `verify_i8_quotient` without underflow, overflow, or runtime guard checks across both Terminal Psi and native targets.
 
@@ -64,7 +64,7 @@ Every reject twin fails closed with:
 
 - **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls". This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `arithmetic policy realization` owns the underlying numeric-policy realization.
 - **Requirement established:** End-to-end nine-place fact preservation for 8-bit signed `i8` division quotient interval synthesis (`dividend >= 90i8 && dividend <= 90i8`, `divisor >= 3i8 && divisor <= 3i8` -> `quotient >= 30i8 && quotient <= 30i8`), discharging exact downstream subtraction `quotient - 30i8` and contract `requires q >= 30i8 && q <= 30i8` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
-- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
+- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
 Full 8-layer specification and lowering evidence:
 

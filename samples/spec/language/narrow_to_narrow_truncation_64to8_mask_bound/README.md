@@ -3,7 +3,7 @@
 Fact: masking an unsigned 64-bit integer to 5 bits and narrowing through u8 ((x & 31u64) as u8 as u64) preserves the exact upper bound (truncated <= 31u64), discharging exact subtraction 31u64 - truncated across all nine places.
 
 Owning Task: `integer truncation mask`
-Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
+Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that masking an unsigned 64-bit integer to 5 bits and narrowing through `u8` (`(x & 31u64) as u8 as u64`) preserves the exact upper bound (`truncated <= 31u64`) across all nine standard places. Because the masked interval `[0, 31]` lies strictly within the `u8` domain `[0, 255]`, narrowing to `u8` and widening back to `u64` preserves the exact sub-byte upper bound `31u64` rather than widening the proof evidence to `255u64`, discharging exact unsigned subtraction `31u64 - truncated` without underflow or overflow across both Terminal Psi and native targets.
 
@@ -72,7 +72,7 @@ Every reject twin fails closed with:
 
 - **Parent outcome:** `integer truncation mask` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for 64-to-8-bit narrowing integer truncation of a mask-bounded scalar (`(x & 31u64) as u8 as u64`) preserving the exact sub-byte upper bound (`truncated <= 31u64`), discharging exact subtraction `31u64 - truncated` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
-- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
+- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
 Full 8-layer specification and lowering evidence:
 

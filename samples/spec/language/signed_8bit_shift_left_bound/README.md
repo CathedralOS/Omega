@@ -3,7 +3,7 @@
 Fact: an 8-bit signed i8 left shift of a bounded input (val >= 25i8 && val <= 25i8) by 2u32 bits establishes shifted >= 100i8 && shifted <= 100i8 so exact 8-bit signed subtraction shifted - 100i8 is proved overflow-free across all nine places.
 
 Owning Task: `signed 8bit shift left`
-Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
+Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that an 8-bit signed `i8` left shift of a bounded input (`val >= 25i8 && val <= 25i8`) by `2u32` bits establishes the exact shifted interval (`shifted >= 100i8 && shifted <= 100i8`) across all nine standard places. The compiler statically derives interval shift bounds (`[25, 25] << 2 = [100, 100]`), verifying that the outcome does not overflow the signed 8-bit range `[-128, 127]`, which directly discharges exact downstream subtraction `shifted - 100i8 == 0i8` and the contract `requires s >= 100i8 && s <= 100i8` of `verify_i8_shifted` without underflow, overflow, or runtime guard checks across both Terminal Psi and native targets.
 
@@ -61,7 +61,7 @@ requirement spelling.
 
 - **Parent outcome:** `signed 8bit shift left` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for 8-bit signed `i8` left shift bound interval synthesis (`val >= 25i8 && val <= 25i8 << 2u32` -> `shifted >= 100i8 && shifted <= 100i8`), discharging exact downstream subtraction `shifted - 100i8` and contract `requires s >= 100i8 && s <= 100i8` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
-- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
+- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
 Full 8-layer specification and lowering evidence:
 

@@ -3,7 +3,7 @@
 Fact: zero-extending a bounded 16-bit unsigned u16 value (narrow >= 300u16 && narrow <= 500u16) to u64 (narrow as u64) preserves the exact interval (wide >= 300u64 && wide <= 500u64), discharging exact 64-bit subtractions 500u64 - wide and wide - 300u64 across all nine places.
 
 Owning Task: `NARROW-WIDE-U16-TO-U64`
-Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
+Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that zero-extending a bounded 16-bit unsigned `u16` value (`narrow >= 300u16 && narrow <= 500u16`) to `u64` (`narrow as u64`) preserves the exact interval (`wide >= 300u64 && wide <= 500u64`) across all nine standard places. The compiler statically derives that zero-extension into 64 bits preserves non-negativity and bounds, verifying that `wide` falls strictly within `[300, 500]`, which directly discharges exact downstream 64-bit subtractions `500u64 - wide` and `wide - 300u64` without underflow or overflow across both Terminal Psi and native targets.
 
@@ -79,7 +79,7 @@ Every reject twin fails closed with:
 
 - **Parent outcome:** `NARROW-WIDE-U16-TO-U64` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for narrow-to-wide unsigned 16-bit to 64-bit zero extension (`narrow as u64`) preserving the exact interval (`wide >= 300u64 && wide <= 500u64`), discharging exact 64-bit subtractions `500u64 - wide` and `wide - 300u64` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
-- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#narrow-to-wide-signzero-extension), [Integer proof evidence records](wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
+- **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#narrow-to-wide-signzero-extension), [Integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
 Full 8-layer specification and lowering evidence:
 

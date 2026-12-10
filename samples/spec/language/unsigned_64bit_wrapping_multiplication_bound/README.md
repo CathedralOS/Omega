@@ -73,7 +73,7 @@ omega --check samples/cli/facts/unsigned_64bit_wrapping_multiplication_bound/<pl
 
 - **Parent outcome:** `exact arithmetic unsigned discharge` / `unsigned 64bit wrapping multiplication bound` (`TASKS.md`)
 - **Claim ticket:** `5d882375699541b19fead9f2776fac8b`
-- **Requirement established:** 64-bit unsigned wrapping multiplication (`u64 in Wrapping` multiplication, `(lhs as u64 in Wrapping) * (rhs as u64 in Wrapping)`, [numeric values](../../../../../wiki/spec/language/numeric_values.md) & [integer proof evidence records](../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)) of bounded inputs (`lhs in [10u64..20u64]`, `rhs in [5u64..10u64]`) statically establishes interval bounds `[50u64..200u64]`, proving exact 64-bit unsigned subtractions `200u64 - prod` and `prod - 50u64` overflow/underflow-free without runtime checks across all nine language places.
+- **Requirement established:** 64-bit unsigned wrapping multiplication (`u64 in Wrapping` multiplication, `(lhs as u64 in Wrapping) * (rhs as u64 in Wrapping)`, [numeric values](../../../../../wiki/spec/language/numeric_values.md) & [integer proof evidence records](../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)) of bounded inputs (`lhs in [10u64..20u64]`, `rhs in [5u64..10u64]`) statically establishes interval bounds `[50u64..200u64]`, proving exact 64-bit unsigned subtractions `200u64 - prod` and `prod - 50u64` overflow/underflow-free without runtime checks across all nine language places.
 
 ### Full 8-Layer Specification and Lowering Evidence
 
