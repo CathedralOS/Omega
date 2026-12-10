@@ -1,6 +1,4 @@
-use super::ipc_codec::{
-    SupervisorRequest, decode_request, decode_status, encode_request, encode_status,
-};
+use super::ipc_codec::{decode_request, decode_status, encode_request_parts, encode_status};
 use super::{PRIVATE_BYTES, RunOutput, RunStatus, WORKER};
 use bounded_process::{
     BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessChild, BoundedProcessInput,
@@ -27,29 +25,23 @@ pub(super) fn require_static_image(image: &[u8]) -> io::Result<()> {
             "program grant requires a static native ELF image with its runtime included",
         )
     };
-    let word = |at| {
-        image
-            .get(at..at + 2)
-            .map(|bytes| u16::from_le_bytes(bytes.try_into().unwrap()))
-    };
     let arch = match std::env::consts::ARCH {
-        "x86_64" => 62,
-        "aarch64" => 183,
+        "x86_64" => 62u16,
+        "aarch64" => 183u16,
         _ => return Err(bad()),
     };
-    if !image.starts_with(b"\x7fELF\x02\x01\x01")
-        || !matches!(word(16), Some(2 | 3))
-        || word(18) != Some(arch)
-        || word(54) != Some(56)
-    {
+    if image.len() < 64 || !image.starts_with(b"\x7fELF\x02\x01\x01") {
         return Err(bad());
     }
-    let offset = usize::try_from(u64::from_le_bytes(
-        image.get(32..40).ok_or_else(bad)?.try_into().unwrap(),
-    ))
-    .map_err(|_| bad())?;
-    let count = usize::from(word(56).ok_or_else(bad)?);
-    let end = offset.checked_add(count * 56).ok_or_else(bad)?;
+    let word = |at: usize| u16::from_le_bytes([image[at], image[at + 1]]);
+    if !matches!(word(16), 2 | 3) || word(18) != arch || word(54) != 56 {
+        return Err(bad());
+    }
+    let offset = usize::try_from(u64::from_le_bytes(image[32..40].try_into().unwrap()))
+        .map_err(|_| bad())?;
+    let count = usize::from(word(56));
+    let table_bytes = count.checked_mul(56).ok_or_else(bad)?;
+    let end = offset.checked_add(table_bytes).ok_or_else(bad)?;
     let headers = image.get(offset..end).ok_or_else(bad)?;
     let mut executable = false;
     for header in headers.as_chunks::<56>().0 {
@@ -98,13 +90,13 @@ pub(super) fn run(
     fs::write(dir.join("image"), image)?;
     fs::set_permissions(dir.join("image"), fs::Permissions::from_mode(0o500))?;
     let (observation, sender) = PrivateFilesystemOutputs::channel(files.outputs.clone())?;
-    let request = SupervisorRequest {
-        observation_socket: sender.as_raw_fd(),
+    let encoded_request = encode_request_parts(
+        arguments.iter().map(|text| text.as_bytes()),
+        files.initial.keys().map(Vec::as_slice),
+        files.outputs.iter().map(Vec::as_slice),
+        sender.as_raw_fd(),
         admission_probe,
-        arguments: arguments.iter().map(|text| (*text).to_owned()).collect(),
-        inputs: files.initial.keys().cloned().collect(),
-        outputs: files.outputs,
-    };
+    );
     let mut bytes_left = PRIVATE_BYTES;
     for (index, bytes) in files.initial.values().enumerate() {
         bytes_left = bytes_left
@@ -112,7 +104,7 @@ pub(super) fn run(
             .ok_or_else(|| io::Error::other("program inputs exceed their capture budget"))?;
         fs::write(dir.join(format!("in-{index}")), bytes)?;
     }
-    fs::write(dir.join("request"), encode_request(&request))?;
+    fs::write(dir.join("request"), encoded_request)?;
     // The host trust base supplies util-linux. After this succeeds the
     // trusted worker is init of the private PID namespace and owns its tree.
     let mut command = Command::new("/usr/bin/unshare");
@@ -255,4 +247,51 @@ pub(super) fn supervise(dir: &Path) -> io::Result<()> {
     }
     fs::write(dir.join("status"), encode_status(&outcome))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_static_image;
+
+    fn sample_static_elf(machine: u16, phdrs: &[(u32, u32)]) -> Vec<u8> {
+        let mut image = vec![0u8; 64 + phdrs.len() * 56];
+        image[0..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        image[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+        image[18..20].copy_from_slice(&machine.to_le_bytes());
+        image[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+        image[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+        image[56..58].copy_from_slice(&(phdrs.len() as u16).to_le_bytes());
+        for (index, &(kind, flags)) in phdrs.iter().enumerate() {
+            let base = 64 + index * 56;
+            image[base..base + 4].copy_from_slice(&kind.to_le_bytes());
+            image[base + 4..base + 8].copy_from_slice(&flags.to_le_bytes());
+        }
+        image
+    }
+
+    #[test]
+    fn require_static_image_validates_elf_headers_and_segments() {
+        let host_machine = match std::env::consts::ARCH {
+            "x86_64" => 62u16,
+            "aarch64" => 183u16,
+            _ => return,
+        };
+        let valid = sample_static_elf(host_machine, &[(1, 5)]); // PT_LOAD | PF_R | PF_X
+        assert!(require_static_image(&valid).is_ok());
+
+        // Dynamic ELF with PT_INTERP is rejected.
+        let dynamic = sample_static_elf(host_machine, &[(3, 4), (1, 5)]);
+        assert!(require_static_image(&dynamic).is_err());
+
+        // Non-executable PT_LOAD only is rejected.
+        let non_exec = sample_static_elf(host_machine, &[(1, 4)]);
+        assert!(require_static_image(&non_exec).is_err());
+
+        // Wrong architecture is rejected.
+        let wrong_arch = sample_static_elf(host_machine ^ 1, &[(1, 5)]);
+        assert!(require_static_image(&wrong_arch).is_err());
+
+        // Truncated program header table is rejected.
+        assert!(require_static_image(&valid[..valid.len() - 1]).is_err());
+    }
 }

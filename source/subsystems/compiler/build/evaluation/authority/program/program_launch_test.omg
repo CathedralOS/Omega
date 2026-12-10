@@ -1,5 +1,6 @@
 use {wire}/codec_bytes.omg as cb;
 use ipc_codec.omg as ipc;
+use image_and_path_guards.omg as img;
 
 public trait ProgramLaunchTests {
     machine run()
@@ -116,4 +117,80 @@ public machine test_ipc_request_and_status_round_trip()
     require_true(!|ipc|::validate_launch_argument(@bad_utf8[..]));
     require_true(|ipc|::image_budget_valid(|ipc|::PRIVATE_IMAGE_BUDGET_BYTES));
     require_true(!|ipc|::image_budget_valid(|ipc|::PRIVATE_IMAGE_BUDGET_BYTES + 1u64));
+}
+
+public machine test_elf_pe_image_and_safe_relative_path_guards()
+    satisfies ProgramLaunchTests::run
+    crashes? Trap
+    terminates?
+{
+    // Build a valid minimal static x86_64 ELF64 image with 1 executable PT_LOAD (64 + 56 = 120 bytes).
+    mutable elf: [u8; 120];
+    elf[0] = 0x7fu8;
+    elf[1] = 69u8;
+    elf[2] = 76u8;
+    elf[3] = 70u8;
+    elf[4] = 2u8;
+    elf[5] = 1u8;
+    elf[6] = 1u8;
+    elf[16] = 2u8; // ET_EXEC
+    elf[18] = 62u8; // x86_64
+    elf[32] = 64u8; // e_phoff = 64
+    elf[54] = 56u8; // e_phentsize = 56
+    elf[56] = 1u8; // e_phnum = 1
+    elf[64] = 1u8; // PT_LOAD
+    elf[68] = 5u8; // PF_R | PF_X
+
+    require_true(|img|::require_static_elf_image(@elf[..], |img|::ELF_MACHINE_X86_64) == |img|::IMG_OK);
+    // Wrong architecture rejected.
+    require_true(|img|::require_static_elf_image(@elf[..], |img|::ELF_MACHINE_AARCH64) == |img|::IMG_ERR_BAD_TYPE_OR_ARCH);
+    // Truncated program header rejected.
+    require_true(|img|::require_static_elf_image(@elf[0..119], |img|::ELF_MACHINE_X86_64) == |img|::IMG_ERR_BAD_HEADER_LAYOUT);
+    // Non-executable PT_LOAD rejected.
+    elf[68] = 4u8;
+    require_true(|img|::require_static_elf_image(@elf[..], |img|::ELF_MACHINE_X86_64) == |img|::IMG_ERR_NOT_EXECUTABLE);
+    // PT_INTERP rejected.
+    elf[64] = 3u8;
+    require_true(|img|::require_static_elf_image(@elf[..], |img|::ELF_MACHINE_X86_64) == |img|::IMG_ERR_HAS_INTERP_OR_DLL);
+
+    // Build a valid minimal Windows x86_64 PE executable (64 DOS + 24 COFF = 88 bytes).
+    mutable pe: [u8; 88];
+    pe[0] = 77u8; // 'M'
+    pe[1] = 90u8; // 'Z'
+    pe[60] = 64u8; // e_lfanew = 64
+    pe[64] = 80u8; // 'P'
+    pe[65] = 69u8; // 'E'
+    pe[68] = 0x64u8; // 0x8664 LE
+    pe[69] = 0x86u8;
+    pe[86] = 0x02u8; // IMAGE_FILE_EXECUTABLE_IMAGE
+
+    require_true(|img|::require_windows_pe_image(@pe[..], |img|::PE_MACHINE_X86_64) == |img|::IMG_OK);
+    require_true(|img|::require_windows_pe_image(@pe[..], |img|::PE_MACHINE_AARCH64) == |img|::IMG_ERR_BAD_TYPE_OR_ARCH);
+    // DLL bit set -> rejected.
+    pe[87] = 0x20u8;
+    require_true(|img|::require_windows_pe_image(@pe[..], |img|::PE_MACHINE_X86_64) == |img|::IMG_ERR_HAS_INTERP_OR_DLL);
+    // Not executable -> rejected.
+    pe[87] = 0u8;
+    pe[86] = 0u8;
+    require_true(|img|::require_windows_pe_image(@pe[..], |img|::PE_MACHINE_X86_64) == |img|::IMG_ERR_NOT_EXECUTABLE);
+
+    // Safe relative path validation.
+    require_true(|img|::validate_safe_relative_path("out/sub/result.bin") == |img|::PATH_OK);
+    require_true(|img|::validate_safe_relative_path("") == |img|::PATH_ERR_NOT_CANONICAL_RELATIVE);
+    require_true(|img|::validate_safe_relative_path("/abs") == |img|::PATH_ERR_NOT_CANONICAL_RELATIVE);
+    require_true(|img|::validate_safe_relative_path("a\\b") == |img|::PATH_ERR_NOT_CANONICAL_RELATIVE);
+    require_true(|img|::validate_safe_relative_path("a/../b") == |img|::PATH_ERR_INVALID_SEGMENT);
+    require_true(|img|::validate_safe_relative_path("a/./b") == |img|::PATH_ERR_INVALID_SEGMENT);
+    require_true(|img|::validate_safe_relative_path("a//b") == |img|::PATH_ERR_INVALID_SEGMENT);
+    require_true(|img|::validate_safe_relative_path("C:foo") == |img|::PATH_ERR_INVALID_SEGMENT);
+    let bad_utf8: [u8; 2] = [255u8, 128u8];
+    require_true(|img|::validate_safe_relative_path(@bad_utf8[..]) == |img|::PATH_ERR_INVALID_UTF8);
+
+    // Windows start failure and CPU limit helpers.
+    require_true(|img|::windows_is_start_failure(193u32));
+    require_true(|img|::windows_is_start_failure(216u32));
+    require_true(!|img|::windows_is_start_failure(999u32));
+    require_true(|img|::windows_cpu_limit_seconds(0u64) == 6u64);
+    require_true(|img|::windows_cpu_limit_seconds(10u64) == 15u64);
+    require_true(|img|::windows_cpu_limit_seconds(999u64) == 305u64);
 }

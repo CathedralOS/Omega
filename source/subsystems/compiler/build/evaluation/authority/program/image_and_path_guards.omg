@@ -1,0 +1,320 @@
+// Native executable image validation (Linux static ELF64, Windows PE) and
+// confined program resource path / launch policy guards.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/program/{linux.rs,windows.rs}` 1:1.
+
+use ipc_codec.omg as ipc;
+
+// Image validation status codes.
+public const IMG_OK: u8 = 0u8;
+public const IMG_ERR_TOO_SHORT: u8 = 1u8;
+public const IMG_ERR_BAD_MAGIC: u8 = 2u8;
+public const IMG_ERR_BAD_TYPE_OR_ARCH: u8 = 3u8;
+public const IMG_ERR_BAD_HEADER_LAYOUT: u8 = 4u8;
+public const IMG_ERR_HAS_INTERP_OR_DLL: u8 = 5u8;
+public const IMG_ERR_NOT_EXECUTABLE: u8 = 6u8;
+
+// ELF64 constants.
+public const ELF_MACHINE_X86_64: u16 = 62u16;
+public const ELF_MACHINE_AARCH64: u16 = 183u16;
+const ELF_ET_EXEC: u16 = 2u16;
+const ELF_ET_DYN: u16 = 3u16;
+const ELF_PHENTSIZE: u16 = 56u16;
+const ELF_PT_LOAD: u32 = 1u32;
+const ELF_PT_INTERP: u32 = 3u32;
+const ELF_PF_X: u32 = 1u32;
+
+// Windows PE constants.
+public const PE_MACHINE_X86_64: u16 = 0x8664u16;
+public const PE_MACHINE_AARCH64: u16 = 0xAA64u16;
+const PE_CHAR_EXECUTABLE_IMAGE: u16 = 0x0002u16;
+const PE_CHAR_DLL: u16 = 0x2000u16;
+
+// Safe relative path validation status codes (`windows.rs::safe_relative_path`).
+public const PATH_OK: u8 = 0u8;
+public const PATH_ERR_INVALID_UTF8: u8 = 1u8;
+public const PATH_ERR_NOT_CANONICAL_RELATIVE: u8 = 2u8;
+public const PATH_ERR_INVALID_SEGMENT: u8 = 3u8;
+
+machine read_u16_le(
+    win: @[u8]
+) -> u16
+    requires win.length >= 2u64
+    reaches none
+{
+    let lo: u16 = win[0] as u16;
+    let hi: u16 = win[1] as u16;
+    lo | (hi << 8u16)
+}
+
+machine read_u32_le(
+    win: @[u8]
+) -> u32
+    requires win.length >= 4u64
+    reaches none
+{
+    let b0: u32 = win[0] as u32;
+    let b1: u32 = win[1] as u32;
+    let b2: u32 = win[2] as u32;
+    let b3: u32 = win[3] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+machine read_u64_le(
+    win: @[u8]
+) -> u64
+    requires win.length >= 8u64
+    reaches none
+{
+    let lo: u64 = read_u32_le(@win[0..4]) as u64;
+    let hi: u64 = read_u32_le(@win[4..8]) as u64;
+    lo | (hi << 32u64)
+}
+
+// Mirrors `linux.rs::require_static_image`: verifies a 64-bit little-endian ELF v1
+// image for `expected_machine` with ET_EXEC/ET_DYN, 56-byte program headers in bounds,
+// no `PT_INTERP` segment, and at least one executable `PT_LOAD` segment.
+public machine require_static_elf_image(
+    image: @[u8],
+    expected_machine: u16
+) -> u8
+    reaches none
+{
+    match image.length < 64u64 {
+        true -> IMG_ERR_TOO_SHORT,
+        false ->
+            match image[0] != 0x7fu8 || image[1] != 69u8 || image[2] != 76u8 || image[3] != 70u8 || image[4] != 2u8 || image[5] != 1u8 || image[6] != 1u8 {
+                true -> IMG_ERR_BAD_MAGIC,
+                false -> {
+                    let e_type: u16 = read_u16_le(@image[16..18]);
+                    let e_machine: u16 = read_u16_le(@image[18..20]);
+                    let e_phentsize: u16 = read_u16_le(@image[54..56]);
+                    match (e_type != ELF_ET_EXEC && e_type != ELF_ET_DYN) || e_machine != expected_machine {
+                        true -> IMG_ERR_BAD_TYPE_OR_ARCH,
+                        false ->
+                            match e_phentsize != ELF_PHENTSIZE {
+                                true -> IMG_ERR_BAD_HEADER_LAYOUT,
+                                false -> {
+                                    let phoff: u64 = read_u64_le(@image[32..40]);
+                                    let phnum: u64 = read_u16_le(@image[56..58]) as u64;
+                                    // `phnum <= 65535`, so `phnum * 56 <= 3,669,960`.
+                                    let table_bytes: u64 = phnum * 56u64;
+                                    match phoff > image.length || table_bytes > image.length - phoff {
+                                        true -> IMG_ERR_BAD_HEADER_LAYOUT,
+                                        false -> scan_phdrs(image, phoff, phnum, 0u64, false)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine scan_phdrs(
+        img: @[u8],
+        off: u64,
+        count: u64,
+        idx: u64,
+        has_exec: bool
+    ) -> u8
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false ->
+                match has_exec {
+                    true -> IMG_OK,
+                    false -> IMG_ERR_NOT_EXECUTABLE
+                },
+            true ->
+                match off <= 18446744073709551615u64 - 56u64 && off + 56u64 <= img.length {
+                    false -> IMG_ERR_BAD_HEADER_LAYOUT,
+                    true -> {
+                        let phdr: @[u8] = @img[off..off + 56u64];
+                        let kind: u32 = read_u32_le(@phdr[0..4]);
+                        let flags: u32 = read_u32_le(@phdr[4..8]);
+                        match kind == ELF_PT_INTERP {
+                            true -> IMG_ERR_HAS_INTERP_OR_DLL,
+                            false -> {
+                                let next_exec: bool = has_exec || (kind == ELF_PT_LOAD && (flags & ELF_PF_X) != 0u32);
+                                scan_phdrs(img, off + 56u64, count, idx + 1u64, next_exec)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `windows.rs::require_pe_image`: verifies a DOS `MZ` stub, in-bounds `PE\0\0`
+// COFF header, matching `expected_machine`, `IMAGE_FILE_EXECUTABLE_IMAGE` set, and
+// `IMAGE_FILE_DLL` clear.
+public machine require_windows_pe_image(
+    image: @[u8],
+    expected_machine: u16
+) -> u8
+    reaches none
+{
+    match image.length < 64u64 {
+        true -> IMG_ERR_TOO_SHORT,
+        false ->
+            match image[0] != 77u8 || image[1] != 90u8 {
+                true -> IMG_ERR_BAD_MAGIC,
+                false -> {
+                    let pe_offset: u64 = read_u32_le(@image[60..64]) as u64;
+                    match pe_offset <= 18446744073709551615u64 - 24u64 && pe_offset + 24u64 <= image.length {
+                        false -> IMG_ERR_BAD_HEADER_LAYOUT,
+                        true -> {
+                            let hdr: @[u8] = @image[pe_offset..pe_offset + 24u64];
+                            match hdr[0] != 80u8 || hdr[1] != 69u8 || hdr[2] != 0u8 || hdr[3] != 0u8 {
+                                true -> IMG_ERR_BAD_MAGIC,
+                                false -> {
+                                    let
+                                    machine: u16 = read_u16_le(
+                                        @hdr[4..6]
+                                    );
+                                    match machine != expected_machine {
+                                        true -> IMG_ERR_BAD_TYPE_OR_ARCH,
+                                        false -> {
+                                            let chars: u16 = read_u16_le(@hdr[22..24]);
+                                            match (chars & PE_CHAR_DLL) != 0u16 {
+                                                true -> IMG_ERR_HAS_INTERP_OR_DLL,
+                                                false ->
+                                                    match (chars & PE_CHAR_EXECUTABLE_IMAGE) == 0u16 {
+                                                        true -> IMG_ERR_NOT_EXECUTABLE,
+                                                        false -> IMG_OK
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `windows.rs::safe_relative_path`: validates UTF-8, non-empty, no leading `/`,
+// no `\`, no NUL, and no empty, `.`, `..`, or `:`-containing segments.
+public machine validate_safe_relative_path(
+    raw: @[u8]
+) -> u8
+    terminates?
+    reaches none
+{
+    match raw.length == 0u64 {
+        true -> PATH_ERR_NOT_CANONICAL_RELATIVE,
+        false ->
+            match !|ipc|::validate_launch_argument(raw) {
+                true ->
+                    // Distinguish NUL vs invalid UTF-8 (`validate_launch_argument` rejects both).
+                    match has_nul(raw, 0u64) {
+                        true -> PATH_ERR_NOT_CANONICAL_RELATIVE,
+                        false -> PATH_ERR_INVALID_UTF8
+                    },
+                false ->
+                    match raw[0] == 47u8 {
+                        true -> PATH_ERR_NOT_CANONICAL_RELATIVE,
+                        false -> scan_segments(raw, 0u64, 0u64)
+                    }
+            }
+    }
+
+    machine has_nul(
+        s: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> false,
+            true ->
+                match s[i] == 0u8 {
+                    true -> true,
+                    false -> has_nul(s, i + 1u64)
+                }
+        }
+    }
+
+    machine segment_ok(
+        seg: @[u8]
+    ) -> bool {
+        match seg.length == 0u64 {
+            true -> false,
+            false ->
+                match seg.length == 1u64 && seg[0] == 46u8 {
+                    true -> false,
+                    false ->
+                        match seg.length == 2u64 && seg[0] == 46u8 && seg[1] == 46u8 {
+                            true -> false,
+                            false -> true
+                        }
+                }
+        }
+    }
+
+    machine scan_segments(
+        s: @[u8],
+        seg_start: u64,
+        i: u64
+    ) -> u8
+        requires seg_start <= i && i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false ->
+                match segment_ok(@s[seg_start..s.length]) {
+                    true -> PATH_OK,
+                    false -> PATH_ERR_INVALID_SEGMENT
+                },
+            true -> {
+                let b: u8 = s[i];
+                match b == 92u8 {
+                    true -> PATH_ERR_NOT_CANONICAL_RELATIVE,
+                    false ->
+                        match b == 58u8 {
+                            true -> PATH_ERR_INVALID_SEGMENT,
+                            false ->
+                                match b == 47u8 {
+                                    true ->
+                                        match segment_ok(@s[seg_start..i]) {
+                                            false -> PATH_ERR_INVALID_SEGMENT,
+                                            true -> scan_segments(s, i + 1u64, i + 1u64)
+                                        },
+                                    false -> scan_segments(s, seg_start, i + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `windows.rs::is_start_failure`.
+public machine windows_is_start_failure(
+    raw_os_error: u32
+) -> bool
+    reaches none
+{
+    raw_os_error == 2u32 || raw_os_error == 3u32 || raw_os_error == 5u32 || raw_os_error == 8u32 || raw_os_error == 87u32 || raw_os_error == 193u32
+        || raw_os_error == 206u32 || raw_os_error == 216u32
+}
+
+// Mirrors `windows.rs::limits`: `timeout.as_secs().clamp(1, 300).saturating_add(5)`.
+public machine windows_cpu_limit_seconds(
+    timeout_secs: u64
+) -> u64
+    reaches none
+{
+    let clamped: u64 = match timeout_secs < 1u64 {
+        true -> 1u64,
+        false ->
+            match timeout_secs > 300u64 {
+                true -> 300u64,
+                false -> timeout_secs
+            }
+    };
+    clamped + 5u64
+}
