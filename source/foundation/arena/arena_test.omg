@@ -10,6 +10,8 @@ use index_hasher.omg as ih;
 use normalized_set.omg as ns;
 use hierarchy.omg as hi;
 use ordered_roots.omg as ord;
+use retained.omg as ret;
+use retained_rows.omg as rrows;
 
 public data ArenaTestBufs {
     hset_a: |hs|::HandleSet;
@@ -391,4 +393,134 @@ public machine test_ordered_root_arena(
     // Duplicate root must fail validation.
     bufs.ordered.roots[1] = r0.handle;
     require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+}
+
+public machine test_retained_arena_and_rows(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pages: [|ret|::RetainedPageMeta; 4];
+    mutable page_count: u64 = 0u64;
+    mutable page_by_slot: [u32; 16];
+    mutable append_start: u64 = 0u64;
+
+    require_true(|ret|::finish_append_page_meta(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable page_by_slot[..],
+        @mutable append_start,
+        4u64,
+        4u64,
+        1u32,
+        2u32,
+        101u64
+    ) == |ret|::RET_OK);
+    require_true(|ret|::finish_append_page_meta(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable page_by_slot[..],
+        @mutable append_start,
+        3u64,
+        2u64,
+        1u32,
+        5u32,
+        202u64
+    ) == |ret|::RET_OK);
+    require_true(page_count == 2u64 && append_start == 7u64);
+
+    let h_page0: |h|::Handle = |ret|::handle_to_absolute(|h|::handle_from_parts(2u32, 1u32), 0u64);
+    let p0: |ret|::PageLookupResult = |ret|::lookup_handle_page(@pages[..], page_count, @page_by_slot[..], append_start, h_page0);
+    require_true(p0.found && !p0.in_appended && p0.page_index == 0u64 && p0.page_start == 0u64);
+
+    let h_page1: |h|::Handle = |ret|::handle_to_absolute(|h|::handle_from_parts(2u32, 1u32), 4u64);
+    let p1: |ret|::PageLookupResult = |ret|::lookup_handle_page(@pages[..], page_count, @page_by_slot[..], append_start, h_page1);
+    require_true(p1.found && !p1.in_appended && p1.page_index == 1u64 && p1.page_start == 4u64);
+    let loc1: |h|::Handle = |ret|::handle_to_local(h_page1, p1.page_start);
+    require_true(loc1.arena_index == 2u32 && loc1.generation == 1u32);
+
+    let h_app: |h|::Handle = |ret|::handle_to_absolute(|h|::handle_from_parts(1u32, 1u32), 7u64);
+    let pa: |ret|::PageLookupResult = |ret|::lookup_handle_page(@pages[..], page_count, @page_by_slot[..], append_start, h_app);
+    require_true(pa.found && pa.in_appended && pa.page_start == 7u64);
+
+    require_true(|ret|::first_page_for_slot(@pages[..], page_count, 0u64) == 0u64);
+    require_true(|ret|::first_page_for_slot(@pages[..], page_count, 4u64) == 1u64);
+    require_true(|ret|::first_page_for_slot(@pages[..], page_count, 7u64) == 2u64);
+
+    let ov: |ret|::SplitSliceResult = |ret|::page_range_overlap(4u64, 3u64, 5u64, 9u64);
+    require_true(ov.has_overlap && ov.local_lo == 1u64 && ov.local_hi == 3u64);
+    require_true(|ret|::retained_pages_fit(@pages[..], page_count, 2u64, 4u64));
+    require_true(!|ret|::retained_pages_fit(@pages[..], page_count, 5u64, 4u64));
+
+    let ng: |ret|::NextGenResult = |ret|::next_retired_generation(@pages[..], page_count, 3u32);
+    require_true(ng.status == |ret|::RET_OK && ng.generation == 6u32);
+
+    mutable records: [|rrows|::RowEntry; 4] = [
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(1u32, 1u32),
+            value: 10u64,
+            cell_identity: 1001u64,
+            live: true
+        },
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(2u32, 1u32),
+            value: 20u64,
+            cell_identity: 1002u64,
+            live: true
+        },
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(3u32, 1u32),
+            value: 30u64,
+            cell_identity: 1003u64,
+            live: true
+        },
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(4u32, 1u32),
+            value: 40u64,
+            cell_identity: 1004u64,
+            live: true
+        }
+    ];
+    mutable order_a: [|h|::Handle; 8];
+    mutable order_b: [|h|::Handle; 8];
+    require_true(|rrows|::init_dense_roster(@mutable order_a[..], 3u64) == |rrows|::ROWS_OK);
+    require_true(|rrows|::init_dense_roster(@mutable order_b[..], 3u64) == |rrows|::ROWS_OK);
+    mutable len_a: u64 = 3u64;
+    require_true(|rrows|::roster_insert_handle(@mutable order_a[..], @mutable len_a, 3u64, |h|::handle_from_parts(4u32, 1u32)) == |rrows|::ROWS_OK);
+    require_true(len_a == 4u64);
+
+    let bs: |rrows|::SearchResult = |rrows|::roster_binary_search(@records[..], @order_a[..], len_a, 30u64);
+    require_true(bs.found && bs.index == 2u64);
+
+    mutable cmp_count: u64 = 0u64;
+    require_true(|rrows|::roster_starts_with_shared(
+        1u64,
+        10u64,
+        @records[..],
+        @order_a[..],
+        len_a,
+        2u64,
+        10u64,
+        @records[..],
+        @order_b[..],
+        3u64,
+        @mutable cmp_count
+    ));
+    require_true(cmp_count == 0u64);
+
+    mutable removed: [|h|::Handle; 4];
+    let ret_res: |rrows|::RetainResult = |rrows|::roster_retain_excluding(
+        @mutable records[..],
+        @mutable order_a[..],
+        @mutable len_a,
+        20u64,
+        @mutable removed[..]
+    );
+    require_true(ret_res.kept_count == 3u64 && ret_res.removed_count == 1u64 && len_a == 3u64);
+    require_true(!records[1u64].live);
+
+    |rrows|::roster_truncate(@mutable records[..], @order_a[..], @mutable len_a, 1u64);
+    require_true(len_a == 1u64 && records[0u64].live && !records[2u64].live && !records[3u64].live);
 }

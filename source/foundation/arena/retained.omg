@@ -1,0 +1,389 @@
+// Multi-page retained arena directory, absolute/local handle translation,
+// O(log P) split-range page positioning, and shared-page equality fast paths.
+// Mirrors `source-rust/foundation/arena/src/retained.rs` 1:1.
+
+use handles.omg as h;
+
+public const RET_OK: u8 = 0u8;
+public const RET_ERR_OVERFLOW: u8 = 1u8;
+public const RET_ERR_CAPACITY: u8 = 2u8;
+public const RET_ERR_INVALID_PAGE: u8 = 3u8;
+
+public const NO_PAGE: u64 = 18446744073709551615u64;
+public const U32_MAX_U64: u64 = 4294967295u64;
+
+public data RetainedPageMeta [copy] {
+    start: u64;
+    len: u64;
+    live_count: u64;
+    fresh_generation: u32;
+    max_generation: u32;
+    page_identity: u64;
+}
+
+public data PageLookupResult [copy] {
+    found: bool;
+    in_appended: bool;
+    page_index: u64;
+    page_start: u64;
+}
+
+public data SplitSliceResult [copy] {
+    has_overlap: bool;
+    local_lo: u64;
+    local_hi: u64;
+}
+
+public data NextGenResult [copy] {
+    status: u8;
+    generation: u32;
+}
+
+public machine handle_to_local(
+    handle: |h|::Handle,
+    page_start: u64
+) -> |h|::Handle {
+    let raw: u64 = handle.arena_index as u64;
+    match raw > page_start {
+        true -> |h|::handle_from_parts((raw - page_start) as u32, handle.generation),
+        false -> |h|::handle_from_parts(0u32, handle.generation)
+    }
+}
+
+public machine handle_to_absolute(
+    handle: |h|::Handle,
+    page_start: u64
+) -> |h|::Handle {
+    match |h|::handle_is_valid(handle) {
+        false -> handle,
+        true -> {
+            let raw: u64 = handle.arena_index as u64;
+            match page_start <= U32_MAX_U64 {
+                true ->
+                    match raw <= U32_MAX_U64 - page_start {
+                        true -> |h|::handle_from_parts((raw + page_start) as u32, handle.generation),
+                        false -> |h|::handle_invalid()
+                    },
+                false -> |h|::handle_invalid()
+            }
+        }
+    }
+}
+
+public machine span_to_local(
+    span: |h|::HandleSpan,
+    page_start: u64
+) -> |h|::HandleSpan {
+    |h|::span_from_parts(handle_to_local(span.start, page_start), span.count)
+}
+
+public machine span_to_absolute(
+    span: |h|::HandleSpan,
+    page_start: u64
+) -> |h|::HandleSpan {
+    |h|::span_from_parts(handle_to_absolute(span.start, page_start), span.count)
+}
+
+machine fill_slot_map_loop(
+    page_by_slot: @mutable [u32],
+    start: u64,
+    end: u64,
+    page_pos: u32,
+    idx: u64
+)
+    requires end <= page_by_slot.length
+    terminates?
+{
+    match idx < end {
+        true -> {
+            page_by_slot[idx] = page_pos;
+            fill_slot_map_loop(page_by_slot, start, end, page_pos, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+// Mirrors `RetainedArena::finish_append_page`: seal a non-empty append tail
+// into the page directory and map its absolute slot range in `page_by_slot`.
+public machine finish_append_page_meta(
+    pages: @mutable [RetainedPageMeta],
+    page_count: @mutable u64,
+    page_by_slot: @mutable [u32],
+    start: @mutable u64,
+    appended_len: u64,
+    appended_live: u64,
+    fresh_generation: u32,
+    max_generation: u32,
+    page_identity: u64
+) -> u8
+    terminates?
+{
+    match appended_len == 0u64 {
+        true -> RET_OK,
+        false -> {
+            let cur_start: u64 = $start;
+            let cur_pages: u64 = $page_count;
+            match cur_start <= U32_MAX_U64 {
+                false -> RET_ERR_OVERFLOW,
+                true ->
+                    match appended_len <= U32_MAX_U64 - cur_start {
+                        false -> RET_ERR_OVERFLOW,
+                        true -> {
+                            let end: u64 = cur_start + appended_len;
+                            match cur_pages < pages.length {
+                                false -> RET_ERR_CAPACITY,
+                                true ->
+                                    match end <= page_by_slot.length {
+                                        false -> RET_ERR_CAPACITY,
+                                        true ->
+                                            match cur_pages <= U32_MAX_U64 {
+                                                false -> RET_ERR_OVERFLOW,
+                                                true -> {
+                                                    pages[cur_pages] = RetainedPageMeta {
+                                                        start: cur_start,
+                                                        len: appended_len,
+                                                        live_count: appended_live,
+                                                        fresh_generation: fresh_generation,
+                                                        max_generation: max_generation,
+                                                        page_identity: page_identity
+                                                    };
+                                                    fill_slot_map_loop(page_by_slot, cur_start, end, cur_pages as u32, cur_start);
+                                                    $page_count = cur_pages + 1u64;
+                                                    $start = end;
+                                                    RET_OK
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_handle_page(
+    pages: @[RetainedPageMeta],
+    page_count: u64,
+    page_by_slot: @[u32],
+    append_start: u64,
+    handle: |h|::Handle
+) -> PageLookupResult {
+    let raw_idx: u64 = handle.arena_index as u64;
+    match raw_idx > 0u64 {
+        false -> PageLookupResult {
+                found: false,
+                in_appended: false,
+                page_index: NO_PAGE,
+                page_start: 0u64
+            },
+        true -> {
+            let slot: u64 = raw_idx - 1u64;
+            match slot >= append_start {
+                true -> PageLookupResult {
+                        found: true,
+                        in_appended: true,
+                        page_index: NO_PAGE,
+                        page_start: append_start
+                    },
+                false ->
+                    match slot < page_by_slot.length {
+                        true -> {
+                            let p_idx: u64 = page_by_slot[slot] as u64;
+                            match p_idx < page_count {
+                                true ->
+                                    match p_idx < pages.length {
+                                        true -> PageLookupResult {
+                                                found: true,
+                                                in_appended: false,
+                                                page_index: p_idx,
+                                                page_start: pages[p_idx].start
+                                            },
+                                        false -> PageLookupResult {
+                                                found: false,
+                                                in_appended: false,
+                                                page_index: NO_PAGE,
+                                                page_start: 0u64
+                                            }
+                                    },
+                                false -> PageLookupResult {
+                                        found: false,
+                                        in_appended: false,
+                                        page_index: NO_PAGE,
+                                        page_start: 0u64
+                                    }
+                            }
+                        },
+                        false -> PageLookupResult {
+                                found: false,
+                                in_appended: false,
+                                page_index: NO_PAGE,
+                                page_start: 0u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// O(log P) partition point finding the first retained page with `start + len > slot`.
+machine first_overlapping_page_bsearch(
+    pages: @[RetainedPageMeta],
+    lo: u64,
+    hi: u64,
+    slot: u64
+) -> u64
+    requires hi <= pages.length
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let p: RetainedPageMeta = pages[mid];
+            let p_end: u64 = match p.len <= U32_MAX_U64 {
+                true ->
+                    match p.start <= U32_MAX_U64 {
+                        true -> p.start + p.len,
+                        false -> U32_MAX_U64
+                    },
+                false -> U32_MAX_U64
+            };
+            match p_end <= slot {
+                true -> first_overlapping_page_bsearch(pages, mid + 1u64, hi, slot),
+                false -> first_overlapping_page_bsearch(pages, lo, mid, slot)
+            }
+        },
+        false -> lo
+    }
+}
+
+public machine first_page_for_slot(
+    pages: @[RetainedPageMeta],
+    page_count: u64,
+    slot: u64
+) -> u64
+    terminates?
+{
+    match page_count <= pages.length {
+        true -> first_overlapping_page_bsearch(pages, 0u64, page_count, slot),
+        false -> page_count
+    }
+}
+
+public machine page_range_overlap(
+    page_start: u64,
+    page_len: u64,
+    range_start: u64,
+    range_end: u64
+) -> SplitSliceResult {
+    match page_start <= U32_MAX_U64 {
+        false -> SplitSliceResult { has_overlap: false, local_lo: 0u64, local_hi: 0u64 },
+        true ->
+            match page_len <= U32_MAX_U64 {
+                false -> SplitSliceResult { has_overlap: false, local_lo: 0u64, local_hi: 0u64 },
+                true -> {
+                    let end: u64 = page_start + page_len;
+                    let lo: u64 = match range_start > page_start {
+                        true -> range_start,
+                        false -> page_start
+                    };
+                    let hi: u64 = match range_end < end {
+                        true -> range_end,
+                        false -> end
+                    };
+                    match lo < hi {
+                        true -> SplitSliceResult {
+                                has_overlap: true,
+                                local_lo: lo - page_start,
+                                local_hi: hi - page_start
+                            },
+                        false -> SplitSliceResult { has_overlap: false, local_lo: 0u64, local_hi: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+machine check_pages_fit_loop(
+    pages: @[RetainedPageMeta],
+    count: u64,
+    max_rows: u64,
+    idx: u64
+) -> bool
+    requires count <= pages.length
+    terminates?
+{
+    match idx < count {
+        true ->
+            match pages[idx].len <= max_rows {
+                true -> check_pages_fit_loop(pages, count, max_rows, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine retained_pages_fit(
+    pages: @[RetainedPageMeta],
+    page_count: u64,
+    appended_len: u64,
+    max_rows: u64
+) -> bool
+    terminates?
+{
+    match appended_len <= max_rows {
+        true ->
+            match page_count <= pages.length {
+                true -> check_pages_fit_loop(pages, page_count, max_rows, 0u64),
+                false -> false
+            },
+        false -> false
+    }
+}
+
+machine max_generation_loop(
+    pages: @[RetainedPageMeta],
+    count: u64,
+    idx: u64,
+    best: u32
+) -> u32
+    requires count <= pages.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let p: RetainedPageMeta = pages[idx];
+            let cand: u32 = match p.max_generation > p.fresh_generation {
+                true -> p.max_generation,
+                false -> p.fresh_generation
+            };
+            let next_best: u32 = match cand > best {
+                true -> cand,
+                false -> best
+            };
+            max_generation_loop(pages, count, idx + 1u64, next_best)
+        },
+        false -> best
+    }
+}
+
+// Mirrors `RetainedArena::retire_all_retain_capacity` generation advance.
+public machine next_retired_generation(
+    pages: @[RetainedPageMeta],
+    page_count: u64,
+    appended_max_generation: u32
+) -> NextGenResult
+    terminates?
+{
+    match page_count <= pages.length {
+        false -> NextGenResult { status: RET_ERR_CAPACITY, generation: 0u32 },
+        true -> {
+            let latest: u32 = max_generation_loop(pages, page_count, 0u64, appended_max_generation);
+            match latest == 4294967295u32 {
+                true -> NextGenResult { status: RET_ERR_OVERFLOW, generation: 0u32 },
+                false -> NextGenResult { status: RET_OK, generation: latest + 1u32 }
+            }
+        }
+    }
+}
