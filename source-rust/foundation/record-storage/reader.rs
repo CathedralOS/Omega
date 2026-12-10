@@ -136,8 +136,19 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 
     pub fn sequence<T>(&mut self) -> Result<usize, RecordError> {
-        let length = usize::try_from(self.read_var_u64()?)
-            .map_err(|_| self.error("sequence length exceeds this host"))?;
+        let length = self.read_var_u64()?;
+        self.charge_sequence::<T>(length)
+    }
+
+    /// Reads the fixed-width length used by external schemas such as OMGINST1.
+    pub fn fixed_u64_sequence<T>(&mut self) -> Result<usize, RecordError> {
+        let length = u64::read(self)?;
+        self.charge_sequence::<T>(length)
+    }
+
+    fn charge_sequence<T>(&mut self, length: u64) -> Result<usize, RecordError> {
+        let length =
+            usize::try_from(length).map_err(|_| self.error("sequence length exceeds this host"))?;
         self.remaining_elements = self
             .remaining_elements
             .checked_sub(length)

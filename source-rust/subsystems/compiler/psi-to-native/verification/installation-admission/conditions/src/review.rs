@@ -78,7 +78,7 @@ impl Record for InstallationEnvironmentAssumption {
         }
         output.extend(self.environment_description_sha256())?;
         for text in [self.source_provenance(), self.caller_provenance()] {
-            output.sequence(text.len())?;
+            output.fixed_u64_sequence(text.len())?;
             output.extend(text.as_bytes())?;
         }
         Ok(())
@@ -114,8 +114,8 @@ impl Record for InstallationEnvironmentAssumption {
                 return Err(input.error("unknown x86 interrupt delivery profile"));
             }
             let environment_description_sha256 = read_digest(input)?;
-            let source_provenance = String::read(input)?;
-            let caller_provenance = String::read(input)?;
+            let source_provenance = read_provenance(input)?;
+            let caller_provenance = read_provenance(input)?;
             Ok(match kind {
                 0 => Self::Bootstrap(BootstrapEnvironmentAssumption {
                     psi,
@@ -143,6 +143,13 @@ impl Record for InstallationEnvironmentAssumption {
     }
 }
 
+fn read_provenance<Context>(input: &mut RecordReader<'_, Context>) -> Result<String, RecordError> {
+    let length = input.fixed_u64_sequence::<u8>()?;
+    let text =
+        std::str::from_utf8(input.take(length)?).map_err(|_| input.error("invalid UTF-8"))?;
+    Ok(text.to_owned())
+}
+
 fn read_digest<Context>(input: &mut RecordReader<'_, Context>) -> Result<[u8; 32], RecordError> {
     // A retained digest consumes the same allocation budget as older readers.
     input.allocate(32)?;
@@ -158,7 +165,7 @@ pub fn encode_installation_assumptions(
     let mut output = RecordWriter::new(RecordLimits::default());
     output.extend(SCHEMA).map_err(|error| error.to_string())?;
     output
-        .sequence(rows.len())
+        .fixed_u64_sequence(rows.len())
         .map_err(|error| error.to_string())?;
     for row in rows {
         row.write(&mut output).map_err(|error| error.to_string())?;
@@ -178,7 +185,13 @@ pub fn decode_installation_assumptions(
     {
         return Err("foreign installation assumption review schema".into());
     }
-    let rows = Vec::<InstallationEnvironmentAssumption>::read(&mut input)
+    let rows: Vec<_> = input
+        .record(|input| {
+            let count = input.fixed_u64_sequence::<InstallationEnvironmentAssumption>()?;
+            (0..count)
+                .map(|_| InstallationEnvironmentAssumption::read(input))
+                .collect()
+        })
         .map_err(|error| error.to_string())?;
     input.finish().map_err(|error| error.to_string())?;
     for row in &rows {

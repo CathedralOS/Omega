@@ -223,13 +223,22 @@ impl RecordWriter {
     }
 
     pub fn sequence(&mut self, length: usize) -> Result<(), RecordError> {
+        let length = self.charge_sequence(length)?;
+        self.write_var_u64(length)
+    }
+
+    /// Writes the fixed-width length used by external schemas such as OMGINST1.
+    pub fn fixed_u64_sequence(&mut self, length: usize) -> Result<(), RecordError> {
+        let length = self.charge_sequence(length)?;
+        self.extend(&length.to_le_bytes())
+    }
+
+    fn charge_sequence(&mut self, length: usize) -> Result<u64, RecordError> {
         self.remaining_elements = self
             .remaining_elements
             .checked_sub(length)
             .ok_or_else(|| self.error("sequence element limit exceeded"))?;
-        let length = u64::try_from(length)
-            .map_err(|_| self.error("sequence length does not fit the record"))?;
-        self.write_var_u64(length)
+        u64::try_from(length).map_err(|_| self.error("sequence length does not fit the record"))
     }
 
     pub fn finish(self) -> Vec<u8> {
