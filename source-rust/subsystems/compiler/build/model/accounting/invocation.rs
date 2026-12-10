@@ -426,6 +426,9 @@ impl EvaluationStorageLease {
         cells: u64,
         payload_bytes: u64,
     ) -> Result<(), EvaluationAccountingError> {
+        if cells == 0 && payload_bytes == 0 {
+            return Ok(());
+        }
         if cells > self.cells || payload_bytes > self.payload_bytes {
             return Err(EvaluationAccountingError::LeaseReleaseExceedsReservation);
         }

@@ -55,33 +55,60 @@ pub enum BuildTimeValue {
 }
 
 impl BuildTimeValue {
+    fn leaf_text_bytes(&self) -> Option<u64> {
+        match self {
+            Self::Text(bytes) => u64::try_from(bytes.len()).ok(),
+            Self::StaticCallable {
+                owner,
+                callable,
+                requirement,
+            } => {
+                let bytes = owner
+                    .len()
+                    .checked_add(callable.len())?
+                    .checked_add(requirement.as_deref().map_or(0, str::len))?;
+                u64::try_from(bytes).ok()
+            }
+            Self::LayoutTarget(facts) => u64::try_from(facts.profile.len()).ok(),
+            Self::Unit
+            | Self::Int(_)
+            | Self::Bool(_)
+            | Self::Float(_)
+            | Self::UndeterminedNaN(_)
+            | Self::Struct { .. }
+            | Self::Case { .. }
+            | Self::Array(_) => Some(0),
+        }
+    }
+
+    fn seed_children(&self) -> Option<Vec<&Self>> {
+        match self {
+            Self::Struct { fields, .. }
+            | Self::Case {
+                payload: fields, ..
+            } if !fields.is_empty() => {
+                let mut stack = Vec::with_capacity(fields.len());
+                for (_, child) in fields {
+                    stack.push(child);
+                }
+                Some(stack)
+            }
+            Self::Array(elements) if !elements.is_empty() => Some(elements.iter().collect()),
+            _ => None,
+        }
+    }
+
     /// Computes `(retained_cell_count, retained_text_byte_count)` in a single
     /// iterative pass over the value tree without recursion stack growth.
     pub fn retained_counts(&self) -> Option<(u64, u64)> {
-        let mut cells = 0u64;
+        let Some(mut stack) = self.seed_children() else {
+            return Some((1, self.leaf_text_bytes()?));
+        };
+        let mut cells = 1u64;
         let mut text_bytes = 0u64;
-        let mut stack = vec![self];
         while let Some(value) = stack.pop() {
             cells = cells.checked_add(1)?;
             match value {
-                Self::Text(bytes) => {
-                    text_bytes = text_bytes.checked_add(u64::try_from(bytes.len()).ok()?)?;
-                }
-                Self::StaticCallable {
-                    owner,
-                    callable,
-                    requirement,
-                } => {
-                    let bytes = owner
-                        .len()
-                        .checked_add(callable.len())?
-                        .checked_add(requirement.as_deref().map_or(0, str::len))?;
-                    text_bytes = text_bytes.checked_add(u64::try_from(bytes).ok()?)?;
-                }
-                Self::LayoutTarget(facts) => {
-                    text_bytes =
-                        text_bytes.checked_add(u64::try_from(facts.profile.len()).ok()?)?;
-                }
                 Self::Struct { fields, .. }
                 | Self::Case {
                     payload: fields, ..
@@ -94,19 +121,19 @@ impl BuildTimeValue {
                 Self::Array(elements) => {
                     stack.extend(elements.iter());
                 }
-                Self::Unit
-                | Self::Int(_)
-                | Self::Bool(_)
-                | Self::Float(_)
-                | Self::UndeterminedNaN(_) => {}
+                leaf => {
+                    text_bytes = text_bytes.checked_add(leaf.leaf_text_bytes()?)?;
+                }
             }
         }
         Some((cells, text_bytes))
     }
 
     pub fn retained_cell_count(&self) -> Option<u64> {
-        let mut cells = 0u64;
-        let mut stack = vec![self];
+        let Some(mut stack) = self.seed_children() else {
+            return Some(1);
+        };
+        let mut cells = 1u64;
         while let Some(value) = stack.pop() {
             cells = cells.checked_add(1)?;
             match value {
@@ -136,28 +163,12 @@ impl BuildTimeValue {
     }
 
     pub fn retained_text_byte_count(&self) -> Option<u64> {
+        let Some(mut stack) = self.seed_children() else {
+            return self.leaf_text_bytes();
+        };
         let mut text_bytes = 0u64;
-        let mut stack = vec![self];
         while let Some(value) = stack.pop() {
             match value {
-                Self::Text(bytes) => {
-                    text_bytes = text_bytes.checked_add(u64::try_from(bytes.len()).ok()?)?;
-                }
-                Self::StaticCallable {
-                    owner,
-                    callable,
-                    requirement,
-                } => {
-                    let bytes = owner
-                        .len()
-                        .checked_add(callable.len())?
-                        .checked_add(requirement.as_deref().map_or(0, str::len))?;
-                    text_bytes = text_bytes.checked_add(u64::try_from(bytes).ok()?)?;
-                }
-                Self::LayoutTarget(facts) => {
-                    text_bytes =
-                        text_bytes.checked_add(u64::try_from(facts.profile.len()).ok()?)?;
-                }
                 Self::Struct { fields, .. }
                 | Self::Case {
                     payload: fields, ..
@@ -170,11 +181,9 @@ impl BuildTimeValue {
                 Self::Array(elements) => {
                     stack.extend(elements.iter());
                 }
-                Self::Unit
-                | Self::Int(_)
-                | Self::Bool(_)
-                | Self::Float(_)
-                | Self::UndeterminedNaN(_) => {}
+                leaf => {
+                    text_bytes = text_bytes.checked_add(leaf.leaf_text_bytes()?)?;
+                }
             }
         }
         Some(text_bytes)
