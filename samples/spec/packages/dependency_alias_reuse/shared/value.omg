@@ -1,0 +1,4 @@
+public machine value(
+) -> u64 {
+    17u64
+}

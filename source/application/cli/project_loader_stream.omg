@@ -787,20 +787,9 @@ public machine register_build_deps(
             true -> |pl_deps|::pool_append(pool, @dbuf[0..p2]),
             _ -> |pl_pool|::POOL_CAP
         };
-        let e_al_s: u64 = deps.entries[i].alias_start;
-        let e_al_l: u64 = deps.entries[i].alias_len;
-        let use_al: bool = e_al_l > 0 && e_al_s < |pl_pool|::POOL_CAP;
-        let raw_ns: u64 = match use_al {
-            true -> e_al_s,
-            _ -> ns
-        };
-        let reg_nl: u64 = match use_al {
-            true -> e_al_l,
-            _ -> nl
-        };
-        let reg_ns: u64 = pool_copy_span_to_meta(pool, raw_ns, reg_nl);
-        transition p2 <= |pl_pool|::PATH_BUF_CAP && ds < |pl_pool|::POOL_CAP && reg_ns < |pl_pool|::POOL_CAP {
-            true -> blocks? commit_pkg(pool, parent_pid, rds, rdl, deps, depth, i, reg_ns, reg_nl, ds, p2, 1, ts, prog),
+        let package_name: u64 = pool_copy_span_to_meta(pool, ns, nl);
+        transition p2 <= |pl_pool|::PATH_BUF_CAP && ds < |pl_pool|::POOL_CAP && package_name < |pl_pool|::POOL_CAP {
+            true -> blocks? commit_pkg(pool, parent_pid, rds, rdl, deps, depth, i, package_name, nl, ds, p2, 1, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
         }
     }
@@ -884,6 +873,7 @@ public machine register_build_deps(
         }
     }
 
+    // Package storage keeps its declared name. Only this requester edge uses the explicit alias.
     machine link_existing(
         pool: @mutable |pl_pool|::ProjectPool,
         parent_pid: u16,
@@ -975,32 +965,21 @@ public machine register_build_deps(
                 dep_parse_ok = false;
             }
         };
-        let e_al_s: u64 = deps.entries[i].alias_start;
-        let e_al_l: u64 = deps.entries[i].alias_len;
-        let use_al: bool = e_al_l > 0 && e_al_s < |pl_pool|::POOL_CAP;
         let fallback_base: u64 = |pl_pool|::path_dir_len(@pool.buf[ds..ds + dl]);
-        let raw_ns: u64 = match use_al {
-            true -> e_al_s,
+        let raw_ns: u64 = match pinfo.has_pkg_name {
+            true -> pinfo.pkg_name_s,
             _ ->
-                match pinfo.has_pkg_name {
-                    true -> pinfo.pkg_name_s,
-                    _ ->
-                        match fallback_base <= dl {
-                            true -> ds + fallback_base,
-                            _ -> |pl_pool|::POOL_CAP
-                        }
+                match fallback_base <= dl {
+                    true -> ds + fallback_base,
+                    _ -> |pl_pool|::POOL_CAP
                 }
         };
-        let nl: u64 = match use_al {
-            true -> e_al_l,
+        let nl: u64 = match pinfo.has_pkg_name {
+            true -> pinfo.pkg_name_l,
             _ ->
-                match pinfo.has_pkg_name {
-                    true -> pinfo.pkg_name_l,
-                    _ ->
-                        match fallback_base <= dl {
-                            true -> dl - fallback_base,
-                            _ -> 0
-                        }
+                match fallback_base <= dl {
+                    true -> dl - fallback_base,
+                    _ -> 0
                 }
         };
         let ns: u64 = pool_copy_span_to_meta(pool, raw_ns, nl);
@@ -1035,9 +1014,8 @@ public machine register_build_deps(
             true -> |pl_pool|::add_pkg_root(pool, ns, nl, ds, dl, 0),
             _ -> |arena|::PKG_INVALID
         };
-        let reg_ok: bool = pid != |arena|::PKG_INVALID && |arena|::register_pkg_dep(prog, parent_pid, pid, ns, nl, 0);
-        transition reg_ok {
-            true -> blocks? walk(pool, parent_pid, rds, rdl, deps, depth, i + 1, ts, prog),
+        transition pid != |arena|::PKG_INVALID && (pid as u64) < |pl_pool|::MAX_PKG_ROOTS {
+            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, depth, i, pid, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
         }
     }
@@ -1072,9 +1050,8 @@ public machine register_build_deps(
                     _ -> |arena|::PKG_INVALID
                 }
         };
-        let reg_ok: bool = pid != |arena|::PKG_INVALID && |arena|::register_pkg_dep(prog, parent_pid, pid, ns, nl, 0);
-        transition reg_ok {
-            true -> blocks? walk(pool, parent_pid, rds, rdl, deps, depth, i + 1, ts, prog),
+        transition pid != |arena|::PKG_INVALID && (pid as u64) < |pl_pool|::MAX_PKG_ROOTS {
+            true -> blocks? link_existing(pool, parent_pid, rds, rdl, deps, depth, i, pid, ts, prog),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
         }
     }
