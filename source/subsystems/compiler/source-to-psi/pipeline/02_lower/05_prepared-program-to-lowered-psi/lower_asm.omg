@@ -16,33 +16,33 @@ const MAX_ASM_INSTS: u64 = 64;
 const MAX_ASM_REGS: u64 = 36;
 const MAX_FIXUPS: u64 = 32;
 
-const BIT_RFLAGS: u64 = 65536u64;      // 1 << 16
-const BIT_NZCV: u64   = 8589934592u64; // 1 << 33
+const BIT_RFLAGS: u64 = 65536u64; // 1 << 16
+const BIT_NZCV: u64 = 8589934592u64; // 1 << 33
 const BIT_PUSHFQ_CLOB: u64 = 33792u64; // (1<<10) | (1<<15) (r10, r15)
 
-const AI_NOP: u8    = 1;
+const AI_NOP: u8 = 1;
 const AI_LFENCE: u8 = 2;
 const AI_SFENCE: u8 = 3;
 const AI_MFENCE: u8 = 4;
-const AI_DMB: u8    = 5;
-const AI_MOV: u8    = 6;
-const AI_LDR: u8    = 7;
-const AI_ADD: u8    = 8;
-const AI_SUB: u8    = 9;
-const AI_SUBS: u8   = 10;
-const AI_ADDS: u8   = 11;
-const AI_CMP: u8    = 12;
-const AI_TEST: u8   = 13;
+const AI_DMB: u8 = 5;
+const AI_MOV: u8 = 6;
+const AI_LDR: u8 = 7;
+const AI_ADD: u8 = 8;
+const AI_SUB: u8 = 9;
+const AI_SUBS: u8 = 10;
+const AI_ADDS: u8 = 11;
+const AI_CMP: u8 = 12;
+const AI_TEST: u8 = 13;
 const AI_PUSHFQ: u8 = 14;
-const AI_POPFQ: u8  = 15;
+const AI_POPFQ: u8 = 15;
 
-const AT_EXIT: u8       = 0;
-const AT_JMP: u8        = 1;
+const AT_EXIT: u8 = 0;
+const AT_JMP: u8 = 1;
 const AT_TRANSITION: u8 = 2;
-const AT_CBR_Z: u8      = 3;
-const AT_CBR_NZ: u8     = 4;
+const AT_CBR_Z: u8 = 3;
+const AT_CBR_NZ: u8 = 4;
 
-const FM_ZERO: u8    = 1;
+const FM_ZERO: u8 = 1;
 const FM_EQ_PAIR: u8 = 2;
 
 data RegInfo [copy] {
@@ -54,7 +54,7 @@ data RegInfo [copy] {
 
 data AsmInst [copy] {
     op: u8;
-    flags: u8;       // bit 0: dst has `[idx]`
+    flags: u8; // bit 0: dst has `[idx]`
     tok: u16;
     dst_tok: u16;
     dst_idx_tok: u16;
@@ -152,77 +152,154 @@ data ReadOpndRes [copy] {
 
 // --- O(1)-path scalar & span helpers ---
 
-machine bit_if(cond: bool, val: u64) -> u64 terminates? {
-    match cond { true -> val, _ -> 0u64 }
+machine bit_if(
+    cond: bool,
+    val: u64
+) -> u64
+    terminates?
+{
+    match cond {
+        true -> val,
+        _ -> 0u64
+    }
 }
 
-machine u64_if(cond: bool, a: u64, b: u64) -> u64 terminates? {
-    match cond { true -> a, _ -> b }
+machine u64_if(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    match cond {
+        true -> a,
+        _ -> b
+    }
 }
 
-machine u16_if(cond: bool, a: u16, b: u16) -> u16 terminates? {
-    match cond { true -> a, _ -> b }
+machine u16_if(
+    cond: bool,
+    a: u16,
+    b: u16
+) -> u16
+    terminates?
+{
+    match cond {
+        true -> a,
+        _ -> b
+    }
 }
 
-machine span2(src: @[u8], s: u64, l: u64, b0: u8, b1: u8) -> bool terminates? {
+machine span2(
+    src: @[u8],
+    s: u64,
+    l: u64,
+    b0: u8,
+    b1: u8
+) -> bool
+    terminates?
+{
     l == 2 && src.length >= 2 && s <= src.length - 2 && src[s] == b0 && src[s + 1] == b1
 }
 
-machine span3(src: @[u8], s: u64, l: u64, b0: u8, b1: u8, b2: u8) -> bool terminates? {
+machine span3(
+    src: @[u8],
+    s: u64,
+    l: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> bool
+    terminates?
+{
     l == 3 && src.length >= 3 && s <= src.length - 3 && src[s] == b0 && src[s + 1] == b1 && src[s + 2] == b2
 }
 
-machine span4(src: @[u8], s: u64, l: u64, b0: u8, b1: u8, b2: u8, b3: u8) -> bool terminates? {
+machine span4(
+    src: @[u8],
+    s: u64,
+    l: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> bool
+    terminates?
+{
     l == 4 && src.length >= 4 && s <= src.length - 4 && src[s] == b0 && src[s + 1] == b1 && src[s + 2] == b2 && src[s + 3] == b3
 }
 
-machine reg_none() -> RegInfo terminates? {
+machine reg_none(
+) -> RegInfo
+    terminates?
+{
     RegInfo { id: 0, is_arm: 0, clob_bit: 0, ty: |fir|::TY_NONE }
 }
 
-machine lookup_x86_3(b1: u8, b2: u8, ty: u16) -> RegInfo terminates? {
+machine lookup_x86_3(
+    b1: u8,
+    b2: u8,
+    ty: u16
+) -> RegInfo
+    terminates?
+{
     match b2 {
-        120 -> match b1 {
-            97  -> RegInfo { id: 1, is_arm: 0, clob_bit: 1u64, ty: ty },
-            98  -> RegInfo { id: 2, is_arm: 0, clob_bit: 2u64, ty: ty },
-            99  -> RegInfo { id: 3, is_arm: 0, clob_bit: 4u64, ty: ty },
-            100 -> RegInfo { id: 4, is_arm: 0, clob_bit: 8u64, ty: ty },
-            _   -> reg_none()
-        },
-        105 -> match b1 {
-            115 -> RegInfo { id: 5, is_arm: 0, clob_bit: 16u64, ty: ty },
-            100 -> RegInfo { id: 6, is_arm: 0, clob_bit: 32u64, ty: ty },
-            _   -> reg_none()
-        },
-        112 -> match b1 {
-            98  -> RegInfo { id: 7, is_arm: 0, clob_bit: 64u64, ty: ty },
-            115 -> RegInfo { id: 8, is_arm: 0, clob_bit: 128u64, ty: ty },
-            _   -> reg_none()
-        },
+        120 ->
+            match b1 {
+                97 -> RegInfo { id: 1, is_arm: 0, clob_bit: 1u64, ty: ty },
+                98 -> RegInfo { id: 2, is_arm: 0, clob_bit: 2u64, ty: ty },
+                99 -> RegInfo { id: 3, is_arm: 0, clob_bit: 4u64, ty: ty },
+                100 -> RegInfo { id: 4, is_arm: 0, clob_bit: 8u64, ty: ty },
+                _ -> reg_none()
+            },
+        105 ->
+            match b1 {
+                115 -> RegInfo { id: 5, is_arm: 0, clob_bit: 16u64, ty: ty },
+                100 -> RegInfo { id: 6, is_arm: 0, clob_bit: 32u64, ty: ty },
+                _ -> reg_none()
+            },
+        112 ->
+            match b1 {
+                98 -> RegInfo { id: 7, is_arm: 0, clob_bit: 64u64, ty: ty },
+                115 -> RegInfo { id: 8, is_arm: 0, clob_bit: 128u64, ty: ty },
+                _ -> reg_none()
+            },
         _ -> reg_none()
     }
 }
 
-machine lookup_x86_2(b0: u8, b1: u8) -> RegInfo terminates? {
+machine lookup_x86_2(
+    b0: u8,
+    b1: u8
+) -> RegInfo
+    terminates?
+{
     let ty: u16 = match b1 {
         120 -> |fir|::TY_U16,
         108 -> |fir|::TY_U8,
         _ -> |fir|::TY_NONE
     };
     transition ty != |fir|::TY_NONE {
-        true -> match b0 {
-            97  -> RegInfo { id: 1, is_arm: 0, clob_bit: 1u64, ty: ty },
-            98  -> RegInfo { id: 2, is_arm: 0, clob_bit: 2u64, ty: ty },
-            99  -> RegInfo { id: 3, is_arm: 0, clob_bit: 4u64, ty: ty },
-            100 -> RegInfo { id: 4, is_arm: 0, clob_bit: 8u64, ty: ty },
-            _   -> reg_none()
-        },
+        true ->
+            match b0 {
+                97 -> RegInfo { id: 1, is_arm: 0, clob_bit: 1u64, ty: ty },
+                98 -> RegInfo { id: 2, is_arm: 0, clob_bit: 2u64, ty: ty },
+                99 -> RegInfo { id: 3, is_arm: 0, clob_bit: 4u64, ty: ty },
+                100 -> RegInfo { id: 4, is_arm: 0, clob_bit: 8u64, ty: ty },
+                _ -> reg_none()
+            },
         _ -> reg_none()
     }
 }
 
-machine lookup_x86_rnum(src: @[u8], s: u64, l: u64) -> RegInfo
-requires src.length >= 2, s <= src.length - 2, l >= 2, l <= src.length - s terminates? {
+machine lookup_x86_rnum(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> RegInfo
+    requires src.length >= 2, s <= src.length - 2, l >= 2, l <= src.length - s
+    terminates?
+{
     let d1: u8 = src[s + 1];
     let last_i: u64 = s + (l - 1);
     let is_d: bool = l >= 3 && last_i < src.length && src[last_i] == 100;
@@ -230,82 +307,126 @@ requires src.length >= 2, s <= src.length - 2, l >= 2, l <= src.length - s termi
     let ty: u16 = u16_if(is_d, |fir|::TY_U32, |fir|::TY_U64);
     let num: u64 = match dl == 2 && d1 >= 56 && d1 <= 57 {
         true -> (d1 - 48) as u64,
-        _ -> match dl == 3 && l >= 3 && src.length >= 3 && s <= src.length - 3 && d1 == 49 && src[s + 2] >= 48 && src[s + 2] <= 53 {
-            true -> (10u64 + ((src[s + 2] - 48) as u64)),
-            _ -> 99
-        }
+        _ ->
+            match dl == 3 && l >= 3 && src.length >= 3 && s <= src.length - 3 && d1 == 49 && src[s + 2] >= 48 && src[s + 2] <= 53 {
+                true -> (10u64 + ((src[s + 2] - 48) as u64)),
+                _ -> 99
+            }
     };
     transition num >= 8 && num <= 15 {
-        true -> RegInfo { id: (num + 1) as u8, is_arm: 0, clob_bit: 1u64 << num, ty: ty },
+        true -> RegInfo {
+                id: (num + 1) as u8,
+                is_arm: 0,
+                clob_bit: 1u64 << num,
+                ty: ty
+            },
         _ -> reg_none()
     }
 }
 
-machine lookup_arm_reg(src: @[u8], s: u64, l: u64, is_x: bool) -> RegInfo
-requires src.length >= 2, s <= src.length - 2, l >= 2, l <= src.length - s terminates? {
+machine lookup_arm_reg(
+    src: @[u8],
+    s: u64,
+    l: u64,
+    is_x: bool
+) -> RegInfo
+    requires src.length >= 2, s <= src.length - 2, l >= 2, l <= src.length - s
+    terminates?
+{
     let d1: u8 = src[s + 1];
     let num: u64 = match l == 2 && d1 >= 48 && d1 <= 57 {
         true -> (d1 - 48) as u64,
-        _ -> match l == 3 && src.length >= 3 && s <= src.length - 3 && d1 == 49 && src[s + 2] >= 48 && src[s + 2] <= 53 {
-            true -> (10u64 + ((src[s + 2] - 48) as u64)),
-            _ -> 99
-        }
+        _ ->
+            match l == 3 && src.length >= 3 && s <= src.length - 3 && d1 == 49 && src[s + 2] >= 48 && src[s + 2] <= 53 {
+                true -> (10u64 + ((src[s + 2] - 48) as u64)),
+                _ -> 99
+            }
     };
     let ty: u16 = u16_if(is_x, |fir|::TY_U64, |fir|::TY_U32);
     transition num <= 15 {
-        true -> RegInfo { id: (18 + num) as u8, is_arm: 1, clob_bit: 1u64 << (17 + num), ty: ty },
+        true -> RegInfo {
+                id: (18 + num) as u8,
+                is_arm: 1,
+                clob_bit: 1u64 << (17 + num),
+                ty: ty
+            },
         _ -> reg_none()
     }
 }
 
-machine lookup_reg_info(src: @[u8], s: u64, l: u64) -> RegInfo terminates? {
+machine lookup_reg_info(
+    src: @[u8],
+    s: u64,
+    l: u64
+) -> RegInfo
+    terminates?
+{
     transition src.length >= 2 && l >= 2 && l <= 6 && s <= src.length - 2 && l <= src.length - s {
         true -> dispatch_b0(src, s, l),
         _ -> reg_none()
     }
-    machine dispatch_b0(src: @[u8], s: u64, l: u64) -> RegInfo
-    requires src.length >= 2, s <= src.length - 2, l >= 2, l <= src.length - s terminates? {
+    machine dispatch_b0(
+        src: @[u8],
+        s: u64,
+        l: u64
+    ) -> RegInfo
+        requires src.length >= 2, s <= src.length - 2, l >= 2, l <= src.length - s
+        terminates?
+    {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         match b0 {
-            114 -> match l == 3 && src.length >= 3 && s <= src.length - 3 && b1 >= 97 {
-                true -> lookup_x86_3(b1, src[s + 2], |fir|::TY_U64),
-                _ -> match |lcor|::span_eq(src, s, l, "rflags") {
-                    true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
-                    _ -> lookup_x86_rnum(src, s, l)
-                }
-            },
-            101 -> match l == 3 && src.length >= 3 && s <= src.length - 3 {
-                true -> lookup_x86_3(b1, src[s + 2], |fir|::TY_U32),
-                _ -> match |lcor|::span_eq(src, s, l, "eflags") {
+            114 ->
+                match l == 3 && src.length >= 3 && s <= src.length - 3 && b1 >= 97 {
+                    true -> lookup_x86_3(b1, src[s + 2], |fir|::TY_U64),
+                    _ ->
+                        match |lcor|::span_eq(src, s, l, "rflags") {
+                            true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
+                            _ -> lookup_x86_rnum(src, s, l)
+                        }
+                },
+            101 ->
+                match l == 3 && src.length >= 3 && s <= src.length - 3 {
+                    true -> lookup_x86_3(b1, src[s + 2], |fir|::TY_U32),
+                    _ ->
+                        match |lcor|::span_eq(src, s, l, "eflags") {
+                            true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
+                            _ -> reg_none()
+                        }
+                },
+            102 ->
+                match |lcor|::span_eq(src, s, l, "flags") {
                     true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
                     _ -> reg_none()
-                }
-            },
-            102 -> match |lcor|::span_eq(src, s, l, "flags") {
-                true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
-                _ -> reg_none()
-            },
-            110 -> match |lcor|::span_eq(src, s, l, "nzcv") {
-                true -> RegInfo { id: 34, is_arm: 1, clob_bit: BIT_NZCV, ty: |fir|::TY_U64 },
-                _ -> reg_none()
-            },
+                },
+            110 ->
+                match |lcor|::span_eq(src, s, l, "nzcv") {
+                    true -> RegInfo { id: 34, is_arm: 1, clob_bit: BIT_NZCV, ty: |fir|::TY_U64 },
+                    _ -> reg_none()
+                },
             120 -> lookup_arm_reg(src, s, l, true),
             119 -> lookup_arm_reg(src, s, l, false),
-            _ -> match l == 2 { true -> lookup_x86_2(b0, b1), _ -> reg_none() }
+            _ ->
+                match l == 2 {
+                    true -> lookup_x86_2(b0, b1),
+                    _ -> reg_none()
+                }
         }
     }
 }
 
 // --- Clause & Header Parsing (flat helpers) ---
 
-machine scan_clause_expr_end(ts: @|lex|::TokenStream, i: u64, depth: u64) -> u64 terminates? {
+machine scan_clause_expr_end(
+    ts: @|lex|::TokenStream,
+    i: u64,
+    depth: u64
+) -> u64
+    terminates?
+{
     let k: u16 = |lcor|::tok_kind(ts, i);
-    let stop: bool = depth == 0 && (
-        k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES
-        || k == |lex|::TOK_CLOBBERS || k == |lex|::TOK_TERMINATES
-        || k == |lex|::TOK_LBRACE || k == |lex|::TOK_EOF
-    );
+    let stop: bool = depth == 0 && (k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES || k == |lex|::TOK_CLOBBERS || k == |lex|::TOK_TERMINATES
+        || k == |lex|::TOK_LBRACE || k == |lex|::TOK_EOF);
     transition {
         i >= 4094 || i > ts.count || stop -> i,
         (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 32 -> scan_clause_expr_end(ts, i + 1, depth + 1),
@@ -314,8 +435,15 @@ machine scan_clause_expr_end(ts: @|lex|::TokenStream, i: u64, depth: u64) -> u64
     }
 }
 
-machine parse_clobbers_clause(src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64) -> ClobParseRes
-requires i < 4094 terminates? {
+machine parse_clobbers_clause(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64
+) -> ClobParseRes
+    requires i < 4094
+    terminates?
+{
     let k0: u16 = |lcor|::tok_kind(ts, i);
     let is_none: bool = k0 == |lex|::TOK_IDENT && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i), "none");
     transition {
@@ -323,8 +451,16 @@ requires i < 4094 terminates? {
         k0 == |lex|::TOK_IDENT -> walk_regs(src, ts, i, base, 0),
         _ -> ClobParseRes { ok: false, mask: 0, next_tok: 0 }
     }
-    machine walk_regs(src: @[u8], ts: @|lex|::TokenStream, cur: u64, base: u64, acc: u64) -> ClobParseRes
-    requires cur < 4094 terminates? {
+    machine walk_regs(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        base: u64,
+        acc: u64
+    ) -> ClobParseRes
+        requires cur < 4094
+        terminates?
+    {
         let k: u16 = |lcor|::tok_kind(ts, cur);
         let ri: RegInfo = match k == |lex|::TOK_IDENT {
             true -> lookup_reg_info(src, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur)),
@@ -341,9 +477,17 @@ requires i < 4094 terminates? {
 }
 
 machine parse_asm_clauses(
-    src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64, is_outer: bool, blk_idx: u64, reg: @mutable AsmRegion
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    is_outer: bool,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
 ) -> u64
-requires blk_idx < MAX_ASM_BLKS terminates? {
+    requires blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let k: u16 = |lcor|::tok_kind(ts, i);
     transition {
         i >= 4094 || i > ts.count -> 0,
@@ -353,8 +497,13 @@ requires blk_idx < MAX_ASM_BLKS terminates? {
             transition end_i > i + 1 {
                 true -> {
                     match is_outer {
-                        true -> { reg.has_hdr_req = 1; reg.hdr_req_tok = (i + 1) as u16; },
-                        _ -> { reg.blks[blk_idx].req_tok = (i + 1) as u16; }
+                        true -> {
+                            reg.has_hdr_req = 1;
+                            reg.hdr_req_tok = (i + 1) as u16;
+                        },
+                        _ -> {
+                            reg.blks[blk_idx].req_tok = (i + 1) as u16;
+                        }
                     };
                     parse_asm_clauses(src, ts, end_i, base, is_outer, blk_idx, reg)
                 },
@@ -366,8 +515,13 @@ requires blk_idx < MAX_ASM_BLKS terminates? {
             transition end_i > i + 1 {
                 true -> {
                     match is_outer {
-                        true -> { reg.has_hdr_ens = 1; reg.hdr_ens_tok = (i + 1) as u16; },
-                        _ -> { reg.blks[blk_idx].ens_tok = (i + 1) as u16; }
+                        true -> {
+                            reg.has_hdr_ens = 1;
+                            reg.hdr_ens_tok = (i + 1) as u16;
+                        },
+                        _ -> {
+                            reg.blks[blk_idx].ens_tok = (i + 1) as u16;
+                        }
                     };
                     parse_asm_clauses(src, ts, end_i, base, is_outer, blk_idx, reg)
                 },
@@ -379,16 +533,21 @@ requires blk_idx < MAX_ASM_BLKS terminates? {
             transition cr.ok {
                 true -> {
                     match is_outer {
-                        true -> { reg.has_hdr_clob = 1; reg.hdr_clobbers = cr.mask; },
-                        _ -> { reg.blks[blk_idx].has_clobbers = 1; reg.blks[blk_idx].decl_clobbers = cr.mask; }
+                        true -> {
+                            reg.has_hdr_clob = 1;
+                            reg.hdr_clobbers = cr.mask;
+                        },
+                        _ -> {
+                            reg.blks[blk_idx].has_clobbers = 1;
+                            reg.blks[blk_idx].decl_clobbers = cr.mask;
+                        }
                     };
                     parse_asm_clauses(src, ts, cr.next_tok, base, is_outer, blk_idx, reg)
                 },
                 _ -> 0
             }
         },
-        k == |lex|::TOK_TERMINATES && !is_outer && i < 4090 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT
-            && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1), "by") -> {
+        k == |lex|::TOK_TERMINATES && !is_outer && i < 4090 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1), "by") -> {
             let end_i: u64 = scan_clause_expr_end(ts, i + 2, 0);
             transition end_i > i + 2 {
                 true -> {
@@ -404,8 +563,14 @@ requires blk_idx < MAX_ASM_BLKS terminates? {
 
 // --- Flat Instruction & Terminator Parsers ---
 
-machine push_asm_inst(reg: @mutable AsmRegion, blk_idx: u64, ins: AsmInst) -> bool
-requires blk_idx < MAX_ASM_BLKS terminates? {
+machine push_asm_inst(
+    reg: @mutable AsmRegion,
+    blk_idx: u64,
+    ins: AsmInst
+) -> bool
+    requires blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let idx: u64 = reg.inst_count;
     let bc: u16 = reg.blks[blk_idx].inst_count;
     transition idx < MAX_ASM_INSTS && bc < 64 {
@@ -419,7 +584,13 @@ requires blk_idx < MAX_ASM_BLKS terminates? {
     }
 }
 
-machine find_asm_rbracket(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64 terminates? {
+machine find_asm_rbracket(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    depth: u64
+) -> u64
+    terminates?
+{
     let tk: u16 = |lcor|::tok_kind(ts, cur);
     transition {
         cur >= 4094 || cur > ts.count || tk == |lex|::TOK_SEMI || tk == |lex|::TOK_EOF -> 0,
@@ -430,8 +601,15 @@ machine find_asm_rbracket(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64 
     }
 }
 
-machine parse_asm_operand(ts: @|lex|::TokenStream, i: u64, allow_int: bool, allow_idx: bool) -> OpndRes
-requires i < 4094 terminates? {
+machine parse_asm_operand(
+    ts: @|lex|::TokenStream,
+    i: u64,
+    allow_int: bool,
+    allow_idx: bool
+) -> OpndRes
+    requires i < 4094
+    terminates?
+{
     let k: u16 = |lcor|::tok_kind(ts, i);
     let has_lb: bool = allow_idx && k == |lex|::TOK_IDENT && i < 4090 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET;
     transition {
@@ -439,17 +617,40 @@ requires i < 4094 terminates? {
         has_lb -> {
             let rb: u64 = find_asm_rbracket(ts, i + 2, 0);
             match rb > i + 2 && rb < 4094 {
-                true -> OpndRes { ok: true, base_tok: i as u16, idx_tok: (i + 2) as u16, has_idx: 1, next_tok: rb + 1 },
+                true -> OpndRes {
+                        ok: true,
+                        base_tok: i as u16,
+                        idx_tok: (i + 2) as u16,
+                        has_idx: 1,
+                        next_tok: rb + 1
+                    },
                 _ -> OpndRes { ok: false, base_tok: 0, idx_tok: 0, has_idx: 0, next_tok: 0 }
             }
         },
-        k == |lex|::TOK_IDENT -> OpndRes { ok: true, base_tok: i as u16, idx_tok: 0, has_idx: 0, next_tok: i + 1 },
-        allow_int && k == |lex|::TOK_INT -> OpndRes { ok: true, base_tok: i as u16, idx_tok: 0, has_idx: 0, next_tok: i + 1 },
+        k == |lex|::TOK_IDENT -> OpndRes {
+                ok: true,
+                base_tok: i as u16,
+                idx_tok: 0,
+                has_idx: 0,
+                next_tok: i + 1
+            },
+        allow_int && k == |lex|::TOK_INT -> OpndRes {
+                ok: true,
+                base_tok: i as u16,
+                idx_tok: 0,
+                has_idx: 0,
+                next_tok: i + 1
+            },
         _ -> OpndRes { ok: false, base_tok: 0, idx_tok: 0, has_idx: 0, next_tok: 0 }
     }
 }
 
-machine finish_inst_tok(ts: @|lex|::TokenStream, next_i: u64) -> ParseStepRes terminates? {
+machine finish_inst_tok(
+    ts: @|lex|::TokenStream,
+    next_i: u64
+) -> ParseStepRes
+    terminates?
+{
     let k: u16 = |lcor|::tok_kind(ts, next_i);
     match {
         k == |lex|::TOK_SEMI && next_i < 4094 -> ParseStepRes { ok: true, next_tok: next_i + 1, ended: 0 },
@@ -459,18 +660,26 @@ machine finish_inst_tok(ts: @|lex|::TokenStream, next_i: u64) -> ParseStepRes te
 }
 
 machine parse_cond_jump_step(
-    ts: @|lex|::TokenStream, cur: u64, tgt_i: u64, is_nz: bool, blk_idx: u64, reg: @mutable AsmRegion
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    tgt_i: u64,
+    is_nz: bool,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
 ) -> ParseStepRes
-requires cur < 4094, blk_idx < MAX_ASM_BLKS terminates? {
-    let ok_t: bool = tgt_i < 4088
-        && |lcor|::tok_kind(ts, tgt_i) == |lex|::TOK_IDENT
-        && |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_SEMI
-        && |lcor|::tok_kind(ts, tgt_i + 2) == |lex|::TOK_TRANSITION
-        && |lcor|::tok_kind(ts, tgt_i + 3) == |lex|::TOK_ARROW
-        && |lcor|::tok_kind(ts, tgt_i + 4) == |lex|::TOK_IDENT;
+    requires cur < 4094, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
+    let ok_t: bool = tgt_i < 4088 && |lcor|::tok_kind(ts, tgt_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_SEMI && |lcor|::tok_kind(
+        ts,
+        tgt_i + 2
+    ) == |lex|::TOK_TRANSITION && |lcor|::tok_kind(ts, tgt_i + 3) == |lex|::TOK_ARROW && |lcor|::tok_kind(ts, tgt_i + 4) == |lex|::TOK_IDENT;
     transition ok_t {
         true -> {
-            reg.blks[blk_idx].term_kind = match is_nz { true -> AT_CBR_NZ, _ -> AT_CBR_Z };
+            reg.blks[blk_idx].term_kind = match is_nz {
+                true -> AT_CBR_NZ,
+                _ -> AT_CBR_Z
+            };
             reg.blks[blk_idx].term_tok = cur as u16;
             reg.blks[blk_idx].tgt1_name_tok = tgt_i as u16;
             reg.blks[blk_idx].tgt2_name_tok = (tgt_i + 4) as u16;
@@ -481,10 +690,29 @@ requires cur < 4094, blk_idx < MAX_ASM_BLKS terminates? {
     }
 }
 
+machine scan_asm_field_suffix(
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> u64
+    terminates?
+{
+    transition i < 4092 && |lcor|::tok_kind(ts, i) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, i + 1)) {
+        true -> scan_asm_field_suffix(ts, i + 2),
+        false -> i
+    }
+}
+
 machine parse_2op_step(
-    ts: @|lex|::TokenStream, cur: u64, op: u8, allow_dst_idx: bool, blk_idx: u64, reg: @mutable AsmRegion
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    op: u8,
+    allow_dst_idx: bool,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
 ) -> ParseStepRes
-requires cur < 4093, blk_idx < MAX_ASM_BLKS terminates? {
+    requires cur < 4093, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let d: OpndRes = parse_asm_operand(ts, cur + 1, false, allow_dst_idx);
     let has_c: bool = d.ok && d.next_tok < 4092 && |lcor|::tok_kind(ts, d.next_tok) == |lex|::TOK_COMMA;
     let s1: OpndRes = match has_c {
@@ -492,19 +720,34 @@ requires cur < 4093, blk_idx < MAX_ASM_BLKS terminates? {
         _ -> OpndRes { ok: false, base_tok: 0, idx_tok: 0, has_idx: 0, next_tok: 0 }
     };
     let ins: AsmInst = AsmInst {
-        op: op, flags: d.has_idx, tok: cur as u16,
-        dst_tok: d.base_tok, dst_idx_tok: d.idx_tok, src1_tok: s1.base_tok, src2_tok: 0
+        op: op,
+        flags: d.has_idx,
+        tok: cur as u16,
+        dst_tok: d.base_tok,
+        dst_idx_tok: d.idx_tok,
+        src1_tok: s1.base_tok,
+        src2_tok: 0
+    };
+    let end_src: u64 = match op == AI_MOV && s1.ok && |lcor|::tok_kind(ts, s1.base_tok as u64) == |lex|::TOK_IDENT {
+        true -> scan_asm_field_suffix(ts, s1.next_tok),
+        false -> s1.next_tok
     };
     transition s1.ok && push_asm_inst(reg, blk_idx, ins) {
-        true -> finish_inst_tok(ts, s1.next_tok),
+        true -> finish_inst_tok(ts, end_src),
         _ -> ParseStepRes { ok: false, next_tok: 0, ended: 0 }
     }
 }
 
 machine parse_3op_step(
-    ts: @|lex|::TokenStream, cur: u64, op: u8, blk_idx: u64, reg: @mutable AsmRegion
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    op: u8,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
 ) -> ParseStepRes
-requires cur < 4093, blk_idx < MAX_ASM_BLKS terminates? {
+    requires cur < 4093, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let d: OpndRes = parse_asm_operand(ts, cur + 1, false, false);
     let c1: bool = d.ok && d.next_tok < 4090 && |lcor|::tok_kind(ts, d.next_tok) == |lex|::TOK_COMMA;
     let s1: OpndRes = match c1 {
@@ -517,8 +760,13 @@ requires cur < 4093, blk_idx < MAX_ASM_BLKS terminates? {
         _ -> OpndRes { ok: false, base_tok: 0, idx_tok: 0, has_idx: 0, next_tok: 0 }
     };
     let ins: AsmInst = AsmInst {
-        op: op, flags: 0, tok: cur as u16,
-        dst_tok: d.base_tok, dst_idx_tok: 0, src1_tok: s1.base_tok, src2_tok: s2.base_tok
+        op: op,
+        flags: 0,
+        tok: cur as u16,
+        dst_tok: d.base_tok,
+        dst_idx_tok: 0,
+        src1_tok: s1.base_tok,
+        src2_tok: s2.base_tok
     };
     transition s2.ok && push_asm_inst(reg, blk_idx, ins) {
         true -> finish_inst_tok(ts, s2.next_tok),
@@ -526,40 +774,104 @@ requires cur < 4093, blk_idx < MAX_ASM_BLKS terminates? {
     }
 }
 
-machine parse_0op_step(ts: @|lex|::TokenStream, cur: u64, op: u8, blk_idx: u64, reg: @mutable AsmRegion) -> ParseStepRes
-requires cur < 4093, blk_idx < MAX_ASM_BLKS terminates? {
-    let ins: AsmInst = AsmInst { op: op, flags: 0, tok: cur as u16, dst_tok: 0, dst_idx_tok: 0, src1_tok: 0, src2_tok: 0 };
+machine parse_0op_step(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    op: u8,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
+) -> ParseStepRes
+    requires cur < 4093, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
+    let ins: AsmInst = AsmInst {
+        op: op,
+        flags: 0,
+        tok: cur as u16,
+        dst_tok: 0,
+        dst_idx_tok: 0,
+        src1_tok: 0,
+        src2_tok: 0
+    };
     transition push_asm_inst(reg, blk_idx, ins) {
         true -> finish_inst_tok(ts, cur + 1),
         _ -> ParseStepRes { ok: false, next_tok: 0, ended: 0 }
     }
 }
 
-machine parse_1op_flag_step(ts: @|lex|::TokenStream, cur: u64, op: u8, blk_idx: u64, reg: @mutable AsmRegion) -> ParseStepRes
-requires cur < 4092, blk_idx < MAX_ASM_BLKS terminates? {
+machine parse_1op_flag_step(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    op: u8,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
+) -> ParseStepRes
+    requires cur < 4092, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let ok: bool = |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT;
-    let ins: AsmInst = AsmInst { op: op, flags: 0, tok: cur as u16, dst_tok: (cur + 1) as u16, dst_idx_tok: 0, src1_tok: 0, src2_tok: 0 };
+    let ins: AsmInst = AsmInst {
+        op: op,
+        flags: 0,
+        tok: cur as u16,
+        dst_tok: (cur + 1) as u16,
+        dst_idx_tok: 0,
+        src1_tok: 0,
+        src2_tok: 0
+    };
     transition ok && push_asm_inst(reg, blk_idx, ins) {
-        true -> { reg.uses_rflags = 1; finish_inst_tok(ts, cur + 2) },
+        true -> {
+            reg.uses_rflags = 1;
+            finish_inst_tok(ts, cur + 2)
+        },
         _ -> ParseStepRes { ok: false, next_tok: 0, ended: 0 }
     }
 }
 
-machine parse_dmb_step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, base: u64, blk_idx: u64, reg: @mutable AsmRegion) -> ParseStepRes
-requires cur < 4092, blk_idx < MAX_ASM_BLKS terminates? {
+machine parse_dmb_step(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    base: u64,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
+) -> ParseStepRes
+    requires cur < 4092, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let as_: u64 = |lcor|::tok_abs_start(ts, cur + 1, base);
     let al_: u64 = |lcor|::tok_len(ts, cur + 1);
-    let ok_a: bool = |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
-        && (span2(src, as_, al_, 108, 100) || span2(src, as_, al_, 115, 116) || span2(src, as_, al_, 115, 121));
-    let ins: AsmInst = AsmInst { op: AI_DMB, flags: 0, tok: cur as u16, dst_tok: (cur + 1) as u16, dst_idx_tok: 0, src1_tok: 0, src2_tok: 0 };
+    let ok_a: bool = |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && (span2(src, as_, al_, 108, 100) || span2(src, as_, al_, 115, 116) || span2(
+        src,
+        as_,
+        al_,
+        115,
+        121
+    ));
+    let ins: AsmInst = AsmInst {
+        op: AI_DMB,
+        flags: 0,
+        tok: cur as u16,
+        dst_tok: (cur + 1) as u16,
+        dst_idx_tok: 0,
+        src1_tok: 0,
+        src2_tok: 0
+    };
     transition ok_a && push_asm_inst(reg, blk_idx, ins) {
         true -> finish_inst_tok(ts, cur + 2),
         _ -> ParseStepRes { ok: false, next_tok: 0, ended: 0 }
     }
 }
 
-machine parse_jmp_step(ts: @|lex|::TokenStream, cur: u64, blk_idx: u64, reg: @mutable AsmRegion) -> ParseStepRes
-requires cur < 4092, blk_idx < MAX_ASM_BLKS terminates? {
+machine parse_jmp_step(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
+) -> ParseStepRes
+    requires cur < 4092, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     transition |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT {
         true -> {
             reg.blks[blk_idx].term_kind = AT_JMP;
@@ -572,8 +884,18 @@ requires cur < 4092, blk_idx < MAX_ASM_BLKS terminates? {
     }
 }
 
-machine parse_b_mnemonic(src: @[u8], ts: @|lex|::TokenStream, cur: u64, base: u64, l: u64, blk_idx: u64, reg: @mutable AsmRegion) -> ParseStepRes
-requires cur < 4091, blk_idx < MAX_ASM_BLKS terminates? {
+machine parse_b_mnemonic(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    base: u64,
+    l: u64,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
+) -> ParseStepRes
+    requires cur < 4091, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let is_dot: bool = l == 1 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT;
     let s2: u64 = |lcor|::tok_abs_start(ts, cur + 2, base);
     let l2: u64 = |lcor|::tok_len(ts, cur + 2);
@@ -585,8 +907,18 @@ requires cur < 4091, blk_idx < MAX_ASM_BLKS terminates? {
     }
 }
 
-machine parse_j_mnemonic(src: @[u8], ts: @|lex|::TokenStream, cur: u64, s: u64, l: u64, blk_idx: u64, reg: @mutable AsmRegion) -> ParseStepRes
-requires cur < 4092, blk_idx < MAX_ASM_BLKS terminates? {
+machine parse_j_mnemonic(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    s: u64,
+    l: u64,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
+) -> ParseStepRes
+    requires cur < 4092, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     transition {
         span3(src, s, l, 106, 109, 112) -> parse_jmp_step(ts, cur, blk_idx, reg),
         span2(src, s, l, 106, 122) || span2(src, s, l, 106, 101) -> parse_cond_jump_step(ts, cur, cur + 1, false, blk_idx, reg),
@@ -597,55 +929,91 @@ requires cur < 4092, blk_idx < MAX_ASM_BLKS terminates? {
 
 // O(1) first-byte dispatch for one checked-asm instruction/terminator.
 machine parse_mnemonic_step(
-    src: @[u8], ts: @|lex|::TokenStream, cur: u64, base: u64, blk_idx: u64, reg: @mutable AsmRegion
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    base: u64,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
 ) -> ParseStepRes
-requires cur < 4091, blk_idx < MAX_ASM_BLKS terminates? {
+    requires cur < 4091, blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let s: u64 = |lcor|::tok_abs_start(ts, cur, base);
     let l: u64 = |lcor|::tok_len(ts, cur);
-    let b0: u8 = match l > 0 && s < src.length { true -> src[s], _ -> 0 };
+    let b0: u8 = match l > 0 && s < src.length {
+        true -> src[s],
+        _ -> 0
+    };
     let bad: ParseStepRes = ParseStepRes { ok: false, next_tok: 0, ended: 0 };
     match b0 {
-        98  -> parse_b_mnemonic(src, ts, cur, base, l, blk_idx, reg), // b / b.eq / b.ne
-        106 -> parse_j_mnemonic(src, ts, cur, s, l, blk_idx, reg),    // jmp / jz / je / jnz / jne
-        110 -> match span3(src, s, l, 110, 111, 112) { true -> parse_0op_step(ts, cur, AI_NOP, blk_idx, reg), _ -> bad },
-        108 -> match {
-            span3(src, s, l, 108, 100, 114) -> parse_2op_step(ts, cur, AI_LDR, false, blk_idx, reg),
-            |lcor|::span_eq(src, s, l, "lfence") -> parse_0op_step(ts, cur, AI_LFENCE, blk_idx, reg),
-            _ -> bad
-        },
-        109 -> match {
-            span3(src, s, l, 109, 111, 118) -> parse_2op_step(ts, cur, AI_MOV, true, blk_idx, reg),
-            |lcor|::span_eq(src, s, l, "mfence") -> parse_0op_step(ts, cur, AI_MFENCE, blk_idx, reg),
-            _ -> bad
-        },
-        115 -> match {
-            span3(src, s, l, 115, 117, 98) -> parse_2op_step(ts, cur, AI_SUB, false, blk_idx, reg),
-            span4(src, s, l, 115, 117, 98, 115) -> parse_3op_step(ts, cur, AI_SUBS, blk_idx, reg),
-            |lcor|::span_eq(src, s, l, "sfence") -> parse_0op_step(ts, cur, AI_SFENCE, blk_idx, reg),
-            _ -> bad
-        },
-        97  -> match {
-            span3(src, s, l, 97, 100, 100) -> parse_2op_step(ts, cur, AI_ADD, false, blk_idx, reg),
-            span4(src, s, l, 97, 100, 100, 115) -> parse_3op_step(ts, cur, AI_ADDS, blk_idx, reg),
-            _ -> bad
-        },
-        99  -> match span3(src, s, l, 99, 109, 112) { true -> parse_2op_step(ts, cur, AI_CMP, false, blk_idx, reg), _ -> bad },
-        116 -> match span4(src, s, l, 116, 101, 115, 116) { true -> parse_2op_step(ts, cur, AI_TEST, false, blk_idx, reg), _ -> bad },
-        100 -> match span3(src, s, l, 100, 109, 98) { true -> parse_dmb_step(src, ts, cur, base, blk_idx, reg), _ -> bad },
-        112 -> match {
-            |lcor|::span_eq(src, s, l, "pushfq") -> parse_1op_flag_step(ts, cur, AI_PUSHFQ, blk_idx, reg),
-            |lcor|::span_eq(src, s, l, "popfq") -> parse_1op_flag_step(ts, cur, AI_POPFQ, blk_idx, reg),
-            _ -> bad
-        },
+        98 -> parse_b_mnemonic(src, ts, cur, base, l, blk_idx, reg), // b / b.eq / b.ne
+        106 -> parse_j_mnemonic(src, ts, cur, s, l, blk_idx, reg), // jmp / jz / je / jnz / jne
+        110 ->
+            match span3(src, s, l, 110, 111, 112) {
+                true -> parse_0op_step(ts, cur, AI_NOP, blk_idx, reg),
+                _ -> bad
+            },
+        108 ->
+            match {
+                span3(src, s, l, 108, 100, 114) -> parse_2op_step(ts, cur, AI_LDR, false, blk_idx, reg),
+                |lcor|::span_eq(src, s, l, "lfence") -> parse_0op_step(ts, cur, AI_LFENCE, blk_idx, reg),
+                _ -> bad
+            },
+        109 ->
+            match {
+                span3(src, s, l, 109, 111, 118) -> parse_2op_step(ts, cur, AI_MOV, true, blk_idx, reg),
+                |lcor|::span_eq(src, s, l, "mfence") -> parse_0op_step(ts, cur, AI_MFENCE, blk_idx, reg),
+                _ -> bad
+            },
+        115 ->
+            match {
+                span3(src, s, l, 115, 117, 98) -> parse_2op_step(ts, cur, AI_SUB, false, blk_idx, reg),
+                span4(src, s, l, 115, 117, 98, 115) -> parse_3op_step(ts, cur, AI_SUBS, blk_idx, reg),
+                |lcor|::span_eq(src, s, l, "sfence") -> parse_0op_step(ts, cur, AI_SFENCE, blk_idx, reg),
+                _ -> bad
+            },
+        97 ->
+            match {
+                span3(src, s, l, 97, 100, 100) -> parse_2op_step(ts, cur, AI_ADD, false, blk_idx, reg),
+                span4(src, s, l, 97, 100, 100, 115) -> parse_3op_step(ts, cur, AI_ADDS, blk_idx, reg),
+                _ -> bad
+            },
+        99 ->
+            match span3(src, s, l, 99, 109, 112) {
+                true -> parse_2op_step(ts, cur, AI_CMP, false, blk_idx, reg),
+                _ -> bad
+            },
+        116 ->
+            match span4(src, s, l, 116, 101, 115, 116) {
+                true -> parse_2op_step(ts, cur, AI_TEST, false, blk_idx, reg),
+                _ -> bad
+            },
+        100 ->
+            match span3(src, s, l, 100, 109, 98) {
+                true -> parse_dmb_step(src, ts, cur, base, blk_idx, reg),
+                _ -> bad
+            },
+        112 ->
+            match {
+                |lcor|::span_eq(src, s, l, "pushfq") -> parse_1op_flag_step(ts, cur, AI_PUSHFQ, blk_idx, reg),
+                |lcor|::span_eq(src, s, l, "popfq") -> parse_1op_flag_step(ts, cur, AI_POPFQ, blk_idx, reg),
+                _ -> bad
+            },
         _ -> bad
     }
 }
 
-machine parse_transition_step(ts: @|lex|::TokenStream, cur: u64, blk_idx: u64, reg: @mutable AsmRegion) -> ParseStepRes
-requires blk_idx < MAX_ASM_BLKS terminates? {
-    let ok: bool = cur < 4091
-        && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW
-        && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT;
+machine parse_transition_step(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    blk_idx: u64,
+    reg: @mutable AsmRegion
+) -> ParseStepRes
+    requires blk_idx < MAX_ASM_BLKS
+    terminates?
+{
+    let ok: bool = cur < 4091 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT;
     transition ok {
         true -> {
             reg.blks[blk_idx].term_kind = AT_TRANSITION;
@@ -660,18 +1028,36 @@ requires blk_idx < MAX_ASM_BLKS terminates? {
 
 // Strict 2-state loop parsing outer `{ ... }` and nested `asm machine` blocks.
 machine parse_asm_block_body(
-    src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64, reg: @mutable AsmRegion
-) -> u64 terminates? {
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    reg: @mutable AsmRegion
+) -> u64
+    terminates?
+{
     mutable pstk: [u8; 16];
     walk(src, ts, i, base, 0, 0, @mutable pstk, 0, reg)
 
     machine walk(
-        src: @[u8], ts: @|lex|::TokenStream, cur: u64, base: u64, blk_idx: u64, ended: u8,
-        pstk: @mutable [u8; 16], depth: u64, reg: @mutable AsmRegion
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        base: u64,
+        blk_idx: u64,
+        ended: u8,
+        pstk: @mutable [u8; 16],
+        depth: u64,
+        reg: @mutable AsmRegion
     ) -> u64
-    requires blk_idx < MAX_ASM_BLKS terminates? {
+        requires blk_idx < MAX_ASM_BLKS
+        terminates?
+    {
         let k: u16 = |lcor|::tok_kind(ts, cur);
-        let k1: u16 = match cur < 4091 { true -> |lcor|::tok_kind(ts, cur + 1), _ -> |lex|::TOK_EOF };
+        let k1: u16 = match cur < 4091 {
+            true -> |lcor|::tok_kind(ts, cur + 1),
+            _ -> |lex|::TOK_EOF
+        };
         transition {
             cur >= 4091 || cur > ts.count -> 0,
             k == |lex|::TOK_RBRACE && depth == 0 -> cur,
@@ -687,32 +1073,56 @@ machine parse_asm_block_body(
             ended != 0 -> 0,
             k == |lex|::TOK_TRANSITION -> {
                 let r: ParseStepRes = parse_transition_step(ts, cur, blk_idx, reg);
-                transition r.ok { true -> walk(src, ts, r.next_tok, base, blk_idx, r.ended, pstk, depth, reg), _ -> 0 }
+                transition r.ok {
+                    true -> walk(src, ts, r.next_tok, base, blk_idx, r.ended, pstk, depth, reg),
+                    _ -> 0
+                }
             },
             k == |lex|::TOK_IDENT -> {
                 let r: ParseStepRes = parse_mnemonic_step(src, ts, cur, base, blk_idx, reg);
-                transition r.ok { true -> walk(src, ts, r.next_tok, base, blk_idx, r.ended, pstk, depth, reg), _ -> 0 }
+                transition r.ok {
+                    true -> walk(src, ts, r.next_tok, base, blk_idx, r.ended, pstk, depth, reg),
+                    _ -> 0
+                }
             },
             _ -> 0
         }
     }
 
     machine enter_nested(
-        src: @[u8], ts: @|lex|::TokenStream, name_i: u64, base: u64, parent_blk: u64,
-        pstk: @mutable [u8; 16], depth: u64, reg: @mutable AsmRegion
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        name_i: u64,
+        base: u64,
+        parent_blk: u64,
+        pstk: @mutable [u8; 16],
+        depth: u64,
+        reg: @mutable AsmRegion
     ) -> u64
-    requires parent_blk < MAX_ASM_BLKS terminates? {
+        requires parent_blk < MAX_ASM_BLKS
+        terminates?
+    {
         let new_idx: u64 = reg.blk_count;
         let ic0: u64 = reg.inst_count;
         transition name_i < 4092 && |lcor|::tok_kind(ts, name_i) == |lex|::TOK_IDENT && new_idx < MAX_ASM_BLKS && ic0 <= MAX_ASM_INSTS && depth < 16 {
             true -> {
                 reg.blk_count = new_idx + 1;
                 reg.blks[new_idx] = AsmBlock {
-                    name_tok: name_i as u16, req_tok: 0, ens_tok: 0, rank_tok: 0,
-                    has_clobbers: 0, is_header: 0, term_kind: AT_EXIT,
-                    term_tgt1: 0, term_tgt2: 0, term_tok: name_i as u16,
-                    tgt1_name_tok: 0, tgt2_name_tok: 0,
-                    first_inst: ic0 as u16, inst_count: 0, decl_clobbers: 0
+                    name_tok: name_i as u16,
+                    req_tok: 0,
+                    ens_tok: 0,
+                    rank_tok: 0,
+                    has_clobbers: 0,
+                    is_header: 0,
+                    term_kind: AT_EXIT,
+                    term_tgt1: 0,
+                    term_tgt2: 0,
+                    term_tok: name_i as u16,
+                    tgt1_name_tok: 0,
+                    tgt2_name_tok: 0,
+                    first_inst: ic0 as u16,
+                    inst_count: 0,
+                    decl_clobbers: 0
                 };
                 let lb: u64 = parse_asm_clauses(src, ts, name_i + 1, base, false, new_idx, reg);
                 let ic1: u64 = reg.inst_count;
@@ -732,35 +1142,81 @@ machine parse_asm_block_body(
 
 // --- Label Resolution & Iterative DFS Topological Order ---
 
-machine find_asm_blk_by_name(src: @[u8], ts: @|lex|::TokenStream, base: u64, name_tok: u16, reg: @AsmRegion) -> u8 terminates? {
+machine find_asm_blk_by_name(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    name_tok: u16,
+    reg: @AsmRegion
+) -> u8
+    terminates?
+{
     let ns: u64 = |lcor|::tok_abs_start(ts, name_tok as u64, base);
     let nl: u64 = |lcor|::tok_len(ts, name_tok as u64);
     walk(src, ts, base, ns, nl, reg, 1)
-    machine walk(src: @[u8], ts: @|lex|::TokenStream, base: u64, ns: u64, nl: u64, reg: @AsmRegion, idx: u64) -> u8 terminates? {
+    machine walk(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        base: u64,
+        ns: u64,
+        nl: u64,
+        reg: @AsmRegion,
+        idx: u64
+    ) -> u8
+        terminates?
+    {
         transition idx < reg.blk_count && idx < MAX_ASM_BLKS {
             true -> {
                 let bt: u64 = reg.blks[idx].name_tok as u64;
                 let bs: u64 = |lcor|::tok_abs_start(ts, bt, base);
                 let bl: u64 = |lcor|::tok_len(ts, bt);
-                let eq: bool = nl == bl && bs <= src.length && bl <= src.length - bs && |lcor|::span_eq(src, ns, nl, @src[bs .. bs + bl]);
-                transition eq { true -> (idx + 1) as u8, _ -> walk(src, ts, base, ns, nl, reg, idx + 1) }
+                let eq: bool = nl == bl && bs <= src.length && bl <= src.length - bs && |lcor|::span_eq(src, ns, nl, @src[bs..bs + bl]);
+                transition eq {
+                    true -> (idx + 1) as u8,
+                    _ -> walk(src, ts, base, ns, nl, reg, idx + 1)
+                }
             },
             _ -> 0
         }
     }
 }
 
-machine resolve_asm_targets(src: @[u8], ts: @|lex|::TokenStream, base: u64, reg: @mutable AsmRegion) -> bool terminates? {
+machine resolve_asm_targets(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    reg: @mutable AsmRegion
+) -> bool
+    terminates?
+{
     walk(src, ts, base, reg, 0)
-    machine walk(src: @[u8], ts: @|lex|::TokenStream, base: u64, reg: @mutable AsmRegion, idx: u64) -> bool terminates? {
+    machine walk(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        base: u64,
+        reg: @mutable AsmRegion,
+        idx: u64
+    ) -> bool
+        terminates?
+    {
         transition idx < reg.blk_count && idx < MAX_ASM_BLKS {
             true -> {
                 let tk: u8 = reg.blks[idx].term_kind;
-                let t1: u8 = match tk != AT_EXIT { true -> find_asm_blk_by_name(src, ts, base, reg.blks[idx].tgt1_name_tok, reg), _ -> 0 };
-                let t2: u8 = match tk == AT_CBR_Z || tk == AT_CBR_NZ { true -> find_asm_blk_by_name(src, ts, base, reg.blks[idx].tgt2_name_tok, reg), _ -> 0 };
+                let t1: u8 = match tk != AT_EXIT {
+                    true -> find_asm_blk_by_name(src, ts, base, reg.blks[idx].tgt1_name_tok, reg),
+                    _ -> 0
+                };
+                let t2: u8 = match tk == AT_CBR_Z || tk == AT_CBR_NZ {
+                    true -> find_asm_blk_by_name(src, ts, base, reg.blks[idx].tgt2_name_tok, reg),
+                    _ -> 0
+                };
                 let ok: bool = (tk == AT_EXIT) || (t1 > 0 && ((tk != AT_CBR_Z && tk != AT_CBR_NZ) || t2 > 0));
                 transition ok {
-                    true -> { reg.blks[idx].term_tgt1 = t1; reg.blks[idx].term_tgt2 = t2; walk(src, ts, base, reg, idx + 1) },
+                    true -> {
+                        reg.blks[idx].term_tgt1 = t1;
+                        reg.blks[idx].term_tgt2 = t2;
+                        walk(src, ts, base, reg, idx + 1)
+                    },
                     _ -> false
                 }
             },
@@ -769,12 +1225,16 @@ machine resolve_asm_targets(src: @[u8], ts: @|lex|::TokenStream, base: u64, reg:
     }
 }
 
-machine compute_asm_cfg_order(reg: @mutable AsmRegion) -> bool terminates? {
+machine compute_asm_cfg_order(
+    reg: @mutable AsmRegion
+) -> bool
+    terminates?
+{
     mutable state: [u8; 16];
     mutable post: [u8; 16];
     mutable stk_b: [u8; 16];
     mutable stk_s: [u8; 16];
-    state[0] = 1;
+    state [0] = 1;
     stk_b[0] = 0;
     stk_s[0] = 0;
     let pcnt: u64 = walk_dfs(reg, @mutable state, @mutable post, @mutable stk_b, @mutable stk_s, 1, 0);
@@ -783,9 +1243,16 @@ machine compute_asm_cfg_order(reg: @mutable AsmRegion) -> bool terminates? {
     pcnt > 0
 
     machine walk_dfs(
-        reg: @mutable AsmRegion, st: @mutable [u8; 16], post: @mutable [u8; 16],
-        stk_b: @mutable [u8; 16], stk_s: @mutable [u8; 16], sp: u64, pcnt: u64
-    ) -> u64 terminates? {
+        reg: @mutable AsmRegion,
+        st: @mutable [u8; 16],
+        post: @mutable [u8; 16],
+        stk_b: @mutable [u8; 16],
+        stk_s: @mutable [u8; 16],
+        sp: u64,
+        pcnt: u64
+    ) -> u64
+        terminates?
+    {
         transition sp > 0 && sp <= MAX_ASM_BLKS {
             true -> {
                 let top: u64 = sp - 1;
@@ -808,7 +1275,13 @@ machine compute_asm_cfg_order(reg: @mutable AsmRegion) -> bool terminates? {
                             },
                             _ -> {
                                 st[b] = 2;
-                                let np: u64 = match pcnt < MAX_ASM_BLKS { true -> { post[pcnt] = b as u8; pcnt + 1 }, _ -> pcnt };
+                                let np: u64 = match pcnt < MAX_ASM_BLKS {
+                                    true -> {
+                                        post[pcnt] = b as u8;
+                                        pcnt + 1
+                                    },
+                                    _ -> pcnt
+                                };
                                 walk_dfs(reg, st, post, stk_b, stk_s, top, np)
                             }
                         }
@@ -819,25 +1292,50 @@ machine compute_asm_cfg_order(reg: @mutable AsmRegion) -> bool terminates? {
             _ -> pcnt
         }
     }
-    machine copy_rev(reg: @mutable AsmRegion, post: @[u8; 16], pcnt: u64, i: u64) terminates? {
+    machine copy_rev(
+        reg: @mutable AsmRegion,
+        post: @[u8; 16],
+        pcnt: u64,
+        i: u64
+    )
+        terminates?
+    {
         transition i < pcnt && i < MAX_ASM_BLKS && pcnt <= MAX_ASM_BLKS {
-            true -> { reg.topo[i] = post[pcnt - 1 - i]; copy_rev(reg, post, pcnt, i + 1) },
-            _ -> {}
+            true -> {
+                reg.topo[i] = post[pcnt - 1 - i];
+                copy_rev(reg, post, pcnt, i + 1)
+            },
+            _ -> {
+            }
         }
     }
 }
 
 machine try_push_dfs(
-    reg: @mutable AsmRegion, tgt1: u8, st: @mutable [u8; 16],
-    stk_b: @mutable [u8; 16], stk_s: @mutable [u8; 16], sp: u64
-) -> u64 terminates? {
+    reg: @mutable AsmRegion,
+    tgt1: u8,
+    st: @mutable [u8; 16],
+    stk_b: @mutable [u8; 16],
+    stk_s: @mutable [u8; 16],
+    sp: u64
+) -> u64
+    terminates?
+{
     transition tgt1 > 0 && (tgt1 as u64) <= MAX_ASM_BLKS {
         true -> {
             let ti: u64 = (tgt1 - 1) as u64;
             let s: u8 = st[ti];
             match {
-                s == 1 -> { reg.blks[ti].is_header = 1; sp },
-                s == 0 && sp < MAX_ASM_BLKS -> { st[ti] = 1; stk_b[sp] = ti as u8; stk_s[sp] = 0; sp + 1 },
+                s == 1 -> {
+                    reg.blks[ti].is_header = 1;
+                    sp
+                },
+                s == 0 && sp < MAX_ASM_BLKS -> {
+                    st[ti] = 1;
+                    stk_b[sp] = ti as u8;
+                    stk_s[sp] = 0;
+                    sp + 1
+                },
                 _ -> sp
             }
         },
@@ -848,8 +1346,15 @@ machine try_push_dfs(
 // --- Register Pre-binding & Realized Clobber Audit ---
 
 machine ensure_reg_place(
-    src: @[u8], ts: @|lex|::TokenStream, base: u64, tok: u16, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    tok: u16,
+    reg: @mutable AsmRegion,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let s: u64 = |lcor|::tok_abs_start(ts, tok as u64, base);
     let l: u64 = |lcor|::tok_len(ts, tok as u64);
     let ri: RegInfo = lookup_reg_info(src, s, l);
@@ -859,11 +1364,25 @@ machine ensure_reg_place(
             let ex: u64 = |lcor|::lookup_place(src, ir, s, l);
             let pid: u64 = match ex > 0 {
                 true -> ex,
-                _ -> |lcor|::push_named_place(src, ir, |fir|::Place {
-                    kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |arena|::COPY_COPY,
-                    lifetime_origin: 0, type_id: ri.ty, elem_type: 0,
-                    name_start: s, name_len: l, byte_offset: 0, check_slot: 0, field_count: 1
-                }, s)
+                _ ->
+                    |lcor|::push_named_place(
+                        src,
+                        ir,
+                        |fir|::Place {
+                            kind: |fir|::PLACE_LOCAL,
+                            mutable_flag: 1,
+                            copy_kind: |arena|::COPY_COPY,
+                            lifetime_origin: 0,
+                            type_id: ri.ty,
+                            elem_type: 0,
+                            name_start: s,
+                            name_len: l,
+                            byte_offset: 0,
+                            check_slot: 0,
+                            field_count: 1
+                        },
+                        s
+                    )
             };
             transition pid > 0 && pid < |fir|::MAX_PLACES {
                 true -> {
@@ -879,83 +1398,177 @@ machine ensure_reg_place(
     }
 }
 
-machine inst_clobber_mask(src: @[u8], ts: @|lex|::TokenStream, base: u64, ins: AsmInst) -> u64 terminates? {
+machine inst_clobber_mask(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ins: AsmInst
+) -> u64
+    terminates?
+{
     let d_ri: RegInfo = match ins.dst_tok > 0 && (ins.flags & 1) == 0 {
         true -> lookup_reg_info(src, |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base), |lcor|::tok_len(ts, ins.dst_tok as u64)),
         _ -> reg_none()
     };
     let flag_bit: u64 = u64_if(d_ri.is_arm != 0, BIT_NZCV, BIT_RFLAGS);
     match ins.op {
-        6  -> d_ri.clob_bit,               // AI_MOV
-        7  -> d_ri.clob_bit,               // AI_LDR
-        8  -> (d_ri.clob_bit | flag_bit),  // AI_ADD
-        9  -> (d_ri.clob_bit | flag_bit),  // AI_SUB
-        10 -> (d_ri.clob_bit | BIT_NZCV),  // AI_SUBS
-        11 -> (d_ri.clob_bit | BIT_NZCV),  // AI_ADDS
-        12 -> flag_bit,                    // AI_CMP
-        13 -> flag_bit,                    // AI_TEST
-        14 -> BIT_PUSHFQ_CLOB,             // AI_PUSHFQ
-        15 -> BIT_PUSHFQ_CLOB,             // AI_POPFQ
-        _  -> 0
+        6 -> d_ri.clob_bit, // AI_MOV
+        7 -> d_ri.clob_bit, // AI_LDR
+        8 -> (d_ri.clob_bit | flag_bit), // AI_ADD
+        9 -> (d_ri.clob_bit | flag_bit), // AI_SUB
+        10 -> (d_ri.clob_bit | BIT_NZCV), // AI_SUBS
+        11 -> (d_ri.clob_bit | BIT_NZCV), // AI_ADDS
+        12 -> flag_bit, // AI_CMP
+        13 -> flag_bit, // AI_TEST
+        14 -> BIT_PUSHFQ_CLOB, // AI_PUSHFQ
+        15 -> BIT_PUSHFQ_CLOB, // AI_POPFQ
+        _ -> 0
     }
 }
 
-machine inst_catalog_op(ins: AsmInst) -> u64 terminates? {
+machine inst_catalog_op(
+    ins: AsmInst
+) -> u64
+    terminates?
+{
     match ins.op {
-        1  -> |fir|::ASM_OP_NOP,       // AI_NOP
-        2  -> |fir|::ASM_OP_LFENCE,    // AI_LFENCE
-        3  -> |fir|::ASM_OP_SFENCE,    // AI_SFENCE
-        4  -> |fir|::ASM_OP_MFENCE,    // AI_MFENCE
-        5  -> |fir|::ASM_OP_DMB_SY,    // AI_DMB
-        7  -> |fir|::ASM_OP_LOAD_MEM,  // AI_LDR
-        6  -> |fir|::ASM_OP_MOV_REG,   // AI_MOV
-        14 -> |fir|::ASM_OP_MOV_REG,   // AI_PUSHFQ
-        15 -> |fir|::ASM_OP_MOV_REG,   // AI_POPFQ
-        _  -> |fir|::ASM_OP_ADD_REG
+        1 -> |fir|::ASM_OP_NOP, // AI_NOP
+        2 -> |fir|::ASM_OP_LFENCE, // AI_LFENCE
+        3 -> |fir|::ASM_OP_SFENCE, // AI_SFENCE
+        4 -> |fir|::ASM_OP_MFENCE, // AI_MFENCE
+        5 -> |fir|::ASM_OP_DMB_SY, // AI_DMB
+        7 -> |fir|::ASM_OP_LOAD_MEM, // AI_LDR
+        6 -> |fir|::ASM_OP_MOV_REG, // AI_MOV
+        14 -> |fir|::ASM_OP_MOV_REG, // AI_PUSHFQ
+        15 -> |fir|::ASM_OP_MOV_REG, // AI_POPFQ
+        _ -> |fir|::ASM_OP_ADD_REG
     }
 }
 
 machine bind_regs_and_audit_clobbers(
-    src: @[u8], ts: @|lex|::TokenStream, base: u64, pos: u64, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    pos: u64,
+    reg: @mutable AsmRegion,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let regs_ok: bool = scan_regs(src, ts, base, reg, ir, 0);
     let rf_ok: bool = match regs_ok && reg.uses_rflags != 0 {
         true -> alloc_rflags(pos, reg, ir),
         _ -> regs_ok
     };
     let decl_c: u64 = u64_if(reg.has_hdr_clob != 0, reg.hdr_clobbers, reg.actual_clobbers);
-    rf_ok
-        && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: decl_c, arg1: 0, imm: 2, src_tok: pos }, pos) > 0
-        && emit_audit(src, ts, base, reg, ir, 0)
-        && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: pos }, pos) > 0
+    rf_ok && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: decl_c, arg1: 0, imm: 2, src_tok: pos }, pos) > 0
+        && emit_audit(src, ts, base, reg, ir, 0) && |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_ASM_END,
+            type_id: |fir|::TY_UNIT,
+            dst: 0,
+            arg0: 0,
+            arg1: 0,
+            imm: 1,
+            src_tok: pos
+        },
+        pos
+    ) > 0
 
-    machine scan_regs(src: @[u8], ts: @|lex|::TokenStream, base: u64, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR, idx: u64) -> bool terminates? {
+    machine scan_regs(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        base: u64,
+        reg: @mutable AsmRegion,
+        ir: @mutable |fir|::FlatIR,
+        idx: u64
+    ) -> bool
+        terminates?
+    {
         transition idx < reg.inst_count && idx < MAX_ASM_INSTS {
             true -> {
                 let ins: AsmInst = reg.insts[idx];
                 reg.actual_clobbers = reg.actual_clobbers | inst_clobber_mask(src, ts, base, ins);
-                let ok1: bool = match ins.dst_tok > 0 && (ins.flags & 1) == 0 { true -> ensure_reg_place(src, ts, base, ins.dst_tok, reg, ir), _ -> true };
-                let ok2: bool = ok1 && match ins.src1_tok > 0 { true -> ensure_reg_place(src, ts, base, ins.src1_tok, reg, ir), _ -> true };
-                let ok3: bool = ok2 && match ins.src2_tok > 0 { true -> ensure_reg_place(src, ts, base, ins.src2_tok, reg, ir), _ -> true };
-                transition ok3 { true -> scan_regs(src, ts, base, reg, ir, idx + 1), _ -> false }
+                let ok1: bool = match ins.dst_tok > 0 && (ins.flags & 1) == 0 {
+                    true -> ensure_reg_place(src, ts, base, ins.dst_tok, reg, ir),
+                    _ -> true
+                };
+                let projected_mov: bool = ins.op == AI_MOV && |lcor|::tok_kind(ts, (ins.src1_tok as u64) + 1) == |lex|::TOK_DOT;
+                let ok2: bool = ok1 && match ins.src1_tok > 0 && !projected_mov {
+                    true -> ensure_reg_place(src, ts, base, ins.src1_tok, reg, ir),
+                    _ -> true
+                };
+                let ok3: bool = ok2 && match ins.src2_tok > 0 {
+                    true -> ensure_reg_place(src, ts, base, ins.src2_tok, reg, ir),
+                    _ -> true
+                };
+                transition ok3 {
+                    true -> scan_regs(src, ts, base, reg, ir, idx + 1),
+                    _ -> false
+                }
             },
             _ -> true
         }
     }
-    machine alloc_rflags(pos: u64, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR) -> bool terminates? {
-        let pid: u64 = |fir|::push_place(ir, |fir|::Place {
-            kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |arena|::COPY_COPY,
-            lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0,
-            name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1
-        }, pos);
-        let c0: u64 = match pid > 0 { true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 2, pos, ir), _ -> 0 };
-        transition pid > 0 && pid < |fir|::MAX_PLACES && c0 > 0
-            && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: pid, arg0: c0, arg1: 0, imm: 0, src_tok: pos }, pos) > 0 {
-            true -> { reg.rflags_pid = pid as u16; true },
+    machine alloc_rflags(
+        pos: u64,
+        reg: @mutable AsmRegion,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        terminates?
+    {
+        let pid: u64 = |fir|::push_place(
+            ir,
+            |fir|::Place {
+                kind: |fir|::PLACE_LOCAL,
+                mutable_flag: 1,
+                copy_kind: |arena|::COPY_COPY,
+                lifetime_origin: 0,
+                type_id: |fir|::TY_U64,
+                elem_type: 0,
+                name_start: 0,
+                name_len: 0,
+                byte_offset: 0,
+                check_slot: 0,
+                field_count: 1
+            },
+            pos
+        );
+        let c0: u64 = match pid > 0 {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 2, pos, ir),
+            _ -> 0
+        };
+        transition pid > 0 && pid < |fir|::MAX_PLACES && c0 > 0 && |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: |fir|::OP_STORE,
+                    type_id: |fir|::TY_U64,
+                    dst: pid,
+                    arg0: c0,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: pos
+                },
+                pos
+            ) > 0 {
+            true -> {
+                reg.rflags_pid = pid as u16;
+                true
+            },
             _ -> false
         }
     }
-    machine emit_audit(src: @[u8], ts: @|lex|::TokenStream, base: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR, idx: u64) -> bool terminates? {
+    machine emit_audit(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        base: u64,
+        reg: @AsmRegion,
+        ir: @mutable |fir|::FlatIR,
+        idx: u64
+    ) -> bool
+        terminates?
+    {
         transition idx < reg.inst_count && idx < MAX_ASM_INSTS {
             true -> {
                 let ins: AsmInst = reg.insts[idx];
@@ -963,7 +1576,19 @@ machine bind_regs_and_audit_clobbers(
                 let clob: u64 = inst_clobber_mask(src, ts, base, ins);
                 let ifl: u64 = bit_if(cop == |fir|::ASM_OP_LOAD_MEM || cop == |fir|::ASM_OP_STORE_MEM, 16u64);
                 let ipos: u64 = |lcor|::tok_abs_start(ts, ins.tok as u64, base);
-                transition |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: cop, arg1: clob, imm: ifl, src_tok: ipos }, ipos) > 0 {
+                transition |fir|::push_inst(
+                        ir,
+                        |fir|::Inst {
+                            op: |fir|::OP_ASM_INST,
+                            type_id: |fir|::TY_UNIT,
+                            dst: 0,
+                            arg0: cop,
+                            arg1: clob,
+                            imm: ifl,
+                            src_tok: ipos
+                        },
+                        ipos
+                    ) > 0 {
                     true -> emit_audit(src, ts, base, reg, ir, idx + 1),
                     _ -> false
                 }
@@ -975,7 +1600,11 @@ machine bind_regs_and_audit_clobbers(
 
 // --- O(1)-path Arithmetic & x86 RFLAGS Computation ---
 
-machine even_parity_byte(v: u64) -> bool terminates? {
+machine even_parity_byte(
+    v: u64
+) -> bool
+    terminates?
+{
     let b: u64 = v & 255u64;
     let x1: u64 = b ^ (b >> 4);
     let x2: u64 = x1 ^ (x1 >> 2);
@@ -983,52 +1612,84 @@ machine even_parity_byte(v: u64) -> bool terminates? {
     (x3 & 1u64) == 0
 }
 
-machine wrap_arith_val(a: u64, b: u64, is_add: bool, is_64: bool) -> u64 terminates? {
+machine wrap_arith_val(
+    a: u64,
+    b: u64,
+    is_add: bool,
+    is_64: bool
+) -> u64
+    terminates?
+{
     transition is_64 {
-        true -> match is_add {
-            true -> {
-                let rem: u64 = 18446744073709551615u64 - b;
-                match a > rem {
-                    true -> {
-                        let d: u64 = a - rem;
-                        transition d >= 1 { true -> (d - 1u64), _ -> 0 }
-                    },
-                    _ -> a + b
-                }
+        true ->
+            match is_add {
+                true -> {
+                    let rem: u64 = 18446744073709551615u64 - b;
+                    match a > rem {
+                        true -> {
+                            let d: u64 = a - rem;
+                            transition d >= 1 {
+                                true -> (d - 1u64),
+                                _ -> 0
+                            }
+                        },
+                        _ -> a + b
+                    }
+                },
+                _ ->
+                    match a >= b {
+                        true -> a - b,
+                        _ -> {
+                            let d: u64 = b - a;
+                            transition d >= 1 {
+                                true -> (18446744073709551615u64 - (d - 1u64)),
+                                _ -> 0
+                            }
+                        }
+                    }
             },
-            _ -> match a >= b {
-                true -> a - b,
-                _ -> {
-                    let d: u64 = b - a;
-                    transition d >= 1 { true -> (18446744073709551615u64 - (d - 1u64)), _ -> 0 }
-                }
-            }
-        },
         _ -> {
             let ma: u64 = a & 4294967295u64;
             let mb: u64 = b & 4294967295u64;
             match is_add {
                 true -> (ma + mb) & 4294967295u64,
-                _ -> match ma >= mb {
-                    true -> ma - mb,
-                    _ -> {
-                        let d: u64 = mb - ma;
-                        transition d >= 1 && d <= 4294967295u64 { true -> (4294967295u64 - (d - 1u64)), _ -> 0 }
+                _ ->
+                    match ma >= mb {
+                        true -> ma - mb,
+                        _ -> {
+                            let d: u64 = mb - ma;
+                            transition d >= 1 && d <= 4294967295u64 {
+                                true -> (4294967295u64 - (d - 1u64)),
+                                _ -> 0
+                            }
+                        }
                     }
-                }
             }
         }
     }
 }
 
-machine compute_x86_flags(a: u64, b: u64, is_add: bool, is_64: bool) -> u64 terminates? {
+machine compute_x86_flags(
+    a: u64,
+    b: u64,
+    is_add: bool,
+    is_64: bool
+) -> u64
+    terminates?
+{
     let mask: u64 = u64_if(is_64, 18446744073709551615u64, 4294967295u64);
     let sign: u64 = u64_if(is_64, 9223372036854775808u64, 2147483648u64);
     let ma: u64 = a & mask;
     let mb: u64 = b & mask;
     let res: u64 = wrap_arith_val(ma, mb, is_add, is_64);
-    let cf_b: bool = match is_add { true -> ma > mask - mb, _ -> ma < mb };
-    let of_w: u64 = match is_add { true -> (ma ^ res) & (mb ^ res), _ -> (ma ^ mb) & (ma ^ res) };
+    let cf_b: bool = match is_add {
+        true -> ma > mask - mb,
+        _ -> ma < mb
+    };
+    let of_w: u64 = match is_add {
+        true -> (ma ^ res) & (mb ^ res),
+        _ -> (ma ^ mb) & (ma ^ res)
+    };
     let f0: u64 = 2u64 | bit_if(cf_b, 1u64) | bit_if(even_parity_byte(res), 4u64);
     let f1: u64 = bit_if(((ma ^ mb ^ res) & 16u64) != 0, 16u64) | bit_if(res == 0, 64u64);
     let f2: u64 = bit_if((res & sign) != 0, 128u64) | bit_if((of_w & sign) != 0, 2048u64);
@@ -1037,18 +1698,40 @@ machine compute_x86_flags(a: u64, b: u64, is_add: bool, is_64: bool) -> u64 term
 
 // --- FlatIR Emission Helpers (all flat top-level machines) ---
 
-machine emit_havoc_val(ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+machine emit_havoc_val(
+    ty: u16,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> u64
+    terminates?
+{
     let z: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 0, pos, ir);
-    let o: u64 = match z > 0 { true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 1, pos, ir), _ -> 0 };
+    let o: u64 = match z > 0 {
+        true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 1, pos, ir),
+        _ -> 0
+    };
     match o > 0 {
         true -> |lcor|::emit_val_inst_local(|fir|::OP_SUB_TRAP, ty, z, o, |fir|::ARITH_WRAP, pos, ir),
         _ -> 0
     }
 }
 
-machine havoc_all_regs(pos: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine havoc_all_regs(
+    pos: u64,
+    reg: @AsmRegion,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     walk(pos, reg, ir, 1)
-    machine walk(pos: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR, rid: u64) -> bool terminates? {
+    machine walk(
+        pos: u64,
+        reg: @AsmRegion,
+        ir: @mutable |fir|::FlatIR,
+        rid: u64
+    ) -> bool
+        terminates?
+    {
         transition rid < MAX_ASM_REGS {
             true -> {
                 let pid: u64 = reg.reg_pid[rid] as u64;
@@ -1056,8 +1739,23 @@ machine havoc_all_regs(pos: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR) ->
                 transition pid > 0 {
                     true -> {
                         let hv: u64 = emit_havoc_val(ty, pos, ir);
-                        let ok: bool = hv > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: pid, arg0: hv, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
-                        transition ok { true -> walk(pos, reg, ir, rid + 1), _ -> false }
+                        let ok: bool = hv > 0 && |fir|::push_inst(
+                            ir,
+                            |fir|::Inst {
+                                op: |fir|::OP_STORE,
+                                type_id: ty,
+                                dst: pid,
+                                arg0: hv,
+                                arg1: 0,
+                                imm: 0,
+                                src_tok: pos
+                            },
+                            pos
+                        ) > 0;
+                        transition ok {
+                            true -> walk(pos, reg, ir, rid + 1),
+                            _ -> false
+                        }
                     },
                     _ -> walk(pos, reg, ir, rid + 1)
                 }
@@ -1068,9 +1766,18 @@ machine havoc_all_regs(pos: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR) ->
 }
 
 machine emit_pred_op(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, pred_tok: u16, base: u64, op: u8, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    pred_tok: u16,
+    base: u64,
+    op: u8,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     transition pred_tok == 0 {
         true -> true,
         _ -> {
@@ -1078,7 +1785,19 @@ machine emit_pred_op(
             let old_em: u8 = ir.erased_mode;
             ir.erased_mode = |fir|::INST_ERASED;
             let res: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, pred_tok as u64, base, |fir|::TY_BOOL, ir);
-            let ok: bool = res.val_id > 0 && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: |fir|::TY_BOOL, dst: 0, arg0: res.val_id, arg1: 0, imm: 0, src_tok: ppos }, ppos) > 0;
+            let ok: bool = res.val_id > 0 && |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: op,
+                    type_id: |fir|::TY_BOOL,
+                    dst: 0,
+                    arg0: res.val_id,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ppos
+                },
+                ppos
+            ) > 0;
             ir.erased_mode = old_em;
             ok
         }
@@ -1086,19 +1805,45 @@ machine emit_pred_op(
 }
 
 machine read_asm_src_opnd(
-    src: @[u8], ts: @|lex|::TokenStream, tok: u16, base: u64, expect_ty: u16,
-    reg: @AsmRegion, fs: @AsmFlagState, ir: @mutable |fir|::FlatIR
-) -> ReadOpndRes terminates? {
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    tok: u16,
+    base: u64,
+    expect_ty: u16,
+    reg: @AsmRegion,
+    fs: @AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> ReadOpndRes
+    terminates?
+{
     let k: u16 = |lcor|::tok_kind(ts, tok as u64);
     let s: u64 = |lcor|::tok_abs_start(ts, tok as u64, base);
     let l: u64 = |lcor|::tok_len(ts, tok as u64);
-    let empty: ReadOpndRes = ReadOpndRes { val_id: 0, ty: |fir|::TY_NONE, reg_id: 0, has_const: 0, cval: 0 };
+    let empty: ReadOpndRes = ReadOpndRes {
+        val_id: 0,
+        ty: |fir|::TY_NONE,
+        reg_id: 0,
+        has_const: 0,
+        cval: 0
+    };
     transition {
         k == |lex|::TOK_INT -> {
             let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, s, l);
             let ty: u16 = u16_if(expect_ty != |fir|::TY_NONE, expect_ty, |fir|::TY_U32);
-            let vid: u64 = match pi.ok { true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, pi.val, s, ir), _ -> 0 };
-            ReadOpndRes { val_id: vid, ty: ty, reg_id: 0, has_const: match pi.ok { true -> 1, _ -> 0 }, cval: pi.val }
+            let vid: u64 = match pi.ok {
+                true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, pi.val, s, ir),
+                _ -> 0
+            };
+            ReadOpndRes {
+                val_id: vid,
+                ty: ty,
+                reg_id: 0,
+                has_const: match pi.ok {
+                    true -> 1,
+                    _ -> 0
+                },
+                cval: pi.val
+            }
         },
         k == |lex|::TOK_IDENT -> {
             let ri: RegInfo = lookup_reg_info(src, s, l);
@@ -1113,7 +1858,13 @@ machine read_asm_src_opnd(
                         pid > 0 -> |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, s, ir),
                         _ -> 0
                     };
-                    ReadOpndRes { val_id: vid, ty: ty, reg_id: rid as u8, has_const: fs.reg_has_c[rid], cval: fs.reg_cval[rid] }
+                    ReadOpndRes {
+                        val_id: vid,
+                        ty: ty,
+                        reg_id: rid as u8,
+                        has_const: fs.reg_has_c[rid],
+                        cval: fs.reg_cval[rid]
+                    }
                 },
                 _ -> {
                     let pid: u64 = |lcor|::lookup_place(src, ir, s, l);
@@ -1132,47 +1883,140 @@ machine read_asm_src_opnd(
     }
 }
 
+machine read_asm_mov_source(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ins: AsmInst,
+    expected: u16,
+    reg: @AsmRegion,
+    fs: @AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> ReadOpndRes
+    terminates?
+{
+    let tok: u64 = ins.src1_tok as u64;
+    let end: u64 = scan_asm_field_suffix(ts, tok + 1);
+    transition ins.op == AI_MOV && end > tok + 1 {
+        true -> {
+            let result: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, tok, base, expected, ir);
+            let value: u64 = match result.next_tok == end && result.type_id == expected {
+                true -> result.val_id,
+                false -> 0
+            };
+            ReadOpndRes {
+                val_id: value,
+                ty: result.type_id,
+                reg_id: 0,
+                has_const: 0,
+                cval: 0
+            }
+        },
+        false -> read_asm_src_opnd(src, ts, ins.src1_tok, base, expected, reg, fs, ir)
+    }
+}
+
 machine emit_asm_mov_idx(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, ipos: u64, ds: u64, dl: u64, ins: AsmInst,
-    reg: @AsmRegion, fs: @AsmFlagState, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ipos: u64,
+    ds: u64,
+    dl: u64,
+    ins: AsmInst,
+    reg: @AsmRegion,
+    fs: @AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let pid: u64 = |lcor|::lookup_assignment_place(src, ir, ds, dl);
     transition pid > 0 && pid < |fir|::MAX_PLACES {
         true -> {
             let pty: u16 = |fir|::strip_domains(prog, ir.places[pid].type_id);
             let ety: u16 = ir.places[pid].elem_type;
             let idx_r: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, ins.dst_idx_tok as u64, base, |fir|::TY_U64, ir);
-            let src_r: ReadOpndRes = read_asm_src_opnd(src, ts, ins.src1_tok, base, ety, reg, fs, ir);
-            let wop: u8 = match pty == |fir|::TY_SLICE { true -> |fir|::OP_SLICE_WRITE, _ -> |fir|::OP_INDEX_WRITE };
-            idx_r.val_id > 0 && src_r.val_id > 0
-                && |fir|::push_inst(ir, |fir|::Inst { op: wop, type_id: ety, dst: pid, arg0: idx_r.val_id, arg1: src_r.val_id, imm: 0, src_tok: ipos }, ipos) > 0
+            let src_r: ReadOpndRes = read_asm_mov_source(src, prog, mono, prov, ts, base, ins, ety, reg, fs, ir);
+            let wop: u8 = match pty == |fir|::TY_SLICE {
+                true -> |fir|::OP_SLICE_WRITE,
+                _ -> |fir|::OP_INDEX_WRITE
+            };
+            idx_r.val_id > 0 && src_r.val_id > 0 && |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: wop,
+                    type_id: ety,
+                    dst: pid,
+                    arg0: idx_r.val_id,
+                    arg1: src_r.val_id,
+                    imm: 0,
+                    src_tok: ipos
+                },
+                ipos
+            ) > 0
         },
         _ -> false
     }
 }
 
 machine emit_asm_mov_direct(
-    src: @[u8], ts: @|lex|::TokenStream, base: u64, ipos: u64, ds: u64, dl: u64, ins: AsmInst,
-    reg: @AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ipos: u64,
+    ds: u64,
+    dl: u64,
+    ins: AsmInst,
+    reg: @AsmRegion,
+    fs: @mutable AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let dri: RegInfo = lookup_reg_info(src, ds, dl);
     let drid: u64 = dri.id as u64;
     transition drid > 0 && drid < MAX_ASM_REGS {
         true -> {
             let pid: u64 = reg.reg_pid[drid] as u64;
             let dty: u16 = reg.reg_ty[drid];
-            let sr: ReadOpndRes = read_asm_src_opnd(src, ts, ins.src1_tok, base, dty, reg, fs, ir);
-            let ok: bool = pid > 0 && sr.val_id > 0
-                && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: dty, dst: pid, arg0: sr.val_id, arg1: 0, imm: 0, src_tok: ipos }, ipos) > 0;
+            let sr: ReadOpndRes = read_asm_mov_source(src, prog, mono, prov, ts, base, ins, dty, reg, fs, ir);
+            let ok: bool = pid > 0 && sr.val_id > 0 && |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: |fir|::OP_STORE,
+                    type_id: dty,
+                    dst: pid,
+                    arg0: sr.val_id,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ipos
+                },
+                ipos
+            ) > 0;
             transition ok {
                 true -> {
                     fs.reg_has_c[drid] = sr.has_const;
                     fs.reg_cval[drid] = sr.cval;
-                    fs.reg_vid[drid] = match sr.val_id < |fir|::MAX_VALS { true -> sr.val_id as u16, _ -> 0 };
+                    fs.reg_vid[drid] = match sr.val_id < |fir|::MAX_VALS {
+                        true -> sr.val_id as u16,
+                        _ -> 0
+                    };
                     let is_zf_alias: bool = fs.mode == FM_ZERO && sr.reg_id > 0 && sr.reg_id == fs.zf_reg;
                     let clr_zf: bool = !is_zf_alias && fs.mode == FM_ZERO && fs.zf_reg == (drid as u8);
-                    fs.zf_reg = match { is_zf_alias -> drid as u8, clr_zf -> 0, _ -> fs.zf_reg };
+                    fs.zf_reg = match {
+                        is_zf_alias -> drid as u8,
+                        clr_zf -> 0,
+                        _ -> fs.zf_reg
+                    };
                     true
                 },
                 _ -> false
@@ -1183,9 +2027,20 @@ machine emit_asm_mov_direct(
             transition pid > 0 && pid < |fir|::MAX_PLACES {
                 true -> {
                     let dty: u16 = ir.places[pid].type_id;
-                    let sr: ReadOpndRes = read_asm_src_opnd(src, ts, ins.src1_tok, base, dty, reg, fs, ir);
-                    sr.val_id > 0
-                        && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: dty, dst: pid, arg0: sr.val_id, arg1: 0, imm: 0, src_tok: ipos }, ipos) > 0
+                    let sr: ReadOpndRes = read_asm_mov_source(src, prog, mono, prov, ts, base, ins, dty, reg, fs, ir);
+                    sr.val_id > 0 && |fir|::push_inst(
+                        ir,
+                        |fir|::Inst {
+                            op: |fir|::OP_STORE,
+                            type_id: dty,
+                            dst: pid,
+                            arg0: sr.val_id,
+                            arg1: 0,
+                            imm: 0,
+                            src_tok: ipos
+                        },
+                        ipos
+                    ) > 0
                 },
                 _ -> false
             }
@@ -1194,9 +2049,19 @@ machine emit_asm_mov_direct(
 }
 
 machine emit_asm_bin_arith(
-    src: @[u8], ts: @|lex|::TokenStream, base: u64, ipos: u64, ins: AsmInst, is_add: bool, is_3op: bool,
-    reg: @AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ipos: u64,
+    ins: AsmInst,
+    is_add: bool,
+    is_3op: bool,
+    reg: @AsmRegion,
+    fs: @mutable AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let ds: u64 = |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base);
     let dl: u64 = |lcor|::tok_len(ts, ins.dst_tok as u64);
     let drid: u64 = lookup_reg_info(src, ds, dl).id as u64;
@@ -1208,26 +2073,49 @@ machine emit_asm_bin_arith(
             let rhs_tok: u16 = u16_if(is_3op, ins.src2_tok, ins.src1_tok);
             let lr: ReadOpndRes = read_asm_src_opnd(src, ts, lhs_tok, base, dty, reg, fs, ir);
             let rr: ReadOpndRes = read_asm_src_opnd(src, ts, rhs_tok, base, dty, reg, fs, ir);
-            let op: u8 = match is_add { true -> |fir|::OP_ADD_TRAP, _ -> |fir|::OP_SUB_TRAP };
+            let op: u8 = match is_add {
+                true -> |fir|::OP_ADD_TRAP,
+                _ -> |fir|::OP_SUB_TRAP
+            };
             let is_64: bool = dty == |fir|::TY_U64;
             let both_c: bool = lr.has_const != 0 && rr.has_const != 0;
-            let c_res: u64 = match both_c { true -> wrap_arith_val(lr.cval, rr.cval, is_add, is_64), _ -> 0 };
+            let c_res: u64 = match both_c {
+                true -> wrap_arith_val(lr.cval, rr.cval, is_add, is_64),
+                _ -> 0
+            };
             let res_v: u64 = match {
                 lr.val_id == 0 || rr.val_id == 0 -> 0,
                 both_c -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, dty, 0, 0, c_res, ipos, ir),
                 _ -> |lcor|::emit_val_inst_local(op, dty, lr.val_id, rr.val_id, |fir|::ARITH_WRAP, ipos, ir)
             };
-            let st_ok: bool = pid > 0 && res_v > 0
-                && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: dty, dst: pid, arg0: res_v, arg1: 0, imm: 0, src_tok: ipos }, ipos) > 0;
+            let st_ok: bool = pid > 0 && res_v > 0 && |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: |fir|::OP_STORE,
+                    type_id: dty,
+                    dst: pid,
+                    arg0: res_v,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ipos
+                },
+                ipos
+            ) > 0;
             let rf_ok: bool = match st_ok && reg.rflags_pid > 0 {
                 true -> store_asm_rflags(ipos, lr.cval, rr.cval, is_add, is_64, both_c, reg.rflags_pid as u64, ir),
                 _ -> st_ok
             };
             transition rf_ok {
                 true -> {
-                    fs.reg_has_c[drid] = match both_c { true -> 1, _ -> 0 };
+                    fs.reg_has_c[drid] = match both_c {
+                        true -> 1,
+                        _ -> 0
+                    };
                     fs.reg_cval[drid] = c_res;
-                    fs.reg_vid[drid] = match res_v < |fir|::MAX_VALS { true -> res_v as u16, _ -> 0 };
+                    fs.reg_vid[drid] = match res_v < |fir|::MAX_VALS {
+                        true -> res_v as u16,
+                        _ -> 0
+                    };
                     fs.mode = FM_ZERO;
                     fs.zf_reg = drid as u8;
                     fs.zf_val = res_v;
@@ -1240,7 +2128,18 @@ machine emit_asm_bin_arith(
     }
 }
 
-machine store_asm_rflags(ipos: u64, a: u64, b: u64, is_add: bool, is_64: bool, both_c: bool, rf_pid: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine store_asm_rflags(
+    ipos: u64,
+    a: u64,
+    b: u64,
+    is_add: bool,
+    is_64: bool,
+    both_c: bool,
+    rf_pid: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let fv: u64 = match both_c {
         true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, compute_x86_flags(a, b, is_add, is_64), ipos, ir),
         _ -> emit_havoc_val(|fir|::TY_U64, ipos, ir)
@@ -1249,32 +2148,64 @@ machine store_asm_rflags(ipos: u64, a: u64, b: u64, is_add: bool, is_64: bool, b
 }
 
 machine emit_asm_cmp_test(
-    src: @[u8], ts: @|lex|::TokenStream, base: u64, ipos: u64, ins: AsmInst, is_test: bool,
-    reg: @AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ipos: u64,
+    ins: AsmInst,
+    is_test: bool,
+    reg: @AsmRegion,
+    fs: @mutable AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let lr: ReadOpndRes = read_asm_src_opnd(src, ts, ins.dst_tok, base, |fir|::TY_NONE, reg, fs, ir);
     let rr: ReadOpndRes = read_asm_src_opnd(src, ts, ins.src1_tok, base, lr.ty, reg, fs, ir);
     let same_reg: bool = lr.reg_id > 0 && lr.reg_id == rr.reg_id;
     let rhs_v: u64 = u64_if(same_reg, lr.val_id, rr.val_id);
     transition lr.val_id > 0 && rhs_v > 0 {
-        true -> match is_test {
-            true -> {
-                let bv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_BIT_AND, lr.ty, lr.val_id, rhs_v, 0, ipos, ir);
-                transition bv > 0 {
-                    true -> { fs.mode = FM_ZERO; fs.zf_reg = match same_reg { true -> lr.reg_id, _ -> 0 }; fs.zf_val = bv; true },
-                    _ -> false
+        true ->
+            match is_test {
+                true -> {
+                    let bv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_BIT_AND, lr.ty, lr.val_id, rhs_v, 0, ipos, ir);
+                    transition bv > 0 {
+                        true -> {
+                            fs.mode = FM_ZERO;
+                            fs.zf_reg = match same_reg {
+                                true -> lr.reg_id,
+                                _ -> 0
+                            };
+                            fs.zf_val = bv;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> {
+                    fs.mode = FM_EQ_PAIR;
+                    fs.cmp_lhs = lr.val_id;
+                    fs.cmp_rhs = rhs_v;
+                    fs.zf_reg = 0;
+                    true
                 }
             },
-            _ -> { fs.mode = FM_EQ_PAIR; fs.cmp_lhs = lr.val_id; fs.cmp_rhs = rhs_v; fs.zf_reg = 0; true }
-        },
         _ -> false
     }
 }
 
 machine emit_asm_flag_xfer(
-    src: @[u8], ts: @|lex|::TokenStream, base: u64, ipos: u64, ins: AsmInst, is_pop: bool,
-    reg: @AsmRegion, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ipos: u64,
+    ins: AsmInst,
+    is_pop: bool,
+    reg: @AsmRegion,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let ds: u64 = |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base);
     let dl: u64 = |lcor|::tok_len(ts, ins.dst_tok as u64);
     let pid: u64 = match is_pop {
@@ -1287,57 +2218,148 @@ machine emit_asm_flag_xfer(
             let src_p: u64 = u64_if(is_pop, pid, rf_pid);
             let dst_p: u64 = u64_if(is_pop, rf_pid, pid);
             let v: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, |fir|::TY_U64, src_p, 0, 0, ipos, ir);
-            v > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: dst_p, arg0: v, arg1: 0, imm: 0, src_tok: ipos }, ipos) > 0
+            v > 0 && |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: |fir|::OP_STORE,
+                    type_id: |fir|::TY_U64,
+                    dst: dst_p,
+                    arg0: v,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ipos
+                },
+                ipos
+            ) > 0
         },
         _ -> false
     }
 }
 
 machine emit_one_asm_inst(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, ins: AsmInst, reg: @AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    ins: AsmInst,
+    reg: @AsmRegion,
+    fs: @mutable AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let ipos: u64 = |lcor|::tok_abs_start(ts, ins.tok as u64, base);
     match ins.op {
-        1  -> true, // AI_NOP
-        2  -> true, // AI_LFENCE
-        3  -> true, // AI_SFENCE
-        4  -> true, // AI_MFENCE
-        5  -> true, // AI_DMB
-        6  -> match (ins.flags & 1) != 0 { // AI_MOV
-            true -> emit_asm_mov_idx(src, prog, mono, prov, ts, base, ipos, |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base), |lcor|::tok_len(ts, ins.dst_tok as u64), ins, reg, fs, ir),
-            _ -> emit_asm_mov_direct(src, ts, base, ipos, |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base), |lcor|::tok_len(ts, ins.dst_tok as u64), ins, reg, fs, ir)
-        },
-        7  -> emit_asm_mov_direct(src, ts, base, ipos, |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base), |lcor|::tok_len(ts, ins.dst_tok as u64), ins, reg, fs, ir), // AI_LDR
-        8  -> emit_asm_bin_arith(src, ts, base, ipos, ins, true, false, reg, fs, ir),  // AI_ADD
-        9  -> emit_asm_bin_arith(src, ts, base, ipos, ins, false, false, reg, fs, ir), // AI_SUB
-        11 -> emit_asm_bin_arith(src, ts, base, ipos, ins, true, true, reg, fs, ir),   // AI_ADDS
-        10 -> emit_asm_bin_arith(src, ts, base, ipos, ins, false, true, reg, fs, ir),  // AI_SUBS
-        12 -> emit_asm_cmp_test(src, ts, base, ipos, ins, false, reg, fs, ir),         // AI_CMP
-        13 -> emit_asm_cmp_test(src, ts, base, ipos, ins, true, reg, fs, ir),          // AI_TEST
-        14 -> emit_asm_flag_xfer(src, ts, base, ipos, ins, false, reg, ir),            // AI_PUSHFQ
-        15 -> emit_asm_flag_xfer(src, ts, base, ipos, ins, true, reg, ir),             // AI_POPFQ
-        _  -> false
+        1 -> true, // AI_NOP
+        2 -> true, // AI_LFENCE
+        3 -> true, // AI_SFENCE
+        4 -> true, // AI_MFENCE
+        5 -> true, // AI_DMB
+        6 ->
+            match (ins.flags & 1) != 0 { // AI_MOV
+                true ->
+                    emit_asm_mov_idx(
+                        src,
+                        prog,
+                        mono,
+                        prov,
+                        ts,
+                        base,
+                        ipos,
+                        |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base),
+                        |lcor|::tok_len(ts, ins.dst_tok as u64),
+                        ins,
+                        reg,
+                        fs,
+                        ir
+                    ),
+                _ ->
+                    emit_asm_mov_direct(
+                        src,
+                        prog,
+                        mono,
+                        prov,
+                        ts,
+                        base,
+                        ipos,
+                        |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base),
+                        |lcor|::tok_len(ts, ins.dst_tok as u64),
+                        ins,
+                        reg,
+                        fs,
+                        ir
+                    )
+            },
+        7 ->
+            emit_asm_mov_direct(
+                src,
+                prog,
+                mono,
+                prov,
+                ts,
+                base,
+                ipos,
+                |lcor|::tok_abs_start(ts, ins.dst_tok as u64, base),
+                |lcor|::tok_len(ts, ins.dst_tok as u64),
+                ins,
+                reg,
+                fs,
+                ir
+            ), // AI_LDR
+        8 -> emit_asm_bin_arith(src, ts, base, ipos, ins, true, false, reg, fs, ir), // AI_ADD
+        9 -> emit_asm_bin_arith(src, ts, base, ipos, ins, false, false, reg, fs, ir), // AI_SUB
+        11 -> emit_asm_bin_arith(src, ts, base, ipos, ins, true, true, reg, fs, ir), // AI_ADDS
+        10 -> emit_asm_bin_arith(src, ts, base, ipos, ins, false, true, reg, fs, ir), // AI_SUBS
+        12 -> emit_asm_cmp_test(src, ts, base, ipos, ins, false, reg, fs, ir), // AI_CMP
+        13 -> emit_asm_cmp_test(src, ts, base, ipos, ins, true, reg, fs, ir), // AI_TEST
+        14 -> emit_asm_flag_xfer(src, ts, base, ipos, ins, false, reg, ir), // AI_PUSHFQ
+        15 -> emit_asm_flag_xfer(src, ts, base, ipos, ins, true, reg, ir), // AI_POPFQ
+        _ -> false
     }
 }
 
 machine emit_blk_insts(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, blk_idx: u64, reg: @AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    blk_idx: u64,
+    reg: @AsmRegion,
+    fs: @mutable AsmFlagState,
+    ir: @mutable |fir|::FlatIR
 ) -> bool
-requires blk_idx < MAX_ASM_BLKS terminates? {
+    requires blk_idx < MAX_ASM_BLKS
+    terminates?
+{
     let first: u64 = reg.blks[blk_idx].first_inst as u64;
     let cnt: u64 = reg.blks[blk_idx].inst_count as u64;
     walk(src, prog, mono, prov, ts, base, first, cnt, 0, reg, fs, ir)
     machine walk(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream, base: u64, first: u64, cnt: u64, off: u64, reg: @AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
-    ) -> bool terminates? {
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        base: u64,
+        first: u64,
+        cnt: u64,
+        off: u64,
+        reg: @AsmRegion,
+        fs: @mutable AsmFlagState,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        terminates?
+    {
         transition off < cnt && first <= MAX_ASM_INSTS && off < MAX_ASM_INSTS && first + off < MAX_ASM_INSTS {
-            true -> match emit_one_asm_inst(src, prog, mono, prov, ts, base, reg.insts[first + off], reg, fs, ir) {
-                true -> walk(src, prog, mono, prov, ts, base, first, cnt, off + 1, reg, fs, ir),
-                _ -> false
-            },
+            true ->
+                match emit_one_asm_inst(src, prog, mono, prov, ts, base, reg.insts[first + off], reg, fs, ir) {
+                    true -> walk(src, prog, mono, prov, ts, base, first, cnt, off + 1, reg, fs, ir),
+                    _ -> false
+                },
             _ -> (off >= cnt)
         }
     }
@@ -1345,11 +2367,22 @@ requires blk_idx < MAX_ASM_BLKS terminates? {
 
 // --- Fixup Patching & CFG Edge Emission ---
 
-machine push_fixup(reg: @mutable AsmRegion, inst_idx: u64, field: u8, target_blk: u8) -> bool terminates? {
+machine push_fixup(
+    reg: @mutable AsmRegion,
+    inst_idx: u64,
+    field: u8,
+    target_blk: u8
+) -> bool
+    terminates?
+{
     let fc: u64 = reg.fixup_count;
     transition fc < MAX_FIXUPS && inst_idx > 0 && inst_idx < |fir|::MAX_INSTS {
         true -> {
-            reg.fixups[fc] = AsmFixup { inst_idx: inst_idx as u16, field: field, target_blk: target_blk };
+            reg.fixups[fc] = AsmFixup {
+                inst_idx: inst_idx as u16,
+                field: field,
+                target_blk: target_blk
+            };
             reg.fixup_count = fc + 1;
             true
         },
@@ -1357,9 +2390,22 @@ machine push_fixup(reg: @mutable AsmRegion, inst_idx: u64, field: u8, target_blk
     }
 }
 
-machine patch_asm_fixups(reg: @AsmRegion, exit_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine patch_asm_fixups(
+    reg: @AsmRegion,
+    exit_blk: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     walk(reg, exit_blk, ir, 0)
-    machine walk(reg: @AsmRegion, exit_blk: u64, ir: @mutable |fir|::FlatIR, i: u64) -> bool terminates? {
+    machine walk(
+        reg: @AsmRegion,
+        exit_blk: u64,
+        ir: @mutable |fir|::FlatIR,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i < reg.fixup_count && i < MAX_FIXUPS {
             true -> {
                 let fx: AsmFixup = reg.fixups[i];
@@ -1372,9 +2418,15 @@ machine patch_asm_fixups(reg: @AsmRegion, exit_blk: u64, ir: @mutable |fir|::Fla
                 transition ii > 0 && ii < |fir|::MAX_INSTS && tb > 0 {
                     true -> {
                         match fx.field {
-                            0 -> { ir.insts[ii].arg0 = tb; },
-                            1 -> { ir.insts[ii].arg1 = tb; },
-                            _ -> { ir.insts[ii].imm = tb; }
+                            0 -> {
+                                ir.insts[ii].arg0 = tb;
+                            },
+                            1 -> {
+                                ir.insts[ii].arg1 = tb;
+                            },
+                            _ -> {
+                                ir.insts[ii].imm = tb;
+                            }
                         };
                         walk(reg, exit_blk, ir, i + 1)
                     },
@@ -1386,29 +2438,56 @@ machine patch_asm_fixups(reg: @AsmRegion, exit_blk: u64, ir: @mutable |fir|::Fla
     }
 }
 
-machine emit_branch_cond(is_nz: bool, pos: u64, reg: @AsmRegion, fs: @AsmFlagState, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-    let cmp_op: u8 = match is_nz { true -> |fir|::OP_CMP_NEQ, _ -> |fir|::OP_CMP_EQ };
+machine emit_branch_cond(
+    is_nz: bool,
+    pos: u64,
+    reg: @AsmRegion,
+    fs: @AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> u64
+    terminates?
+{
+    let cmp_op: u8 = match is_nz {
+        true -> |fir|::OP_CMP_NEQ,
+        _ -> |fir|::OP_CMP_EQ
+    };
     transition {
-        fs.mode == FM_EQ_PAIR && fs.cmp_lhs > 0 && fs.cmp_rhs > 0
-            -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, fs.cmp_lhs, fs.cmp_rhs, 0, pos, ir),
+        fs.mode == FM_EQ_PAIR && fs.cmp_lhs > 0 && fs.cmp_rhs > 0 -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, fs.cmp_lhs, fs.cmp_rhs, 0, pos, ir),
         fs.mode == FM_ZERO && fs.zf_reg > 0 && (fs.zf_reg as u64) < MAX_ASM_REGS -> {
             let rid: u64 = fs.zf_reg as u64;
             let pid: u64 = reg.reg_pid[rid] as u64;
             let ty: u16 = reg.reg_ty[rid];
-            let rv: u64 = match pid > 0 { true -> |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, pos, ir), _ -> 0 };
-            let zv: u64 = match rv > 0 { true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 0, pos, ir), _ -> 0 };
-            match zv > 0 { true -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, rv, zv, 0, pos, ir), _ -> 0 }
+            let rv: u64 = match pid > 0 {
+                true -> |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, pos, ir),
+                _ -> 0
+            };
+            let zv: u64 = match rv > 0 {
+                true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 0, pos, ir),
+                _ -> 0
+            };
+            match zv > 0 {
+                true -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, rv, zv, 0, pos, ir),
+                _ -> 0
+            }
         },
         fs.mode == FM_ZERO && fs.zf_val > 0 && fs.zf_val < |fir|::MAX_VALS -> {
             let ty: u16 = ir.vals[fs.zf_val].type_id;
             let zv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 0, pos, ir);
-            match zv > 0 { true -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, fs.zf_val, zv, 0, pos, ir), _ -> 0 }
+            match zv > 0 {
+                true -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, fs.zf_val, zv, 0, pos, ir),
+                _ -> 0
+            }
         },
         _ -> 0
     }
 }
 
-machine is_backedge(reg: @AsmRegion, tgt1: u8) -> bool terminates? {
+machine is_backedge(
+    reg: @AsmRegion,
+    tgt1: u8
+) -> bool
+    terminates?
+{
     match tgt1 > 0 && (tgt1 as u64) <= MAX_ASM_BLKS {
         true -> reg.ir_blk[(tgt1 - 1) as u64] != 0,
         _ -> false
@@ -1416,9 +2495,20 @@ machine is_backedge(reg: @AsmRegion, tgt1: u8) -> bool terminates? {
 }
 
 machine emit_edge_obligations(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, pos: u64, tgt1: u8, back: bool, reg: @AsmRegion, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    pos: u64,
+    tgt1: u8,
+    back: bool,
+    reg: @AsmRegion,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     transition tgt1 > 0 && (tgt1 as u64) <= MAX_ASM_BLKS {
         true -> {
             let ti: u64 = (tgt1 - 1) as u64;
@@ -1434,10 +2524,20 @@ machine emit_edge_obligations(
 }
 
 machine check_backedge_rank(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, pos: u64, ti: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    pos: u64,
+    ti: u64,
+    reg: @AsmRegion,
+    ir: @mutable |fir|::FlatIR
 ) -> bool
-requires ti < MAX_ASM_BLKS terminates? {
+    requires ti < MAX_ASM_BLKS
+    terminates?
+{
     let cur_did: u64 = ir.decl_id;
     let may_div: bool = cur_did > 0 && cur_did < |arena|::MAX_DECLS && (prog.term.has_terminates[cur_did] & |ptab|::TERM_OPT_OUT) != 0;
     let rtok: u16 = reg.blks[ti].rank_tok;
@@ -1453,7 +2553,19 @@ requires ti < MAX_ASM_BLKS terminates? {
                 true -> |lcor|::emit_val_inst_local(|fir|::OP_CMP_LT, |fir|::TY_BOOL, cur_r.val_id, entry_v, 0, pos, ir),
                 _ -> 0
             };
-            let ok: bool = lt_v > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASSERT_REQ, type_id: |fir|::TY_BOOL, dst: 0, arg0: lt_v, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
+            let ok: bool = lt_v > 0 && |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: |fir|::OP_ASSERT_REQ,
+                    type_id: |fir|::TY_BOOL,
+                    dst: 0,
+                    arg0: lt_v,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: pos
+                },
+                pos
+            ) > 0;
             ir.erased_mode = old_em;
             ok
         }
@@ -1461,20 +2573,33 @@ requires ti < MAX_ASM_BLKS terminates? {
 }
 
 machine setup_cycle_header(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, pos: u64, bidx: u64, reg: @mutable AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    pos: u64,
+    bidx: u64,
+    reg: @mutable AsmRegion,
+    fs: @mutable AsmFlagState,
+    ir: @mutable |fir|::FlatIR
 ) -> bool
-requires bidx < MAX_ASM_BLKS terminates? {
+    requires bidx < MAX_ASM_BLKS
+    terminates?
+{
     match ir.cur_blk > 0 && ir.cur_blk < |fir|::MAX_BLOCKS {
-        true -> { ir.block_flags[ir.cur_blk] = ir.block_flags[ir.cur_blk] | |fir|::BLK_ASM_CYCLE_HEADER; },
-        _ -> {}
+        true -> {
+            ir.block_flags[ir.cur_blk] = ir.block_flags[ir.cur_blk] | |fir|::BLK_ASM_CYCLE_HEADER;
+        },
+        _ -> {
+        }
     };
     let old_hav_em: u8 = ir.erased_mode;
     ir.erased_mode = |fir|::INST_ERASED;
     let hav_ok: bool = havoc_all_regs(pos, reg, ir);
     ir.erased_mode = old_hav_em;
-    let h_ok: bool = hav_ok
-        && emit_pred_op(src, prog, mono, prov, ts, reg.blks[bidx].req_tok, base, |fir|::OP_ASSUME, ir);
+    let h_ok: bool = hav_ok && emit_pred_op(src, prog, mono, prov, ts, reg.blks[bidx].req_tok, base, |fir|::OP_ASSUME, ir);
     let rtok: u16 = reg.blks[bidx].rank_tok;
     transition {
         !h_ok -> false,
@@ -1482,10 +2607,22 @@ requires bidx < MAX_ASM_BLKS terminates? {
         _ -> capture_rank_entry(src, prog, mono, prov, ts, base, pos, bidx, rtok, reg, fs, ir)
     }
     machine capture_rank_entry(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream, base: u64, pos: u64, bidx: u64, rtok: u16, reg: @mutable AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        base: u64,
+        pos: u64,
+        bidx: u64,
+        rtok: u16,
+        reg: @mutable AsmRegion,
+        fs: @mutable AsmFlagState,
+        ir: @mutable |fir|::FlatIR
     ) -> bool
-    requires bidx < MAX_ASM_BLKS terminates? {
+        requires bidx < MAX_ASM_BLKS
+        terminates?
+    {
         let rs: u64 = |lcor|::tok_abs_start(ts, rtok as u64, base);
         let rl: u64 = |lcor|::tok_len(ts, rtok as u64);
         let ri: RegInfo = match |lcor|::tok_kind(ts, rtok as u64) == |lex|::TOK_IDENT {
@@ -1499,21 +2636,49 @@ requires bidx < MAX_ASM_BLKS terminates? {
                 let ty: u16 = reg.reg_ty[rid];
                 let rv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, pos, ir);
                 let spid: u64 = match rv > 0 {
-                    true -> |fir|::push_place(ir, |fir|::Place {
-                        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
-                        lifetime_origin: 0, type_id: ty, elem_type: 0,
-                        name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1
-                    }, pos),
+                    true ->
+                        |fir|::push_place(
+                            ir,
+                            |fir|::Place {
+                                kind: |fir|::PLACE_LOCAL,
+                                mutable_flag: 0,
+                                copy_kind: |arena|::COPY_COPY,
+                                lifetime_origin: 0,
+                                type_id: ty,
+                                elem_type: 0,
+                                name_start: 0,
+                                name_len: 0,
+                                byte_offset: 0,
+                                check_slot: 0,
+                                field_count: 1
+                            },
+                            pos
+                        ),
                     _ -> 0
                 };
-                let st_ok: bool = spid > 0 && spid < |fir|::MAX_PLACES
-                    && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: spid, arg0: rv, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
+                let st_ok: bool = spid > 0 && spid < |fir|::MAX_PLACES && |fir|::push_inst(
+                    ir,
+                    |fir|::Inst {
+                        op: |fir|::OP_STORE,
+                        type_id: ty,
+                        dst: spid,
+                        arg0: rv,
+                        arg1: 0,
+                        imm: 0,
+                        src_tok: pos
+                    },
+                    pos
+                ) > 0;
                 let sv: u64 = match st_ok {
                     true -> |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, spid, 0, 0, pos, ir),
                     _ -> 0
                 };
                 transition sv > 0 && sv < |fir|::MAX_VALS {
-                    true -> { reg.rank_entry_vid[bidx] = sv as u16; fs.reg_vid[rid] = sv as u16; true },
+                    true -> {
+                        reg.rank_entry_vid[bidx] = sv as u16;
+                        fs.reg_vid[rid] = sv as u16;
+                        true
+                    },
                     _ -> false
                 }
             },
@@ -1523,7 +2688,10 @@ requires bidx < MAX_ASM_BLKS terminates? {
                 let rr: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, rtok as u64, base, |fir|::TY_NONE, ir);
                 ir.erased_mode = old_em;
                 transition rr.val_id > 0 && rr.val_id < |fir|::MAX_VALS {
-                    true -> { reg.rank_entry_vid[bidx] = rr.val_id as u16; true },
+                    true -> {
+                        reg.rank_entry_vid[bidx] = rr.val_id as u16;
+                        true
+                    },
                     _ -> false
                 }
             }
@@ -1532,25 +2700,67 @@ requires bidx < MAX_ASM_BLKS terminates? {
 }
 
 machine emit_uncond_edge(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, tpos: u64, t1: u8, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    tpos: u64,
+    t1: u8,
+    reg: @mutable AsmRegion,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let back: bool = is_backedge(reg, t1);
     let ob_ok: bool = emit_edge_obligations(src, prog, mono, prov, ts, base, tpos, t1, back, reg, ir);
     transition {
         !ob_ok -> false,
         back -> emit_back_jump(t1, tpos, reg, ir),
         _ -> {
-            let ji: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: tpos }, tpos);
+            let ji: u64 = |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: |fir|::OP_JUMP,
+                    type_id: |fir|::TY_UNIT,
+                    dst: 0,
+                    arg0: 0,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: tpos
+                },
+                tpos
+            );
             push_fixup(reg, ji, 0, t1) && |fir|::close_block(ir, ji, tpos)
         }
     }
-    machine emit_back_jump(t1: u8, tpos: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    machine emit_back_jump(
+        t1: u8,
+        tpos: u64,
+        reg: @AsmRegion,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        terminates?
+    {
         transition t1 > 0 && (t1 as u64) <= MAX_ASM_BLKS {
             true -> {
                 let tb: u64 = reg.ir_blk[(t1 - 1) as u64] as u64;
                 let ji: u64 = match tb > 0 {
-                    true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: tb, arg1: 0, imm: |fir|::JUMP_ASM_BACKEDGE, src_tok: tpos }, tpos),
+                    true ->
+                        |fir|::push_inst(
+                            ir,
+                            |fir|::Inst {
+                                op: |fir|::OP_JUMP,
+                                type_id: |fir|::TY_UNIT,
+                                dst: 0,
+                                arg0: tb,
+                                arg1: 0,
+                                imm: |fir|::JUMP_ASM_BACKEDGE,
+                                src_tok: tpos
+                            },
+                            tpos
+                        ),
                     _ -> 0
                 };
                 ji > 0 && |fir|::close_block(ir, ji, tpos)
@@ -1561,53 +2771,112 @@ machine emit_uncond_edge(
 }
 
 machine emit_cond_edges(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, tpos: u64, is_nz: bool, t1: u8, t2: u8, reg: @mutable AsmRegion, fs: @AsmFlagState, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    tpos: u64,
+    is_nz: bool,
+    t1: u8,
+    t2: u8,
+    reg: @mutable AsmRegion,
+    fs: @AsmFlagState,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let cond_v: u64 = emit_branch_cond(is_nz, tpos, reg, fs, ir);
     let bi: u64 = match cond_v > 0 {
         true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0, arg0: cond_v, arg1: 0, imm: 0, src_tok: tpos }, tpos),
         _ -> 0
     };
     let closed: bool = bi > 0 && |fir|::close_block(ir, bi, tpos);
-    let b_true: u64 = match closed { true -> |fir|::open_block(ir, tpos), _ -> 0 };
+    let b_true: u64 = match closed {
+        true -> |fir|::open_block(ir, tpos),
+        _ -> 0
+    };
     let t_ok: bool = b_true > 0 && emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir);
-    let b_false: u64 = match t_ok { true -> |fir|::open_block(ir, tpos), _ -> 0 };
+    let b_false: u64 = match t_ok {
+        true -> |fir|::open_block(ir, tpos),
+        _ -> 0
+    };
     let f_ok: bool = b_false > 0 && emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t2, reg, ir);
     transition f_ok && bi < |fir|::MAX_INSTS {
-        true -> { ir.insts[bi].arg1 = b_true; ir.insts[bi].imm = b_false; true },
+        true -> {
+            ir.insts[bi].arg1 = b_true;
+            ir.insts[bi].imm = b_false;
+            true
+        },
         _ -> false
     }
 }
 
 machine emit_blk_term(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, bidx: u64, reg: @mutable AsmRegion, fs: @AsmFlagState, ir: @mutable |fir|::FlatIR
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    bidx: u64,
+    reg: @mutable AsmRegion,
+    fs: @AsmFlagState,
+    ir: @mutable |fir|::FlatIR
 ) -> bool
-requires bidx < MAX_ASM_BLKS terminates? {
+    requires bidx < MAX_ASM_BLKS
+    terminates?
+{
     let tk: u8 = reg.blks[bidx].term_kind;
     let t1: u8 = reg.blks[bidx].term_tgt1;
     let t2: u8 = reg.blks[bidx].term_tgt2;
     let tpos: u64 = |lcor|::tok_abs_start(ts, reg.blks[bidx].term_tok as u64, base);
     match tk {
         0 -> { // AT_EXIT
-            let ji: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: tpos }, tpos);
+            let ji: u64 = |fir|::push_inst(
+                ir,
+                |fir|::Inst {
+                    op: |fir|::OP_JUMP,
+                    type_id: |fir|::TY_UNIT,
+                    dst: 0,
+                    arg0: 0,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: tpos
+                },
+                tpos
+            );
             push_fixup(reg, ji, 0, 0) && |fir|::close_block(ir, ji, tpos)
         },
-        1 -> emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir),            // AT_JMP
-        2 -> emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir),            // AT_TRANSITION
+        1 -> emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir), // AT_JMP
+        2 -> emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir), // AT_TRANSITION
         3 -> emit_cond_edges(src, prog, mono, prov, ts, base, tpos, false, t1, t2, reg, fs, ir), // AT_CBR_Z
-        4 -> emit_cond_edges(src, prog, mono, prov, ts, base, tpos, true, t1, t2, reg, fs, ir),  // AT_CBR_NZ
+        4 -> emit_cond_edges(src, prog, mono, prov, ts, base, tpos, true, t1, t2, reg, fs, ir), // AT_CBR_NZ
         _ -> false
     }
 }
 
 machine emit_one_topo_blk(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, pos: u64, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR, ti: u64, bidx: u64
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    pos: u64,
+    reg: @mutable AsmRegion,
+    ir: @mutable |fir|::FlatIR,
+    ti: u64,
+    bidx: u64
 ) -> bool
-requires bidx < MAX_ASM_BLKS terminates? {
-    let cur_b: u64 = match ti == 0 { true -> ir.cur_blk, _ -> |fir|::open_block(ir, pos) };
+    requires bidx < MAX_ASM_BLKS
+    terminates?
+{
+    let cur_b: u64 = match ti == 0 {
+        true -> ir.cur_blk,
+        _ -> |fir|::open_block(ir, pos)
+    };
     transition cur_b > 0 && cur_b < |fir|::MAX_BLOCKS {
         true -> {
             reg.ir_blk[bidx] = cur_b as u16;
@@ -1625,9 +2894,18 @@ requires bidx < MAX_ASM_BLKS terminates? {
 }
 
 machine emit_asm_region(
-    src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-    ts: @|lex|::TokenStream, base: u64, pos: u64, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR
-) -> bool terminates? {
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    base: u64,
+    pos: u64,
+    reg: @mutable AsmRegion,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
     let req0: bool = match reg.has_hdr_req != 0 {
         true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_req_tok, base, |fir|::OP_ASSERT_REQ, ir),
         _ -> true
@@ -1637,15 +2915,17 @@ machine emit_asm_region(
         !aud_ok -> false,
         reg.blk_count == 1 && reg.blks[0].term_kind == AT_EXIT -> {
             mutable fs: AsmFlagState;
-            emit_blk_insts(src, prog, mono, prov, ts, base, 0, reg, @mutable fs, ir)
-                && match reg.has_hdr_ens != 0 {
-                    true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_ens_tok, base, |fir|::OP_ASSERT_ENS, ir),
-                    _ -> true
-                }
+            emit_blk_insts(src, prog, mono, prov, ts, base, 0, reg, @mutable fs, ir) && match reg.has_hdr_ens != 0 {
+                true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_ens_tok, base, |fir|::OP_ASSERT_ENS, ir),
+                _ -> true
+            }
         },
         _ -> {
             let ok: bool = walk_topo(src, prog, mono, prov, ts, base, pos, reg, ir, 0);
-            let exit_b: u64 = match ok { true -> |fir|::open_block(ir, pos), _ -> 0 };
+            let exit_b: u64 = match ok {
+                true -> |fir|::open_block(ir, pos),
+                _ -> 0
+            };
             let patched: bool = exit_b > 0 && patch_asm_fixups(reg, exit_b, ir);
             patched && match reg.has_hdr_ens != 0 {
                 true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_ens_tok, base, |fir|::OP_ASSERT_ENS, ir),
@@ -1654,9 +2934,19 @@ machine emit_asm_region(
         }
     }
     machine walk_topo(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream, base: u64, pos: u64, reg: @mutable AsmRegion, ir: @mutable |fir|::FlatIR, ti: u64
-    ) -> bool terminates? {
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        base: u64,
+        pos: u64,
+        reg: @mutable AsmRegion,
+        ir: @mutable |fir|::FlatIR,
+        ti: u64
+    ) -> bool
+        terminates?
+    {
         transition ti < reg.topo_count && ti < MAX_ASM_BLKS {
             true -> {
                 let bidx: u64 = reg.topo[ti] as u64;
@@ -1681,30 +2971,50 @@ public machine lower_checked_asm_stmt(
     base: u64,
     ir: @mutable |fir|::FlatIR
 ) -> u64
-requires i < 4090 terminates? {
+    requires i < 4090
+    terminates?
+{
     mutable reg: AsmRegion;
     reg.blk_count = 1;
     reg.blks[0] = AsmBlock {
-        name_tok: 0, req_tok: 0, ens_tok: 0, rank_tok: 0,
-        has_clobbers: 0, is_header: 0, term_kind: AT_EXIT,
-        term_tgt1: 0, term_tgt2: 0, term_tok: i as u16,
-        tgt1_name_tok: 0, tgt2_name_tok: 0,
-        first_inst: 0, inst_count: 0, decl_clobbers: 0
+        name_tok: 0,
+        req_tok: 0,
+        ens_tok: 0,
+        rank_tok: 0,
+        has_clobbers: 0,
+        is_header: 0,
+        term_kind: AT_EXIT,
+        term_tgt1: 0,
+        term_tgt2: 0,
+        term_tok: i as u16,
+        tgt1_name_tok: 0,
+        tgt2_name_tok: 0,
+        first_inst: 0,
+        inst_count: 0,
+        decl_clobbers: 0
     };
     let lb: u64 = parse_asm_clauses(src, ts, i + 1, base, true, 0, @mutable reg);
     let rb: u64 = match lb > 0 && lb < 4093 {
         true -> parse_asm_block_body(src, ts, lb + 1, base, @mutable reg),
         _ -> 0
     };
-    let ok: bool = rb > 0 && rb < 4094
-        && resolve_asm_targets(src, ts, base, @mutable reg)
-        && compute_asm_cfg_order(@mutable reg)
-        && emit_asm_region(src, prog, mono, prov, ts, base, pos, @mutable reg, ir);
+    let ok: bool = rb > 0 && rb < 4094 && resolve_asm_targets(src, ts, base, @mutable reg) && compute_asm_cfg_order(@mutable reg) && emit_asm_region(
+        src,
+        prog,
+        mono,
+        prov,
+        ts,
+        base,
+        pos,
+        @mutable reg,
+        ir
+    );
     transition ok {
-        true -> match |lcor|::tok_kind(ts, rb + 1) == |lex|::TOK_SEMI {
-            true -> rb + 2,
-            _ -> rb + 1
-        },
+        true ->
+            match |lcor|::tok_kind(ts, rb + 1) == |lex|::TOK_SEMI {
+                true -> rb + 2,
+                _ -> rb + 1
+            },
         _ -> 0
     }
 }
