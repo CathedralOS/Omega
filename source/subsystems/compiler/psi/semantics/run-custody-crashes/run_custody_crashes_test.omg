@@ -1,0 +1,328 @@
+use run_custody_crashes.omg as rcc;
+
+public trait RunCustodyCrashesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_run_descriptors_and_zero_initializable_dag()
+    satisfies RunCustodyCrashesTests::run
+    crashes? Trap
+{
+    // Type 0: Run { storage: Type 1 (Extent), count: u64 }
+    // Type 1: Extent { base: addr64, length: u64 }
+    // Type 2: RunParts { left: Type 0, right: Type 0 }
+    // Type 3: Mutable ElementView slice
+    // Type 4: Plain f32 scalar (zero-initializable)
+    // Type 5: FixedArray<Type 4>
+    // Type 6: Cyclic record { self_field: Type 6 }
+    let types: [|rcc|::RunTypeRow; 7] = [
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_RECORD,
+            multiplicity: |rcc|::MULT_LINEAR,
+            owns_linear_claim: true,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 2u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_RECORD,
+            multiplicity: |rcc|::MULT_LINEAR,
+            owns_linear_claim: true,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 2u64,
+            field_len: 2u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_RECORD,
+            multiplicity: |rcc|::MULT_LINEAR,
+            owns_linear_claim: true,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 4u64,
+            field_len: 2u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_ELEMENT_VIEW,
+            multiplicity: |rcc|::MULT_AFFINE,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: |rcc|::ACCESS_MUTABLE_BORROW,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_PRIMITIVE_ZEROABLE,
+            multiplicity: |rcc|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_FIXED_ARRAY,
+            multiplicity: |rcc|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 4u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_RECORD,
+            multiplicity: |rcc|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 6u64,
+            field_len: 1u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        }
+    ];
+    let fields: [|rcc|::RunFieldRow; 7] = [
+        |rcc|::RunFieldRow {
+            id: 10u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_STRUCTURAL,
+            child_type: 1u64
+        },
+        |rcc|::RunFieldRow {
+            id: 11u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_SCALAR_U64,
+            child_type: 0u64
+        },
+        |rcc|::RunFieldRow {
+            id: 20u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_SCALAR_ADDR64,
+            child_type: 0u64
+        },
+        |rcc|::RunFieldRow {
+            id: 21u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_SCALAR_U64,
+            child_type: 0u64
+        },
+        |rcc|::RunFieldRow {
+            id: 30u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_STRUCTURAL,
+            child_type: 0u64
+        },
+        |rcc|::RunFieldRow {
+            id: 31u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_STRUCTURAL,
+            child_type: 0u64
+        },
+        |rcc|::RunFieldRow {
+            id: 60u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_STRUCTURAL,
+            child_type: 6u64
+        }
+    ];
+
+    let rd: |rcc|::RunDescriptorResult = |rcc|::validate_run_descriptor(@types[..], @fields[..], 0u64);
+    require_true(rd.status == |rcc|::ERR_OK);
+    require_true(rd.extent_type == 1u64 && rd.storage_field == 10u64 && rd.count_field == 11u64);
+    require_true(rd.base_field == 20u64 && rd.length_field == 21u64);
+
+    require_true(|rcc|::validate_run_parts_record(@types[..], @fields[..], 2u64, 0u64) == |rcc|::ERR_OK);
+    require_true(|rcc|::validate_run_slice_view_shape(@types[..], 3u64, true) == |rcc|::ERR_OK);
+    require_true(|rcc|::validate_run_slice_view_shape(@types[..], 3u64, false) == |rcc|::ERR_SLICE_VIEW_INVALID);
+
+    mutable stack_ty: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable stack_exit: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable active: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable verified: [bool; 7] = [false, false, false, false, false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @types[..],
+        @fields[..],
+        5u64,
+        @mutable stack_ty[..],
+        @mutable stack_exit[..],
+        @mutable active[..],
+        @mutable verified[..],
+        32u64
+    ) == |rcc|::ERR_OK);
+
+    mutable active2: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable verified2: [bool; 7] = [false, false, false, false, false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @types[..],
+        @fields[..],
+        6u64,
+        @mutable stack_ty[..],
+        @mutable stack_exit[..],
+        @mutable active2[..],
+        @mutable verified2[..],
+        32u64
+    ) == |rcc|::ERR_ZERO_CYCLE);
+}
+
+public machine test_exclude_failure_routes()
+    satisfies RunCustodyCrashesTests::run
+    crashes? Trap
+{
+    let guards_false: [|rcc|::CrashGuardRow; 2] = [
+        |rcc|::CrashGuardRow {
+            kind: |rcc|::GUARD_PRED_FALSE,
+            order_key: 1u64,
+            is_formed: true
+        },
+        |rcc|::CrashGuardRow {
+            kind: |rcc|::GUARD_PRED_FALSE,
+            order_key: 2u64,
+            is_formed: true
+        }
+    ];
+    let buckets_ok: [|rcc|::CrashBucketRow; 2] = [
+        |rcc|::CrashBucketRow { cause: 1u64, guard_start: 0u64, guard_len: 1u64 },
+        |rcc|::CrashBucketRow { cause: 2u64, guard_start: 1u64, guard_len: 1u64 }
+    ];
+    require_true(|rcc|::exclude_failure_routes(@buckets_ok[..], @guards_false[..]) == |rcc|::ERR_OK);
+
+    // Truth combined with another alternative in same bucket is malformed.
+    let guards_malformed: [|rcc|::CrashGuardRow; 2] = [
+        |rcc|::CrashGuardRow { kind: |rcc|::GUARD_TRUTH, order_key: 1u64, is_formed: true },
+        |rcc|::CrashGuardRow {
+            kind: |rcc|::GUARD_PRED_FALSE,
+            order_key: 2u64,
+            is_formed: true
+        }
+    ];
+    let buckets_one: [|rcc|::CrashBucketRow; 1] = [|rcc|::CrashBucketRow { cause: 1u64, guard_start: 0u64, guard_len: 2u64 }];
+    require_true(|rcc|::exclude_failure_routes(@buckets_one[..], @guards_malformed[..]) == |rcc|::ERR_CRASH_MALFORMED);
+
+    // Unformed predicate rejected before evaluation.
+    let guards_unformed: [|rcc|::CrashGuardRow; 1] = [|rcc|::CrashGuardRow { kind: |rcc|::GUARD_PRED_FALSE, order_key: 1u64, is_formed: false }];
+    let buckets_single: [|rcc|::CrashBucketRow; 1] = [|rcc|::CrashBucketRow { cause: 1u64, guard_start: 0u64, guard_len: 1u64 }];
+    require_true(|rcc|::exclude_failure_routes(@buckets_single[..], @guards_unformed[..]) == |rcc|::ERR_CRASH_UNFORMED_GUARD);
+
+    // Truth and unknown routes rejected appropriately.
+    let guards_truth: [|rcc|::CrashGuardRow; 1] = [|rcc|::CrashGuardRow { kind: |rcc|::GUARD_TRUTH, order_key: 1u64, is_formed: true }];
+    require_true(|rcc|::exclude_failure_routes(@buckets_single[..], @guards_truth[..]) == |rcc|::ERR_CRASH_CAN_OCCUR);
+
+    let guards_unknown: [|rcc|::CrashGuardRow; 1] = [|rcc|::CrashGuardRow { kind: |rcc|::GUARD_PRED_UNKNOWN, order_key: 1u64, is_formed: true }];
+    require_true(|rcc|::exclude_failure_routes(@buckets_single[..], @guards_unknown[..]) == |rcc|::ERR_CRASH_UNPROVED);
+}
