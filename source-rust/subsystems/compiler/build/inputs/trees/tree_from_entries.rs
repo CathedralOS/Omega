@@ -183,7 +183,9 @@ pub(crate) fn from_entries(
         });
     }
 
-    retained.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    if !retained.is_sorted_by(|left, right| left.relative_path <= right.relative_path) {
+        retained.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    }
     let commitment = commitment_for_retained_entries(&retained).ok_or_else(|| {
         diagnostics("build output exceeds the staged-output unique-content ceiling")
     })?;
@@ -265,7 +267,8 @@ mod tests {
 
     #[test]
     fn charges_symbolic_link_targets_to_the_shared_path_byte_ceiling() {
-        let target = vec![b'a'; crate::build_output::staged_output_tree::MAX_STAGED_OUTPUT_PATH_BYTES];
+        let target =
+            vec![b'a'; crate::build_output::staged_output_tree::MAX_STAGED_OUTPUT_PATH_BYTES];
         assert!(from_entries(&[OutputTreeEntry::symbolic_link(b"link", &target)]).is_err());
     }
 
