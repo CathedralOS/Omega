@@ -4,7 +4,6 @@
 
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMapping, DirectoryMappings};
 use std::{
-    collections::BTreeMap,
     ffi::{CStr, CString},
     fs::File,
     io,
@@ -21,12 +20,18 @@ unsafe extern "C" {
     fn fdatasync(fd: libc::c_int) -> libc::c_int;
 }
 
+enum DescriptorSlot {
+    Free,
+    Open(IssuedDescriptor),
+    /// Tombstone left when `close` fails after retiring an OS fd.
+    Uncertain,
+}
+
 pub struct DarwinFilesystem {
     roots: DirectoryMappings,
     /// Which of descriptors 0, 1 and 2 still name the modeled standard streams.
     modeled_standard: [bool; 3],
-    /// `None` is a tombstone left when `close` fails after retiring an OS fd.
-    descriptors: BTreeMap<i32, Option<IssuedDescriptor>>,
+    descriptors: Vec<DescriptorSlot>,
 }
 
 struct IssuedDescriptor {
@@ -162,7 +167,17 @@ impl DarwinFilesystem {
         Self {
             roots,
             modeled_standard: [true; 3],
-            descriptors: BTreeMap::new(),
+            descriptors: Vec::new(),
+        }
+    }
+
+    fn open_descriptor(&self, guest: i32) -> Option<&IssuedDescriptor> {
+        match usize::try_from(guest)
+            .ok()
+            .and_then(|index| self.descriptors.get(index))
+        {
+            Some(DescriptorSlot::Open(issued)) => Some(issued),
+            _ => None,
         }
     }
 
@@ -188,15 +203,13 @@ impl DarwinFilesystem {
     }
 
     fn descriptor(&self, guest: i32) -> io::Result<i32> {
-        self.descriptors
-            .get(&guest)
-            .and_then(|slot| slot.as_ref())
+        self.open_descriptor(guest)
             .map(|issued| issued.fd.as_raw_fd())
             .ok_or_else(|| io::Error::from_raw_os_error(libc::EBADF))
     }
 
     fn write_allowed(&self, guest: i32) -> io::Result<i32> {
-        match self.descriptors.get(&guest).and_then(|slot| slot.as_ref()) {
+        match self.open_descriptor(guest) {
             Some(issued) if issued.access == DirectoryAccess::ReadWrite => {
                 Ok(issued.fd.as_raw_fd())
             }
@@ -211,18 +224,28 @@ impl DarwinFilesystem {
         access: DirectoryAccess,
         guest_path: Vec<u8>,
     ) -> io::Result<i32> {
-        let guest = (0..=i32::MAX)
-            .find(|guest| !self.models_standard(*guest) && !self.descriptors.contains_key(guest))
-            .ok_or_else(|| io::Error::from_raw_os_error(libc::EMFILE))?;
-        self.descriptors.insert(
-            guest,
-            Some(IssuedDescriptor {
-                fd,
-                access,
-                guest_path,
-            }),
-        );
-        Ok(guest)
+        let mut guest_index = 0usize;
+        while guest_index <= i32::MAX as usize {
+            if !self.models_standard(guest_index as i32)
+                && matches!(
+                    self.descriptors.get(guest_index),
+                    None | Some(DescriptorSlot::Free)
+                )
+            {
+                if guest_index >= self.descriptors.len() {
+                    self.descriptors
+                        .resize_with(guest_index + 1, || DescriptorSlot::Free);
+                }
+                self.descriptors[guest_index] = DescriptorSlot::Open(IssuedDescriptor {
+                    fd,
+                    access,
+                    guest_path,
+                });
+                return Ok(guest_index as i32);
+            }
+            guest_index += 1;
+        }
+        Err(io::Error::from_raw_os_error(libc::EMFILE))
     }
 
     fn entry(&self, dir: i32, path: &CStr) -> io::Result<Entry> {
@@ -260,9 +283,7 @@ impl DarwinFilesystem {
     fn entry_beneath(&self, dir: i32, name: &[u8]) -> io::Result<Entry> {
         use std::os::unix::fs::MetadataExt;
         let issued = self
-            .descriptors
-            .get(&dir)
-            .and_then(|slot| slot.as_ref())
+            .open_descriptor(dir)
             .ok_or_else(|| io::Error::from_raw_os_error(libc::EBADF))?;
         if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') {
             return Err(io::ErrorKind::Unsupported.into());
@@ -342,19 +363,27 @@ impl DarwinFilesystem {
             *standard = false;
             return Ok(());
         }
-        let Some(slot) = self.descriptors.get_mut(&guest) else {
+        let Ok(index) = usize::try_from(guest) else {
             return Err(io::Error::from_raw_os_error(libc::EBADF));
         };
-        let Some(issued) = slot.take() else {
+        let Some(slot) = self.descriptors.get_mut(index) else {
             return Err(io::Error::from_raw_os_error(libc::EBADF));
+        };
+        let issued = match std::mem::replace(slot, DescriptorSlot::Uncertain) {
+            DescriptorSlot::Open(issued) => issued,
+            DescriptorSlot::Free => {
+                *slot = DescriptorSlot::Free;
+                return Err(io::Error::from_raw_os_error(libc::EBADF));
+            }
+            DescriptorSlot::Uncertain => return Err(io::Error::from_raw_os_error(libc::EBADF)),
         };
         let raw = issued.fd.into_raw_fd();
         let rc = unsafe { libc::close(raw) };
         if rc == 0 {
-            self.descriptors.remove(&guest);
+            self.descriptors[index] = DescriptorSlot::Free;
             Ok(())
         } else {
-            // Keep the None tombstone so OS fd reuse cannot revive this guest fd.
+            // Keep the Uncertain tombstone so OS fd reuse cannot revive this guest fd.
             Err(io::Error::last_os_error())
         }
     }
@@ -362,9 +391,7 @@ impl DarwinFilesystem {
     pub fn dup(&mut self, original: i32) -> io::Result<i32> {
         let (native, access, guest_path) = {
             let issued = self
-                .descriptors
-                .get(&original)
-                .and_then(|slot| slot.as_ref())
+                .open_descriptor(original)
                 .ok_or_else(|| io::Error::from_raw_os_error(libc::EBADF))?;
             (
                 issued.fd.as_raw_fd(),

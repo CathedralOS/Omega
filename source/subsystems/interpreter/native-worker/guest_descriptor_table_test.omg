@@ -1,0 +1,81 @@
+use guest_descriptor_table.omg as gdt;
+
+public trait GuestDescriptorTableTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_dense_guest_descriptor_table_and_tombstones()
+    satisfies GuestDescriptorTableTests::run
+    crashes? Trap
+    terminates?
+{
+    let free_slot: |gdt|::DescriptorSlot = |gdt|::DescriptorSlot {
+        state: |gdt|::SLOT_FREE,
+        native_fd: -1i32,
+        access: |gdt|::ACCESS_READ_ONLY
+    };
+    mutable modeled: [bool; 3] = [true, true, true];
+    mutable slots: [|gdt|::DescriptorSlot; 6] = [
+        free_slot,
+        free_slot,
+        free_slot,
+        free_slot,
+        free_slot,
+        free_slot
+    ];
+
+    // Standard streams 0..=2 are modeled initially, so first issued guest fd is 3, then 4.
+    let i1: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], 101i32, |gdt|::ACCESS_READ_ONLY);
+    require_true(i1.status == |gdt|::FD_OK && i1.guest_fd == 3i32);
+    let i2: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], 102i32, |gdt|::ACCESS_READ_WRITE);
+    require_true(i2.status == |gdt|::FD_OK && i2.guest_fd == 4i32);
+
+    // Lookup and write-permission checks enforce ReadOnly vs ReadWrite and modeled standard rejection.
+    let l0: |gdt|::LookupFdResult = |gdt|::lookup_descriptor(@modeled, @slots[..], 0i32);
+    require_true(l0.status == |gdt|::FD_ERR_MODELED_STANDARD);
+    let l3: |gdt|::LookupFdResult = |gdt|::lookup_descriptor(@modeled, @slots[..], 3i32);
+    require_true(l3.status == |gdt|::FD_OK && l3.native_fd == 101i32);
+    require_true(|gdt|::check_write_allowed(@modeled, @slots[..], 3i32) == |gdt|::FD_ERR_READ_ONLY);
+    require_true(|gdt|::check_write_allowed(@modeled, @slots[..], 4i32) == |gdt|::FD_OK);
+    require_true(|gdt|::check_write_allowed(@modeled, @slots[..], -1i32) == |gdt|::FD_ERR_BAD_FD);
+
+    // Closing modeled fd 1 retires it, allowing lowest-free allocation to issue guest fd 1 next.
+    require_true(|gdt|::close_descriptor(@mutable modeled, @mutable slots[..], 1i32, true) == |gdt|::FD_OK);
+    let i3: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], 103i32, |gdt|::ACCESS_READ_WRITE);
+    require_true(i3.status == |gdt|::FD_OK && i3.guest_fd == 1i32);
+
+    // Failed OS close on guest fd 3 leaves an Uncertain tombstone: lookup rejects it and new issues skip fd 3!
+    require_true(|gdt|::close_descriptor(@mutable modeled, @mutable slots[..], 3i32, false) == |gdt|::FD_ERR_CLOSE_FAILED);
+    let l3_unc: |gdt|::LookupFdResult = |gdt|::lookup_descriptor(@modeled, @slots[..], 3i32);
+    require_true(l3_unc.status == |gdt|::FD_ERR_UNCERTAIN);
+    require_true(|gdt|::close_descriptor(@mutable modeled, @mutable slots[..], 3i32, true) == |gdt|::FD_ERR_UNCERTAIN);
+
+    // Next allocation skips tombstoned fd 3 and allocates fd 5!
+    let i4: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], 104i32, |gdt|::ACCESS_READ_ONLY);
+    require_true(i4.status == |gdt|::FD_OK && i4.guest_fd == 5i32);
+
+    // Clean close on fd 4 frees slot 4 for immediate lowest-free reuse.
+    require_true(|gdt|::close_descriptor(@mutable modeled, @mutable slots[..], 4i32, true) == |gdt|::FD_OK);
+    let i5: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], 105i32, |gdt|::ACCESS_READ_WRITE);
+    require_true(i5.status == |gdt|::FD_OK && i5.guest_fd == 4i32);
+}
