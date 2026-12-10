@@ -422,13 +422,23 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
             .scalars
             .scalar_applications
             .conditions;
+        let completions_sorted = conditions.completions().is_sorted();
+        let ranges_sorted = conditions.ranges().is_sorted();
+        let predicates_sorted = conditions.predicates().is_sorted();
+        let contains_position = |slice: &[usize], sorted: bool, position: usize| {
+            if sorted {
+                slice.binary_search(&position).is_ok()
+            } else {
+                slice.contains(&position)
+            }
+        };
         for (position, condition) in catalog.completions().iter().enumerate() {
             if let ScalarCompletionCondition::Complete {
                 subject: ScalarConditionSubject::Application(application),
                 ..
             } = condition
-                && observations.value(*application)?.is_some()
-                && !conditions.completions().contains(&position)
+                && observations.has_value(*application)?
+                && !contains_position(conditions.completions(), completions_sorted, position)
             {
                 return Err("completed scalar application has unselected completion debt".into());
             }
@@ -439,7 +449,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
             else {
                 return Err("scalar closure has an absent completion condition".into());
             };
-            if observations.value(application)?.is_none() {
+            if !observations.has_value(application)? {
                 return Err(format!(
                     "scalar application {application} has not completed normally"
                 ));
@@ -450,16 +460,16 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
                 subject: ScalarConditionSubject::Application(application),
                 ..
             } = condition
-                && observations.value(*application)?.is_some()
-                && !conditions.ranges().contains(&position)
+                && observations.has_value(*application)?
+                && !contains_position(conditions.ranges(), ranges_sorted, position)
             {
                 return Err("completed scalar application has unselected range debt".into());
             }
         }
         for (position, condition) in catalog.predicates().iter().enumerate() {
             if let ScalarConditionSubject::Application(application) = condition.subject
-                && observations.value(application)?.is_some()
-                && !conditions.predicates().contains(&position)
+                && observations.has_value(application)?
+                && !contains_position(conditions.predicates(), predicates_sorted, position)
             {
                 return Err("completed scalar application has unselected predicate debt".into());
             }
@@ -511,7 +521,9 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
                 geometry.push(resolved);
             }
         }
-        geometry.sort_unstable_by_key(|declaration| declaration.id);
+        if geometry.len() > 1 {
+            geometry.sort_unstable_by_key(|declaration| declaration.id);
+        }
         for &position in conditions.predicates() {
             self.predicates[position] = true;
         }
@@ -561,11 +573,12 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
             .scalars
             .scalar_applications
             .conditions;
+        let is_source = matches!(self.kind, ScalarClosureKind::Source);
         for (position, condition) in conditions.completions().iter().enumerate() {
             let ScalarCompletionCondition::Complete { subject, .. } = condition else {
                 return Err("scalar closure has an absent completion condition".into());
             };
-            if matches!(self.kind, ScalarClosureKind::Source)
+            if is_source
                 && !matches!(subject, ScalarConditionSubject::Application(_))
                 && !self.completions[position]
             {
@@ -576,19 +589,20 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
             let ScalarRangeCondition::Range { subject, .. } = condition else {
                 return Err("scalar closure has an absent range condition".into());
             };
-            if matches!(self.kind, ScalarClosureKind::Source)
+            if is_source
                 && !matches!(subject, ScalarConditionSubject::Application(_))
                 && !self.ranges[position]
             {
                 return Err("retained scalar range has no target application".into());
             }
         }
-        for (position, condition) in conditions.predicates().iter().enumerate() {
-            if matches!(self.kind, ScalarClosureKind::Source)
-                && !matches!(condition.subject, ScalarConditionSubject::Application(_))
-                && !self.predicates[position]
-            {
-                return Err("retained scalar predicate has no target application".into());
+        if is_source {
+            for (position, condition) in conditions.predicates().iter().enumerate() {
+                if !matches!(condition.subject, ScalarConditionSubject::Application(_))
+                    && !self.predicates[position]
+                {
+                    return Err("retained scalar predicate has no target application".into());
+                }
             }
         }
         let primary = self

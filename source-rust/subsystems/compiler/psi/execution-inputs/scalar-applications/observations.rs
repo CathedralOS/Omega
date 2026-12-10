@@ -127,7 +127,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
     ) -> Result<(), String> {
         let machine = self.entry(application)?;
         if !self.extends_completed_application(application)
-            || self.value(application)?.is_none()
+            || !self.has_value(application)?
             || !results.iter().any(|(result, scalar)| {
                 self.entry_result(application, machine, *result, *scalar)
                     .is_err()
@@ -330,6 +330,14 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         Ok(position)
     }
 
+    pub(super) fn has_value(&self, application: ScalarApplicationId) -> Result<bool, String> {
+        Ok(
+            self.applications.storage_slice()[self.position(application)?]
+                .value
+                .is_some(),
+        )
+    }
+
     pub fn value(
         &self,
         application: ScalarApplicationId,
@@ -469,13 +477,13 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 EntryResult::Observed {
                     result: observed,
                     value,
-                } if *observed == result => Some(value.clone()),
+                } if *observed == result => Some(value),
                 _ => None,
             })
         {
             if extending && self.inherited.as_ref().is_some_and(|scope| scope.values.0.storage_slice()[position].results.storage_slice().iter().any(|row| matches!(row,
-                EntryResult::Observed { result: observed, value } if *observed == result && *value == previous))) {
-                return (previous == value).then_some(()).ok_or_else(||
+                EntryResult::Observed { result: observed, value } if *observed == result && value == previous))) {
+                return (previous == &value).then_some(()).ok_or_else(||
                     "scalar completion extension changed a previously captured result".into());
             }
             return Err("scalar entry result was recorded more than once".into());
@@ -643,7 +651,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 if !matches!(scalar_type, ScalarType::Integer(_)) {
                     return Err("scalar condition requires an integer observation".into());
                 }
-                self.value(*application)?.is_some()
+                self.has_value(*application)?
             }
             ScalarRangeObservation::EntryResult {
                 application,
@@ -657,7 +665,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 if !matches!(scalar_type, ScalarType::Integer(_)) {
                     return Err("scalar condition requires an integer observation".into());
                 }
-                self.value(*application)?.is_some()
+                self.has_value(*application)?
                     && (!self.extends_completed_application(*application)
                         || self
                             .entry_result(*application, *machine, *result, *scalar_type)

@@ -5,6 +5,8 @@ use identity_bytes.omg as idb;
 use abi_storage.omg as abi;
 use scalar_applications.omg as sa;
 use entry_checks.omg as ec;
+use observations.omg as obs;
+use completion.omg as comp;
 
 public trait PsiScalarApplicationsTests {
     machine run()
@@ -370,4 +372,80 @@ public machine test_entry_prerequisites_admit_and_discharge()
     let good_obs: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 55u64, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, int_value: 20i64 }];
     require_true(|ec|::discharge_entry_checks(@mutable checks, @good_obs[..]) == |ec|::ENTRY_OK);
     require_true(|ec|::require_entry_checks_complete(@checks) == |ec|::ENTRY_OK);
+}
+
+public machine test_observations_recording_layout_and_extension()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable st: |obs|::ScalarObservationsState;
+    // Target/layout mismatch refused.
+    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, false, 3u64, @mutable st) == |obs|::OBS_ERR_LAYOUT_DISAGREE);
+    // Valid init.
+    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, true, 30u64, true, 30u64, true, 3u64, @mutable st) == |obs|::OBS_OK);
+    require_true(|obs|::set_target_carriers(@mutable st, true, 777u64) == |obs|::OBS_OK);
+
+    // Record application 0 value, reject out-of-range and duplicate.
+    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, 500i64, 0i64, 255i64) == |obs|::OBS_ERR_OUT_OF_CARRIER_RANGE);
+    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, 64i64, 0i64, 255i64) == |obs|::OBS_OK);
+    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, 64i64, 0i64, 255i64) == |obs|::OBS_ERR_DUPLICATE_VALUE);
+
+    // Extent extraction succeeds for non-negative int and fails for negative int.
+    let ext0: |obs|::ExtentResult = |obs|::extent_u64(@st, 0u64);
+    require_true(ext0.status == |obs|::OBS_OK && ext0.has_value && ext0.value == 64u64);
+    require_true(|obs|::record_application_value(@mutable st, 1u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, -4i64, -100i64, 100i64) == |obs|::OBS_OK);
+    let ext1: |obs|::ExtentResult = |obs|::extent_u64(@st, 1u64);
+    require_true(ext1.status == |obs|::OBS_ERR_EXTENT_INVALID);
+
+    // Layout observation validates alignment power of two and semantics version.
+    require_true(|obs|::observe_layout_measurement(@mutable st, 2u64, 99u32, 16u64, 8u64, true, |sa|::SCALAR_TYPE_UNSIGNED_INT) == |obs|::OBS_ERR_BAD_LAYOUT_VERSION);
+    require_true(|obs|::observe_layout_measurement(@mutable st, 2u64, 1u32, 16u64, 6u64, true, |sa|::SCALAR_TYPE_UNSIGNED_INT) == |obs|::OBS_ERR_BAD_ALIGNMENT);
+    require_true(|obs|::observe_layout_measurement(@mutable st, 2u64, 1u32, 16u64, 8u64, true, |sa|::SCALAR_TYPE_UNSIGNED_INT) == |obs|::OBS_OK);
+    let ext2: |obs|::ExtentResult = |obs|::extent_u64(@st, 2u64);
+    require_true(ext2.status == |obs|::OBS_OK && ext2.has_value && ext2.value == 16u64);
+
+    // Inherited range discharge skips already discharged positions.
+    let inh_ranges: [u64; 2] = [0u64, 3u64];
+    require_true(|obs|::discharge_range_observation(true, @inh_ranges[..], 3u64, true, false, 10i64, 0i64, 99i64, 99i64) == |obs|::OBS_OK);
+    require_true(|obs|::discharge_range_observation(true, @inh_ranges[..], 2u64, false, false, 0i64, 10i64, 0i64, 15i64) == |obs|::OBS_ERR_RANGE_OUT_OF_BOUNDS);
+    require_true(|obs|::discharge_range_observation(true, @inh_ranges[..], 2u64, false, false, 0i64, 10i64, 0i64, 8i64) == |obs|::OBS_OK);
+}
+
+public machine test_closure_debt_verification_and_restore_scope()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable st: |obs|::ScalarObservationsState;
+    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, true, 2u64, @mutable st) == |obs|::OBS_OK);
+    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_UNSIGNED_INT, |sa|::SCALAR_TYPE_UNSIGNED_INT, 8i64, 0i64, 100i64) == |obs|::OBS_OK);
+
+    let cat_comp: [|comp|::CatalogConditionRef; 1] = [|comp|::CatalogConditionRef { subject_kind: |cond|::SUBJECT_APPLICATION, application_idx: 0u64, present: true }];
+    let cat_range: [|comp|::CatalogConditionRef; 1] = [|comp|::CatalogConditionRef { subject_kind: |cond|::SUBJECT_MODULE, application_idx: 0u64, present: true }];
+    let cat_pred: [|comp|::CatalogConditionRef; 0] = [];
+    let empty_sel: [u64; 0] = [];
+    let sel0: [u64; 1] = [0u64];
+
+    mutable cl: |comp|::ScalarClosureState;
+    require_true(|comp|::init_closure(10u64, 20u64, |comp|::CLOSURE_KIND_SOURCE, true, 30u64, 1u64, 0u64, 1u64, @mutable cl) == |comp|::COMP_OK);
+
+    // Negative twin: completed app 0 with unselected completion debt is refused.
+    require_true(|comp|::close_closure_scope(@mutable cl, @st, @cat_comp[..], @cat_range[..], @cat_pred[..], @empty_sel[..], @sel0[..], @empty_sel[..]) == |comp|::COMP_ERR_UNSELECTED_COMPLETION_DEBT);
+
+    // Positive: selecting completion 0 and range 0 closes primary scope.
+    require_true(|comp|::close_closure_scope(@mutable cl, @st, @cat_comp[..], @cat_range[..], @cat_pred[..], @sel0[..], @sel0[..], @empty_sel[..]) == |comp|::COMP_OK);
+    // Duplicate close of same scope refused.
+    require_true(|comp|::close_closure_scope(@mutable cl, @st, @cat_comp[..], @cat_range[..], @cat_pred[..], @sel0[..], @sel0[..], @empty_sel[..]) == |comp|::COMP_ERR_DUPLICATE_SCOPE);
+    let fin: |comp|::FinishClosureResult = |comp|::finish_closure(@cl, @cat_comp[..], @cat_range[..], @cat_pred[..]);
+    require_true(fin.status == |comp|::COMP_OK && fin.product_formation && fin.supplemental_count == 0u64);
+
+    // Restore scope requires fresh Product observations matching custody and inputs.
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @st, 555u64, true) == |comp|::COMP_ERR_NOT_FRESH);
+    mutable fresh: |obs|::ScalarObservationsState;
+    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, true, 2u64, @mutable fresh) == |obs|::OBS_OK);
+    require_true(|comp|::can_restore_completed_scope(false, 20u64, 555u64, @fresh, 555u64, true) == |comp|::COMP_ERR_NOT_PRODUCT_FORMATION);
+    require_true(|comp|::can_restore_completed_scope(true, 21u64, 555u64, @fresh, 555u64, true) == |comp|::COMP_ERR_CUSTODY_MISMATCH);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @fresh, 556u64, true) == |comp|::COMP_ERR_INPUTS_CHANGED);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @fresh, 555u64, true) == |comp|::COMP_OK);
 }
