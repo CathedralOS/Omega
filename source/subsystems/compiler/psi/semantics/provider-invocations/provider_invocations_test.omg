@@ -1,0 +1,253 @@
+// Tests for `provider.omg`.
+
+use provider.omg as prov;
+
+public trait PsiSemanticsProviderInvocationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine provider_outputs_cover_writable_slots_test()
+    satisfies PsiSemanticsProviderInvocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let slots: [u64; 2] = [10u64, 20u64];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Unsorted outputs for parameter 0 (plus unrelated param 1) cover [10, 20] exactly once.
+    let outputs_ok: [|prov|::OutputSlotRow; 3] = [
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 20u64,
+            valid_location: true
+        },
+        |prov|::OutputSlotRow {
+            destination_param: 1u32,
+            location_key: 99u64,
+            valid_location: true
+        },
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 10u64,
+            valid_location: true
+        }
+    ];
+    assert_true(|prov|::provider_outputs_cover_parameter_slots(0u32, @slots[..], @outputs_ok[..], @mutable scratch[..]));
+
+    // Duplicate output location for slot 10 fails exact-once check.
+    let outputs_dup: [|prov|::OutputSlotRow; 2] = [
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 10u64,
+            valid_location: true
+        },
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 10u64,
+            valid_location: true
+        }
+    ];
+    assert_true(!|prov|::provider_outputs_cover_parameter_slots(0u32, @slots[..], @outputs_dup[..], @mutable scratch[..]));
+
+    // Invalid location fails coverage.
+    let outputs_bad: [|prov|::OutputSlotRow; 2] = [
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 10u64,
+            valid_location: true
+        },
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 20u64,
+            valid_location: false
+        }
+    ];
+    assert_true(!|prov|::provider_outputs_cover_parameter_slots(0u32, @slots[..], @outputs_bad[..], @mutable scratch[..]));
+}
+
+machine provider_invocation_plan_test()
+    satisfies PsiSemanticsProviderInvocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let args_ok: [|prov|::ProviderArgCheck; 2] = [
+        |prov|::ProviderArgCheck {
+            actual_access: 1u8,
+            formal_access: 1u8,
+            has_place_type: true,
+            may_write_indirect: false
+        },
+        |prov|::ProviderArgCheck {
+            actual_access: 2u8,
+            formal_access: 2u8,
+            has_place_type: true,
+            may_write_indirect: true
+        }
+    ];
+    let ref_outputs: [|prov|::ReferenceOutputRow; 2] = [
+        |prov|::ReferenceOutputRow {
+            destination_param: 0u32,
+            valid_location: true,
+            is_owned_slot: false,
+            debts_valid: true
+        },
+        |prov|::ReferenceOutputRow {
+            destination_param: 1u32,
+            valid_location: true,
+            is_owned_slot: true,
+            debts_valid: true
+        }
+    ];
+
+    // WRITE_EFFECT_OPAQUE propagates invalidates_contents; only owned slot emits an effect.
+    let p1: |prov|::ProviderInvocationPlan = |prov|::plan_provider_invocation(
+        |prov|::SLOT_REFERENCES,
+        2u64,
+        @args_ok[..],
+        @ref_outputs[..],
+        |prov|::WRITE_EFFECT_OPAQUE,
+        false,
+        true
+    );
+    assert_true(p1.ok && p1.invalidates_contents && p1.effect_count == 1u64 && p1.result_source == |prov|::RESULT_SOURCE_BOUNDARY_SLOTS);
+
+    // WRITE_EFFECT_NONE suppresses invalidates_contents even when argument may write indirectly.
+    let p2: |prov|::ProviderInvocationPlan = |prov|::plan_provider_invocation(
+        |prov|::SLOT_REFERENCES,
+        2u64,
+        @args_ok[..],
+        @ref_outputs[..],
+        |prov|::WRITE_EFFECT_NONE,
+        true,
+        true
+    );
+    assert_true(p2.ok && !p2.invalidates_contents && p2.result_source == |prov|::RESULT_SOURCE_REFERENCE_REGIONS);
+
+    // AccessOrigins slot kind is refused.
+    let p_ao: |prov|::ProviderInvocationPlan = |prov|::plan_provider_invocation(
+        |prov|::SLOT_ACCESS_ORIGINS,
+        2u64,
+        @args_ok[..],
+        @ref_outputs[..],
+        |prov|::WRITE_EFFECT_OPAQUE,
+        false,
+        true
+    );
+    assert_true(!p_ao.ok);
+
+    // Result reference regions require a result place.
+    let p_no_res: |prov|::ProviderInvocationPlan = |prov|::plan_provider_invocation(
+        |prov|::SLOT_VIEWS,
+        2u64,
+        @args_ok[..],
+        @ref_outputs[..],
+        |prov|::WRITE_EFFECT_OPAQUE,
+        true,
+        false
+    );
+    assert_true(!p_no_res.ok);
+}
+
+machine owned_activation_prepare_classifier_test()
+    satisfies PsiSemanticsProviderInvocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let cases: [u32; 2] = [10u32, 20u32];
+    // Case 10: Ready (1 non-erased BorrowingOpaque<1>, plus 1 erased field ignored).
+    // Case 20: Rejected (first = mutable byte view -> retained, second = args).
+    let fields_swapped: [|prov|::SumFieldRow; 4] = [
+        |prov|::SumFieldRow {
+            case_id: 10u32,
+            field_id: 1u32,
+            is_erased: true,
+            is_borrowing_opaque_lt1: false,
+            is_mutable_byte_view: false,
+            structural_type: 0u32
+        },
+        |prov|::SumFieldRow {
+            case_id: 10u32,
+            field_id: 2u32,
+            is_erased: false,
+            is_borrowing_opaque_lt1: true,
+            is_mutable_byte_view: false,
+            structural_type: 500u32
+        },
+        |prov|::SumFieldRow {
+            case_id: 20u32,
+            field_id: 3u32,
+            is_erased: false,
+            is_borrowing_opaque_lt1: false,
+            is_mutable_byte_view: true,
+            structural_type: 600u32
+        },
+        |prov|::SumFieldRow {
+            case_id: 20u32,
+            field_id: 4u32,
+            is_erased: false,
+            is_borrowing_opaque_lt1: false,
+            is_mutable_byte_view: false,
+            structural_type: 700u32
+        }
+    ];
+    let shape: |prov|::PrepareSumShape = |prov|::classify_prepare_result_sum(@cases[..], @fields_swapped[..]);
+    assert_true(shape.ok);
+    assert_true(shape.ready_case_id == 10u32 && shape.owner_field_id == 2u32 && shape.owner_type == 500u32);
+    assert_true(shape.rejected_case_id == 20u32 && shape.args_field_id == 4u32 && shape.retained_field_id == 3u32);
+
+    // Adding a 3rd non-erased field to Rejected case refuses the sum.
+    let fields_too_many: [|prov|::SumFieldRow; 5] = [
+        fields_swapped[0u64],
+        fields_swapped[1u64],
+        fields_swapped[2u64],
+        fields_swapped[3u64],
+        |prov|::SumFieldRow {
+            case_id: 20u32,
+            field_id: 5u32,
+            is_erased: false,
+            is_borrowing_opaque_lt1: false,
+            is_mutable_byte_view: false,
+            structural_type: 701u32
+        }
+    ];
+    assert_true(!|prov|::classify_prepare_result_sum(@cases[..], @fields_too_many[..]).ok);
+
+    // Header validation: Views tracks activation backing at last formal index (1).
+    let order: [u8; 2] = [|prov|::PARAM_STRUCTURAL, |prov|::PARAM_STRUCTURAL];
+    let pargs: [|prov|::PrepareArgRow; 2] = [
+        |prov|::PrepareArgRow {
+            actual_access: 0u8,
+            formal_access: 0u8,
+            tip_matches_formal: true,
+            source_position: 0u64
+        },
+        |prov|::PrepareArgRow {
+            actual_access: 2u8,
+            formal_access: 2u8,
+            tip_matches_formal: true,
+            source_position: 1u64
+        }
+    ];
+    let h_views: |prov|::PrepareHeaderResult = |prov|::validate_prepare_invocation(true, |prov|::SLOT_VIEWS, true, @order[..], 2u64, @pargs[..]);
+    assert_true(h_views.ok && h_views.tracks_activation_backing && h_views.backing_source_position == 1u64);
+
+    let h_refs: |prov|::PrepareHeaderResult = |prov|::validate_prepare_invocation(true, |prov|::SLOT_REFERENCES, true, @order[..], 2u64, @pargs[..]);
+    assert_true(h_refs.ok && !h_refs.tracks_activation_backing);
+}

@@ -1,5 +1,5 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::{StructuralTypeIndex, descriptor_location};
+use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_psi::BoundaryReferenceDestination;
 
 pub(crate) fn provider_outputs_cover_writable_slots_indexed(
@@ -53,11 +53,12 @@ pub(crate) fn provider_outputs_cover_writable_slots_indexed(
                 };
                 output_locations.push(location);
             }
-            output_locations.sort_unstable();
+            if output_locations.len() > 1 {
+                output_locations.sort_unstable();
+            }
             slots.iter().all(|slot| {
                 let lo = output_locations.partition_point(|loc| loc < slot);
-                let hi = output_locations.partition_point(|loc| loc <= slot);
-                hi - lo == 1
+                output_locations.get(lo) == Some(slot) && output_locations.get(lo + 1) != Some(slot)
             })
         })
 }
@@ -110,100 +111,17 @@ pub(crate) fn provider_invocation_with_write_effect(
     {
         return None;
     }
-    let mut arguments = Vec::with_capacity(actuals.len());
-    let mut argument_contents = Vec::with_capacity(actuals.len());
-    let mut invalidates_contents = false;
-    for (actual, formal) in actuals.iter().zip(&declaration.structural_parameters) {
-        if actual.access != formal.access {
-            return None;
-        }
-        let root = place_type(actual.place)?;
-        arguments.push(descriptor_location(
-            types,
-            actual.place,
-            root,
-            &actual.path,
-            None,
-        ));
-        argument_contents.push(descriptor_contents_query(
-            types,
-            actual.place,
-            root,
-            &actual.path,
-            None,
-        ));
-        if write_effect != ProviderWriteEffect::None {
-            invalidates_contents |= slot_kind.may_write_indirect_contents(types, root, actual);
-        }
-    }
-    let mut effects = Vec::new();
-    for (output_index, output) in declaration.reference_outputs.iter().enumerate() {
-        let (place, root_type) = match output.destination {
-            BoundaryReferenceDestination::Parameter(position) => {
-                let formal = declaration
-                    .structural_parameters
-                    .get(usize::try_from(position).ok()?)?;
-                (formal.place, formal.structural_type)
-            }
-        };
-        let location = descriptor_location(types, place, root_type, &output.path, None)?;
-        if !slot_kind
-            .owned_slots(types, place, root_type)?
-            .contains(&location)
-        {
-            continue;
-        }
-        let lifetime_dependencies = crate::references::provider_lifetime_debts(
-            types,
-            &declaration.structural_parameters,
-            &output.dependencies,
-        )
-        .ok()?;
-        let origins = vec![DescriptorStoredOrigin::Provider(DescriptorProviderOrigin {
-            boundary: declaration.id,
-            output: DescriptorProviderOutput::Stored(u32::try_from(output_index).ok()?),
-            invocations: Vec::new(),
-            projection: Projection::new(&[]),
-            lifetime_dependencies,
-            is_access_view: false,
-        })];
-        match output.destination {
-            BoundaryReferenceDestination::Parameter(position) => {
-                effects.push(DescriptorStoredEffect {
-                    parameter: usize::try_from(position).ok()?,
-                    steps: location
-                        .path
-                        .into_iter()
-                        .map(DescriptorContentsStep::Address)
-                        .collect(),
-                    origins,
-                })
-            }
-        }
-    }
-    let results = if !declaration.result_reference_regions.is_empty() {
-        super::public_result_slots(types, slot_kind, declaration, result?.place)?
-    } else if let Some(result) = result {
-        crate::boundary_result_slots(types, declaration, slot_kind, result).ok()?
-    } else {
-        Vec::new()
-    };
-    let result = (!results.is_empty())
-        .then(|| crate::descriptor_lifetimes::DescriptorLocation::whole(result.unwrap().place));
-    Some(DescriptorInvocation {
-        native_address_arguments: Vec::new(),
-        scalar_arguments: Vec::new(),
-        owner: DescriptorInvocationOwner::Operation(operation),
-        target: DescriptorInvocationTarget::Provider {
-            results,
-            effects,
-            invalidates_contents,
-            write_effect,
-        },
-        arguments,
-        argument_contents,
+    let type_index = StructuralTypeIndex::new(types);
+    provider_invocation_with_write_effect_indexed(
+        operation,
+        &type_index,
+        slot_kind,
+        declaration,
+        actuals,
         result,
-    })
+        place_type,
+        write_effect,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -391,13 +309,12 @@ pub fn owned_activation_prepare_invocation(
     let mut ready_case = None;
     let mut rejected_case = None;
     for case in cases {
-        let fields = case
+        let mut non_erased = case
             .fields
             .iter()
-            .filter(|field| !field.relevance.is_erased())
-            .collect::<Vec<_>>();
-        match fields.as_slice() {
-            [owner]
+            .filter(|field| !field.relevance.is_erased());
+        match (non_erased.next(), non_erased.next(), non_erased.next()) {
+            (Some(owner), None, None)
                 if ready_case.is_none()
                     && owner.field_type.as_structural().is_some_and(|ty| {
                         type_index.find(ty).is_some_and(|row| {
@@ -412,10 +329,14 @@ pub fn owned_activation_prepare_invocation(
             {
                 ready_case = Some((case.id, owner.id, owner.field_type.as_structural()?));
             }
-            [first, second] if rejected_case.is_none() && is_mutable_byte_view(second) => {
+            (Some(first), Some(second), None)
+                if rejected_case.is_none() && is_mutable_byte_view(second) =>
+            {
                 rejected_case = Some((case.id, first.id, second.id));
             }
-            [first, second] if rejected_case.is_none() && is_mutable_byte_view(first) => {
+            (Some(first), Some(second), None)
+                if rejected_case.is_none() && is_mutable_byte_view(first) =>
+            {
                 rejected_case = Some((case.id, second.id, first.id));
             }
             _ => return None,
@@ -434,9 +355,12 @@ pub fn owned_activation_prepare_invocation(
         .zip(structural_positions)
         .enumerate()
     {
+        if actual.access != formal.access {
+            return None;
+        }
         let root = place_type(actual.place)?;
         let tip = crate::runtime_structural_path_tip(&type_index, root, &actual.path)?;
-        if formal.structural_type != tip.id || actual.access != formal.access {
+        if formal.structural_type != tip.id {
             return None;
         }
         arguments.push(Some(type_index.descriptor_location(
