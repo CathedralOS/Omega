@@ -1,0 +1,749 @@
+// Strict certificate lifting (`Squash` premise/conclusion lifting with
+// postorder context-independence checking) and direct weak-head focus
+// replacement over the flat `TermNode` arena.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
+// {certificate/strict.rs, conversion.rs}` 1:1 with zero heap allocation.
+
+use levels.omg as lv;
+use terms_and_whnf.omg as tw;
+
+public const STRICT_OK: u8 = 0u8;
+public const STRICT_ERR_STEP_CEILING: u8 = 1u8;
+public const STRICT_ERR_INVALID_HANDLE: u8 = 2u8;
+public const STRICT_ERR_DEPENDENT_PREMISE: u8 = 3u8;
+public const STRICT_ERR_DEPENDENT_CONCLUSION: u8 = 4u8;
+public const STRICT_ERR_CONTEXT_OVERFLOW: u8 = 5u8;
+public const STRICT_ERR_ARENA_FULL: u8 = 6u8;
+public const STRICT_ERR_STACK_OVERFLOW: u8 = 7u8;
+
+public data ContextIndepResult [copy] {
+    status: u8;
+    independent: bool;
+    budget: |tw|::Budget;
+}
+
+public data StrictLiftResult [copy] {
+    status: u8;
+    failed_premise: u64;
+    next_len: u32;
+    term: u32;
+    expected: u32;
+    budget: |tw|::Budget;
+}
+
+// Binder depth added for child `idx` of a `TermNode` with tag `tag`.
+// Mirrors `Term::subterms` binder counts (`Pi`, `Lambda`, `Sigma` bind 1 on child 1).
+public machine child_binder_delta(
+    tag: u8,
+    idx: u64
+) -> u32 {
+    match idx == 1u64 && (tag == |tw|::TERM_PI || tag == |tw|::TERM_LAMBDA || tag == |tw|::TERM_SIGMA) {
+        true -> 1u32,
+        _ -> 0u32
+    }
+}
+
+machine sat_sub_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a - b,
+        _ -> 0u32
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine fill_unvisited(
+    buf: @mutable [u32],
+    i: u64
+)
+    requires i <= buf.length
+    terminates?
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = |lv|::U32_MAX;
+            fill_unvisited(buf, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Iterative postorder free-variable extent check over `arena[0..arena_len]`.
+// Returns `independent = true` iff `root` has zero free de Bruijn variables
+// (`extent == 0`), using a compact `u32` table with `U32_MAX` as unvisited
+// sentinel. Mirrors `strict.rs::context_independent` 1:1.
+public machine context_independent(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    root: u32,
+    budget: |tw|::Budget
+) -> ContextIndepResult
+    terminates?
+{
+    let eff_len: u64 = match (arena_len as u64) <= arena.length {
+        true -> arena_len as u64,
+        _ -> arena.length
+    };
+    mutable free_vars: [u32; 64];
+    fill_unvisited(@mutable free_vars[..], 0u64);
+    mutable stack_h: [u32; 128];
+    mutable stack_fin: [bool; 128];
+    stack_h[0] = root;
+    stack_fin[0] = false;
+    walk(arena, eff_len, root, @mutable free_vars[..], @mutable stack_h[..], @mutable stack_fin[..], 1u64, budget)
+
+    machine child_extent(
+        free_vars: @[u32],
+        child: u32,
+        binders: u32
+    ) -> u32
+        requires free_vars.length == 64u64
+    {
+        let ch: u64 = child as u64;
+        match ch < 64u64 {
+            true -> {
+                let raw: u32 = free_vars[ch];
+                match raw == |lv|::U32_MAX {
+                    true -> 0u32,
+                    _ -> sat_sub_u32(raw, binders)
+                }
+            },
+            _ -> 0u32
+        }
+    }
+
+    machine push_children(
+        node: |tw|::TermNode,
+        cc: u64,
+        stack_h: @mutable [u32],
+        stack_fin: @mutable [bool],
+        sp: u64
+    ) -> u64
+        requires cc <= 4u64 && stack_h.length == 128u64 && stack_fin.length == 128u64 && sp <= 124u64
+        ensures result <= 128u64
+    {
+        match cc == 0u64 {
+            true -> sp,
+            _ -> {
+                stack_h[sp] = node.c0;
+                stack_fin[sp] = false;
+                match cc == 1u64 {
+                    true -> sp + 1u64,
+                    _ -> {
+                        stack_h[sp + 1u64] = node.c1;
+                        stack_fin[sp + 1u64] = false;
+                        match cc == 2u64 {
+                            true -> sp + 2u64,
+                            _ -> {
+                                stack_h[sp + 2u64] = node.c2;
+                                stack_fin[sp + 2u64] = false;
+                                match cc == 3u64 {
+                                    true -> sp + 3u64,
+                                    _ -> {
+                                        stack_h[sp + 3u64] = node.c3;
+                                        stack_fin[sp + 3u64] = false;
+                                        sp + 4u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_extent(
+        node: |tw|::TermNode,
+        cc: u64,
+        free_vars: @[u32]
+    ) -> u32
+        requires free_vars.length == 64u64
+    {
+        let e0: u32 = match cc >= 1u64 {
+            true -> child_extent(free_vars, node.c0, child_binder_delta(node.tag, 0u64)),
+            _ -> 0u32
+        };
+        let e1: u32 = match cc >= 2u64 {
+            true -> max_u32(e0, child_extent(free_vars, node.c1, child_binder_delta(node.tag, 1u64))),
+            _ -> e0
+        };
+        let e2: u32 = match cc >= 3u64 {
+            true -> max_u32(e1, child_extent(free_vars, node.c2, child_binder_delta(node.tag, 2u64))),
+            _ -> e1
+        };
+        match cc >= 4u64 {
+            true -> max_u32(e2, child_extent(free_vars, node.c3, child_binder_delta(node.tag, 3u64))),
+            _ -> e2
+        }
+    }
+
+    machine walk(
+        arena: @[|tw|::TermNode],
+        eff_len: u64,
+        root: u32,
+        free_vars: @mutable [u32],
+        stack_h: @mutable [u32],
+        stack_fin: @mutable [bool],
+        sp: u64,
+        budget: |tw|::Budget
+    ) -> ContextIndepResult
+        requires eff_len <= arena.length
+        requires free_vars.length == 64u64 && stack_h.length == 128u64 && stack_fin.length == 128u64
+        requires sp <= 128u64
+        terminates?
+    {
+        transition sp > 0u64 {
+            true ->
+                match budget.remaining_steps == 0u32 {
+                    true -> ContextIndepResult {
+                            status: STRICT_ERR_STEP_CEILING,
+                            independent: false,
+                            budget: budget
+                        },
+                    _ -> {
+                        let next_budget: |tw|::Budget = |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 };
+                        let top: u64 = sp - 1u64;
+                        let h_u32: u32 = stack_h[top];
+                        let fin: bool = stack_fin[top];
+                        let h: u64 = h_u32 as u64;
+                        match h >= eff_len || h >= 64u64 || h >= arena.length {
+                            true -> ContextIndepResult {
+                                    status: STRICT_ERR_INVALID_HANDLE,
+                                    independent: false,
+                                    budget: next_budget
+                                },
+                            _ ->
+                                match free_vars[h] != |lv|::U32_MAX {
+                                    true -> walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget),
+                                    _ -> {
+                                        let node: |tw|::TermNode = arena[h];
+                                        let cc: u64 = |tw|::term_child_count(node.tag);
+                                        match !fin {
+                                            true ->
+                                                match top > 123u64 {
+                                                    true -> ContextIndepResult {
+                                                            status: STRICT_ERR_STACK_OVERFLOW,
+                                                            independent: false,
+                                                            budget: next_budget
+                                                        },
+                                                    _ -> {
+                                                        stack_h[top] = h_u32;
+                                                        stack_fin[top] = true;
+                                                        let next_sp: u64 = push_children(node, cc, stack_h, stack_fin, top + 1u64);
+                                                        walk(arena, eff_len, root, free_vars, stack_h, stack_fin, next_sp, next_budget)
+                                                    }
+                                                },
+                                            _ ->
+                                                match node.tag == |tw|::TERM_VARIABLE {
+                                                    true ->
+                                                        match node.payload >= |lv|::U32_MAX - 1u32 {
+                                                            true ->
+                                                                ContextIndepResult {
+                                                                    status: STRICT_ERR_CONTEXT_OVERFLOW,
+                                                                    independent: false,
+                                                                    budget: next_budget
+                                                                },
+                                                            _ -> {
+                                                                free_vars[h] = node.payload + 1u32;
+                                                                walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget)
+                                                            }
+                                                        },
+                                                    _ -> {
+                                                        let ext: u32 = compute_extent(node, cc, free_vars);
+                                                        free_vars[h] = ext;
+                                                        walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                },
+            _ -> {
+                let rh: u64 = root as u64;
+                let indep: bool = match rh < 64u64 {
+                    true -> free_vars[rh] == 0u32,
+                    _ -> false
+                };
+                ContextIndepResult { status: STRICT_OK, independent: indep, budget: budget }
+            }
+        }
+    }
+}
+
+// Lift `p_0: P_0, ..., p_{n-1}: P_{n-1} |- term : expected` to
+// `h_0: Squash P_0, ..., h_{n-1}: Squash P_{n-1} |- Squash expected`, checking
+// context independence of all premises and `expected` and hoisting the
+// invariant `Variable(count - 1)` scrutinee outside the elimination loop.
+public machine strict_certificate_lift(
+    arena: @mutable [|tw|::TermNode],
+    arena_len: u32,
+    context: @[u32],
+    term: u32,
+    expected: u32,
+    out_context: @mutable [u32],
+    budget: |tw|::Budget
+) -> StrictLiftResult
+    terminates?
+{
+    match (arena_len as u64) > arena.length || context.length > out_context.length || context.length > 64u64 {
+        true ->
+            StrictLiftResult {
+                status: STRICT_ERR_CONTEXT_OVERFLOW,
+                failed_premise: 0u64,
+                next_len: arena_len,
+                term: term,
+                expected: expected,
+                budget: budget
+            },
+        _ -> check_premises(arena, arena_len, context, term, expected, out_context, 0u64, budget)
+    }
+
+    machine check_premises(
+        arena: @mutable [|tw|::TermNode],
+        len: u32,
+        context: @[u32],
+        term: u32,
+        expected: u32,
+        out_context: @mutable [u32],
+        i: u64,
+        budget: |tw|::Budget
+    ) -> StrictLiftResult
+        requires (len as u64) <= arena.length
+        requires context.length <= out_context.length && context.length <= 64u64
+        requires i <= context.length
+        terminates?
+    {
+        transition i < context.length {
+            true -> {
+                let ci: ContextIndepResult = context_independent(arena, len, context[i], budget);
+                match ci.status != STRICT_OK {
+                    true -> StrictLiftResult {
+                            status: ci.status,
+                            failed_premise: i,
+                            next_len: len,
+                            term: term,
+                            expected: expected,
+                            budget: ci.budget
+                        },
+                    _ ->
+                        match !ci.independent {
+                            true ->
+                                StrictLiftResult {
+                                    status: STRICT_ERR_DEPENDENT_PREMISE,
+                                    failed_premise: i,
+                                    next_len: len,
+                                    term: term,
+                                    expected: expected,
+                                    budget: ci.budget
+                                },
+                            _ -> check_premises(arena, len, context, term, expected, out_context, i + 1u64, ci.budget)
+                        }
+                }
+            },
+            _ -> {
+                let ce: ContextIndepResult = context_independent(arena, len, expected, budget);
+                match ce.status != STRICT_OK {
+                    true -> StrictLiftResult {
+                            status: ce.status,
+                            failed_premise: 0u64,
+                            next_len: len,
+                            term: term,
+                            expected: expected,
+                            budget: ce.budget
+                        },
+                    _ ->
+                        match !ce.independent {
+                            true ->
+                                StrictLiftResult {
+                                    status: STRICT_ERR_DEPENDENT_CONCLUSION,
+                                    failed_premise: 0u64,
+                                    next_len: len,
+                                    term: term,
+                                    expected: expected,
+                                    budget: ce.budget
+                                },
+                            _ -> {
+                                let sq_exp: |tw|::TermOpResult = |tw|::term_push(
+                                    arena,
+                                    len,
+                                    |tw|::TermNode {
+                                        tag: |tw|::TERM_SQUASH,
+                                        payload: 0u32,
+                                        c0: expected,
+                                        c1: 0u32,
+                                        c2: 0u32,
+                                        c3: 0u32
+                                    }
+                                );
+                                match sq_exp.status != |tw|::KERNEL_OK || (sq_exp.next_len as u64) > arena.length {
+                                    true ->
+                                        StrictLiftResult {
+                                            status: STRICT_ERR_ARENA_FULL,
+                                            failed_premise: 0u64,
+                                            next_len: len,
+                                            term: term,
+                                            expected: expected,
+                                            budget: ce.budget
+                                        },
+                                    _ -> {
+                                        let sq_intro: |tw|::TermOpResult = |tw|::term_push(
+                                            arena,
+                                            sq_exp.next_len,
+                                            |tw|::TermNode {
+                                                tag: |tw|::TERM_SQUASH_INTRO,
+                                                payload: 0u32,
+                                                c0: expected,
+                                                c1: term,
+                                                c2: 0u32,
+                                                c3: 0u32
+                                            }
+                                        );
+                                        match sq_intro.status != |tw|::KERNEL_OK || (sq_intro.next_len as u64) > arena.length {
+                                            true ->
+                                                StrictLiftResult {
+                                                    status: STRICT_ERR_ARENA_FULL,
+                                                    failed_premise: 0u64,
+                                                    next_len: sq_exp.next_len,
+                                                    term: term,
+                                                    expected: sq_exp.handle,
+                                                    budget: ce.budget
+                                                },
+                                            _ ->
+                                                match context.length == 0u64 {
+                                                    true ->
+                                                        StrictLiftResult {
+                                                            status: STRICT_OK,
+                                                            failed_premise: 0u64,
+                                                            next_len: sq_intro.next_len,
+                                                            term: sq_intro.handle,
+                                                            expected: sq_exp.handle,
+                                                            budget: ce.budget
+                                                        },
+                                                    _ -> {
+                                                        // Hoist `Variable(count - 1)` once outside the premise loop.
+                                                        let scrut_var: u32 = (context.length - 1u64) as u32;
+                                                        let scrut: |tw|::TermOpResult = |tw|::term_push(
+                                                            arena,
+                                                            sq_intro.next_len,
+                                                            |tw|::TermNode {
+                                                                tag: |tw|::TERM_VARIABLE,
+                                                                payload: scrut_var,
+                                                                c0: 0u32,
+                                                                c1: 0u32,
+                                                                c2: 0u32,
+                                                                c3: 0u32
+                                                            }
+                                                        );
+                                                        match scrut.status != |tw|::KERNEL_OK || (scrut.next_len as u64) > arena.length {
+                                                            true ->
+                                                                StrictLiftResult {
+                                                                    status: STRICT_ERR_ARENA_FULL,
+                                                                    failed_premise: 0u64,
+                                                                    next_len: sq_intro.next_len,
+                                                                    term: sq_intro.handle,
+                                                                    expected: sq_exp.handle,
+                                                                    budget: ce.budget
+                                                                },
+                                                            _ ->
+                                                                wrap_elims(
+                                                                    arena,
+                                                                    scrut.next_len,
+                                                                    context,
+                                                                    sq_intro.handle,
+                                                                    sq_exp.handle,
+                                                                    scrut.handle,
+                                                                    out_context,
+                                                                    context.length,
+                                                                    ce.budget
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine wrap_elims(
+        arena: @mutable [|tw|::TermNode],
+        len: u32,
+        context: @[u32],
+        cur_term: u32,
+        sq_expected: u32,
+        scrutinee: u32,
+        out_context: @mutable [u32],
+        remaining: u64,
+        budget: |tw|::Budget
+    ) -> StrictLiftResult
+        requires (len as u64) <= arena.length
+        requires context.length <= out_context.length
+        requires remaining <= context.length
+        terminates?
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let premise: u32 = context[idx];
+                let lam: |tw|::TermOpResult = |tw|::term_push(
+                    arena,
+                    len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_LAMBDA,
+                        payload: 0u32,
+                        c0: premise,
+                        c1: cur_term,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match lam.status != |tw|::KERNEL_OK || (lam.next_len as u64) > arena.length {
+                    true ->
+                        StrictLiftResult {
+                            status: STRICT_ERR_ARENA_FULL,
+                            failed_premise: idx,
+                            next_len: len,
+                            term: cur_term,
+                            expected: sq_expected,
+                            budget: budget
+                        },
+                    _ -> {
+                        let elim: |tw|::TermOpResult = |tw|::term_push(
+                            arena,
+                            lam.next_len,
+                            |tw|::TermNode {
+                                tag: |tw|::TERM_SQUASH_ELIM,
+                                payload: 0u32,
+                                c0: sq_expected,
+                                c1: lam.handle,
+                                c2: scrutinee,
+                                c3: 0u32
+                            }
+                        );
+                        match elim.status != |tw|::KERNEL_OK || (elim.next_len as u64) > arena.length {
+                            true ->
+                                StrictLiftResult {
+                                    status: STRICT_ERR_ARENA_FULL,
+                                    failed_premise: idx,
+                                    next_len: lam.next_len,
+                                    term: cur_term,
+                                    expected: sq_expected,
+                                    budget: budget
+                                },
+                            _ -> wrap_elims(arena, elim.next_len, context, elim.handle, sq_expected, scrutinee, out_context, idx, budget)
+                        }
+                    }
+                }
+            },
+            _ -> squash_context(arena, len, context, cur_term, sq_expected, out_context, 0u64, budget)
+        }
+    }
+
+    machine squash_context(
+        arena: @mutable [|tw|::TermNode],
+        len: u32,
+        context: @[u32],
+        final_term: u32,
+        sq_expected: u32,
+        out_context: @mutable [u32],
+        i: u64,
+        budget: |tw|::Budget
+    ) -> StrictLiftResult
+        requires (len as u64) <= arena.length
+        requires context.length <= out_context.length
+        requires i <= context.length
+        terminates?
+    {
+        transition i < context.length {
+            true -> {
+                let sq_p: |tw|::TermOpResult = |tw|::term_push(
+                    arena,
+                    len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_SQUASH,
+                        payload: 0u32,
+                        c0: context[i],
+                        c1: 0u32,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match sq_p.status != |tw|::KERNEL_OK || (sq_p.next_len as u64) > arena.length {
+                    true ->
+                        StrictLiftResult {
+                            status: STRICT_ERR_ARENA_FULL,
+                            failed_premise: i,
+                            next_len: len,
+                            term: final_term,
+                            expected: sq_expected,
+                            budget: budget
+                        },
+                    _ -> {
+                        out_context[i] = sq_p.handle;
+                        squash_context(arena, sq_p.next_len, context, final_term, sq_expected, out_context, i + 1u64, budget)
+                    }
+                }
+            },
+            _ -> StrictLiftResult {
+                    status: STRICT_OK,
+                    failed_premise: 0u64,
+                    next_len: len,
+                    term: final_term,
+                    expected: sq_expected,
+                    budget: budget
+                }
+        }
+    }
+}
+
+// Direct 8-variant weak-head focus replacement with instant no-op fast-path
+// when `old == head`. Mirrors `conversion.rs::replace_head_focus` 1:1.
+public machine replace_head_focus(
+    arena: @mutable [|tw|::TermNode],
+    arena_len: u32,
+    parent: u32,
+    head: u32
+) -> |tw|::TermOpResult {
+    let ph: u64 = parent as u64;
+    match (arena_len as u64) > arena.length || ph >= (arena_len as u64) || ph >= arena.length {
+        true ->
+            |tw|::TermOpResult {
+                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                handle: parent,
+                next_len: arena_len,
+                budget: |tw|::Budget { remaining_steps: 0u32 }
+            },
+        _ -> {
+            let node: |tw|::TermNode = arena[ph];
+            match node.tag == |tw|::TERM_APPLY || node.tag == |tw|::TERM_FST || node.tag == |tw|::TERM_SND {
+                true ->
+                    match node.c0 == head {
+                        true ->
+                            |tw|::TermOpResult {
+                                status: |tw|::KERNEL_OK,
+                                handle: parent,
+                                next_len: arena_len,
+                                budget: |tw|::Budget { remaining_steps: 0u32 }
+                            },
+                        _ ->
+                            |tw|::term_push(
+                                arena,
+                                arena_len,
+                                |tw|::TermNode {
+                                    tag: node.tag,
+                                    payload: node.payload,
+                                    c0: head,
+                                    c1: node.c1,
+                                    c2: node.c2,
+                                    c3: node.c3
+                                }
+                            )
+                    },
+                _ ->
+                    match node.tag == |tw|::TERM_EMPTY_ELIM {
+                        true ->
+                            match node.c1 == head {
+                                true ->
+                                    |tw|::TermOpResult {
+                                        status: |tw|::KERNEL_OK,
+                                        handle: parent,
+                                        next_len: arena_len,
+                                        budget: |tw|::Budget { remaining_steps: 0u32 }
+                                    },
+                                _ ->
+                                    |tw|::term_push(
+                                        arena,
+                                        arena_len,
+                                        |tw|::TermNode {
+                                            tag: node.tag,
+                                            payload: node.payload,
+                                            c0: node.c0,
+                                            c1: head,
+                                            c2: node.c2,
+                                            c3: node.c3
+                                        }
+                                    )
+                            },
+                        _ ->
+                            match node.tag == |tw|::TERM_SQUASH_ELIM || node.tag == |tw|::TERM_BOX_ELIM {
+                                true ->
+                                    match node.c2 == head {
+                                        true ->
+                                            |tw|::TermOpResult {
+                                                status: |tw|::KERNEL_OK,
+                                                handle: parent,
+                                                next_len: arena_len,
+                                                budget: |tw|::Budget { remaining_steps: 0u32 }
+                                            },
+                                        _ ->
+                                            |tw|::term_push(
+                                                arena,
+                                                arena_len,
+                                                |tw|::TermNode {
+                                                    tag: node.tag,
+                                                    payload: node.payload,
+                                                    c0: node.c0,
+                                                    c1: node.c1,
+                                                    c2: head,
+                                                    c3: node.c3
+                                                }
+                                            )
+                                    },
+                                _ ->
+                                    match node.tag == |tw|::TERM_CASE_TWO || node.tag == |tw|::TERM_ID_ELIM {
+                                        true ->
+                                            match node.c3 == head {
+                                                true ->
+                                                    |tw|::TermOpResult {
+                                                        status: |tw|::KERNEL_OK,
+                                                        handle: parent,
+                                                        next_len: arena_len,
+                                                        budget: |tw|::Budget { remaining_steps: 0u32 }
+                                                    },
+                                                _ ->
+                                                    |tw|::term_push(
+                                                        arena,
+                                                        arena_len,
+                                                        |tw|::TermNode {
+                                                            tag: node.tag,
+                                                            payload: node.payload,
+                                                            c0: node.c0,
+                                                            c1: node.c1,
+                                                            c2: node.c2,
+                                                            c3: head
+                                                        }
+                                                    )
+                                            },
+                                        _ ->
+                                            |tw|::TermOpResult {
+                                                status: |tw|::KERNEL_OK,
+                                                handle: parent,
+                                                next_len: arena_len,
+                                                budget: |tw|::Budget { remaining_steps: 0u32 }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

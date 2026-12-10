@@ -47,7 +47,7 @@ pub(super) fn resume_compared<'a>(
 
             context.bindings.truncate(prefix);
             let head = weak_head_normalize(arena, context.signature(), motive_codomain, budget)?;
-            match arena.get(head) {
+            match arena.node(head) {
                 Term::Sort(Sort::Type(_)) => {}
                 Term::Sort(Sort::Strict(_)) => {
                     return Err(CoreError::StrictIdentityMotiveCodomain {
@@ -103,7 +103,7 @@ pub(super) fn resume_compared<'a>(
                     let Term::Pi {
                         domain: proof_domain,
                         codomain: motive_codomain,
-                    } = arena.get(head)
+                    } = *arena.node(head)
                     else {
                         return Err(CoreError::IdentityMotiveCodomainNotAFunction { codomain });
                     };
@@ -131,7 +131,7 @@ pub(super) fn resume_compared<'a>(
                     one_branch,
                     scrutinee,
                 } => {
-                    match arena.get(head) {
+                    match arena.node(head) {
                         Term::Sort(Sort::Type(_)) => {}
                         Term::Sort(Sort::Strict(_)) => {
                             return Err(CoreError::StrictCaseMotiveCodomain { codomain });

@@ -124,7 +124,6 @@ pub fn weak_head_normalize_retaining(
         frames: FrameStack,
         recursor_term: TermHandle,
         recursor_index: u32,
-        levels: Vec<super::term::Level>,
         needed: usize,
     }
     let mut current = term;
@@ -172,7 +171,6 @@ pub fn weak_head_normalize_retaining(
                                     slot == 0 && matches!(arena.node(parent), Term::Apply { .. })
                                 })
                             {
-                                let levels = levels.clone();
                                 let Term::Apply {
                                     argument: major, ..
                                 } = *arena.node(frames.get(frames.len() - needed).0)
@@ -183,7 +181,6 @@ pub fn weak_head_normalize_retaining(
                                     frames: std::mem::take(&mut frames),
                                     recursor_term: current,
                                     recursor_index: index,
-                                    levels,
                                     needed,
                                 });
                                 current = major;
@@ -291,21 +288,46 @@ pub fn weak_head_normalize_retaining(
                     }
                     chain_ok.then_some(frames.get(start).0)
                 };
-                let mut rec_args = Vec::with_capacity(needed);
-                for _ in 0..needed {
-                    let (parent, _) = frames.pop().unwrap();
-                    let Term::Apply { argument, .. } = *arena.node(parent) else {
-                        unreachable!()
-                    };
-                    rec_args.push(argument);
+                let rec_levels = match arena.node(current) {
+                    Term::Constant { levels, .. } => levels.clone(),
+                    _ => unreachable!("pending recursor term is a constant"),
+                };
+                const INLINE_REC_ARGS: usize = 16;
+                let mut inline_args = [TermHandle::invalid(); INLINE_REC_ARGS];
+                let mut spilled_args = if needed > INLINE_REC_ARGS {
+                    Vec::with_capacity(needed)
+                } else {
+                    Vec::new()
+                };
+                if needed <= INLINE_REC_ARGS {
+                    for slot in &mut inline_args[..needed] {
+                        let (parent, _) = frames.pop().unwrap();
+                        let Term::Apply { argument, .. } = *arena.node(parent) else {
+                            unreachable!()
+                        };
+                        *slot = argument;
+                    }
+                } else {
+                    for _ in 0..needed {
+                        let (parent, _) = frames.pop().unwrap();
+                        let Term::Apply { argument, .. } = *arena.node(parent) else {
+                            unreachable!()
+                        };
+                        spilled_args.push(argument);
+                    }
                 }
+                let rec_args = if needed <= INLINE_REC_ARGS {
+                    &inline_args[..needed]
+                } else {
+                    &spilled_args[..]
+                };
                 current = super::inductive::reduce_recursor(
                     arena,
                     index,
-                    &pending.levels,
+                    &rec_levels,
                     recursor,
                     rec_prefix,
-                    &rec_args,
+                    rec_args,
                     ctor_index,
                     &ctor_fields,
                 )?;
@@ -335,21 +357,103 @@ fn weak_head_focus(node: &Term) -> Option<(TermHandle, usize)> {
 fn replace_head_focus(
     arena: &mut TermArena,
     parent: TermHandle,
-    slot: usize,
+    _slot: usize,
     head: TermHandle,
 ) -> TermHandle {
-    let node = arena.node(parent);
-    let slots = node.subterms();
-    let mut children = [parent; super::term::MAX_SUBTERMS];
-    for (index, (child, _)) in slots.iter().enumerate() {
-        children[index] = child;
-    }
-    if children[slot] == head {
-        return parent;
-    }
-    children[slot] = head;
-    let node = node.with_children(&children[..slots.len()]);
-    arena.insert(node)
+    let replacement = match *arena.node(parent) {
+        Term::Apply { function, argument } => {
+            if function == head {
+                return parent;
+            }
+            Term::Apply {
+                function: head,
+                argument,
+            }
+        }
+        Term::Fst { pair } => {
+            if pair == head {
+                return parent;
+            }
+            Term::Fst { pair: head }
+        }
+        Term::Snd { pair } => {
+            if pair == head {
+                return parent;
+            }
+            Term::Snd { pair: head }
+        }
+        Term::CaseTwo {
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee,
+        } => {
+            if scrutinee == head {
+                return parent;
+            }
+            Term::CaseTwo {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee: head,
+            }
+        }
+        Term::IdElim {
+            motive,
+            base,
+            endpoint,
+            proof,
+        } => {
+            if proof == head {
+                return parent;
+            }
+            Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof: head,
+            }
+        }
+        Term::EmptyElim { ty, scrutinee } => {
+            if scrutinee == head {
+                return parent;
+            }
+            Term::EmptyElim {
+                ty,
+                scrutinee: head,
+            }
+        }
+        Term::SquashElim {
+            proposition,
+            function,
+            scrutinee,
+        } => {
+            if scrutinee == head {
+                return parent;
+            }
+            Term::SquashElim {
+                proposition,
+                function,
+                scrutinee: head,
+            }
+        }
+        Term::BoxElim {
+            motive,
+            body,
+            scrutinee,
+        } => {
+            if scrutinee == head {
+                return parent;
+            }
+            Term::BoxElim {
+                motive,
+                body,
+                scrutinee: head,
+            }
+        }
+        _ => return parent,
+    };
+    arena.insert(replacement)
 }
 
 /// Checks both operands at `shared_type`, then decides typed conversion.
