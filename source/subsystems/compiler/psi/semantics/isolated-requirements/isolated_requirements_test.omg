@@ -1,0 +1,317 @@
+use isolated_requirements.omg as ir;
+
+public trait IsolatedRequirementsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_separation_and_abstract_calls()
+    satisfies IsolatedRequirementsTests::run
+    crashes? Trap
+{
+    // Seg pool:
+    // 0..1: [Field(1)] (governed field 1 on place 10)
+    // 1..3: [Field(2), Referent] (sibling field 2's referent -> separate!)
+    // 3..5: [Field(1), Field(9)] (sub-field of governed field 1 -> overlaps!)
+    let segs: [|ir|::PathSeg; 5] = [
+        |ir|::PathSeg { kind: |ir|::SEG_FIELD, id: 1u64 },
+        |ir|::PathSeg { kind: |ir|::SEG_FIELD, id: 2u64 },
+        |ir|::PathSeg { kind: |ir|::SEG_REFERENT, id: 0u64 },
+        |ir|::PathSeg { kind: |ir|::SEG_FIELD, id: 1u64 },
+        |ir|::PathSeg { kind: |ir|::SEG_FIELD, id: 9u64 }
+    ];
+    let governed: [|ir|::GovernedPath; 1] = [|ir|::GovernedPath { place: 10u64, seg_start: 0u64, seg_len: 1u64 }];
+
+    // Sibling field 2 (+ referent) is separate from governed field 1
+    require_true(|ir|::is_separate_from_governed(@governed[..], @segs[..], 10u64, 1u64, 2u64));
+    // Sub-field of governed field 1 overlaps
+    require_true(!|ir|::is_separate_from_governed(@governed[..], @segs[..], 10u64, 3u64, 2u64));
+    // Unrelated place 20 is separate
+    require_true(|ir|::is_separate_from_governed(@governed[..], @segs[..], 20u64, 0u64, 1u64));
+
+    let bindings: [|ir|::StaticReachRow; 2] = [
+        |ir|::StaticReachRow { owner: 5u64, parameter: 1u64, requirement: 100u64 },
+        |ir|::StaticReachRow { owner: 5u64, parameter: 2u64, requirement: 101u64 }
+    ];
+    let formals: [|ir|::FormalParamInfo; 2] = [
+        |ir|::FormalParamInfo { access: |ir|::ACCESS_SHARED, is_governed: false },
+        |ir|::FormalParamInfo { access: |ir|::ACCESS_SHARED, is_governed: true }
+    ];
+    let args: [|ir|::CallArgInfo; 2] = [
+        |ir|::CallArgInfo {
+            place: 10u64,
+            access: |ir|::ACCESS_SHARED,
+            seg_start: 1u64,
+            seg_len: 2u64
+        },
+        |ir|::CallArgInfo {
+            place: 10u64,
+            access: |ir|::ACCESS_SHARED,
+            seg_start: 3u64,
+            seg_len: 2u64
+        }
+    ];
+    let closed_req: |ir|::RequirementInfo = |ir|::RequirementInfo {
+        id: 100u64,
+        has_blocks: false,
+        has_attachment: false,
+        has_scalar_params: false,
+        is_closed: true,
+        has_membership_requires: false,
+        struct_params_start: 0u64,
+        struct_params_len: 1u64
+    };
+    let governed_req: |ir|::RequirementInfo = |ir|::RequirementInfo {
+        id: 101u64,
+        has_blocks: false,
+        has_attachment: false,
+        has_scalar_params: false,
+        is_closed: true,
+        has_membership_requires: false,
+        struct_params_start: 1u64,
+        struct_params_len: 1u64
+    };
+
+    // Valid isolated abstract call on sibling field
+    require_true(|ir|::check_abstract_call_candidate(
+        5u64,
+        1u64,
+        @bindings[..],
+        closed_req,
+        false,
+        false,
+        false,
+        @formals[..],
+        @args[..],
+        0u64,
+        1u64,
+        @governed[..],
+        @segs[..]
+    ));
+    // Overlapping actual rejected
+    require_true(!|ir|::check_abstract_call_candidate(
+        5u64,
+        1u64,
+        @bindings[..],
+        closed_req,
+        false,
+        false,
+        false,
+        @formals[..],
+        @args[..],
+        1u64,
+        1u64,
+        @governed[..],
+        @segs[..]
+    ));
+    // Governed formal rejected
+    require_true(!|ir|::check_abstract_call_candidate(
+        5u64,
+        2u64,
+        @bindings[..],
+        governed_req,
+        false,
+        false,
+        false,
+        @formals[..],
+        @args[..],
+        0u64,
+        1u64,
+        @governed[..],
+        @segs[..]
+    ));
+}
+
+public machine test_exposure_cfg_and_inline_data()
+    satisfies IsolatedRequirementsTests::run
+    crashes? Trap
+{
+    // Diamond CFG:
+    // Step 0 (branch entry) -> Step 1 (left: touches governed field 1) -> Step 2 (candidate: EXPOSED!)
+    //                       -> Step 3 (right: clean sibling use)       -> Step 4 (candidate: SAFE!)
+    let segs: [|ir|::PathSeg; 2] = [
+        |ir|::PathSeg { kind: |ir|::SEG_FIELD, id: 1u64 },
+        |ir|::PathSeg { kind: |ir|::SEG_FIELD, id: 2u64 }
+    ];
+    let governed: [|ir|::GovernedPath; 1] = [|ir|::GovernedPath { place: 10u64, seg_start: 0u64, seg_len: 1u64 }];
+    let uses: [|ir|::StorageUseRow; 2] = [
+        |ir|::StorageUseRow { place: 10u64, seg_start: 0u64, seg_len: 1u64 },
+        |ir|::StorageUseRow { place: 10u64, seg_start: 1u64, seg_len: 1u64 }
+    ];
+    let edges: [|ir|::FlowEdgeRow; 4] = [
+        |ir|::FlowEdgeRow { target_step: 1u64, has_effects: false },
+        |ir|::FlowEdgeRow { target_step: 3u64, has_effects: false },
+        |ir|::FlowEdgeRow { target_step: 2u64, has_effects: false },
+        |ir|::FlowEdgeRow { target_step: 4u64, has_effects: false }
+    ];
+    let steps: [|ir|::FlowStepRow; 5] = [
+        |ir|::FlowStepRow {
+            block_id: 0u64,
+            op_index: 0u64,
+            is_block_entry_governed: false,
+            is_abstract_candidate: false,
+            introduces_rules: false,
+            has_other_call: false,
+            uses_start: 0u64,
+            uses_len: 0u64,
+            edges_start: 0u64,
+            edges_len: 2u64
+        },
+        |ir|::FlowStepRow {
+            block_id: 1u64,
+            op_index: 0u64,
+            is_block_entry_governed: false,
+            is_abstract_candidate: false,
+            introduces_rules: false,
+            has_other_call: false,
+            uses_start: 0u64,
+            uses_len: 1u64,
+            edges_start: 2u64,
+            edges_len: 1u64
+        },
+        |ir|::FlowStepRow {
+            block_id: 1u64,
+            op_index: 1u64,
+            is_block_entry_governed: false,
+            is_abstract_candidate: true,
+            introduces_rules: false,
+            has_other_call: false,
+            uses_start: 0u64,
+            uses_len: 0u64,
+            edges_start: 0u64,
+            edges_len: 0u64
+        },
+        |ir|::FlowStepRow {
+            block_id: 2u64,
+            op_index: 0u64,
+            is_block_entry_governed: false,
+            is_abstract_candidate: false,
+            introduces_rules: false,
+            has_other_call: false,
+            uses_start: 1u64,
+            uses_len: 1u64,
+            edges_start: 3u64,
+            edges_len: 1u64
+        },
+        |ir|::FlowStepRow {
+            block_id: 2u64,
+            op_index: 1u64,
+            is_block_entry_governed: false,
+            is_abstract_candidate: true,
+            introduces_rules: false,
+            has_other_call: false,
+            uses_start: 0u64,
+            uses_len: 0u64,
+            edges_start: 0u64,
+            edges_len: 0u64
+        }
+    ];
+    mutable candidates: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pending: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable exposed: [bool; 5] = [false, false, false, false, false];
+    let kept: u64 = |ir|::compute_isolated_requirement_sites(
+        @steps[..],
+        @uses[..],
+        @edges[..],
+        @governed[..],
+        @segs[..],
+        @mutable candidates[..],
+        @mutable pending[..],
+        @mutable exposed[..]
+    );
+    require_true(kept == 1u64);
+    require_true(candidates[0u64] == 4u64);
+
+    // Inline data tests:
+    // 1: numeric scalar, 2: packed record of [numeric, FixedArray(1)], 3: borrowed bytes (not inline!)
+    let types: [|ir|::InlineTypeRow; 4] = [
+        |ir|::InlineTypeRow {
+            id: 1u64,
+            shape_kind: |ir|::TYPE_SCALAR_NUMERIC,
+            has_erased_lifetimes: false,
+            elem_type: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ir|::InlineTypeRow {
+            id: 2u64,
+            shape_kind: |ir|::TYPE_FIXED_ARRAY,
+            has_erased_lifetimes: false,
+            elem_type: 1u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ir|::InlineTypeRow {
+            id: 3u64,
+            shape_kind: |ir|::TYPE_PACKED_RECORD,
+            has_erased_lifetimes: false,
+            elem_type: 0u64,
+            fields_start: 0u64,
+            fields_len: 2u64
+        },
+        |ir|::InlineTypeRow {
+            id: 4u64,
+            shape_kind: |ir|::TYPE_BORROWED_BYTES,
+            has_erased_lifetimes: false,
+            elem_type: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let fields: [|ir|::InlineFieldRow; 2] = [
+        |ir|::InlineFieldRow {
+            is_erased: false,
+            has_custom_storage: false,
+            is_structural: false,
+            child_type: 0u64,
+            is_numeric_or_owned_bytes: true
+        },
+        |ir|::InlineFieldRow {
+            is_erased: false,
+            has_custom_storage: false,
+            is_structural: true,
+            child_type: 2u64,
+            is_numeric_or_owned_bytes: false
+        }
+    ];
+    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|ir|::check_inline_data(@types[..], @fields[..], 3u64, @mutable visited[..], @mutable stack[..]));
+    require_true(!|ir|::check_inline_data(@types[..], @fields[..], 4u64, @mutable visited[..], @mutable stack[..]));
+}

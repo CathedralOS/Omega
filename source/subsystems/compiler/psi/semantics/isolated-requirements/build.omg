@@ -1,0 +1,8 @@
+use isolated_requirements_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "isolated_requirements" };
+    _ = builder.tests.group::<|test|::IsolatedRequirementsTests::run>();
+}
