@@ -1,0 +1,8 @@
+use provider_candidates_test.omg as pctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_provider_candidates" };
+    _ = builder.tests.group::<|pctest|::PsiSemanticsProviderCandidatesTests::run>();
+}

@@ -1,0 +1,361 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/provider_candidates/provider_candidates.rs`.
+
+public const SELECT_OK: u8 = 0u8;
+public const SELECT_ERR_EMPTY_OWNER: u8 = 1u8;
+public const SELECT_ERR_DUPLICATE_REALIZATION: u8 = 2u8;
+public const SELECT_ERR_MISSING_SURFACE_METHOD: u8 = 3u8;
+public const SELECT_ERR_OBLIGATION_INSTANCE_COUNT: u8 = 4u8;
+
+public data CandidateRow [copy] {
+    source_requirement_id: u64;
+    source_candidate_id: u64;
+    provider_decl_id: u64;
+    provider_id: u64;
+    has_package: bool;
+    package_id: u64;
+    requirement_identity: u64;
+    candidate_identity: u64;
+    decl_application: u64;
+    receiving_application: u64;
+    receiving_region_tag: u64;
+    receiving_app_matches: bool;
+    boundary_belongs_to_surface: bool;
+}
+
+public data QueryRow [copy] {
+    requirement_id: u64;
+    machine_id: u64;
+    has_package: bool;
+    package_id: u64;
+    in_surface_methods: bool;
+    has_method_owner_package: bool;
+    method_owner_package: u64;
+}
+
+public data RequiredInstanceRow [copy] {
+    obligation_package_has: bool;
+    obligation_package: u64;
+    template_id: u64;
+    has_selecting_decl: bool;
+    selecting_decl_id: u64;
+    source_candidate_id: u64;
+    receiving_app_matches: bool;
+    requirement_identity: u64;
+    candidate_identity_absent: bool;
+    candidate_identity: u64;
+    decl_application: u64;
+    receiving_application: u64;
+    receiving_region_tag: u64;
+}
+
+public data ReceiverAppRow [copy] {
+    application_id: u64;
+    trait_name_id: u64;
+}
+
+public data SelectionOutcome [copy] {
+    status: u8;
+    matched_count: u64;
+}
+
+machine opt_u64_eq(
+    a_has: bool,
+    a_val: u64,
+    b_has: bool,
+    b_val: u64
+) -> bool
+    terminates?
+{
+    a_has == b_has && (!a_has || a_val == b_val)
+}
+
+machine receiver_apps_match_loop(
+    apps: @[ReceiverAppRow],
+    idx: u64,
+    service_id: u64
+) -> bool
+    requires idx <= apps.length
+    terminates?
+{
+    transition idx < apps.length {
+        true -> {
+            let a: ReceiverAppRow = apps[idx];
+            transition a.application_id == service_id || a.trait_name_id == service_id {
+                true -> true,
+                false -> receiver_apps_match_loop(apps, idx + 1u64, service_id)
+            }
+        },
+        false -> false
+    }
+}
+
+// 1:1 with `provider_candidates::boundary_slot_belongs_to_surface`.
+public machine boundary_slot_belongs_to_surface(
+    receiver_apps: @[ReceiverAppRow],
+    has_owning_service: bool,
+    has_service_identity: bool,
+    service_identity: u64
+) -> bool
+    terminates?
+{
+    transition receiver_apps.length == 0u64 {
+        true -> true,
+        false -> {
+            transition has_owning_service && has_service_identity {
+                false -> true,
+                true -> receiver_apps_match_loop(receiver_apps, 0u64, service_identity)
+            }
+        }
+    }
+}
+
+machine candidate_matches_row(
+    owner_decl_id: u64,
+    provider_id: u64,
+    row: QueryRow,
+    cand: CandidateRow
+) -> bool
+    terminates?
+{
+    opt_u64_eq(cand.has_package, cand.package_id, row.has_package, row.package_id) && cand.source_requirement_id == row.requirement_id && cand.source_candidate_id == row.machine_id
+        && cand.provider_decl_id == owner_decl_id && cand.provider_id == provider_id && cand.receiving_app_matches && cand.boundary_belongs_to_surface
+}
+
+machine collect_matching_candidates_loop(
+    owner_decl_id: u64,
+    provider_id: u64,
+    row: QueryRow,
+    candidates: @[CandidateRow],
+    idx: u64,
+    out_positions: @mutable [u64],
+    out_reqs: @mutable [u64],
+    written: u64
+) -> u64
+    requires idx <= candidates.length
+    requires out_positions.length == out_reqs.length
+    requires written <= out_positions.length
+    ensures result <= out_positions.length
+    terminates?
+{
+    transition idx < candidates.length {
+        true -> {
+            let cand: CandidateRow = candidates[idx];
+            transition candidate_matches_row(owner_decl_id, provider_id, row, cand) {
+                true -> {
+                    transition written < out_positions.length {
+                        true -> {
+                            out_positions[written] = idx;
+                            out_reqs[written] = cand.requirement_identity;
+                            collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, idx + 1u64, out_positions, out_reqs, written + 1u64)
+                        },
+                        false -> written
+                    }
+                },
+                false -> collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, idx + 1u64, out_positions, out_reqs, written)
+            }
+        },
+        false -> written
+    }
+}
+
+machine insert_u64_loop(
+    values: @mutable [u64],
+    pos: u64,
+    key: u64
+)
+    requires pos < values.length
+    terminates?
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: u64 = values[prev_idx];
+            transition prev > key {
+                true -> {
+                    values[pos] = prev;
+                    insert_u64_loop(values, prev_idx, key)
+                },
+                false -> {
+                    values[pos] = key;
+                }
+            }
+        },
+        false -> {
+            values[0u64] = key;
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let key: u64 = values[idx];
+            insert_u64_loop(values, idx, key);
+            sort_u64_loop(values, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine has_adjacent_duplicate_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    transition values[idx - 1u64] == values[idx] {
+                        true -> true,
+                        false -> has_adjacent_duplicate_loop(values, count, idx + 1u64)
+                    }
+                },
+                false -> has_adjacent_duplicate_loop(values, count, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine has_duplicate_requirements(
+    reqs: @mutable [u64],
+    count: u64
+) -> bool
+    requires count <= reqs.length
+    terminates?
+{
+    transition count > 1u64 {
+        true -> {
+            sort_u64_loop(reqs, count, 1u64);
+            has_adjacent_duplicate_loop(@reqs[..], count, 0u64)
+        },
+        false -> false
+    }
+}
+
+machine count_serving_instances_loop(
+    candidates: @[CandidateRow],
+    positions: @[u64],
+    pos_count: u64,
+    idx: u64,
+    req: RequiredInstanceRow,
+    acc: u64
+) -> u64
+    requires pos_count <= positions.length
+    requires idx <= pos_count
+    requires acc <= idx
+    terminates?
+{
+    transition idx < pos_count {
+        true -> {
+            let p: u64 = positions[idx];
+            transition p < candidates.length {
+                true -> {
+                    let cand: CandidateRow = candidates[p];
+                    let serves: bool = cand.requirement_identity == req.requirement_identity && (req.candidate_identity_absent || cand.candidate_identity == req.candidate_identity)
+                        && cand.decl_application == req.decl_application && cand.receiving_application == req.receiving_application && cand.receiving_region_tag == req.receiving_region_tag;
+                    transition serves {
+                        true -> count_serving_instances_loop(candidates, positions, pos_count, idx + 1u64, req, acc + 1u64),
+                        false -> count_serving_instances_loop(candidates, positions, pos_count, idx + 1u64, req, acc)
+                    }
+                },
+                false -> count_serving_instances_loop(candidates, positions, pos_count, idx + 1u64, req, acc)
+            }
+        },
+        false -> acc
+    }
+}
+
+machine verify_obligations_loop(
+    owner_decl_id: u64,
+    row: QueryRow,
+    candidates: @[CandidateRow],
+    positions: @[u64],
+    pos_count: u64,
+    obligations: @[RequiredInstanceRow],
+    idx: u64
+) -> bool
+    requires pos_count <= positions.length
+    requires idx <= obligations.length
+    terminates?
+{
+    transition idx < obligations.length {
+        true -> {
+            let ob: RequiredInstanceRow = obligations[idx];
+            let relevant: bool = opt_u64_eq(ob.obligation_package_has, ob.obligation_package, row.has_method_owner_package, row.method_owner_package)
+                && ob.template_id == row.requirement_id && (!ob.has_selecting_decl || (ob.selecting_decl_id == owner_decl_id && ob.source_candidate_id == row.machine_id))
+                && ob.receiving_app_matches;
+            transition relevant {
+                false -> verify_obligations_loop(owner_decl_id, row, candidates, positions, pos_count, obligations, idx + 1u64),
+                true -> {
+                    let count: u64 = count_serving_instances_loop(candidates, positions, pos_count, 0u64, ob, 0u64);
+                    transition count == 1u64 {
+                        true -> verify_obligations_loop(owner_decl_id, row, candidates, positions, pos_count, obligations, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+// 1:1 with `provider_candidates::selected_candidate_positions` single-row zero-index
+// scan + duplicate realization check + obligation instance-count check.
+public machine select_candidate_positions_for_row(
+    owner_non_empty: bool,
+    owner_decl_id: u64,
+    provider_id: u64,
+    row: QueryRow,
+    candidates: @[CandidateRow],
+    obligations: @[RequiredInstanceRow],
+    out_positions: @mutable [u64],
+    scratch_reqs: @mutable [u64]
+) -> SelectionOutcome
+    requires out_positions.length == scratch_reqs.length
+    terminates?
+{
+    transition owner_non_empty {
+        false -> SelectionOutcome { status: SELECT_ERR_EMPTY_OWNER, matched_count: 0u64 },
+        true -> {
+            let count: u64 = collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, 0u64, out_positions, scratch_reqs, 0u64);
+            transition has_duplicate_requirements(scratch_reqs, count) {
+                true -> SelectionOutcome {
+                        status: SELECT_ERR_DUPLICATE_REALIZATION,
+                        matched_count: 0u64
+                    },
+                false -> {
+                    transition row.in_surface_methods {
+                        false -> SelectionOutcome {
+                                status: SELECT_ERR_MISSING_SURFACE_METHOD,
+                                matched_count: 0u64
+                            },
+                        true -> {
+                            transition verify_obligations_loop(owner_decl_id, row, candidates, @out_positions[..], count, obligations, 0u64) {
+                                true -> SelectionOutcome { status: SELECT_OK, matched_count: count },
+                                false -> SelectionOutcome {
+                                        status: SELECT_ERR_OBLIGATION_INSTANCE_COUNT,
+                                        matched_count: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
