@@ -74,16 +74,17 @@ fn validate_cleanup_source(
     plan: &AbstractOperationPlan,
     module: &terminal_psi::TerminalModule,
 ) -> Result<(), &'static str> {
-    use std::collections::{BTreeMap, BTreeSet};
     use terminal_psi::TerminalAffineCleanupAction::InvokeOwned;
-    let mut functions = (plan.functions.len() > 1).then(BTreeSet::new);
-    let mut actual = BTreeMap::new();
-    let mut expected = BTreeMap::new();
+    let mut functions =
+        (plan.functions.len() > 1).then(|| Vec::with_capacity(plan.functions.len()));
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
     for function in &plan.functions {
-        if let Some(seen) = &mut functions
-            && !seen.insert(function.machine)
-        {
-            return Err("lowered cleanup custody repeats a machine");
+        if let Some(seen) = &mut functions {
+            match seen.binary_search(&function.machine) {
+                Ok(_) => return Err("lowered cleanup custody repeats a machine"),
+                Err(insert_pos) => seen.insert(insert_pos, function.machine),
+            }
         }
         let source = module
             .machine(function.machine)
@@ -96,12 +97,14 @@ fn validate_cleanup_source(
                     if let InvokeOwned(cleanup) = action {
                         let ordinal = u32::try_from(ordinal)
                             .map_err(|_| "source cleanup ordinal exceeds canonical bound")?;
-                        if expected.insert((edge, ordinal), cleanup).is_some() {
-                            return Err("source cleanup custody repeats an action owner");
-                        }
+                        expected.push(((edge, ordinal), cleanup));
                     }
                 }
             }
+        }
+        expected.sort_unstable_by_key(|(key, _)| *key);
+        if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("source cleanup custody repeats an action owner");
         }
         for block in &function.blocks {
             for operation in &block.operations {
@@ -110,13 +113,15 @@ fn validate_cleanup_source(
                         if let InvokeOwned(cleanup) = action {
                             let ordinal = u32::try_from(ordinal)
                                 .map_err(|_| "lowered cleanup ordinal exceeds canonical bound")?;
-                            if actual.insert((edge, ordinal), cleanup).is_some() {
-                                return Err("lowered cleanup custody repeats an action owner");
-                            }
+                            actual.push(((edge, ordinal), cleanup));
                         }
                     }
                 }
             }
+        }
+        actual.sort_unstable_by_key(|(key, _)| *key);
+        if actual.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("lowered cleanup custody repeats an action owner");
         }
         if actual != expected {
             return Err(

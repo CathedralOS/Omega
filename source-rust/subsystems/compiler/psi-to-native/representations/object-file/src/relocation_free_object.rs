@@ -7,8 +7,6 @@ symbol sequences, and in-bounds foreign and image-address patch fields before
 publishing an object.
 */
 
-use std::collections::BTreeSet;
-
 use crate::object_target_policy;
 use machine_code::{NormalizedForeignCallResolutionKind, PlacedNormalizedForeignCallResolution};
 use optimization_core::OptimizationSelectionIdentity;
@@ -334,8 +332,8 @@ pub fn validate_relocation_free_object(
         }
     }
 
-    let mut machines = BTreeSet::new();
-    let mut names = BTreeSet::new();
+    let mut machines: Vec<MachineId> = Vec::with_capacity(object.symbols.len());
+    let mut names: Vec<&str> = Vec::with_capacity(object.symbols.len());
     let mut cursor = 0_u64;
     let mut entry_count = 0_u64;
     for (index, symbol) in object.symbols.iter().enumerate() {
@@ -348,11 +346,13 @@ pub fn validate_relocation_free_object(
         if symbol.source_function_index != ordinal - 1 {
             return Err(RelocationFreeObjectError::NonCanonicalSourceFunctionIndex);
         }
-        if !machines.insert(symbol.machine) {
-            return Err(RelocationFreeObjectError::DuplicateMachine);
+        match machines.binary_search(&symbol.machine) {
+            Ok(_) => return Err(RelocationFreeObjectError::DuplicateMachine),
+            Err(insert_pos) => machines.insert(insert_pos, symbol.machine),
         }
-        if !names.insert(symbol.name.as_str()) {
-            return Err(RelocationFreeObjectError::DuplicateSymbolName);
+        match names.binary_search(&symbol.name.as_str()) {
+            Ok(_) => return Err(RelocationFreeObjectError::DuplicateSymbolName),
+            Err(insert_pos) => names.insert(insert_pos, symbol.name.as_str()),
         }
         if !matches_canonical_private_machine_symbol_name(&symbol.name, symbol.machine) {
             return Err(RelocationFreeObjectError::NonCanonicalSymbolName);
@@ -417,8 +417,9 @@ pub fn validate_relocation_free_object(
         ) {
             return Err(RelocationFreeObjectError::NonCanonicalForeignImportName);
         }
-        if !names.insert(import.name.as_str()) {
-            return Err(RelocationFreeObjectError::DuplicateSymbolName);
+        match names.binary_search(&import.name.as_str()) {
+            Ok(_) => return Err(RelocationFreeObjectError::DuplicateSymbolName),
+            Err(insert_pos) => names.insert(insert_pos, import.name.as_str()),
         }
     }
     if !object.unresolved_fixed_activation_calls.is_empty() {

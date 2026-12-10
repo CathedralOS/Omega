@@ -386,3 +386,53 @@ public machine test_ram_cpu_and_selected_checks(
     require_true(|sel|::classify_fault_operation(false, true, true) == |sel|::FAULT_OP_MEMORY_OR_STACK);
     require_true(|sel|::classify_fault_operation(false, false, true) == |sel|::FAULT_OP_PRIVILEGED)
 }
+
+public machine test_sorted_cpu_footprint_two_pointer_merge(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
+        valid: true,
+        kind: |cp|::UNIT_KIND_INTEGER_LANE,
+        has_calling_plan_register: true,
+        register_bit: 1u64
+    };
+    bufs.cpu_model[1u64] = |cp|::UnitDescriptor {
+        valid: true,
+        kind: |cp|::UNIT_KIND_INTEGER_LANE,
+        has_calling_plan_register: true,
+        register_bit: 2u64
+    };
+    bufs.cpu_model[2u64] = |cp|::UnitDescriptor {
+        valid: true,
+        kind: |cp|::UNIT_KIND_VECTOR_LANE,
+        has_calling_plan_register: true,
+        register_bit: 4u64
+    };
+    bufs.cpu_model[3u64] = |cp|::UnitDescriptor {
+        valid: true,
+        kind: |cp|::UNIT_KIND_FLOATING_CONTROL,
+        has_calling_plan_register: false,
+        register_bit: 0u64
+    };
+
+    // Unit 0: write-only; Unit 1: read+write; Unit 2: read-only (vector).
+    let written: [u64; 2] = [0u64, 1u64];
+    let read: [u64; 2] = [1u64, 2u64];
+    let merged: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..4u64], @written[..], @read[..], 0u32, 0u32);
+    require_true(merged.status == |cp|::CPU_OK);
+    require_true(merged.body_effects.effects.written_regs_mask == 3u64);
+    require_true(merged.body_effects.effects.read_regs_mask == 6u64);
+    require_true(merged.body_effects.effects.used_states == (|cp|::STATE_GENERAL_REGS | |cp|::STATE_VECTOR_REGS));
+    require_true(merged.body_effects.effects.clobbered_states == |cp|::STATE_GENERAL_REGS);
+    require_true(!merged.body_effects.floating_control);
+
+    // Unknown unit rejected.
+    let bad_unit: [u64; 1] = [9u64];
+    let empty: [u64; 0] = [];
+    let err_out: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..4u64], @bad_unit[..], @empty[..], 0u32, 0u32);
+    require_true(err_out.status == |cp|::CPU_ERR_UNKNOWN_UNIT)
+}
