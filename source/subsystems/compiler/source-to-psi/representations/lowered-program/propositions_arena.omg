@@ -1,0 +1,776 @@
+/*
+Representations/lowered-program/propositions_arena.omg:
+1:1 Omega port of the flat-bucket interning `Index`, two-tier body/phase `Rows`,
+`Slices`, `SharedColumn`, and iterative `postorder` evaluator from
+`source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/propositions/arena.rs`.
+Uses power-of-2 flat buckets + 4-byte `previous` chains + cached `hashes` (zero HashMap).
+*/
+
+public const PA_EMPTY_SLOT: u32 = 4294967295u32;
+public const PA_BUCKETS: u64 = 64u64;
+public const PA_BUCKET_MASK: u64 = 63u64;
+public const PA_MAX_ROWS: u64 = 64u64;
+public const PA_MAX_ELEMS: u64 = 128u64;
+public const PA_MAX_WORK: u64 = 128u64;
+
+public data ArenaSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public data ArenaIndex [copy] {
+    buckets: [u32; 64];
+    previous: [u32; 64];
+    hashes: [u64; 64];
+    len: u64;
+}
+
+public data ArenaRowBlock [copy] {
+    values: [u64; 64];
+    len: u64;
+    index: ArenaIndex;
+}
+
+// Two-tier body/phase interned rows: frozen `body` prefix keeps IDs `0..body.len`,
+// mutable `phase` suffix appends IDs `body.len..body.len + phase.len`.
+public data ArenaRows [copy] {
+    has_body: bool;
+    body: ArenaRowBlock;
+    phase: ArenaRowBlock;
+}
+
+public data ArenaOperandBlock [copy] {
+    elements: [u32; 128];
+    elements_len: u64;
+    spans: [ArenaSpan; 64];
+    spans_len: u64;
+    index: ArenaIndex;
+}
+
+public data ArenaSlices [copy] {
+    has_body: bool;
+    body: ArenaOperandBlock;
+    phase: ArenaOperandBlock;
+}
+
+public data ArenaSharedColumn [copy] {
+    has_body: bool;
+    body: [u32; 64];
+    body_len: u64;
+    phase: [u32; 64];
+    phase_len: u64;
+}
+
+public data ArenaRowLookup [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data ArenaColLookup [copy] {
+    found: bool;
+    value: u32;
+}
+
+public data PostorderNode [copy] {
+    weight: u64;
+    children_start: u32;
+    children_len: u32;
+}
+
+public data PostorderGraph [copy] {
+    nodes: [PostorderNode; 64];
+    nodes_len: u64;
+    children: [u32; 128];
+    children_len: u64;
+}
+
+const PO_WORK_VISIT: u8 = 0u8;
+const PO_WORK_FINISH: u8 = 1u8;
+
+data PostorderWork [copy] {
+    kind: u8;
+    node: u32;
+    child_count: u64;
+}
+
+public data PostorderScratch [copy] {
+    work: [PostorderWork; 128];
+    work_len: u64;
+    results: [u64; 128];
+    results_len: u64;
+}
+
+machine pa_clear_buckets(
+    idx: @mutable ArenaIndex,
+    i: u64
+)
+    requires i <= PA_BUCKETS
+    reaches none
+    terminates?
+{
+    transition i < PA_BUCKETS {
+        true -> {
+            idx.buckets[i] = PA_EMPTY_SLOT;
+            pa_clear_buckets(idx, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine pa_index_reset(
+    idx: @mutable ArenaIndex
+)
+    reaches none
+    terminates?
+{
+    idx.len = 0u64;
+    pa_clear_buckets(idx, 0u64);
+}
+
+public machine pa_hash_u64(
+    v: u64
+) -> u64
+    reaches none
+    terminates?
+{
+    // SplitMix-style deterministic mixer matching fast integer index hashing.
+    let x1: u64 = (v ^ (v >> 30u64)) *% 13787848793156543929u64;
+    let x2: u64 = (x1 ^ (x1 >> 27u64)) *% 10723151780598845931u64;
+    x2 ^ (x2 >> 31u64)
+}
+
+machine pa_hash_slice_loop(
+    elems: @[u32],
+    i: u64,
+    acc: u64
+) -> u64
+    requires i <= elems.length
+    reaches none
+    terminates?
+{
+    transition i < elems.length {
+        true -> {
+            let next: u64 = (acc ^ (elems[i] as u64)) *% 1099511628211u64;
+            pa_hash_slice_loop(elems, i + 1u64, next)
+        },
+        _ -> acc
+    }
+}
+
+public machine pa_hash_u32_slice(
+    elems: @[u32]
+) -> u64
+    reaches none
+    terminates?
+{
+    pa_hash_slice_loop(elems, 0u64, 14695981039346656037u64)
+}
+
+machine pa_row_find_chain(
+    blk: @ArenaRowBlock,
+    hash: u64,
+    value: u64,
+    cur: u32,
+    fuel: u64
+) -> u32
+    reaches none
+    terminates?
+{
+    let n: u64 = blk.len;
+    transition fuel > 0u64 && cur != PA_EMPTY_SLOT && n <= PA_MAX_ROWS {
+        true -> {
+            let slot: u64 = cur as u64;
+            transition slot < n {
+                true -> {
+                    transition blk.index.hashes[slot] == hash && blk.values[slot] == value {
+                        true -> cur,
+                        _ -> pa_row_find_chain(blk, hash, value, blk.index.previous[slot], fuel - 1u64)
+                    }
+                },
+                _ -> PA_EMPTY_SLOT
+            }
+        },
+        _ -> PA_EMPTY_SLOT
+    }
+}
+
+machine pa_row_block_find(
+    blk: @ArenaRowBlock,
+    hash: u64,
+    value: u64
+) -> u32
+    reaches none
+    terminates?
+{
+    transition blk.len == 0u64 {
+        true -> PA_EMPTY_SLOT,
+        _ -> {
+            let bucket: u64 = hash & PA_BUCKET_MASK;
+            pa_row_find_chain(blk, hash, value, blk.index.buckets[bucket], PA_MAX_ROWS)
+        }
+    }
+}
+
+machine pa_index_append(
+    idx: @mutable ArenaIndex,
+    hash: u64
+) -> u32
+    reaches none
+    terminates?
+{
+    let id: u64 = idx.len;
+    transition id < PA_MAX_ROWS {
+        true -> {
+            let bucket: u64 = hash & PA_BUCKET_MASK;
+            let prev: u32 = idx.buckets[bucket];
+            idx.previous[id] = prev;
+            idx.hashes[id] = hash;
+            idx.buckets[bucket] = id as u32;
+            idx.len = id + 1u64;
+            id as u32
+        },
+        _ -> PA_EMPTY_SLOT
+    }
+}
+
+public machine pa_rows_reset(
+    rows: @mutable ArenaRows
+)
+    reaches none
+    terminates?
+{
+    rows.has_body = false;
+    rows.body.len = 0u64;
+    pa_index_reset(@mutable rows.body.index);
+    rows.phase.len = 0u64;
+    pa_index_reset(@mutable rows.phase.index);
+}
+
+public machine pa_rows_share_body(
+    rows: @mutable ArenaRows
+) -> bool
+    reaches none
+    terminates?
+{
+    transition rows.phase.len == 0u64 {
+        true -> true,
+        _ -> {
+            transition rows.has_body {
+                true -> false,
+                _ -> {
+                    rows.body = rows.phase;
+                    rows.has_body = true;
+                    rows.phase.len = 0u64;
+                    pa_index_reset(@mutable rows.phase.index);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Intern `value` with explicit `hash` (allowing callers/tests to force hash collisions).
+public machine pa_rows_intern_with_hash(
+    rows: @mutable ArenaRows,
+    value: u64,
+    hash: u64
+) -> u32
+    reaches none
+    terminates?
+{
+    let body_hit: u32 = match rows.has_body {
+        true -> pa_row_block_find(@rows.body, hash, value),
+        _ -> PA_EMPTY_SLOT
+    };
+    transition body_hit != PA_EMPTY_SLOT {
+        true -> body_hit,
+        _ -> {
+            let offset: u64 = match rows.has_body {
+                true -> rows.body.len,
+                _ -> 0u64
+            };
+            let phase_hit: u32 = pa_row_block_find(@rows.phase, hash, value);
+            transition phase_hit != PA_EMPTY_SLOT {
+                true -> {
+                    transition offset <= PA_MAX_ROWS && (phase_hit as u64) < PA_MAX_ROWS {
+                        true -> {
+                            (offset + (phase_hit as u64)) as u32
+                        },
+                        _ -> PA_EMPTY_SLOT
+                    }
+                },
+                _ -> {
+                    let plen: u64 = rows.phase.len;
+                    transition plen < PA_MAX_ROWS && offset <= PA_MAX_ROWS {
+                        true -> {
+                            rows.phase.values[plen] = value;
+                            rows.phase.len = plen + 1u64;
+                            let local: u32 = pa_index_append(@mutable rows.phase.index, hash);
+                            transition local != PA_EMPTY_SLOT && (local as u64) < PA_MAX_ROWS {
+                                true -> {
+                                    (offset + (local as u64)) as u32
+                                },
+                                _ -> PA_EMPTY_SLOT
+                            }
+                        },
+                        _ -> PA_EMPTY_SLOT
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pa_rows_intern(
+    rows: @mutable ArenaRows,
+    value: u64
+) -> u32
+    reaches none
+    terminates?
+{
+    pa_rows_intern_with_hash(rows, value, pa_hash_u64(value))
+}
+
+public machine pa_rows_get(
+    rows: @ArenaRows,
+    id: u32
+) -> ArenaRowLookup
+    reaches none
+    terminates?
+{
+    let idx: u64 = id as u64;
+    let blen: u64 = match rows.has_body {
+        true -> rows.body.len,
+        _ -> 0u64
+    };
+    let plen: u64 = rows.phase.len;
+    transition blen <= PA_MAX_ROWS && plen <= PA_MAX_ROWS {
+        true -> {
+            transition idx < blen {
+                true -> ArenaRowLookup { found: true, value: rows.body.values[idx] },
+                _ -> {
+                    let rel: u64 = idx - blen;
+                    transition rel < plen && rel < PA_MAX_ROWS {
+                        true -> ArenaRowLookup { found: true, value: rows.phase.values[rel] },
+                        _ -> ArenaRowLookup { found: false, value: 0u64 }
+                    }
+                }
+            }
+        },
+        _ -> ArenaRowLookup { found: false, value: 0u64 }
+    }
+}
+
+machine pa_slice_eq_loop(
+    blk: @ArenaOperandBlock,
+    start: u64,
+    elems: @[u32],
+    i: u64
+) -> bool
+    requires start <= PA_MAX_ELEMS && i <= elems.length && elems.length <= PA_MAX_ELEMS - start
+    reaches none
+    terminates?
+{
+    transition i < elems.length {
+        true -> {
+            transition blk.elements[start + i] != elems[i] {
+                true -> false,
+                _ -> pa_slice_eq_loop(blk, start, elems, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine pa_slice_find_chain(
+    blk: @ArenaOperandBlock,
+    offset: u64,
+    hash: u64,
+    elems: @[u32],
+    cur: u32,
+    fuel: u64
+) -> u32
+    reaches none
+    terminates?
+{
+    let slen: u64 = blk.spans_len;
+    let elen: u64 = blk.elements_len;
+    transition fuel > 0u64 && cur != PA_EMPTY_SLOT && slen <= PA_MAX_ROWS && elen <= PA_MAX_ELEMS {
+        true -> {
+            let slot: u64 = cur as u64;
+            transition slot < slen {
+                true -> {
+                    transition blk.index.hashes[slot] == hash {
+                        true -> {
+                            let sp: ArenaSpan = blk.spans[slot];
+                            let sp_start: u64 = sp.start as u64;
+                            let sp_len: u64 = sp.len as u64;
+                            transition sp_len == elems.length && sp_start >= offset {
+                                true -> {
+                                    let local_start: u64 = sp_start - offset;
+                                    transition local_start <= elen && elems.length <= PA_MAX_ELEMS - local_start {
+                                        true -> {
+                                            transition pa_slice_eq_loop(blk, local_start, elems, 0u64) {
+                                                true -> cur,
+                                                _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
+                                            }
+                                        },
+                                        _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
+                                    }
+                                },
+                                _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
+                            }
+                        },
+                        _ -> pa_slice_find_chain(blk, offset, hash, elems, blk.index.previous[slot], fuel - 1u64)
+                    }
+                },
+                _ -> PA_EMPTY_SLOT
+            }
+        },
+        _ -> PA_EMPTY_SLOT
+    }
+}
+
+machine pa_copy_elems(
+    blk: @mutable ArenaOperandBlock,
+    dst_start: u64,
+    elems: @[u32],
+    i: u64
+)
+    requires dst_start <= PA_MAX_ELEMS && i <= elems.length && elems.length <= PA_MAX_ELEMS - dst_start
+    reaches none
+    terminates?
+{
+    transition i < elems.length {
+        true -> {
+            blk.elements[dst_start + i] = elems[i];
+            pa_copy_elems(blk, dst_start, elems, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine pa_slices_reset(
+    slices: @mutable ArenaSlices
+)
+    reaches none
+    terminates?
+{
+    slices.has_body = false;
+    slices.body.elements_len = 0u64;
+    slices.body.spans_len = 0u64;
+    pa_index_reset(@mutable slices.body.index);
+    slices.phase.elements_len = 0u64;
+    slices.phase.spans_len = 0u64;
+    pa_index_reset(@mutable slices.phase.index);
+}
+
+public machine pa_slices_share_body(
+    slices: @mutable ArenaSlices
+) -> bool
+    reaches none
+    terminates?
+{
+    transition slices.phase.elements_len == 0u64 {
+        true -> true,
+        _ -> {
+            transition slices.has_body {
+                true -> false,
+                _ -> {
+                    slices.body = slices.phase;
+                    slices.has_body = true;
+                    slices.phase.elements_len = 0u64;
+                    slices.phase.spans_len = 0u64;
+                    pa_index_reset(@mutable slices.phase.index);
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine pa_slices_intern(
+    slices: @mutable ArenaSlices,
+    elems: @[u32]
+) -> ArenaSpan
+    reaches none
+    terminates?
+{
+    transition elems.length == 0u64 {
+        true -> ArenaSpan { start: 0u32, len: 0u32 },
+        _ -> {
+            let hash: u64 = pa_hash_u32_slice(elems);
+            let bucket: u64 = hash & PA_BUCKET_MASK;
+            let body_hit: u32 = match slices.has_body && slices.body.spans_len > 0u64 {
+                true -> pa_slice_find_chain(@slices.body, 0u64, hash, elems, slices.body.index.buckets[bucket], PA_MAX_ROWS),
+                _ -> PA_EMPTY_SLOT
+            };
+            transition body_hit != PA_EMPTY_SLOT && (body_hit as u64) < PA_MAX_ROWS {
+                true -> slices.body.spans[body_hit as u64],
+                _ -> {
+                    let offset: u64 = match slices.has_body {
+                        true -> slices.body.elements_len,
+                        _ -> 0u64
+                    };
+                    let phase_hit: u32 = match slices.phase.spans_len > 0u64 {
+                        true -> pa_slice_find_chain(@slices.phase, offset, hash, elems, slices.phase.index.buckets[bucket], PA_MAX_ROWS),
+                        _ -> PA_EMPTY_SLOT
+                    };
+                    transition phase_hit != PA_EMPTY_SLOT && (phase_hit as u64) < PA_MAX_ROWS {
+                        true -> slices.phase.spans[phase_hit as u64],
+                        _ -> {
+                            let elen: u64 = slices.phase.elements_len;
+                            let slen: u64 = slices.phase.spans_len;
+                            transition offset <= PA_MAX_ELEMS && elen <= PA_MAX_ELEMS && elems.length <= PA_MAX_ELEMS - elen && slen < PA_MAX_ROWS {
+                                true -> {
+                                    let sp: ArenaSpan = ArenaSpan { start: (offset + elen) as u32, len: elems.length as u32 };
+                                    pa_copy_elems(@mutable slices.phase, elen, elems, 0u64);
+                                    slices.phase.elements_len = elen + elems.length;
+                                    slices.phase.spans[slen] = sp;
+                                    slices.phase.spans_len = slen + 1u64;
+                                    _ = pa_index_append(@mutable slices.phase.index, hash);
+                                    sp
+                                },
+                                _ -> ArenaSpan { start: 0u32, len: 0u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pa_col_reset(
+    col: @mutable ArenaSharedColumn
+)
+    reaches none
+    terminates?
+{
+    col.has_body = false;
+    col.body_len = 0u64;
+    col.phase_len = 0u64;
+}
+
+public machine pa_col_push(
+    col: @mutable ArenaSharedColumn,
+    value: u32
+) -> bool
+    reaches none
+    terminates?
+{
+    let plen: u64 = col.phase_len;
+    transition plen < PA_MAX_ROWS {
+        true -> {
+            col.phase[plen] = value;
+            col.phase_len = plen + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine pa_col_share_body(
+    col: @mutable ArenaSharedColumn
+) -> bool
+    reaches none
+    terminates?
+{
+    transition col.phase_len == 0u64 {
+        true -> true,
+        _ -> {
+            transition col.has_body {
+                true -> false,
+                _ -> {
+                    col.body = col.phase;
+                    col.body_len = col.phase_len;
+                    col.has_body = true;
+                    col.phase_len = 0u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine pa_col_get(
+    col: @ArenaSharedColumn,
+    id: u32
+) -> ArenaColLookup
+    reaches none
+    terminates?
+{
+    let idx: u64 = id as u64;
+    let blen: u64 = match col.has_body {
+        true -> col.body_len,
+        _ -> 0u64
+    };
+    let plen: u64 = col.phase_len;
+    transition blen <= PA_MAX_ROWS && plen <= PA_MAX_ROWS {
+        true -> {
+            transition idx < blen {
+                true -> ArenaColLookup { found: true, value: col.body[idx] },
+                _ -> {
+                    let rel: u64 = idx - blen;
+                    transition rel < plen && rel < PA_MAX_ROWS {
+                        true -> ArenaColLookup { found: true, value: col.phase[rel] },
+                        _ -> ArenaColLookup { found: false, value: 0u32 }
+                    }
+                }
+            }
+        },
+        _ -> ArenaColLookup { found: false, value: 0u32 }
+    }
+}
+
+// Iterative postorder sum matching `arena::postorder` (children visited before parent).
+machine po_push_children_rev(
+    graph: @PostorderGraph,
+    scratch: @mutable PostorderScratch,
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= PA_MAX_ELEMS
+    reaches none
+    terminates?
+{
+    transition end > start {
+        true -> {
+            let wlen: u64 = scratch.work_len;
+            transition wlen < PA_MAX_WORK {
+                true -> {
+                    let idx: u64 = end - 1u64;
+                    scratch.work[wlen] = PostorderWork {
+                        kind: PO_WORK_VISIT,
+                        node: graph.children[idx],
+                        child_count: 0u64
+                    };
+                    scratch.work_len = wlen + 1u64;
+                    po_push_children_rev(graph, scratch, start, idx)
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine po_pop_sum(
+    scratch: @mutable PostorderScratch,
+    remaining: u64,
+    acc: u64
+) -> u64
+    reaches none
+    terminates?
+{
+    let rlen: u64 = scratch.results_len;
+    transition remaining > 0u64 && rlen > 0u64 && rlen <= PA_MAX_WORK {
+        true -> {
+            let top: u64 = rlen - 1u64;
+            let v: u64 = scratch.results[top];
+            scratch.results_len = top;
+            po_pop_sum(scratch, remaining - 1u64, acc +% v)
+        },
+        _ -> acc
+    }
+}
+
+machine po_loop(
+    graph: @PostorderGraph,
+    scratch: @mutable PostorderScratch,
+    fuel: u64
+) -> bool
+    reaches none
+    terminates?
+{
+    let wlen: u64 = scratch.work_len;
+    let nlen: u64 = graph.nodes_len;
+    let clen: u64 = graph.children_len;
+    transition wlen == 0u64 {
+        true -> true,
+        _ -> {
+            transition fuel > 0u64 && wlen <= PA_MAX_WORK && nlen <= PA_MAX_ROWS && clen <= PA_MAX_ELEMS {
+                true -> {
+                    let top: u64 = wlen - 1u64;
+                    let job: PostorderWork = scratch.work[top];
+                    scratch.work_len = top;
+                    let n_idx: u64 = job.node as u64;
+                    transition n_idx < nlen {
+                        true -> {
+                            let nd: PostorderNode = graph.nodes[n_idx];
+                            transition job.kind == PO_WORK_FINISH {
+                                true -> {
+                                    let child_sum: u64 = po_pop_sum(scratch, job.child_count, 0u64);
+                                    let rlen: u64 = scratch.results_len;
+                                    transition rlen < PA_MAX_WORK {
+                                        true -> {
+                                            scratch.results[rlen] = nd.weight +% child_sum;
+                                            scratch.results_len = rlen + 1u64;
+                                            po_loop(graph, scratch, fuel - 1u64)
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let c_start: u64 = nd.children_start as u64;
+                                    let c_count: u64 = nd.children_len as u64;
+                                    transition c_count == 0u64 {
+                                        true -> {
+                                            let rlen: u64 = scratch.results_len;
+                                            transition rlen < PA_MAX_WORK {
+                                                true -> {
+                                                    scratch.results[rlen] = nd.weight;
+                                                    scratch.results_len = rlen + 1u64;
+                                                    po_loop(graph, scratch, fuel - 1u64)
+                                                },
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> {
+                                            let c_end: u64 = c_start + c_count;
+                                            transition c_start <= c_end && c_end <= clen {
+                                                true -> {
+                                                    let cur_w: u64 = scratch.work_len;
+                                                    scratch.work[cur_w] = PostorderWork { kind: PO_WORK_FINISH, node: job.node, child_count: c_count };
+                                                    scratch.work_len = cur_w + 1u64;
+                                                    let pushed: bool = po_push_children_rev(graph, scratch, c_start, c_end);
+                                                    transition pushed {
+                                                        true -> po_loop(graph, scratch, fuel - 1u64),
+                                                        _ -> false
+                                                    }
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine pa_postorder_sum(
+    graph: @PostorderGraph,
+    scratch: @mutable PostorderScratch,
+    root: u32
+) -> u64
+    reaches none
+    terminates?
+{
+    scratch.work_len = 1u64;
+    scratch.work[0u64] = PostorderWork { kind: PO_WORK_VISIT, node: root, child_count: 0u64 };
+    scratch.results_len = 0u64;
+    let ok: bool = po_loop(graph, scratch, 256u64);
+    transition ok && scratch.results_len > 0u64 && scratch.results_len <= PA_MAX_WORK {
+        true -> scratch.results[scratch.results_len - 1u64],
+        _ -> 0u64
+    }
+}
