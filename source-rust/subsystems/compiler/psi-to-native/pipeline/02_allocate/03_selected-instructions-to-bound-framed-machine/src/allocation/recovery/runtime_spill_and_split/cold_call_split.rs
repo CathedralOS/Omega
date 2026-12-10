@@ -227,6 +227,34 @@ fn address_scalar_type() -> ScalarType {
     )
 }
 
+fn direct_frame_operands(
+    inst_id: SelectedInstructionId,
+    victim: VirtualRegisterId,
+    row: &register_model::RegisterInstructionConstraint,
+    addr_ty: ScalarType,
+    next_reg: &mut u32,
+    new_vregs: &mut Vec<VirtualRegister>,
+) -> Option<Vec<VirtualRegisterId>> {
+    let mut vregs = vec![victim];
+    if let Some(scratch_op) = row.operands.get(1) {
+        let scratch_id = VirtualRegisterId(*next_reg);
+        *next_reg = next_reg.checked_add(1)?;
+        new_vregs.push(VirtualRegister {
+            id: scratch_id,
+            scalar_type: addr_ty,
+            class: scratch_op.class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: inst_id,
+                operand: scratch_op.operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        vregs.push(scratch_id);
+    }
+    Some(vregs)
+}
+
 fn emit_cold_store(
     constraints: &SpillAccessConstraints<'_>,
     slot: LocalStorageSlotId,
@@ -242,6 +270,14 @@ fn emit_cold_store(
         SpillTransferKind::GprWordDirectFrame | SpillTransferKind::GprWordIndirectLoad => {
             let store_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
+            let vregs = direct_frame_operands(
+                store_id,
+                victim,
+                constraints.store,
+                addr_ty,
+                next_reg,
+                new_vregs,
+            )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 store_id,
                 SelectedInstructionKind::Store64 {
@@ -249,29 +285,20 @@ fn emit_cold_store(
                     byte_offset: 0,
                 },
                 constraints.store,
-                &[victim],
+                &vregs,
             ));
         }
         SpillTransferKind::FloatWordDirectFrame => {
             let store_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let mut vregs = vec![victim];
-            if let Some(scratch_op) = constraints.store.operands.get(1) {
-                let scratch_id = VirtualRegisterId(*next_reg);
-                *next_reg = next_reg.checked_add(1)?;
-                new_vregs.push(VirtualRegister {
-                    id: scratch_id,
-                    scalar_type: addr_ty,
-                    class: scratch_op.class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: store_id,
-                        operand: scratch_op.operand,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
-                vregs.push(scratch_id);
-            }
+            let vregs = direct_frame_operands(
+                store_id,
+                victim,
+                constraints.store,
+                addr_ty,
+                next_reg,
+                new_vregs,
+            )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 store_id,
                 SelectedInstructionKind::StoreFloat64Frame {
@@ -285,23 +312,14 @@ fn emit_cold_store(
         SpillTransferKind::Packed128DirectFrame => {
             let store_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let mut vregs = vec![victim];
-            if let Some(scratch_op) = constraints.store.operands.get(1) {
-                let scratch_id = VirtualRegisterId(*next_reg);
-                *next_reg = next_reg.checked_add(1)?;
-                new_vregs.push(VirtualRegister {
-                    id: scratch_id,
-                    scalar_type: addr_ty,
-                    class: scratch_op.class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: store_id,
-                        operand: scratch_op.operand,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
-                vregs.push(scratch_id);
-            }
+            let vregs = direct_frame_operands(
+                store_id,
+                victim,
+                constraints.store,
+                addr_ty,
+                next_reg,
+                new_vregs,
+            )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 store_id,
                 SelectedInstructionKind::PackedStore128Frame {
@@ -376,6 +394,14 @@ fn emit_cold_reload(
         SpillTransferKind::GprWordDirectFrame => {
             let load_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
+            let vregs = direct_frame_operands(
+                load_id,
+                victim,
+                constraints.load,
+                addr_ty,
+                next_reg,
+                new_vregs,
+            )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 load_id,
                 SelectedInstructionKind::Load64Frame {
@@ -383,7 +409,7 @@ fn emit_cold_reload(
                     byte_offset: 0,
                 },
                 constraints.load,
-                &[victim],
+                &vregs,
             ));
         }
         SpillTransferKind::GprWordIndirectLoad => {
@@ -423,23 +449,14 @@ fn emit_cold_reload(
         SpillTransferKind::FloatWordDirectFrame => {
             let load_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let mut vregs = vec![victim];
-            if let Some(scratch_op) = constraints.load.operands.get(1) {
-                let scratch_id = VirtualRegisterId(*next_reg);
-                *next_reg = next_reg.checked_add(1)?;
-                new_vregs.push(VirtualRegister {
-                    id: scratch_id,
-                    scalar_type: addr_ty,
-                    class: scratch_op.class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: load_id,
-                        operand: scratch_op.operand,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
-                vregs.push(scratch_id);
-            }
+            let vregs = direct_frame_operands(
+                load_id,
+                victim,
+                constraints.load,
+                addr_ty,
+                next_reg,
+                new_vregs,
+            )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 load_id,
                 SelectedInstructionKind::LoadFloat64Frame {
@@ -453,23 +470,14 @@ fn emit_cold_reload(
         SpillTransferKind::Packed128DirectFrame => {
             let load_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let mut vregs = vec![victim];
-            if let Some(scratch_op) = constraints.load.operands.get(1) {
-                let scratch_id = VirtualRegisterId(*next_reg);
-                *next_reg = next_reg.checked_add(1)?;
-                new_vregs.push(VirtualRegister {
-                    id: scratch_id,
-                    scalar_type: addr_ty,
-                    class: scratch_op.class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: load_id,
-                        operand: scratch_op.operand,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
-                vregs.push(scratch_id);
-            }
+            let vregs = direct_frame_operands(
+                load_id,
+                victim,
+                constraints.load,
+                addr_ty,
+                next_reg,
+                new_vregs,
+            )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 load_id,
                 SelectedInstructionKind::PackedLoad128Frame {
@@ -1339,6 +1347,37 @@ mod tests {
             };
             verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, &env)
                 .expect("cold-call split must preserve all post-allocation invariants");
+
+            // 5. Every cold-split spill/reload instruction must match its
+            //    constraint row's operand count and register declarations
+            //    (e.g. AArch64 Store64 requires both value and scratch operands).
+            for inst in cold_insts.iter().filter(|inst| is_spill_instruction(inst)) {
+                let row = env
+                    .constraint(inst.constraint)
+                    .expect("spill/reload constraint row must exist");
+                assert_eq!(
+                    inst.operands.len(),
+                    row.operands.len(),
+                    "{target:?}: {:?} operand count mismatch against constraint row {:?}",
+                    inst.kind,
+                    inst.constraint
+                );
+                for (op, expected) in inst.operands.iter().zip(&row.operands) {
+                    assert_eq!(op.operand, expected.operand);
+                    assert_eq!(op.access, expected.access);
+                    assert_eq!(op.class, expected.class);
+                    assert_eq!(op.early_clobber, expected.early_clobber);
+                    assert!(
+                        recovered
+                            .function
+                            .virtual_registers
+                            .iter()
+                            .any(|v| v.id == op.virtual_register && v.class == expected.class),
+                        "{target:?}: operand vreg {:?} must be declared with matching class",
+                        op.virtual_register
+                    );
+                }
+            }
         }
     }
 
