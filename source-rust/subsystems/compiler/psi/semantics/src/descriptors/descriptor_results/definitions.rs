@@ -16,12 +16,16 @@ struct DefinitionRows<Id, T> {
 
 impl<Id: NumericId, T> DefinitionRows<Id, T> {
     fn new(mut rows: Vec<(Id, T)>) -> Self {
+        if rows.len() <= 1 {
+            let dense_start = rows.first().map(|row| row.0.get());
+            return Self { rows, dense_start };
+        }
         let dense_start = rows.first().map(|row| row.0.get()).filter(|start| {
             rows.iter()
                 .enumerate()
                 .all(|(index, (id, _))| id.get().checked_sub(*start) == Some(index as u64))
         });
-        if dense_start.is_none() {
+        if dense_start.is_none() && !rows.is_sorted_by_key(|row| row.0) {
             // Preserve declaration order among owners of the same place.
             rows.sort_by_key(|row| row.0);
         }
@@ -29,6 +33,9 @@ impl<Id: NumericId, T> DefinitionRows<Id, T> {
     }
 
     fn matches(&self, id: Id) -> &[(Id, T)] {
+        if self.rows.is_empty() {
+            return &[];
+        }
         if let Some(start) = self.dense_start {
             return id
                 .get()
@@ -65,16 +72,29 @@ impl<'a> Definitions<'a> {
                     .map(|parameter| (parameter.place, (None, parameter))),
             )
             .collect();
-        let mut producers = Vec::new();
+        let mut needs_blocks = false;
+        let mut needs_producer = false;
+        let mut needs_literal = false;
+        for row in &machine.structural_places {
+            match row.kind {
+                StructuralPlaceKind::BlockParameter { .. } => needs_blocks = true,
+                StructuralPlaceKind::OperationResult { .. } => needs_producer = true,
+                StructuralPlaceKind::ByteSequenceLiteral { .. } => needs_literal = true,
+                _ => {}
+            }
+        }
+        let mut producers = if needs_producer {
+            Vec::with_capacity(
+                machine
+                    .blocks
+                    .iter()
+                    .map(|block| block.operations.len())
+                    .sum(),
+            )
+        } else {
+            Vec::new()
+        };
         let mut literals = Vec::new();
-        let needs_producer = machine
-            .structural_places
-            .iter()
-            .any(|row| matches!(row.kind, StructuralPlaceKind::OperationResult { .. }));
-        let needs_literal = machine
-            .structural_places
-            .iter()
-            .any(|row| matches!(row.kind, StructuralPlaceKind::ByteSequenceLiteral { .. }));
         if needs_producer || needs_literal {
             for operation in machine.operations() {
                 #[cfg(test)]
@@ -91,17 +111,20 @@ impl<'a> Definitions<'a> {
                 }
             }
         }
+        let blocks = if needs_blocks {
+            machine
+                .blocks
+                .iter()
+                .map(|block| (block.id, block))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Self {
             entry: machine.entry,
             result: machine.result.structural(),
             parameters: DefinitionRows::new(parameters),
-            blocks: DefinitionRows::new(
-                machine
-                    .blocks
-                    .iter()
-                    .map(|block| (block.id, block))
-                    .collect(),
-            ),
+            blocks: DefinitionRows::new(blocks),
             producers: DefinitionRows::new(producers),
             literals: DefinitionRows::new(literals),
         }

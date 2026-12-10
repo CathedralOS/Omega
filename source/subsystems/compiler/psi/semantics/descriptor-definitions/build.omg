@@ -1,0 +1,8 @@
+use descriptor_definitions_test.omg as ddtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_descriptor_definitions" };
+    _ = builder.tests.group::<|ddtest|::PsiSemanticsDescriptorDefinitionsTests::run>();
+}
