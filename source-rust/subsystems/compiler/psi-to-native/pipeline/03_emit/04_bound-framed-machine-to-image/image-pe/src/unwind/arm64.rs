@@ -34,7 +34,7 @@ pub(super) fn append_xdata(
         }
         previous_offset = Some(offset);
     }
-    let mut codes = Vec::new();
+    let mut codes = Vec::with_capacity(frame.prologue.len() * 2 + frame.epilogue.len() * 2 + 6);
     for step in frame.prologue.iter().rev() {
         append_code(step.effect, &mut codes)?;
     }
@@ -57,6 +57,7 @@ pub(super) fn append_xdata(
     if !extended {
         header |= (epilogue_count as u32) << 22 | (code_words as u32) << 27;
     }
+    xdata.reserve(4 + usize::from(extended) * 4 + epilogue_count * 4 + codes.len());
     write_u32(xdata, header);
     if extended {
         let epilogues = u16::try_from(epilogue_count)
