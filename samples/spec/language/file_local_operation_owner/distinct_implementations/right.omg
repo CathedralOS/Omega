@@ -1,8 +1,8 @@
-trait LocalValue {
+trait RightValue {
     machine value(
     ) -> u64;
 }
-Choice satisfies LocalValue {
+Choice satisfies RightValue {
     machine value(
     ) -> u64 {
         23u64
