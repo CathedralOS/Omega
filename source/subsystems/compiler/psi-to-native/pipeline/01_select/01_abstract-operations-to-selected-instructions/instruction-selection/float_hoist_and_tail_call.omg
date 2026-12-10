@@ -1,0 +1,279 @@
+// 1:1 port of instruction-selection float constant hoisting policy
+// (`transport/float_constant_hoist.rs`) and tail-call candidate detection
+// (`scalar_graph/calls/tail_call.rs`).
+
+public data HoistCandidate [copy] {
+    fp_key_kind: u8;
+    fp_key_bits: u64;
+    fp_class: u32;
+    has_mat_pair: bool;
+    use_count: u32;
+    block_idx: u64;
+    conv_pos: u64;
+}
+
+public data HoistSelectionResult [copy] {
+    hoisted_distinct: u64;
+    total_actions: u64;
+}
+
+// Mirrors float_constant_hoist.rs candidate priority:
+// 1. Two-instruction GPR->FP pairs (has_mat_pair == true) before single immediates.
+// 2. Higher use_count first.
+// 3. Earlier (block_idx, conv_pos) first.
+machine hoist_cand_lt(
+    a: HoistCandidate,
+    b: HoistCandidate
+) -> bool {
+    match a.has_mat_pair != b.has_mat_pair {
+        true -> a.has_mat_pair,
+        _ -> {
+            match a.use_count != b.use_count {
+                true -> a.use_count > b.use_count,
+                _ -> {
+                    match a.block_idx != b.block_idx {
+                        true -> a.block_idx < b.block_idx,
+                        _ -> a.conv_pos < b.conv_pos
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insertion_shift_hoist(
+    cands: @mutable [HoistCandidate],
+    j: u64,
+    key: HoistCandidate
+) -> u64
+    requires j < cands.length
+    ensures result <= j
+    terminates by j
+{
+    transition j > 0u64 {
+        true -> {
+            let prev: HoistCandidate = cands[j - 1u64];
+            match hoist_cand_lt(key, prev) {
+                true -> {
+                    cands[j] = prev;
+                    insertion_shift_hoist(cands, j - 1u64, key)
+                },
+                _ -> j
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine sort_hoist_loop(
+    cands: @mutable [HoistCandidate],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= cands.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let key: HoistCandidate = cands[idx];
+            let pos: u64 = insertion_shift_hoist(cands, idx, key);
+            cands[pos] = key;
+            sort_hoist_loop(cands, len, idx + 1u64)
+        },
+        _ -> len
+    }
+}
+
+machine same_hoist_key(
+    a: HoistCandidate,
+    b: HoistCandidate
+) -> bool {
+    a.fp_key_kind == b.fp_key_kind && a.fp_key_bits == b.fp_key_bits && a.fp_class == b.fp_class
+}
+
+machine hoisted_key_exists(
+    hoisted: @[HoistCandidate],
+    hoisted_len: u64,
+    cand: HoistCandidate,
+    scan: u64
+) -> bool
+    requires hoisted_len <= hoisted.length && scan <= hoisted_len
+    terminates by hoisted_len - scan
+{
+    transition scan < hoisted_len {
+        true -> {
+            match same_hoist_key(hoisted[scan], cand) {
+                true -> true,
+                _ -> hoisted_key_exists(hoisted, hoisted_len, cand, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine select_hoist_loop(
+    cands: @[HoistCandidate],
+    len: u64,
+    budget: u64,
+    hoisted: @mutable [HoistCandidate],
+    idx: u64,
+    distinct: u64,
+    actions: u64
+) -> HoistSelectionResult
+    requires len <= cands.length && idx <= len && distinct <= hoisted.length && actions <= idx
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let cand: HoistCandidate = cands[idx];
+            match hoisted_key_exists(hoisted, distinct, cand, 0u64) {
+                true -> select_hoist_loop(cands, len, budget, hoisted, idx + 1u64, distinct, actions + 1u64),
+                _ -> {
+                    match distinct < budget && distinct < hoisted.length {
+                        true -> {
+                            hoisted[distinct] = cand;
+                            select_hoist_loop(cands, len, budget, hoisted, idx + 1u64, distinct + 1u64, actions + 1u64)
+                        },
+                        _ -> select_hoist_loop(cands, len, budget, hoisted, idx + 1u64, distinct, actions)
+                    }
+                }
+            }
+        },
+        _ -> HoistSelectionResult { hoisted_distinct: distinct, total_actions: actions }
+    }
+}
+
+// Sort candidates by hoist priority and select up to `budget` distinct float
+// constants while deduplicating additional occurrences inside the loop.
+public machine select_float_hoist_candidates(
+    cands: @mutable [HoistCandidate],
+    len: u64,
+    budget: u64,
+    hoisted_out: @mutable [HoistCandidate]
+) -> HoistSelectionResult
+    requires len <= cands.length
+{
+    match len > 1u64 {
+        true -> {
+            _ = sort_hoist_loop(cands, len, 1u64);
+            select_hoist_loop(cands, len, budget, hoisted_out, 0u64, 0u64, 0u64)
+        },
+        _ -> select_hoist_loop(cands, len, budget, hoisted_out, 0u64, 0u64, 0u64)
+    }
+}
+
+// =========================================================================
+// Tail-call candidate detection (`scalar_graph/calls/tail_call.rs`)
+// =========================================================================
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_CALL_UNIT: u8 = 1u8;
+public const INST_CALL_SCALAR: u8 = 2u8;
+public const INST_IDENTITY_COPY: u8 = 3u8;
+
+public data TailInstRow [copy] {
+    kind: u8;
+    src_vreg: u32;
+    dst_vreg: u32;
+    has_mem_access: bool;
+}
+
+public data TailCallMatch [copy] {
+    found: bool;
+    call_idx: u64;
+    is_scalar: bool;
+}
+
+machine vreg_use_count(
+    use_counts: @[u32],
+    vreg: u32
+) -> u32 {
+    let idx: u64 = vreg as u64;
+    match idx < use_counts.length {
+        true -> use_counts[idx],
+        _ -> 2u32
+    }
+}
+
+machine settlement_at_or_after(
+    settlement_indices: @[u64],
+    call_idx: u64,
+    idx: u64
+) -> bool
+    requires idx <= settlement_indices.length
+    terminates by settlement_indices.length - idx
+{
+    transition idx < settlement_indices.length {
+        true -> {
+            match settlement_indices[idx] >= call_idx {
+                true -> true,
+                _ -> settlement_at_or_after(settlement_indices, call_idx, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine walk_scalar_copies_back(
+    insts: @[TailInstRow],
+    use_counts: @[u32],
+    cursor: u64,
+    cur_reg: u32
+) -> TailCallMatch
+    requires cursor <= insts.length
+    terminates by cursor
+{
+    transition cursor > 0u64 {
+        true -> {
+            let prev_idx: u64 = cursor - 1u64;
+            let prev: TailInstRow = insts[prev_idx];
+            match prev.kind == INST_IDENTITY_COPY && prev.dst_vreg == cur_reg && !prev.has_mem_access {
+                true -> {
+                    match vreg_use_count(use_counts, cur_reg) == 1u32 {
+                        true -> walk_scalar_copies_back(insts, use_counts, prev_idx, prev.src_vreg),
+                        _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: true }
+                    }
+                },
+                _ -> {
+                    match prev.kind == INST_CALL_SCALAR && prev.dst_vreg == cur_reg && vreg_use_count(use_counts, cur_reg) == 1u32 {
+                        true -> TailCallMatch { found: true, call_idx: prev_idx, is_scalar: true },
+                        _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: true }
+                    }
+                }
+            }
+        },
+        _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: true }
+    }
+}
+
+// Mirrors tail_call.rs candidate discovery for ReturnUnit and ReturnScalar
+// terminators, including trailing single-use identity-copy skipping and
+// boundary-settlement barrier checks.
+public machine find_tail_call_candidate(
+    insts: @[TailInstRow],
+    use_counts: @[u32],
+    settlement_indices: @[u64],
+    ret_is_scalar: bool,
+    ret_vreg: u32,
+    ret_has_mem_access: bool
+) -> TailCallMatch {
+    match ret_has_mem_access || insts.length == 0u64 {
+        true -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: ret_is_scalar },
+        _ -> {
+            let cand: TailCallMatch = match ret_is_scalar {
+                false -> {
+                    let last_idx: u64 = insts.length - 1u64;
+                    match insts[last_idx].kind == INST_CALL_UNIT {
+                        true -> TailCallMatch { found: true, call_idx: last_idx, is_scalar: false },
+                        _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: false }
+                    }
+                },
+                _ -> walk_scalar_copies_back(insts, use_counts, insts.length, ret_vreg)
+            };
+            match cand.found && !settlement_at_or_after(settlement_indices, cand.call_idx, 0u64) {
+                true -> cand,
+                _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: ret_is_scalar }
+            }
+        }
+    }
+}

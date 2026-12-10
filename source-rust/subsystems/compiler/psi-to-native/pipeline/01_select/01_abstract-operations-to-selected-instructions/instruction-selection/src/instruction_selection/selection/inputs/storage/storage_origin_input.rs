@@ -10,7 +10,7 @@ use selected_instructions::{
     SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole as R,
 };
 use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 struct SourceGeometry<'a> {
     function: &'a crate::instruction_selection::native_geometry::NativeFunction<'a>,
@@ -32,7 +32,17 @@ struct OriginInventory {
     storage_origins: Vec<usize>,
     unknown_storage: Vec<usize>,
     scalar_widths: Vec<(usize, u32)>,
-    scalar_width_edges: BTreeSet<usize>,
+    scalar_width_edges: Vec<usize>,
+}
+
+fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) {
+    if values.last().is_none_or(|last| *last < value) {
+        values.push(value);
+        return;
+    }
+    if let Err(index) = values.binary_search(&value) {
+        values.insert(index, value);
+    }
 }
 
 impl OriginInventory {
@@ -110,20 +120,16 @@ pub(crate) fn scalar_storage_origins(
         selected_types: BTreeMap::new(),
     };
     let mut inventory = OriginInventory::default();
-    collect_calls(
-        &mut geometry,
-        coordinate,
-        &mut inventory,
-        &mut BTreeSet::new(),
-    )?;
+    collect_calls(&mut geometry, coordinate, &mut inventory, &mut Vec::new())?;
     inventory.validate()?;
     let mut pending = vec![0];
-    let mut seen = BTreeSet::new();
+    let mut seen = vec![false; inventory.coordinates.len()];
     let mut origins = Vec::new();
     while let Some(index) = pending.pop() {
-        if !seen.insert(index) {
+        if seen[index] {
             continue;
         }
+        seen[index] = true;
         if let Some((_, width)) = inventory
             .scalar_widths
             .iter()
@@ -145,7 +151,7 @@ pub(crate) fn scalar_storage_origins(
                 .iter()
                 .enumerate()
                 .filter(|(edge, (parent, _))| {
-                    *parent == index && !inventory.scalar_width_edges.contains(edge)
+                    *parent == index && inventory.scalar_width_edges.binary_search(edge).is_err()
                 })
                 .map(|(_, (_, child))| *child),
         );
@@ -177,7 +183,7 @@ pub(crate) fn replay_memory_origins(
             replayed.push(access.clone());
             continue;
         }
-        let mut producers = BTreeSet::new();
+        let mut producers = Vec::new();
         let mut visited = OriginInventory::default();
         for coordinate in access_coordinates(&mut geometry, access)? {
             collect_calls(&mut geometry, &coordinate, &mut visited, &mut producers)?;
@@ -393,7 +399,7 @@ fn collect_calls(
     geometry: &mut SourceGeometry<'_>,
     coordinate: &terminal_psi::StructuralArgument,
     visited: &mut OriginInventory,
-    calls: &mut BTreeSet<(OperationId, PlaceId)>,
+    calls: &mut Vec<(OperationId, PlaceId)>,
 ) -> Result<(), SelectedInstructionError> {
     let function = geometry.function;
     if !visited.enter(coordinate) {
@@ -512,7 +518,7 @@ fn collect_calls(
                                 return Err(SelectedInstructionError::custody());
                             }
                         } else {
-                            calls.insert((producer, place));
+                            insert_unique_sorted(calls, (producer, place));
                             if !coordinate.path.is_empty() {
                                 for origin in &call.descriptor_origins {
                                     if let legalized_operations::LegalizedDescriptorOrigin::Argument {
@@ -681,7 +687,7 @@ fn collect_calls(
                             return Err(SelectedInstructionError::custody());
                         }
                         visited.scalar_widths.push((owner, width));
-                        visited.scalar_width_edges.insert(backing_edge);
+                        insert_unique_sorted(&mut visited.scalar_width_edges, backing_edge);
                     }
                 }
                 I::EstablishRecord { fields, .. } => {
@@ -869,7 +875,7 @@ fn constructed_fields(
     fields: &[terminal_psi::RecordFieldInitializer],
     coordinate: &terminal_psi::StructuralArgument,
     visited: &mut OriginInventory,
-    calls: &mut BTreeSet<(OperationId, PlaceId)>,
+    calls: &mut Vec<(OperationId, PlaceId)>,
 ) -> Result<(), SelectedInstructionError> {
     let function = geometry.function;
     if coordinate.path.is_empty() {
@@ -990,7 +996,7 @@ fn stored_sources(
     geometry: &mut SourceGeometry<'_>,
     coordinate: &terminal_psi::StructuralArgument,
     visited: &mut OriginInventory,
-    calls: &mut BTreeSet<(OperationId, PlaceId)>,
+    calls: &mut Vec<(OperationId, PlaceId)>,
 ) -> Result<bool, SelectedInstructionError> {
     let function = geometry.function;
     let mut found = false;

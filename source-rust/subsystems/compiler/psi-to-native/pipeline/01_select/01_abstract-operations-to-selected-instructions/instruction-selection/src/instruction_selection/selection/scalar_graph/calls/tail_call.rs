@@ -216,7 +216,7 @@ pub(crate) fn promote(
             *flag = true;
         }
     }
-    let mut foreign_call_ops = std::collections::BTreeSet::new();
+    let mut foreign_call_ops = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             if matches!(
@@ -227,6 +227,8 @@ pub(crate) fn promote(
             }
         }
     }
+    foreign_call_ops.sort_unstable();
+    foreign_call_ops.dedup();
 
     let mut any_changed = false;
     for block_index in 0..function.blocks.len() {
@@ -369,7 +371,7 @@ pub(crate) fn promote(
                         .provenance
                         .operations
                         .iter()
-                        .any(|op| foreign_call_ops.contains(op))
+                        .any(|op| foreign_call_ops.binary_search(op).is_ok())
                 {
                     continue;
                 }

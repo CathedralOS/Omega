@@ -1,0 +1,408 @@
+// 1:1 port of instruction-selection call ABI placement/ordering
+// (`call_abi/call_abi.rs`) and storage origin inventory validation/collection
+// (`inputs/storage/storage_origin_input.rs`).
+
+public const VALUE_CLASS_INT: u8 = 0u8;
+public const VALUE_CLASS_FLOAT: u8 = 1u8;
+public const VALUE_CLASS_VECTOR128: u8 = 2u8;
+public const VALUE_CLASS_INT_AGG: u8 = 3u8;
+public const VALUE_CLASS_OTHER: u8 = 4u8;
+
+public data ScalarStackPlacement [copy] {
+    valid: bool;
+    stack_byte_offset: u32;
+    byte_size: u16;
+    alignment: u16;
+}
+
+machine is_power_of_two_u16(
+    x: u16
+) -> bool {
+    x > 0u16 && (x & (x - 1u16)) == 0u16
+}
+
+// Mirrors call_abi.rs::scalar_stack_placement.
+public machine validate_scalar_stack_placement(
+    value_class: u8,
+    location_count: u64,
+    is_stack_location: bool,
+    stack_byte_offset: u32,
+    value_byte_offset: u16,
+    byte_size: u16,
+    alignment: u16,
+    shape_byte_size: u16,
+    shape_alignment: u16
+) -> ScalarStackPlacement {
+    let class_ok: bool = value_class == VALUE_CLASS_FLOAT || value_class == VALUE_CLASS_INT || value_class == VALUE_CLASS_INT_AGG;
+    let is_int_class: bool = value_class == VALUE_CLASS_INT;
+    let size_ok: bool = byte_size == 4u16 || byte_size == 8u16 || (is_int_class && (byte_size == 1u16 || byte_size == 2u16));
+    let align_ok: bool = alignment >= shape_alignment && is_power_of_two_u16(alignment);
+    let offset_aligned: bool = match alignment > 0u16 {
+        true -> (stack_byte_offset % (alignment as u32)) == 0u32,
+        _ -> false
+    };
+    let ok: bool = location_count == 1u64 && is_stack_location && value_byte_offset == 0u16 && class_ok && size_ok && byte_size == shape_byte_size
+        && align_ok && offset_aligned;
+    match ok {
+        true -> ScalarStackPlacement {
+                valid: true,
+                stack_byte_offset: stack_byte_offset,
+                byte_size: byte_size,
+                alignment: alignment
+            },
+        _ -> ScalarStackPlacement {
+                valid: false,
+                stack_byte_offset: 0u32,
+                byte_size: 0u16,
+                alignment: 0u16
+            }
+    }
+}
+
+machine is_fp_or_vec_class(
+    value_class: u8
+) -> bool {
+    value_class == VALUE_CLASS_FLOAT || value_class == VALUE_CLASS_VECTOR128
+}
+
+machine emit_reg_arg_pass(
+    arg_classes: @[u8],
+    arg_reg_counts: @[u32],
+    want_fp_or_vec: bool,
+    idx: u64,
+    out_order: @mutable [u64],
+    written: u64
+) -> u64
+    requires arg_classes.length == arg_reg_counts.length && out_order.length >= arg_classes.length && idx <= arg_classes.length && written <= out_order.length
+    ensures result <= out_order.length
+    terminates by arg_classes.length - idx
+{
+    transition idx < arg_classes.length {
+        true -> {
+            let has_regs: bool = arg_reg_counts[idx] != 0u32;
+            let matches_bank: bool = is_fp_or_vec_class(arg_classes[idx]) == want_fp_or_vec;
+            match has_regs && matches_bank {
+                true -> {
+                    match written < out_order.length {
+                        true -> {
+                            out_order[written] = idx;
+                            emit_reg_arg_pass(arg_classes, arg_reg_counts, want_fp_or_vec, idx + 1u64, out_order, written + 1u64)
+                        },
+                        _ -> written
+                    }
+                },
+                _ -> emit_reg_arg_pass(arg_classes, arg_reg_counts, want_fp_or_vec, idx + 1u64, out_order, written)
+            }
+        },
+        _ -> written
+    }
+}
+
+// Mirrors call_abi.rs::register_argument_order using two linear passes
+// (integer/pointer arguments first, then float/vector128 arguments,
+// preserving relative order without sorting).
+public machine compute_register_argument_order(
+    arg_classes: @[u8],
+    arg_reg_counts: @[u32],
+    out_order: @mutable [u64]
+) -> u64
+    requires arg_classes.length == arg_reg_counts.length && out_order.length >= arg_classes.length
+    ensures result <= out_order.length
+{
+    let after_int: u64 = emit_reg_arg_pass(arg_classes, arg_reg_counts, false, 0u64, out_order, 0u64);
+    emit_reg_arg_pass(arg_classes, arg_reg_counts, true, 0u64, out_order, after_int)
+}
+
+// =========================================================================
+// Storage origin inventory validation and scalar origin collection
+// =========================================================================
+
+public const MAX_ORIGIN_NODES: u64 = 64u64;
+
+public data OriginDepEdge [copy] {
+    parent: u64;
+    child: u64;
+    is_scalar_width_edge: bool;
+}
+
+public data OriginWorkspace {
+    reached: [bool; 64];
+    seen: [bool; 64];
+    stack: [u64; 64];
+    out_widths: [u32; 64];
+    out_sources: [u64; 64];
+}
+
+public data ScalarOriginsResult [copy] {
+    unknown: bool;
+    width_count: u64;
+    source_count: u64;
+}
+
+machine clear_bool_buf(
+    buf: @mutable [bool; 64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= 64u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[idx] = false;
+            clear_bool_buf(buf, count, idx + 1u64)
+        },
+        _ -> count
+    }
+}
+
+machine seed_origins_loop(
+    origins: @[u64],
+    node_count: u64,
+    reached: @mutable [bool; 64],
+    idx: u64
+) -> u64
+    requires node_count <= 64u64 && idx <= origins.length
+    terminates by origins.length - idx
+{
+    transition idx < origins.length {
+        true -> {
+            let node: u64 = origins[idx];
+            match node < node_count {
+                true -> {
+                    reached[node] = true;
+                    seed_origins_loop(origins, node_count, reached, idx + 1u64)
+                },
+                _ -> seed_origins_loop(origins, node_count, reached, idx + 1u64)
+            }
+        },
+        _ -> idx
+    }
+}
+
+machine propagate_edges_pass(
+    edges: @[OriginDepEdge],
+    node_count: u64,
+    reached: @mutable [bool; 64],
+    idx: u64,
+    changed: bool
+) -> bool
+    requires node_count <= 64u64 && idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: OriginDepEdge = edges[idx];
+            match e.parent < node_count && e.child < node_count {
+                true -> {
+                    match reached[e.child] && !reached[e.parent] {
+                        true -> {
+                            reached[e.parent] = true;
+                            propagate_edges_pass(edges, node_count, reached, idx + 1u64, true)
+                        },
+                        _ -> propagate_edges_pass(edges, node_count, reached, idx + 1u64, changed)
+                    }
+                },
+                _ -> propagate_edges_pass(edges, node_count, reached, idx + 1u64, changed)
+            }
+        },
+        _ -> changed
+    }
+}
+
+machine fixpoint_origin_loop(
+    edges: @[OriginDepEdge],
+    node_count: u64,
+    reached: @mutable [bool; 64],
+    budget: u64
+) -> u64
+    requires node_count <= 64u64
+    terminates by budget
+{
+    transition budget > 0u64 {
+        true -> {
+            let changed: bool = propagate_edges_pass(edges, node_count, reached, 0u64, false);
+            match changed {
+                true -> fixpoint_origin_loop(edges, node_count, reached, budget - 1u64),
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine all_reached_loop(
+    reached: @[bool; 64],
+    node_count: u64,
+    idx: u64
+) -> bool
+    requires node_count <= 64u64 && idx <= node_count
+    terminates by node_count - idx
+{
+    transition idx < node_count {
+        true -> {
+            match reached[idx] {
+                true -> all_reached_loop(reached, node_count, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors OriginInventory::validate in storage_origin_input.rs.
+public machine validate_origin_inventory(
+    node_count: u64,
+    origins: @[u64],
+    edges: @[OriginDepEdge],
+    ws: @mutable OriginWorkspace
+) -> bool {
+    match node_count <= MAX_ORIGIN_NODES {
+        true -> {
+            _ = clear_bool_buf(@mutable ws.reached, node_count, 0u64);
+            _ = seed_origins_loop(origins, node_count, @mutable ws.reached, 0u64);
+            _ = fixpoint_origin_loop(edges, node_count, @mutable ws.reached, node_count);
+            all_reached_loop(@ws.reached, node_count, 0u64)
+        },
+        _ -> false
+    }
+}
+
+machine push_non_width_children_loop(
+    edges: @[OriginDepEdge],
+    parent: u64,
+    node_count: u64,
+    stack: @mutable [u64; 64],
+    sp: u64,
+    idx: u64
+) -> u64
+    requires node_count <= 64u64 && sp <= 64u64 && idx <= edges.length
+    ensures result <= 64u64
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: OriginDepEdge = edges[idx];
+            match e.parent == parent && !e.is_scalar_width_edge && e.child < node_count && sp < 64u64 {
+                true -> {
+                    stack[sp] = e.child;
+                    push_non_width_children_loop(edges, parent, node_count, stack, sp + 1u64, idx + 1u64)
+                },
+                _ -> push_non_width_children_loop(edges, parent, node_count, stack, sp, idx + 1u64)
+            }
+        },
+        _ -> sp
+    }
+}
+
+machine collect_origins_dfs_loop(
+    node_count: u64,
+    edges: @[OriginDepEdge],
+    has_width: @[bool],
+    widths: @[u32],
+    is_unknown: @[bool],
+    is_storage_origin: @[bool],
+    ws: @mutable OriginWorkspace,
+    sp: u64,
+    w_count: u64,
+    s_count: u64,
+    budget: u64
+) -> ScalarOriginsResult
+    requires node_count <= 64u64
+        && has_width.length == node_count
+        && widths.length == node_count
+        && is_unknown.length == node_count
+        && is_storage_origin.length == node_count
+        && sp <= 64u64
+        && w_count <= 64u64
+        && s_count <= 64u64
+    terminates by budget
+{
+    transition budget > 0u64 && sp > 0u64 {
+        true -> {
+            let next_sp: u64 = sp - 1u64;
+            let node: u64 = ws.stack[next_sp];
+            match node < node_count {
+                true -> {
+                    match ws.seen[node] {
+                        true ->
+                            collect_origins_dfs_loop(
+                                node_count,
+                                edges,
+                                has_width,
+                                widths,
+                                is_unknown,
+                                is_storage_origin,
+                                ws,
+                                next_sp,
+                                w_count,
+                                s_count,
+                                budget - 1u64
+                            ),
+                        _ -> {
+                            ws.seen[node] = true;
+                            match is_unknown[node] {
+                                true -> ScalarOriginsResult { unknown: true, width_count: 0u64, source_count: 0u64 },
+                                _ -> {
+                                    let next_w: u64 = match has_width[node] && w_count < 64u64 {
+                                        true -> {
+                                            ws.out_widths[w_count] = widths[node];
+                                            w_count + 1u64
+                                        },
+                                        _ -> w_count
+                                    };
+                                    let next_s: u64 = match is_storage_origin[node] && s_count < 64u64 {
+                                        true -> {
+                                            ws.out_sources[s_count] = node;
+                                            s_count + 1u64
+                                        },
+                                        _ -> s_count
+                                    };
+                                    let pushed_sp: u64 = push_non_width_children_loop(edges, node, node_count, @mutable ws.stack, next_sp, 0u64);
+                                    collect_origins_dfs_loop(
+                                        node_count,
+                                        edges,
+                                        has_width,
+                                        widths,
+                                        is_unknown,
+                                        is_storage_origin,
+                                        ws,
+                                        pushed_sp,
+                                        next_w,
+                                        next_s,
+                                        budget - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> collect_origins_dfs_loop(node_count, edges, has_width, widths, is_unknown, is_storage_origin, ws, next_sp, w_count, s_count, budget - 1u64)
+            }
+        },
+        _ -> ScalarOriginsResult { unknown: false, width_count: w_count, source_count: s_count }
+    }
+}
+
+// Mirrors scalar_storage_origins DFS traversal from root coordinate 0 using
+// dense boolean visitation instead of a BTreeSet.
+public machine collect_scalar_storage_origins(
+    node_count: u64,
+    edges: @[OriginDepEdge],
+    has_width: @[bool],
+    widths: @[u32],
+    is_unknown: @[bool],
+    is_storage_origin: @[bool],
+    ws: @mutable OriginWorkspace
+) -> ScalarOriginsResult
+    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count
+{
+    match node_count == 0u64 || node_count > MAX_ORIGIN_NODES {
+        true -> ScalarOriginsResult { unknown: false, width_count: 0u64, source_count: 0u64 },
+        _ -> {
+            _ = clear_bool_buf(@mutable ws.seen, node_count, 0u64);
+            ws.stack[0u64] = 0u64;
+            collect_origins_dfs_loop(node_count, edges, has_width, widths, is_unknown, is_storage_origin, ws, 1u64, 0u64, 0u64, 256u64)
+        }
+    }
+}

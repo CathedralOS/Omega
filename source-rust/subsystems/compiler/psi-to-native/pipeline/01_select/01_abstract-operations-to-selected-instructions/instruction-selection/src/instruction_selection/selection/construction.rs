@@ -101,7 +101,7 @@ pub(crate) fn build_plan(
                 })
                 .collect::<Result<Vec<_>, _>>()?
         };
-    functions.sort_by_key(|function| function.machine);
+    functions.sort_unstable_by_key(|function| function.machine);
     Ok(SelectedInstructionPlan {
         contracts: std::sync::Arc::new(
             selected_instructions::SelectedProgramContracts::new(

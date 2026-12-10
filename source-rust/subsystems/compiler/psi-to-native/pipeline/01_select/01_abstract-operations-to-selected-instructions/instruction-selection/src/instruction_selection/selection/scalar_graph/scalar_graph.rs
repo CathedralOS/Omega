@@ -1183,7 +1183,7 @@ pub(crate) fn select_function(
         }
     }
     blocks.append(&mut builder.implementation_blocks);
-    blocks.sort_by_key(|block| block.id);
+    blocks.sort_unstable_by_key(|block| block.id);
     crate::instruction_selection::selection::storage_origin_input::replay_memory_origins(
         source,
         &mut builder.transport.memory,
@@ -1207,7 +1207,7 @@ pub(crate) fn select_function(
                         )
                     })
                     .collect();
-                rows.sort_by_key(|(block, _)| *block);
+                rows.sort_unstable_by_key(|(block, _)| *block);
                 if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                     return Err(invalid());
                 }

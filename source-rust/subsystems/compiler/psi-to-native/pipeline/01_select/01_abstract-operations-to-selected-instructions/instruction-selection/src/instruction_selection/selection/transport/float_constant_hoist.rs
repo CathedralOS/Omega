@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 
 pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction) {
     let inst_accesses = InstructionAccessIndex::new(function);
@@ -98,6 +98,7 @@ pub(super) fn hoist_loop_float_constants(
 
     // Collect natural loops ordered innermost-first.
     let mut loops: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut in_body = vec![false; block_count];
     for h in 0..block_count {
         if cfg.idom[h] == usize::MAX {
             continue;
@@ -110,7 +111,6 @@ pub(super) fn hoist_loop_float_constants(
         if back_sources.is_empty() {
             continue;
         }
-        let mut in_body = vec![false; block_count];
         in_body[h] = true;
         let mut body = vec![h];
         let mut worklist = back_sources;
@@ -125,13 +125,16 @@ pub(super) fn hoist_loop_float_constants(
                 }
             }
         }
+        for &u in &body {
+            in_body[u] = false;
+        }
         body.sort_unstable();
         loops.push((h, body));
     }
     if loops.is_empty() {
         return false;
     }
-    loops.sort_by_key(|(h, body)| (body.len(), *h));
+    loops.sort_unstable_by_key(|(h, body)| (body.len(), *h));
 
     let mut inst_accesses = InstructionAccessIndex::new(function);
     let mut usage = RegisterUsage::new(function);
@@ -513,7 +516,7 @@ pub(super) fn hoist_loop_float_constants(
         // Prioritize two-instruction GPR->FP constant pairs (`MaterializeI64` +
         // `BitsToFloat*`) and heavily-reused constants over single-instruction
         // float immediates when target FP budget is tighter than candidate count.
-        candidates.sort_by_key(|cand| {
+        candidates.sort_unstable_by_key(|cand| {
             (
                 cand.mat_pos.is_none(),
                 std::cmp::Reverse(usage.uses_of(cand.fp_dst)),

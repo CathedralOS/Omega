@@ -1,0 +1,231 @@
+use call_abi_and_storage_origin.omg as cas;
+use float_hoist_and_tail_call.omg as fht;
+
+public data IsTestBufs {
+    reg_order: [u64; 8];
+    origin_ws: |cas|::OriginWorkspace;
+    hoist_cands: [|fht|::HoistCandidate; 4];
+    hoist_out: [|fht|::HoistCandidate; 4];
+}
+
+public data IsTestFn = machine(bufs: @mutable IsTestBufs) crashes? Trap terminates?;
+
+public machine with_is_bufs<const Test: IsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IsTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait InstructionSelectionTests {
+    machine run(
+        bufs: @mutable IsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_call_abi_stack_placement_and_register_order(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid 8-byte aligned float stack placement.
+    let ok_f64: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_FLOAT, 1u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
+    require_ok(ok_f64.valid);
+    require_ok(ok_f64.stack_byte_offset == 16u32);
+    require_ok(ok_f64.byte_size == 8u16);
+
+    // 2-byte float is rejected (1|2 allowed only for integer class).
+    let bad_f16: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_FLOAT, 1u64, true, 4u32, 0u16, 2u16, 2u16, 2u16, 2u16);
+    require_ok(!bad_f16.valid);
+
+    // Misaligned stack offset is rejected.
+    let bad_align: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 1u64, true, 12u32, 0u16, 8u16, 8u16, 8u16, 8u16);
+    require_ok(!bad_align.valid);
+
+    // Register argument order: non-FP/Vec before FP/Vec, skipping 0-reg stack args,
+    // preserving relative order within each bank.
+    let classes: [u8; 5] = [
+        |cas|::VALUE_CLASS_FLOAT,
+        |cas|::VALUE_CLASS_INT,
+        |cas|::VALUE_CLASS_VECTOR128,
+        |cas|::VALUE_CLASS_INT_AGG,
+        |cas|::VALUE_CLASS_INT
+    ];
+    let counts: [u32; 5] = [1u32, 1u32, 1u32, 0u32, 1u32];
+    let n: u64 = |cas|::compute_register_argument_order(@classes[..], @counts[..], @mutable bufs.reg_order[..]);
+    require_ok(n == 4u64);
+    require_ok(bufs.reg_order[0u64] == 1u64);
+    require_ok(bufs.reg_order[1u64] == 4u64);
+    require_ok(bufs.reg_order[2u64] == 0u64);
+    require_ok(bufs.reg_order[3u64] == 2u64);
+}
+
+public machine test_storage_origin_inventory_validation_and_collection(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0 -> 1 (non-width), 1 -> 2 (non-width, storage origin), 0 -> 3 (scalar-width edge).
+    let edges: [|cas|::OriginDepEdge; 3] = [
+        |cas|::OriginDepEdge { parent: 0u64, child: 1u64, is_scalar_width_edge: false },
+        |cas|::OriginDepEdge { parent: 1u64, child: 2u64, is_scalar_width_edge: false },
+        |cas|::OriginDepEdge { parent: 0u64, child: 3u64, is_scalar_width_edge: true }
+    ];
+    let origins: [u64; 2] = [2u64, 3u64];
+    require_ok(|cas|::validate_origin_inventory(4u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
+
+    // Omitting origin 3 makes node 3 unreached -> validation fails.
+    let partial_origins: [u64; 1] = [2u64];
+    require_ok(!|cas|::validate_origin_inventory(4u64, @partial_origins[..], @edges[..], @mutable bufs.origin_ws));
+
+    // Scalar origin collection skips scalar-width edge (0 -> 3), collects width on node 1 and source node 2.
+    let has_w: [bool; 4] = [false, true, false, true];
+    let ws_vals: [u32; 4] = [0u32, 8u32, 0u32, 4u32];
+    let unk: [bool; 4] = [false, false, false, true];
+    let is_src: [bool; 4] = [false, false, true, false];
+    let res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins(
+        4u64,
+        @edges[..],
+        @has_w[..],
+        @ws_vals[..],
+        @unk[..],
+        @is_src[..],
+        @mutable bufs.origin_ws
+    );
+    require_ok(!res.unknown);
+    require_ok(res.width_count == 1u64);
+    require_ok(bufs.origin_ws.out_widths[0u64] == 8u32);
+    require_ok(res.source_count == 1u64);
+    require_ok(bufs.origin_ws.out_sources[0u64] == 2u64);
+
+    // If reachable node 2 is unknown, collection aborts with unknown=true.
+    let unk_hit: [bool; 4] = [false, false, true, false];
+    let res_unk: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins(
+        4u64,
+        @edges[..],
+        @has_w[..],
+        @ws_vals[..],
+        @unk_hit[..],
+        @is_src[..],
+        @mutable bufs.origin_ws
+    );
+    require_ok(res_unk.unknown);
+}
+
+public machine test_float_hoist_selection_and_tail_call_detection(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 4 candidates, budget=2:
+    //   c0: single immediate, bits=100, uses=10
+    //   c1: mat-pair, bits=200, uses=2
+    //   c2: mat-pair, bits=300, uses=5
+    //   c3: duplicate of bits=300 (deduplicated into same hoisted slot -> 3rd action!)
+    bufs.hoist_cands[0u64] = |fht|::HoistCandidate {
+        fp_key_kind: 1u8,
+        fp_key_bits: 100u64,
+        fp_class: 1u32,
+        has_mat_pair: false,
+        use_count: 10u32,
+        block_idx: 1u64,
+        conv_pos: 0u64
+    };
+    bufs.hoist_cands[1u64] = |fht|::HoistCandidate {
+        fp_key_kind: 1u8,
+        fp_key_bits: 200u64,
+        fp_class: 1u32,
+        has_mat_pair: true,
+        use_count: 2u32,
+        block_idx: 1u64,
+        conv_pos: 1u64
+    };
+    bufs.hoist_cands[2u64] = |fht|::HoistCandidate {
+        fp_key_kind: 1u8,
+        fp_key_bits: 300u64,
+        fp_class: 1u32,
+        has_mat_pair: true,
+        use_count: 5u32,
+        block_idx: 2u64,
+        conv_pos: 0u64
+    };
+    bufs.hoist_cands[3u64] = |fht|::HoistCandidate {
+        fp_key_kind: 1u8,
+        fp_key_bits: 300u64,
+        fp_class: 1u32,
+        has_mat_pair: false,
+        use_count: 1u32,
+        block_idx: 3u64,
+        conv_pos: 0u64
+    };
+    let hsel: |fht|::HoistSelectionResult = |fht|::select_float_hoist_candidates(@mutable bufs.hoist_cands[..], 4u64, 2u64, @mutable bufs.hoist_out[..]);
+    require_ok(hsel.hoisted_distinct == 2u64);
+    require_ok(hsel.total_actions == 3u64);
+    require_ok(bufs.hoist_out[0u64].fp_key_bits == 300u64);
+    require_ok(bufs.hoist_out[1u64].fp_key_bits == 200u64);
+
+    // Tail call through two pure single-use identity copies:
+    //   [0] CallScalar -> v1
+    //   [1] Copy v1 -> v2
+    //   [2] Copy v2 -> v3
+    //   ReturnScalar v3
+    let insts: [|fht|::TailInstRow; 3] = [
+        |fht|::TailInstRow {
+            kind: |fht|::INST_CALL_SCALAR,
+            src_vreg: 0u32,
+            dst_vreg: 1u32,
+            has_mem_access: false
+        },
+        |fht|::TailInstRow {
+            kind: |fht|::INST_IDENTITY_COPY,
+            src_vreg: 1u32,
+            dst_vreg: 2u32,
+            has_mem_access: false
+        },
+        |fht|::TailInstRow {
+            kind: |fht|::INST_IDENTITY_COPY,
+            src_vreg: 2u32,
+            dst_vreg: 3u32,
+            has_mem_access: false
+        }
+    ];
+    let uses_ok: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    let no_settlements: [u64; 0] = [];
+    let tc_ok: |fht|::TailCallMatch = |fht|::find_tail_call_candidate(@insts[..], @uses_ok[..], @no_settlements[..], true, 3u32, false);
+    require_ok(tc_ok.found);
+    require_ok(tc_ok.call_idx == 0u64);
+    require_ok(tc_ok.is_scalar);
+
+    // Multi-use intermediate register blocks tail call.
+    let uses_multi: [u32; 4] = [0u32, 1u32, 2u32, 1u32];
+    let tc_multi: |fht|::TailCallMatch = |fht|::find_tail_call_candidate(@insts[..], @uses_multi[..], @no_settlements[..], true, 3u32, false);
+    require_ok(!tc_multi.found);
+
+    // Boundary settlement at or after call_idx blocks tail call.
+    let settlements_blocking: [u64; 1] = [1u64];
+    let tc_blocked: |fht|::TailCallMatch = |fht|::find_tail_call_candidate(@insts[..], @uses_ok[..], @settlements_blocking[..], true, 3u32, false);
+    require_ok(!tc_blocked.found);
+}
