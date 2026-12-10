@@ -1,0 +1,213 @@
+// 1:1 Omega port of `StorageWriteTarget::contains`, `overwritten_slots`
+// resident/destination overlap rules, and `writable_inventory` referent-crossing
+// permission tracking from `descriptors/replay/replay.rs`.
+// StructuralPathSegment tags for overwrite overlap:
+// 0 = Field(id)
+// 1 = FixedIndex(idx)
+// 2 = RuntimeIndex(sel)
+// 3 = RepresentationView(ty)
+// 4 = Other(id)
+public data StructSeg [copy] {
+    kind: u64;
+    val: u64;
+}
+
+public machine sseg_field(
+    id: u64
+) -> StructSeg {
+    StructSeg { kind: 0u64, val: id }
+}
+
+public machine sseg_fixed(
+    idx: u64
+) -> StructSeg {
+    StructSeg { kind: 1u64, val: idx }
+}
+
+public machine sseg_runtime(
+    sel: u64
+) -> StructSeg {
+    StructSeg { kind: 2u64, val: sel }
+}
+
+public machine sseg_repr_view(
+    ty: u64
+) -> StructSeg {
+    StructSeg { kind: 3u64, val: ty }
+}
+
+machine seg_overwrite_matches(
+    dest: StructSeg,
+    res: StructSeg
+) -> bool {
+    (dest.kind == res.kind && dest.val == res.val) || (dest.kind == 2u64 && res.kind == 1u64)
+}
+
+machine overwrite_overlap_loop(
+    dest: [StructSeg; 8],
+    dest_len: u64,
+    res: [StructSeg; 8],
+    res_len: u64,
+    idx: u64
+) -> bool
+    requires dest_len <= 8u64
+    requires res_len <= 8u64
+    requires idx <= dest_len
+    terminates by dest_len - idx
+{
+    transition (idx < dest_len) {
+        false -> true,
+        true -> {
+            let d: StructSeg = dest[idx];
+            transition (d.kind == 3u64) {
+                true -> true,
+                false -> {
+                    transition (idx < res_len) {
+                        false -> false,
+                        true -> {
+                            transition (seg_overwrite_matches(d, res[idx])) {
+                                false -> false,
+                                true -> overwrite_overlap_loop(dest, dest_len, res, res_len, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine destination_overwrites_resident(
+    dest: [StructSeg; 8],
+    dest_len: u64,
+    res: [StructSeg; 8],
+    res_len: u64
+) -> bool
+    requires dest_len <= 8u64
+    requires res_len <= 8u64
+{
+    overwrite_overlap_loop(dest, dest_len, res, res_len, 0u64)
+}
+
+// StorageWriteTarget tags: 0 = Storage(root, len, segs), 1 = NativeAddress(id), 2 = Unlocated
+public data WriteTarget [copy] {
+    kind: u64;
+    id: u64;
+    path_len: u64;
+    segs: [u64; 4];
+}
+
+machine prefix_u64_loop(
+    a: [u64; 4],
+    b: [u64; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> true,
+        true -> {
+            transition (a[idx] == b[idx]) {
+                false -> false,
+                true -> prefix_u64_loop(a, b, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine write_target_contains(
+    outer: WriteTarget,
+    inner: WriteTarget
+) -> bool
+    requires outer.path_len <= 4u64
+    requires inner.path_len <= 4u64
+{
+    transition (outer.kind == 0u64 && inner.kind == 0u64) {
+        true -> {
+            transition (outer.id == inner.id && outer.path_len <= inner.path_len) {
+                false -> false,
+                true -> prefix_u64_loop(outer.segs, inner.segs, outer.path_len, 0u64)
+            }
+        },
+        false -> {
+            transition (outer.kind == 1u64 && inner.kind == 1u64) {
+                true -> {
+                    outer.id == inner.id
+                },
+                false -> {
+                    outer.kind == 2u64 && inner.kind == 2u64
+                }
+            }
+        }
+    }
+}
+
+// StructuralAccess tags:
+// 0 = Owned, 1 = SharedBorrow, 2 = MutableBorrow, 3 = WriteOnlyBorrow, 4 = ReinitializingBorrow
+public data PathAccessStep [copy] {
+    is_referent: bool;
+    ref_access: u64;
+}
+
+public machine step_inline(
+) -> PathAccessStep {
+    PathAccessStep { is_referent: false, ref_access: 0u64 }
+}
+
+public machine step_referent(
+    ref_access: u64
+) -> PathAccessStep {
+    PathAccessStep { is_referent: true, ref_access: ref_access }
+}
+
+machine is_exclusive_borrow(
+    access: u64
+) -> bool {
+    access == 2u64 || access == 3u64 || access == 4u64
+}
+
+machine writable_path_loop(
+    steps: [PathAccessStep; 8],
+    len: u64,
+    idx: u64,
+    external: bool,
+    permission: u64
+) -> bool
+    requires len <= 8u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+            external && is_exclusive_borrow(permission)
+        },
+        true -> {
+            let st: PathAccessStep = steps[idx];
+            transition (st.is_referent) {
+                false -> writable_path_loop(steps, len, idx + 1u64, external, permission),
+                true -> {
+                    transition (permission == 1u64 || permission == 3u64) {
+                        true -> false,
+                        false -> writable_path_loop(steps, len, idx + 1u64, true, st.ref_access)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine path_is_writable(
+    root_access: u64,
+    steps: [PathAccessStep; 8],
+    len: u64
+) -> bool
+    requires len <= 8u64
+{
+    transition (root_access == 1u64) {
+        true -> false,
+        false -> writable_path_loop(steps, len, 0u64, root_access != 0u64, root_access)
+    }
+}

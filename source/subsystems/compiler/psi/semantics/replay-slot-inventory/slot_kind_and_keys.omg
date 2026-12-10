@@ -1,0 +1,102 @@
+// 1:1 Omega port of `DescriptorSlotKind` classification, template cache keys,
+// parameter incoming-slot rules, and entry inventory scope from
+// `descriptors/replay/replay.rs`.
+// Slot kind tags:
+// 0 = Views, 1 = References, 2 = BorrowedStorage, 3 = AccessOrigins
+public machine tracks_views(
+    kind: u64
+) -> bool {
+    kind == 0u64 || kind == 2u64
+}
+
+public machine tracks_references(
+    kind: u64
+) -> bool {
+    kind == 1u64 || kind == 2u64
+}
+
+public data TypeSlotProps [copy] {
+    is_view_descriptor: bool;
+    is_reference: bool;
+    is_access_view_or_accessor: bool;
+    is_borrowed_descriptor: bool;
+    has_erased_lifetimes: bool;
+}
+
+public machine is_slot_declaration(
+    kind: u64,
+    props: TypeSlotProps
+) -> bool {
+    transition (kind == 0u64) {
+        true -> props.is_view_descriptor,
+        false -> {
+            transition (kind == 1u64) {
+                true -> props.is_reference,
+                false -> {
+                    transition (kind == 2u64) {
+                        true -> {
+                            props.is_borrowed_descriptor || props.has_erased_lifetimes
+                        },
+                        false -> {
+                            transition (kind == 3u64) {
+                                true -> {
+                                    props.is_reference || props.is_access_view_or_accessor
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parameter_is_incoming_slot(
+    kind: u64,
+    props: TypeSlotProps
+) -> bool {
+    transition (kind == 0u64) {
+        true -> false,
+        false -> {
+            transition (kind == 2u64) {
+                true -> {
+                    props.is_reference || props.has_erased_lifetimes
+                },
+                false -> is_slot_declaration(kind, props)
+            }
+        }
+    }
+}
+
+// Storage scope tags: 0 = Owned, 1 = Reachable, 2 = Referent
+public data InventoryKey [copy] {
+    valid: bool;
+    key: u64;
+}
+
+public machine slot_inventory_key(
+    kind: u64,
+    scope: u64
+) -> InventoryKey {
+    transition (kind < 4u64 && scope < 2u64) {
+        false -> InventoryKey { valid: false, key: 0u64 },
+        true -> InventoryKey { valid: true, key: scope * 4u64 + kind }
+    }
+}
+
+public machine entry_inventory_scope(
+    kind: u64
+) -> u64 {
+    transition (tracks_references(kind)) {
+        true -> 0u64,
+        false -> 1u64
+    }
+}
+
+public machine entry_template_admitted(
+    is_shared_input: bool,
+    has_symbolic_array: bool
+) -> bool {
+    is_shared_input || (!has_symbolic_array)
+}
