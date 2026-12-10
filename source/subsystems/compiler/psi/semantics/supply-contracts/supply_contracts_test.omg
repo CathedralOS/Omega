@@ -1,0 +1,195 @@
+use body_services.omg as bs;
+use domain_issuance.omg as di;
+use external_completions.omg as ec;
+
+public trait PsiSemanticsSupplyContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine body_services_inheritance_cycle_and_worklist_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // S0 (id=10, no parents), S1 (id=20, parent=S0), S2 (id=30, parent=S1)
+    mutable services: [|bs|::ServiceDeclRow; 3];
+    services[0u64] = |bs|::ServiceDeclRow { service_id: 10u32, parents_mask: 0u64 };
+    services[1u64] = |bs|::ServiceDeclRow { service_id: 20u32, parents_mask: 1u64 };
+    services[2u64] = |bs|::ServiceDeclRow { service_id: 30u32, parents_mask: 2u64 };
+    expect(|bs|::validate_service_hierarchy(@services[..], 3u64) == |bs|::BS_OK);
+
+    // Contract row {S0, S1} includes S1's parent S0 -> OK; {S1} alone misses S0 -> ERR.
+    expect(|bs|::validate_service_contract_mask(@services[..], 3u64, 3u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 3u64, 2u64) == |bs|::BS_ERR_MISSING_PARENT);
+
+    // Cycle: S0 -> S2 -> S1 -> S0 must fail.
+    services[0u64] = |bs|::ServiceDeclRow { service_id: 10u32, parents_mask: 4u64 };
+    expect(|bs|::validate_service_hierarchy(@services[..], 3u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+
+    // Fixed-point propagation: M0 -> M1 -> M2, with M2 having service bit 4, M1 having bit 1.
+    mutable edges: [|bs|::CallEdgeRow; 2];
+    edges[0u64] = |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 };
+    edges[1u64] = |bs|::CallEdgeRow { caller_idx: 1u64, callee_idx: 2u64 };
+    mutable reaches: [u64; 3];
+    reaches [0u64] = 0u64;
+    reaches [1u64] = 1u64;
+    reaches [2u64] = 4u64;
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 2u64, @mutable reaches [..], 3u64) == |bs|::BS_OK);
+    expect(reaches [0u64] == 5u64 && reaches [1u64] == 5u64 && reaches [2u64] == 4u64);
+}
+
+machine domain_issuance_routes_and_exclusion_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let m: |di|::CheckedMachineDeclRow = |di|::CheckedMachineDeclRow {
+        machine_id: 7u32,
+        has_declaration: true,
+        callable_identity: 100u32,
+        callable_evidence_identity: 101u32,
+        semantic_declaration_id: 200u32,
+        has_specialization: true,
+        template_callable_identity: 300u32,
+        template_callable_nonempty: true,
+        template_semantic_declaration_id: 400u32
+    };
+    mutable confs: [|di|::ConformanceRow; 1];
+    confs[0u64] = |di|::ConformanceRow {
+        public_requirement_identity: 555u32,
+        requirement_declaration_id: 666u32,
+        has_realization_callable: true,
+        realization_callable_identity: 100u32,
+        realization_machine_id: 7u32
+    };
+    mutable cands: [|di|::ProviderCandidateRow; 1];
+    cands[0u64] = |di|::ProviderCandidateRow {
+        candidate_machine_id: 7u32,
+        source_requirement_identity: 888u32,
+        has_boundary_decl: false,
+        boundary_state_id: 0u32,
+        boundary_callable_identity: 0u32,
+        has_boundary_spec: false,
+        boundary_spec_template_callable: 0u32
+    };
+
+    // Exact machine direct & template specialization match.
+    mutable routes: [|di|::IssuanceRouteRow; 1];
+    routes[0u64] = |di|::IssuanceRouteRow {
+        kind: |di|::ROUTE_EXACT_MACHINE,
+        issuer_declaration_id: 200u32,
+        target_identity: 101u32
+    };
+    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+
+    routes[0u64] = |di|::IssuanceRouteRow {
+        kind: |di|::ROUTE_EXACT_MACHINE,
+        issuer_declaration_id: 400u32,
+        target_identity: 300u32
+    };
+    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+
+    // Checked requirement via conformance row.
+    routes[0u64] = |di|::IssuanceRouteRow {
+        kind: |di|::ROUTE_CHECKED_REQUIREMENT,
+        issuer_declaration_id: 666u32,
+        target_identity: 555u32
+    };
+    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+
+    // Unrelated route excludes the machine.
+    routes[0u64] = |di|::IssuanceRouteRow {
+        kind: |di|::ROUTE_EXACT_MACHINE,
+        issuer_declaration_id: 999u32,
+        target_identity: 101u32
+    };
+    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+}
+
+machine external_completion_argument_forwarding_and_faults_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Formal param: v1.
+    // B0 (entry): Jump -> B1(v1)
+    // B1 (param v2): ExternalCompletion(kind=1, args=[v2]) -> forwards v1 unchanged -> OK!
+    mutable formals: [u32; 1];
+    formals[0u64] = 1u32;
+    mutable block_params: [u32; 1];
+    block_params[0u64] = 2u32;
+    mutable edge_args: [u32; 2];
+    edge_args[0u64] = 1u32;
+    edge_args[1u64] = 2u32;
+    mutable blocks: [|ec|::ExtBlockRow; 2];
+    blocks[0u64] = |ec|::ExtBlockRow {
+        block_id: 0u32,
+        params_start: 0u64,
+        params_len: 0u64,
+        term_kind: |ec|::TERM_JUMP,
+        ext_kind: 0u8,
+        has_struct_args: false,
+        target1: 1u32,
+        args1_start: 0u64,
+        args1_len: 1u64,
+        target2: 0u32,
+        args2_start: 0u64,
+        args2_len: 0u64
+    };
+    blocks[1u64] = |ec|::ExtBlockRow {
+        block_id: 1u32,
+        params_start: 0u64,
+        params_len: 1u64,
+        term_kind: |ec|::TERM_EXTERNAL_COMPLETION,
+        ext_kind: 1u8,
+        has_struct_args: false,
+        target1: 0u32,
+        args1_start: 1u64,
+        args1_len: 1u64,
+        target2: 0u32,
+        args2_start: 0u64,
+        args2_len: 0u64
+    };
+
+    expect(|ec|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_OK);
+
+    // Wrong completion kind -> EXT_FAULT_OTHER_KIND.
+    expect(|ec|::validate_external_completion_machine(true, 2u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_OTHER_KIND);
+
+    // Passing computed value v99 instead of v2 -> EXT_FAULT_CHANGED_ARGS.
+    edge_args[1u64] = 99u32;
+    expect(|ec|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_CHANGED_ARGS);
+
+    // Normal return terminator -> EXT_FAULT_RETURNS.
+    blocks[1u64] = |ec|::ExtBlockRow {
+        block_id: 1u32,
+        params_start: 0u64,
+        params_len: 1u64,
+        term_kind: |ec|::TERM_RETURN,
+        ext_kind: 0u8,
+        has_struct_args: false,
+        target1: 0u32,
+        args1_start: 0u64,
+        args1_len: 0u64,
+        target2: 0u32,
+        args2_start: 0u64,
+        args2_len: 0u64
+    };
+    expect(|ec|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_RETURNS);
+}

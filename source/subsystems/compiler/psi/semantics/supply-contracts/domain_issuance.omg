@@ -1,0 +1,189 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/domain_issuance.rs`.
+
+public const ROUTE_EXACT_MACHINE: u8 = 0u8;
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+
+public data CheckedMachineDeclRow [copy] {
+    machine_id: u32;
+    has_declaration: bool;
+    callable_identity: u32;
+    callable_evidence_identity: u32;
+    semantic_declaration_id: u32;
+    has_specialization: bool;
+    template_callable_identity: u32;
+    template_callable_nonempty: bool;
+    template_semantic_declaration_id: u32;
+}
+
+public data IssuanceRouteRow [copy] {
+    kind: u8;
+    issuer_declaration_id: u32;
+    target_identity: u32;
+}
+
+public data ConformanceRow [copy] {
+    public_requirement_identity: u32;
+    requirement_declaration_id: u32;
+    has_realization_callable: bool;
+    realization_callable_identity: u32;
+    realization_machine_id: u32;
+}
+
+public data ProviderCandidateRow [copy] {
+    candidate_machine_id: u32;
+    source_requirement_identity: u32;
+    has_boundary_decl: bool;
+    boundary_state_id: u32;
+    boundary_callable_identity: u32;
+    has_boundary_spec: bool;
+    boundary_spec_template_callable: u32;
+}
+
+machine closed_conformance_authorizes_step(
+    confs: @[ConformanceRow],
+    idx: u64,
+    len: u64,
+    machine: CheckedMachineDeclRow,
+    issuer_id: u32,
+    req_identity: u32
+) -> bool
+    requires idx <= len
+    requires len <= confs.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            let c: ConformanceRow = confs[idx];
+            let hit: bool = c.public_requirement_identity == req_identity && c.requirement_declaration_id == issuer_id && c.has_realization_callable
+                && c.realization_callable_identity ==
+            machine.callable_identity && c.realization_machine_id == machine.machine_id;
+            transition hit {
+                true -> true,
+                false -> closed_conformance_authorizes_step(confs, idx + 1u64, len, machine, issuer_id, req_identity)
+            }
+        }
+    }
+}
+
+machine provider_candidate_authorizes_step(
+    cands: @[ProviderCandidateRow],
+    idx: u64,
+    len: u64,
+    machine_id: u32,
+    issuer_id: u32,
+    req_identity: u32
+) -> bool
+    requires idx <= len
+    requires len <= cands.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            let c: ProviderCandidateRow = cands[idx];
+            let same_machine: bool = c.candidate_machine_id == machine_id;
+            let same_src: bool = c.source_requirement_identity == req_identity;
+            let same_direct: bool = c.has_boundary_decl && c.boundary_state_id == issuer_id && (c.source_requirement_identity == req_identity
+                || c.boundary_callable_identity == req_identity);
+            let same_spec: bool = c.has_boundary_decl && c.has_boundary_spec && c.boundary_spec_template_callable == req_identity;
+            transition same_machine && (same_src || same_direct || same_spec) {
+                true -> true,
+                false -> provider_candidate_authorizes_step(cands, idx + 1u64, len, machine_id, issuer_id, req_identity)
+            }
+        }
+    }
+}
+
+// Mirrors `issuer_route_authorizes(module, machine, declaration, route)`.
+public machine issuer_route_authorizes(
+    machine: CheckedMachineDeclRow,
+    route: IssuanceRouteRow,
+    confs: @[ConformanceRow],
+    confs_len: u64,
+    cands: @[ProviderCandidateRow],
+    cands_len: u64
+) -> bool
+    requires confs_len <= confs.length
+    requires cands_len <= cands.length
+    terminates?
+{
+    transition route.kind == ROUTE_EXACT_MACHINE {
+        true -> {
+            let direct_ok: bool = route.issuer_declaration_id ==
+            machine.semantic_declaration_id && route.target_identity == machine.callable_evidence_identity;
+            let spec_ok: bool =
+            machine.has_specialization && route.target_identity == machine.template_callable_identity && route.issuer_declaration_id == machine.template_semantic_declaration_id && machine.template_callable_nonempty;
+            direct_ok || spec_ok
+        },
+        false -> {
+            transition route.kind == ROUTE_CHECKED_REQUIREMENT {
+                true -> closed_conformance_authorizes_step(confs, 0u64, confs_len, machine, route.issuer_declaration_id, route.target_identity),
+                false -> {
+                    transition provider_candidate_authorizes_step(
+                            cands,
+                            0u64,
+                            cands_len,
+                            machine.machine_id,
+                            route.issuer_declaration_id,
+                            route.target_identity
+                        ) {
+                        true -> true,
+                        false -> closed_conformance_authorizes_step(confs, 0u64, confs_len, machine, route.issuer_declaration_id, route.target_identity)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_route_authorizes_step(
+    machine: CheckedMachineDeclRow,
+    routes: @[IssuanceRouteRow],
+    idx: u64,
+    routes_len: u64,
+    confs: @[ConformanceRow],
+    confs_len: u64,
+    cands: @[ProviderCandidateRow],
+    cands_len: u64
+) -> bool
+    requires idx <= routes_len
+    requires routes_len <= routes.length
+    requires confs_len <= confs.length
+    requires cands_len <= cands.length
+    terminates?
+{
+    transition idx == routes_len {
+        true -> false,
+        false -> {
+            transition issuer_route_authorizes(machine, routes[idx], confs, confs_len, cands, cands_len) {
+                true -> true,
+                false -> any_route_authorizes_step(machine, routes, idx + 1u64, routes_len, confs, confs_len, cands, cands_len)
+            }
+        }
+    }
+}
+
+// Mirrors `excludes_machine(module, machine, routes)`.
+public machine excludes_machine(
+    machine: CheckedMachineDeclRow,
+    routes: @[IssuanceRouteRow],
+    routes_len: u64,
+    confs: @[ConformanceRow],
+    confs_len: u64,
+    cands: @[ProviderCandidateRow],
+    cands_len: u64
+) -> bool
+    requires routes_len <= routes.length
+    requires confs_len <= confs.length
+    requires cands_len <= cands.length
+    terminates?
+{
+    transition !machine.has_declaration {
+        true -> false,
+        false -> {
+            !any_route_authorizes_step(machine, routes, 0u64, routes_len, confs, confs_len, cands, cands_len)
+        }
+    }
+}

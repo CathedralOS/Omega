@@ -71,17 +71,14 @@ pub fn validate_machine(
             block: machine.entry,
         }));
     }
-    let received: Vec<ValueId> = machine
-        .contract
-        .parameters
-        .iter()
-        .map(|value| value.id)
-        .collect();
     let passed_on = |arguments: &[ValueId]| {
-        arguments.len() == received.len()
-            && arguments.iter().zip(&received).all(|(argument, received)| {
-                received_value(machine, *argument, machine.blocks.len()) == Some(*received)
-            })
+        arguments.len() == machine.contract.parameters.len()
+            && arguments
+                .iter()
+                .zip(&machine.contract.parameters)
+                .all(|(argument, formal)| {
+                    received_value(machine, *argument, machine.blocks.len()) == Some(formal.id)
+                })
     };
     for block in &machine.blocks {
         match &block.terminator {
@@ -143,34 +140,47 @@ fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> O
     // Cap traversal at the block count to break cycles.
     let budget = budget.checked_sub(1)?;
     let mut origin = None;
+    let mut check_arrival = |arguments: &[ValueId]| -> bool {
+        let Some(&incoming) = arguments.get(position) else {
+            return false;
+        };
+        let Some(arrived) = received_value(machine, incoming, budget) else {
+            return false;
+        };
+        if origin.is_some_and(|known| known != arrived) {
+            return false;
+        }
+        origin = Some(arrived);
+        true
+    };
     for source in &machine.blocks {
-        let arrivals: Vec<&[ValueId]> = match &source.terminator {
+        match &source.terminator {
             Terminator::Jump {
                 target, arguments, ..
-            } if *target == block.id => vec![arguments],
+            } if *target == block.id => {
+                if !check_arrival(arguments) {
+                    return None;
+                }
+            }
             Terminator::Conditional {
                 when_true,
                 when_false,
                 ..
-            } => [when_true, when_false]
-                .into_iter()
-                .filter(|edge| edge.target == block.id)
-                .map(|edge| edge.arguments.as_slice())
-                .collect(),
+            } => {
+                if when_true.target == block.id && !check_arrival(&when_true.arguments) {
+                    return None;
+                }
+                if when_false.target == block.id && !check_arrival(&when_false.arguments) {
+                    return None;
+                }
+            }
             // Case edges bind payload fields, not forwarded parameters.
             Terminator::StructuralCase { cases, .. }
                 if cases.iter().any(|case| case.target == block.id) =>
             {
                 return None;
             }
-            _ => Vec::new(),
-        };
-        for arguments in arrivals {
-            let arrived = received_value(machine, *arguments.get(position)?, budget)?;
-            if origin.is_some_and(|known| known != arrived) {
-                return None;
-            }
-            origin = Some(arrived);
+            _ => {}
         }
     }
     origin
@@ -178,6 +188,9 @@ fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> O
 
 /// Checks every machine in a module during artifact validation.
 pub fn validate(module: &TerminalModule) -> Result<(), ExternalRealizationError> {
+    if module.interfaces.provider_candidates.is_empty() {
+        return Ok(());
+    }
     module
         .machines
         .iter()
