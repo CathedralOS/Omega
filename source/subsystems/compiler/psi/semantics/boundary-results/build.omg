@@ -1,0 +1,8 @@
+use boundary_results_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "boundary_results" };
+    _ = builder.tests.group::<|test|::BoundaryResultsTests::run>();
+}
