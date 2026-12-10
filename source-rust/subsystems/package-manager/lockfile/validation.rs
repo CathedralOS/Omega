@@ -13,10 +13,13 @@ pub(super) fn policy_source_membership(
     maximum_owned_bytes: usize,
     maximum_identity_nodes: usize,
 ) -> Result<(), Error> {
+    if baselines.is_empty() {
+        return Ok(());
+    }
     let index_bytes = source
         .packages()
         .len()
-        .checked_mul(std::mem::size_of::<(PackageKeyIdentity, usize)>())
+        .checked_mul(std::mem::size_of::<PackageKeyIdentity>())
         .ok_or(Error::AllocationLimitExceeded)?;
     let baseline_index_bytes = baselines
         .len()
@@ -33,10 +36,9 @@ pub(super) fn policy_source_membership(
         source
             .packages()
             .iter()
-            .enumerate()
-            .map(|(index, source)| (source.key().identity(), index)),
+            .map(|source| source.key().identity()),
     );
-    packages.sort_unstable_by_key(|(identity, _)| *identity);
+    packages.sort_unstable();
     let mut baseline_index = Vec::new();
     crate::reserve!(baseline_index, baselines.len(), Error);
     baseline_index.extend(
@@ -46,16 +48,10 @@ pub(super) fn policy_source_membership(
             .map(|(index, (_, baseline))| (baseline.package(), index)),
     );
     baseline_index.sort_unstable_by_key(|(identity, _)| *identity);
-    let lookup = |identity| {
-        packages
-            .binary_search_by_key(&identity, |(package, _)| *package)
-            .ok()
-            .map(|index| packages[index].1)
-    };
     for (context, baseline) in baselines {
         let usage = baseline
             .validate_package_membership(
-                |identity| lookup(identity).is_some(),
+                |identity| packages.binary_search(&identity).is_ok(),
                 PackagePolicyMembershipLimits::new(remaining_owned, remaining_nodes, 128),
             )
             .map_err(Error::PolicySourceMembership)?;

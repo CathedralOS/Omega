@@ -33,11 +33,7 @@ impl PackageLock {
         let mut targets = Vec::<PackageLockTarget>::new();
         crate::reserve!(targets, count, Error);
         for _ in 0..count {
-            let profile = reader.field("target")?;
-            let profile = TargetProfile::ALL
-                .into_iter()
-                .find(|target| target.identity().as_str() == profile)
-                .ok_or(Error::TargetMismatch)?;
+            let profile = profile_from_text(reader.field("target")?)?;
             if targets.last().is_some_and(|last| {
                 last.target().identity().as_str() >= profile.identity().as_str()
             }) {
@@ -65,15 +61,8 @@ impl PackageLock {
             for _ in 0..count {
                 let row = reader.field("occurrence")?;
                 let mut fields = row.split(' ');
-                let index = fields.next().ok_or(Error::InvalidFraming)?;
-                if index.is_empty()
-                    || index.len() > 20
-                    || (index.len() > 1 && index.starts_with('0'))
-                    || !index.bytes().all(|byte| byte.is_ascii_digit())
-                {
-                    return Err(Error::InvalidFraming);
-                }
-                let index = index.parse::<usize>().map_err(|_| Error::InvalidFraming)?;
+                let index = parse_canonical_usize(fields.next().ok_or(Error::InvalidFraming)?)
+                    .ok_or(Error::InvalidFraming)?;
                 let package = source
                     .packages()
                     .get(index)
@@ -126,6 +115,21 @@ impl PackageLock {
         value.validate(limits)?;
         Ok(value)
     }
+}
+
+fn parse_canonical_usize(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() > 20 || (bytes.len() > 1 && bytes[0] == b'0') {
+        return None;
+    }
+    let mut value = 0usize;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add((byte - b'0') as usize)?;
+    }
+    Some(value)
 }
 
 fn profile_from_text(value: &str) -> Result<TargetProfile, Error> {

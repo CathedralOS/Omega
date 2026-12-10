@@ -1,0 +1,150 @@
+// Pure Omega port of package-manager lockfile lowercase hex codec and
+// single-pass canonical unsigned integer parser.
+// Mirrors: `source-rust/subsystems/package-manager/lockfile/hex.rs`
+// and `source-rust/subsystems/package-manager/lockfile/text/reader.rs`.
+
+public data CanonicalU64Result [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public machine lower_hex_digit(
+    nibble: u8
+) -> u8 {
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false ->
+            match nibble < 16u8 {
+                true -> 87u8 + nibble,
+                false -> 48u8
+            }
+    }
+}
+
+public machine decode_lower_hex_nibble(
+    byte: u8
+) -> u8 {
+    match byte >= 48u8 && byte <= 57u8 {
+        true -> byte - 48u8,
+        false ->
+            match byte >= 97u8 && byte <= 102u8 {
+                true -> (byte - 97u8) + 10u8,
+                false -> 255u8
+            }
+    }
+}
+
+machine encode_hex_step(
+    src: @[u8],
+    count: u64,
+    index: u64,
+    out: @mutable [u8],
+    out_pos: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count || index >= src.length {
+        true -> out_pos,
+        false ->
+            match out.length < 2u64 || out_pos > out.length - 2u64 {
+                true -> out_pos,
+                false -> {
+                    let byte: u8 = src[index];
+                    let high: u8 = byte >> 4u8;
+                    let low: u8 = byte & 15u8;
+                    out[out_pos] = lower_hex_digit(high);
+                    out[out_pos + 1u64] = lower_hex_digit(low);
+                    encode_hex_step(src, count, index + 1u64, out, out_pos + 2u64)
+                }
+            }
+    }
+}
+
+public machine encode_hex(
+    src: @[u8],
+    out: @mutable [u8]
+) -> u64 {
+    encode_hex_step(src, src.length, 0u64, out, 0u64)
+}
+
+machine decode_hex_digest_step(
+    text: @[u8],
+    out: @mutable [u8],
+    slot: u64
+) -> bool
+    requires slot <= 32u64
+    terminates by 32u64 - slot
+{
+    match slot >= 32u64 {
+        true -> true,
+        false -> {
+            let hi_pos: u64 = slot * 2u64;
+            let lo_pos: u64 = hi_pos + 1u64;
+            match hi_pos >= text.length || lo_pos >= text.length || slot >= out.length {
+                true -> false,
+                false -> {
+                    let hi: u8 = decode_lower_hex_nibble(text[hi_pos]);
+                    let lo: u8 = decode_lower_hex_nibble(text[lo_pos]);
+                    match hi > 15u8 || lo > 15u8 {
+                        true -> false,
+                        false -> {
+                            out[slot] = (hi * 16u8) | lo;
+                            decode_hex_digest_step(text, out, slot + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_hex_digest(
+    text: @[u8],
+    out: @mutable [u8]
+) -> bool {
+    match text.length != 64u64 || out.length < 32u64 {
+        true -> false,
+        false -> decode_hex_digest_step(text, out, 0u64)
+    }
+}
+
+machine parse_canonical_u64_step(
+    text: @[u8],
+    count: u64,
+    index: u64,
+    acc: u64
+) -> CanonicalU64Result
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count || index >= text.length {
+        true -> CanonicalU64Result { ok: true, value: acc },
+        false -> {
+            let byte: u8 = text[index];
+            match byte < 48u8 || byte > 57u8 {
+                true -> CanonicalU64Result { ok: false, value: 0u64 },
+                false -> {
+                    let digit: u64 = (byte - 48u8) as u64;
+                    match acc > 1844674407370955161u64 || (acc == 1844674407370955161u64 && digit > 5u64) {
+                        true -> CanonicalU64Result { ok: false, value: 0u64 },
+                        false -> parse_canonical_u64_step(text, count, index + 1u64, acc * 10u64 + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_canonical_u64(
+    text: @[u8]
+) -> CanonicalU64Result {
+    match text.length == 0u64 || text.length > 20u64 {
+        true -> CanonicalU64Result { ok: false, value: 0u64 },
+        false ->
+            match text.length > 1u64 && text[0u64] == 48u8 {
+                true -> CanonicalU64Result { ok: false, value: 0u64 },
+                false -> parse_canonical_u64_step(text, text.length, 0u64, 0u64)
+            }
+    }
+}

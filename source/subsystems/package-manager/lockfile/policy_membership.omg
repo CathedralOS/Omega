@@ -1,0 +1,174 @@
+// Pure Omega port of package-manager lockfile policy source membership and
+// boundary-application owner validation over sorted identity indexes.
+// Mirrors: `source-rust/subsystems/package-manager/lockfile/validation.rs`.
+
+public data MembershipVerdict [copy] {
+    case Valid;
+    case MissingSourcePackage;
+    case BoundaryApplicationMismatch;
+}
+
+public data PolicyBaselineRow [copy] {
+    package_id: u64;
+    context_id: u32;
+    referenced_pkg: u64;
+    has_boundary_owner: bool;
+    owner_pkg: u64;
+}
+
+machine binary_search_u64_step(
+    sorted_ids: @[u64],
+    lo: u64,
+    hi: u64,
+    needle: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid < lo || mid >= hi || mid >= sorted_ids.length {
+                true -> false,
+                false -> {
+                    let cur: u64 = sorted_ids[mid];
+                    match cur == needle {
+                        true -> true,
+                        false ->
+                            match cur < needle {
+                                true -> binary_search_u64_step(sorted_ids, mid + 1u64, hi, needle, fuel - 1u64),
+                                false -> binary_search_u64_step(sorted_ids, lo, mid, needle, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine binary_search_u64(
+    sorted_ids: @[u64],
+    count: u64,
+    needle: u64
+) -> bool {
+    let bound: u64 = match count <= sorted_ids.length {
+        true -> count,
+        false -> sorted_ids.length
+    };
+    binary_search_u64_step(sorted_ids, 0u64, bound, needle, 65u64)
+}
+
+machine lower_bound_baseline_step(
+    sorted_baselines: @[PolicyBaselineRow],
+    lo: u64,
+    hi: u64,
+    needle: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid < lo || mid >= hi || mid >= sorted_baselines.length {
+                true -> lo,
+                false ->
+                    match sorted_baselines[mid].package_id < needle {
+                        true -> lower_bound_baseline_step(sorted_baselines, mid + 1u64, hi, needle, fuel - 1u64),
+                        false -> lower_bound_baseline_step(sorted_baselines, lo, mid, needle, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine scan_owner_context(
+    sorted_baselines: @[PolicyBaselineRow],
+    bound: u64,
+    index: u64,
+    owner_pkg: u64,
+    context_id: u32
+) -> bool
+    requires index <= bound
+    terminates by bound - index
+{
+    match index >= bound || index >= sorted_baselines.length {
+        true -> false,
+        false -> {
+            let row: PolicyBaselineRow = sorted_baselines[index];
+            match row.package_id != owner_pkg {
+                true -> false,
+                false ->
+                    match row.context_id == context_id {
+                        true -> true,
+                        false -> scan_owner_context(sorted_baselines, bound, index + 1u64, owner_pkg, context_id)
+                    }
+            }
+        }
+    }
+}
+
+public machine has_matching_owner_in_context(
+    sorted_baselines: @[PolicyBaselineRow],
+    count: u64,
+    owner_pkg: u64,
+    context_id: u32
+) -> bool {
+    let bound: u64 = match count <= sorted_baselines.length {
+        true -> count,
+        false -> sorted_baselines.length
+    };
+    let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, bound, owner_pkg, 65u64);
+    match start > bound {
+        true -> false,
+        false -> scan_owner_context(sorted_baselines, bound, start, owner_pkg, context_id)
+    }
+}
+
+machine validate_baselines_step(
+    sorted_packages: @[u64],
+    pkg_count: u64,
+    sorted_baselines: @[PolicyBaselineRow],
+    bound: u64,
+    index: u64
+) -> MembershipVerdict
+    requires index <= bound
+    terminates by bound - index
+{
+    match index >= bound || index >= sorted_baselines.length {
+        true -> MembershipVerdict::Valid,
+        false -> {
+            let row: PolicyBaselineRow = sorted_baselines[index];
+            match !binary_search_u64(sorted_packages, pkg_count, row.package_id) || !binary_search_u64(sorted_packages, pkg_count, row.referenced_pkg) {
+                true -> MembershipVerdict::MissingSourcePackage,
+                false ->
+                    match row.has_boundary_owner && !has_matching_owner_in_context(sorted_baselines, bound, row.owner_pkg, row.context_id) {
+                        true -> MembershipVerdict::BoundaryApplicationMismatch,
+                        false -> validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, bound, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_policy_source_membership(
+    sorted_packages: @[u64],
+    pkg_count: u64,
+    sorted_baselines: @[PolicyBaselineRow],
+    baseline_count: u64
+) -> MembershipVerdict {
+    match baseline_count == 0u64 {
+        true -> MembershipVerdict::Valid,
+        false -> {
+            let bound: u64 = match baseline_count <= sorted_baselines.length {
+                true -> baseline_count,
+                false -> sorted_baselines.length
+            };
+            validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, bound, 0u64)
+        }
+    }
+}
