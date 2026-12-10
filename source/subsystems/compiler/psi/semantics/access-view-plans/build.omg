@@ -1,0 +1,8 @@
+use access_view_plans_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "access_view_plans" };
+    _ = builder.tests.group::<|test|::AccessViewPlansTests::run>();
+}

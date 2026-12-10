@@ -1,0 +1,654 @@
+// 1:1 Omega port of core semantic algorithms from
+// `psi/semantics/src/access/access_view_plans.rs`:
+// - `access_view_matches_lifecycle`
+// - `access_field_leaf`
+// - `contains_accessor_leaf`
+// - `is_access_projection_shape`
+// - `accessor_signature_matches`
+// - `validate_input_order`
+// - `contains_access_carrier`
+
+public const MAX_TYPES: u64 = 64u64;
+
+public const SHAPE_OTHER: u32 = 0u32;
+public const SHAPE_PRIMITIVE_SCALAR: u32 = 1u32;
+public const SHAPE_FIXED_ARRAY: u32 = 2u32;
+public const SHAPE_RECORD: u32 = 3u32;
+public const SHAPE_SUM: u32 = 4u32;
+public const SHAPE_MIXED: u32 = 5u32;
+
+public const STORAGE_PLAIN: u32 = 0u32;
+public const STORAGE_ACCESS_VIEW: u32 = 1u32;
+public const STORAGE_ACCESSOR: u32 = 2u32;
+
+public const LEAF_OK: u32 = 0u32;
+public const LEAF_ERR_ACCESSOR_MISSING: u32 = 1u32;
+public const LEAF_ERR_SCHEMA_MISMATCH: u32 = 2u32;
+
+public const ACCESSOR_READ: u32 = 0u32;
+public const ACCESSOR_TAKE: u32 = 1u32;
+public const ACCESSOR_WRITE: u32 = 2u32;
+public const ACCESSOR_SWAP: u32 = 3u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const BPARAM_SCALAR: u32 = 0u32;
+public const BPARAM_STRUCTURAL: u32 = 1u32;
+
+public const BRES_UNIT: u32 = 0u32;
+public const BRES_SCALAR: u32 = 1u32;
+public const BRES_STRUCTURAL: u32 = 2u32;
+
+public data LifecyclePlanKey [copy] {
+    schema: u64;
+    schema_identity: u64;
+    policy_identity: u64;
+    policy_plan_machine_identity: u64;
+    placement_fingerprint: u64;
+}
+
+public data TypeDecl [copy] {
+    shape: u32;
+    storage: u32;
+    is_copyable: bool;
+    multiplicity: u32;
+    scalar_tag: u32;
+    has_literal_len: bool;
+    array_len: u64;
+    array_element: u64;
+    fields_empty: bool;
+    child_start: u64;
+    child_len: u64;
+}
+
+public data FieldLeafResult [copy] {
+    status: u32;
+    is_scalar: bool;
+    scalar_tag: u32;
+    structural_id: u64;
+    accessor_leaf: u64;
+}
+
+public data BoundarySigDesc [copy] {
+    is_callable_role: bool;
+    is_normal_return: bool;
+    param_count: u32;
+    param0_kind: u32;
+    param1_kind: u32;
+    scalar_param_count: u32;
+    scalar_param0_tag: u32;
+    structural_param_count: u32;
+    struct_param1_type: u64;
+    struct_param1_access: u32;
+    struct_param1_mult: u32;
+    result_kind: u32;
+    result_scalar_tag: u32;
+    result_struct_type: u64;
+    result_struct_mult: u32;
+    result_quals_empty: bool;
+}
+
+public data AccessViewInputKey [copy] {
+    machine: u64;
+    runtime_position: u32;
+}
+
+machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `access_view_matches_lifecycle`.
+public machine access_view_matches_lifecycle(
+    view: LifecyclePlanKey,
+    lifecycle: LifecyclePlanKey
+) -> bool {
+    view.schema == lifecycle.schema && view.schema_identity == lifecycle.schema_identity && view.policy_identity == lifecycle.policy_identity
+        && view.policy_plan_machine_identity == lifecycle.policy_plan_machine_identity && view.placement_fingerprint == lifecycle.placement_fingerprint
+}
+
+/// 1:1 port of `access_field_leaf` over 1-based structural type IDs.
+public machine access_field_leaf(
+    types: @[TypeDecl],
+    num_types: u64,
+    init_is_scalar: bool,
+    init_scalar_tag: u32,
+    init_structural_id: u64,
+    init_accessor: u64
+) -> FieldLeafResult
+    requires num_types <= MAX_TYPES && num_types <= types.length
+{
+    walk(types, num_types, init_is_scalar, init_scalar_tag, init_structural_id, init_accessor, 0u64, 65u64)
+
+    machine err_res(
+        code: u32
+    ) -> FieldLeafResult {
+        FieldLeafResult {
+            status: code,
+            is_scalar: false,
+            scalar_tag: 0u32,
+            structural_id: 0u64,
+            accessor_leaf: 0u64
+        }
+    }
+
+    machine walk(
+        types: @[TypeDecl],
+        num_types: u64,
+        is_scalar: bool,
+        scalar_tag: u32,
+        structural_id: u64,
+        accessor: u64,
+        visited: u64,
+        fuel: u64
+    ) -> FieldLeafResult
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            true ->
+                match accessor >= 1u64 {
+                    false -> err_res(LEAF_ERR_ACCESSOR_MISSING),
+                    _ -> {
+                        let aidx: u64 = accessor - 1u64;
+                        match aidx < num_types && aidx < types.length {
+                            false -> err_res(LEAF_ERR_ACCESSOR_MISSING),
+                            _ ->
+                                match (visited & bit_u64(aidx)) != 0u64 {
+                                    true -> err_res(LEAF_ERR_ACCESSOR_MISSING),
+                                    _ -> {
+                                        let next_vis: u64 = visited | bit_u64(aidx);
+                                        match is_scalar {
+                                            true ->
+                                                FieldLeafResult {
+                                                    status: LEAF_OK,
+                                                    is_scalar: true,
+                                                    scalar_tag: scalar_tag,
+                                                    structural_id: 0u64,
+                                                    accessor_leaf: accessor
+                                                },
+                                            _ ->
+                                                match structural_id >= 1u64 {
+                                                    false -> err_res(LEAF_ERR_SCHEMA_MISMATCH),
+                                                    _ -> {
+                                                        let sidx: u64 = structural_id - 1u64;
+                                                        match sidx < num_types && sidx < types.length {
+                                                            false -> err_res(LEAF_ERR_SCHEMA_MISMATCH),
+                                                            _ -> {
+                                                                let src: TypeDecl = types[sidx];
+                                                                let vw: TypeDecl = types[aidx];
+                                                                match src.shape == SHAPE_FIXED_ARRAY && vw.shape == SHAPE_FIXED_ARRAY && src.has_literal_len
+                                                                        && vw.has_literal_len && src.array_len == vw.array_len && src.array_len != 0u64 {
+                                                                    true ->
+                                                                        match src.array_element >= 1u64 {
+                                                                            false -> err_res(LEAF_ERR_SCHEMA_MISMATCH),
+                                                                            _ -> {
+                                                                                let eidx: u64 = src.array_element - 1u64;
+                                                                                match eidx < num_types && eidx < types.length {
+                                                                                    false -> err_res(LEAF_ERR_SCHEMA_MISMATCH),
+                                                                                    _ -> {
+                                                                                        let elem: TypeDecl = types[eidx];
+                                                                                        match elem.shape == SHAPE_PRIMITIVE_SCALAR {
+                                                                                            true ->
+                                                                                                walk(
+                                                                                                    types,
+                                                                                                    num_types,
+                                                                                                    true,
+                                                                                                    elem.scalar_tag,
+                                                                                                    0u64,
+                                                                                                    vw.array_element,
+                                                                                                    next_vis,
+                                                                                                    fuel - 1u64
+                                                                                                ),
+                                                                                            _ ->
+                                                                                                walk(
+                                                                                                    types,
+                                                                                                    num_types,
+                                                                                                    false,
+                                                                                                    0u32,
+                                                                                                    src.array_element,
+                                                                                                    vw.array_element,
+                                                                                                    next_vis,
+                                                                                                    fuel - 1u64
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                    _ ->
+                                                                        match (src.shape == SHAPE_RECORD || src.shape == SHAPE_SUM) && vw.shape == SHAPE_RECORD
+                                                                                && vw.storage == STORAGE_ACCESSOR && vw.fields_empty {
+                                                                            true ->
+                                                                                FieldLeafResult {
+                                                                                    status: LEAF_OK,
+                                                                                    is_scalar: false,
+                                                                                    scalar_tag: 0u32,
+                                                                                    structural_id: structural_id,
+                                                                                    accessor_leaf: accessor
+                                                                                },
+                                                                            _ -> err_res(LEAF_ERR_SCHEMA_MISMATCH)
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                },
+            _ -> err_res(LEAF_ERR_ACCESSOR_MISSING)
+        }
+    }
+}
+
+/// 1:1 port of `contains_accessor_leaf`.
+public machine contains_accessor_leaf(
+    types: @[TypeDecl],
+    num_types: u64,
+    root: u64,
+    leaf: u64
+) -> bool
+    requires num_types <= MAX_TYPES && num_types <= types.length
+{
+    walk(types, num_types, root, leaf, 0u64, 65u64)
+
+    machine walk(
+        types: @[TypeDecl],
+        num_types: u64,
+        cur: u64,
+        leaf: u64,
+        visited: u64,
+        fuel: u64
+    ) -> bool
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            true ->
+                match cur >= 1u64 {
+                    false -> cur == leaf,
+                    _ -> {
+                        let idx: u64 = cur - 1u64;
+                        match idx < num_types && idx < types.length {
+                            false -> cur == leaf,
+                            _ ->
+                                match (visited & bit_u64(idx)) != 0u64 {
+                                    true -> false,
+                                    _ ->
+                                        match cur == leaf {
+                                            true -> true,
+                                            _ -> {
+                                                let d: TypeDecl = types[idx];
+                                                match d.shape == SHAPE_FIXED_ARRAY {
+                                                    true -> walk(types, num_types, d.array_element, leaf, visited | bit_u64(idx), fuel - 1u64),
+                                                    _ -> false
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                },
+            _ -> false
+        }
+    }
+}
+
+/// 1:1 port of `is_access_projection_shape`.
+public machine is_access_projection_shape(
+    types: @[TypeDecl],
+    num_types: u64,
+    root: u64
+) -> bool
+    requires num_types <= MAX_TYPES && num_types <= types.length
+{
+    walk(types, num_types, root, 0u64, 65u64)
+
+    machine walk(
+        types: @[TypeDecl],
+        num_types: u64,
+        cur: u64,
+        visited: u64,
+        fuel: u64
+    ) -> bool
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            true ->
+                match cur >= 1u64 {
+                    false -> false,
+                    _ -> {
+                        let idx: u64 = cur - 1u64;
+                        match idx < num_types && idx < types.length {
+                            false -> false,
+                            _ ->
+                                match (visited & bit_u64(idx)) != 0u64 {
+                                    true -> false,
+                                    _ -> {
+                                        let d: TypeDecl = types[idx];
+                                        match d.shape == SHAPE_FIXED_ARRAY {
+                                            true -> walk(types, num_types, d.array_element, visited | bit_u64(idx), fuel - 1u64),
+                                            _ -> d.shape == SHAPE_RECORD && d.storage == STORAGE_ACCESSOR && d.fields_empty
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                },
+            _ -> false
+        }
+    }
+}
+
+/// 1:1 port of `accessor_signature_matches`.
+public machine accessor_signature_matches(
+    types: @[TypeDecl],
+    num_types: u64,
+    boundary: BoundarySigDesc,
+    kind: u32,
+    leaf_is_scalar: bool,
+    leaf_scalar_tag: u32,
+    leaf_structural_id: u64
+) -> bool
+    requires num_types <= MAX_TYPES && num_types <= types.length
+{
+    match !boundary.is_callable_role || !boundary.is_normal_return {
+        true -> false,
+        _ -> {
+            let consumes: bool = kind == ACCESSOR_WRITE || kind == ACCESSOR_SWAP;
+            let returns: bool = kind != ACCESSOR_WRITE;
+            match leaf_is_scalar {
+                true -> {
+                    let params_ok: bool = match consumes {
+                        true ->
+                            boundary.param_count == 2u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.param1_kind == BPARAM_SCALAR
+                                && boundary.scalar_param_count == 1u32 && boundary.scalar_param0_tag == leaf_scalar_tag,
+                        _ -> boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.scalar_param_count == 0u32
+                    };
+                    let res_ok: bool = match returns {
+                        true -> boundary.result_kind == BRES_SCALAR && boundary.result_scalar_tag == leaf_scalar_tag,
+                        _ -> boundary.result_kind == BRES_UNIT
+                    };
+                    params_ok && boundary.structural_param_count == 1u32 && res_ok
+                },
+                _ ->
+                    match leaf_structural_id >= 1u64 {
+                        false -> false,
+                        _ -> {
+                            let vidx: u64 = leaf_structural_id - 1u64;
+                            match vidx < num_types && vidx < types.length {
+                                false -> false,
+                                _ -> {
+                                    let val: TypeDecl = types[vidx];
+                                    match kind == ACCESSOR_READ && !val.is_copyable {
+                                        true -> false,
+                                        _ -> {
+                                            let params_ok: bool = match consumes {
+                                                true ->
+                                                    boundary.param_count == 2u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.param1_kind == BPARAM_STRUCTURAL
+                                                        && boundary.structural_param_count == 2u32 && boundary.struct_param1_type == leaf_structural_id
+                                                        && boundary.struct_param1_access == ACCESS_OWNED && boundary.struct_param1_mult == val.multiplicity,
+                                                _ ->
+                                                    boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.structural_param_count == 1u32
+                                            };
+                                            let res_ok: bool = match returns {
+                                                true ->
+                                                    boundary.result_kind == BRES_STRUCTURAL && boundary.result_struct_type == leaf_structural_id
+                                                        && boundary.result_struct_mult == val.multiplicity && boundary.result_quals_empty,
+                                                _ -> boundary.result_kind == BRES_UNIT
+                                            };
+                                            boundary.scalar_param_count == 0u32 && params_ok && res_ok
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/// 1:1 port of the strict `(machine, runtime_position)` canonical order check
+/// in `validate_access_view_plans`.
+public machine validate_input_order(
+    inputs: @[AccessViewInputKey]
+) -> bool {
+    match inputs.length <= 1u64 {
+        true -> true,
+        _ -> check(inputs, 1u64)
+    }
+
+    machine check(
+        inputs: @[AccessViewInputKey],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= inputs.length
+        terminates by inputs.length - i
+    {
+        transition i < inputs.length {
+            true -> {
+                let prev: AccessViewInputKey = inputs[i - 1u64];
+                let cur: AccessViewInputKey = inputs[i];
+                let strictly_less: bool = (prev.machine < cur.machine) || (prev.machine == cur.machine && prev.runtime_position < cur.runtime_position);
+                match strictly_less {
+                    true -> check(inputs, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+/// 1:1 port of `contains_access_carrier_in_catalog` using an explicit stack
+/// and dense bitset `visited`. `plan_carrier_mask` has bit `(id - 1)` set for
+/// every `plan.carrier` and `field.accessor` declared by a view plan.
+/// Non-erased structural child IDs for records/sums/mixed live in `children`.
+public machine contains_access_carrier(
+    types: @[TypeDecl],
+    num_types: u64,
+    children: @[u64],
+    plan_carrier_mask: u64,
+    root_id: u64
+) -> bool
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
+{
+    mutable stack: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    stack[0u64] = root_id;
+    dfs(types, num_types, children, plan_carrier_mask, @mutable stack[..], 1u64, 0u64, 256u64)
+
+    machine push_children(
+        children: @[u64],
+        start: u64,
+        len: u64,
+        i: u64,
+        stack: @mutable [u64],
+        sp: u64,
+        visited: u64,
+        num_types: u64
+    ) -> u64
+        requires children.length <= 256u64 && stack.length == MAX_TYPES && sp <= MAX_TYPES && i <= len
+        ensures result <= MAX_TYPES
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match start <= 256u64 && i <= 256u64 && start + i < children.length {
+                    false -> sp,
+                    _ -> {
+                        let cid: u64 = children[start + i];
+                        let already: bool = match cid >= 1u64 && cid - 1u64 < num_types {
+                            true -> (visited & bit_u64(cid - 1u64)) != 0u64,
+                            _ -> false
+                        };
+                        match !already && sp < MAX_TYPES {
+                            true -> {
+                                stack[sp] = cid;
+                                push_children(children, start, len, i + 1u64, stack, sp + 1u64, visited, num_types)
+                            },
+                            _ -> push_children(children, start, len, i + 1u64, stack, sp, visited, num_types)
+                        }
+                    }
+                },
+            _ -> sp
+        }
+    }
+
+    machine dfs(
+        types: @[TypeDecl],
+        num_types: u64,
+        children: @[u64],
+        plan_carrier_mask: u64,
+        stack: @mutable [u64],
+        sp: u64,
+        visited: u64,
+        fuel: u64
+    ) -> bool
+        requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && stack.length == MAX_TYPES && sp <= MAX_TYPES
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let cur: u64 = stack[top];
+                match cur >= 1u64 {
+                    false -> true,
+                    _ -> {
+                        let idx: u64 = cur - 1u64;
+                        match idx < num_types && idx < types.length {
+                            false -> true,
+                            _ ->
+                                match (visited & bit_u64(idx)) != 0u64 {
+                                    true -> dfs(types, num_types, children, plan_carrier_mask, stack, top, visited, fuel - 1u64),
+                                    _ -> {
+                                        let next_vis: u64 = visited | bit_u64(idx);
+                                        match (plan_carrier_mask & bit_u64(idx)) != 0u64 {
+                                            true -> true,
+                                            _ -> {
+                                                let d: TypeDecl = types[idx];
+                                                match d.shape == SHAPE_RECORD && (d.storage == STORAGE_ACCESS_VIEW || d.storage == STORAGE_ACCESSOR) {
+                                                    true -> true,
+                                                    _ ->
+                                                        match d.shape == SHAPE_RECORD || d.shape == SHAPE_SUM || d.shape == SHAPE_MIXED {
+                                                            true -> {
+                                                                let next_sp: u64 = push_children(
+                                                                    children,
+                                                                    d.child_start,
+                                                                    d.child_len,
+                                                                    0u64,
+                                                                    stack,
+                                                                    top,
+                                                                    next_vis,
+                                                                    num_types
+                                                                );
+                                                                dfs(types, num_types, children, plan_carrier_mask, stack, next_sp, next_vis, fuel - 1u64)
+                                                            },
+                                                            _ ->
+                                                                match d.shape == SHAPE_FIXED_ARRAY && (!d.has_literal_len || d.array_len != 0u64)
+                                                                        && top < MAX_TYPES {
+                                                                    true -> {
+                                                                        stack[top] = d.array_element;
+                                                                        dfs(
+                                                                            types,
+                                                                            num_types,
+                                                                            children,
+                                                                            plan_carrier_mask,
+                                                                            stack,
+                                                                            top + 1u64,
+                                                                            next_vis,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                    },
+                                                                    _ -> dfs(types, num_types, children, plan_carrier_mask, stack, top, next_vis, fuel - 1u64)
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
