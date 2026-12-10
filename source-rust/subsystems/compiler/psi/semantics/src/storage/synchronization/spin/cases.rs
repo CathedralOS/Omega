@@ -51,9 +51,6 @@ impl CaseValue {
             OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
                 cases.get(source).cloned()
             }
-            OperationKind::MoveStructuralValue { source } if source.path.is_empty() => {
-                cases.get(&source.place).cloned()
-            }
             _ => None,
         }
     }
@@ -178,10 +175,13 @@ impl Trace {
         {
             return None;
         }
-        let case = CaseValue::from_operation(&operation.kind, &self.cases, |id| self.scalar(id))?;
-        if let OperationKind::MoveStructuralValue { source } = &operation.kind {
-            self.cases.remove(&source.place)?;
-        }
+        let case = match &operation.kind {
+            OperationKind::MoveStructuralValue { source } if source.path.is_empty() => {
+                self.cases.remove(&source.place)?
+            }
+            OperationKind::MoveStructuralValue { .. } => return None,
+            _ => CaseValue::from_operation(&operation.kind, &self.cases, |id| self.scalar(id))?,
+        };
         bind(&mut self.cases, result.place, case)?;
         Some(false)
     }

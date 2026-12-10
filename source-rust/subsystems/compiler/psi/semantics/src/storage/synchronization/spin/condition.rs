@@ -204,8 +204,9 @@ impl SpinCondition {
         requires: &[semantic_vocabulary::Proposition],
     ) -> bool {
         use semantic_vocabulary::{Proposition, ScalarTerm};
-        let mut pending: Vec<_> = requires.iter().collect();
-        while let Some(clause) = pending.pop() {
+        let mut pending: Vec<&Proposition> = Vec::new();
+        let mut top = requires.iter();
+        while let Some(clause) = pending.pop().or_else(|| top.next()) {
             let (a, b, order, positive) = match clause {
                 Proposition::Conjunction(parts) => {
                     pending.extend(parts);

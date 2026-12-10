@@ -1,0 +1,8 @@
+use spin_conditions_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "spin_conditions" };
+    _ = builder.tests.group::<|test|::SpinConditionsTests::run>();
+}
