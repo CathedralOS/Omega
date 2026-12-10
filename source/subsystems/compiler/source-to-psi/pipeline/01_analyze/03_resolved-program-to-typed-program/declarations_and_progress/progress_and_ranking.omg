@@ -1,0 +1,269 @@
+// Stage 03 progress premise normalization and canonical ranking-view defaults
+// over flat zero-allocation tables.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
+// 03_symbol-resolved-trees-to-typed-trees/src/lowerer/progress.rs` 1:1.
+
+public const TERM_NONE: u8 = 0u8;
+public const TERM_TERMINATES: u8 = 1u8;
+
+public const RANK_VIEW_NULL: u8 = 0u8;
+public const RANK_VIEW_NAT_DESCENDING: u8 = 1u8;
+public const RANK_VIEW_SLICE_LENGTH: u8 = 2u8;
+
+public const TY_OTHER: u8 = 0u8;
+public const TY_CONSTRAINED: u8 = 1u8;
+public const TY_REFERENCE: u8 = 2u8;
+public const TY_SLICE: u8 = 3u8;
+public const TY_FIXED_ARRAY: u8 = 4u8;
+public const TY_NAMED_UNSIGNED_INT: u8 = 5u8;
+public const TY_NAMED_ADDRESS: u8 = 6u8;
+public const TY_GENERIC_UNSIGNED_FAMILY: u8 = 7u8;
+
+public const PREM_OK: u8 = 0u8;
+public const PREM_ERR_ROOT_NOT_IN_TELESCOPE: u8 = 1u8;
+public const PREM_ERR_MISSING_ACTUAL_PARAM: u8 = 2u8;
+
+public data SymbolUpdateRow [copy] {
+    symbol: u32;
+    term_kind: u8;
+    premise_hash: u32;
+}
+
+public data MachineProgressRow [copy] {
+    symbol: u32;
+    term_kind: u8;
+    premise_hash: u32;
+}
+
+public data ProgressApplyResult [copy] {
+    updated_count: u64;
+    unchanged_skipped: u64;
+}
+
+// Binary search over a sorted, deduplicated `(symbol, update)` table
+// (mirrors the O(N log N) sorted lookup in `normalize_machine_progress_premises`
+// and `normalize_trait_progress_premises`).
+public machine lookup_sorted_update(
+    updates: @[SymbolUpdateRow],
+    symbol: u32
+) -> u64
+    ensures result <= updates.length
+    terminates?
+{
+    search(updates, symbol, 0u64, updates.length)
+
+    machine search(
+        updates: @[SymbolUpdateRow],
+        symbol: u32,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= updates.length
+        ensures result <= updates.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let sym: u32 = updates[mid].symbol;
+                match sym == symbol {
+                    true -> mid,
+                    _ ->
+                        match sym < symbol {
+                            true -> search(updates, symbol, mid + 1u64, hi),
+                            _ -> search(updates, symbol, lo, mid)
+                        }
+                }
+            },
+            _ -> updates.length
+        }
+    }
+}
+
+// Applies sorted deduplicated progress updates to `machines[frontier..]` while
+// skipping unchanged rows to preserve COW sharing.
+public machine apply_sorted_machine_progress_updates(
+    updates: @[SymbolUpdateRow],
+    machines: @mutable [MachineProgressRow],
+    frontier: u64
+) -> ProgressApplyResult
+    requires frontier <= machines.length
+    terminates?
+{
+    walk(updates, machines, frontier, 0u64, 0u64)
+
+    machine walk(
+        updates: @[SymbolUpdateRow],
+        machines: @mutable [MachineProgressRow],
+        pos: u64,
+        updated: u64,
+        skipped: u64
+    ) -> ProgressApplyResult
+        requires pos <= machines.length
+        terminates?
+    {
+        transition pos < machines.length {
+            true -> {
+                let m: MachineProgressRow = machines[pos];
+                let hit: u64 = lookup_sorted_update(updates, m.symbol);
+                match hit < updates.length {
+                    true -> {
+                        let u: SymbolUpdateRow = updates[hit];
+                        let same: bool = m.term_kind == u.term_kind && m.premise_hash == u.premise_hash;
+                        match same {
+                            true -> {
+                                let ns: u64 = match skipped < 4294967295u64 {
+                                    true -> skipped + 1u64,
+                                    _ -> skipped
+                                };
+                                walk(updates, machines, pos + 1u64, updated, ns)
+                            },
+                            _ -> {
+                                machines[pos] = MachineProgressRow {
+                                    symbol: m.symbol,
+                                    term_kind: u.term_kind,
+                                    premise_hash: u.premise_hash
+                                };
+                                let nu: u64 = match updated < 4294967295u64 {
+                                    true -> updated + 1u64,
+                                    _ -> updated
+                                };
+                                walk(updates, machines, pos + 1u64, nu, skipped)
+                            }
+                        }
+                    },
+                    _ -> walk(updates, machines, pos + 1u64, updated, skipped)
+                }
+            },
+            _ -> ProgressApplyResult { updated_count: updated, unchanged_skipped: skipped }
+        }
+    }
+}
+
+public data ProgressPremiseRow [copy] {
+    profile_id: u32;
+    subject_root: u32;
+}
+
+machine find_param_pos(
+    params: @[u32],
+    needle: u32,
+    idx: u64
+) -> u64
+    requires idx <= params.length
+    ensures result <= params.length
+    terminates?
+{
+    transition idx < params.length {
+        true ->
+            match params[idx] == needle {
+                true -> idx,
+                _ -> find_param_pos(params, needle, idx + 1u64)
+            },
+        _ -> params.length
+    }
+}
+
+// Rebinds inherited requirement progress premises from `req_params` ordinals to
+// `actual_params` symbols (mirrors `progress::inherited_guarantee` rebinding).
+public machine rebind_inherited_premises(
+    req_params: @[u32],
+    actual_params: @[u32],
+    premises: @mutable [ProgressPremiseRow]
+) -> u8
+    terminates?
+{
+    walk(req_params, actual_params, premises, 0u64)
+
+    machine walk(
+        req_params: @[u32],
+        actual_params: @[u32],
+        premises: @mutable [ProgressPremiseRow],
+        idx: u64
+    ) -> u8
+        requires idx <= premises.length
+        terminates?
+    {
+        transition idx < premises.length {
+            true -> {
+                let p: ProgressPremiseRow = premises[idx];
+                let param_idx: u64 = find_param_pos(req_params, p.subject_root, 0u64);
+                match param_idx >= req_params.length {
+                    true -> PREM_ERR_ROOT_NOT_IN_TELESCOPE,
+                    _ ->
+                        match param_idx >= actual_params.length {
+                            true -> PREM_ERR_MISSING_ACTUAL_PARAM,
+                            _ -> {
+                                premises[idx] = ProgressPremiseRow {
+                                    profile_id: p.profile_id,
+                                    subject_root: actual_params[param_idx]
+                                };
+                                walk(req_params, actual_params, premises, idx + 1u64)
+                            }
+                        }
+                }
+            },
+            _ -> PREM_OK
+        }
+    }
+}
+
+public data RankingTypeNode [copy] {
+    tag: u8;
+    inner_ref: u32;
+}
+
+// Resolves canonical default ranking view for a single subject expression
+// (mirrors `progress::canonical_subject_view`): peels Reference/Constrained
+// shells bounded by `types.length`.
+public machine canonical_subject_view(
+    subject_count: u64,
+    is_collection_length_measure: bool,
+    types: @[RankingTypeNode],
+    root_type: u32
+) -> u8
+    terminates?
+{
+    match subject_count != 1u64 {
+        true -> RANK_VIEW_NULL,
+        _ ->
+            match is_collection_length_measure {
+                true -> RANK_VIEW_NAT_DESCENDING,
+                _ -> peel(types, root_type, 0u64)
+            }
+    }
+
+    machine peel(
+        types: @[RankingTypeNode],
+        cur: u32,
+        steps: u64
+    ) -> u8
+        requires steps <= types.length
+        terminates?
+    {
+        transition steps < types.length {
+            true -> {
+                let idx: u64 = cur as u64;
+                match idx >= types.length {
+                    true -> RANK_VIEW_NULL,
+                    _ -> {
+                        let node: RankingTypeNode = types[idx];
+                        match node.tag == TY_CONSTRAINED || node.tag == TY_REFERENCE {
+                            true -> peel(types, node.inner_ref, steps + 1u64),
+                            _ ->
+                                match node.tag == TY_SLICE || node.tag == TY_FIXED_ARRAY {
+                                    true -> RANK_VIEW_SLICE_LENGTH,
+                                    _ ->
+                                        match node.tag == TY_NAMED_UNSIGNED_INT || node.tag == TY_NAMED_ADDRESS || node.tag == TY_GENERIC_UNSIGNED_FAMILY {
+                                            true -> RANK_VIEW_NAT_DESCENDING,
+                                            _ -> RANK_VIEW_NULL
+                                        }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> RANK_VIEW_NULL
+        }
+    }
+}

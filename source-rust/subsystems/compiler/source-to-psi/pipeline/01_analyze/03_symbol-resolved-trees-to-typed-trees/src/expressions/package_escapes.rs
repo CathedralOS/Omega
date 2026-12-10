@@ -27,25 +27,56 @@ pub(crate) fn check_cohort(
     if named.is_empty() && program.package_openings.is_empty() {
         return Ok(());
     }
+    let sym_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+    let mut named_by_state: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)> = Vec::new();
+    for (_, opening) in named.iter() {
+        if opening.symbol.is_valid() {
+            let subject = program.symbols.get(opening.symbol).parent;
+            let state = program.symbols.get(subject).parent;
+            named_by_state.push((state, opening.symbol, subject));
+        }
+    }
+    named_by_state.sort_by_key(|&(state, _, _)| sym_key(state));
+
+    let mut typed_by_state: Vec<(SymbolHandle, &typed::package_openings::PackageOpening)> =
+        Vec::with_capacity(program.package_openings.len());
+    for (_, opening) in program.package_openings.iter() {
+        typed_by_state.push((opening.state, opening));
+    }
+    typed_by_state.sort_by_key(|&(state, _)| sym_key(state));
+
+    if named_by_state.is_empty() && typed_by_state.is_empty() {
+        return Ok(());
+    }
+
+    let mut witnesses: Vec<(SymbolHandle, PackageSubject)> = Vec::new();
     for (ordinal, machine) in program.machines().iter().enumerate() {
         if !cohort.owns_machine(ordinal, machine.symbol) {
             continue;
         }
         for state in program.machine_states(machine) {
-            let mut witnesses = Vec::new();
-            for (_, opening) in named
-                .iter()
-                .filter(|(_, opening)| opening.symbol.is_valid())
-            {
-                let subject = program.symbols.get(opening.symbol).parent;
-                if program.symbols.get(subject).parent == state.symbol {
-                    witnesses.push((opening.symbol, bound_subject(subject)));
-                }
+            let state_key = sym_key(state.symbol);
+            let named_start = named_by_state.partition_point(|&(s, _, _)| sym_key(s) < state_key);
+            let typed_start = typed_by_state.partition_point(|&(s, _)| sym_key(s) < state_key);
+            let has_named = named_by_state
+                .get(named_start)
+                .is_some_and(|&(s, _, _)| s == state.symbol);
+            let has_typed = typed_by_state
+                .get(typed_start)
+                .is_some_and(|&(s, _)| s == state.symbol);
+            if !has_named && !has_typed {
+                continue;
             }
-            for (_, opening) in program
-                .package_openings
+            witnesses.clear();
+            for &(_, opening_symbol, subject) in named_by_state[named_start..]
                 .iter()
-                .filter(|(_, o)| o.state == state.symbol)
+                .take_while(|&&(s, _, _)| s == state.symbol)
+            {
+                witnesses.push((opening_symbol, bound_subject(subject)));
+            }
+            for &(_, opening) in typed_by_state[typed_start..]
+                .iter()
+                .take_while(|&&(s, _)| s == state.symbol)
             {
                 for &(_, ty) in &opening.witnesses {
                     let TypeReferenceNode::Named { symbol, .. } =
@@ -64,7 +95,7 @@ pub(crate) fn check_cohort(
                     }
                 }
             }
-            for (witness, subject) in witnesses {
+            for (witness, subject) in witnesses.drain(..) {
                 let mut bindings = WitnessBindings::default();
                 for parameter in program.state_parameters(state) {
                     if program.type_reference_mentions_any(parameter.type_reference, &[witness]) {
@@ -396,13 +427,16 @@ impl Scope<'_> {
                 ));
             }
         } else {
-            let mut children = Vec::new();
+            let mut error = None;
             program.subtree_children(node, SubtreeEdges::VALUES, |child| {
-                children.push(child);
+                if let Err(err) = self.blocks(child) {
+                    error = Some(err);
+                    return true;
+                }
                 false
             });
-            for child in children {
-                self.blocks(child)?;
+            if let Some(err) = error {
+                return Err(err);
             }
         }
         Ok(())

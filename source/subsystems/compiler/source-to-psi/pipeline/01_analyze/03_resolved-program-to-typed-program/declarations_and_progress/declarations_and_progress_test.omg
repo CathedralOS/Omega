@@ -1,0 +1,224 @@
+use progress_and_ranking.omg as pr;
+use traits_providers_and_escapes.omg as tpe;
+
+public trait Stage03DeclarationsAndProgressTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_progress_normalization_premise_rebinding_and_ranking_defaults()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Sorted update lookup & COW-preserving machine progress application.
+    let updates: [|pr|::SymbolUpdateRow; 2] = [
+        |pr|::SymbolUpdateRow {
+            symbol: 10u32,
+            term_kind: |pr|::TERM_TERMINATES,
+            premise_hash: 500u32
+        },
+        |pr|::SymbolUpdateRow {
+            symbol: 30u32,
+            term_kind: |pr|::TERM_TERMINATES,
+            premise_hash: 700u32
+        }
+    ];
+    mutable machines: [|pr|::MachineProgressRow; 4] = [
+        // Below frontier (0): untouched even though symbol 10 matches.
+        |pr|::MachineProgressRow {
+            symbol: 10u32,
+            term_kind: |pr|::TERM_NONE,
+            premise_hash: 0u32
+        },
+        // At frontier (1): already identical -> skipped (COW preserved).
+        |pr|::MachineProgressRow {
+            symbol: 10u32,
+            term_kind: |pr|::TERM_TERMINATES,
+            premise_hash: 500u32
+        },
+        // At 2: symbol 20 not in updates -> untouched.
+        |pr|::MachineProgressRow {
+            symbol: 20u32,
+            term_kind: |pr|::TERM_NONE,
+            premise_hash: 0u32
+        },
+        // At 3: symbol 30 differs -> updated.
+        |pr|::MachineProgressRow {
+            symbol: 30u32,
+            term_kind: |pr|::TERM_NONE,
+            premise_hash: 0u32
+        }
+    ];
+    let res: |pr|::ProgressApplyResult = |pr|::apply_sorted_machine_progress_updates(@updates[..], @mutable machines[..], 1u64);
+    require_true(res.updated_count == 1u64 && res.unchanged_skipped == 1u64);
+    require_true(machines[0].term_kind == |pr|::TERM_NONE);
+    require_true(machines[3].term_kind == |pr|::TERM_TERMINATES && machines[3].premise_hash == 700u32);
+
+    // 2. Inherited progress premise rebinding across requirement/actual parameter telescopes.
+    let req_params: [u32; 2] = [100u32, 101u32];
+    let actual_params: [u32; 2] = [200u32, 201u32];
+    mutable prems: [|pr|::ProgressPremiseRow; 2] = [
+        |pr|::ProgressPremiseRow { profile_id: 7u32, subject_root: 101u32 },
+        |pr|::ProgressPremiseRow { profile_id: 8u32, subject_root: 100u32 }
+    ];
+    require_true(|pr|::rebind_inherited_premises(@req_params[..], @actual_params[..], @mutable prems[..]) == |pr|::PREM_OK);
+    require_true(prems[0].subject_root == 201u32 && prems[1].subject_root == 200u32);
+
+    mutable bad_prems: [|pr|::ProgressPremiseRow; 1] = [|pr|::ProgressPremiseRow { profile_id: 7u32, subject_root: 999u32 }];
+    require_true(|pr|::rebind_inherited_premises(@req_params[..], @actual_params[..], @mutable bad_prems[..]) == |pr|::PREM_ERR_ROOT_NOT_IN_TELESCOPE);
+
+    // 3. Canonical subject ranking view defaults (Reference/Constrained peel + length measure).
+    let rtypes: [|pr|::RankingTypeNode; 5] = [
+        |pr|::RankingTypeNode { tag: |pr|::TY_NAMED_UNSIGNED_INT, inner_ref: 0u32 },
+        |pr|::RankingTypeNode { tag: |pr|::TY_CONSTRAINED, inner_ref: 0u32 },
+        |pr|::RankingTypeNode { tag: |pr|::TY_REFERENCE, inner_ref: 1u32 },
+        |pr|::RankingTypeNode { tag: |pr|::TY_SLICE, inner_ref: 0u32 },
+        // Cycle: Constrained -> self (4) must return NULL safely.
+        |pr|::RankingTypeNode { tag: |pr|::TY_CONSTRAINED, inner_ref: 4u32 }
+    ];
+    require_true(|pr|::canonical_subject_view(1u64, false, @rtypes[..], 2u32) == |pr|::RANK_VIEW_NAT_DESCENDING);
+    require_true(|pr|::canonical_subject_view(1u64, false, @rtypes[..], 3u32) == |pr|::RANK_VIEW_SLICE_LENGTH);
+    require_true(|pr|::canonical_subject_view(1u64, false, @rtypes[..], 4u32) == |pr|::RANK_VIEW_NULL);
+    require_true(|pr|::canonical_subject_view(2u64, true, @rtypes[..], 0u32) == |pr|::RANK_VIEW_NULL);
+    require_true(|pr|::canonical_subject_view(1u64, true, @rtypes[..], 4u32) == |pr|::RANK_VIEW_NAT_DESCENDING);
+}
+
+public machine test_trait_refinements_provider_defaults_and_package_escapes()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Trait refinement clause validation (narrowing, duplicate detection, wildcard reach).
+    let base: [|tpe|::BaseTraitMachine; 2] = [
+        |tpe|::BaseTraitMachine {
+            name_id: 10u32,
+            suspends: true,
+            blocks: false,
+            reaches_open: true,
+            has_nonempty_reach_row: false
+        },
+        |tpe|::BaseTraitMachine {
+            name_id: 20u32,
+            suspends: false,
+            blocks: false,
+            reaches_open: false,
+            has_nonempty_reach_row: false
+        }
+    ];
+    mutable seen: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let cl_ok: |tpe|::RefinementClauseInput = |tpe|::RefinementClauseInput {
+        has_requirement_name: true,
+        requirement_name_id: 10u32,
+        clause_suspends: true,
+        clause_blocks: false,
+        service_reach_count: 1u32,
+        has_wildcard_reach: true,
+        has_reach_keyword: true
+    };
+    let r_ok: |tpe|::RefinementCheckResult = |tpe|::validate_refinement_clause(@base[..], cl_ok, @mutable seen[..], 0u64);
+    require_true(r_ok.status == |tpe|::REFINE_OK && r_ok.reach_mode == |tpe|::REACH_MODE_INDEPENDENT_BOUNDED && r_ok.covered_count == 1u64);
+    require_true(seen[0] == 10u32);
+
+    // Duplicate named clause rejected.
+    let r_dup: |tpe|::RefinementCheckResult = |tpe|::validate_refinement_clause(@base[..], cl_ok, @mutable seen[..], 1u64);
+    require_true(r_dup.status == |tpe|::REFINE_ERR_DUPLICATE_CLAUSE);
+
+    // Adding `blocks` axis to base machine 20 (which does not declare `blocks`) rejected.
+    let cl_add_blocks: |tpe|::RefinementClauseInput = |tpe|::RefinementClauseInput {
+        has_requirement_name: true,
+        requirement_name_id: 20u32,
+        clause_suspends: false,
+        clause_blocks: true,
+        service_reach_count: 0u32,
+        has_wildcard_reach: false,
+        has_reach_keyword: false
+    };
+    require_true(|tpe|::validate_refinement_clause(@base[..], cl_add_blocks, @mutable seen[..], 1u64).status == |tpe|::REFINE_ERR_ADDS_BLOCKS);
+
+    // 2. Provider-default in-place finalization.
+    mutable sels: [u8; 4] = [
+        |tpe|::SEL_TARGET_LATE_CALL,
+        |tpe|::SEL_TARGET_PROVIDER_INTRINSIC,
+        |tpe|::SEL_TARGET_LATE_CALL,
+        |tpe|::SEL_TARGET_OTHER
+    ];
+    let occs: [u32; 3] = [0u32, 1u32, 2u32];
+    let pf: |tpe|::ProviderFinalizeResult = |tpe|::finalize_provider_selections_in_place(@occs[..], @mutable sels[..]);
+    require_true(pf.status == |tpe|::PROV_OK && pf.finalized_count == 2u64 && pf.already_finalized_count == 1u64);
+    require_true(sels[0] == |tpe|::SEL_TARGET_PROVIDER_INTRINSIC && sels[2] == |tpe|::SEL_TARGET_PROVIDER_INTRINSIC);
+
+    let bad_occs: [u32; 1] = [3u32];
+    require_true(|tpe|::finalize_provider_selections_in_place(@bad_occs[..], @mutable sels[..]).status == |tpe|::PROV_ERR_LOST_CUSTODY);
+
+    // 3. Sorted package-opening binary-search range + witness invalidation on replacement.
+    let openings: [|tpe|::StateOpeningRow; 3] = [
+        |tpe|::StateOpeningRow { state_symbol: 5u32, witness_symbol: 100u32 },
+        |tpe|::StateOpeningRow { state_symbol: 12u32, witness_symbol: 101u32 },
+        |tpe|::StateOpeningRow { state_symbol: 12u32, witness_symbol: 102u32 }
+    ];
+    let range12: |tpe|::OpeningRange = |tpe|::find_state_openings_range(@openings[..], 12u32);
+    require_true(range12.start == 1u64 && range12.count == 2u64);
+    let range9: |tpe|::OpeningRange = |tpe|::find_state_openings_range(@openings[..], 9u32);
+    require_true(range9.count == 0u64);
+
+    // Witness lifecycle: local init records sym 50, subject replacement invalidates it, subsequent read fails.
+    let zb: |tpe|::WitnessBindingRow = |tpe|::WitnessBindingRow { symbol: 0u32, stale: false };
+    mutable bindings: [|tpe|::WitnessBindingRow; 4] = [zb, zb, zb, zb];
+    let events_stale: [|tpe|::EscapeEventRow; 3] = [
+        |tpe|::EscapeEventRow {
+            op: |tpe|::STMT_OP_LOCAL_INIT,
+            target_symbol: 50u32,
+            source_carries: true,
+            dest_carries: false,
+            dest_is_projected: false,
+            source_preserves: true,
+            type_is_inferred: true,
+            type_mentions_witness: false,
+            replaces_subject: false
+        },
+        |tpe|::EscapeEventRow {
+            op: |tpe|::STMT_OP_ASSIGN,
+            target_symbol: 60u32,
+            source_carries: false,
+            dest_carries: false,
+            dest_is_projected: false,
+            source_preserves: false,
+            type_is_inferred: false,
+            type_mentions_witness: false,
+            replaces_subject: true
+        },
+        |tpe|::EscapeEventRow {
+            op: |tpe|::STMT_OP_READ_BINDING,
+            target_symbol: 50u32,
+            source_carries: false,
+            dest_carries: false,
+            dest_is_projected: false,
+            source_preserves: false,
+            type_is_inferred: false,
+            type_mentions_witness: false,
+            replaces_subject: false
+        }
+    ];
+    require_true(|tpe|::check_witness_escape_events(@events_stale[..], @mutable bindings[..], 0u64) == |tpe|::ESC_ERR_OPENING_INVALIDATED);
+
+    // Overwriting a projected dependent field without preserving the witness fails with ESC_ERR_DEPENDENT_MISMATCH.
+    let events_mismatch: [|tpe|::EscapeEventRow; 1] = [|tpe|::EscapeEventRow { op: |tpe|::STMT_OP_ASSIGN, target_symbol: 70u32, source_carries: false, dest_carries: true, dest_is_projected: true, source_preserves: false, type_is_inferred: false, type_mentions_witness: false, replaces_subject: false }];
+    require_true(|tpe|::check_witness_escape_events(@events_mismatch[..], @mutable bindings[..], 0u64) == |tpe|::ESC_ERR_DEPENDENT_MISMATCH);
+}

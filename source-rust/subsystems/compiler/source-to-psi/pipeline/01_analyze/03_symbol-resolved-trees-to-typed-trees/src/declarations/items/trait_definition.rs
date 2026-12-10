@@ -84,11 +84,7 @@ pub(crate) fn lower_trait_definition(
             .push_trait_machine_signature(&mut typed_trait, signature);
     }
 
-    let trait_fields = lowerer
-        .source_trees
-        .trait_fields(trait_definition.fields)
-        .to_vec();
-    for field in &trait_fields {
+    for field in lowerer.source_trees.trait_fields(trait_definition.fields) {
         let lowered = crate::declarations::items::data::lower_data_field(lowerer, field)?;
         lowerer
             .typed_trees
@@ -133,20 +129,18 @@ pub(crate) fn lower_trait_definition(
         });
         let base_machines = lowerer
             .source_trees
-            .trait_machine_signatures(base_definition.machines)
-            .to_vec();
-        let mut seen_named = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
+            .trait_machine_signatures(base_definition.machines);
+        let mut seen_named: Vec<&str> = Vec::new();
         for clause in &trait_definition.refinement_clauses {
             let signature = lowerer.with_source_owner(clause.signature.symbol, |lowerer| {
                 lower_state_signature(lowerer, &clause.signature)
             })?;
-            let covered: Vec<&StateSignature> = match &clause.requirement {
+            let covered: &[StateSignature] = match &clause.requirement {
                 Some(requirement) => {
-                    let matching = base_machines
+                    let mut matches = base_machines
                         .iter()
-                        .filter(|machine| machine.name == *requirement)
-                        .collect::<Vec<_>>();
-                    if matching.is_empty() {
+                        .filter(|machine| machine.name == *requirement);
+                    let Some(first) = matches.next() else {
                         return Err(Diagnostic::error(format!(
                             "refinement clause `machine {}::{}` names no requirement of base trait `{}`",
                             base.name.as_str(),
@@ -154,27 +148,29 @@ pub(crate) fn lower_trait_definition(
                             base.name.as_str(),
                         ))
                         .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
-                    }
-                    if matching.len() > 1 {
+                    };
+                    let extra = matches.count();
+                    if extra > 0 {
                         return Err(Diagnostic::error(format!(
                             "refinement clause `machine {}::{}` names {} overloads of base trait `{}`; name one exact requirement",
                             base.name.as_str(),
                             requirement.as_str(),
-                            matching.len(),
+                            extra + 1,
                             base.name.as_str(),
                         ))
                         .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
                     }
-                    if !seen_named.insert(requirement.as_str().to_owned()) {
+                    let req_name = requirement.as_str();
+                    if seen_named.contains(&req_name) {
                         return Err(Diagnostic::error(format!(
-                            "duplicate refinement clause for `{}`",
-                            requirement.as_str(),
+                            "duplicate refinement clause for `{req_name}`",
                         ))
                         .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
                     }
-                    matching
+                    seen_named.push(req_name);
+                    std::slice::from_ref(first)
                 }
-                None => base_machines.iter().collect(),
+                None => base_machines,
             };
             if clause.signature.suspends
                 && let Some(machine) = covered.iter().find(|machine| !machine.suspends)

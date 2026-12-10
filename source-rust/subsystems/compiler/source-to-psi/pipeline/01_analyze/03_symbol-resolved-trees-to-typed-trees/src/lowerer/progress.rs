@@ -66,7 +66,7 @@ pub(crate) fn normalize_machine_progress_premises(
     program: &mut typed::TypedTrees,
     machine_frontier: usize,
 ) -> Result<(), Diagnostic> {
-    let authored_updates = program
+    let mut authored_updates = program
         .machines()
         .iter()
         .skip(machine_frontier)
@@ -103,37 +103,51 @@ pub(crate) fn normalize_machine_progress_premises(
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;
 
-    for position in machine_frontier..program.machines().len() {
-        let machine = program.machines().at(position);
-        if let Some((_, interface)) = authored_updates
-            .iter()
-            .find(|(symbol, _)| *symbol == machine.symbol)
-        {
-            program.machine_mut(position).termination_plan.interface = interface.clone();
+    if !authored_updates.is_empty() {
+        authored_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        authored_updates.dedup_by_key(|(symbol, _)| *symbol);
+        for position in machine_frontier..program.machines().len() {
+            let machine = program.machines().at(position);
+            if let Ok(index) = authored_updates.binary_search_by_key(
+                &(machine.symbol.arena_index(), machine.symbol.generation()),
+                |(symbol, _)| (symbol.arena_index(), symbol.generation()),
+            ) {
+                let interface = &authored_updates[index].1;
+                if machine.termination_plan.interface != *interface {
+                    program.machine_mut(position).termination_plan.interface = interface.clone();
+                }
+            }
         }
     }
 
-    let inherited_updates = program
-        .machines()
-        .iter()
-        .skip(machine_frontier)
-        .filter(|machine| {
-            !machine
-                .termination_plan
-                .interface
-                .published()
-                .is_some_and(TerminationGuarantee::promises_termination)
-        })
-        .map(|machine| Ok((machine.symbol, inherited_guarantee(program, machine)?)))
-        .collect::<Result<Vec<_>, Diagnostic>>()?;
-    for position in machine_frontier..program.machines().len() {
-        let machine = program.machines().at(position);
-        if let Some((_, Some(guarantee))) = inherited_updates
-            .iter()
-            .find(|(symbol, _)| *symbol == machine.symbol)
+    let mut inherited_updates = Vec::new();
+    for machine in program.machines().iter().skip(machine_frontier) {
+        if machine
+            .termination_plan
+            .interface
+            .published()
+            .is_some_and(TerminationGuarantee::promises_termination)
         {
-            program.machine_mut(position).termination_plan.interface =
-                TerminationInterface::Published(guarantee.clone());
+            continue;
+        }
+        if let Some(guarantee) = inherited_guarantee(program, machine)? {
+            inherited_updates.push((machine.symbol, guarantee));
+        }
+    }
+    if !inherited_updates.is_empty() {
+        inherited_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        inherited_updates.dedup_by_key(|(symbol, _)| *symbol);
+        for position in machine_frontier..program.machines().len() {
+            let machine = program.machines().at(position);
+            if let Ok(index) = inherited_updates.binary_search_by_key(
+                &(machine.symbol.arena_index(), machine.symbol.generation()),
+                |(symbol, _)| (symbol.arena_index(), symbol.generation()),
+            ) {
+                let interface = TerminationInterface::Published(inherited_updates[index].1.clone());
+                if machine.termination_plan.interface != interface {
+                    program.machine_mut(position).termination_plan.interface = interface;
+                }
+            }
         }
     }
 
@@ -476,7 +490,8 @@ fn replay_subject_position<'program>(
                 return Some((data, bound));
             }
             TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
-                if !substituted.contains(symbol)
+                if !substitution.is_empty()
+                    && !substituted.contains(symbol)
                     && let Some(argument) = substitution
                         .iter()
                         .find(|(parameter, _)| parameter == symbol)
