@@ -47,10 +47,12 @@ impl std::fmt::Display for StrictCertificateError {
 
 impl std::error::Error for StrictCertificateError {}
 
+const UNVISITED_EXTENT: u32 = u32::MAX;
+
 fn context_independent(
     arena: &TermArena,
     root: TermHandle,
-    free_variables: &mut [Option<u32>],
+    free_variables: &mut [u32],
     budget: &mut Budget,
 ) -> Result<bool, StrictCertificateError> {
     let mut pending = vec![(root, false)];
@@ -58,7 +60,7 @@ fn context_independent(
         budget.consume()?;
         let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
         let slot = handle.arena_index() as usize;
-        if free_variables[slot].is_some() {
+        if free_variables[slot] != UNVISITED_EXTENT {
             continue;
         }
         if !finish {
@@ -67,23 +69,32 @@ fn context_independent(
             continue;
         }
         let extent = match node {
-            Term::Variable(index) => index
-                .checked_add(1)
-                .ok_or(StrictCertificateError::ContextOverflow)?,
+            Term::Variable(index) => {
+                let next = index
+                    .checked_add(1)
+                    .ok_or(StrictCertificateError::ContextOverflow)?;
+                if next == UNVISITED_EXTENT {
+                    return Err(StrictCertificateError::ContextOverflow);
+                }
+                next
+            }
             _ => node
                 .subterms()
                 .iter()
                 .map(|(child, binders)| {
-                    free_variables[child.arena_index() as usize]
-                        .expect("the verified type's child was visited")
-                        .saturating_sub(binders)
+                    let child_extent = free_variables[child.arena_index() as usize];
+                    debug_assert_ne!(
+                        child_extent, UNVISITED_EXTENT,
+                        "the verified type's child was visited"
+                    );
+                    child_extent.saturating_sub(binders)
                 })
                 .max()
                 .unwrap_or(0),
         };
-        free_variables[slot] = Some(extent);
+        free_variables[slot] = extent;
     }
-    Ok(free_variables[root.arena_index() as usize] == Some(0))
+    Ok(free_variables[root.arena_index() as usize] == 0)
 }
 
 /// Lift `p₁: P₁, …, pₙ: Pₙ ⊢ t: Q` to the same judgment over
@@ -126,7 +137,7 @@ fn strict_certificate_context_checked(
 ) -> Result<(MathematicalCertificate, Option<(Signature, InferredTypes)>), StrictCertificateError> {
     let mut checked =
         verify_mathematical_certificate_returning_signature(arena, certificate, budget)?;
-    let mut free_variables = vec![None; arena.len() + 1];
+    let mut free_variables = vec![UNVISITED_EXTENT; arena.len() + 1];
     for (index, premise) in certificate.context.iter().copied().enumerate() {
         if !context_independent(arena, premise, &mut free_variables, budget)? {
             return Err(StrictCertificateError::DependentPremise(index));
@@ -144,19 +155,21 @@ fn strict_certificate_context_checked(
         ty: certificate.expected,
         value: certificate.term,
     });
-    for premise in certificate.context.iter().copied().rev() {
-        let function = arena.insert(Term::Lambda {
-            domain: premise,
-            body: term,
-        });
+    if let Some(last_binder) = count.checked_sub(1) {
         // At this point the original witness prefix follows all new Strict
         // binders. That prefix offsets the selected binder to the same index.
-        let scrutinee = arena.insert(Term::Variable(count - 1));
-        term = arena.insert(Term::SquashElim {
-            proposition: expected,
-            function,
-            scrutinee,
-        });
+        let scrutinee = arena.insert(Term::Variable(last_binder));
+        for premise in certificate.context.iter().copied().rev() {
+            let function = arena.insert(Term::Lambda {
+                domain: premise,
+                body: term,
+            });
+            term = arena.insert(Term::SquashElim {
+                proposition: expected,
+                function,
+                scrutinee,
+            });
+        }
     }
     let strict = MathematicalCertificate {
         signature: certificate.signature.clone(),

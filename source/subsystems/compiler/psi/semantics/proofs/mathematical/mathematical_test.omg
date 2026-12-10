@@ -1,6 +1,7 @@
 use levels.omg as lv;
 use terms_and_whnf.omg as tw;
 use inductive.omg as ind;
+use strict_and_conversion.omg as sc;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -772,4 +773,159 @@ public machine test_inductive_head_match_and_iota_reduction()
     let ih_h: u64 = red_args[2] as u64;
     require_true(ih_h < 64u64 && arena[ih_h].tag == |tw|::TERM_APPLY && arena[ih_h].c0 == rec_prefix.handle && arena[ih_h].c1 == nil_two.handle);
     require_true(o.handle != z.handle);
+}
+
+public machine test_strict_certificate_lift_and_focus_replace()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: [|tw|::TermNode; 64];
+    zero_terms(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    let two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = two.next_len;
+    let z: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = z.next_len;
+    let o: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ONE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = o.next_len;
+    let v0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = v0.next_len;
+    let pi_closed: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PI,
+            payload: 0u32,
+            c0: two.handle,
+            c1: v0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = pi_closed.next_len;
+
+    // Closed term `Pi(_: Two). v0` is context-independent, while bare `v0` is dependent.
+    let ci_closed: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, pi_closed.handle, |tw|::budget_default());
+    require_true(ci_closed.status == |sc|::STRICT_OK && ci_closed.independent);
+    let ci_open: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, v0.handle, |tw|::budget_default());
+    require_true(ci_open.status == |sc|::STRICT_OK && !ci_open.independent);
+
+    // Lifting a certificate with 2 closed premises wraps expected in Squash,
+    // squashes both premises, and wraps term in 2 nested SquashElims sharing
+    // the hoisted `Variable(1)` scrutinee.
+    let ctx_closed: [u32; 2] = [two.handle, pi_closed.handle];
+    mutable out_ctx: [u32; 2] = [0u32, 0u32];
+    let lift_ok: |sc|::StrictLiftResult = |sc|::strict_certificate_lift(
+        @mutable arena[..],
+        len,
+        @ctx_closed[..],
+        z.handle,
+        two.handle,
+        @mutable out_ctx[..],
+        |tw|::budget_default()
+    );
+    require_true(lift_ok.status == |sc|::STRICT_OK);
+    len = lift_ok.next_len;
+    let exp_h: u64 = lift_ok.expected as u64;
+    let term_h: u64 = lift_ok.term as u64;
+    require_true(exp_h < 64u64 && arena[exp_h].tag == |tw|::TERM_SQUASH && arena[exp_h].c0 == two.handle);
+    require_true(term_h < 64u64 && arena[term_h].tag == |tw|::TERM_SQUASH_ELIM && arena[term_h].c0 == lift_ok.expected);
+    let scrut_h: u64 = arena[term_h].c2 as u64;
+    require_true(scrut_h < 64u64 && arena[scrut_h].tag == |tw|::TERM_VARIABLE && arena[scrut_h].payload == 1u32);
+    let oc0: u64 = out_ctx[0] as u64;
+    let oc1: u64 = out_ctx[1] as u64;
+    require_true(oc0 < 64u64 && arena[oc0].tag == |tw|::TERM_SQUASH && arena[oc0].c0 == two.handle);
+    require_true(oc1 < 64u64 && arena[oc1].tag == |tw|::TERM_SQUASH && arena[oc1].c0 == pi_closed.handle);
+
+    // Dependent premise is refused with `failed_premise == 1`.
+    let ctx_dep: [u32; 2] = [two.handle, v0.handle];
+    let lift_dep: |sc|::StrictLiftResult = |sc|::strict_certificate_lift(
+        @mutable arena[..],
+        len,
+        @ctx_dep[..],
+        z.handle,
+        two.handle,
+        @mutable out_ctx[..],
+        |tw|::budget_default()
+    );
+    require_true(lift_dep.status == |sc|::STRICT_ERR_DEPENDENT_PREMISE && lift_dep.failed_premise == 1u64);
+
+    // Dependent conclusion is refused.
+    let lift_dep_c: |sc|::StrictLiftResult = |sc|::strict_certificate_lift(
+        @mutable arena[..],
+        len,
+        @ctx_closed[..],
+        z.handle,
+        v0.handle,
+        @mutable out_ctx[..],
+        |tw|::budget_default()
+    );
+    require_true(lift_dep_c.status == |sc|::STRICT_ERR_DEPENDENT_CONCLUSION);
+
+    // `replace_head_focus` returns parent unchanged on no-op, and allocates updated node on change.
+    let app: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: z.handle,
+            c1: o.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = app.next_len;
+    let noop: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, app.handle, z.handle);
+    require_true(noop.status == |tw|::KERNEL_OK && noop.handle == app.handle && noop.next_len == len);
+    let upd: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, app.handle, o.handle);
+    require_true(upd.status == |tw|::KERNEL_OK && upd.handle != app.handle && (upd.next_len as u64) == (len as u64) + 1u64);
+    let uh: u64 = upd.handle as u64;
+    require_true(uh < 64u64 && arena[uh].tag == |tw|::TERM_APPLY && arena[uh].c0 == o.handle && arena[uh].c1 == o.handle);
 }
