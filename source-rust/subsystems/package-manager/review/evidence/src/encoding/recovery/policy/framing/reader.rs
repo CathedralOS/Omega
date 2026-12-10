@@ -118,6 +118,9 @@ impl<'a> Reader<'a> {
 
     pub(in crate::encoding::recovery) fn bytes(&mut self) -> Result<Vec<u8>, Error> {
         let bytes = self.take_field()?;
+        if bytes.is_empty() {
+            return Ok(Vec::new());
+        }
         self.allocate(bytes.len())?;
         let mut owned = Vec::new();
         owned
@@ -129,6 +132,9 @@ impl<'a> Reader<'a> {
 
     pub(in crate::encoding::recovery) fn string(&mut self) -> Result<String, Error> {
         let bytes = self.take_field()?;
+        if bytes.is_empty() {
+            return Ok(String::new());
+        }
         let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)?;
         self.allocate(text.len())?;
         let mut owned = String::new();
@@ -158,8 +164,14 @@ impl<'a> Reader<'a> {
         minimum_encoded_bytes: usize,
     ) -> Result<(usize, Vec<T>), Error> {
         let count = self.usize()?;
+        if minimum_encoded_bytes == 0 {
+            return Err(Error::UnexpectedEnd);
+        }
+        if count == 0 {
+            return Ok((0, Vec::new()));
+        }
         self.elements(count)?;
-        if minimum_encoded_bytes == 0 || count > self.remaining.len() / minimum_encoded_bytes {
+        if count > self.remaining.len() / minimum_encoded_bytes {
             return Err(Error::UnexpectedEnd);
         }
         self.allocate(

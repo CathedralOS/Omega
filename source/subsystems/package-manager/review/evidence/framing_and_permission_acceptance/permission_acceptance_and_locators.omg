@@ -1,0 +1,403 @@
+// Pure Omega port of review-evidence foreign locator validation and runtime
+// permission acceptance comparison with canonical-order and sorted-accepted fast paths.
+// Mirrors:
+//   - `review/evidence/src/permission_acceptance.rs`
+//   - `review/evidence/src/record/package/provider_policy/binding_validation.rs`
+// Target profile codes:
+// 0 = LinuxX64, 1 = LinuxArm64, 2 = MacosX64, 3 = MacosArm64,
+// 4 = WindowsX64, 5 = WindowsArm64, 6 = Wasm32, 7 = Wasm64.
+// Locator kind codes:
+// 0 = PeByName(part1=library, part2=export)
+// 1 = PeByOrdinal(part1=library, ordinal=ordinal)
+// 2 = ElfVersioned(part1=object, part2=symbol, part3=version)
+// 3 = MachODylibSymbol(part1=install_name, part2=symbol)
+// 4 = WasmImport(part1=module, part2=name)
+public machine validate_foreign_locator(
+    target_profile: u8,
+    locator_kind: u8,
+    part1: @[u8],
+    part2: @[u8],
+    part3: @[u8],
+    ordinal: u16
+) -> bool {
+    match locator_kind == 0u8 {
+        true -> (target_profile == 4u8 || target_profile == 5u8) && is_valid_c_bytes(part1) && is_valid_c_bytes(part2),
+        false ->
+            match locator_kind == 1u8 {
+                true -> (target_profile == 4u8 || target_profile == 5u8) && is_valid_c_bytes(part1) && ordinal != 0u16,
+                false ->
+                    match locator_kind == 2u8 {
+                        true ->
+                            (target_profile == 0u8 || target_profile == 1u8) && is_valid_c_bytes(part1) && is_valid_c_bytes(part2) && is_valid_c_bytes(part3),
+                        false ->
+                            match locator_kind == 3u8 {
+                                true -> (target_profile == 2u8 || target_profile == 3u8) && is_valid_c_bytes(part1) && is_valid_c_bytes(part2),
+                                false ->
+                                    match locator_kind == 4u8 {
+                                        true -> (target_profile == 6u8 || target_profile == 7u8) && is_valid_c_bytes(part1) && is_valid_c_bytes(part2),
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine is_valid_c_bytes(
+        bytes: @[u8]
+    ) -> bool {
+        match bytes.length == 0u64 {
+            true -> false,
+            false -> no_nul(bytes, bytes.length)
+        }
+
+        machine no_nul(
+            bytes: @[u8],
+            remaining: u64
+        ) -> bool
+            requires remaining <= bytes.length
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> true,
+                true -> {
+                    let pos: u64 = bytes.length - remaining;
+                    match bytes[pos] == 0u8 {
+                        true -> false,
+                        false -> no_nul(bytes, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data PermissionRowKey [copy] {
+    key_digest_lo: u64;
+    meaning_id: u64;
+    is_component: bool;
+}
+
+// Compare checked runtime permission rows against accepted lock rows.
+// Fast-paths empty sets, exact-order matches, and already-sorted accepted sets
+// without copying `accepted`, falling back to sorting both into caller scratch.
+// Status: 0 = Ok, 1 = UnacceptedComponent, 2 = LengthOrContentMismatch, 3 = ScratchTooSmall.
+public machine compare_permission_rows(
+    checked: @[PermissionRowKey],
+    accepted: @[PermissionRowKey],
+    checked_scratch: @mutable [PermissionRowKey],
+    accepted_scratch: @mutable [PermissionRowKey]
+) -> u8 {
+    match checked.length == 0u64 && accepted.length == 0u64 {
+        true -> 0u8,
+        false ->
+            match has_unaccepted_component(checked, accepted, checked.length) {
+                true -> 1u8,
+                false ->
+                    match checked.length != accepted.length {
+                        true -> 2u8,
+                        false ->
+                            match slices_equal(checked, accepted, checked.length) {
+                                true -> 0u8,
+                                false ->
+                                    match checked.length <= 1u64 {
+                                        true -> 2u8,
+                                        false ->
+                                            match checked.length > checked_scratch.length {
+                                                true -> 3u8,
+                                                false -> {
+                                                    copy_rows(checked, checked_scratch, checked.length);
+                                                    sort_rows(checked_scratch, checked.length);
+                                                    match is_sorted_rows(accepted) {
+                                                        true ->
+                                                            match prefix_equal(checked_scratch, accepted, checked.length) {
+                                                                true -> 0u8,
+                                                                false -> 2u8
+                                                            },
+                                                        false ->
+                                                            match accepted.length > accepted_scratch.length {
+                                                                true -> 3u8,
+                                                                false -> {
+                                                                    copy_rows(accepted, accepted_scratch, accepted.length);
+                                                                    sort_rows(accepted_scratch, accepted.length);
+                                                                    match prefix_equal_mut(checked_scratch, accepted_scratch, checked.length) {
+                                                                        true -> 0u8,
+                                                                        false -> 2u8
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine row_eq(
+        a: PermissionRowKey,
+        b: PermissionRowKey
+    ) -> bool {
+        a.key_digest_lo == b.key_digest_lo && a.meaning_id == b.meaning_id
+    }
+
+    machine row_gt(
+        a: PermissionRowKey,
+        b: PermissionRowKey
+    ) -> bool {
+        a.key_digest_lo > b.key_digest_lo || (a.key_digest_lo == b.key_digest_lo && a.meaning_id > b.meaning_id)
+    }
+
+    machine has_unaccepted_component(
+        checked: @[PermissionRowKey],
+        accepted: @[PermissionRowKey],
+        remaining: u64
+    ) -> bool
+        requires remaining <= checked.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let pos: u64 = checked.length - remaining;
+                let row: PermissionRowKey = checked[pos];
+                match row.is_component && !contains_row(accepted, row, accepted.length) {
+                    true -> true,
+                    false -> has_unaccepted_component(checked, accepted, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine contains_row(
+        rows: @[PermissionRowKey],
+        target: PermissionRowKey,
+        remaining: u64
+    ) -> bool
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let pos: u64 = rows.length - remaining;
+                match row_eq(rows[pos], target) {
+                    true -> true,
+                    false -> contains_row(rows, target, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine slices_equal(
+        a: @[PermissionRowKey],
+        b: @[PermissionRowKey],
+        remaining: u64
+    ) -> bool
+        requires a.length == b.length
+        requires remaining <= a.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let pos: u64 = a.length - remaining;
+                match !row_eq(a[pos], b[pos]) {
+                    true -> false,
+                    false -> slices_equal(a, b, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine prefix_equal(
+        a: @[PermissionRowKey],
+        b: @[PermissionRowKey],
+        len: u64
+    ) -> bool
+        requires len <= a.length
+        requires len <= b.length
+    {
+        step(a, b, len, len)
+
+        machine step(
+            a: @[PermissionRowKey],
+            b: @[PermissionRowKey],
+            len: u64,
+            remaining: u64
+        ) -> bool
+            requires len <= a.length
+            requires len <= b.length
+            requires remaining <= len
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> true,
+                true -> {
+                    let pos: u64 = len - remaining;
+                    match !row_eq(a[pos], b[pos]) {
+                        true -> false,
+                        false -> step(a, b, len, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_equal_mut(
+        a: @mutable [PermissionRowKey],
+        b: @mutable [PermissionRowKey],
+        len: u64
+    ) -> bool
+        requires len <= a.length
+        requires len <= b.length
+    {
+        step(a, b, len, len)
+
+        machine step(
+            a: @mutable [PermissionRowKey],
+            b: @mutable [PermissionRowKey],
+            len: u64,
+            remaining: u64
+        ) -> bool
+            requires len <= a.length
+            requires len <= b.length
+            requires remaining <= len
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> true,
+                true -> {
+                    let pos: u64 = len - remaining;
+                    match !row_eq(a[pos], b[pos]) {
+                        true -> false,
+                        false -> step(a, b, len, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_sorted_rows(
+        rows: @[PermissionRowKey]
+    ) -> bool {
+        match rows.length <= 1u64 {
+            true -> true,
+            false -> step(rows, rows.length - 1u64)
+        }
+
+        machine step(
+            rows: @[PermissionRowKey],
+            idx: u64
+        ) -> bool
+            requires idx < rows.length
+            terminates by idx
+        {
+            transition idx > 0u64 {
+                false -> true,
+                true -> {
+                    let prev: u64 = idx - 1u64;
+                    match row_gt(rows[prev], rows[idx]) {
+                        true -> false,
+                        false -> step(rows, prev)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_rows(
+        src: @[PermissionRowKey],
+        dst: @mutable [PermissionRowKey],
+        len: u64
+    )
+        requires len <= src.length
+        requires len <= dst.length
+    {
+        step(src, dst, len, len)
+
+        machine step(
+            src: @[PermissionRowKey],
+            dst: @mutable [PermissionRowKey],
+            len: u64,
+            remaining: u64
+        )
+            requires len <= src.length
+            requires len <= dst.length
+            requires remaining <= len
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> {
+                },
+                true -> {
+                    let pos: u64 = len - remaining;
+                    dst[pos] = src[pos];
+                    step(src, dst, len, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine sort_rows(
+        buf: @mutable [PermissionRowKey],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            false -> sort_pass(buf, len, len - 1u64)
+        }
+
+        machine sort_pass(
+            buf: @mutable [PermissionRowKey],
+            len: u64,
+            remaining: u64
+        )
+            requires len <= buf.length
+            requires remaining <= len
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> {
+                },
+                true -> {
+                    let i: u64 = len - remaining;
+                    let key: PermissionRowKey = buf[i];
+                    insert_down(buf, i, key);
+                    sort_pass(buf, len, remaining - 1u64)
+                }
+            }
+        }
+
+        machine insert_down(
+            buf: @mutable [PermissionRowKey],
+            pos: u64,
+            key: PermissionRowKey
+        )
+            requires pos < buf.length
+            terminates by pos
+        {
+            transition pos > 0u64 {
+                false -> {
+                    buf[0u64] = key;
+                },
+                true -> {
+                    let prev_i: u64 = pos - 1u64;
+                    let prev: PermissionRowKey = buf[prev_i];
+                    match row_gt(prev, key) {
+                        true -> {
+                            buf[pos] = prev;
+                            insert_down(buf, prev_i, key)
+                        },
+                        false -> {
+                            buf[pos] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
