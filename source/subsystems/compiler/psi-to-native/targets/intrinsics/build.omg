@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use intrinsics_test.omg as itest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_intrinsics" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = builder.tests.group::<|itest|::NativeIntrinsicsTests::run, |itest|::with_intrinsics_bufs>();
+}

@@ -1,0 +1,114 @@
+// Unit tests for `source/subsystems/compiler/psi-to-native/targets/intrinsics/`.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use intrinsics.omg as ti;
+
+public data IntrinsicsTestBufs {
+    dde: |dde|::DomainDigestEncoder;
+}
+
+public trait NativeIntrinsicsTests {
+    machine run(
+        bufs: @mutable IntrinsicsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data IntrinsicsTestFn = machine(bufs: @mutable IntrinsicsTestBufs) crashes? Trap terminates?;
+
+public machine with_intrinsics_bufs<const Test: IntrinsicsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IntrinsicsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digest_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_retired_tag_and_identity_encodings(
+    bufs: @mutable IntrinsicsTestBufs
+)
+    satisfies NativeIntrinsicsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable out: [u8; 80];
+    // Tag 16 is retired; StaticInterrupt uses 17 and EmptyRunRelease uses 18.
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_16, 0u8, @mutable out[..]).ok);
+    let r_int: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 2u8, @mutable out[..]);
+    require_true(r_int.ok && r_int.len == 8u64 && out[0u64] == 17u8 && out[1u64] == 2u8 && out[7u64] == 0u8);
+    let r_rel: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_EMPTY_RUN_RELEASE, 0u8, @mutable out[..]);
+    require_true(r_rel.ok && r_rel.len == 8u64 && out[0u64] == 18u8 && out[1u64] == 0u8);
+
+    // Builtin function big-endian ordinal at bytes 1..5.
+    let r_bf: |ti|::IdentityBytesResult = |ti|::encode_builtin_function_identity(258u32, @mutable out[..]);
+    require_true(r_bf.ok && r_bf.len == 8u64 && out[0u64] == 1u8 && out[3u64] == 1u8 && out[4u64] == 2u8);
+
+    // Primitive integer comparison (18 bytes) and float conversion (28 bytes) reuse compiler_foundation NumericType encoding.
+    let u32_ty: |ni|::NumericType = |ni|::numeric_type_integer(|ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 32u64 });
+    let f64_ty: |ni|::NumericType = |ni|::numeric_type_f64();
+    let r_cmp: |ti|::IdentityBytesResult = |ti|::encode_primitive_int_cmp_identity(|ni|::PINT_CMP_LESS, u32_ty, @mutable out[..]);
+    require_true(r_cmp.ok && r_cmp.len == 18u64 && out[0u64] == 7u8 && out[1u64] == |ni|::PINT_CMP_LESS);
+
+    let r_conv: |ti|::IdentityBytesResult = |ti|::encode_named_float_conversion_identity(u32_ty, f64_ty, |ti|::ARITH_DOMAIN_EXACT, @mutable out[..]);
+    require_true(r_conv.ok && r_conv.len == 28u64 && out[0u64] == 4u8 && out[3u64] == 0u8 && out[18u64] == 2u8);
+
+    // Accessor scalar contract BLAKE3 identity distinguishes operation and slot, and encodes to 76 bytes.
+    let schema: [u8; 32] = "ssssssssssssssssssssssssssssssss";
+    let placement: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    let c_read: [u8; 32] = |ti|::compiler_accessor_scalar_contract_identity(@mutable bufs.dde, schema, placement, 3u32, |ti|::ACCESSOR_OP_READ);
+    let c_swap: [u8; 32] = |ti|::compiler_accessor_scalar_contract_identity(@mutable bufs.dde, schema, placement, 3u32, |ti|::ACCESSOR_OP_SWAP);
+    require_true(!digest_eq(c_read, c_swap));
+
+    let r_acc: |ti|::IdentityBytesResult = |ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, |ti|::ACCESSOR_OP_READ, @mutable out[..]);
+    require_true(r_acc.ok && r_acc.len == 76u64 && out[0u64] == 8u8 && out[75u64] == 3u8);
+    require_true(|ti|::is_numeric_tag(|ti|::TAG_NAMED_FLOAT_CONVERSION, false));
+    require_true(!|ti|::is_numeric_tag(|ti|::TAG_EMPTY_RUN_RELEASE, false));
+}
