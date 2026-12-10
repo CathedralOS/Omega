@@ -1812,16 +1812,16 @@ impl<'a> Printer<'a> {
 
     // --- Spacing rules ------------------------------------------------------
 
-    fn needs_space(&self, prev_idx: usize, cur_idx: usize) -> bool {
-        let prev = &self.tokens[prev_idx];
-        let cur = &self.tokens[cur_idx];
+    fn needs_space(&self, previous_token_index: usize, token_index: usize) -> bool {
+        let previous_token = &self.tokens[previous_token_index];
+        let current_token = &self.tokens[token_index];
 
         // Preserve touching `>>` (and touching `>>%`, `>>|`, `>>!`, `>>=`) so
         // Omega's right-shift join rule is never broken.
-        if cur.touched_prev()
-            && prev.kind == TokenKind::Punctuation(PunctuationKind::Greater)
+        if current_token.touched_prev()
+            && previous_token.kind == TokenKind::Punctuation(PunctuationKind::Greater)
             && matches!(
-                cur.kind,
+                current_token.kind,
                 TokenKind::Punctuation(
                     PunctuationKind::Greater
                         | PunctuationKind::Equal
@@ -1830,7 +1830,7 @@ impl<'a> Printer<'a> {
                         | PunctuationKind::Exclamation
                 )
             )
-            && self.generic_close[prev_idx] == 0
+            && self.generic_close[previous_token_index] == 0
         {
             return false;
         }
@@ -1838,36 +1838,40 @@ impl<'a> Printer<'a> {
         // Never glue two punctuation tokens that did not originally touch if
         // their concatenation forms a longer lexeme or comment opener (e.g.
         // `-` + `|` -> `-|`, `+` + `|` -> `+|`, `/` + `*` -> `/*`).
-        if !cur.touched_prev() && would_glue_punctuation(prev.kind, cur.kind) {
+        if !current_token.touched_prev()
+            && would_glue_punctuation(previous_token.kind, current_token.kind)
+        {
             return true;
         }
 
         // Preserve module-qualified paths `|alias|::Item`.
-        if prev.is_pipe_alias() && cur.is_pipe_alias() {
+        if previous_token.is_pipe_alias() && current_token.is_pipe_alias() {
             return false;
         }
-        if prev.is_pipe_alias() && cur.kind == TokenKind::Punctuation(PunctuationKind::ColonColon) {
+        if previous_token.is_pipe_alias()
+            && current_token.kind == TokenKind::Punctuation(PunctuationKind::ColonColon)
+        {
             return false;
         }
 
         // Generic `<` and `>` glue tightly to their owner and contents.
-        if self.generic_close[prev_idx] != 0
-            && prev.kind == TokenKind::Punctuation(PunctuationKind::Less)
+        if self.generic_close[previous_token_index] != 0
+            && previous_token.kind == TokenKind::Punctuation(PunctuationKind::Less)
         {
             return false;
         }
-        if self.generic_close[cur_idx] != 0 {
-            if cur.kind == TokenKind::Punctuation(PunctuationKind::Less) {
+        if self.generic_close[token_index] != 0 {
+            if current_token.kind == TokenKind::Punctuation(PunctuationKind::Less) {
                 return false;
             }
-            if cur.kind == TokenKind::Punctuation(PunctuationKind::Greater) {
+            if current_token.kind == TokenKind::Punctuation(PunctuationKind::Greater) {
                 return false;
             }
         }
-        if self.generic_close[prev_idx] != 0
-            && prev.kind == TokenKind::Punctuation(PunctuationKind::Greater)
+        if self.generic_close[previous_token_index] != 0
+            && previous_token.kind == TokenKind::Punctuation(PunctuationKind::Greater)
             && matches!(
-                cur.kind,
+                current_token.kind,
                 TokenKind::Punctuation(
                     PunctuationKind::LeftParen
                         | PunctuationKind::ColonColon
@@ -1884,17 +1888,17 @@ impl<'a> Printer<'a> {
         }
 
         // `{ .. }` pattern wildcard keeps spaces around `..`.
-        if (prev.kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
-            && cur.kind == TokenKind::Punctuation(PunctuationKind::DotDot))
-            || (prev.kind == TokenKind::Punctuation(PunctuationKind::DotDot)
-                && cur.kind == TokenKind::Punctuation(PunctuationKind::RightBrace))
+        if (previous_token.kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
+            && current_token.kind == TokenKind::Punctuation(PunctuationKind::DotDot))
+            || (previous_token.kind == TokenKind::Punctuation(PunctuationKind::DotDot)
+                && current_token.kind == TokenKind::Punctuation(PunctuationKind::RightBrace))
         {
             return true;
         }
 
         // Never space after opening delimiters or before closing delimiters / punctuation.
         if matches!(
-            prev.kind,
+            previous_token.kind,
             TokenKind::Punctuation(
                 PunctuationKind::LeftParen
                     | PunctuationKind::LeftBracket
@@ -1912,7 +1916,7 @@ impl<'a> Printer<'a> {
             return false;
         }
         if matches!(
-            cur.kind,
+            current_token.kind,
             TokenKind::Punctuation(
                 PunctuationKind::RightParen
                     | PunctuationKind::RightBracket
@@ -1930,16 +1934,16 @@ impl<'a> Printer<'a> {
         }
 
         // Unary `-` (no space after `-` when unary, except `as - Domain`).
-        if prev.kind == TokenKind::Punctuation(PunctuationKind::Minus)
-            && self.is_unary_minus(prev_idx)
+        if previous_token.kind == TokenKind::Punctuation(PunctuationKind::Minus)
+            && self.is_unary_minus(previous_token_index)
         {
             return false;
         }
 
         // Call `f(...)`, index `a[i]`, or machine type `machine(...)`.
-        if cur.kind == TokenKind::Punctuation(PunctuationKind::LeftParen) {
-            let glues = match prev.kind {
-                TokenKind::Identifier => !is_keyword_like_space_before_paren(prev.text),
+        if current_token.kind == TokenKind::Punctuation(PunctuationKind::LeftParen) {
+            let attaches_without_space = match previous_token.kind {
+                TokenKind::Identifier => !is_keyword_like_space_before_paren(previous_token.text),
                 TokenKind::Keyword(KeywordKind::Machine) => true,
                 TokenKind::Punctuation(
                     PunctuationKind::RightParen
@@ -1948,23 +1952,23 @@ impl<'a> Printer<'a> {
                 ) => true,
                 _ => false,
             };
-            if glues {
+            if attaches_without_space {
                 return false;
             }
         }
-        if cur.kind == TokenKind::Punctuation(PunctuationKind::LeftBracket) {
-            let glues = match prev.kind {
+        if current_token.kind == TokenKind::Punctuation(PunctuationKind::LeftBracket) {
+            let attaches_without_space = match previous_token.kind {
                 TokenKind::Identifier => {
                     // `data Foo [copy]` has a space before `[copy]`; `arr[i]` does not.
-                    !(self.is_attribute_bracket(cur_idx)
-                        || is_keyword_like_space_before_bracket(prev.text))
+                    !(self.is_attribute_bracket(token_index)
+                        || is_keyword_like_space_before_bracket(previous_token.text))
                 }
                 TokenKind::Punctuation(
                     PunctuationKind::RightParen | PunctuationKind::RightBracket,
                 ) => true,
                 _ => false,
             };
-            if glues {
+            if attaches_without_space {
                 return false;
             }
         }
@@ -1972,16 +1976,16 @@ impl<'a> Printer<'a> {
         true
     }
 
-    fn is_unary_minus(&self, idx: usize) -> bool {
-        if idx == 0 {
+    fn is_unary_minus(&self, token_index: usize) -> bool {
+        if token_index == 0 {
             return true;
         }
-        let before = &self.tokens[idx - 1];
+        let preceding_token = &self.tokens[token_index - 1];
         // `expr as - Domain` keeps a space around `-`.
-        if before.kind == TokenKind::Keyword(KeywordKind::As) {
+        if preceding_token.kind == TokenKind::Keyword(KeywordKind::As) {
             return false;
         }
-        match before.kind {
+        match preceding_token.kind {
             TokenKind::Punctuation(p) => !matches!(
                 p,
                 PunctuationKind::RightParen
@@ -1994,7 +1998,7 @@ impl<'a> Printer<'a> {
                 KeywordKind::True | KeywordKind::False | KeywordKind::SelfValue
             ),
             TokenKind::Identifier => matches!(
-                before.text,
+                preceding_token.text,
                 "requires" | "ensures" | "in" | "by" | "move" | "old"
             ),
             TokenKind::NumericLiteral(_) | TokenKind::StringLiteral => false,
@@ -2002,15 +2006,15 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn is_attribute_bracket(&self, lbracket: usize) -> bool {
+    fn is_attribute_bracket(&self, open_bracket_index: usize) -> bool {
         // `[copy]`, `[linear]`, `[erased]`, `[relevant]` after a declaration name/param.
-        if lbracket + 2 < self.tokens.len()
-            && self.tokens[lbracket + 2].kind
+        if open_bracket_index + 2 < self.tokens.len()
+            && self.tokens[open_bracket_index + 2].kind
                 == TokenKind::Punctuation(PunctuationKind::RightBracket)
-            && self.tokens[lbracket + 1].kind == TokenKind::Identifier
+            && self.tokens[open_bracket_index + 1].kind == TokenKind::Identifier
         {
-            let tag = self.tokens[lbracket + 1].text;
-            if matches!(tag, "copy" | "linear" | "erased" | "relevant") {
+            let attribute_name = self.tokens[open_bracket_index + 1].text;
+            if matches!(attribute_name, "copy" | "linear" | "erased" | "relevant") {
                 return true;
             }
         }
@@ -2019,8 +2023,9 @@ impl<'a> Printer<'a> {
 
     // --- Scanning helpers ---------------------------------------------------
 
-    fn is_ident(&self, idx: usize, name: &str) -> bool {
-        self.tokens[idx].kind == TokenKind::Identifier && self.tokens[idx].text == name
+    fn is_ident(&self, token_index: usize, name: &str) -> bool {
+        self.tokens[token_index].kind == TokenKind::Identifier
+            && self.tokens[token_index].text == name
     }
 
     #[inline]
