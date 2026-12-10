@@ -40,7 +40,29 @@ fn read_bytes(cursor: &mut Cursor<'_>) -> io::Result<Vec<u8>> {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn encode_request(request: &SupervisorRequest) -> Vec<u8> {
-    let mut out = Vec::new();
+    let exact_len = REQUEST_MAGIC.len()
+        + 4
+        + 4
+        + request
+            .arguments
+            .iter()
+            .map(|arg| 4 + arg.len())
+            .sum::<usize>()
+        + 4
+        + request
+            .inputs
+            .iter()
+            .map(|input| 4 + input.len())
+            .sum::<usize>()
+        + 4
+        + request
+            .outputs
+            .iter()
+            .map(|output| 4 + output.len())
+            .sum::<usize>()
+        + 4
+        + 1;
+    let mut out = Vec::with_capacity(exact_len);
     codec_bytes::encode_header(&mut out, REQUEST_MAGIC, IPC_VERSION);
     codec_bytes::push_count_u32(&mut out, request.arguments.len());
     for arg in &request.arguments {
@@ -79,7 +101,10 @@ pub(super) fn decode_request(bytes: &[u8]) -> io::Result<SupervisorRequest> {
     let arg_count = cursor
         .counted(4)
         .map_err(|_| invalid_ipc("truncated IPC argument count"))?;
-    let mut arguments = Vec::with_capacity(arg_count);
+    let mut arguments = Vec::new();
+    arguments
+        .try_reserve_exact(arg_count)
+        .map_err(|_| invalid_ipc("IPC argument count exceeds capacity"))?;
     for _ in 0..arg_count {
         let raw = read_bytes(&mut cursor)?;
         let text =
@@ -89,14 +114,20 @@ pub(super) fn decode_request(bytes: &[u8]) -> io::Result<SupervisorRequest> {
     let input_count = cursor
         .counted(4)
         .map_err(|_| invalid_ipc("truncated IPC input count"))?;
-    let mut inputs = Vec::with_capacity(input_count);
+    let mut inputs = Vec::new();
+    inputs
+        .try_reserve_exact(input_count)
+        .map_err(|_| invalid_ipc("IPC input count exceeds capacity"))?;
     for _ in 0..input_count {
         inputs.push(read_bytes(&mut cursor)?);
     }
     let output_count = cursor
         .counted(4)
         .map_err(|_| invalid_ipc("truncated IPC output count"))?;
-    let mut outputs = Vec::with_capacity(output_count);
+    let mut outputs = Vec::new();
+    outputs
+        .try_reserve_exact(output_count)
+        .map_err(|_| invalid_ipc("IPC output count exceeds capacity"))?;
     for _ in 0..output_count {
         outputs.push(read_bytes(&mut cursor)?);
     }
@@ -128,7 +159,12 @@ pub(super) fn decode_request(bytes: &[u8]) -> io::Result<SupervisorRequest> {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn encode_status(status: &RunStatus) -> Vec<u8> {
-    let mut out = Vec::with_capacity(17);
+    let capacity = if matches!(*status, RunStatus::Exited(_)) {
+        17
+    } else {
+        13
+    };
+    let mut out = Vec::with_capacity(capacity);
     codec_bytes::encode_header(&mut out, STATUS_MAGIC, IPC_VERSION);
     match *status {
         RunStatus::Exited(code) => {

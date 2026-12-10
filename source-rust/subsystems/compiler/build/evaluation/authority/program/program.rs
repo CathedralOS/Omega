@@ -38,7 +38,6 @@ impl ReviewedProgram {
     /// Read and own the executable bytes now. Replacing the original pathname
     /// after review cannot change the image used by this activation.
     pub fn capture(path: &Path) -> io::Result<Self> {
-        let mut bytes = Vec::new();
         let mut open = File::options();
         open.read(true);
         #[cfg(target_os = "linux")]
@@ -53,6 +52,8 @@ impl ReviewedProgram {
                 "program grant requires a regular executable",
             ));
         }
+        let initial_cap = usize::try_from(metadata.len().min(PRIVATE_BYTES as u64)).unwrap_or(0);
+        let mut bytes = Vec::with_capacity(initial_cap);
         file.take(PRIVATE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() > PRIVATE_BYTES {
